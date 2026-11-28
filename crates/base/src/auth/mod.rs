@@ -293,10 +293,13 @@ impl AuthStatus {
     }
 
     fn check_uncached() -> Self {
-        let configured = crate::provider_catalog::openai_compatible_profiles()
-            .iter()
-            .copied()
-            .any(crate::provider_catalog::openai_compatible_profile_is_configured);
+        // An active named profile is not one of the presets, so it is asked
+        // on its own (#402).
+        let configured = crate::provider_catalog::active_named_provider_profile_is_configured() == Some(true)
+            || crate::provider_catalog::openai_compatible_profiles()
+                .iter()
+                .copied()
+                .any(crate::provider_catalog::openai_compatible_profile_is_configured);
         let status = Self {
             openai_compatible_any: if configured {
                 AuthState::Available
