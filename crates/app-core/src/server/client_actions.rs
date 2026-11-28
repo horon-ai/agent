@@ -624,6 +624,8 @@ fn create_transfer_child_session(
     child.consult = parent.consult;
     child.provider_session_id = None;
     child.status = crate::session::SessionStatus::Closed;
+    // Copied before the child is saved, so a handoff never loses it.
+    crate::spawn_context::copy(parent_session_id, &child.id)?;
     child.save()?;
     crate::todo::save_todos(&child.id, &todos)?;
     Ok((child.id.clone(), child.display_name().to_string()))

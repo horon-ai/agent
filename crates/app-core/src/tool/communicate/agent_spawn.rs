@@ -14,9 +14,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-/// Separator between the parts of a child's first message.
-const SEGMENT_SEPARATOR: &str = "\n\n---\n\n";
-
 /// Tools a consult child gets. It answers from the source transcript, so it may
 /// read and search but never write, run a shell, or reach the network.
 const CONSULT_TOOLS: [&str; 4] = crate::session_scope::CONSULT_TOOLS;
@@ -65,7 +62,8 @@ struct SpawnSpec {
     effort: Option<String>,
     isolation: Option<String>,
     output_schema: Option<Value>,
-    /// Shared batch background; prepended to the child's first message.
+    /// Shared batch background. It reaches the child's system prompt, or is its
+    /// first message when the child has no other.
     context: Option<String>,
     /// Session to fork a read-only consult child from.
     source_session: Option<String>,
@@ -105,16 +103,17 @@ fn build_request(ctx: &ToolContext, params: &CommunicateInput, spec: SpawnSpec) 
         Some(definition) => compose_initial_message(&definition.prompt, spec.initial_message),
         None => spec.initial_message,
     };
-    if let Some(context) = spec
+    // A child with a message of its own, from the task or its role, keeps the
+    // context in its system prompt. One without would sit idle there, so the
+    // context is the message that starts it.
+    let mut shared_context = spec
         .context
         .as_deref()
         .map(str::trim)
         .filter(|context| !context.is_empty())
-    {
-        initial_message = Some(match initial_message {
-            Some(message) => format!("{context}{SEGMENT_SEPARATOR}{message}"),
-            None => context.to_string(),
-        });
+        .map(str::to_string);
+    if initial_message.is_none() {
+        initial_message = shared_context.take();
     }
     let output_schema = spec.output_schema.or_else(|| {
         definition
@@ -147,6 +146,7 @@ fn build_request(ctx: &ToolContext, params: &CommunicateInput, spec: SpawnSpec) 
         output_schema,
         allowed_tools,
         source_session: spec.source_session,
+        shared_context,
     })
 }
 
@@ -182,6 +182,9 @@ pub(super) async fn spawn_many(ctx: &ToolContext, params: &CommunicateInput) -> 
     if tasks.is_empty() {
         anyhow::bail!("'tasks' is required for spawn_many and must not be empty");
     }
+    // The server would refuse every child that carries it, and a child without a
+    // message of its own would take it unchecked: refuse the batch here.
+    crate::spawn_context::validate(params.context.as_deref(), crate::config::config().tools.secrets_mode)?;
     // Reject duplicates before any child exists, matching omp's name uniqueness.
     let mut seen: HashSet<String> = HashSet::with_capacity(tasks.len());
     for task in tasks {
@@ -303,7 +306,7 @@ pub(super) fn spawn_schema_properties(props: &mut serde_json::Map<String, Value>
         "context".to_string(),
         json!({
             "type": "string",
-            "description": "Shared background prepended to each spawn_many child's first message."
+            "description": "Shared background for each spawn_many child's system prompt."
         }),
     );
 }

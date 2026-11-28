@@ -155,6 +155,19 @@ explicitly chooses an empty system prompt. The override belongs to that session,
 resume, and is inherited by forks. Attaching to an existing session does not change its prompt.
 This feature requires a daemon version that supports the `system_prompt` session creation field.
 
+### Shared context from a spawning agent
+
+A child that `swarm spawn_many` gave a shared `context` carries it as a `# Shared Context` section
+of the static system prompt, in the assembled prompt and in an SDK override alike. The section
+follows the listed-tools index and any per-run appended text, and opens by saying it is background
+from the spawning agent that does not override the instructions above it. The text comes from
+`$HORON_HOME/spawn-context/<session>.md`, at most 16 KiB, and only a session with a parent reads
+that file. `[tools] secrets_mode` applies to it: `obfuscate` renders placeholders, and `block`
+leaves the section out and refuses the request. A task with no message of its own receives the
+context as its first message instead (see
+[Fan-out: `spawn_many`](/reference/runtime/swarm-task-graph)). The file does
+not move with a session transferred to another machine.
+
 ## Per-turn effort keywords
 
 A user message may raise or lower the reasoning effort for that turn by including one

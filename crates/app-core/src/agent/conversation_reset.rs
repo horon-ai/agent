@@ -31,6 +31,13 @@ impl Agent {
                 self.session.id
             ));
         }
+        // The spawn's shared context described the cleared task as well.
+        if let Err(error) = crate::spawn_context::clear(&self.session.id) {
+            logging::warn(&format!(
+                "Could not clear shared context for {}: {error}",
+                self.session.id
+            ));
+        }
         self.seed_compaction_from_session();
         self.advisor_history_rewritten();
         Ok(())

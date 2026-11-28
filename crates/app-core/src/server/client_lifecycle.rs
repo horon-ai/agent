@@ -2911,7 +2911,7 @@ pub(super) async fn handle_client(
                 iso_apply,
                 output_schema,
                 allowed_tools,
-                source_session,
+                source_session, shared_context,
             } => {
                 let Some(spawn_mode) = parse_swarm_spawn_mode(id, spawn_mode, &client_event_tx) else {
                     return Ok(());
@@ -2928,7 +2928,7 @@ pub(super) async fn handle_client(
                     label,
                     isolation,
                     iso_apply,
-                    super::comm_session::SpawnExtras { output_schema, allowed_tools, source_session },
+                    super::comm_session::SpawnExtras { output_schema, allowed_tools, source_session, shared_context },
                     &client_event_tx,
                     &sessions,
                     &global_session_id,

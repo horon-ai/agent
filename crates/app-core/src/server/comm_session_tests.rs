@@ -1046,6 +1046,7 @@ async fn schema_spawn_installs_yield_on_the_child_only() {
                 output_schema: Some(schema),
                 allowed_tools: None,
                 source_session: None,
+                shared_context: None,
             },
             &sessions,
             &Arc::new(RwLock::new(String::new())),

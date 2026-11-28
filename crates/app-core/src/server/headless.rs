@@ -44,6 +44,8 @@ pub(super) struct SpawnExtras {
     pub allowed_tools: Option<Vec<String>>,
     /// Session whose transcript a consult child forks; it reads only.
     pub source_session: Option<String>,
+    /// Background for the child's system prompt; see `spawn_context`.
+    pub shared_context: Option<String>,
 }
 
 /// Load the session a consult child forks from, refusing one outside the
@@ -102,6 +104,9 @@ pub(super) async fn create_headless_session(
     // Session a consult child forks its transcript from; the fork is refused
     // unless that session is in the caller's spawn tree.
     source_session: Option<String>,
+    // Validated background for the child's system prompt, stored before the
+    // child is registered so its first request already carries it.
+    shared_context: Option<String>,
     mcp_pool: Option<Arc<crate::mcp::SharedMcpPool>>,
     report_back_to_session_id: Option<String>,
     memory_scope: HeadlessMemoryScope,
@@ -272,6 +277,12 @@ pub(super) async fn create_headless_session(
     }
 
     new_agent.set_debug(true);
+
+    // After the consult fork, which copies the source's context, and before the
+    // child is registered: a context that cannot be stored refuses the spawn.
+    if let Some(context) = shared_context.as_deref() {
+        crate::spawn_context::save(&client_session_id, context).context("the shared context could not be stored")?;
+    }
 
     // A structured-result child gets a tool of its own. This registry was built
     // for this session alone, so the registration cannot reach the coordinator

@@ -834,6 +834,10 @@ pub enum Request {
         /// never written to.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_session: Option<String>,
+        /// Optional background for the child's system prompt, kept apart from
+        /// its first message. At most 16 KiB after trimming.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shared_context: Option<String>,
     },
 
     /// List models/routes available for spawning swarm agents

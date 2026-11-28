@@ -871,10 +871,10 @@ async fn communicate_spawn_many_rejects_an_empty_task_list() {
 }
 
 #[tokio::test]
-async fn communicate_spawn_many_prepends_the_shared_context_and_task_overrides() {
+async fn communicate_spawn_many_separates_the_shared_context_and_applies_task_overrides() {
     let params: CommunicateInput = serde_json::from_value(json!({
         "action": "spawn_many",
-        "context": "Shared repository background.",
+        "context": "  Shared repository background.\n",
         "model": "default-model"
     }))
     .expect("params");
@@ -890,19 +890,13 @@ async fn communicate_spawn_many_prepends_the_shared_context_and_task_overrides()
     match request {
         crate::protocol::Request::CommSpawn {
             initial_message,
+            shared_context,
             model,
             label: request_label,
             ..
         } => {
-            let message = initial_message.expect("the first message is set");
-            assert!(
-                message.starts_with("Shared repository background."),
-                "shared context leads the first message: {message}"
-            );
-            assert!(
-                message.ends_with("Do the task."),
-                "the task message follows the context: {message}"
-            );
+            assert_eq!(initial_message.as_deref(), Some("Do the task."));
+            assert_eq!(shared_context.as_deref(), Some("Shared repository background."));
             assert_eq!(model.as_deref(), Some("task-model"), "a task override wins");
             assert_eq!(request_label.as_deref(), Some("task"));
         }

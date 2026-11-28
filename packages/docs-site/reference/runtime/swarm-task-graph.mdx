@@ -525,7 +525,7 @@ call:
 - `tasks`: a list of `{label, initial_message?, agent?, model?, effort?, isolation?, output_schema?}`.
   `prompt` is accepted as an alias for `initial_message`, the same way the single
   spawn accepts it.
-- `context`: shared background prepended to each child's first message.
+- `context`: shared background for every child, at most 16 KiB after trimming.
 
 The rules that keep a batch honest:
 
@@ -544,8 +544,34 @@ The rules that keep a batch honest:
   for concurrency and `MAX_SWARM_MEMBERS` for total live members. A caller must
   not assume that three tasks always produce three children.
 
-`context` is prepended to the child's first user message, not rendered as a
-system-prompt section, because the child session exists before its first turn.
+A child that has a message of its own, from the task or from its agent
+definition's role prompt, gets `context` in its system prompt and only that
+message as its first user message. The request carries the text as
+`shared_context`. The server stores it in
+`$HORON_HOME/spawn-context/<session>.md` before the child is registered, and
+every request of that child renders it as a `# Shared Context` section of the
+static system prompt, which says it is background from the spawning agent and
+does not override the instructions above it. Compaction and a restart therefore
+leave it in place.
+
+A child with neither a task message nor a role prompt would sit idle, so there
+`context` is its first user message.
+
+- A `context` over 16 KiB fails the whole call before any child exists, whichever
+  way the tasks would carry it. The server refuses an oversize `shared_context`
+  before it creates a checkout or a session, and a context it cannot store
+  refuses that spawn.
+- `[tools] secrets_mode` applies. `obfuscate` renders placeholders in place of
+  credentials. `block` refuses a call or a spawn whose context holds one, and
+  refuses the requests of a session whose stored context holds one.
+- A split or other fork of the child, and a transfer to a new session, copy the
+  file. A consult child copies its source's file, and the spawn's own context
+  replaces it. A conversation clear removes the file and its backup, and so does
+  deleting the session.
+- The file stays on this machine: a session moved to another machine does not
+  carry it.
+- A daemon built before `shared_context` ignores it, as it does any optional
+  spawn field it does not know.
 
 ## 8d. Consult: `source_session`
 
