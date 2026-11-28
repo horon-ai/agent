@@ -569,6 +569,7 @@ pub(super) async fn handle_lightweight_control_request(
             output_schema,
             allowed_tools,
             source_session,
+            shared_context,
         } => {
             let spawn_mode = match parse_swarm_spawn_mode(id, spawn_mode, &client_event_tx) {
                 Some(spawn_mode) => spawn_mode,
@@ -590,6 +591,7 @@ pub(super) async fn handle_lightweight_control_request(
                     output_schema,
                     allowed_tools,
                     source_session,
+                    shared_context,
                 },
                 &client_event_tx,
                 sessions,

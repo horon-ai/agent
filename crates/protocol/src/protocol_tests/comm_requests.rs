@@ -371,9 +371,11 @@ fn test_comm_spawn_roundtrip_with_optional_nonce() -> Result<()> {
         output_schema: Some(serde_json::json!({"type": "object", "properties": {"files": {"type": "array"}}})),
         allowed_tools: Some(vec!["read".to_string(), "ls".to_string()]),
         source_session: Some("session_source".to_string()),
+        shared_context: Some("Use the staging database only.".to_string()),
     };
     let json = serde_json::to_string(&req)?;
     assert!(json.contains("\"type\":\"comm_spawn\""));
+    assert!(json.contains("\"shared_context\":\"Use the staging database only.\""));
     assert!(json.contains("\"request_nonce\":\"planner-fresh-123\""));
     assert!(json.contains("\"source_session\":\"session_source\""));
     assert!(json.contains("\"spawn_mode\":\"headless\""));
@@ -398,6 +400,7 @@ fn test_comm_spawn_roundtrip_with_optional_nonce() -> Result<()> {
         iso_apply,
         allowed_tools,
         source_session,
+        shared_context,
         ..
     } = decoded
     else {
@@ -418,6 +421,7 @@ fn test_comm_spawn_roundtrip_with_optional_nonce() -> Result<()> {
         Some(["read".to_string(), "ls".to_string()].as_slice())
     );
     assert_eq!(source_session.as_deref(), Some("session_source"));
+    assert_eq!(shared_context.as_deref(), Some("Use the staging database only."));
     Ok(())
 }
 
@@ -464,6 +468,7 @@ fn test_comm_spawn_and_assign_next_roundtrip_omitted_or_null_model() -> Result<(
             }
             let decoded = parse_request_json(&json.to_string())?;
             let encoded = serde_json::to_string(&decoded)?;
+            assert!(!encoded.contains("shared_context"), "{encoded}");
             let roundtripped = parse_request_json(&encoded)?;
             for request in [decoded, roundtripped] {
                 assert_eq!(request.id(), 60);

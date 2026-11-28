@@ -124,6 +124,87 @@ async fn spawn_request_without_agent_is_unchanged() {
     assert_eq!(allowed_tools, None);
 }
 
+/// A child with a task or role message carries the batch context apart from it;
+/// a child with neither starts from the context.
+#[tokio::test]
+async fn spawn_many_context_stays_the_first_message_of_a_child_without_its_own() {
+    let _env_lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().expect("home");
+    let _home = EnvGuard::set("HORON_HOME", home.path());
+    let project = tempfile::tempdir().expect("project");
+    let definitions = project.path().join(".horon/agents");
+    std::fs::create_dir_all(&definitions).expect("definition dir");
+    std::fs::write(
+        definitions.join("scout.md"),
+        "---\nname: scout\ndescription: Read-only investigator\n---\n\nInvestigate and report.\n",
+    )
+    .expect("write definition");
+    let ctx = test_ctx("coord", project.path());
+    let params: CommunicateInput = serde_json::from_value(json!({
+        "action": "spawn_many",
+        "context": "Use the staging database only."
+    }))
+    .expect("params");
+    let prepared = |task: serde_json::Value| {
+        let task: super::agent_spawn::SpawnBatchTask = serde_json::from_value(task).expect("task");
+        let (_, request) = super::agent_spawn::prepare_task(&ctx, &params, &task).expect("prepared");
+        let Request::CommSpawn {
+            initial_message,
+            shared_context,
+            ..
+        } = request
+        else {
+            panic!("expected a spawn request");
+        };
+        (initial_message, shared_context)
+    };
+
+    // A role prompt is a message of the child's own.
+    assert_eq!(
+        prepared(json!({"label": "scout", "agent": "scout"})),
+        (
+            Some("Investigate and report.".to_string()),
+            Some("Use the staging database only.".to_string())
+        )
+    );
+    // Neither a task message nor a role: the context starts the child.
+    for task in [
+        json!({"label": "bare"}),
+        json!({"label": "blank", "initial_message": "  ", "prompt": ""}),
+    ] {
+        assert_eq!(
+            prepared(task),
+            (Some("Use the staging database only.".to_string()), None)
+        );
+    }
+}
+
+/// A context over the limit fails the whole batch before any child is asked for.
+#[tokio::test]
+async fn spawn_many_refuses_an_oversize_context_before_any_spawn() {
+    let _env_lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().expect("home");
+    let _home = EnvGuard::set("HORON_HOME", home.path());
+    let project = tempfile::tempdir().expect("project");
+
+    let error = CommunicateTool::new()
+        .execute(
+            json!({
+                "action": "spawn_many",
+                "context": "x".repeat(16385),
+                "tasks": [{"label": "one", "prompt": "do it"}, {"label": "two"}]
+            }),
+            test_ctx("coord", project.path()),
+        )
+        .await
+        .expect_err("the batch is refused, not reported per task");
+
+    assert_eq!(
+        error.to_string(),
+        "the shared context is 16385 bytes, over the 16384 byte limit"
+    );
+}
+
 /// The discovery action lists definitions and names the directories.
 #[tokio::test]
 async fn list_agent_defs_action_lists_discovered_definitions() {

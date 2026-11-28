@@ -1454,6 +1454,7 @@ async fn spawn_assignment_session(ctx: &ToolContext, params: &CommunicateInput) 
         allowed_tools: None,
         // A plan assignment starts from an empty transcript.
         source_session: None,
+        shared_context: None,
     };
 
     match send_request(spawn_request).await {
@@ -1849,7 +1850,7 @@ struct CommunicateInput {
     /// spawn_many children; each runs the single-spawn path concurrently.
     #[serde(default)]
     tasks: Option<Vec<agent_spawn::SpawnBatchTask>>,
-    /// Shared background prepended to every spawn_many child's first message.
+    /// Shared background for every spawn_many child.
     #[serde(default)]
     context: Option<String>,
 }

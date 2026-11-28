@@ -1962,6 +1962,29 @@ jobs:
             --timeout 60 --min-passed 2 \
             -- tool::package_tool::stage_tests:: --nocapture
 
+      - name: Run swarm spawn shared context cohort
+        shell: bash
+        # `spawn_many` keeps its shared `context` apart from a child's first
+        # message, and the server stores it so every request of that child
+        # renders it in the system prompt. These filters run the spawn paths
+        # that prove it (the request split, the oversize refusal, the stored
+        # context reaching a spawned child's provider request, a refused context
+        # creating no child), which no other app-core cohort selects. Each
+        # `--min-passed` is the number of tests its filter really matches.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 8 \
+            -- server::comm_session::comm_session_tests::spawn_extras:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 2 \
+            -- tool::communicate::tests::spawn_many --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 5 \
+            -- tool::communicate::tests::communicate_spawn_many --nocapture
+
       - name: Run turn end race cohort
         shell: bash
         # A prompt a client sends on a turn's terminal event must find that turn
