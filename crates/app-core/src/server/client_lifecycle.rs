@@ -2579,17 +2579,7 @@ pub(super) async fn handle_client(
                         // change: drop it so the next list is the refreshed one, not a stale memo.
                         super::available_models_cache::invalidate();
                         crate::bus::Bus::global().publish_models_updated();
-                        // A running turn holds the agent lock; the refreshed catalog lives on
-                        // the provider, so it answers then, as `get_model_catalog` does.
-                        let (models, routes) = match agent.try_lock() {
-                            Ok(guard) => (guard.available_models_for_switching(), guard.model_routes()),
-                            Err(_) => {
-                                let mut routes = provider.model_routes();
-                                crate::model_usage::enrich_routes(&mut routes);
-                                (provider.available_models_for_switching(), routes)
-                            }
-                        };
-                        let data = serde_json::json!({"refreshed": true, "models": models, "routes": routes});
+                        let data = super::client_state::refreshed_catalog_data(&agent, &provider);
                         return Ok((data, "Provider model catalog refreshed.".into()));
                     }
                     if parsed == horon_agent_harness_api::RuntimeCommand::Mcp {
