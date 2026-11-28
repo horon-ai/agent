@@ -498,6 +498,8 @@ class Charts(unittest.TestCase):
             results = root / "bench-results"
             results.mkdir()
             self.make_results(results)
+            (results / "l" / "tui.json").write_text(tui_json(), encoding="utf-8")
+            (results / "l" / "tui.md").write_text(tui_md(), encoding="utf-8")
             site = root / "site"
             (site / "reference" / "performance").mkdir(parents=True)
             (site / "docs.json").write_text("{}", encoding="utf-8")
@@ -515,6 +517,10 @@ class Charts(unittest.TestCase):
             self.assertIn("{/* bench-auto:end */}", text)
             self.assertNotIn("<!--", text)
             self.assertIn("](/images/reference/performance/charts/00-summary.svg)", text)
+            # The TUI section's charts are linked by the same site path; a
+            # page-relative `charts/` link is broken on the site.
+            self.assertIn("](/images/reference/performance/charts/tui-01-latency.svg)", text)
+            self.assertNotIn("](charts/", text)
             self.assertTrue((site / "images/reference/performance/charts/03-oneshot-time.svg").is_file())
             self.assertFalse((doc.parent / "charts").exists())
             self.assertEqual(bench_docs.last_commit(text), "abc1234")
