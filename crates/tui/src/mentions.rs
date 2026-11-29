@@ -292,7 +292,12 @@ pub(crate) fn searches(token: &Token) -> bool {
 pub(crate) fn path_matches(token: &Token, root: &Path, index: Option<&Index>) -> Vec<Entry> {
     let paths = match token.query.rsplit_once('/') {
         Some((folder, fragment)) => listing(root, folder, fragment),
-        None if searches(token) => index.map(|index| index.matches(&token.query)).unwrap_or_default(),
+        None if searches(token) => match index {
+            Some(index) => index.matches(&token.query),
+            // The caller walks the workspace before a search; without a walk
+            // there is nothing to search yet.
+            None => Vec::new(),
+        },
         None => listing(root, "", &token.query),
     };
     paths.into_iter().map(path_entry).collect()
