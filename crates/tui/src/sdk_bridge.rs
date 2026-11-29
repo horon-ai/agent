@@ -402,15 +402,8 @@ fn run_worker(
             // A reload (an update, say) closes the socket for the handoff;
             // the session survives it, so the worker attaches to it again.
             Step::Closed => {
-                let back = match reconnect::reconnect(&dial, &session_id, working_dir.as_deref(), &socket) {
-                    Ok(back) => back,
-                    Err(reason) => {
-                        drop(events.send(Incoming::Notice(reason)));
-                        return;
-                    }
-                };
-                working_dir = back.working_dir.clone().or(working_dir);
-                if !reconnect::restore(&events, back, &mut client, &mut stream, &mut session_id) {
+                let followed = (&mut client, &mut stream, &mut session_id, &mut working_dir);
+                if !reconnect::recover(&dial, &socket, &events, followed) {
                     return;
                 }
             }

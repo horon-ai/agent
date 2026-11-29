@@ -114,6 +114,33 @@ pub(super) fn reconnect(
     ))
 }
 
+/// What the worker follows, which a reconnect moves onto the new connection.
+pub(super) type Followed<'a> = (
+    &'a mut HoronAgentClient,
+    &'a mut EventStream,
+    &'a mut String,
+    &'a mut Option<String>,
+);
+
+/// Reconnect after the stream closed and move the worker onto the result.
+///
+/// Answers whether the worker goes on. When it cannot, the client is told why
+/// and stays disconnected.
+pub(super) fn recover(dial: &Dial, socket: &str, events: &Sender<Incoming>, followed: Followed<'_>) -> bool {
+    let (client, stream, session_id, working_dir) = followed;
+    let back = match reconnect(dial, session_id, working_dir.as_deref(), socket) {
+        Ok(back) => back,
+        Err(reason) => {
+            drop(events.send(Incoming::Notice(reason)));
+            return false;
+        }
+    };
+    if back.working_dir.is_some() {
+        working_dir.clone_from(&back.working_dir);
+    }
+    restore(events, back, client, stream, session_id)
+}
+
 /// Move the worker onto the restored connection and tell the client.
 ///
 /// The lists that belong to the session (skills, package commands, todos,
