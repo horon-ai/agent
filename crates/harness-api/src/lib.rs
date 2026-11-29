@@ -32,7 +32,7 @@ mod requests;
 mod runtime_commands;
 pub use runtime_commands::{
     PackageCommandInfo, PackageCommandKind, PackageCommandList, PackageCommandOutcome, RuntimeCommand,
-    RuntimeCommandOutput,
+    RuntimeCommandOutput, SessionResources, ToolProcessUsage,
 };
 pub mod degradation;
 mod sockets;
@@ -67,6 +67,10 @@ mod schema_snapshot_tests;
 #[cfg(test)]
 #[path = "harness_api_tests/todo_edit_snapshot.rs"]
 mod todo_edit_snapshot_tests;
+
+#[cfg(test)]
+#[path = "harness_api_tests/session_resources_snapshot.rs"]
+mod session_resources_snapshot_tests;
 
 #[cfg(test)]
 #[path = "harness_api_tests/cancellable_work_snapshot.rs"]

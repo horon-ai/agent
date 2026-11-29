@@ -133,7 +133,7 @@
       "reason": "the test that a symbolic link out of the searched root is never followed creates the link with `std::os::unix::fs::symlink`, which Windows does not offer without a privilege."
     },
     "crates/app-core/src/tool/bash.rs": {
-      "count": 7,
+      "count": 8,
       "reason": "`#[path]` gates for the POSIX-only bash test suites (one per test file), plus the helpers only those suites call (`parse_progress_marker` and the session-cwd, minimizer and non-interactive-env test overrides), gated with them so Windows does not compile them unused."
     },
     "crates/app-core/src/tool/bash_destructive_gate.rs": {
@@ -239,6 +239,10 @@
     "crates/base/src/mcp/client.rs": {
       "count": 1,
       "reason": "the whole test module drives a stdio MCP server through a POSIX shell script."
+    },
+    "crates/base/src/mcp/mod.rs": {
+      "count": 1,
+      "reason": "one `#[cfg(all(test, unix))]` declaration selecting the session-resources test module, whose fixture is a stdio MCP server written as a POSIX shell script."
     },
     "crates/base/src/mcp/oauth_tests.rs": {
       "count": 2,

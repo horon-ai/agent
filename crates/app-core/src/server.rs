@@ -38,6 +38,7 @@ mod session_forget;
 pub(crate) mod session_notes;
 mod session_observation;
 pub mod session_replication;
+mod session_resources;
 use configured_name::normalize_configured_server_name;
 use session_forget::forget_removed_session;
 mod control_receipts;

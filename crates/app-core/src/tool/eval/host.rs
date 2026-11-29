@@ -359,10 +359,12 @@ pub(super) struct Kernel {
     diagnostics: Option<ChildStderr>,
     frame: Vec<u8>,
     next_id: u64,
+    /// Counts the kernel toward its session's resources while it lives.
+    _resources: Option<crate::session_processes::ProcessTicket>,
 }
 
 impl Kernel {
-    pub(super) async fn spawn(cwd: &Path) -> Result<Self> {
+    pub(super) async fn spawn(cwd: &Path, session_id: &str) -> Result<Self> {
         let python = find_python(cwd).await?;
         let mut command = Command::new(python);
         command
@@ -393,6 +395,14 @@ impl Kernel {
         let stdin = child.stdin.take().context("take Python eval stdin")?;
         let stdout = child.stdout.take().context("take Python eval control output")?;
         let diagnostics = child.stderr.take();
+        let resources = child.id().map(|pid| {
+            crate::session_processes::register(
+                session_id,
+                pid,
+                crate::session_processes::ToolProcessKind::Eval,
+                "python kernel",
+            )
+        });
         Ok(Self {
             child: Some(child),
             stdin,
@@ -400,6 +410,7 @@ impl Kernel {
             diagnostics,
             frame: Vec::new(),
             next_id: 0,
+            _resources: resources,
         })
     }
 

@@ -427,6 +427,7 @@ pub(crate) fn harness_description(name: &str) -> &'static str {
         "observations" => "show, enable, disable or clear work and hook notes for this session",
         "productivity" => "generate the productivity report",
         "refresh_model_list" => "re-read the provider's model catalog",
+        "resources" => "show the CPU and memory share of each process this session's tools started",
         "remote" => "show or change the remote access settings",
         "resume_all" => "resume every paused session",
         "review" => "spawn a review of the working tree changes",

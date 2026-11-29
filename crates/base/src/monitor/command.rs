@@ -316,6 +316,8 @@ pub struct CommandWatcher {
     child: Option<Child>,
     pid: Option<u32>,
     exit: Option<i32>,
+    /// Counts the running child toward its session's resources.
+    resources: Option<crate::session_processes::ProcessTicket>,
 }
 
 impl CommandWatcher {
@@ -333,6 +335,7 @@ impl CommandWatcher {
             child: None,
             pid: None,
             exit: None,
+            resources: None,
         })
     }
 
@@ -388,6 +391,12 @@ impl CommandWatcher {
         }
         self.child = Some(child);
         self.pid = Some(pid);
+        self.resources = Some(crate::session_processes::register(
+            session_id,
+            pid,
+            crate::session_processes::ToolProcessKind::Monitor,
+            &self.command,
+        ));
         self.exit = None;
         Ok(pid)
     }
@@ -463,6 +472,7 @@ impl CommandWatcher {
             );
         }
         self.output.drain();
+        self.resources = None;
         self.exit = status.code();
         changes.push(
             MonitorChange::new(

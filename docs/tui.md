@@ -66,6 +66,7 @@ Typing `@` or `~/` at the start of a word opens a list of files and folders: `@w
 - The wheel moves one row per event; events that arrive before the next frame are drawn together.
 - A left-button drag selects conversation text. The selection follows the text when you scroll, dragging past the top or bottom edge scrolls that way, and `ctrl+c` (or `cmd+c` where the terminal passes it) copies it, including rows scrolled off screen. Releasing the button copies nothing.
 - The status line shows model, effort, context use (`8%|1M`), tokens and the session's average output speed (`tok/s`).
+- While this session's tools run processes, the status line also shows each tool's share of the whole machine, CPU then memory (`bash 31%/4% · eval 2%/1%`); `/resources` lists every process. Shared MCP servers, language servers and the daemon itself are not counted.
 - Each turn you start ends with one dim line, `TPS 145.8 tok/s. Cache hit 99.6%, 14.5s`: the turn's output speed from first to last streamed token, the share of its prompt tokens read from the provider's cache, and its whole duration, tools included. A figure that was not measured is left out (speed needs 500 ms of streaming). `transcript.turn_usage = false` hides the line.
 
 ## Limits

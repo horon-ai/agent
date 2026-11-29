@@ -90,7 +90,8 @@ export type RuntimeCommand =
   | "dirs"
   | "mcp"
   | "package_commands"
-  | "package_command";
+  | "package_command"
+  | "resources";
 
 /** How one package command runs: a Markdown template or a child process. */
 export type PackageCommandKind = "template" | "executable";
@@ -132,6 +133,32 @@ export interface PackageCommandOutcome {
   text?: string;
   output?: string;
   data?: unknown;
+}
+
+/**
+ * One process a tool of the session started, counted with its descendants.
+ *
+ * `kind` is `bash`, `background`, `eval`, `mcp` or `monitor`; accept others,
+ * because a later runtime may count another tool. The shares are percentages
+ * of the whole machine: every logical processor together, and installed memory.
+ */
+export interface ToolProcessUsage {
+  kind: string;
+  label: string;
+  pid: number;
+  process_count: number;
+  cpu_percent?: number;
+  memory_bytes: number;
+  memory_percent?: number;
+}
+
+/** The reply to a `resources` runtime command, highest CPU share first. */
+export interface SessionResources {
+  cpu_count?: number;
+  memory_total_bytes?: number;
+  processes: ToolProcessUsage[];
+  /** What the host could not measure: `process_table`, `cpu_count`, `memory_total`. */
+  unavailable?: string[];
 }
 
 export type PermissionDecision = "allow" | "allow_always" | "deny";

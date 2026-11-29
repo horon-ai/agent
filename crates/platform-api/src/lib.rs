@@ -20,12 +20,14 @@ pub mod log;
 pub mod package_child;
 mod power;
 mod process;
+pub mod process_usage;
 pub mod resources;
 mod term;
 
 pub use fs::{FileIds, FileStamp};
 pub use power::{InhibitorState, SleepInhibitor};
 pub use process::{ProcessMemoryFacts, ReadyChild, StopRequest};
+pub use process_usage::{MachineCapacity, ProcessSample, ProcessTreeUsage};
 pub use resources::PlatformResources;
 pub use term::StdinState;
 
@@ -399,6 +401,25 @@ pub trait PlatformAdapter {
 
     /// This process's memory facts for the diagnostic snapshot.
     fn process_memory_facts() -> ProcessMemoryFacts;
+
+    /// Each root process and its live descendants, read in one pass over the
+    /// process table.
+    ///
+    /// The result has one entry per root, in order: `None` when the root is
+    /// gone or this platform cannot read a process table, so a caller can tell
+    /// "nothing measured" from a tree that uses nothing.
+    fn process_tree_usage(roots: &[u32]) -> Vec<Option<ProcessTreeUsage>> {
+        vec![None; roots.len()]
+    }
+
+    /// The processor count and installed memory a share of the machine is
+    /// measured against. Cheap: no child process and no full table walk.
+    fn machine_capacity() -> MachineCapacity {
+        MachineCapacity {
+            logical_cpus: resources::cpu_count(),
+            memory_total_bytes: None,
+        }
+    }
 
     /// Set the short process name the operating system reports for this
     /// process, bounded by what the kernel accepts.

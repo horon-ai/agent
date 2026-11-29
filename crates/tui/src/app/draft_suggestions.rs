@@ -94,3 +94,41 @@ impl App {
         self.ghost_suffix().is_some()
     }
 }
+
+impl App {
+    /// The one-line completion hint drawn under the input, if one applies.
+    ///
+    /// The popup carries the same names with their descriptions, so the hint is
+    /// the fallback for a popup the user closed.
+    pub fn completion_hint(&self) -> Option<String> {
+        let text = self.input.text();
+        let completion = self.commands.complete(&text)?;
+        // A line that already names the command has nothing left to complete,
+        // and naming it again under the draft is noise.
+        if completion.insert == text {
+            return None;
+        }
+        Some(completion.matches.join("  "))
+    }
+
+    /// Bring the slash popup in line with the draft.
+    ///
+    /// Called before the keys are read and before a frame is drawn: both need
+    /// the matches of the draft that is on screen, not of the one before it.
+    pub fn sync_slash(&mut self) {
+        // The list only ever offers the first word of a one-line draft, and a
+        // message being written is neither. The fingerprint is what says the
+        // draft is new: without it this built the whole draft twice on every
+        // keystroke, once before the key and once after, to learn nothing.
+        let fingerprint = self.input.fingerprint();
+        if self.slash.is_synced(fingerprint) {
+            return;
+        }
+        if !self.input.starts_with_slash() || self.input.line_count() != 1 {
+            self.slash.clear_for(fingerprint);
+            return;
+        }
+        let text = self.input.text();
+        self.slash.sync(&self.commands, &text);
+    }
+}

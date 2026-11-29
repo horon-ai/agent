@@ -460,6 +460,7 @@ The bottom line is assembled from named segments. A segment with no data draws n
 | `pending` | A parked approval or question |
 | `elapsed` | How long the running turn has taken, or how long the last turn this client sent took; hidden before the first one |
 | `branch` | The git branch of the working directory as `⑂ name`, or the short commit of a detached head; read from the repository's `HEAD` file, never by starting `git`, and hidden outside a repository |
+| `resources` | Each running tool's share of the machine for the processes this session's tools started, busiest three first, as `bash 31%/4% · eval 2%/1%`: CPU of every logical processor together, then installed memory; hidden while no tool process runs |
 
 `status` is the one segment whose words are not all the client's own. It writes `idle`, `running`, `requires_action` while a prompt waits, and `disconnected` when the connection is gone; it draws the daemon's `generating` as `running` and its `cancelled` restatement of a stopped turn as `idle`; and it shows any other non-empty session status as the daemon sent it, so a word this page does not list can appear there. `attached`, right after the client attaches to a session, is one of those.
 
@@ -467,7 +468,7 @@ The bottom line is assembled from named segments. A segment with no data draws n
 
 | Preset | Left | Right |
 | --- | --- | --- |
-| `default` | `status`, `elapsed`, `model`, `path`, `branch` | `tokens`, `context_pct` |
+| `default` | `status`, `elapsed`, `model`, `path`, `branch` | `resources`, `tokens`, `context_pct` |
 | `minimal` | `model` | `status` |
 | `custom` | Whatever `statusline.left` names | Whatever `statusline.right` names |
 
@@ -475,11 +476,13 @@ The `model` segment carries the reasoning effort the daemon reported for the mod
 
 `usage` and `cost` are opt-in: no preset draws them, and only a custom `statusline.left` or `statusline.right` array can. Both read what the runtime reported, so a metric nobody recorded draws nothing rather than a zero: a provider that omitted cache accounting gets `Σ↑in ↓out` with no cache column, and a daemon without a price table publishes no estimate, which is why `cost` is hidden on this build. Neither one causes a request per frame: the report is read when the client moves to a session and again when the model moves.
 
+`resources` reads the daemon's `resources` runtime command, which lists the processes this session's tools started: a bash command, a background job, the Python kernel of `eval`, an MCP server this session owns alone, and a watched command, each with its descendants. Processes shared between sessions (a pooled MCP server, a language server) and the daemon itself are not counted, because no one session owns them. The segment sums each tool's rows and names the busiest three; `background` is drawn as `bg`, and a share the host cannot measure is drawn as `?`. The client asks once when it first shows a session, so a background job that already runs is drawn on attach, then every two seconds while a turn runs and while the last reading still listed a process; it does not ask while the session is otherwise idle, when the layout does not draw the segment, or after a daemon refused the command. `/resources` prints every process with its command, process count and resident size.
+
 Use `/stats` to show the attached session's recorded input, output and cache tokens, request count, and estimated cost in the transcript. The command reads the same harness report as the status line. Missing figures are shown as `unknown`.
 
 `/session` (or `/session info`) opens a Session Info panel over the conversation (arrow and page keys or the wheel scroll it, `esc`, `q` or `enter` closes it and the conversation is shown as it was) with the attached session in one report: its id, title, folder and status; the provider, model (and the model that served the last answer when a fallback did), reasoning effort and credential; the count of user and assistant messages and tool calls; and the same token and cost lines as `/stats`. A part the daemon cannot answer says so instead of failing the report. `/session delete` starts a new session in the same folder, then permanently deletes the one it left; the daemon refuses to delete a session a client is attached to, so the new session comes first, and a running turn refuses the command. `/session pin` answers that this build keeps no OAuth accounts to pin.
 
-When the line does not fit the terminal, the least important segment is dropped first. Priority runs from `time` (dropped first), `session`, `tokens`, `cost`, `usage`, `branch`, `elapsed`, `context_pct`, `path`, `pending`, `status`, to `model` (dropped last). The last remaining segment stays even when it is wider than the pane, because a clipped model is more useful than an empty line, and what it gives up first is the effort, so the cut lands inside the model name instead of after a separator that names nothing.
+When the line does not fit the terminal, the least important segment is dropped first. Priority runs from `time` (dropped first), `session` and `resources` (one rank; the left side's goes first), `tokens`, `cost`, `usage`, `branch`, `elapsed`, `context_pct`, `path`, `pending`, `status`, to `model` (dropped last). The last remaining segment stays even when it is wider than the pane, because a clipped model is more useful than an empty line, and what it gives up first is the effort, so the cut lands inside the model name instead of after a separator that names nothing.
 
 ## Commands
 
@@ -611,6 +614,8 @@ harness commands:
 ```
 
 Which harness names appear, and how many, is whatever the attached build answers to: the list comes from the daemon on the other end of the socket, not from this page. The commands an installed package supplies sit in that same section under their `/id:command` name, and the section simply has no such rows when the session's packages supply none.
+
+`/resources` prints the processes this session's tools started, one row per process with its tool, CPU and memory share of the whole machine, resident size, process count and command; it answers during a turn, and an idle session says no tool process is running.
 
 `/observations [show|on|off|clear]` manages the daemon's in-memory observation notes for the attached session. Recording starts off. After `/observations on`, it keeps up to 24 recent work and hook rows, folds adjacent repeats, and counts omitted rows. `/observations clear` empties the summary and keeps the recording setting. These notes do not enter model context or saved conversation history.
 

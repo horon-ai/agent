@@ -21,6 +21,7 @@ pub mod ipc;
 mod unix_term;
 
 mod memory;
+mod process_usage;
 mod resources;
 #[path = "../../platform-linux/src/signal.rs"]
 pub mod signal;
@@ -40,8 +41,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use horon_agent_platform_api::{
-    FileIds, FileStamp, PlatformAdapter, PlatformResources, ProcessMemoryFacts, ReadyChild, StdinState, StopRequest,
-    SyncMode,
+    FileIds, FileStamp, MachineCapacity, PlatformAdapter, PlatformResources, ProcessMemoryFacts, ProcessTreeUsage,
+    ReadyChild, StdinState, StopRequest, SyncMode,
 };
 use rustls::ClientConfig;
 
@@ -330,6 +331,14 @@ impl PlatformAdapter for Adapter {
 
     fn process_memory_facts() -> ProcessMemoryFacts {
         memory::process_memory_facts()
+    }
+
+    fn process_tree_usage(roots: &[u32]) -> Vec<Option<ProcessTreeUsage>> {
+        process_usage::process_tree_usage(roots)
+    }
+
+    fn machine_capacity() -> MachineCapacity {
+        process_usage::machine_capacity()
     }
 
     fn set_process_name(name: &str) {
