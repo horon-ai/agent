@@ -152,15 +152,29 @@ fn elapsed_is_shown_in_minutes_at_a_minute_and_over() {
 }
 
 #[test]
-fn a_running_line_names_the_tool_and_its_argument() {
+fn a_running_command_is_drawn_highlighted_under_its_title() {
     let theme = Theme::default();
     let symbols = Symbols::default();
     let rows = lines(&call(r#"{"command":"ls -la"}"#), &theme, symbols, 80);
-    assert_eq!(rows.len(), 2, "a running call draws its title and its closing row");
+    assert_eq!(
+        rows.len(),
+        3,
+        "a running command draws its title, its command and its closing row"
+    );
     let title = row_text(&rows[0]);
-    assert!(title.starts_with("╭─ ◐ bash ls -la "), "{title:?}");
+    assert!(title.starts_with("╭─ ◐ bash "), "{title:?}");
+    assert!(!title.contains("ls -la"), "the command stayed in the title: {title:?}");
     assert!(title.ends_with('╮'), "{title:?}");
-    let foot = row_text(&rows[1]);
+    assert!(row_text(&rows[1]).contains("$ ls -la"), "{:?}", row_text(&rows[1]));
+    let program = rows[1]
+        .spans
+        .iter()
+        .find(|span| span.content == "ls")
+        .expect("the program has its own span");
+    assert_eq!(program.style.fg, Some(theme.core.accent));
+    // The running card is boxed in the running colour.
+    assert_eq!(rows[0].spans[0].style.fg, Some(theme.transcript.tool_running));
+    let foot = row_text(&rows[2]);
     assert!(foot.starts_with("╰─ running "), "{foot:?}");
 }
 
@@ -601,10 +615,11 @@ fn a_toolbox_run_is_drawn_as_the_tool_it_ran_under_its_intent() {
     assert!(!title.contains("toolbox"), "{title:?}");
 
     // The intent on the call itself leads the title of a direct call too.
-    let direct = call(r#"{"command":"cargo test","intent":"Running the tests"}"#);
+    let mut direct = call(r#"{"command":"cargo test","intent":"Running the tests"}"#);
+    direct.state = ToolState::Done;
     let title = row_text(&lines(&direct, &theme, symbols, 80)[0]);
     assert!(
-        title.starts_with("╭─ ◐ Running the tests · bash cargo test "),
+        title.starts_with("╭─ ✓ Running the tests · bash cargo test "),
         "{title:?}"
     );
 

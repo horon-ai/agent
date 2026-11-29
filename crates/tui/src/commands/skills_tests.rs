@@ -309,8 +309,8 @@ fn tab_on_a_skill_row_makes_a_block_that_the_send_turns_into_its_address() {
     assert_eq!(app.slash.selected_name(), Some("skill:demo-review"));
     assert!(press(&mut app, KeyCode::Tab).is_none());
     assert_eq!(
-        app.attachments.skill(),
-        Some("demo-review"),
+        app.attachments.skills(),
+        ["demo-review"],
         "the skill did not become a block"
     );
     assert!(app.input.is_empty(), "the block left its address in the draft");
@@ -334,6 +334,47 @@ fn tab_on_a_skill_row_makes_a_block_that_the_send_turns_into_its_address() {
         ))
     );
     assert!(app.attachments.is_empty(), "the send left the block in the draft");
+}
+
+#[test]
+fn a_skill_address_typed_after_words_becomes_one_more_block() {
+    let mut app = app_with(registry_with(&[]));
+    app.show_skills(vec![
+        reported("demo-notes", "write notes"),
+        reported("demo-review", "review a diff"),
+    ]);
+    for character in "/skill:demo-n".chars() {
+        assert!(press(&mut app, KeyCode::Char(character)).is_none());
+    }
+    assert!(press(&mut app, KeyCode::Tab).is_none());
+    for character in "check /skill:demo-r".chars() {
+        assert!(press(&mut app, KeyCode::Char(character)).is_none());
+    }
+    assert!(app.slash.is_open(), "an address after words did not open the list");
+    assert_eq!(app.slash.selected_name(), Some("skill:demo-review"));
+    // `enter` takes the row: an address inside the draft is never sent as typed.
+    assert!(press(&mut app, KeyCode::Enter).is_none());
+    assert_eq!(app.attachments.skills(), ["demo-notes", "demo-review"]);
+    assert_eq!(app.input.text(), "check ", "the address stayed in the text");
+    for character in "main".chars() {
+        assert!(press(&mut app, KeyCode::Char(character)).is_none());
+    }
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Some(Action::Send(
+            "Read skill://demo-notes and skill://demo-review and follow their instructions for this request: check main"
+                .to_string()
+        ))
+    );
+}
+
+#[test]
+fn a_second_address_that_names_no_skill_is_refused() {
+    let state = registry_with(&[("demo", "the only skill")]);
+    assert_eq!(
+        state.resolve("/skill:demo /skill:nope fix it"),
+        Invocation::Error("unknown skill `nope`; /skills lists them".to_string())
+    );
 }
 
 #[test]

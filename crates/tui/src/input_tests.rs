@@ -15,7 +15,7 @@ fn typed(text: &str) -> Input {
 
 /// The one row a single-line draft draws, and the caret's cell in it.
 fn row(input: &Input, width: u16) -> (String, u16) {
-    let view = input.view(width, 8);
+    let view = input.view(width, 8, 0);
     assert_eq!(view.rows.len(), 1, "a single line draws one row");
     (view.rows[0].clone(), view.cursor_cell)
 }
@@ -117,7 +117,7 @@ fn zero_width_window_shows_nothing() {
 #[test]
 fn empty_draft_draws_one_empty_row() {
     let input = Input::new();
-    let view = input.view(20, 8);
+    let view = input.view(20, 8, 0);
     assert_eq!(view.rows, vec![String::new()]);
     assert_eq!((view.cursor_row, view.cursor_cell), (0, 0));
 }
@@ -130,7 +130,7 @@ fn newline_splits_the_draft_into_rows() {
     assert_eq!(input.text(), "first\nsecond");
     assert_eq!(input.line_count(), 2);
     assert_eq!(input.line_of_cursor(), 1);
-    let view = input.view(20, 8);
+    let view = input.view(20, 8, 0);
     assert_eq!(view.rows, vec!["first".to_string(), "second".to_string()]);
     assert_eq!((view.cursor_row, view.cursor_cell), (1, 6));
 }
@@ -138,7 +138,7 @@ fn newline_splits_the_draft_into_rows() {
 #[test]
 fn the_pane_follows_the_caret_and_stops_at_the_cap() {
     let mut input = typed("one\ntwo\nthree\nfour\nfive\nsix");
-    let view = input.view(20, 3);
+    let view = input.view(20, 3, 0);
     assert_eq!(
         view.rows,
         vec!["four".to_string(), "five".to_string(), "six".to_string()]
@@ -146,7 +146,7 @@ fn the_pane_follows_the_caret_and_stops_at_the_cap() {
     assert_eq!(view.cursor_row, 2, "the caret's line is the last one shown");
     // Walking back one line scrolls the window with the caret.
     assert!(input.up());
-    let view = input.view(20, 3);
+    let view = input.view(20, 3, 0);
     assert_eq!(
         view.rows,
         vec!["three".to_string(), "four".to_string(), "five".to_string()]
@@ -157,7 +157,7 @@ fn the_pane_follows_the_caret_and_stops_at_the_cap() {
     for _ in 0..5 {
         input.up();
     }
-    let view = input.view(20, 6);
+    let view = input.view(20, 6, 0);
     assert_eq!(view.rows.len(), 6);
     assert_eq!(view.cursor_row, 0);
 }
@@ -169,7 +169,7 @@ fn a_paste_keeps_its_line_breaks_and_is_one_edit() {
     assert_eq!(input.text(), "xa\nb\nc");
     assert_eq!(input.line_count(), 3);
     assert_eq!(input.cursor(), 6, "the cursor lands after the pasted text");
-    let view = input.view(10, 8);
+    let view = input.view(10, 8, 0);
     assert_eq!(view.rows, vec!["xa".to_string(), "b".to_string(), "c".to_string()]);
 }
 
@@ -262,17 +262,17 @@ fn a_wide_character_never_straddles_the_edge() {
     // stays empty and the caret stays inside, rather than half a character
     // being drawn and the caret landing past the pane.
     let input = typed("한");
-    let view = input.view(1, 8);
+    let view = input.view(1, 8, 0);
     assert_eq!(view.rows, vec![String::new()]);
     assert_eq!(view.cursor_cell, 0);
     // With room for the syllable and the caret, it is drawn whole.
-    let view = input.view(3, 8);
+    let view = input.view(3, 8, 0);
     assert_eq!(view.rows, vec!["한".to_string()]);
     assert_eq!(view.cursor_cell, 2);
     // Every width keeps the caret inside the pane.
     let input = typed("a한글b");
     for width in 1..=8 {
-        let view = input.view(width, 8);
+        let view = input.view(width, 8, 0);
         assert!(
             usize::from(view.cursor_cell) < usize::from(width),
             "the caret left a {width}-cell pane: {}",
@@ -287,14 +287,14 @@ fn a_five_thousand_line_paste_stays_a_bounded_view() {
     let pasted: String = (0..5_000).map(|line| format!("line {line}\n")).collect();
     input.insert_text(&pasted);
     assert_eq!(input.line_count(), 5_001, "the trailing newline starts one more");
-    let view = input.view(40, 8);
+    let view = input.view(40, 8, 0);
     assert_eq!(view.rows.len(), 8, "only the pane's rows are built");
     assert_eq!(view.cursor_row, 7);
     assert_eq!(view.rows[7], "");
     // The index still describes the buffer after a large insert.
     input.up();
     assert_eq!(input.line_of_cursor(), 4_999);
-    let view = input.view(40, 8);
+    let view = input.view(40, 8, 0);
     assert_eq!(view.rows[7], "line 4999");
 }
 
@@ -352,9 +352,14 @@ fn decomposed_hangul_is_one_stop() {
 #[test]
 fn a_click_places_the_caret_on_the_cell_it_covered() {
     let mut input = typed("한글\nab");
-    let view = input.view(10, 8);
+    let view = input.view(10, 8, 0);
     assert_eq!(view.rows.len(), 2);
-    let pane = Placement { x: 2, y: 5, lead: 2 };
+    let pane = Placement {
+        x: 2,
+        y: 5,
+        lead: 2,
+        first_lead: 0,
+    };
     input.note_view(pane, &view);
     // The text starts at column 4, the pane's column 2 plus the two-cell
     // marker: cells 4 and 5 are `한`, cells 6 and 7 are `글`. A cell inside the
@@ -375,10 +380,37 @@ fn a_click_places_the_caret_on_the_cell_it_covered() {
 }
 
 #[test]
+fn only_the_first_line_gives_its_room_to_the_blocks() {
+    let mut input = typed("abcdefgh\nabcdefgh");
+    // The caret is on the second line, so both lines are drawn from their
+    // start: the first is four cells narrower, the second keeps the width.
+    let view = input.view(10, 8, 4);
+    assert_eq!(view.rows, vec!["abcdef".to_string(), "abcdefgh".to_string()]);
+    let pane = Placement {
+        x: 0,
+        y: 0,
+        lead: 2,
+        first_lead: 4,
+    };
+    input.note_view(pane, &view);
+    // The first line's text starts after the marker and the blocks, the
+    // second's after the marker alone.
+    assert!(input.place_caret(8, 0));
+    assert_eq!(input.cursor(), 2);
+    assert!(input.place_caret(4, 1));
+    assert_eq!(input.cursor(), 11);
+}
+
+#[test]
 fn a_click_outside_the_drawn_rows_does_nothing() {
     let mut input = typed("text");
-    let view = input.view(20, 8);
-    let pane = Placement { x: 0, y: 4, lead: 2 };
+    let view = input.view(20, 8, 0);
+    let pane = Placement {
+        x: 0,
+        y: 4,
+        lead: 2,
+        first_lead: 0,
+    };
     input.note_view(pane, &view);
     assert!(!input.place_caret(3, 3), "above the pane");
     assert!(!input.place_caret(3, 5), "below its one row");
@@ -387,15 +419,20 @@ fn a_click_outside_the_drawn_rows_does_nothing() {
 #[test]
 fn a_click_needs_the_frame_that_drew_the_text() {
     let mut input = typed("text");
-    let view = input.view(20, 8);
-    let pane = Placement { x: 0, y: 4, lead: 2 };
+    let view = input.view(20, 8, 0);
+    let pane = Placement {
+        x: 0,
+        y: 4,
+        lead: 2,
+        first_lead: 0,
+    };
     input.note_view(pane, &view);
     input.insert('!');
     assert!(
         !input.place_caret(4, 4),
         "the edit has not been drawn, so its cells are unknown"
     );
-    let view = input.view(20, 8);
+    let view = input.view(20, 8, 0);
     input.note_view(pane, &view);
     assert!(input.place_caret(4, 4));
     assert_eq!(input.cursor(), 2);
@@ -406,10 +443,15 @@ fn a_narrow_pane_never_shows_or_hits_half_a_cluster() {
     // Three cells of text in a two-cell pane scroll under the caret: whole
     // clusters leave the row, so the mark is not drawn without its letter.
     let mut input = typed("e\u{301}fg");
-    let view = input.view(2, 8);
+    let view = input.view(2, 8, 0);
     assert_eq!(view.rows, vec!["g".to_string()]);
     assert_eq!(view.cursor_cell, 1);
-    let pane = Placement { x: 0, y: 0, lead: 1 };
+    let pane = Placement {
+        x: 0,
+        y: 0,
+        lead: 1,
+        first_lead: 0,
+    };
     input.note_view(pane, &view);
     assert!(input.place_caret(1, 0));
     assert_eq!(input.cursor(), 3, "the row starts at `g`");
@@ -417,23 +459,28 @@ fn a_narrow_pane_never_shows_or_hits_half_a_cluster() {
     assert_eq!(input.cursor(), 4, "and a click past it ends the line");
     // A wide syllable that does not fit is not drawn either.
     let input = typed("한");
-    assert_eq!(input.view(1, 8).rows, vec![String::new()]);
+    assert_eq!(input.view(1, 8, 0).rows, vec![String::new()]);
 }
 
 #[test]
 fn a_resize_keeps_the_caret_on_the_same_cluster() {
     let mut input = typed("한글");
-    let narrow = input.view(3, 8);
+    let narrow = input.view(3, 8, 0);
     assert_eq!(narrow.rows, vec!["글".to_string()]);
     assert_eq!((narrow.cursor_row, narrow.cursor_cell), (0, 2));
-    let pane = Placement { x: 0, y: 0, lead: 1 };
+    let pane = Placement {
+        x: 0,
+        y: 0,
+        lead: 1,
+        first_lead: 0,
+    };
     input.note_view(pane, &narrow);
     // Cells 1 and 2 are `글` in the narrow pane.
     assert!(input.place_caret(2, 0));
     assert_eq!(input.cursor(), 1);
     // The same draft in a wider pane draws both syllables and answers a click
     // on `한` with the boundary before it.
-    let wide = input.view(10, 8);
+    let wide = input.view(10, 8, 0);
     assert_eq!(wide.rows, vec!["한글".to_string()]);
     assert_eq!(wide.cursor_cell, 2, "the caret moved between the syllables");
     input.note_view(pane, &wide);
@@ -524,7 +571,7 @@ fn a_paste_keeps_combining_text_whole_across_line_breaks() {
     assert_eq!(input.text(), "한\ne\u{301}\n\u{1112}\u{1161}\u{11ab}");
     assert_eq!(input.line_count(), 3);
     assert_eq!(input.cursor_column(), 2);
-    let view = input.view(20, 8);
+    let view = input.view(20, 8, 0);
     assert_eq!(view.rows, vec!["한", "e\u{301}", "\u{1112}\u{1161}\u{11ab}"]);
 }
 

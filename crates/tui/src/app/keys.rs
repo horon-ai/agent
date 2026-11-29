@@ -247,12 +247,7 @@ impl App {
                     // `enter` on a row the draft has not spelled out yet takes
                     // that row, as `tab` does; a draft that already names the
                     // chosen command is sent as typed.
-                    keys::ids::APP_SUBMIT
-                        if self
-                            .slash
-                            .selected_name()
-                            .is_some_and(|name| Some(name) != self.slash.needle()) =>
-                    {
+                    keys::ids::APP_SUBMIT if self.slash.enter_takes_row() => {
                         self.complete_selected();
                         return None;
                     }

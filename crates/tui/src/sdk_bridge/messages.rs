@@ -122,12 +122,13 @@ pub enum Command {
     /// list read after a connect or a session change stays quiet for a harness
     /// too old to know the command and reports any other failure once.
     Skills { announce: bool },
-    /// Send the queued messages into the running turn as one soft interrupt.
+    /// Send the queued messages into the running turn as one soft interrupt,
+    /// with the images their `[Image #N]` markers name.
     ///
     /// The messages arrive as one body rather than as a new turn, so the model
     /// reads them mid-turn; the answer echoes the text so the client settles
     /// exactly the messages it held.
-    Steer(String),
+    Steer(String, Vec<(String, String)>),
     /// Continue the last failed run of the attached session.
     ///
     /// The run id is not carried here: only the daemon knows which run ended
@@ -348,7 +349,7 @@ pub(super) fn describe(command: &Command) -> &'static str {
         Command::Export { .. } => "could not write the HTML report",
         Command::CancelBackgroundTerminal(_) => "could not cancel the background terminal",
         Command::DaemonSettings => "could not read the daemon settings",
-        Command::Steer(_) => "could not send the queued messages into the turn",
+        Command::Steer(..) => "could not send the queued messages into the turn",
         Command::SetTodoStatus { .. } => "could not change the todo list",
         Command::NewSession { .. } => "could not start a new session",
         Command::Attach(_) => "could not attach to the session",

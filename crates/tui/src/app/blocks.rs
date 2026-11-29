@@ -1,27 +1,142 @@
-//! Taking a popup row into the draft, and attaching images to it.
+//! The popup over the draft: what the draft before the caret opens it for,
+//! taking its row into the draft, and attaching images.
 
 use super::App;
 
 impl App {
-    /// Take the command the popup has selected.
+    /// Bring the slash popup in line with the draft.
     ///
-    /// The whole line becomes the command, so nothing of the old prefix
-    /// survives to be sent as an argument the user did not type. A command is
-    /// followed by a space, which closes the popup and leaves the caret where
-    /// its arguments go; a skill becomes a block before the draft instead, so
-    /// the line is free for the request.
+    /// Called before the keys are read and before a frame is drawn: both need
+    /// the matches of the draft that is on screen, not of the one before it.
+    pub fn sync_slash(&mut self) {
+        // A skill address or a path mention just before the caret opens its
+        // own list wherever it was typed. The token is read from a bounded
+        // window before the caret, and the list is only rebuilt when the token
+        // changed, so a frame that draws the same draft reads no directory.
+        if let Some(token) = self.mention_token() {
+            if token.kind != crate::mentions::Kind::Path {
+                self.mention_index = None;
+            }
+            if self.slash.token() != Some(&token) {
+                let matches = match token.kind {
+                    crate::mentions::Kind::Skill => crate::mentions::skill_matches(&self.commands.entries(), &token),
+                    crate::mentions::Kind::Path => self.path_matches(&token),
+                };
+                self.slash.sync_token(token, matches);
+            }
+            return;
+        }
+        self.mention_index = None;
+        // The list only ever offers the first word of a one-line draft, and a
+        // message being written is neither. The fingerprint is what says the
+        // draft is new: without it this built the whole draft twice on every
+        // keystroke, once before the key and once after, to learn nothing.
+        let fingerprint = self.input.fingerprint();
+        if self.slash.is_synced(fingerprint) {
+            return;
+        }
+        if !self.input.starts_with_slash() || self.input.line_count() != 1 {
+            self.slash.clear_for(fingerprint);
+            return;
+        }
+        let text = self.input.text();
+        self.slash.sync(&self.commands, &text);
+    }
+
+    /// The token before the caret that opens its own list, when this client
+    /// may offer one.
+    ///
+    /// A skill address that is the whole one-line draft is a command line, and
+    /// the command list offers it. A path mention needs the folder it names on
+    /// this machine: `@` the session's workspace, `~/` the home directory of a
+    /// session this client's own daemon runs.
+    fn mention_token(&self) -> Option<crate::mentions::Token> {
+        let (offset, before, line_start) = self.input.before_cursor(crate::mentions::TOKEN_WINDOW);
+        let token = crate::mentions::token_at(&before, offset, line_start)?;
+        let offered = match (token.kind, token.root) {
+            (crate::mentions::Kind::Skill, _) => token.start != 0 || self.input.line_count() != 1,
+            (crate::mentions::Kind::Path, crate::mentions::Root::Workspace) => {
+                self.workspace_is_local && self.workspace_known && self.cwd.is_some()
+            }
+            (crate::mentions::Kind::Path, crate::mentions::Root::Home) => {
+                self.workspace_is_local && self.home.is_some()
+            }
+        };
+        offered.then_some(token)
+    }
+
+    /// The files and folders a path mention offers.
+    ///
+    /// The workspace is walked once, on the first bare word after `@`, and the
+    /// walk is kept while the mention stays open.
+    fn path_matches(&mut self, token: &crate::mentions::Token) -> Vec<crate::commands::Entry> {
+        let root = match token.root {
+            crate::mentions::Root::Workspace => self.cwd.as_deref(),
+            crate::mentions::Root::Home => self.home.as_deref(),
+        };
+        let Some(root) = root.map(std::path::PathBuf::from) else {
+            return Vec::new();
+        };
+        if crate::mentions::searches(token) && self.mention_index.as_ref().is_none_or(|index| index.root() != root) {
+            self.mention_index = Some(crate::mentions::Index::build(&root));
+        }
+        crate::mentions::path_matches(token, &root, self.mention_index.as_ref())
+    }
+
+    /// Take the row the popup has selected.
+    ///
+    /// A command replaces the whole line, so nothing of the old prefix
+    /// survives to be sent as an argument the user did not type, and is
+    /// followed by a space that closes the popup and leaves the caret where its
+    /// arguments go. A skill becomes one more block before the draft instead,
+    /// and its typed address leaves the text, wherever in the draft it was
+    /// typed. A path replaces the token it completes.
     pub(crate) fn complete_selected(&mut self) -> bool {
         let Some(name) = self.slash.selected_name().map(str::to_string) else {
             return false;
         };
         self.history.reset();
         self.path_cycle = None;
-        match name.strip_prefix("skill:") {
-            Some(skill) => {
-                self.attachments.set_skill(skill);
-                self.input.clear();
+        match self.slash.token().cloned() {
+            Some(token) if token.kind == crate::mentions::Kind::Path => {
+                let (text, back) = crate::mentions::render(&token, &name);
+                // An open quote the token sits in is replaced with it, and a
+                // space already after the token is taken by the one the path
+                // brings rather than doubled.
+                let mut end = token.end;
+                if token.quoted && self.input.char_at(end) == Some('"') {
+                    end += 1;
+                }
+                if text.ends_with(' ') && self.input.char_at(end) == Some(' ') {
+                    end += 1;
+                }
+                self.input.replace_range(token.start, end, &text, back);
             }
-            None => self.input.set_text(&format!("/{name} ")),
+            Some(token) => {
+                if let Some(skill) = name.strip_prefix("skill:") {
+                    self.attachments.add_skill(skill);
+                }
+                // The address leaves the text with one of the spaces around
+                // it, so the words on either side stay one space apart.
+                let mut end = token.end;
+                let space_before = token.start == 0
+                    || token
+                        .start
+                        .checked_sub(1)
+                        .and_then(|index| self.input.char_at(index))
+                        .is_some_and(char::is_whitespace);
+                if space_before && self.input.char_at(end) == Some(' ') {
+                    end += 1;
+                }
+                self.input.replace_range(token.start, end, "", 0);
+            }
+            None => match name.strip_prefix("skill:") {
+                Some(skill) => {
+                    self.attachments.add_skill(skill);
+                    self.input.clear();
+                }
+                None => self.input.set_text(&format!("/{name} ")),
+            },
         }
         self.sync_slash();
         true

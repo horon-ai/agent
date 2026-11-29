@@ -185,7 +185,12 @@ pub(crate) fn dispatch(app: &mut App, commands: &std::sync::mpsc::Sender<Command
             let images = app.attachments.images_for(&text);
             Command::Text(text, images)
         }
-        Action::Steer(text) => Command::Steer(text),
+        // A queued message keeps its images when it joins the running turn:
+        // the markers in the text name them exactly as in a send.
+        Action::Steer(text) => {
+            let images = app.attachments.images_for(&text);
+            Command::Steer(text, images)
+        }
         Action::Cancel => Command::Cancel,
         Action::Retry => Command::Retry,
         Action::CancelBackgroundTerminal(call_id) => Command::CancelBackgroundTerminal(call_id),

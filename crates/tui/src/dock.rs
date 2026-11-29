@@ -1,5 +1,6 @@
 //! The pieces drawn around the conversation: the scrollbar in its rightmost
-//! column, and the messages waiting for the running turn above the status line.
+//! column, the messages waiting for the running turn above the status line,
+//! and the rows of the draft.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -16,6 +17,66 @@ const MAX_QUEUE_ROWS: usize = 3;
 /// without a queue.
 pub(crate) fn queue_rows(queued: usize) -> u16 {
     u16::try_from(queued.min(MAX_QUEUE_ROWS)).unwrap_or(0)
+}
+
+/// What the draft's rows are drawn with.
+pub(crate) struct DraftLook<'a> {
+    /// The prompt marker and the gap after it, drawn on the first row.
+    pub marker: &'a str,
+    /// The cells the marker and its gap take; every other row is padded to it.
+    pub lead: u16,
+    /// The cells a row has for its text after the lead.
+    pub text_width: u16,
+    /// The draft's blocks, drawn before the text of its first line.
+    pub chips: &'a [Span<'static>],
+    /// The cells the blocks take.
+    pub first_lead: u16,
+    /// The suggested rest of the draft, drawn after the caret.
+    pub ghost: Option<&'a str>,
+}
+
+/// One row per visible line of the draft.
+///
+/// Only the first row carries the prompt marker, and only the draft's first
+/// line carries the blocks, as spans ahead of its text: every other row is
+/// padded past the marker, so the text lines up under itself and not under the
+/// blocks.
+pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>, theme: &Theme) -> Vec<Line<'a>> {
+    let padding = " ".repeat(usize::from(look.lead));
+    view.rows
+        .iter()
+        .enumerate()
+        .map(|(row, text)| {
+            let blocks = view.first_line + row == 0;
+            let mut spans = if row == 0 {
+                vec![Span::styled(look.marker, Style::default().fg(theme.core.accent))]
+            } else {
+                vec![Span::raw(padding.clone())]
+            };
+            if blocks {
+                spans.extend(look.chips.iter().cloned());
+            }
+            spans.push(Span::styled(
+                text.as_str(),
+                Style::default().fg(theme.prompt.prompt_text),
+            ));
+            if row == view.cursor_row
+                && let Some(ghost) = look.ghost
+            {
+                let width = if blocks {
+                    look.text_width.saturating_sub(look.first_lead)
+                } else {
+                    look.text_width
+                };
+                let room = width.saturating_sub(crate::input::text_cells(text));
+                let tail = crate::input::clip_cells_str(ghost, room);
+                if !tail.is_empty() {
+                    spans.push(Span::styled(tail, Style::default().fg(theme.core.muted)));
+                }
+            }
+            Line::from(spans)
+        })
+        .collect()
 }
 
 /// One row per waiting message, oldest first, the last row naming how many
