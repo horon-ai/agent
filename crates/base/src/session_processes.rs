@@ -63,6 +63,17 @@ pub struct ProcessTicket {
     id: u64,
 }
 
+impl ProcessTicket {
+    /// Keep counting the process after its owner lets go of it.
+    ///
+    /// For a process handed to an owner that holds no ticket, such as a
+    /// detached command the background manager adopts by pid: the entry stays
+    /// until a reading finds the process gone.
+    pub fn detach(self) {
+        std::mem::forget(self);
+    }
+}
+
 impl Drop for ProcessTicket {
     fn drop(&mut self) {
         registry().entries.retain(|entry| entry.id != self.id);

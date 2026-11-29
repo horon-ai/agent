@@ -2,6 +2,7 @@ use super::{StdinInputRequest, Tool, ToolContext, ToolEffects, ToolOutput};
 use super::{bash_interceptor, git_guard};
 use crate::background::TaskResult;
 use crate::bus::{BackgroundTaskProgress, BackgroundTaskProgressKind, BackgroundTaskProgressSource};
+use crate::session_processes::ToolProcessKind as ProcessKind;
 use crate::util::truncate_str;
 use anyhow::Result;
 use async_trait::async_trait;
@@ -1134,6 +1135,10 @@ mod utf8_truncation_tests;
 #[path = "bash_notify_tests.rs"]
 mod notify_tests;
 
+#[cfg(all(test, not(windows)))]
+#[path = "bash_resource_tests.rs"]
+mod resource_tests;
+
 pub struct BashTool {
     disable_pty: bool,
 }
@@ -1821,7 +1826,13 @@ impl BashTool {
             child: Some(child),
             bridge_pid: bridged.then_some(child_pid),
         };
+        // Counted toward the session until the work task ends, including after
+        // a timeout hands the still-running task to the background manager.
+        let resource_ticket = (child_pid != 0).then(|| {
+            crate::session_processes::register(&ctx.session_id, child_pid, ProcessKind::Bash, &params.command)
+        });
         let mut work_handle: tokio::task::JoinHandle<Result<ToolOutput>> = tokio::spawn(async move {
+            let _resource_ticket = resource_ticket;
             let stdout_task = tokio::spawn(stream::collect_output(stdout_handle, stdout_progress, stdout_stream));
 
             let stderr_task = tokio::spawn(stream::collect_output(stderr_handle, stderr_progress, stderr_stream));
@@ -2059,6 +2070,8 @@ impl BashTool {
 
         let mut child = horon_agent_platform::spawn_detached(&mut cmd)?;
         let pid = child.id();
+        let resource_ticket =
+            crate::session_processes::register(&ctx.session_id, pid, ProcessKind::Bash, &params.command);
         let shutdown_signal = ctx.graceful_shutdown_signal.clone();
         // The detached child is checked by polling, because its exit has to be
         // seen without holding a handle a reload would lose. Most commands end
@@ -2100,6 +2113,8 @@ impl BashTool {
                         params.wake,
                     )
                     .await;
+                // The manager adopts the pid, not this ticket.
+                resource_ticket.detach();
                 // Detached commands write straight to the output file, so no
                 // in-process reader sees their output. Follow the file to keep
                 // the task's progress bar live.
@@ -2153,6 +2168,7 @@ impl BashTool {
                         params.wake,
                     )
                     .await;
+                resource_ticket.detach();
                 spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
                 let output = format!(
                     "Command continued in background due to reload.\n\nTask ID: {}\nOutput file: {}\nStatus file: {}\n\nUse `bg` with action=\"wait\" and task_id=\"{}\" after reload to wait for completion or the next progress checkpoint.",
@@ -2277,6 +2293,9 @@ impl BashTool {
                         .map_err(|e| anyhow::anyhow!("Failed to spawn command: {}", e))?;
                     drop(cmd);
                     let mut process_group_guard = horon_agent_platform::process::ProcessGroupGuard::new(child.id());
+                    let _resource_ticket = child.id().map(|pid| {
+                        crate::session_processes::register(&session_id_env, pid, ProcessKind::Background, &command)
+                    });
                     // Record the pid so `bg cancel` can signal the group before
                     // it drops this future; without it a cancelled command's
                     // children keep running orphaned.

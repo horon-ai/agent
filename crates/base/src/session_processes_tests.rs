@@ -58,6 +58,15 @@ fn dropping_the_ticket_forgets_the_process() {
 }
 
 #[test]
+fn a_detached_ticket_keeps_counting_until_the_process_is_gone() {
+    let id = session("detached");
+    register(&id, std::process::id(), ToolProcessKind::Background, "adopted").detach();
+    assert_eq!(snapshot(&id).processes.len(), 1, "detaching keeps the entry");
+    register(&id, u32::MAX - 1, ToolProcessKind::Background, "adopted and exited").detach();
+    assert_eq!(snapshot(&id).processes.len(), 1, "an exited detached root is dropped");
+}
+
+#[test]
 fn a_root_that_is_not_running_is_left_out_and_forgotten() {
     let id = session("gone");
     let ticket = register(&id, u32::MAX - 1, ToolProcessKind::Background, "exited job");
