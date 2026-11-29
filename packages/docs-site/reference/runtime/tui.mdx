@@ -109,7 +109,7 @@ The settings of one process are the registry defaults, then the global file, the
 | `transcript.mouse_scroll` | boolean | `true` | `HORON_TUI_TRANSCRIPT_MOUSE_SCROLL` |
 | `transcript.show_reasoning` | boolean | `false` | `HORON_TUI_TRANSCRIPT_SHOW_REASONING` |
 | `transcript.markdown` | boolean | `true` | `HORON_TUI_TRANSCRIPT_MARKDOWN` |
-| `transcript.turn_usage` | boolean | `false` | `HORON_TUI_TRANSCRIPT_TURN_USAGE` |
+| `transcript.turn_usage` | boolean | `true` | `HORON_TUI_TRANSCRIPT_TURN_USAGE` |
 | `transcript.work_notes` | boolean | `false` | `HORON_TUI_TRANSCRIPT_WORK_NOTES` |
 | `transcript.visual_blocks` | boolean | `true` | `HORON_TUI_TRANSCRIPT_VISUAL_BLOCKS` |
 | `models.shortlist` | array of model IDs | `[]` | `HORON_TUI_MODELS_SHORTLIST` |
@@ -342,7 +342,11 @@ A call the approval gate held is drawn with one short label rather than the daem
 
 A `bash` job with `notify_pattern` displays live process-output notices in the launching session's transcript. Each notice identifies the job and its stdout or stderr stream.
 
-Set `transcript.turn_usage = true` to show elapsed time after each turn you start in this client. The footer also shows total input and output tokens when the provider reports them.
+Each turn you start in this client ends with a footer such as `TPS 145.8 tok/s. Cache hit 99.6%, 14.5s`; `transcript.turn_usage = false` hides it. The client measures it in `crates/tui/src/transcript_turn_usage.rs`:
+
+- `TPS` is the output tokens of the turn's provider calls divided by the time they spent streaming. Each call is timed from its first text, reasoning or tool-argument delta to its last one, so the wait for the first token and the tools are not counted. A call delivered in one delta is left out, and the figure appears only after 500 ms of streaming. Reasoning that a provider bills as output without streaming it raises the figure, because the client has no delta to time it from.
+- `Cache hit` is the cache-read tokens divided by all prompt tokens, added over the turn's calls. When a call's cache counts exceed its `input`, they are added to it (the Anthropic accounting); otherwise `input` already contains them. It is left out when no call reported a cache-read count.
+- The time runs from sending the message to the end of the turn, tools and approval waits included.
 
 The client marks avoidable prompt cache misses after the request that caused them. A marker shows the cause and the approximate number of tokens resent, without prompt text or cache identifiers. A model or provider switch, expiry, or a documented invalidation leaves no marker. Set `[features] kv_cache_miss_notices = false` in the daemon's `config.toml` to turn off the reports.
 

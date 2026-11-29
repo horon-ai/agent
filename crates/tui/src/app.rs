@@ -764,6 +764,7 @@ impl App {
             self.stop_replay("ended by live activity");
         }
         self.throughput.observe(event);
+        self.transcript.measure_turn(event);
         match event {
             ApiEvent::TextDelta { text, message_id, .. } => {
                 self.transcript.text_delta(message_id.as_deref(), text);
@@ -1051,8 +1052,6 @@ impl App {
                         cache_creation: *cache_creation_input,
                     },
                 });
-                // The turn footer totals all provider calls in this turn.
-                self.transcript.note_usage(*input, *output);
             }
             // The daemon classifies one miss per completed provider request and
             // reports it right after that request's usage, so the mark lands

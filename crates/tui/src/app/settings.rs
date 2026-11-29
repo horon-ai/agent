@@ -70,7 +70,7 @@ impl App {
         // The footer is drawn when the turn ends, so this value is what the
         // turn in progress will use: a switch flipped mid-turn applies to it.
         self.transcript
-            .set_turn_usage(settings.boolean("transcript.turn_usage").unwrap_or(false));
+            .set_turn_usage(settings.boolean("transcript.turn_usage").unwrap_or(true));
         // The setting is a number, so it can hold a `-1` that is not a row
         // count: anything that does not fit falls back to the default instead
         // of reading as "hide the preview".

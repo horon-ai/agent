@@ -411,12 +411,12 @@ pub const REGISTRY: &[SettingSpec] = &[
         id: "transcript.turn_usage",
         kind: SettingKind::Bool,
         env: "HORON_TUI_TRANSCRIPT_TURN_USAGE",
-        default: DefaultValue::Bool(false),
+        default: DefaultValue::Bool(true),
         ui: UiMeta {
             tab: "Transcript",
             group: "Content",
             label: "Turn usage",
-            description: "Show each completed turn's elapsed time and token usage under it; off hides the footer.",
+            description: "Show each completed turn's speed, cache hit rate and elapsed time under it; off hides the footer.",
         },
     },
     SettingSpec {

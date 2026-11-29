@@ -15,6 +15,8 @@ pub use recording::{OUTPUT_NOT_RECORDED, WARNING_NOT_RECORDED};
 
 #[path = "transcript_turn_usage.rs"]
 mod turn_usage;
+use turn_usage::Turn;
+pub use turn_usage::TurnMetrics;
 
 #[path = "transcript_a2ui.rs"]
 mod a2ui_ops;
@@ -148,22 +150,6 @@ impl ToolCall {
     }
 }
 
-/// What one completed turn cost, drawn under its last line.
-///
-/// The figures are taken once, when the turn ends, and kept with the item: the
-/// renderer never reads a clock or asks the turn again, so a frame costs the
-/// same whether or not the footer is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TurnMetrics {
-    /// Wall time from the message being sent to the turn ending, in
-    /// milliseconds.
-    pub elapsed_ms: u64,
-    /// Input and output tokens the turn's provider calls reported, added
-    /// together. `None` when no call reported usage, which is not the same as
-    /// a turn that spent none.
-    pub tokens: Option<(u64, u64)>,
-}
-
 /// One line of conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
@@ -194,7 +180,7 @@ pub enum Item {
     Report(Box<crate::report::Report>),
     /// Read-only A2UI surface fallback card.
     A2ui(Box<crate::a2ui::A2uiCard>),
-    /// What one completed turn cost, drawn under it when
+    /// A completed turn's time, speed and cache use, drawn under it when
     /// `transcript.turn_usage` is on.
     TurnUsage(TurnMetrics),
     /// A request boundary the provider had to serve without its cached prefix.
@@ -366,7 +352,7 @@ pub struct Transcript {
     /// ending. `None` when the client is not the one measuring, which is why a
     /// turn another surface started draws no footer.
     turn: Option<Turn>,
-    /// Whether a finished turn's time and usage are drawn, as
+    /// Whether a finished turn's footer is drawn, as
     /// `transcript.turn_usage` resolves.
     turn_usage: bool,
     /// How long the last turn this client measured took, for the status line.
@@ -379,23 +365,6 @@ struct Start {
     call_id: String,
     name: String,
     at: Instant,
-}
-
-/// The turn in progress, while the client is measuring it.
-#[derive(Debug)]
-struct Turn {
-    /// When the message was handed to the harness.
-    started: Instant,
-    /// Input tokens the turn's provider calls reported so far.
-    ///
-    /// Added as they arrive rather than read as a difference of session totals,
-    /// so a counter that resets or moves backwards can never subtract here.
-    input: u64,
-    /// Output tokens the turn's provider calls reported so far.
-    output: u64,
-    /// Whether any call reported usage. A turn that reported none draws no
-    /// token field rather than a misleading zero.
-    reported: bool,
 }
 
 impl Default for Transcript {
