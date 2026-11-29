@@ -1,0 +1,159 @@
+//! Process tree CPU time and resident size through `libproc`.
+//!
+//! `proc_listchildpids` walks the tree one parent at a time, so a read costs a
+//! call per process in the tree rather than one per process on the machine.
+//! `proc_pidinfo(PROC_PIDTASKINFO)` then reports each process's resident size
+//! and its user and system time. Those times are in Mach absolute-time units,
+//! which are nanoseconds on Intel but not on Apple silicon, so they are scaled
+//! by `mach_timebase_info` before they leave this module.
+
+use std::mem::MaybeUninit;
+use std::sync::OnceLock;
+
+use horon_agent_platform_api::process_usage::TREE_PROCESS_CAP;
+use horon_agent_platform_api::{MachineCapacity, ProcessSample, ProcessTreeUsage, resources};
+
+/// Children one `proc_listchildpids` call can return before the buffer grows.
+const CHILD_BUFFER: usize = 256;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct TimebaseInfo {
+    numer: u32,
+    denom: u32,
+}
+
+// `mach_timebase_info` is a stable libSystem entry point that `libc` marks as
+// deprecated in favour of the `mach2` crate. Declaring it here avoids a
+// dependency for one call and keeps the build warning-free, as `resources.rs`
+// does for `mach_host_self`.
+unsafe extern "C" {
+    fn mach_timebase_info(info: *mut TimebaseInfo) -> libc::c_int;
+}
+
+/// The Mach time scale as `(numer, denom)`, read once.
+fn timebase() -> Option<(u64, u64)> {
+    static TIMEBASE: OnceLock<Option<(u64, u64)>> = OnceLock::new();
+    *TIMEBASE.get_or_init(|| {
+        let mut info = TimebaseInfo::default();
+        // SAFETY: `info` is a valid, writable `mach_timebase_info_data_t`.
+        let rc = unsafe { mach_timebase_info(&mut info) };
+        (rc == 0 && info.denom != 0).then(|| (u64::from(info.numer), u64::from(info.denom)))
+    })
+}
+
+/// Mach absolute-time units converted to nanoseconds.
+fn mach_to_ns(units: u64, (numer, denom): (u64, u64)) -> u64 {
+    let nanos = u128::from(units) * u128::from(numer) / u128::from(denom);
+    u64::try_from(nanos).unwrap_or(u64::MAX)
+}
+
+/// The direct children of `pid`.
+fn children(pid: u32) -> Vec<u32> {
+    let Ok(parent) = libc::pid_t::try_from(pid) else {
+        return Vec::new();
+    };
+    let mut capacity = CHILD_BUFFER;
+    loop {
+        let mut buffer = vec![0 as libc::pid_t; capacity];
+        let bytes = libc::c_int::try_from(capacity * std::mem::size_of::<libc::pid_t>()).unwrap_or(libc::c_int::MAX);
+        // SAFETY: `buffer` holds `capacity` zeroed pids and `bytes` is exactly
+        // its length in bytes, which is the size the call may write.
+        let returned = unsafe { libc::proc_listchildpids(parent, buffer.as_mut_ptr().cast::<libc::c_void>(), bytes) };
+        let Ok(returned) = usize::try_from(returned) else {
+            return Vec::new();
+        };
+        // Releases disagree on whether the result counts pids or bytes; the
+        // buffer started zeroed and no child has pid 0, so reading up to the
+        // smaller of the two and dropping zeros is right either way.
+        let filled = returned.min(capacity);
+        if filled == capacity && capacity < TREE_PROCESS_CAP {
+            capacity *= 4;
+            continue;
+        }
+        return buffer[..filled]
+            .iter()
+            .filter_map(|&child| u32::try_from(child).ok().filter(|child| *child != 0))
+            .collect();
+    }
+}
+
+/// One process's CPU time and resident size, or `None` when it cannot be read.
+fn sample(pid: u32, scale: (u64, u64)) -> Option<ProcessSample> {
+    let target = libc::c_int::try_from(pid).ok()?;
+    let mut info = MaybeUninit::<libc::proc_taskinfo>::zeroed();
+    let size = std::mem::size_of::<libc::proc_taskinfo>();
+    // SAFETY: `info` is a correctly sized, zeroed `proc_taskinfo`, and `size`
+    // is exactly its size, which is what `PROC_PIDTASKINFO` requires.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            target,
+            libc::PROC_PIDTASKINFO,
+            0,
+            info.as_mut_ptr().cast::<libc::c_void>(),
+            size as libc::c_int,
+        )
+    };
+    if written != size as libc::c_int {
+        return None;
+    }
+    // SAFETY: `proc_pidinfo` reported that it wrote the full struct.
+    let info = unsafe { info.assume_init() };
+    Some(ProcessSample {
+        pid,
+        cpu_ns: mach_to_ns(info.pti_total_user.saturating_add(info.pti_total_system), scale),
+        rss_bytes: info.pti_resident_size,
+    })
+}
+
+/// Each root and its descendants.
+pub(crate) fn process_tree_usage(roots: &[u32]) -> Vec<Option<ProcessTreeUsage>> {
+    let Some(scale) = timebase() else {
+        return vec![None; roots.len()];
+    };
+    roots
+        .iter()
+        .map(|&root| {
+            let root_sample = sample(root, scale)?;
+            let mut processes = vec![root_sample];
+            let mut walked = vec![root];
+            let mut seen = std::collections::HashSet::from([root]);
+            let mut next = 0;
+            while next < walked.len() && walked.len() < TREE_PROCESS_CAP {
+                let parent = walked[next];
+                next += 1;
+                for child in children(parent) {
+                    if walked.len() >= TREE_PROCESS_CAP || !seen.insert(child) {
+                        continue;
+                    }
+                    walked.push(child);
+                    // A child that exited between the listing and the read is
+                    // simply absent, never a zero.
+                    processes.extend(sample(child, scale));
+                }
+            }
+            Some(ProcessTreeUsage { processes })
+        })
+        .collect()
+}
+
+/// Logical processors and installed memory.
+pub(crate) fn machine_capacity() -> MachineCapacity {
+    let mut total: u64 = 0;
+    let mut size = std::mem::size_of::<u64>();
+    // SAFETY: `total` is a writable `u64` and `size` names its length, which
+    // is the width `hw.memsize` reports.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            (&mut total as *mut u64).cast::<libc::c_void>(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    MachineCapacity {
+        logical_cpus: resources::cpu_count(),
+        memory_total_bytes: (rc == 0 && size == std::mem::size_of::<u64>() && total > 0).then_some(total),
+    }
+}

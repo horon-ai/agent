@@ -2613,7 +2613,11 @@ jobs:
               'directory_sync_is_not_effective_on_windows',
               'resources::tests::snapshot_reports_real_memory_load_and_battery',
               'resources::tests::disk_fact_reads_the_system_volume',
-              'resources::tests::disk_fact_is_skipped_when_no_path_is_asked_for'
+              'resources::tests::disk_fact_is_skipped_when_no_path_is_asked_for',
+              'process_usage::tests::process_usage_reads_this_process_cpu_and_resident_size',
+              'process_usage::tests::process_usage_includes_a_spawned_child',
+              'process_usage::tests::process_usage_reports_a_missing_pid_as_absent',
+              'process_usage::tests::process_usage_machine_capacity_names_processors_and_memory'
             )
             'horon-agent-base::lib::horon_agent_base' = @(
               'import::takeover_tests::takeover_is_refused_before_a_session_is_staged_on_an_unsupported_platform',

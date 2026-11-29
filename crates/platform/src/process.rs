@@ -112,6 +112,22 @@ pub fn process_memory_facts() -> horon_agent_platform_api::ProcessMemoryFacts {
     Current::process_memory_facts()
 }
 
+/// Each root process and its live descendants, read in one pass over the
+/// process table: one entry per root, `None` for a root that is gone or a
+/// platform that cannot read the table.
+pub fn process_tree_usage(roots: &[u32]) -> Vec<Option<horon_agent_platform_api::ProcessTreeUsage>> {
+    Current::process_tree_usage(roots)
+}
+
+/// The processor count and installed memory a share of the machine is
+/// measured against.
+pub fn machine_capacity() -> horon_agent_platform_api::MachineCapacity {
+    Current::machine_capacity()
+}
+
+#[cfg(test)]
+mod process_usage_tests;
+
 /// Set the short process name the operating system reports for this process.
 pub fn set_process_name(name: &str) {
     Current::set_process_name(name);
