@@ -240,6 +240,10 @@
       "count": 1,
       "reason": "the whole test module drives a stdio MCP server through a POSIX shell script."
     },
+    "crates/base/src/mcp/mod.rs": {
+      "count": 1,
+      "reason": "one `#[cfg(all(test, unix))]` declaration selecting the session-resources test module, whose fixture is a stdio MCP server written as a POSIX shell script."
+    },
     "crates/base/src/mcp/oauth_tests.rs": {
       "count": 2,
       "reason": "asserts POSIX mode bits (0600) and symlink/hard-link refusal of the credential store; the platform crates assert the same property on their own OS."

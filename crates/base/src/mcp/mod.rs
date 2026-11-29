@@ -18,6 +18,9 @@ pub mod schema_cache;
 mod sources;
 mod tool;
 
+#[cfg(all(test, unix))]
+mod session_resources_tests;
+
 pub use client::{
     DEFAULT_MCP_REQUEST_TIMEOUT, McpClient, McpHandle, PROMPTS_LIST_CHANGED_NOTIFICATION,
     RESOURCES_LIST_CHANGED_NOTIFICATION, TRANSPORT_CLOSED_NOTIFICATION, request_timeout_for,
