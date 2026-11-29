@@ -124,17 +124,14 @@ fn hidden(call: &crate::transcript::ToolCall, expand: Option<&tool_expand::Frame
 /// Only the figures the turn measured are drawn: one whose calls reported no
 /// usage shows its time alone, and a zero never stands in for a missing count.
 fn turn_usage(metrics: &TurnMetrics, look: &Look<'_>) -> Vec<Indented> {
-    use std::fmt::Write as _;
-
     let mut text = String::with_capacity(48);
     if let Some((tokens, ms)) = metrics.speed {
         let per_second = tokens as f64 * 1000.0 / ms as f64;
-        // `fmt::Write` for `String` is infallible.
-        let _ = write!(text, "TPS {per_second:.1} tok/s. ");
+        text.push_str(&format!("TPS {per_second:.1} tok/s. "));
     }
     if let Some((read, prompt)) = metrics.cache {
         let percent = read as f64 * 100.0 / prompt as f64;
-        let _ = write!(text, "Cache hit {percent:.1}%, ");
+        text.push_str(&format!("Cache hit {percent:.1}%, "));
     }
     tool_line::push_elapsed(&mut text, metrics.elapsed_ms);
     let style = Style::default().fg(look.theme.transcript.notice);
