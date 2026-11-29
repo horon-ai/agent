@@ -164,7 +164,9 @@ echo "Installed horon-agent $agent_version"
 # is genuinely older, hands live headless/swarm sessions to the new process, and
 # is a no-op when no server is running, so it is safe to call unconditionally.
 if [ "${HORON_AGENT_SKIP_SERVER_RELOAD:-}" != "1" ]; then
-  if "$install_dir/horon-agent" server reload </dev/null >/dev/null 2>&1; then
+  # `--when-idle` lets running turns finish before the handoff.
+  if "$install_dir/horon-agent" server reload --when-idle </dev/null >/dev/null 2>&1 \
+    || "$install_dir/horon-agent" server reload </dev/null >/dev/null 2>&1; then
     echo "Reloaded the running horon-agent server onto $agent_version (if one was active)."
   fi
 fi

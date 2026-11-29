@@ -532,24 +532,53 @@ fn test_reload_force_defaults_true_for_legacy_clients() -> Result<()> {
     // behavior stays unconditional, matching the pre-#291 protocol.
     let json = r#"{"type":"reload","id":7}"#;
     let decoded = parse_request_json(json)?;
-    let Request::Reload { id, force } = decoded else {
+    let Request::Reload { id, force, when_idle } = decoded else {
         return Err(anyhow!("expected Reload"));
     };
     assert_eq!(id, 7);
     assert!(force, "missing force must default to true");
+    assert!(!when_idle, "missing when_idle must keep the immediate reload");
+    Ok(())
+}
+
+/// A daemon that predates `when_idle` must keep receiving the exact frame it
+/// always parsed, and a newer daemon must read the flag back.
+#[test]
+fn test_reload_when_idle_is_omitted_unless_set() -> Result<()> {
+    let plain = serde_json::to_string(&Request::Reload {
+        id: 3,
+        force: true,
+        when_idle: false,
+    })?;
+    assert_eq!(plain, r#"{"type":"reload","id":3,"force":true}"#);
+    let deferred = serde_json::to_string(&Request::Reload {
+        id: 4,
+        force: true,
+        when_idle: true,
+    })?;
+    assert_eq!(deferred, r#"{"type":"reload","id":4,"force":true,"when_idle":true}"#);
+    let Request::Reload { when_idle, .. } = parse_request_json(&deferred)? else {
+        return Err(anyhow!("expected Reload"));
+    };
+    assert!(when_idle);
     Ok(())
 }
 
 #[test]
 fn test_reload_force_roundtrip() -> Result<()> {
     for force in [false, true] {
-        let req = Request::Reload { id: 9, force };
+        let req = Request::Reload {
+            id: 9,
+            force,
+            when_idle: false,
+        };
         let json = serde_json::to_string(&req)?;
         assert!(json.contains("\"type\":\"reload\""));
         let decoded = parse_request_json(&json)?;
         let Request::Reload {
             id,
             force: decoded_force,
+            ..
         } = decoded
         else {
             return Err(anyhow!("expected Reload"));

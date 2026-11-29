@@ -331,6 +331,17 @@ pub enum Incoming {
     SideFailed { id: u64, message: String },
     /// The connection ended; the string says why.
     Closed(String),
+    /// The connection came back after a [`Incoming::Closed`]: the server
+    /// restarted (an update reloading it onto a new binary, say) and the
+    /// bridge attached to the same session again. It carries the session as it
+    /// is stored now, so the client redraws what it missed.
+    Reconnected {
+        session: Box<AttachedSession>,
+        working_dir: Option<String>,
+        /// The session had stored nothing, so the restarted server no longer
+        /// knew it, and this is a new session in the same directory.
+        replaced: bool,
+    },
 }
 
 /// How a command's failure is worded in the transcript.

@@ -379,6 +379,14 @@ pub enum Request {
         /// a downgrade (e.g. a newer self-dev daemon next to an older release).
         #[serde(default = "default_true")]
         force: bool,
+        /// When `true`, the server does not interrupt a session that is
+        /// generating: it answers at once, waits until no session is running a
+        /// turn, and only then reloads. `horon update` sends it so an update
+        /// never cuts a turn short. Omitted on the wire when `false`, so a
+        /// daemon that predates the field sees the frame it always saw and
+        /// reloads at once, as before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        when_idle: bool,
     },
 
     /// Resume a specific session by ID

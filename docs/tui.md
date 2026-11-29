@@ -46,6 +46,7 @@
 | Other sessions | `/resume [id]`, `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
 | Context | `/compact`, `/clear-context`, `/clear` (pane only) |
 | Retry a failed turn | `/retry` |
+| Update horon without leaving (running turns finish first; the client reconnects) | `/update` |
 | Background work, children, todos | `/jobs`, `/swarm`, `/todo` |
 | A side question that does not touch the session | `/side <question>` |
 | Tokens | `/stats` |

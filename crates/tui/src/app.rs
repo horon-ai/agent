@@ -46,6 +46,7 @@ mod package;
 mod picker;
 mod pins;
 mod prompts;
+mod reconnect;
 pub(crate) mod record;
 mod sending;
 mod sessions;

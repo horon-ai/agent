@@ -701,6 +701,7 @@ where
         // A local command runs on a worker thread; its result joins the same
         // redraw decision as an event from the bridge.
         changed |= crate::commands::shell::drain(app);
+        changed |= crate::commands::update::drain(app);
         changed |= app.tick_voice();
         changed |= app.tick_live_voice();
         if !app.running {

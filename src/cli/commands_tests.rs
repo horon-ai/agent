@@ -12,13 +12,15 @@ use tokio_stream::wrappers::ReceiverStream;
 #[test]
 fn server_reload_report_preserves_json_fields_and_exit_status_contract() {
     let cases = [
-        (false, false, false, false),
-        (true, true, true, false),
-        (true, false, true, false),
-        (true, false, false, true),
+        (false, false, false, false, false),
+        (true, true, true, false, false),
+        (true, false, true, false, false),
+        (true, false, false, false, true),
+        // A deferred `--when-idle` reload is a success with no new server yet.
+        (true, false, false, true, false),
     ];
 
-    for (had_listener, already_current, handoff_ready, should_fail) in cases {
+    for (had_listener, already_current, handoff_ready, deferred, should_fail) in cases {
         let report = ServerReloadReport {
             socket: "/tmp/horon-agent.sock".to_string(),
             had_listener,
@@ -26,6 +28,7 @@ fn server_reload_report_preserves_json_fields_and_exit_status_contract() {
             reloaded: had_listener && !already_current,
             already_current,
             handoff_ready,
+            deferred,
             detail: "test reload outcome".to_string(),
         };
 
@@ -33,6 +36,7 @@ fn server_reload_report_preserves_json_fields_and_exit_status_contract() {
         assert_eq!(json["had_listener"], had_listener);
         assert_eq!(json["already_current"], already_current);
         assert_eq!(json["handoff_ready"], handoff_ready);
+        assert_eq!(json.get("deferred").is_some(), deferred, "report: {json}");
 
         let result = validate_server_reload_report(&report);
         assert_eq!(result.is_err(), should_fail, "report: {json}");
@@ -56,7 +60,7 @@ async fn server_reload_without_listener_is_a_successful_json_noop() {
     crate::env::set_var("HORON_AGENT_SOCKET", home.path().join("isolated.sock"));
 
     let mut output = Vec::new();
-    let result = run_server_reload_command_to(false, true, &mut output).await;
+    let result = run_server_reload_command_to(false, false, true, &mut output).await;
 
     result.expect("reload without a listener must be a successful no-op");
     let report: serde_json::Value = serde_json::from_slice(&output).expect("reload --json must emit one JSON report");

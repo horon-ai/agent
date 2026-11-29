@@ -703,6 +703,11 @@ pub(crate) enum ServerCommand {
         #[arg(long)]
         force: bool,
 
+        /// Let every running turn finish first: the server answers at once and
+        /// reloads once no session is generating. `horon update` uses this.
+        #[arg(long)]
+        when_idle: bool,
+
         /// Emit JSON instead of human-readable text
         #[arg(long)]
         json: bool,

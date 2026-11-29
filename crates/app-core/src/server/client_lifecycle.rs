@@ -2146,10 +2146,11 @@ pub(super) async fn handle_client(
                 });
             }
 
-            Request::Reload { id, force } => {
+            Request::Reload { id, force, when_idle } => {
                 handle_reload(
                     id,
                     force,
+                    when_idle,
                     &client_session_id,
                     &agent,
                     &swarm_members,
@@ -2555,7 +2556,7 @@ pub(super) async fn handle_client(
                         let _ = client_event_tx.send(ServerEvent::RuntimeCommandResult { id, command: command.clone(),
                             data: serde_json::json!({"requested": true, "force": false}),
                             message: "Requested a state-preserving server upgrade if a newer binary is available. Watch reload progress for completion.".into() });
-                        handle_reload(id, false, &client_session_id, &agent, &swarm_members, &client_event_tx).await;
+                        handle_reload(id, false, false, &client_session_id, &agent, &swarm_members, &client_event_tx).await;
                         return Ok((serde_json::Value::Null, String::new()));
                     }
                     if matches!(parsed, horon_agent_harness_api::RuntimeCommand::Continue | horon_agent_harness_api::RuntimeCommand::ResumeAll) {

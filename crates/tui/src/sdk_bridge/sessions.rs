@@ -109,6 +109,17 @@ impl Dial {
             a2ui: self.a2ui.clone(),
         }
     }
+
+    /// Options for a connection that only dials, and never starts a runtime.
+    ///
+    /// A reconnect uses it while a reload hands the socket over: starting a
+    /// second daemon then would race the one the old process is exec'ing into.
+    pub(super) fn dial_only(&self) -> ConnectOptions {
+        ConnectOptions {
+            ensure_runtime: false,
+            ..self.options()
+        }
+    }
 }
 
 /// How many stored messages are read to find a label and a preview.
