@@ -62,6 +62,13 @@ pub enum RuntimeCommand {
     /// a client submits as a user message, an executable command with the
     /// value its child returned after the tool policy allowed the call.
     PackageCommand,
+    /// The processes this session's tools started, and the share of the
+    /// machine each one uses.
+    ///
+    /// The reply's `data` is a [`SessionResources`]. It is answered without
+    /// waiting for the session's turn, so a client can read it while a tool is
+    /// running, which is when it matters.
+    Resources,
 }
 
 /// How one package command runs.
@@ -128,6 +135,59 @@ pub struct PackageCommandOutcome {
     /// The child's value as it arrived, for a client that wants the structure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<serde_json::Value>,
+}
+
+/// One process a tool of this session started, with its descendants.
+///
+/// `kind` names the tool that started it: `bash` for a command the bash tool
+/// waits on, `background` for one it handed to the background manager, `eval`
+/// for the Python kernel, `mcp` for an MCP server this session owns alone, and
+/// `monitor` for a watched command. A client must accept a kind it does not
+/// know, because a later runtime may count another tool.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ToolProcessUsage {
+    pub kind: String,
+    /// What the process runs, shortened for a list: a command line, a server
+    /// name, or a fixed label such as `python kernel`.
+    pub label: String,
+    /// The process the tool started; its descendants are counted with it.
+    pub pid: u32,
+    /// Processes counted: the root plus every live descendant.
+    pub process_count: u32,
+    /// CPU used since the previous reading, as a percentage of every logical
+    /// processor on the machine together (100 means all of them busy). `None`
+    /// when the machine's processor count is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_percent: Option<f64>,
+    /// Resident memory of the tree, in bytes.
+    pub memory_bytes: u64,
+    /// `memory_bytes` as a percentage of installed memory, `None` when the
+    /// installed amount is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_percent: Option<f64>,
+}
+
+/// The reply to [`RuntimeCommand::Resources`].
+///
+/// Only processes this session's tools started are listed. The daemon itself
+/// and processes shared between sessions (a pooled MCP server, a language
+/// server) are not, because no one session owns them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct SessionResources {
+    /// Logical processors the CPU share is measured against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_count: Option<u64>,
+    /// Installed memory the memory share is measured against, in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_total_bytes: Option<u64>,
+    /// Highest CPU share first.
+    #[serde(default)]
+    pub processes: Vec<ToolProcessUsage>,
+    /// What this host could not measure, by name: `process_table` when it has
+    /// no process table to read, `cpu_count` or `memory_total` when the
+    /// capacity a share needs is unknown. Empty when everything was measured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<String>,
 }
 
 /// Structured runtime data plus a human-readable rendering. Data is command
