@@ -19,7 +19,7 @@ pub(super) struct Catalog {
 }
 
 impl Catalog {
-    fn new(snapshot: ModelCatalogSnapshot) -> Self {
+    pub(super) fn new(snapshot: ModelCatalogSnapshot) -> Self {
         let event = ServerEvent::AvailableModelsUpdated {
             provider_name: snapshot.provider_name,
             provider_model: snapshot.provider_model,

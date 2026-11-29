@@ -31,8 +31,8 @@ use super::comm_sync::{
 };
 use super::foreground_state::HistoryIds;
 use super::provider_control::{
-    handle_invalidate_openai_usage, handle_notify_auth_changed, handle_set_model, handle_set_reasoning_effort,
-    try_available_models_catalog,
+    available_models_catalog, handle_invalidate_openai_usage, handle_notify_auth_changed, handle_set_model,
+    handle_set_reasoning_effort, try_available_models_catalog,
 };
 use super::{
     AwaitMembersRuntime, ClientConnectionInfo, FileTouchService, PlanProposalStore, SessionControlHandle,
@@ -932,9 +932,7 @@ pub(super) async fn handle_client(
                         }
                     }
                     Ok(BusEvent::ModelsUpdated) => {
-                        let Some(catalog) = try_available_models_catalog(&agent) else {
-                            continue;
-                        };
+                        let catalog = available_models_catalog(&agent, &provider);
                         // Equivalent clients share the snapshot, normalized key,
                         // and size/downgrade decision. Pointer equality makes an
                         // unchanged shared catalog a constant-time fast path.
