@@ -94,9 +94,9 @@ impl Turn {
                     self.generation = self.generation.saturating_add(last.duration_since(first));
                 }
                 let read = cache_read_input.unwrap_or(0);
-                self.prompt = self
-                    .prompt
-                    .saturating_add(prompt_tokens(*input, read, cache_creation_input.unwrap_or(0)));
+                self.prompt =
+                    self.prompt
+                        .saturating_add(prompt_tokens(*input, read, cache_creation_input.unwrap_or(0)));
                 if cache_read_input.is_some() {
                     self.cache_read = Some(self.cache_read.unwrap_or(0).saturating_add(read));
                 }

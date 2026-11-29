@@ -15,8 +15,8 @@ pub use recording::{OUTPUT_NOT_RECORDED, WARNING_NOT_RECORDED};
 
 #[path = "transcript_turn_usage.rs"]
 mod turn_usage;
-pub use turn_usage::TurnMetrics;
 use turn_usage::Turn;
+pub use turn_usage::TurnMetrics;
 
 #[path = "transcript_a2ui.rs"]
 mod a2ui_ops;

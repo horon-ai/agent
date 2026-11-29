@@ -362,10 +362,7 @@ fn a_long_turn_draws_minutes() {
         speed: Some((1_458, 10_000)),
         cache: Some((996, 1_000)),
     };
-    assert_eq!(
-        footer_text(&app, metrics),
-        "TPS 145.8 tok/s. Cache hit 99.6%, 1m 05s"
-    );
+    assert_eq!(footer_text(&app, metrics), "TPS 145.8 tok/s. Cache hit 99.6%, 1m 05s");
 }
 
 #[test]
