@@ -1,9 +1,7 @@
 //! Process tree usage through the facade, against this host's real process
 //! table, plus the pure walk and parser every adapter shares.
 
-use horon_agent_platform_api::process_usage::{
-    ProcStat, TREE_PROCESS_CAP, parse_proc_stat, ticks_to_ns, tree_members,
-};
+use horon_agent_platform_api::process_usage::{ProcStat, TREE_PROCESS_CAP, parse_proc_stat, ticks_to_ns, tree_members};
 use horon_agent_platform_api::{ProcessSample, ProcessTreeUsage};
 
 use super::{machine_capacity, process_tree_usage};
@@ -47,7 +45,11 @@ fn process_usage_reads_this_process_cpu_and_resident_size() {
     assert_eq!(root.pid, own);
     // 50 ms of spinning; a reading in raw Mach units on Apple silicon would be
     // about 40 times smaller and fail here.
-    assert!(root.cpu_ns >= 10_000_000, "50 ms of spinning reads as {} ns", root.cpu_ns);
+    assert!(
+        root.cpu_ns >= 10_000_000,
+        "50 ms of spinning reads as {} ns",
+        root.cpu_ns
+    );
     assert!(root.rss_bytes > 0);
 }
 

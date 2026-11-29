@@ -23,8 +23,8 @@ struct TimebaseInfo {
     denom: u32,
 }
 
-// `mach_timebase_info` is a stable libSystem entry point that `libc` marks as
-// deprecated in favour of the `mach2` crate. Declaring it here avoids a
+// `mach_timebase_info` is a stable libSystem entry point whose `libc` binding
+// warns and points at the `mach2` crate instead. Declaring it here avoids a
 // dependency for one call and keeps the build warning-free, as `resources.rs`
 // does for `mach_host_self`.
 unsafe extern "C" {
@@ -73,14 +73,21 @@ fn children(pid: u32) -> Vec<u32> {
         }
         return buffer[..filled]
             .iter()
-            .filter_map(|&child| u32::try_from(child).ok().filter(|child| *child != 0))
+            .filter_map(|&child| match u32::try_from(child) {
+                // Zero is unused buffer, never a child.
+                Ok(child) if child != 0 => Some(child),
+                _ => None,
+            })
             .collect();
     }
 }
 
 /// One process's CPU time and resident size, or `None` when it cannot be read.
 fn sample(pid: u32, scale: (u64, u64)) -> Option<ProcessSample> {
-    let target = libc::c_int::try_from(pid).ok()?;
+    // A pid beyond `c_int` cannot name a process on this kernel.
+    let Ok(target) = libc::c_int::try_from(pid) else {
+        return None;
+    };
     let mut info = MaybeUninit::<libc::proc_taskinfo>::zeroed();
     let size = std::mem::size_of::<libc::proc_taskinfo>();
     // SAFETY: `info` is a correctly sized, zeroed `proc_taskinfo`, and `size`

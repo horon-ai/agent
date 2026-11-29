@@ -201,8 +201,15 @@ pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Co
         sent = true;
     }
     let shown = app.statusline.shows(crate::statusline::SegmentId::Resources) && !app.disconnected;
-    if app.resources.due(app.session_id.as_deref(), shown, app.pending_turn, Instant::now()) {
-        let _ = commands.send(Command::Resources);
+    // A failed send means the bridge thread is gone and its own `Closed` event
+    // says so; here the segment only stops waiting for a reading that cannot come.
+    if app
+        .resources
+        .due(app.session_id.as_deref(), shown, app.pending_turn, Instant::now())
+        && commands.send(Command::Resources).is_err()
+        && let Some(session) = app.session_id.clone()
+    {
+        app.resources.answered(&session, None);
     }
     sent
 }

@@ -635,7 +635,7 @@ fn segment_text(id: SegmentId, data: &StatusData<'_>, layout: &Layout, symbols: 
             Some(branch) => format!("⑂ {branch}"),
             None => String::new(),
         },
-        SegmentId::Resources => data.resources.unwrap_or_default().to_string(),
+        SegmentId::Resources => data.resources.map_or_else(String::new, str::to_owned),
     }
 }
 

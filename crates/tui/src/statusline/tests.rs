@@ -695,8 +695,20 @@ fn statusline_resources_segment_draws_the_reading_and_nothing_without_one() {
         resources: Some("bash 31%/4% · eval 2%/1%"),
         ..sample()
     };
-    let text = super::segment_text(SegmentId::Resources, &running, &layout, crate::theme::Symbols::default(), false);
+    let text = super::segment_text(
+        SegmentId::Resources,
+        &running,
+        &layout,
+        crate::theme::Symbols::default(),
+        false,
+    );
     assert_eq!(text, "bash 31%/4% · eval 2%/1%");
-    let idle = super::segment_text(SegmentId::Resources, &sample(), &layout, crate::theme::Symbols::default(), false);
+    let idle = super::segment_text(
+        SegmentId::Resources,
+        &sample(),
+        &layout,
+        crate::theme::Symbols::default(),
+        false,
+    );
     assert_eq!(idle, "");
 }

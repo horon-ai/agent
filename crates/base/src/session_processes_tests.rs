@@ -25,7 +25,12 @@ fn burn(millis: u64) {
 fn snapshot_lists_only_the_asking_session_s_processes() {
     let mine = session("mine");
     let other = session("other");
-    let _ticket = register(&mine, std::process::id(), ToolProcessKind::Bash, "cargo build --release");
+    let _ticket = register(
+        &mine,
+        std::process::id(),
+        ToolProcessKind::Bash,
+        "cargo build --release",
+    );
 
     let snapshot = snapshot(&mine);
     assert_eq!(snapshot.processes.len(), 1);
@@ -82,7 +87,9 @@ fn the_second_reading_reports_cpu_used_since_the_first() {
     let _ = snapshot(&id);
     // Past the reuse window, with work in between.
     burn(400);
-    let share = snapshot(&id).processes[0].cpu_percent.expect("processor count is known");
+    let share = snapshot(&id).processes[0]
+        .cpu_percent
+        .expect("processor count is known");
     assert!(share > 0.0, "400 ms of spinning read as {share}%");
 }
 

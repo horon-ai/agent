@@ -79,7 +79,10 @@ pub fn tree_members(roots: &[u32], table: &[(u32, u32)]) -> Vec<Vec<u32>> {
             while next < members.len() && members.len() < TREE_PROCESS_CAP {
                 let pid = members[next];
                 next += 1;
-                for &child in children.get(&pid).map(Vec::as_slice).unwrap_or_default() {
+                let Some(kids) = children.get(&pid) else {
+                    continue;
+                };
+                for &child in kids {
                     if members.len() >= TREE_PROCESS_CAP {
                         break;
                     }
@@ -112,11 +115,17 @@ pub fn parse_proc_stat(line: &str) -> Option<ProcStat> {
     let rest = &line[line.rfind(')')? + 1..];
     // After the name: state is field 3, so index 0 here is field 3.
     let fields: Vec<&str> = rest.split_whitespace().collect();
-    let field = |number: usize| fields.get(number - 3).and_then(|text| text.parse::<u64>().ok());
-    let ppid = u32::try_from(field(4)?).ok()?;
-    let cpu_ticks = field(14)?.saturating_add(field(15)?);
+    // A field that is missing or not a number makes the whole line unreadable.
+    fn field<T: std::str::FromStr>(fields: &[&str], number: usize) -> Option<T> {
+        let Ok(value) = fields.get(number - 3)?.parse::<T>() else {
+            return None;
+        };
+        Some(value)
+    }
+    let ppid = field::<u32>(&fields, 4)?;
+    let cpu_ticks = field::<u64>(&fields, 14)?.saturating_add(field::<u64>(&fields, 15)?);
     // A kernel thread reports a resident size of zero, which is a reading.
-    let rss_pages = fields.get(24 - 3).and_then(|text| text.parse::<i64>().ok())?;
+    let rss_pages = field::<i64>(&fields, 24)?;
     Some(ProcStat {
         ppid,
         cpu_ticks,

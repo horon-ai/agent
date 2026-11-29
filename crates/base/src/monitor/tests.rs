@@ -694,9 +694,7 @@ fn persistent_monitor_command_counts_toward_session_resources_until_it_exits() {
     let sink = RecordingSink::new();
     let name = "command_resources";
     let mut runtime = runtime_with(root.path(), name, clock, sink);
-    let created = runtime
-        .create(MonitorSpec::command("sleep 1"), None)
-        .expect("create");
+    let created = runtime.create(MonitorSpec::command("sleep 1"), None).expect("create");
     runtime.start_command(&created.id).expect("start");
 
     let rows = crate::session_processes::snapshot(&session(name)).processes;

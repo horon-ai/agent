@@ -59,7 +59,10 @@ fn resources_poll_keeps_asking_after_the_turn_until_nothing_runs() {
     assert!(state.due(Some("s1"), true, true, start));
     state.answered("s1", Some(&[row("background", Some(1.0), Some(1.0))]));
     let later = start + POLL_INTERVAL;
-    assert!(state.due(Some("s1"), true, false, later), "a background job is still listed");
+    assert!(
+        state.due(Some("s1"), true, false, later),
+        "a background job is still listed"
+    );
     assert!(state.answered("s1", Some(&[])));
     assert_eq!(state.text(), None);
     assert!(!state.due(Some("s1"), true, false, later + POLL_INTERVAL * 5));
@@ -69,9 +72,15 @@ fn resources_poll_keeps_asking_after_the_turn_until_nothing_runs() {
 fn resources_poll_reads_an_idle_session_once_then_costs_nothing() {
     let mut state = ResourceState::default();
     let now = Instant::now();
-    assert!(!state.due(Some("s1"), false, true, now), "segment not on the status line");
+    assert!(
+        !state.due(Some("s1"), false, true, now),
+        "segment not on the status line"
+    );
     assert!(!state.due(None, true, true, now), "no session attached");
-    assert!(state.due(Some("s1"), true, false, now), "the first sight of a session reads it once");
+    assert!(
+        state.due(Some("s1"), true, false, now),
+        "the first sight of a session reads it once"
+    );
     state.answered("s1", Some(&[]));
     assert!(
         !state.due(Some("s1"), true, false, now + POLL_INTERVAL * 10),

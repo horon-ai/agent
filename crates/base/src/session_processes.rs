@@ -207,7 +207,13 @@ pub fn snapshot(session_id: &str) -> ResourceSnapshot {
             }
             continue;
         };
-        snapshot.processes.push(read(entry, &tree, now, capacity.logical_cpus, capacity.memory_total_bytes));
+        snapshot.processes.push(read(
+            entry,
+            &tree,
+            now,
+            capacity.logical_cpus,
+            capacity.memory_total_bytes,
+        ));
     }
     registry.entries.retain(|entry| !gone.contains(&entry.id));
     drop(registry);
@@ -232,7 +238,11 @@ fn read(
     cpus: Option<usize>,
     memory_total: Option<u64>,
 ) -> ProcessUsage {
-    let cpu_ns_by_pid: HashMap<u32, u64> = tree.processes.iter().map(|sample| (sample.pid, sample.cpu_ns)).collect();
+    let cpu_ns_by_pid: HashMap<u32, u64> = tree
+        .processes
+        .iter()
+        .map(|sample| (sample.pid, sample.cpu_ns))
+        .collect();
     let cpu_percent = match &entry.last {
         Some(last) if now.saturating_duration_since(last.at) < MIN_INTERVAL => last.cpu_percent,
         Some(last) => {
@@ -246,7 +256,9 @@ fn read(
         }
         // The first reading averages over the time since the tool started it.
         None => {
-            let used = cpu_ns_by_pid.values().fold(0u64, |total, cpu_ns| total.saturating_add(*cpu_ns));
+            let used = cpu_ns_by_pid
+                .values()
+                .fold(0u64, |total, cpu_ns| total.saturating_add(*cpu_ns));
             cpu_share(used, now.saturating_duration_since(entry.registered), cpus)
         }
     };

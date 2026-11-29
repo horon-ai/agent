@@ -164,7 +164,11 @@ mod tests {
         let usage = process_tree_usage(&[own]);
         let root = usage[0].as_ref().expect("this process is readable").processes[0];
         assert_eq!(root.pid, own);
-        assert!(root.cpu_ns >= 10_000_000, "50 ms of spinning reads as {} ns", root.cpu_ns);
+        assert!(
+            root.cpu_ns >= 10_000_000,
+            "50 ms of spinning reads as {} ns",
+            root.cpu_ns
+        );
         assert!(root.rss_bytes > 0);
     }
 
@@ -176,10 +180,20 @@ mod tests {
             .spawn()
             .expect("spawn ping");
         let usage = process_tree_usage(&[std::process::id()]);
-        let pids: Vec<u32> = usage[0].as_ref().expect("readable").processes.iter().map(|s| s.pid).collect();
+        let pids: Vec<u32> = usage[0]
+            .as_ref()
+            .expect("readable")
+            .processes
+            .iter()
+            .map(|s| s.pid)
+            .collect();
         child.kill().ok();
         child.wait().ok();
-        assert!(pids.contains(&child.id()), "{pids:?} lacks the ping child {}", child.id());
+        assert!(
+            pids.contains(&child.id()),
+            "{pids:?} lacks the ping child {}",
+            child.id()
+        );
     }
 
     #[test]

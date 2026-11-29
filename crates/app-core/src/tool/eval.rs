@@ -262,7 +262,10 @@ async fn run_cell(
         Some(kernel) => kernel,
         None => {
             *restarted = slot.started;
-            (cwd.to_path_buf(), host::Kernel::spawn(cwd, &bridge.context.session_id).await?)
+            (
+                cwd.to_path_buf(),
+                host::Kernel::spawn(cwd, &bridge.context.session_id).await?,
+            )
         }
     };
     slot.started = true;

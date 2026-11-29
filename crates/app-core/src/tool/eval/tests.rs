@@ -267,7 +267,11 @@ fn eval_kernel_counts_toward_its_session_resources_while_it_lives() {
         assert_eq!(rows[0].kind, crate::session_processes::ToolProcessKind::Eval);
         assert_eq!(rows[0].label, "python kernel");
         assert!(rows[0].memory_bytes > 0);
-        assert!(crate::session_processes::snapshot("eval-resources-other").processes.is_empty());
+        assert!(
+            crate::session_processes::snapshot("eval-resources-other")
+                .processes
+                .is_empty()
+        );
 
         release_idle_kernel(session.id);
         let deadline = std::time::Instant::now() + Duration::from_secs(10);

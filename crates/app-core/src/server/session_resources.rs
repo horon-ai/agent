@@ -35,7 +35,8 @@ pub(super) fn command_resources(session_id: &str, args: &[String]) -> Result<(Va
 /// The wire shape of one reading.
 fn reply(snapshot: ResourceSnapshot) -> SessionResources {
     SessionResources {
-        cpu_count: snapshot.cpu_count.and_then(|cpus| u64::try_from(cpus).ok()),
+        // `usize` is at most 64 bits on every target this builds for.
+        cpu_count: snapshot.cpu_count.map(|cpus| cpus as u64),
         memory_total_bytes: snapshot.memory_total_bytes,
         processes: snapshot
             .processes

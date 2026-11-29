@@ -133,7 +133,14 @@ pub fn segment_text(rows: &[ToolProcessUsage]) -> String {
     shares
         .iter()
         .take(SEGMENT_TOOLS)
-        .map(|share| format!("{} {}/{}", short_kind(share.kind), percent(share.cpu), percent(share.memory)))
+        .map(|share| {
+            format!(
+                "{} {}/{}",
+                short_kind(share.kind),
+                percent(share.cpu),
+                percent(share.memory)
+            )
+        })
         .collect::<Vec<_>>()
         .join(" · ")
 }

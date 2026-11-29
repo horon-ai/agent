@@ -44,9 +44,12 @@ pub(super) fn resources(client: &HoronAgentClient, session_id: &str) -> Result<I
     let processes = match client.runtime_command(session_id, RuntimeCommand::Resources, Vec::new()) {
         Err(error) if super::lost_connection(&error) => return Err(error),
         Err(_) => None,
-        Ok(output) => serde_json::from_value::<horon_agent_sdk::api::SessionResources>(output.data)
-            .ok()
-            .map(|reading| reading.processes),
+        // A reply this client cannot read is treated like a refusal: asking
+        // again every two seconds would get the same shape back.
+        Ok(output) => match serde_json::from_value::<horon_agent_sdk::api::SessionResources>(output.data) {
+            Ok(reading) => Some(reading.processes),
+            Err(_) => None,
+        },
     };
     Ok(Incoming::Resources {
         session_id: session_id.to_owned(),
