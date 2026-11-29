@@ -50,9 +50,11 @@ impl ResourceState {
     /// Whether a reading is owed now, marking it asked when it is.
     ///
     /// `shown` says the status line draws the segment at all, and `turn` that
-    /// a turn is in flight. Outside a turn a reading is owed only while the
-    /// last one listed a process, so the segment clears itself once the last
-    /// tool process exits and then stops asking.
+    /// a turn is in flight. Outside a turn a reading is owed once when the
+    /// session is first seen, so a client attached to a session whose
+    /// background job already runs shows it, and then only while the last
+    /// reading listed a process: the segment clears itself once the last tool
+    /// process exits and then stops asking.
     pub fn due(&mut self, session: Option<&str>, shown: bool, turn: bool, now: Instant) -> bool {
         if self.session.as_deref() != session {
             *self = Self {
@@ -60,7 +62,8 @@ impl ResourceState {
                 ..Self::default()
             };
         }
-        if session.is_none() || !shown || self.unsupported || (!turn && self.text.is_empty()) {
+        let idle = !turn && self.text.is_empty() && self.asked.is_some();
+        if session.is_none() || !shown || self.unsupported || idle {
             return false;
         }
         let since = |at: Option<Instant>| at.map(|at| now.saturating_duration_since(at));

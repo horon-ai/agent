@@ -66,12 +66,27 @@ fn resources_poll_keeps_asking_after_the_turn_until_nothing_runs() {
 }
 
 #[test]
-fn resources_poll_costs_nothing_idle_hidden_or_detached() {
+fn resources_poll_reads_an_idle_session_once_then_costs_nothing() {
     let mut state = ResourceState::default();
     let now = Instant::now();
-    assert!(!state.due(Some("s1"), true, false, now), "idle session with nothing running");
     assert!(!state.due(Some("s1"), false, true, now), "segment not on the status line");
     assert!(!state.due(None, true, true, now), "no session attached");
+    assert!(state.due(Some("s1"), true, false, now), "the first sight of a session reads it once");
+    state.answered("s1", Some(&[]));
+    assert!(
+        !state.due(Some("s1"), true, false, now + POLL_INTERVAL * 10),
+        "idle session with nothing running"
+    );
+}
+
+#[test]
+fn resources_poll_shows_a_job_already_running_when_the_client_attaches() {
+    let mut state = ResourceState::default();
+    let now = Instant::now();
+    assert!(state.due(Some("s1"), true, false, now));
+    state.answered("s1", Some(&[row("background", Some(0.0), Some(0.2))]));
+    assert_eq!(state.text(), Some("bg 0%/0%"));
+    assert!(state.due(Some("s1"), true, false, now + POLL_INTERVAL));
 }
 
 #[test]
