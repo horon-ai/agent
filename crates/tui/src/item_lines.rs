@@ -119,27 +119,24 @@ fn hidden(call: &crate::transcript::ToolCall, expand: Option<&tool_expand::Frame
     expand.is_some_and(|frame| frame.hides_finished()) && call.finished_activity()
 }
 
-/// A completed turn's footer: how long it ran and what it spent.
+/// A completed turn's footer: `TPS 145.8 tok/s. Cache hit 99.6%, 14.5s`.
 ///
-/// Only the fields the turn reported are drawn, and the separator appears only
-/// between two parts: a turn whose calls reported no usage shows its time
-/// alone, and a zero never stands in for a missing count.
+/// Only the figures the turn measured are drawn: one whose calls reported no
+/// usage shows its time alone, and a zero never stands in for a missing count.
 fn turn_usage(metrics: &TurnMetrics, look: &Look<'_>) -> Vec<Indented> {
-    let mut text = String::with_capacity(if metrics.tokens.is_some() { 36 } else { 12 });
-    tool_line::push_elapsed(&mut text, metrics.elapsed_ms);
-    if let Some((input, output)) = metrics.tokens {
-        let separator = if look.symbols.separator.is_empty() {
-            "·"
-        } else {
-            look.symbols.separator
-        };
-        text.push(' ');
-        text.push_str(separator);
-        text.push_str(" ↑");
-        crate::statusline::push_compact(&mut text, input);
-        text.push_str(" ↓");
-        crate::statusline::push_compact(&mut text, output);
+    use std::fmt::Write as _;
+
+    let mut text = String::with_capacity(48);
+    if let Some((tokens, ms)) = metrics.speed {
+        let per_second = tokens as f64 * 1000.0 / ms as f64;
+        // `fmt::Write` for `String` is infallible.
+        let _ = write!(text, "TPS {per_second:.1} tok/s. ");
     }
+    if let Some((read, prompt)) = metrics.cache {
+        let percent = read as f64 * 100.0 / prompt as f64;
+        let _ = write!(text, "Cache hit {percent:.1}%, ");
+    }
+    tool_line::push_elapsed(&mut text, metrics.elapsed_ms);
     let style = Style::default().fg(look.theme.transcript.notice);
     vec![Indented::plain(Line::from(Span::styled(text, style)))]
 }

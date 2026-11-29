@@ -1,6 +1,7 @@
 //! Terminal app behavior under harness events.
 
 use super::*;
+use std::time::{Duration, Instant};
 
 fn app() -> App {
     let (_sender, receiver) = mpsc::channel();
@@ -95,13 +96,35 @@ fn turn_usage_on(app: &mut App) {
 }
 
 fn report_usage(app: &mut App, input: u64, output: u64) {
-    app.apply_event(&ApiEvent::TokenUsage {
+    app.apply_event(&usage(input, output, None, None));
+}
+
+fn usage(input: u64, output: u64, cache_read: Option<u64>, cache_creation: Option<u64>) -> ApiEvent {
+    ApiEvent::TokenUsage {
         session_id: "s1".into(),
         input,
         output,
-        cache_read_input: None,
-        cache_creation_input: None,
-    });
+        cache_read_input: cache_read,
+        cache_creation_input: cache_creation,
+    }
+}
+
+fn delta() -> ApiEvent {
+    ApiEvent::TextDelta {
+        session_id: "s1".into(),
+        text: "word".into(),
+        message_id: Some("m1".into()),
+    }
+}
+
+/// Deliver one provider call to the running turn: a token at each of `tokens_ms`
+/// after `start`, then its usage report.
+fn timed_call(app: &mut App, start: Instant, tokens_ms: &[u64], report: &ApiEvent) {
+    for ms in tokens_ms {
+        app.transcript
+            .measure_turn_at(&delta(), start + Duration::from_millis(*ms));
+    }
+    app.transcript.measure_turn_at(report, start + Duration::from_secs(600));
 }
 
 fn end_turn(app: &mut App) {
@@ -128,35 +151,37 @@ fn line_text(line: &ratatui::text::Line<'static>) -> String {
     line.spans.iter().map(|span| span.content.as_ref()).collect()
 }
 
-/// The rows the pane draws for the footer at `index`.
-fn footer_text(app: &App, index: usize) -> String {
+/// The rows the pane draws for one footer.
+fn footer_text(app: &App, metrics: crate::transcript::TurnMetrics) -> String {
     let look = crate::item_lines::Look::new(app, 80);
-    let item = app
-        .transcript
-        .items()
-        .iter()
-        .filter(|item| matches!(item, crate::transcript::Item::TurnUsage(_)))
-        .nth(index)
-        .expect("the turn footer is in the transcript");
-    let rows = crate::item_lines::lines(item, &look, None);
+    let item = crate::transcript::Item::TurnUsage(metrics);
+    let rows = crate::item_lines::lines(&item, &look, None);
     rows.iter()
         .map(|row| line_text(row.line()))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
+/// The seconds form `format_elapsed` uses below one minute.
+fn short_time(millis: u64) -> String {
+    format!("{:.1}s", millis as f64 / 1000.0)
+}
+
 #[test]
-fn completed_turns_draw_their_own_time_and_usage_once_enabled() {
+fn completed_turns_draw_their_own_speed_cache_hit_and_time() {
     let mut app = app();
     turn_usage_on(&mut app);
-    for (index, (input, output)) in [(100, 10), (200, 20)].into_iter().enumerate() {
+    for (id, output, read) in [("m1", 150, 900), ("m2", 300, 500)] {
         app.transcript.begin_turn();
-        app.apply_event(&ApiEvent::TextDelta {
-            session_id: "s1".into(),
-            text: format!("answer {index}"),
-            message_id: Some(format!("m{index}")),
-        });
-        report_usage(&mut app, input, output);
+        // The answer goes in directly, so the injected times are the only ones
+        // the turn measures.
+        app.transcript.text_delta(Some(id), "answer");
+        timed_call(
+            &mut app,
+            Instant::now(),
+            &[0, 1_000],
+            &usage(1_000, output, Some(read), None),
+        );
         end_turn(&mut app);
     }
 
@@ -172,37 +197,110 @@ fn completed_turns_draw_their_own_time_and_usage_once_enabled() {
         .collect();
     assert_eq!(shape, ["answer", "footer", "answer", "footer"]);
     let footers = footers(&app);
-    assert_eq!(footers.len(), 2, "each turn draws its own footer");
-    assert_eq!(footers[0].tokens, Some((100, 10)));
-    assert_eq!(footers[1].tokens, Some((200, 20)));
-    assert!(
-        footers.iter().all(|footer| footer.elapsed_ms < 60_000),
-        "a test turn does not run for a minute"
+    assert_eq!(
+        footer_text(&app, footers[0]),
+        format!(
+            "TPS 150.0 tok/s. Cache hit 90.0%, {}",
+            short_time(footers[0].elapsed_ms)
+        )
     );
     assert_eq!(
-        footer_text(&app, 0),
-        format!("{} · ↑100 ↓10", short_time(footers[0].elapsed_ms))
+        footer_text(&app, footers[1]),
+        format!(
+            "TPS 300.0 tok/s. Cache hit 50.0%, {}",
+            short_time(footers[1].elapsed_ms)
+        )
     );
-    assert_eq!(
-        footer_text(&app, 1),
-        format!("{} · ↑200 ↓20", short_time(footers[1].elapsed_ms))
-    );
-}
-
-/// The seconds form `format_elapsed` uses below one minute.
-fn short_time(millis: u64) -> String {
-    format!("{:.1}s", millis as f64 / 1000.0)
 }
 
 #[test]
-fn turn_usage_is_off_until_the_setting_enables_it() {
+fn speed_counts_only_the_time_each_call_spent_streaming() {
+    let mut app = app();
+    turn_usage_on(&mut app);
+    app.transcript.begin_turn();
+    let start = Instant::now();
+    // 100 tokens in 400 ms, then after a long tool run 200 tokens in 600 ms.
+    timed_call(&mut app, start, &[2_000, 2_200, 2_400], &usage(10, 100, None, None));
+    timed_call(&mut app, start, &[60_000, 60_600], &usage(10, 200, None, None));
+    // A reply delivered in one piece has no duration, so its tokens are left out.
+    timed_call(&mut app, start, &[90_000], &usage(10, 5_000, None, None));
+    end_turn(&mut app);
+
+    assert_eq!(footers(&app)[0].speed, Some((300, 1_000)));
+}
+
+#[test]
+fn a_retracted_attempt_does_not_lengthen_the_retry() {
+    let mut app = app();
+    turn_usage_on(&mut app);
+    app.transcript.begin_turn();
+    let start = Instant::now();
+    app.transcript.measure_turn_at(&delta(), start);
+    app.transcript.measure_turn_at(
+        &ApiEvent::TextReplace {
+            session_id: "s1".into(),
+            text: String::new(),
+            message_id: Some("m1".into()),
+        },
+        start + Duration::from_secs(1),
+    );
+    timed_call(&mut app, start, &[30_000, 31_000], &usage(10, 80, None, None));
+    end_turn(&mut app);
+
+    assert_eq!(footers(&app)[0].speed, Some((80, 1_000)));
+}
+
+#[test]
+fn speed_is_left_out_when_too_little_was_streamed() {
+    let mut app = app();
+    turn_usage_on(&mut app);
+    app.transcript.begin_turn();
+    timed_call(&mut app, Instant::now(), &[0, 499], &usage(1_000, 50, Some(0), None));
+    end_turn(&mut app);
+
+    let metrics = footers(&app)[0];
+    assert_eq!(
+        footer_text(&app, metrics),
+        format!("Cache hit 0.0%, {}", short_time(metrics.elapsed_ms)),
+        "a reported zero is a miss and is drawn"
+    );
+}
+
+#[test]
+fn cache_hit_counts_the_prompt_once_under_either_accounting() {
+    let mut app = app();
+    turn_usage_on(&mut app);
+    // `input` already contains the cached tokens.
+    app.transcript.begin_turn();
+    report_usage_with_cache(&mut app, 1_000, Some(600), None);
+    report_usage_with_cache(&mut app, 1_000, None, None);
+    end_turn(&mut app);
+    // `input` is only the uncached remainder, beside the cache counts.
+    app.transcript.begin_turn();
+    report_usage_with_cache(&mut app, 4, Some(900), Some(96));
+    end_turn(&mut app);
+
+    let footers = footers(&app);
+    assert_eq!(footers[0].cache, Some((600, 2_000)));
+    assert_eq!(footers[1].cache, Some((900, 1_000)));
+}
+
+fn report_usage_with_cache(app: &mut App, input: u64, read: Option<u64>, creation: Option<u64>) {
+    app.apply_event(&usage(input, 10, read, creation));
+}
+
+#[test]
+fn turn_usage_is_on_until_a_setting_turns_it_off() {
     let mut app = app();
     app.refresh_settings(&crate::settings::Settings::defaults());
     app.transcript.begin_turn();
-    report_usage(&mut app, 100, 10);
     end_turn(&mut app);
+    assert_eq!(footers(&app).len(), 1, "the footer is on by default");
 
-    assert!(footers(&app).is_empty(), "the footer is off by default");
+    app.refresh_settings(&settings_with("[transcript]\nturn_usage = false\n"));
+    app.transcript.begin_turn();
+    end_turn(&mut app);
+    assert_eq!(footers(&app).len(), 1, "no footer once it is turned off");
 }
 
 #[test]
@@ -214,42 +312,26 @@ fn a_turn_without_reported_usage_draws_only_its_time() {
 
     let footers = footers(&app);
     assert_eq!(footers.len(), 1);
-    assert_eq!(footers[0].tokens, None, "no call reported usage");
-    let text = footer_text(&app, 0);
-    assert!(!text.contains('↑') && !text.contains('↓'), "{text}");
-    assert!(
-        !text.contains("·"),
-        "a missing count leaves no separator behind: {text}"
-    );
+    assert_eq!(footer_text(&app, footers[0]), short_time(footers[0].elapsed_ms));
 }
 
 #[test]
-fn usage_that_moves_backwards_never_subtracts() {
+fn usage_too_large_to_add_saturates() {
     let mut app = app();
     turn_usage_on(&mut app);
     app.transcript.begin_turn();
-    report_usage(&mut app, 500, 100);
-    report_usage(&mut app, 200, 50);
+    app.apply_event(&usage(u64::MAX, 1, Some(u64::MAX), None));
+    app.apply_event(&usage(1, 1, Some(1), None));
     end_turn(&mut app);
-    assert_eq!(
-        footers(&app)[0].tokens,
-        Some((700, 150)),
-        "a smaller second call is added, never subtracted"
-    );
 
-    // A provider that reports the largest possible count twice saturates
-    // rather than wrapping to a smaller number.
-    app.transcript.begin_turn();
-    report_usage(&mut app, u64::MAX, u64::MAX);
-    report_usage(&mut app, 1, 1);
-    end_turn(&mut app);
-    assert_eq!(footers(&app)[1].tokens, Some((u64::MAX, u64::MAX)));
+    assert_eq!(footers(&app)[0].cache, Some((u64::MAX, u64::MAX)));
 }
 
 #[test]
 fn a_turn_the_client_did_not_start_draws_no_footer() {
     let mut app = app();
     turn_usage_on(&mut app);
+    report_usage(&mut app, 100, 10);
     end_turn(&mut app);
 
     assert!(
@@ -273,16 +355,17 @@ fn clearing_the_conversation_drops_the_turn_in_progress() {
 }
 
 #[test]
-fn a_long_turn_draws_minutes_and_short_counts() {
+fn a_long_turn_draws_minutes() {
     let app = app();
-    let item = crate::transcript::Item::TurnUsage(crate::transcript::TurnMetrics {
+    let metrics = crate::transcript::TurnMetrics {
         elapsed_ms: 65_500,
-        tokens: Some((1_234, 56)),
-    });
-    let look = crate::item_lines::Look::new(&app, 80);
-    let rows = crate::item_lines::lines(&item, &look, None);
-    let text = rows.iter().map(|row| line_text(row.line())).collect::<String>();
-    assert_eq!(text, "1m 05s · ↑1.2k ↓56");
+        speed: Some((1_458, 10_000)),
+        cache: Some((996, 1_000)),
+    };
+    assert_eq!(
+        footer_text(&app, metrics),
+        "TPS 145.8 tok/s. Cache hit 99.6%, 1m 05s"
+    );
 }
 
 #[test]

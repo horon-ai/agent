@@ -174,13 +174,19 @@ fn block_source<'a>(
     // A turn starts one blank row below the previous one, so a new message is
     // not read as more of the answer above it; a tool card, an answer and its
     // reasoning get the same row, so a card's border never touches the text
-    // or the card next to it. Notices stay packed: a run of them reads as one
-    // list. It is a line of the block, so a window that starts at the block's
-    // first row still counts it.
+    // or the card next to it, and a turn's footer stands apart from the answer.
+    // Notices stay packed: a run of them reads as one list. It is a line of the
+    // block, so a window that starts at the block's first row still counts it.
     let spaced = matches!(
         block,
-        Block::Item(Item::User(_) | Item::Tool(_) | Item::Assistant(_) | Item::Reasoning(_) | Item::A2ui(_))
-            | Block::Answer(_)
+        Block::Item(
+            Item::User(_)
+                | Item::Tool(_)
+                | Item::Assistant(_)
+                | Item::Reasoning(_)
+                | Item::A2ui(_)
+                | Item::TurnUsage(_)
+        ) | Block::Answer(_)
             | Block::Reasoning(_)
     );
     if !first && spaced {

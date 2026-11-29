@@ -109,7 +109,7 @@ horon-tui [--socket <path>] [--session <id>] [--cwd <dir>] [--add-dir <dir>]... 
 | `transcript.mouse_scroll` | 참·거짓 | `true` | `HORON_TUI_TRANSCRIPT_MOUSE_SCROLL` |
 | `transcript.show_reasoning` | 참·거짓 | `false` | `HORON_TUI_TRANSCRIPT_SHOW_REASONING` |
 | `transcript.markdown` | 참·거짓 | `true` | `HORON_TUI_TRANSCRIPT_MARKDOWN` |
-| `transcript.turn_usage` | 참·거짓 | `false` | `HORON_TUI_TRANSCRIPT_TURN_USAGE` |
+| `transcript.turn_usage` | 참·거짓 | `true` | `HORON_TUI_TRANSCRIPT_TURN_USAGE` |
 | `transcript.work_notes` | 참·거짓 | `false` | `HORON_TUI_TRANSCRIPT_WORK_NOTES` |
 | `transcript.visual_blocks` | 참·거짓 | `true` | `HORON_TUI_TRANSCRIPT_VISUAL_BLOCKS` |
 | `models.shortlist` | 모델 ID 배열 | `[]` | `HORON_TUI_MODELS_SHORTLIST` |
@@ -342,7 +342,11 @@ Ctrl+G를 누르면 `VISUAL`에서 초안을 편집한다. `VISUAL`이 비어 �
 
 `notify_pattern`을 지정한 `bash` 작업은 실행한 세션의 트랜스크립트에 일치한 출력을 실시간으로 표시한다. 각 알림에는 작업과 표준 출력 또는 표준 오류 구분이 표시된다.
 
-`transcript.turn_usage = true`로 설정하면 이 클라이언트에서 시작한 턴이 끝날 때 소요 시간을 표시한다. 프로바이더가 사용량을 보고하면 입력과 출력 토큰의 합계도 표시한다.
+이 클라이언트에서 시작한 턴은 `TPS 145.8 tok/s. Cache hit 99.6%, 14.5s` 같은 하단 줄로 끝난다. `transcript.turn_usage = false`로 숨긴다. 값은 클라이언트가 `crates/tui/src/transcript_turn_usage.rs`에서 잰다.
+
+- `TPS`는 턴의 프로바이더 호출들이 낸 출력 토큰을 스트리밍에 쓴 시간으로 나눈 값이다. 호출마다 첫 본문, 추론, 도구 인자 델타부터 마지막 델타까지를 재므로 첫 토큰 대기와 도구 실행 시간은 들어가지 않는다. 델타 하나로 온 호출은 빼고, 스트리밍이 500ms 이상일 때만 표시한다. 프로바이더가 스트리밍하지 않고 출력으로 청구하는 추론은 잴 델타가 없어 값을 높인다.
+- `Cache hit`는 턴의 호출들을 합친 캐시 읽기 토큰을 전체 프롬프트 토큰으로 나눈 값이다. 호출의 캐시 토큰 수가 `input`보다 크면 `input`에 더하고(Anthropic 방식), 아니면 `input`에 이미 들어 있다고 본다. 캐시 읽기 수를 보고한 호출이 없으면 표시하지 않는다.
+- 시간은 메시지를 보낸 때부터 턴이 끝날 때까지이며 도구 실행과 승인 대기를 포함한다.
 
 피할 수 있었던 프롬프트 캐시 미스는 관련 요청 뒤에 표시된다. 원인과 다시 보낸 토큰의 대략적인 수가 표시되며 프롬프트 원문과 캐시 식별자는 빠진다. 모델이나 프로바이더 변경, 만료 또는 이유가 기록된 무효화에는 표식을 붙이지 않는다. 데몬의 `config.toml`에서 `[features] kv_cache_miss_notices = false`를 지정하면 보고를 끌 수 있다.
 
