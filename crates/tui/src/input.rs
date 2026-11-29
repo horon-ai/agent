@@ -44,6 +44,9 @@ pub struct Placement {
     /// The cells every row spends before its text: the prompt marker and the
     /// gap after it.
     pub lead: u16,
+    /// The cells the draft's first line spends after the lead, before its
+    /// text: the blocks the draft carries.
+    pub first_lead: u16,
 }
 
 /// The pane and row starts a frame drew the draft with.
@@ -248,6 +251,37 @@ impl Input {
         self.characters[start..end].iter().collect()
     }
 
+    /// The caret's line up to the caret, at most `limit` characters of it:
+    /// where that text starts in the draft, the text, and whether it starts at
+    /// the beginning of the line.
+    ///
+    /// A token that opens a list is read from here, so the work per key is
+    /// bounded by `limit` whatever the length of the line.
+    pub fn before_cursor(&self, limit: usize) -> (usize, String, bool) {
+        let line_start = self.line_start(self.line_of_cursor());
+        let start = self.cursor.saturating_sub(limit).max(line_start);
+        (
+            start,
+            self.characters[start..self.cursor].iter().collect(),
+            start == line_start,
+        )
+    }
+
+    /// The character at `index`, when the draft holds one there.
+    pub fn char_at(&self, index: usize) -> Option<char> {
+        self.characters.get(index).copied()
+    }
+
+    /// Replace the characters `start..end` with `text` as one edit, and leave
+    /// the caret `back` characters before the end of what was inserted.
+    pub fn replace_range(&mut self, start: usize, end: usize, text: &str, back: usize) {
+        let end = end.min(self.characters.len());
+        let start = start.min(end);
+        let inserted: Vec<char> = text.chars().filter(|character| !character.is_control()).collect();
+        self.splice(start, end - start, &inserted);
+        self.cursor = start + inserted.len().saturating_sub(back);
+    }
+
     /// The index of the first character of a line.
     fn line_start(&self, line: usize) -> usize {
         self.line_starts[line]
@@ -381,7 +415,12 @@ impl Input {
     /// caret's line is the last one drawn, and the rows above it are the lines
     /// that lead to it. `max_rows` is at least one even when the caller passes
     /// zero, since the draft always shows one row.
-    pub fn view(&self, width: u16, max_rows: u16) -> View {
+    ///
+    /// `first_lead` is the room the draft's first line gives up before its
+    /// text, for the blocks drawn there: only that line is narrower, and every
+    /// other line keeps the whole width. The caret's cell is counted from the
+    /// start of its row's text, after those blocks.
+    pub fn view(&self, width: u16, max_rows: u16, first_lead: u16) -> View {
         let room = usize::from(max_rows.max(1));
         let cursor_line = self.line_of_cursor();
         let first = cursor_line.saturating_sub(room - 1);
@@ -393,7 +432,12 @@ impl Input {
             let caret = line == cursor_line;
             let boundaries = self.boundaries(line);
             let offset = caret.then(|| self.cursor - boundaries.line_start);
-            let (text, cell, start) = Self::row(&boundaries, offset, width);
+            let line_width = if line == 0 {
+                width.saturating_sub(first_lead)
+            } else {
+                width
+            };
+            let (text, cell, start) = Self::row(&boundaries, offset, line_width);
             if caret {
                 cursor_row = row;
                 cursor_cell = cell;
@@ -457,7 +501,12 @@ impl Input {
         // came from the frame that drew it, and a cell inside a cluster rounds
         // to that cluster's start.
         let start = start.clamp(self.line_start(line), end);
-        let cell = column.saturating_sub(drawn.placement.x.saturating_add(drawn.placement.lead));
+        let lead = if line == 0 {
+            drawn.placement.lead.saturating_add(drawn.placement.first_lead)
+        } else {
+            drawn.placement.lead
+        };
+        let cell = column.saturating_sub(drawn.placement.x.saturating_add(lead));
         self.cursor = self.column_at(start, end, cell);
         true
     }

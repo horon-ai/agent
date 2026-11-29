@@ -382,7 +382,7 @@ pub(crate) fn detail(entries: &[Entry], name: &str) -> Option<String> {
             Group::File if !entry.shadowed => 1,
             Group::Harness => 2,
             Group::File => 3,
-            Group::Skill => 4,
+            Group::Skill | Group::Path => 4,
         })?;
     let description = if entry.description.is_empty() {
         entry.label()
@@ -547,6 +547,7 @@ fn header(group: Group) -> &'static str {
         Group::Harness => "harness commands",
         Group::File => "command files",
         Group::Skill => "skills",
+        Group::Path => "paths",
     }
 }
 
@@ -692,9 +693,11 @@ pub fn popup_lines(
                 &" ".repeat(label_width.saturating_sub(UnicodeWidthStr::width(labels[offset].as_str())) + GAP),
             );
             body.push_str(&entry.description);
-            // The label starts with `/`; the name the matcher saw follows it.
+            // A command's label starts with `/` and the name the matcher saw
+            // follows it; a path is drawn as the matcher saw it.
+            let shift = lead + usize::from(entry.group != Group::Path);
             let emphasise: Vec<usize> = match crate::fuzzy::find(look.needle, entry.name.as_str()) {
-                Some(found) => found.positions.iter().map(|position| position + lead + 1).collect(),
+                Some(found) => found.positions.iter().map(|position| position + shift).collect(),
                 None => Vec::new(),
             };
             let style = if chosen {
@@ -757,6 +760,9 @@ pub struct SlashPopup {
     draft: String,
     /// Fingerprint of that draft, so a caller can skip rebuilding it.
     synced: Option<u64>,
+    /// The token before the caret the matches belong to, when a skill address
+    /// or a path mention opened the list rather than a command line.
+    token: Option<crate::mentions::Token>,
     matches: Vec<Entry>,
     selected: usize,
     dismissed: bool,
@@ -776,10 +782,11 @@ impl SlashPopup {
         // The length is counted here, once per changed draft, never in the
         // per-frame check.
         let fingerprint = crate::input::fingerprint(draft.chars().count(), draft.chars());
-        if self.draft == draft {
+        if self.token.is_none() && self.draft == draft {
             self.synced = Some(fingerprint);
             return;
         }
+        self.token = None;
         self.draft.clear();
         self.draft.push_str(draft);
         self.synced = Some(fingerprint);
@@ -789,6 +796,25 @@ impl SlashPopup {
             Some(prefix) => named_first(popup_matches(&registry.entries(), prefix), prefix),
             None => Vec::new(),
         };
+    }
+
+    /// Offer `matches` for the token before the caret.
+    ///
+    /// The draft fingerprint does not describe a token in the middle of the
+    /// draft, so it is dropped: the next draft that opens no token is read
+    /// again rather than taken for the one before.
+    pub(crate) fn sync_token(&mut self, token: crate::mentions::Token, matches: Vec<Entry>) {
+        self.draft.clear();
+        self.synced = None;
+        self.token = Some(token);
+        self.matches = matches;
+        self.selected = 0;
+        self.dismissed = false;
+    }
+
+    /// The token the matches belong to, when a token opened the list.
+    pub(crate) fn token(&self) -> Option<&crate::mentions::Token> {
+        self.token.as_ref()
     }
 
     /// Whether the matches already belong to the draft with this fingerprint.
@@ -805,9 +831,10 @@ impl SlashPopup {
     /// command: the list closes without the draft being built to prove it.
     pub fn clear_for(&mut self, fingerprint: u64) {
         self.synced = Some(fingerprint);
-        if self.matches.is_empty() && self.draft.is_empty() {
+        if self.matches.is_empty() && self.draft.is_empty() && self.token.is_none() {
             return;
         }
+        self.token = None;
         self.draft.clear();
         self.matches.clear();
         self.selected = 0;
@@ -865,12 +892,31 @@ impl SlashPopup {
         self.matches.get(self.selected).map(|entry| entry.name.as_str())
     }
 
+    /// Whether `enter` takes the chosen row instead of sending the draft.
+    ///
+    /// A skill address in the middle of the draft is not a line the resolver
+    /// reads, so `enter` always makes it a block. Elsewhere `enter` takes a row
+    /// the draft has not spelled out yet, and sends a draft that already names
+    /// the chosen row.
+    pub fn enter_takes_row(&self) -> bool {
+        let Some(name) = self.selected_name() else {
+            return false;
+        };
+        match &self.token {
+            Some(token) if token.kind == crate::mentions::Kind::Skill => true,
+            _ => Some(name) != self.needle(),
+        }
+    }
+
     /// The needle the matches were ranked for, when the draft asks for a list.
     ///
     /// The rows are drawn from it: the characters it matched are the ones the
     /// frame underlines.
     pub fn needle(&self) -> Option<&str> {
-        prefix(&self.draft)
+        match &self.token {
+            Some(token) => Some(token.query.as_str()),
+            None => prefix(&self.draft),
+        }
     }
 
     /// The rows the popup may show: the first one, and how many.

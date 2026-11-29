@@ -828,7 +828,7 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         // A steer answers with the text it carried rather than a line: the
         // client matches that against the messages it is holding, so one
         // refusal restores exactly the messages it was about.
-        Command::Steer(text) => Ok(Some(steer::send(client, session_id, &text))),
+        Command::Steer(text, images) => Ok(Some(steer::send(client, session_id, &text, images))),
         // The edit belongs to the session whose list the user saw. A command
         // that outlived an attach is not applied to the session the worker
         // moved to; nothing is guessed about the list the new session holds.
@@ -923,7 +923,7 @@ fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         | Command::CancelBackgroundTerminal(_)
         | Command::DaemonSettings
         | Command::Retry
-        | Command::Steer(_)
+        | Command::Steer(..)
         | Command::SetTodoStatus { .. }
         | Command::Runtime { .. }
         | Command::PackageCommand { .. }

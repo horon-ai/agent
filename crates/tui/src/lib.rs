@@ -30,6 +30,7 @@ pub mod keys;
 mod links;
 mod loop_io;
 mod markdown;
+mod mentions;
 pub mod notes;
 pub mod overlays;
 mod pane;
@@ -44,6 +45,7 @@ pub mod sdk_bridge;
 mod selection;
 mod session_pins;
 pub mod settings;
+mod shell_highlight;
 pub mod statusline;
 mod suggestions;
 mod terminal;
@@ -913,14 +915,13 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // the transcript's expense: three rows of conversation stay readable on a
     // short terminal, and a taller draft scrolls inside its own pane.
     let marker_width = symbols.prompt_marker_width();
-    // The draft's blocks (a skill, the images) sit between the marker and the
-    // text on its first row; every row spends the same lead so the text lines
-    // up under itself.
-    let chips = app.attachments.chip_spans();
-    let lead_width = marker_width
-        .saturating_add(1)
-        .saturating_add(app.attachments.chip_cells());
+    // Every row spends the marker and the gap after it. The draft's blocks sit
+    // after that on its first line only, as spans ahead of the text, cut to
+    // half the row so the line keeps room for the text.
+    let lead_width = marker_width.saturating_add(1);
     let text_width = frame.area().width.saturating_sub(lead_width);
+    let chips = app.attachments.chip_spans(text_width / 2);
+    let first_lead = crate::attachments::Attachments::cells(&chips);
     let panel_rows = app.attachments.panel_rows();
     let queue_rows = dock::queue_rows(app.queue.len());
     // The popup takes its rows from the transcript, so it is held to what is
@@ -957,7 +958,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         .height
         .saturating_sub(reserved.saturating_add(MIN_TRANSCRIPT_ROWS))
         .clamp(1, MAX_INPUT_ROWS);
-    let view = app.input.view(text_width, input_rows);
+    let view = app.input.view(text_width, input_rows, first_lead);
     let mut constraints = vec![Constraint::Min(MIN_TRANSCRIPT_ROWS), Constraint::Length(1)];
     if popup_rows > 0 {
         constraints.push(Constraint::Length(popup_rows));
@@ -1086,47 +1087,23 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             x: input_area.x,
             y: input_area.y,
             lead: lead_width,
+            first_lead,
         },
         &view,
     );
-    // One row per visible line of the draft. Only the first carries the prompt
-    // marker; the rest are padded to the same column so the text lines up under
-    // itself instead of under the marker.
+    // One row per visible line of the draft, the blocks on its first line.
+    // The ghost suffix was checked against the exact draft before this frame,
+    // so what is drawn is a suffix of the text already on screen.
     let marker = format!("{} ", symbols.prompt_marker);
-    let padding = " ".repeat(usize::from(lead_width));
-    // The ghost suffix is drawn after the caret on the row the caret is on.
-    // The offer was checked against the exact draft before this frame, so what
-    // is drawn here is a suffix of the text already on screen.
-    let ghost = app.ghost_suffix();
-    let rows: Vec<Line<'_>> = view
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(row, text)| {
-            let mut spans = if row == 0 {
-                let mut first = vec![Span::styled(marker.as_str(), Style::default().fg(theme.core.accent))];
-                first.extend(chips.iter().cloned());
-                first
-            } else {
-                vec![Span::raw(padding.as_str())]
-            };
-            spans.push(Span::styled(
-                text.as_str(),
-                Style::default().fg(theme.prompt.prompt_text),
-            ));
-            if row == view.cursor_row
-                && let Some(ghost) = ghost
-            {
-                let room = text_width.saturating_sub(crate::input::text_cells(text));
-                let tail = crate::input::clip_cells_str(ghost, room);
-                if !tail.is_empty() {
-                    spans.push(Span::styled(tail, Style::default().fg(theme.core.muted)));
-                }
-            }
-            Line::from(spans)
-        })
-        .collect();
-    frame.render_widget(Paragraph::new(rows), input_area);
+    let look = dock::DraftLook {
+        marker: &marker,
+        lead: lead_width,
+        text_width,
+        chips: &chips,
+        first_lead,
+        ghost: app.ghost_suffix(),
+    };
+    frame.render_widget(Paragraph::new(dock::draft_lines(&view, &look, theme)), input_area);
     if let Some(hint) = hint {
         index += 1;
         frame.render_widget(
@@ -1156,7 +1133,16 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             }
         }
         None => {
-            let mut cursor_x = input_area.x.saturating_add(lead_width).saturating_add(view.cursor_cell);
+            let blocks = if view.first_line + view.cursor_row == 0 {
+                first_lead
+            } else {
+                0
+            };
+            let mut cursor_x = input_area
+                .x
+                .saturating_add(lead_width)
+                .saturating_add(blocks)
+                .saturating_add(view.cursor_cell);
             if input_area.width > 0 {
                 // The caret never paints past the pane, and the terminal cannot
                 // place it at the cell after the last column.

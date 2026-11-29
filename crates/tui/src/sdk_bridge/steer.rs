@@ -13,14 +13,15 @@ use super::Incoming;
 /// What a refusal reads as before the harness's own sentence.
 const REFUSAL: &str = "could not send the queued messages into the turn";
 
-/// Inject `text` into the turn this connection is running.
+/// Inject `text` and the images its markers name into the turn this
+/// connection is running.
 ///
 /// The session id and the client are the ones the worker holds when the command
 /// is served, never ones captured by the client that asked: a `/new` replaces
 /// the connection, and a steer queued before it must not reach the session it
 /// left.
-pub(super) fn send(client: &HoronAgentClient, session_id: &str, text: &str) -> Incoming {
-    answer(client.soft_interrupt(session_id, text, true), text)
+pub(super) fn send(client: &HoronAgentClient, session_id: &str, text: &str, images: Vec<(String, String)>) -> Incoming {
+    answer(client.soft_interrupt_with_images(session_id, text, images, true), text)
 }
 
 /// The answer one soft-interrupt request produces.

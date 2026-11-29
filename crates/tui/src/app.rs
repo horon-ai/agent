@@ -315,6 +315,9 @@ pub struct App {
     pub workspace_known: bool,
     /// The path candidates from the last Tab, for cycling.
     pub(crate) path_cycle: Option<crate::path_completion::Choice>,
+    /// The workspace's files and folders, read when an `@` mention starts
+    /// searching and dropped when no mention is open.
+    pub(crate) mention_index: Option<crate::mentions::Index>,
     /// The user's home directory, shortened to `~` by the `path` segment.
     pub home: Option<String>,
     /// Latest token totals the daemon reported.
@@ -506,6 +509,7 @@ impl App {
             // A new session starts in the launch directory until it reports otherwise.
             workspace_known: true,
             path_cycle: None,
+            mention_index: None,
             home: crate::recording::home_directory(),
             tokens: None,
             throughput: crate::statusline::Throughput::default(),
@@ -610,6 +614,7 @@ impl App {
             workspace_is_local: false,
             workspace_known: true,
             path_cycle: None,
+            mention_index: None,
             home: crate::recording::home_directory(),
             tokens: None,
             throughput: crate::statusline::Throughput::default(),
@@ -1130,27 +1135,6 @@ impl App {
             self.transcript.park_request(&request);
             self.scroll.reflow();
         }
-    }
-
-    /// Bring the slash popup in line with the draft.
-    ///
-    /// Called before the keys are read and before a frame is drawn: both need
-    /// the matches of the draft that is on screen, not of the one before it.
-    pub fn sync_slash(&mut self) {
-        // The list only ever offers the first word of a one-line draft, and a
-        // message being written is neither. The fingerprint is what says the
-        // draft is new: without it this built the whole draft twice on every
-        // keystroke, once before the key and once after, to learn nothing.
-        let fingerprint = self.input.fingerprint();
-        if self.slash.is_synced(fingerprint) {
-            return;
-        }
-        if !self.input.starts_with_slash() || self.input.line_count() != 1 {
-            self.slash.clear_for(fingerprint);
-            return;
-        }
-        let text = self.input.text();
-        self.slash.sync(&self.commands, &text);
     }
 
     /// Complete a slash command first, then a path in the local workspace.
