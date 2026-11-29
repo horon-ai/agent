@@ -2643,6 +2643,7 @@ jobs:
               'eval_accepts_model_tool_arguments',
               'eval_follows_the_approval_mode_like_a_shell_command',
               'eval_retains_state_until_reset_or_idle_reclamation',
+              'eval_kernel_counts_toward_its_session_resources_while_it_lives',
               'eval_bounds_inline_output_and_keeps_a_session_artifact',
               'eval_timeout_stops_the_process_and_its_child',
               'eval_aborted_call_cleans_up_before_the_next_cell',
