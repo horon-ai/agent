@@ -112,6 +112,8 @@ pub fn process_memory_facts() -> horon_agent_platform_api::ProcessMemoryFacts {
     Current::process_memory_facts()
 }
 
+pub use horon_agent_platform_api::{MachineCapacity, ProcessSample, ProcessTreeUsage};
+
 /// Each root process and its live descendants, read in one pass over the
 /// process table: one entry per root, `None` for a root that is gone or a
 /// platform that cannot read the table.
