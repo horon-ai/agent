@@ -11,10 +11,12 @@ use super::App;
 use crate::sdk_bridge::AttachedSession;
 
 /// The line the transcript keeps for the return.
-pub(crate) const RECONNECTED: &str = "reconnected: the server restarted (an update reloads it onto the new binary) and this session continues";
+pub(crate) const RECONNECTED: &str =
+    "reconnected: the server restarted (an update reloads it onto the new binary) and this session continues";
 
 /// The line for a session the restarted server no longer knew.
-pub(crate) const REPLACED: &str = "reconnected: the server restarted; the session had stored nothing yet, so a new one started in the same directory";
+pub(crate) const REPLACED: &str =
+    "reconnected: the server restarted; the session had stored nothing yet, so a new one started in the same directory";
 
 impl App {
     /// Attach to the session the bridge reached again after a closed connection.

@@ -66,7 +66,11 @@ pub(crate) fn summarize(stdout: &str, stderr: &str) -> Vec<String> {
         }
         // A progress bar repeats the label it started with; keep the newest.
         let bar = line.contains('[') && line.contains(']') && line.contains('%');
-        if bar && lines.last().is_some_and(|last| last.contains('%') && last.contains('[')) {
+        if bar
+            && lines
+                .last()
+                .is_some_and(|last| last.contains('%') && last.contains('['))
+        {
             lines.pop();
         }
         lines.push(line.to_string());
@@ -120,7 +124,15 @@ impl App {
             }
             state.running = true;
         }
-        let binary = agent_binary(std::env::current_exe().ok().as_deref());
+        let binary = match std::env::current_exe() {
+            Ok(exe) => agent_binary(Some(&exe)),
+            Err(error) => {
+                self.warn(format!(
+                    "update: could not locate this client ({error}); using horon-agent from PATH"
+                ));
+                agent_binary(None)
+            }
+        };
         self.transcript.push_live_notice(format!(
             "update: checking for a new release with {} update; sessions keep running",
             binary.display()
@@ -180,7 +192,10 @@ mod tests {
         let stdout: String = (0..40).map(|n| format!("line {n}\n")).collect();
         let lines = summarize(&stdout, "Error: Update check failed: offline\n");
         assert_eq!(lines.len(), MAX_LINES);
-        assert_eq!(lines.last().map(String::as_str), Some("Error: Update check failed: offline"));
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("Error: Update check failed: offline")
+        );
     }
 
     #[test]
@@ -188,7 +203,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let name = format!("horon-agent{}", std::env::consts::EXE_SUFFIX);
         let client = directory.path().join("horon-tui");
-        assert_eq!(agent_binary(Some(&client)), PathBuf::from(&name), "no sibling falls back to PATH");
+        assert_eq!(
+            agent_binary(Some(&client)),
+            PathBuf::from(&name),
+            "no sibling falls back to PATH"
+        );
         std::fs::write(directory.path().join(&name), b"").expect("sibling");
         assert_eq!(agent_binary(Some(&client)), directory.path().join(&name));
     }

@@ -74,13 +74,18 @@ async fn reload_when_idle_ignores_an_idle_gap_shorter_than_the_settle_window() {
     let table = members(&[("a", "running")]);
     let waiter = {
         let table = Arc::clone(&table);
-        tokio::spawn(async move { wait_until_idle(&table, Duration::from_millis(300), POLL, Duration::from_secs(10)).await })
+        tokio::spawn(
+            async move { wait_until_idle(&table, Duration::from_millis(300), POLL, Duration::from_secs(10)).await },
+        )
     };
     set_status(&table, "a", "ready").await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     set_status(&table, "a", "running").await;
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert!(!waiter.is_finished(), "the turn that followed the gap must still hold the reload");
+    assert!(
+        !waiter.is_finished(),
+        "the turn that followed the gap must still hold the reload"
+    );
     set_status(&table, "a", "ready").await;
     assert!(waiter.await.expect("waiter task"));
 }

@@ -402,8 +402,12 @@ fn run_worker(
             // A reload (an update, say) closes the socket for the handoff;
             // the session survives it, so the worker attaches to it again.
             Step::Closed => {
-                let Some(back) = reconnect::reconnect(&dial, &session_id, working_dir.as_deref(), &socket) else {
-                    return;
+                let back = match reconnect::reconnect(&dial, &session_id, working_dir.as_deref(), &socket) {
+                    Ok(back) => back,
+                    Err(reason) => {
+                        drop(events.send(Incoming::Notice(reason)));
+                        return;
+                    }
                 };
                 working_dir = back.working_dir.clone().or(working_dir);
                 if !reconnect::restore(&events, back, &mut client, &mut stream, &mut session_id) {
@@ -517,7 +521,11 @@ fn run_worker(
                             // session runs, so the identity event that follows
                             // it names a model already known and costs no
                             // second report.
-                            if let Incoming::Attached { session, working_dir: dir } = &incoming {
+                            if let Incoming::Attached {
+                                session,
+                                working_dir: dir,
+                            } = &incoming
+                            {
                                 usage_model = session.model.clone();
                                 working_dir = dir.clone();
                             }

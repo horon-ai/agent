@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use horon_agent_sdk::{ErrorKind, EventStream, HoronAgentClient};
 
-use super::{AttachedSession, Incoming};
 use super::sessions::{self, Dial};
+use super::{AttachedSession, Incoming};
 
 /// How long the worker only dials before it may start a runtime itself.
 const DIAL_ONLY: Duration = Duration::from_secs(30);
@@ -58,7 +58,14 @@ pub(super) struct Restored {
 /// daemon keeps such a session only in memory, so a restart forgets it. There is
 /// nothing of it to lose, and the client gets a new session in the same
 /// directory instead of a dead screen.
-pub(super) fn reconnect(dial: &Dial, session_id: &str, working_dir: Option<&str>, socket: &str) -> Option<Restored> {
+///
+/// The error is the sentence the client shows when it stays disconnected.
+pub(super) fn reconnect(
+    dial: &Dial,
+    session_id: &str,
+    working_dir: Option<&str>,
+    socket: &str,
+) -> Result<Restored, String> {
     let started = Instant::now();
     let mut delay = None;
     while let Some((wait, launch)) = next_attempt(started.elapsed(), delay) {
@@ -74,7 +81,7 @@ pub(super) fn reconnect(dial: &Dial, session_id: &str, working_dir: Option<&str>
         let stream = client.events(None);
         match sessions::resumed(&client, session_id, socket) {
             Ok((session, working_dir)) => {
-                return Some(Restored {
+                return Ok(Restored {
                     client,
                     stream,
                     session,
@@ -85,8 +92,11 @@ pub(super) fn reconnect(dial: &Dial, session_id: &str, working_dir: Option<&str>
             // The connection that asked is spent on the refused attach, so the
             // new session gets a connection of its own, as `/new` does.
             Err(error) if matches!(error.kind, ErrorKind::UnknownSession { .. }) => {
-                let (client, stream, session, working_dir) = sessions::created(dial, working_dir, socket).ok()?;
-                return Some(Restored {
+                let (client, stream, session, working_dir) =
+                    sessions::created(dial, working_dir, socket).map_err(|error| {
+                        format!("the server restarted without this session, and a new one could not start: {error}")
+                    })?;
+                return Ok(Restored {
                     client,
                     stream,
                     session,
@@ -98,7 +108,10 @@ pub(super) fn reconnect(dial: &Dial, session_id: &str, working_dir: Option<&str>
             Err(_) => {}
         }
     }
-    None
+    Err(format!(
+        "the server did not come back within {} seconds; run horon again to reconnect",
+        GIVE_UP.as_secs()
+    ))
 }
 
 /// Move the worker onto the restored connection and tell the client.
@@ -155,6 +168,9 @@ mod tests {
 
     #[test]
     fn reconnect_gives_up_after_ninety_seconds() {
-        assert_eq!(next_attempt(Duration::from_secs(90), Some(Duration::from_secs(2))), None);
+        assert_eq!(
+            next_attempt(Duration::from_secs(90), Some(Duration::from_secs(2))),
+            None
+        );
     }
 }

@@ -93,13 +93,20 @@ pub(super) async fn defer_if_busy(id: u64, members: &Members, requester: &mpsc::
     crate::logging::info(&format!(
         "handle_reload: deferring reload until idle (request={id}, scheduled={scheduled}, running={running:?})"
     ));
-    let _ = requester.send(ServerEvent::ReloadProgress {
+    // A requester that already left (an installer that does not wait for the
+    // answer) changes nothing: the reload is scheduled either way.
+    let progress = requester.send(ServerEvent::ReloadProgress {
         step: "deferred".to_string(),
         message,
         success: Some(true),
         output: None,
     });
-    let _ = requester.send(ServerEvent::Done { id });
+    let done = requester.send(ServerEvent::Done { id });
+    if progress.is_err() || done.is_err() {
+        crate::logging::info(&format!(
+            "handle_reload: requester of reload {id} left before the deferral was answered"
+        ));
+    }
     if scheduled {
         let members = Arc::clone(members);
         tokio::spawn(async move {
