@@ -178,6 +178,11 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             Incoming::SideDone { id, answer } => app.side_done(id, answer),
             Incoming::SideFailed { id, message } => app.side_failed(id, message),
             Incoming::Closed(message) => app.disconnect(&message),
+            Incoming::Reconnected {
+                session,
+                working_dir,
+                replaced,
+            } => app.reconnected(*session, working_dir, replaced),
         }
     }
     changed

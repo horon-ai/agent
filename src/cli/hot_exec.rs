@@ -217,8 +217,12 @@ pub fn run_update() -> Result<()> {
             })
             .map_err(|error| anyhow::anyhow!("{}", format_update_failure("Update install failed", &error)))?;
             super::output::print_centered(&format!("✅ Updated to {}", label));
-            reload_server_after_update("installed update");
-            super::output::print_centered("Restart horon-agent to use the new version.");
+            if let Some(detail) = reload_server_after_update("installed update") {
+                super::output::print_centered(&detail);
+            }
+            super::output::print_centered(
+                "Open sessions keep running and reconnect on their own; restart horon-tui to use its new version.",
+            );
             if let Some(notice) = current_post_update_path_notice(&label, current_exe.as_deref()) {
                 super::output::print_centered(&notice);
             }
@@ -227,8 +231,10 @@ pub fn run_update() -> Result<()> {
             latest_tag,
             kept_dev_build,
         }) => {
-            if repair_stale_shared_server_after_update_check() {
-                reload_server_after_update("repaired stale server target");
+            if repair_stale_shared_server_after_update_check()
+                && let Some(detail) = reload_server_after_update("repaired stale server target")
+            {
+                super::output::print_centered(&detail);
             }
             if kept_dev_build && let Some(tag) = latest_tag {
                 super::output::print_centered(&format!(
@@ -454,24 +460,39 @@ fn repair_stale_shared_server_after_update_check() -> bool {
     }
 }
 
-fn reload_server_after_update(reason: &str) {
+/// Move the running daemon onto the installed binary without interrupting it.
+///
+/// `--when-idle` lets every running turn finish first: a daemon that is
+/// generating answers at once and reloads when no session is, and clients
+/// reconnect across the handoff. The returned line is what the reload said,
+/// for the update to print.
+fn reload_server_after_update(reason: &str) -> Option<String> {
     let exe = build::client_update_candidate()
         .map(|(path, _)| path)
         .or_else(|| std::env::current_exe().ok());
     let Some(exe) = exe else {
         crate::logging::warn("update: could not find horon-agent binary to reload stale server");
-        return;
+        return None;
     };
 
-    let output = ProcessCommand::new(&exe)
-        .args(["--no-update", "server", "reload", "--force"])
-        .output();
+    let reload = |args: &[&str]| ProcessCommand::new(&exe).args(args).output();
+    let mut output = reload(&["--no-update", "server", "reload", "--force", "--when-idle"]);
+    // A release that predates `--when-idle` refuses the flag; it can still
+    // reload, with the checkpoint-and-resume handoff it always used.
+    if let Ok(refused) = &output
+        && !refused.status.success()
+        && String::from_utf8_lossy(&refused.stderr).contains("--when-idle")
+    {
+        output = reload(&["--no-update", "server", "reload", "--force"]);
+    }
     match output {
         Ok(output) if output.status.success() => {
             crate::logging::info(&format!(
                 "update: requested server reload after {} via {:?}",
                 reason, exe
             ));
+            let detail = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return (!detail.is_empty()).then_some(detail);
         }
         Ok(output) => {
             crate::logging::warn(&format!(
@@ -488,6 +509,7 @@ fn reload_server_after_update(reason: &str) {
             ));
         }
     }
+    None
 }
 
 #[cfg(test)]

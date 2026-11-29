@@ -931,6 +931,7 @@ async fn rename_swarm_member_session(
 pub(super) async fn handle_reload(
     id: u64,
     force: bool,
+    when_idle: bool,
     client_session_id: &str,
     agent: &Arc<Mutex<Agent>>,
     swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
@@ -960,20 +961,37 @@ pub(super) async fn handle_reload(
         return;
     }
 
-    let request_id = crate::id::new_id("reload");
-    mark_remote_reload_started(&request_id);
+    // An update asks for this: a session in the middle of a turn finishes it
+    // first, and the reload happens once nothing is generating.
+    if when_idle && super::reload_when_idle::defer_if_busy(id, swarm_members, client_event_tx).await {
+        return;
+    }
 
     let triggering_session = match agent.try_lock() {
         Ok(agent_guard) => Some(agent_guard.session_id().to_string()),
         Err(_) => {
             crate::logging::warn(&format!(
-                "SERVER_RELOAD_AGENT_BUSY request_id={} client_session_id={} fallback_triggering_session={}",
-                request_id, client_session_id, client_session_id
+                "SERVER_RELOAD_AGENT_BUSY request={} client_session_id={} fallback_triggering_session={}",
+                id, client_session_id, client_session_id
             ));
             Some(client_session_id.to_string())
         }
     };
+    start_reload(triggering_session, swarm_members, Some(client_event_tx)).await;
+    let _ = client_event_tx.send(ServerEvent::Done { id });
+}
 
+/// Tell every attached client the server is reloading, then signal the reload.
+///
+/// `requester` hears `Reloading` when no attached client did, so a caller with
+/// no session of its own still sees the handoff begin.
+pub(super) async fn start_reload(
+    triggering_session: Option<String>,
+    swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
+    requester: Option<&mpsc::UnboundedSender<ServerEvent>>,
+) {
+    let request_id = crate::id::new_id("reload");
+    mark_remote_reload_started(&request_id);
     let live_sessions = {
         let members = swarm_members.read().await;
         members
@@ -993,8 +1011,10 @@ pub(super) async fn handle_reload(
         delivered +=
             fanout_live_client_event(swarm_members, session_id, ServerEvent::Reloading { new_socket: None }).await;
     }
-    if delivered == 0 {
-        let _ = client_event_tx.send(ServerEvent::Reloading { new_socket: None });
+    if delivered == 0
+        && let Some(requester) = requester
+    {
+        let _ = requester.send(ServerEvent::Reloading { new_socket: None });
     }
 
     let hash = horon_agent_build_meta::git_hash().to_string();
@@ -1008,8 +1028,6 @@ pub(super) async fn handle_reload(
         live_sessions.len(),
         delivered
     ));
-
-    let _ = client_event_tx.send(ServerEvent::Done { id });
 }
 
 /// Serialize a cold restore for this id and re-check ownership afterwards.

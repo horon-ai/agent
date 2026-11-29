@@ -153,6 +153,7 @@ Commands:
   /switch [id]   move to another stored session, or pick one from the list
   /tools         browse the current session's enabled tools
   /unpin [id]    take a session out of the pinned group
+  /update        install the newest release; running turns finish first
   /voice [consent|forget|stop|cancel|say <text>|read|status]
                  on-device speech: consent to capture, dictate into the
                  draft (not sent), or speak text locally
@@ -335,6 +336,7 @@ pub(crate) fn local_description(name: &str) -> &'static str {
         "note" => "note, list or remove a local note on a transcript message",
         "pin" => "keep a session at the top of the list, or pin the attached one",
         "unpin" => "take a session out of the pinned group",
+        "update" => "install the newest release; the server reloads once no turn runs and this client reconnects",
         "queue" => "edit, remove or reorder the messages waiting for the turn to end",
         "todo" => "show every todo in the session and mark one done, open or cancelled",
         "quit" => "leave",

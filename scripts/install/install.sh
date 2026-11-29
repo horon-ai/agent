@@ -752,7 +752,10 @@ if [ "${HORON_AGENT_SKIP_SERVER_RELOAD:-}" != "1" ]; then
   reload_bin="$launcher_path"
   [ -x "$reload_bin" ] || reload_bin="$builds_dir/current/$bin_name"
   if [ -x "$reload_bin" ]; then
-    if "$reload_bin" server reload </dev/null >/dev/null 2>&1; then
+    # `--when-idle` lets running turns finish before the handoff; a release
+    # that predates the flag refuses it and takes the plain reload instead.
+    if "$reload_bin" server reload --when-idle </dev/null >/dev/null 2>&1 \
+      || "$reload_bin" server reload </dev/null >/dev/null 2>&1; then
       info "Reloaded the running horon-agent server onto $VERSION (if one was active)."
     fi
   fi

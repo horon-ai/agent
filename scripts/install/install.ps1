@@ -1043,7 +1043,12 @@ try {
 # install over it.
 if ($env:HORON_AGENT_SKIP_SERVER_RELOAD -ne "1") {
     try {
-        & $LauncherPath server reload 2>$null | Out-Null
+        # `--when-idle` lets running turns finish before the handoff; a release
+        # that predates the flag refuses it and takes the plain reload instead.
+        & $LauncherPath server reload --when-idle 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            & $LauncherPath server reload 2>$null | Out-Null
+        }
     } catch {
     }
 }

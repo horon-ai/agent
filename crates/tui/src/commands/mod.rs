@@ -47,6 +47,7 @@ use horon_agent_sdk::RuntimeCommand;
 mod parse;
 
 pub(crate) mod shell;
+pub(crate) mod update;
 
 #[cfg(test)]
 mod builtin_tests;
@@ -173,6 +174,9 @@ pub enum Local {
     Voice,
     /// Drive an opt-in external real-time voice session adapter (`/live`).
     Live,
+    /// Install the newest release; the server reloads onto it once no turn
+    /// is running, and this client reconnects across the reload.
+    Update,
 }
 
 impl Local {
@@ -221,6 +225,7 @@ impl Local {
             "swarm" => Some(Self::Swarm),
             "voice" => Some(Self::Voice),
             "live" => Some(Self::Live),
+            "update" => Some(Self::Update),
             _ => None,
         }
     }
@@ -272,6 +277,7 @@ impl Local {
             Self::Swarm => "swarm",
             Self::Voice => "voice",
             Self::Live => "live",
+            Self::Update => "update",
         }
     }
 }
@@ -891,6 +897,7 @@ const LOCAL_NAMES: &[&str] = &[
     "todo",
     "tools",
     "unpin",
+    "update",
     "voice",
 ];
 

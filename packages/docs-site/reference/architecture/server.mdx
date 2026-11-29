@@ -181,6 +181,13 @@ lock was always socket-scoped; the daemon lock now matches.
 `/reload` and `horon server reload` exec the server into a new binary and clients reconnect. The reload checkpoint is the `shared-server`
 channel and uses the same path for every session. A session interrupted mid-reload continues with a `reload_recovery` directive.
 
+A reload requested `when_idle` (`Request::Reload { when_idle: true }`, `horon server reload --when-idle`) interrupts nothing. `horon update`,
+the installers and the TUI's `/update` send it. When a session is running a turn, the daemon answers at once with a `deferred` reload
+progress line and `Done`, then waits until no swarm member has status `running` for three seconds, so a queued message that starts the
+next turn does not count as idle, and only then starts the ordinary reload (`crates/app-core/src/server/reload_when_idle.rs`). A second
+request while one waits schedules nothing more. After two hours the wait ends and the ordinary checkpoint-and-resume reload runs. The
+field is omitted on the wire when false, so a daemon that predates it reloads at once, as before.
+
 ## Key behaviors
 
 | Situation | Behavior |
@@ -189,6 +196,7 @@ channel and uses the same path for every session. A session interrupted mid-relo
 | Later `horon` runs | Connect to the existing server |
 | Kill one client | The server and the other clients are unaffected |
 | `/reload` | The server execs into the new binary and clients reconnect |
+| `horon update` | Installs the release, then reloads the server once no turn is running; open clients reconnect to their sessions |
 | Close every client | The shared server exits on the idle deadline after five minutes without live unattended swarm workers (unless debug control is on) |
 | Resume a session | `horon --resume fox` reconnects to the existing session |
 | `horon run` | The agent runs in-process and uses no server unless a tool needs one |

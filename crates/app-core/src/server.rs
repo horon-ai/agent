@@ -71,6 +71,7 @@ pub(crate) mod reload;
 pub(crate) mod reload_recovery;
 mod reload_state;
 mod reload_trace;
+mod reload_when_idle;
 mod runtime;
 mod runtime_commands;
 mod runtime_special_commands;

@@ -56,6 +56,8 @@ A connection that never opened ends the client. The banner carries the sentence 
 
 A connection lost while the client runs is handled differently: the screen stays up so the failure and the conversation can be read. The status line says `disconnected`, a submit is refused with one warning line and the text stays in the input line, nothing remaining in the queue is sent, and prompts for the turn that was running are withdrawn. Ctrl-C leaves, and the process still exits with code 1 because the session failed.
 
+The usual cause is a server reload, for example `horon update` run from another terminal or an agent, so the bridge worker dials again on its own (`crates/tui/src/sdk_bridge/reconnect.rs`). It waits 250 ms, doubling up to 2 s between attempts, and only dials for the first 30 s, because starting a runtime while the old daemon is still exec'ing would race it for the socket; after that an attempt may start one, and after 90 s it gives up and the client stays disconnected. When the session answers, the client attaches to it again (`crates/tui/src/app/reconnect.rs`): the banner and exit code 1 go, the stored conversation is redrawn, the queue is kept, and the transcript says `reconnected: ...`. A session that never stored a message is not known to the restarted daemon, so the bridge opens a new session in the same directory on a connection of its own and says so.
+
 The client names the terminal window `horon · <label>`, so a stack of terminals says which one belongs to which session. The label is the session's own title, and the last component of the working directory for a session the daemon never titled; control characters are dropped and the label stops at eighty characters. The title the shell set is pushed onto the terminal's title stack first and comes back on every way out — the normal exit, the error path and the panic hook — because the shell still owns the window afterwards. The stack pair (`CSI 22 ; 2 t` to push, `CSI 23 ; 2 t` to pop) is an extension, so it is written only where the terminal keeps a stack: an xterm-like terminal (`TERM` other than `dumb`), Windows Terminal (`WT_SESSION`) and ConEmu (`ConEmuANSI`) restore the title, while a Windows console without either marker and any terminal that calls itself `dumb` get the title without the pair and keep `horon · <label>` after the client exits. Nothing is written when standard output is not a terminal.
 
 Set `title.state = true` to append `running`, `waiting` or `idle` to the title on terminals with a title stack. The marker changes with the turn or the pending prompt. Exit restores the previous title.
@@ -386,7 +388,7 @@ A model chosen with `/model` and an effort chosen with `/effort`, `shift+tab` or
 
 A failed send is not drawn as a message. The client takes the user row back, puts the text in the input line (or queues it, when the input line already holds something else), returns the status to `idle` and shows one warning line with the reason. The queue is held until the next turn ends or the user submits again, so a harness that keeps refusing cannot turn a refused send into a loop.
 
-When the connection goes away the status line says `disconnected`, the queue is not sent, the prompts of the turn are withdrawn, and submitting is refused with the text left in the input line. Ctrl-C leaves from there.
+When the connection goes away the status line says `disconnected`, the queue is not sent, the prompts of the turn are withdrawn, and submitting is refused with the text left in the input line. Ctrl-C leaves from there. If the bridge reaches the session again, the queue is still there for the next turn.
 
 ## Prompts
 
@@ -531,6 +533,7 @@ A package command answers as `/id:command`, where `id` is the package id and `co
 | `/todo` | Open the attached session's full todo list and update a selected item |
 | `/tools` | Browse the current session's enabled tools without running them |
 | `/unpin [id]` | Remove a session from the pinned group |
+| `/update` | Run `horon-agent update` beside the client; the server reloads once no turn runs and the client reconnects |
 | `/voice` | Dictate to the draft or play text on this device |
 
 `/retry` resumes the most recent eligible failed request in the attached session. It keeps one visible user message and uses the work already completed during that request. The daemon refuses to retry if the request was superseded, completed, or already resumed.
@@ -608,6 +611,7 @@ built-in commands:
   /todo                show every todo in the session and mark one done, open or cancelled
   /tools               browse the current session's enabled tools without running them
   /unpin               take a session out of the pinned group
+  /update              install the newest release; the server reloads once no turn runs and this client reconnects
   /voice               dictate to the draft or play text on this device
 harness commands:
   /agents              list the agent models, and switch one for this session or every session
