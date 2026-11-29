@@ -426,5 +426,6 @@ fn title(command: RuntimeCommand) -> &'static str {
         RuntimeCommand::Mcp => "MCP servers",
         RuntimeCommand::PackageCommands => "package commands",
         RuntimeCommand::PackageCommand => "package command",
+        RuntimeCommand::Resources => "tool resources",
     }
 }

@@ -119,6 +119,11 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             Incoming::Models { models, current } => app.show_models(models, current),
             Incoming::Tools(tools) => app.show_tools(tools),
             Incoming::Usage(snapshot) => app.usage(snapshot),
+            Incoming::Resources { session_id, processes } => {
+                if !app.resources.answered(&session_id, processes.as_deref()) {
+                    changed = previously_changed;
+                }
+            }
             Incoming::RuntimeInfo {
                 provider,
                 model,
@@ -176,6 +181,30 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
         }
     }
     changed
+}
+
+/// Send what the loop owes the harness on this pass; `true` when an action
+/// went out, which changes the screen.
+///
+/// A message typed during a turn waits for that turn, and this is the one place
+/// it is sent, right after the event that ended the turn. A model cycle pressed
+/// before the catalog was known walks once the answer is in. The `resources`
+/// reading is asked for on its own clock and changes nothing until it answers.
+pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Command>) -> bool {
+    let mut sent = false;
+    if let Some(action) = app.take_queued() {
+        dispatch(app, commands, action);
+        sent = true;
+    }
+    if let Some(action) = app.take_model_cycle() {
+        dispatch(app, commands, action);
+        sent = true;
+    }
+    let shown = app.statusline.shows(crate::statusline::SegmentId::Resources) && !app.disconnected;
+    if app.resources.due(app.session_id.as_deref(), shown, app.pending_turn, Instant::now()) {
+        let _ = commands.send(Command::Resources);
+    }
+    sent
 }
 
 /// Send one user action to the bridge thread.

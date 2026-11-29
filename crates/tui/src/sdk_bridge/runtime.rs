@@ -34,6 +34,26 @@ pub(super) fn command(
     ))
 }
 
+/// One `resources` reading for the status line.
+///
+/// A lost connection is the worker's to report like any other. Every other
+/// failure, an older daemon that does not know the command included, is an
+/// answer of `None`: the status line stops asking instead of printing a warning
+/// on every poll.
+pub(super) fn resources(client: &HoronAgentClient, session_id: &str) -> Result<Incoming, Error> {
+    let processes = match client.runtime_command(session_id, RuntimeCommand::Resources, Vec::new()) {
+        Err(error) if super::lost_connection(&error) => return Err(error),
+        Err(_) => None,
+        Ok(output) => serde_json::from_value::<horon_agent_sdk::api::SessionResources>(output.data)
+            .ok()
+            .map(|reading| reading.processes),
+    };
+    Ok(Incoming::Resources {
+        session_id: session_id.to_owned(),
+        processes,
+    })
+}
+
 pub(super) fn stats(client: &HoronAgentClient, session_id: &str) -> Result<Incoming, Error> {
     let report = client.usage_report(Some(session_id))?;
     Ok(Incoming::Info(format!("Session token usage\n{}", usage_lines(&report))))

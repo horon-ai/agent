@@ -59,6 +59,7 @@ impl App {
             capacity: self.capacity,
             usage: self.usage,
             cost: self.cost,
+            resources: self.resources.text(),
             now: None,
             elapsed_ms: None,
             branch: None,

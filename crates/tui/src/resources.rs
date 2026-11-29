@@ -1,0 +1,156 @@
+//! The `resources` status segment: what the processes this session's tools
+//! started use of the machine, one entry per tool.
+//!
+//! The daemon answers the `resources` runtime command with one row per process
+//! a tool started (a bash command, a background job, the Python kernel, an MCP
+//! server the session owns, a watched command), each with its CPU and memory
+//! share of the whole machine. The segment sums the rows of each tool and draws
+//! the busiest few as `bash 31%/4% · eval 2%/1%`: CPU first, memory second.
+//!
+//! Nothing here reads the process table itself. The client asks the daemon,
+//! and only while the answer can change: during a turn, or while the last
+//! reading still listed a process. An idle session, a status line without the
+//! segment, and a daemon that does not know the command cost no request.
+
+use std::time::{Duration, Instant};
+
+use horon_agent_sdk::api::ToolProcessUsage;
+
+/// How often a reading is asked for while one is owed.
+pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// How long an unanswered reading blocks the next one. A reply lost with a
+/// worker that restarted must not stop the segment for good.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Tools the segment names; the rest are in `/resources`.
+const SEGMENT_TOOLS: usize = 3;
+
+/// The segment's polling state and the text it draws.
+#[derive(Debug, Default)]
+pub struct ResourceState {
+    /// The session the state belongs to; a switch starts over.
+    session: Option<String>,
+    /// The daemon refused the command, so this session is not asked again.
+    unsupported: bool,
+    /// When the last reading was asked for.
+    asked: Option<Instant>,
+    /// Whether that reading has not been answered yet.
+    waiting: bool,
+    /// The segment as the last reading drew it; empty when nothing runs.
+    text: String,
+}
+
+impl ResourceState {
+    /// The segment text, or `None` when no tool process runs.
+    pub fn text(&self) -> Option<&str> {
+        (!self.text.is_empty()).then_some(self.text.as_str())
+    }
+
+    /// Whether a reading is owed now, marking it asked when it is.
+    ///
+    /// `shown` says the status line draws the segment at all, and `turn` that
+    /// a turn is in flight. Outside a turn a reading is owed only while the
+    /// last one listed a process, so the segment clears itself once the last
+    /// tool process exits and then stops asking.
+    pub fn due(&mut self, session: Option<&str>, shown: bool, turn: bool, now: Instant) -> bool {
+        if self.session.as_deref() != session {
+            *self = Self {
+                session: session.map(str::to_owned),
+                ..Self::default()
+            };
+        }
+        if session.is_none() || !shown || self.unsupported || (!turn && self.text.is_empty()) {
+            return false;
+        }
+        let since = |at: Option<Instant>| at.map(|at| now.saturating_duration_since(at));
+        if self.waiting && since(self.asked).is_some_and(|age| age < REPLY_TIMEOUT) {
+            return false;
+        }
+        if since(self.asked).is_some_and(|age| age < POLL_INTERVAL) {
+            return false;
+        }
+        self.asked = Some(now);
+        self.waiting = true;
+        true
+    }
+
+    /// Take one reading for `session`; `None` means the daemon refused the
+    /// command. Returns whether the segment changed.
+    pub fn answered(&mut self, session: &str, processes: Option<&[ToolProcessUsage]>) -> bool {
+        if self.session.as_deref() != Some(session) {
+            return false;
+        }
+        self.waiting = false;
+        let text = match processes {
+            Some(rows) => segment_text(rows),
+            None => {
+                self.unsupported = true;
+                String::new()
+            }
+        };
+        let changed = text != self.text;
+        self.text = text;
+        changed
+    }
+}
+
+/// One tool's summed share of the machine.
+struct ToolShare<'a> {
+    kind: &'a str,
+    cpu: Option<f64>,
+    memory: Option<f64>,
+}
+
+/// The segment for one reading: the busiest tools, CPU share first.
+pub fn segment_text(rows: &[ToolProcessUsage]) -> String {
+    let mut shares: Vec<ToolShare<'_>> = Vec::new();
+    for row in rows {
+        let add = |total: Option<f64>, value: Option<f64>| match (total, value) {
+            (Some(total), Some(value)) => Some(total + value),
+            (total, value) => total.or(value),
+        };
+        match shares.iter_mut().find(|share| share.kind == row.kind) {
+            Some(share) => {
+                share.cpu = add(share.cpu, row.cpu_percent);
+                share.memory = add(share.memory, row.memory_percent);
+            }
+            None => shares.push(ToolShare {
+                kind: &row.kind,
+                cpu: row.cpu_percent,
+                memory: row.memory_percent,
+            }),
+        }
+    }
+    shares.sort_by(|a, b| {
+        let key = |share: &ToolShare<'_>| (share.cpu.unwrap_or(0.0), share.memory.unwrap_or(0.0));
+        let (a, b) = (key(a), key(b));
+        b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1))
+    });
+    shares
+        .iter()
+        .take(SEGMENT_TOOLS)
+        .map(|share| format!("{} {}/{}", short_kind(share.kind), percent(share.cpu), percent(share.memory)))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// A share as a whole percentage, `?` when the machine's capacity is unknown.
+fn percent(value: Option<f64>) -> String {
+    match value {
+        Some(value) if value.is_finite() => format!("{:.0}%", value.clamp(0.0, 100.0)),
+        _ => "?".to_string(),
+    }
+}
+
+/// The name a tool kind takes on the status line.
+fn short_kind(kind: &str) -> &str {
+    match kind {
+        "background" => "bg",
+        other => other,
+    }
+}
+
+#[cfg(test)]
+#[path = "resources_tests.rs"]
+mod tests;

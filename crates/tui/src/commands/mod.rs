@@ -912,6 +912,7 @@ const SERVER_VARIANTS: &[RuntimeCommand] = &[
     RuntimeCommand::Advisor,
     RuntimeCommand::Dirs,
     RuntimeCommand::Mcp,
+    RuntimeCommand::Resources,
 ];
 
 /// Every runtime command under the name the protocol serialises it to.

@@ -39,6 +39,7 @@ mod progress;
 pub mod prompts;
 pub mod recording;
 pub mod report;
+mod resources;
 pub mod scroll;
 pub mod sdk_bridge;
 mod selection;
@@ -703,19 +704,9 @@ where
         if !app.running {
             break;
         }
-        // A message typed during a turn waits for that turn; this is the one
-        // place it is sent, right after the event that ended the turn.
-        if let Some(action) = app.take_queued() {
-            loop_io::dispatch(app, commands, action);
-            changed = true;
-        }
-        // Titles can change on either a daemon event or local input.
-        // A cycle pressed before the model catalog was known asked for it
-        // instead; that press walks now that the answer is in.
-        if let Some(action) = app.take_model_cycle() {
-            loop_io::dispatch(app, commands, action);
-            changed = true;
-        }
+        // What the loop owes the harness now: a queued message, a pending model
+        // cycle and the status line's resource reading (`loop_io::dispatch_owed`).
+        changed |= loop_io::dispatch_owed(app, commands);
         // Only changed signals reach the terminal.
         let signal = app.terminal_signal();
         if let Err(error) = channels.signals.sync(signal, app.terminal_signals) {

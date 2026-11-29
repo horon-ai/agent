@@ -63,6 +63,7 @@ fn sample() -> StatusData<'static> {
         spinner: None,
         elapsed_ms: None,
         branch: None,
+        resources: None,
     }
 }
 
@@ -96,7 +97,10 @@ fn statusline_default_preset_orders_left_then_right() {
             SegmentId::Branch,
         ]
     );
-    assert_eq!(layout.right, vec![SegmentId::Tokens, SegmentId::ContextPct]);
+    assert_eq!(
+        layout.right,
+        vec![SegmentId::Resources, SegmentId::Tokens, SegmentId::ContextPct]
+    );
 
     let data = StatusData {
         elapsed_ms: Some(12_300),
@@ -681,4 +685,18 @@ fn the_tokens_segment_adds_the_average_output_speed_once_measured() {
     };
     let text = rendered(&with, &layout, 80);
     assert!(text.ends_with(" ↑25.3k ↓409 100 tok/s"), "{text:?}");
+}
+
+#[test]
+fn statusline_resources_segment_draws_the_reading_and_nothing_without_one() {
+    let layout = Layout::default();
+    assert!(layout.shows(SegmentId::Resources));
+    let running = StatusData {
+        resources: Some("bash 31%/4% · eval 2%/1%"),
+        ..sample()
+    };
+    let text = super::segment_text(SegmentId::Resources, &running, &layout, crate::theme::Symbols::default(), false);
+    assert_eq!(text, "bash 31%/4% · eval 2%/1%");
+    let idle = super::segment_text(SegmentId::Resources, &sample(), &layout, crate::theme::Symbols::default(), false);
+    assert_eq!(idle, "");
 }

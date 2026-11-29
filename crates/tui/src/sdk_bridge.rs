@@ -865,6 +865,7 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
             display,
         } => package_commands::run(client, session_id, &package_id, &command, &arguments, &display).map(Some),
         Command::Stats => runtime::stats(client, session_id).map(Some),
+        Command::Resources => runtime::resources(client, session_id).map(Some),
         Command::SessionInfo => runtime::session_info(client, session_id).map(Some),
         other => apply(client, session_id, other).map(|message| message.map(Incoming::Info)),
     }
@@ -928,6 +929,7 @@ fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         | Command::Runtime { .. }
         | Command::PackageCommand { .. }
         | Command::Stats
+        | Command::Resources
         | Command::SessionInfo
         | Command::NewSession { .. }
         | Command::Attach(_)
