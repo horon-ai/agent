@@ -33,3 +33,4 @@ Create, resume and delete sessions; send messages and soft interrupts; receive s
 | Delete a session a client is attached to | Refused as open; delete it after detaching (a reconnect grace of about 30 s applies) |
 | A session id that stored nothing | `unknown session` |
 | SDK `enabled` tool list given | Those tools are sent eagerly; `session_search` and `swarm` stay off unless named |
+| `runtime_command` `resources` | The processes this session's tools started, each with its CPU and memory share of the machine; answered during a turn, an error from an older daemon |
