@@ -688,6 +688,28 @@ fn persistent_monitor_command_output_and_exit_are_observed() {
 }
 
 #[test]
+fn persistent_monitor_command_counts_toward_session_resources_until_it_exits() {
+    let root = temp_root();
+    let clock = Arc::new(ManualClock::new());
+    let sink = RecordingSink::new();
+    let name = "command_resources";
+    let mut runtime = runtime_with(root.path(), name, clock, sink);
+    let created = runtime.create(MonitorSpec::command("sleep 1"), None).expect("create");
+    runtime.start_command(&created.id).expect("start");
+
+    let rows = crate::session_processes::snapshot(&session(name)).processes;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].kind, crate::session_processes::ToolProcessKind::Monitor);
+    assert_eq!(rows[0].label, "sleep 1");
+
+    runtime.wait_command(&created.id).expect("wait for the exit");
+    assert!(
+        crate::session_processes::snapshot(&session(name)).processes.is_empty(),
+        "an exited command is no longer counted"
+    );
+}
+
+#[test]
 fn persistent_monitor_command_permission_denial_starts_nothing() {
     struct DenyAll;
 

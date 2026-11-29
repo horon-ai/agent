@@ -330,6 +330,8 @@ pub struct App {
     pub usage: Option<UsageTotals>,
     /// The daemon's own spend estimate, when it publishes one.
     pub cost: Option<f64>,
+    /// The `resources` segment: its polling state and the text it draws.
+    pub(crate) resources: crate::resources::ResourceState,
     /// How the bottom line is arranged, replaced when `tui.toml` changes.
     pub statusline: Layout,
     /// The status line's separator after applying its appearance settings.
@@ -516,6 +518,7 @@ impl App {
             capacity: None,
             usage: None,
             cost: None,
+            resources: Default::default(),
             statusline: Layout::default(),
             status_separator: None,
             theme: Theme::default(),
@@ -621,6 +624,7 @@ impl App {
             capacity: None,
             usage: None,
             cost: None,
+            resources: Default::default(),
             statusline: Layout::default(),
             status_separator: None,
             theme: Theme::default(),
@@ -1099,21 +1103,6 @@ impl App {
             _ => {}
         }
         self.record_new_assistants();
-    }
-
-    /// The one-line completion hint drawn under the input, if one applies.
-    ///
-    /// The popup carries the same names with their descriptions, so the hint is
-    /// the fallback for a popup the user closed.
-    pub fn completion_hint(&self) -> Option<String> {
-        let text = self.input.text();
-        let completion = self.commands.complete(&text)?;
-        // A line that already names the command has nothing left to complete,
-        // and naming it again under the draft is noise.
-        if completion.insert == text {
-            return None;
-        }
-        Some(completion.matches.join("  "))
     }
 
     /// Draw the waiting line a refusal message names, when its request is still

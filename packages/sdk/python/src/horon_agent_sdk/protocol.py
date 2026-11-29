@@ -119,6 +119,7 @@ RuntimeCommand: TypeAlias = Literal[
     "mcp",
     "package_commands",
     "package_command",
+    "resources",
 ]
 
 PackageCommandKind: TypeAlias = Literal["template", "executable"]
@@ -164,6 +165,34 @@ class PackageCommandOutcome(TypedDict, total=False):
     text: str
     output: str
     data: Any
+
+
+class ToolProcessUsage(TypedDict, total=False):
+    """One process a tool of the session started, counted with its descendants.
+
+    ``kind`` is ``bash``, ``background``, ``eval``, ``mcp`` or ``monitor``;
+    accept others, because a later runtime may count another tool. The shares
+    are percentages of the whole machine: every logical processor together,
+    and installed memory.
+    """
+
+    kind: str
+    label: str
+    pid: int
+    process_count: int
+    cpu_percent: float
+    memory_bytes: int
+    memory_percent: float
+
+
+class SessionResources(TypedDict, total=False):
+    """The reply to a ``resources`` runtime command, highest CPU share first."""
+
+    cpu_count: int
+    memory_total_bytes: int
+    processes: list[ToolProcessUsage]
+    # What the host could not measure: process_table, cpu_count, memory_total.
+    unavailable: list[str]
 
 
 PackageKind: TypeAlias = Literal["extension", "plugin"]

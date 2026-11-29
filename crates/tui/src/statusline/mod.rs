@@ -55,6 +55,7 @@ pub const SEGMENT_IDS: &[&str] = &[
     "pending",
     "elapsed",
     "branch",
+    "resources",
 ];
 
 /// One segment of the status line.
@@ -84,6 +85,8 @@ pub enum SegmentId {
     Elapsed,
     /// The git branch of the working directory.
     Branch,
+    /// CPU and memory share of the machine per tool process of the session.
+    Resources,
 }
 
 impl SegmentId {
@@ -102,6 +105,7 @@ impl SegmentId {
             "pending" => Some(Self::Pending),
             "elapsed" => Some(Self::Elapsed),
             "branch" => Some(Self::Branch),
+            "resources" => Some(Self::Resources),
             _ => None,
         }
     }
@@ -121,6 +125,7 @@ impl SegmentId {
             Self::Pending => "pending",
             Self::Elapsed => "elapsed",
             Self::Branch => "branch",
+            Self::Resources => "resources",
         }
     }
 
@@ -133,6 +138,7 @@ impl SegmentId {
             Self::Tokens => 4,
             Self::Elapsed => 6,
             Self::Branch => 5,
+            Self::Resources => 3,
             Self::Cost => 4,
             Self::ContextPct => 6,
             Self::Usage => 5,
@@ -280,6 +286,9 @@ pub struct StatusData<'a> {
     pub elapsed_ms: Option<u64>,
     /// The git branch of the working directory, when it is in a repository.
     pub branch: Option<&'a str>,
+    /// Each running tool's share of the machine, already drawn as the segment
+    /// shows it; `None` while no tool process runs.
+    pub resources: Option<&'a str>,
 }
 
 /// A named arrangement of segments.
@@ -325,7 +334,7 @@ impl Preset {
                     SegmentId::Path,
                     SegmentId::Branch,
                 ],
-                vec![SegmentId::Tokens, SegmentId::ContextPct],
+                vec![SegmentId::Resources, SegmentId::Tokens, SegmentId::ContextPct],
             ),
             Self::Minimal => (vec![SegmentId::Model], vec![SegmentId::Status]),
             Self::Custom => (Vec::new(), Vec::new()),
@@ -382,6 +391,11 @@ impl Default for Layout {
 }
 
 impl Layout {
+    /// Whether either side draws `id`.
+    pub fn shows(&self, id: SegmentId) -> bool {
+        self.left.contains(&id) || self.right.contains(&id)
+    }
+
     /// Build the layout from the settings in force.
     ///
     /// The returned sentences name unknown segment ids; they are warnings for
@@ -621,6 +635,7 @@ fn segment_text(id: SegmentId, data: &StatusData<'_>, layout: &Layout, symbols: 
             Some(branch) => format!("⑂ {branch}"),
             None => String::new(),
         },
+        SegmentId::Resources => data.resources.map_or_else(String::new, str::to_owned),
     }
 }
 
@@ -678,7 +693,7 @@ fn segment_style(id: SegmentId, data: &StatusData<'_>, theme: &Theme) -> Style {
                 Style::default().fg(theme.core.success)
             }
         }
-        SegmentId::Usage | SegmentId::Cost => Style::default().fg(theme.status.status_accent),
+        SegmentId::Usage | SegmentId::Cost | SegmentId::Resources => Style::default().fg(theme.status.status_accent),
         SegmentId::Branch => Style::default().fg(theme.core.warning),
         SegmentId::Session
         | SegmentId::Path

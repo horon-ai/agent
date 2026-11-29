@@ -10,7 +10,7 @@ A client may read and write at the same time: the SDK client parks one thread in
 ## Contents
 
 - [Credential setup](#credential-setup) · [Serving beyond the local socket](#serving-the-api-beyond-the-local-socket) · [Durable runtime API (1.14)](#durable-runtime-api-protocol-114)
-- [Package catalog control (1.26)](#package-catalog-control-protocol-126) · [Package commands (1.27)](#package-commands-protocol-127) · [Handoff compaction](#handoff-compaction) · [Rewind branch summary](#rewind-branch-summary)
+- [Package catalog control (1.26)](#package-catalog-control-protocol-126) · [Package commands (1.27)](#package-commands-protocol-127) · [Session tool resources](#session-tool-resources) · [Handoff compaction](#handoff-compaction) · [Rewind branch summary](#rewind-branch-summary)
 - [Tool argument repair (1.16)](#tool-argument-repair-protocol-116) · [Degradation receipts (1.17)](#degradation-receipts-protocol-117) · [Message delivery modes (1.18)](#message-delivery-modes-protocol-118) · [Tool verdict (1.19)](#tool-verdict-protocol-119)
 - [Permanent session delete (1.20)](#permanent-session-delete-protocol-120) · [Swarm chat surface removal (1.21)](#swarm-chat-surface-removal-protocol-121) · [Live background output (1.23)](#live-background-output-protocol-123) · [Cancellable work (1.22)](#cancellable-work-protocol-122)
 - [Live todo updates (1.24)](#live-todo-updates-protocol-124) · [Daemon effective settings (1.25)](#daemon-effective-settings-protocol-125) · [A2UI v1.0 surfaces (1.32)](#a2ui-v10-surfaces-protocol-132) · [Session event store and replication (1.12)](#session-event-store-and-replication-protocol-112) · [Request and event surfaces](#harness-api-request-and-event-surfaces-usage_report-search_sessions-list_artifacts-durable_runtime)
@@ -196,6 +196,39 @@ The three SDKs expose the pair as `list_package_commands` and
 `available_commands_update` still carries the client's own `/model`, `/models`
 and `/effort`, because a package command is a harness API surface, not an ACP
 one.
+
+## Session tool resources
+
+`runtime_command` with the command `resources` and no arguments reports the
+processes this session's tools started and the share of the machine each one
+uses. The daemon answers it before taking the session's agent, so it answers
+while a turn runs. A daemon that predates the value answers with an error, and
+a client treats that as "not measured here".
+
+| Field of `data` | Meaning |
+| --- | --- |
+| `cpu_count` | Logical processors the CPU share is measured against |
+| `memory_total_bytes` | Installed memory the memory share is measured against |
+| `processes` | One `ToolProcessUsage` per process a tool started, highest CPU share first |
+| `unavailable` | What the host could not measure: `process_table`, `cpu_count`, `memory_total`; omitted when empty |
+
+A `ToolProcessUsage` names the tool in `kind` (`bash`, `background`, `eval`,
+`mcp`, `monitor`; a client accepts others), a one-line `label`, the root `pid`,
+`process_count` (the root and its live descendants), `cpu_percent` (CPU used
+since the previous reading as a share of every logical processor together, so
+100 is the whole machine), `memory_bytes` (resident size of the tree) and
+`memory_percent` (of installed memory). A share whose capacity is unknown is
+omitted rather than zero. Pooled MCP servers, language servers, package
+children and the daemon itself belong to no one session and are not listed.
+
+```json
+{"v":1,"id":4,"req":"runtime_command","session_id":"s-1","command":"resources"}
+{"v":1,"reply_to":4,"ev":"runtime_command_result","session_id":"s-1","command":"resources","data":{"cpu_count":10,"memory_total_bytes":34359738368,"processes":[{"kind":"bash","label":"cargo build --release","pid":4242,"process_count":14,"cpu_percent":31.2,"memory_bytes":1395864371,"memory_percent":4.1}]},"message":"..."}
+```
+
+Nothing is sampled in the background: each request reads the process table
+once (`/proc` on Linux, `libproc` on macOS, a Tool Help snapshot on Windows),
+and two requests closer than 250 ms repeat the previous CPU share.
 
 ## Handoff compaction
 

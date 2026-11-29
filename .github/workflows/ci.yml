@@ -855,7 +855,7 @@ jobs:
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
             --package horon-agent-memory-types --min-passed 34 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-platform --min-passed 11 --timeout 600
+            --package horon-agent-platform --min-passed 24 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
             --package horon-agent-productivity-core --min-passed 7 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
@@ -923,10 +923,12 @@ jobs:
         # 1705. The volume lifecycle (#666) adds thirty-one: export and import,
         # the archive's hostile-entry refusals, the write fence and its
         # checkpoint, the key contract, the control-plane client with its
-        # no-body property, and the deletion step machine, for 1736.
+        # no-body property, and the deletion step machine, for 1736. Session
+        # tool-process accounting adds fourteen: eleven registry cases, one
+        # monitor and two MCP registrations, for 1750.
         run: |
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-base --min-passed 1736 --timeout 1200
+            --package horon-agent-base --min-passed 1750 --timeout 1200
 
       - name: Run horon-agent-base lib tests (macOS)
         if: runner.os == 'macOS'
@@ -939,10 +941,11 @@ jobs:
         # thirteen hosted MCP and child-process gate tests (#668) bring it to
         # 1661, and the fifteen harness API exposure cases bring it to 1676.
         # The memory integration (#665) adds fifteen, for 1691. The volume
-        # lifecycle (#666) adds thirty-one, for 1722.
+        # lifecycle (#666) adds thirty-one, for 1722. Session tool-process
+        # accounting adds fourteen, for 1736.
         run: |
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-base --min-passed 1722 --timeout 1200
+            --package horon-agent-base --min-passed 1736 --timeout 1200
 
       - name: Remove the reflink filesystem (Linux)
         if: always() && runner.os == 'Linux' && env.HORON_AGENT_CLONE_TEST_ROOT != ''
@@ -1358,6 +1361,10 @@ jobs:
             --timeout 600 --min-passed 7 \
             -- tool::bash::notify_tests:: --test-threads=1
           python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- tool::bash::resource_tests:: --test-threads=1
+          python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
             --timeout 600 --min-passed 1 \
             -- stdio_tests::background_output_requires_opt_in_on_the_attached_session
@@ -1468,6 +1475,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- server::session_notes::tests::
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 5 \
+            -- server::session_resources::tests::
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 1 \
@@ -2060,6 +2071,10 @@ jobs:
             --timeout 600 --min-passed 1 \
             -- todo_edit_snapshot_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api \
+            --timeout 600 --min-passed 3 \
+            -- session_resources_snapshot_tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
             --timeout 600 --min-passed 1 \
             -- translate::todo_tests:: --nocapture
@@ -2613,7 +2628,11 @@ jobs:
               'directory_sync_is_not_effective_on_windows',
               'resources::tests::snapshot_reports_real_memory_load_and_battery',
               'resources::tests::disk_fact_reads_the_system_volume',
-              'resources::tests::disk_fact_is_skipped_when_no_path_is_asked_for'
+              'resources::tests::disk_fact_is_skipped_when_no_path_is_asked_for',
+              'process_usage::tests::process_usage_reads_this_process_cpu_and_resident_size',
+              'process_usage::tests::process_usage_includes_a_spawned_child',
+              'process_usage::tests::process_usage_reports_a_missing_pid_as_absent',
+              'process_usage::tests::process_usage_machine_capacity_names_processors_and_memory'
             )
             'horon-agent-base::lib::horon_agent_base' = @(
               'import::takeover_tests::takeover_is_refused_before_a_session_is_staged_on_an_unsupported_platform',
@@ -2627,6 +2646,7 @@ jobs:
               'eval_accepts_model_tool_arguments',
               'eval_follows_the_approval_mode_like_a_shell_command',
               'eval_retains_state_until_reset_or_idle_reclamation',
+              'eval_kernel_counts_toward_its_session_resources_while_it_lives',
               'eval_bounds_inline_output_and_keeps_a_session_artifact',
               'eval_timeout_stops_the_process_and_its_child',
               'eval_aborted_call_cleans_up_before_the_next_cell',

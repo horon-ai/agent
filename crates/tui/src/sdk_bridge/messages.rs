@@ -39,6 +39,9 @@ pub enum Command {
         arguments: String,
         display: String,
     },
+    /// Read what the session's tool processes use of the machine, for the
+    /// status line. Never drawn in the transcript.
+    Resources,
     /// Read stored token usage for the attached session.
     Stats,
     /// Read the attached session's details: identity, model, messages, tokens.
@@ -220,6 +223,12 @@ pub enum Incoming {
     },
     /// Effective definitions for the attached session.
     Tools(Vec<horon_agent_sdk::api::SessionToolDefinition>),
+    /// One `resources` reading for the named session; `None` when the harness
+    /// does not know the command, which stops the status line asking.
+    Resources {
+        session_id: String,
+        processes: Option<Vec<horon_agent_sdk::api::ToolProcessUsage>>,
+    },
     /// What the harness reports about the session it serves.
     ///
     /// `provider`, `model` and `effort` are what the status line shows, and each
@@ -331,6 +340,7 @@ pub(super) fn describe(command: &Command) -> &'static str {
         Command::Runtime { .. } => "could not run the command",
         Command::PackageCommand { .. } => "could not run the package command",
         Command::Stats => "could not read session token usage",
+        Command::Resources => "could not read the tool process usage",
         Command::SessionInfo => "could not read the session details",
         Command::Context(crate::commands::ContextCommand::Clear) => "could not clear model context",
         Command::Context(crate::commands::ContextCommand::Compact) => "could not compact model context",

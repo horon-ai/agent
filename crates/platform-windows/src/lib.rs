@@ -10,6 +10,7 @@ mod fs;
 pub mod ipc;
 pub mod package_child;
 mod power;
+mod process_usage;
 mod resources;
 pub mod signal;
 pub mod term;
@@ -459,6 +460,14 @@ impl PlatformAdapter for Adapter {
 
     fn process_memory_facts() -> ProcessMemoryFacts {
         ProcessMemoryFacts::default()
+    }
+
+    fn process_tree_usage(roots: &[u32]) -> Vec<Option<horon_agent_platform_api::ProcessTreeUsage>> {
+        process_usage::process_tree_usage(roots)
+    }
+
+    fn machine_capacity() -> horon_agent_platform_api::MachineCapacity {
+        process_usage::machine_capacity()
     }
 
     fn set_process_name(_name: &str) {

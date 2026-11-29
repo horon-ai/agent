@@ -83,6 +83,8 @@ struct McpWatchState {
     config: StdMutex<McpConfig>,
     project_dir: Option<std::path::PathBuf>,
     pool: Option<Arc<SharedMcpPool>>,
+    /// The session a reconnected owned server counts toward.
+    session_id: String,
 }
 
 impl McpWatchState {
@@ -341,6 +343,7 @@ impl McpManager {
             config: StdMutex::new(config.clone()),
             project_dir: project_dir.clone(),
             pool: pool.clone(),
+            session_id: session_id.clone(),
         });
         Self {
             pool,
@@ -562,8 +565,9 @@ impl McpManager {
         let mut connecting = self.connecting.lock().await;
         let mut clients = self.owned_clients.write().await;
         let (result, handle) = match connection {
-            Some(Ok(client)) => {
+            Some(Ok(mut client)) => {
                 let handle = client.handle();
+                client.count_toward(&self.session_id, name);
                 clients.insert(name.to_string(), client);
                 (Ok(()), Some(handle))
             }
@@ -1269,8 +1273,9 @@ async fn reconnect_once(server: &str, state: &Arc<McpWatchState>) -> Result<McpH
             .insert(server.to_string(), handle.clone());
         return Ok(handle);
     }
-    let client = McpClient::connect_in_dir(server.to_string(), &config, state.project_dir.as_deref()).await?;
+    let mut client = McpClient::connect_in_dir(server.to_string(), &config, state.project_dir.as_deref()).await?;
     let handle = client.handle();
+    client.count_toward(&state.session_id, server);
     state.owned_clients.write().await.insert(server.to_string(), client);
     Ok(handle)
 }
