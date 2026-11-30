@@ -191,7 +191,7 @@ pub(super) async fn execute(
                         agent.set_agent_model_override(target, model)?;
                     }
                 }
-                _ => bail!("Usage: /agents [global] [swarm|review|judge|memory|ambient] [model|inherit]."),
+                _ => bail!("Usage: /agents [global] [swarm|review|judge|memory|ambient] [<model>|default]."),
             }
             let config = crate::config::Config::load();
             json!({"scope": if global { "global" } else { "session" }, "defaults": {"swarm": config.agents.swarm_model, "memory": config.agents.memory_model, "review": config.autoreview.model, "judge": config.autojudge.model, "ambient": config.ambient.model}, "overrides": agent.runtime_agent_model_overrides(), "models": agent.available_models_for_switching()})
@@ -201,7 +201,7 @@ pub(super) async fn execute(
                 [] => {}
                 [arg] if matches!(arg.as_str(), "status" | "show") => {}
                 [model] => agent.set_subagent_model(if model == "default" { None } else { Some(model.clone()) })?,
-                _ => bail!("Usage: /subagent-model [show|inherit|model]"),
+                _ => bail!("Usage: /subagent_model [show|default|<model>]"),
             }
             json!({"model": agent.subagent_model(), "configured_default": config.agents.swarm_model, "inherit_model": agent.provider_model()})
         }

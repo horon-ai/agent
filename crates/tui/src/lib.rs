@@ -1052,8 +1052,9 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // the draft they complete, and the decision line keeps its own row.
     if popup_rows > 0 {
         let popup_area = areas[index];
-        let (first, count) = crate::help::window(app.slash.len(), app.slash.selected(), usize::from(popup_rows));
-        let lines = crate::help::popup_lines(
+        let (first, count, overflow) =
+            crate::help::popup_window(app.slash.len(), app.slash.selected(), usize::from(popup_rows));
+        let mut lines = crate::help::popup_lines(
             app.slash.matches(),
             app.slash.selected(),
             first,
@@ -1065,6 +1066,18 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             },
             theme,
         );
+        // A list longer than the popup says how much of it is out of view.
+        if overflow {
+            lines.push(crate::help::overflow_line(
+                first,
+                count,
+                app.slash.len(),
+                app.slash.selected(),
+                usize::from(popup_area.width),
+                symbols,
+                theme,
+            ));
+        }
         frame.render_widget(Paragraph::new(lines), popup_area);
         index += 1;
     }

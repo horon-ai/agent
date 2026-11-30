@@ -224,14 +224,14 @@ fn the_selection_keeps_its_mark_in_the_ascii_preset() {
             panic!("draw failed: {error}");
         }
         let text = buffer_text(terminal.backend().buffer());
-        let marked = format!(" {} beta", symbols.prompt_marker);
+        let marked = format!(" {} beta", symbols.value_marker);
         assert!(
             text.contains(&marked),
             "the selected row carries no mark in the {} preset:\n{text}",
             preset.as_str()
         );
         assert!(
-            !text.contains(&format!(" {} alpha", symbols.prompt_marker)),
+            !text.contains(&format!(" {} alpha", symbols.value_marker)),
             "an unselected row carries the mark in the {} preset",
             preset.as_str()
         );

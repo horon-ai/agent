@@ -924,3 +924,23 @@ fn a_chosen_argument_value_is_marked_unlike_the_prompt_in_every_preset() {
         );
     }
 }
+
+#[test]
+fn a_list_longer_than_the_popup_counts_the_rows_out_of_view() {
+    // Twenty-three models in eight rows: seven are shown and the eighth says
+    // how many are left and which one is chosen.
+    assert_eq!(help::popup_window(23, 0, 8), (0, 7, true));
+    assert_eq!(help::popup_window(23, 22, 8), (16, 7, true));
+    // A list that fits keeps every row and draws no count.
+    assert_eq!(help::popup_window(7, 3, 8), (0, 7, false));
+    assert_eq!(help::popup_window(8, 7, 8), (0, 8, false));
+    let symbols = SymbolPreset::Unicode.symbols();
+    let theme = Theme::default();
+    let text = |line: ratatui::text::Line<'static>| -> String {
+        line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()
+    };
+    let top = text(help::overflow_line(0, 7, 23, 0, 40, symbols, &theme));
+    assert_eq!(top.trim_end(), "  ↓ 16 more · 1/23");
+    let bottom = text(help::overflow_line(16, 7, 23, 22, 40, symbols, &theme));
+    assert_eq!(bottom.trim_end(), "  23/23");
+}

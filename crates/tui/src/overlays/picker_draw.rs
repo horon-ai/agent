@@ -374,14 +374,15 @@ fn row_line(row: &Row, chosen: bool, filter: &str, theme: &Theme, symbols: Symbo
     } else {
         Style::default().fg(theme.core.text)
     };
-    // The mark is the input line's own marker, repeated here so the selection
-    // is the row with the mark even where the theme's selection background is
-    // not drawn: a terminal without colour or with the `ascii` symbols still
-    // shows which row `enter` would take.
+    // The mark is the one a chosen value carries in the argument list over the
+    // draft, so the same choice looks the same in both places and never like
+    // the input line's prompt. It is drawn even where the theme's selection
+    // background is not: a terminal without colour or with the `ascii` symbols
+    // still shows which row `enter` would take.
     let mark = if chosen {
-        symbols.prompt_marker.to_string()
+        symbols.value_marker.to_string()
     } else {
-        " ".repeat(symbols.prompt_marker.chars().count())
+        " ".repeat(symbols.value_marker.chars().count())
     };
     let lead = format!(" {mark} ");
     let lead_width = UnicodeWidthStr::width(lead.as_str());

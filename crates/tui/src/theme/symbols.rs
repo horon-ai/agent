@@ -103,11 +103,13 @@ pub struct Symbols {
     pub tool_error: &'static str,
     /// The mark before the input line.
     pub prompt_marker: &'static str,
-    /// The mark on the chosen row of a command's argument values. It differs
-    /// from the prompt's, so a list drawn just above the input line never
-    /// reads as a second prompt. One column wide, like the prompt's.
+    /// The mark on the chosen row of a list of values: a command's argument
+    /// values over the draft, and the rows of a picker. It differs from the
+    /// prompt's, so a list drawn near the input line never reads as a second
+    /// prompt. One column wide, like the prompt's.
     pub value_marker: &'static str,
-    /// The mark before the count of rows hidden below a held transcript view.
+    /// The mark before the count of rows hidden below a held transcript view
+    /// or below the slash popup's window.
     pub more_below: &'static str,
     /// Joins the parts of the status line.
     pub separator: &'static str,
