@@ -4,7 +4,7 @@ use super::*;
 #[tokio::test]
 async fn markdown_outline_keeps_source_ranges_and_explicit_reads_show_text() {
     let _lock = crate::storage::lock_test_env();
-    let _config = ConfigHome::with_config("[tools]\nread_summary = true\n");
+    let _config = ConfigHome::with_config("[tools]\nedit_mode = \"replace\"\nread_summary = true\n");
     let dir = tempfile::tempdir().unwrap();
     let text = format!(
         "# Guide\noriginal text\n```md\n## Code sample\n```\n{}\nSetup\n-----\ninstall command\n## Use\nlast line\n",
@@ -44,13 +44,13 @@ async fn default_page_size_config_preserves_explicit_ranges_and_next_cursor() {
     let read = |input| tool.execute(input, make_ctx(dir.path().to_path_buf()));
 
     {
-        let _config = ConfigHome::with_config("[tools]\nread_dedup = false\n");
+        let _config = ConfigHome::with_config("[tools]\nedit_mode = \"replace\"\nread_dedup = false\n");
         let page = read(json!({"file_path": "rows.txt"})).await.unwrap().output;
         assert!(page.contains("5000\trow-5000\n") && page.contains("offset=5000"));
         assert!(!page.contains("row-5001"));
     }
 
-    let _config = ConfigHome::with_config("[tools]\nread_default_limit = 300\nread_dedup = false\n");
+    let _config = ConfigHome::with_config("[tools]\nedit_mode = \"replace\"\nread_default_limit = 300\nread_dedup = false\n");
     let page = read(json!({"file_path": "rows.txt"})).await.unwrap().output;
     assert!(page.contains("300\trow-300\n") && page.contains("offset=300"));
     assert!(!page.contains("row-301"));

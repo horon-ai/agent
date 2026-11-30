@@ -11,6 +11,8 @@ use std::path::Path;
 const FILE_TOUCH_PREVIEW_MAX_LINES: usize = 6;
 const FILE_TOUCH_PREVIEW_MAX_BYTES: usize = 240;
 
+/// `edit`'s description in replace mode.
+const REPLACE_DESCRIPTION: &str = "Edit a file by exact replacement. All edits apply or none do.";
 pub struct EditTool;
 
 impl EditTool {
@@ -223,10 +225,30 @@ impl Tool for EditTool {
     }
 
     fn description(&self) -> &str {
-        "Edit a file by exact replacement. All edits apply or none do."
+        match super::edit_form::configured_mode() {
+            crate::config::EditMode::Hashline => super::hashline_edit::DESCRIPTION,
+            crate::config::EditMode::Replace => REPLACE_DESCRIPTION,
+        }
     }
 
     fn parameters_schema(&self) -> Value {
+        match super::edit_form::configured_mode() {
+            crate::config::EditMode::Hashline => super::hashline_edit::parameters_schema(),
+            crate::config::EditMode::Replace => replace_parameters_schema(),
+        }
+    }
+
+    async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
+        super::path_policy::enforce("edit", &input, &ctx)?;
+        match super::edit_form::call_form(&input)? {
+            crate::config::EditMode::Hashline => super::hashline_edit::execute(input, ctx).await,
+            crate::config::EditMode::Replace => execute_replace(input, ctx).await,
+        }
+    }
+}
+
+/// `edit`'s parameters in replace mode.
+fn replace_parameters_schema() -> Value {
         json!({
             "type": "object",
             "required": ["file_path"],
@@ -264,10 +286,10 @@ impl Tool for EditTool {
                 }
             }
         })
-    }
+}
 
-    async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        super::path_policy::enforce("edit", &input, &ctx)?;
+/// Apply one replace-grammar call. The caller has already run the path policy.
+async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let params: EditInput = serde_json::from_value(input)?;
         let mut edits = params.operations()?;
         let mut stripped_prefix_lines = 0usize;
@@ -399,7 +421,6 @@ impl Tool for EditTool {
             ),
             vec![(path.clone(), Some(content), new_content)],
         ))
-    }
 }
 
 /// Find the 1-based line number where a substring starts

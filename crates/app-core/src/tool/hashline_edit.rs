@@ -1,5 +1,6 @@
-//! `hashline_edit`: replace line spans named by the content anchors `read`
-//! emits in hashline mode.
+//! The `hashline` grammar of `edit`: replace line spans named by the content
+//! anchors `read` emits in hashline mode. `edit` routes a call here when it
+//! names `ops`, `move_to`, or `delete`, whatever `[tools] edit_mode` says.
 //!
 //! Every anchor is checked against the file before anything is written, so one
 //! stale anchor refuses the whole call and leaves the file untouched. The write
@@ -12,10 +13,9 @@
 //! than overwriting it, and the line ops plus the file-level effect share one
 //! undo unit, so one `undo` restores the file and its old path.
 
-use super::{ConcurrencyClass, Tool, ToolContext, ToolOutput};
+use super::{ToolContext, ToolOutput};
 use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
 use anyhow::Result;
-use async_trait::async_trait;
 use horon_agent_edit_safety::tag_for;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,18 +33,11 @@ const TAG_LEN: usize = 4;
 const FILE_TOUCH_PREVIEW_MAX_LINES: usize = 6;
 const FILE_TOUCH_PREVIEW_MAX_BYTES: usize = 240;
 
-pub struct HashlineEditTool;
+/// `edit`'s description in hashline mode.
+pub(super) const DESCRIPTION: &str = "Replace line spans named by `read` anchors. All ops apply or none do.";
 
-impl HashlineEditTool {
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-/// `[tools] hashline_edit`, off by default.
-pub(crate) fn enabled() -> bool {
-    crate::config::config().tools.hashline_edit
-}
+/// The fields only the hashline grammar has; any of them selects it.
+pub(super) const FIELDS: &[&str] = &["ops", "move_to", "delete"];
 
 #[derive(Deserialize)]
 struct HashlineEditInput {
@@ -483,17 +476,8 @@ fn clear_noop(session_id: &str, path: &Path) {
         .remove(&key);
 }
 
-#[async_trait]
-impl Tool for HashlineEditTool {
-    fn name(&self) -> &str {
-        "hashline_edit"
-    }
-
-    fn description(&self) -> &str {
-        "Replace line spans named by hashline anchors from `read`."
-    }
-
-    fn parameters_schema(&self) -> Value {
+/// `edit`'s parameters in hashline mode.
+pub(super) fn parameters_schema() -> Value {
         json!({
             "type": "object",
             "required": ["file_path"],
@@ -521,7 +505,7 @@ impl Tool for HashlineEditTool {
                         "properties": {
                             "start_anchor": {
                                 "type": "string",
-                                "description": "`{line}#{tag}` of the span's first line, from `read` with hashline: true."
+                                "description": "`{line}#{tag}` of the span's first line, as `read` prints it."
                             },
                             "end_anchor": {
                                 "type": "string",
@@ -545,14 +529,11 @@ impl Tool for HashlineEditTool {
                 }
             }
         })
-    }
+}
 
-    fn concurrency_class(&self) -> ConcurrencyClass {
-        ConcurrencyClass::Ordered
-    }
-
-    async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        super::path_policy::enforce("hashline_edit", &input, &ctx)?;
+/// Apply one hashline-grammar `edit` call. The caller has already run the path
+/// policy over `file_path` and `move_to`.
+pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let mut params: HashlineEditInput = serde_json::from_value(input)?;
         let file_op = params.file_level_op()?;
         if params.ops.is_empty() && file_op == FileLevelOp::None {
@@ -804,7 +785,6 @@ impl Tool for HashlineEditTool {
             ToolOutput::new(body).with_title(params.file_path.clone()),
             diff,
         ))
-    }
 }
 
 #[cfg(test)]

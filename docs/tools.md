@@ -44,7 +44,7 @@ The listed set is fixed at the first request and survives `/clear`; only the pro
 
 | Tool | Purpose | Page |
 | --- | --- | --- |
-| `read`, `write`, `edit`, `replace`, `apply_patch`, `hashline_edit`, `ast_edit`, `undo`, `redo`, `ls` | Read and change files | [editing.md](editing.md) |
+| `read`, `write`, `edit`, `replace`, `apply_patch`, `ast_edit`, `undo`, `redo`, `ls` | Read and change files | [editing.md](editing.md) |
 | `agentgrep`, `ast_grep`, `lsp`, `web_search`, `webfetch`, `session_search`, `conversation_search` | Find code, text, web pages, past work | [search-and-web.md](search-and-web.md) |
 | `bash`, `wait`, `monitor`, `eval`, `codemode`, `batch` | Run commands and programs | [shell.md](shell.md) |
 | `todo`, `goal`, `context_notes`, `new_context`, `checkpoint`, `rewind` | Track work and manage context | [turns.md](turns.md) |
@@ -59,9 +59,9 @@ The listed set is fixed at the first request and survives `/clear`; only the pro
 
 ## Arguments the tools forgive
 
-- An empty string for an optional argument (`""` or spaces) counts as omitted: `bash` `name`/`notify_pattern`, `agentgrep` `path`/`glob`/`type`/`file`, `hashline_edit` `move_to`/`end_anchor`, `edit` shorthand next to `edits`.
+- An empty string for an optional argument (`""` or spaces) counts as omitted: `bash` `name`/`notify_pattern`, `agentgrep` `path`/`glob`/`type`/`file`, `edit` `move_to`/`end_anchor`, `edit` shorthand next to `edits`.
 - Malformed arguments with an obvious fix are repaired before the call runs, and the repair is recorded in the result. Some alternate field names are accepted outright: `ast_grep` takes `path` or `paths`, one string or an array.
-- Old tool names still resolve: `horon_agent_docs` and `documentation` run `horon`; `websearch` runs `web_search`, `skill_manage` runs `manage_skill`, and `bg` runs `wait`. `[tools] disabled`, `[tools.load_mode]` and SDK `enabled`/`disabled` lists accept the old names too.
+- Old tool names still resolve: `horon_agent_docs` and `documentation` run `horon`; `websearch` runs `web_search`, `skill_manage` runs `manage_skill`, and `bg` runs `wait`, and `hashline_edit` runs `edit`. `[tools] disabled`, `[tools.load_mode]` and SDK `enabled`/`disabled` lists accept the old names too.
 
 ## Changing the tool set
 

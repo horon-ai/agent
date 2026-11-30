@@ -267,7 +267,8 @@ Boundaries, each with the gate that enforces it:
 |---|---|---|
 |Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`)|`core`|`full`, `acp`, `minimal`/`lite`, `none`|
 |`[acp] profile`|`standard`|`extended`, `full`|
-|`[tools] redo`, `hashline_edit`|`true`|`false` removes the tool|
+|`[tools] redo`|`true`|`false` removes the tool|
+|`[tools] edit_mode`|`hashline` (`edit` advertises anchored `ops`; `read` prints anchors by default)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE` overrides it for one process. With `edit_mode` unset, a legacy `hashline_edit = false`, `disabled = ["hashline_edit"]` or `load_mode` `off` selects `replace`. `edit` accepts both forms in either mode|
 |`[tools] ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`|`true`|`false` removes the tool|
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|

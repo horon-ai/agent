@@ -104,7 +104,6 @@ const CORE_OPEN_SURFACE: &[&str] = &[
     "edit",
     "eval",
     "goal",
-    "hashline_edit",
     "horon",
     "irc",
     "ls",

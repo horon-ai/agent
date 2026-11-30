@@ -28,6 +28,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 mod artifact_output;
 pub use artifact_output::ArtifactOutputConfig;
+mod edit_mode;
+pub use edit_mode::{EditMode, LEGACY_HASHLINE_EDIT_TOOL};
 mod tool_surface;
 use tool_surface::is_core_reachable;
 pub use tool_surface::{CORE_DISCOVERABLE_TOOLS, CORE_TOOLS, ESSENTIAL_TOOLS};
@@ -124,6 +126,7 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "HORON_AGENT_MAX_RETRIES",
     "HORON_AGENT_MCP_TOOLS",
     "HORON_AGENT_MCP_TOOLS_TOKEN_THRESHOLD",
+    "HORON_AGENT_EDIT_MODE",
     "HORON_AGENT_CODEMODE",
     "HORON_AGENT_NESTED_AGENTS_MD",
     "HORON_AGENT_READ_DEDUP",
@@ -840,8 +843,14 @@ pub struct ToolConfig {
     /// Terminal allocation for the `bash` tool: `auto` (default), `off`, or
     /// `always`. A call's own `pty` argument overrides it.
     pub bash_pty: BashPtyMode,
-    /// `hashline_edit`: expose the tool that replaces line spans named
-    /// by the anchors `read` emits with `hashline: true`. On by default.
+    /// Grammar of the `edit` tool: `hashline` (default) or `replace`. `None`
+    /// means the operator named none; [`ToolConfig::edit_mode`] then honors
+    /// the legacy `hashline_edit` switch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_mode: Option<EditMode>,
+    /// Legacy switch from when hashline editing was its own tool. `false`, or
+    /// `hashline_edit` named in `disabled` or turned `off` in `load_mode`,
+    /// selects `replace` when `edit_mode` is unset. On by default.
     pub hashline_edit: bool,
     /// `ast_grep`/`ast_edit`: structural search and rewrite over
     /// tree-sitter grammars. On by default.
@@ -973,6 +982,7 @@ impl Default for ToolConfig {
             artifact_output: ArtifactOutputConfig::default(),
             block_auto_generated: true,
             bash_pty: BashPtyMode::Auto,
+            edit_mode: None,
             hashline_edit: true,
             ast_tools: true,
             read_summary: false,
@@ -1171,8 +1181,17 @@ impl ToolConfig {
 }
 
 /// The canonical spelling of a configured tool name, borrowed from `name`.
+///
+/// A call to `hashline_edit` resolves to `edit`, but a configuration entry for
+/// it does not: `disabled = ["hashline_edit"]` meant "no hashline editing", not
+/// "no editing", so it stays a name no tool has and [`ToolConfig::edit_mode`]
+/// reads it instead.
 fn normalized_tool_name(name: &str) -> &str {
-    horon_agent_tool_types::resolve_tool_name(name.trim().trim_matches('"'))
+    let name = name.trim().trim_matches('"');
+    if name == LEGACY_HASHLINE_EDIT_TOOL {
+        return name;
+    }
+    horon_agent_tool_types::resolve_tool_name(name)
 }
 
 fn normalize_tool_name(name: &str) -> String {

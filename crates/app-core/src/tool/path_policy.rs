@@ -291,8 +291,9 @@ fn enforce_workspace_write_boundary(
 /// Each tool reads its paths from a different key. `agentgrep` also accepts
 /// `file`/`file_path` for a single-file search; its `pattern` key is the search
 /// query, not a path, so it is not consulted here. `apply_patch` names its paths
-/// inside the patch text, including move destinations, and `hashline_edit` names
-/// a move destination in `move_to`.
+/// inside the patch text, including move destinations, and `edit` in its hashline
+/// form names a move destination in `move_to` (`hashline_edit` is that form's
+/// former name).
 fn resolved_paths(tool: &str, input: &Value, ctx: &ToolContext) -> Vec<PathBuf> {
     named_paths(tool, input, ctx.working_dir.as_deref())
 }
@@ -305,12 +306,12 @@ fn resolved_paths(tool: &str, input: &Value, ctx: &ToolContext) -> Vec<PathBuf> 
 /// matchable.
 pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str> {
     let keys: &[&str] = match tool {
-        "read" | "write" | "edit" => &["file_path"],
+        "read" | "write" => &["file_path"],
+        "edit" | "hashline_edit" => &["file_path", "move_to"],
         "replace" => &["path", "file_path"],
         "ls" => &["path"],
         "agentgrep" => &["path", "file", "file_path"],
         "lsp" => &["file"],
-        "hashline_edit" => &["file_path", "move_to"],
         "apply_patch" => &["file_path", "path"],
         _ => &[],
     };

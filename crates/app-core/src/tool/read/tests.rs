@@ -227,7 +227,7 @@ async fn read_tool_supports_start_line_and_end_line() {
     let output = tool
         .execute(
             json!({
-                "file_path": "sample.txt",
+                "file_path": "sample.txt", "hashline": false,
                 "start_line": 2,
                 "end_line": 4
             }),
@@ -253,7 +253,7 @@ async fn read_tool_continuation_hint_matches_start_line_style() {
     let output = tool
         .execute(
             json!({
-                "file_path": "sample.txt",
+                "file_path": "sample.txt", "hashline": false,
                 "start_line": 2,
                 "end_line": 3
             }),
@@ -279,7 +279,7 @@ async fn read_tool_supports_start_line_with_limit() {
     let output = tool
         .execute(
             json!({
-                "file_path": "sample.txt",
+                "file_path": "sample.txt", "hashline": false,
                 "start_line": 2,
                 "limit": 2
             }),
@@ -308,7 +308,7 @@ async fn read_tool_prefers_end_line_over_limit() {
     let output = tool
         .execute(
             json!({
-                "file_path": "sample.txt",
+                "file_path": "sample.txt", "hashline": false,
                 "start_line": 2,
                 "end_line": 3,
                 "limit": 50
@@ -390,7 +390,8 @@ async fn read_tool_refuses_undecodable_image_without_image_block() {
 async fn read_fixture(contents: &str, extra: serde_json::Value) -> String {
     let temp = tempfile::tempdir().expect("tempdir");
     std::fs::write(temp.path().join("sample.txt"), contents).expect("write sample file");
-    let mut input = json!({"file_path": "sample.txt"});
+    // The plain listing unless a test names `hashline`; the default follows `edit_mode`.
+    let mut input = json!({"file_path": "sample.txt", "hashline": false});
     for (key, value) in extra.as_object().expect("object extras") {
         input[key] = value.clone();
     }
@@ -417,11 +418,12 @@ async fn read_hashline_format() {
 #[tokio::test]
 async fn read_default_output_is_byte_identical_to_legacy() {
     let expected = "    1\talpha\n    2\tbeta\n    3\tgamma\n";
-
+    // `hashline: false` keeps the legacy listing; an omitted flag follows the
+    // default `edit_mode`, hashline, so the anchors `edit` asks for are there.
     assert_eq!(read_fixture("alpha\nbeta\ngamma\n", json!({})).await, expected);
     assert_eq!(
-        read_fixture("alpha\nbeta\ngamma\n", json!({"hashline": false})).await,
-        expected
+        read_fixture("alpha\nbeta\ngamma\n", json!({"hashline": null})).await,
+        "    1#8ed3:alpha\n    2#f44e:beta\n    3#be9d:gamma\n"
     );
 }
 
@@ -439,7 +441,7 @@ async fn read_leaves_output_plain_when_nested_agents_md_is_off() {
 
     let output = ReadTool::new()
         .execute(
-            json!({"file_path": "sub/sample.txt"}),
+            json!({"file_path": "sub/sample.txt", "hashline": false}),
             make_ctx(temp.path().to_path_buf()),
         )
         .await
@@ -485,7 +487,7 @@ async fn read_leaves_output_alone_without_agents_md() {
 
     let output = ReadTool::new()
         .execute(
-            json!({"file_path": "sub/deeper/sample.txt"}),
+            json!({"file_path": "sub/deeper/sample.txt", "hashline": false}),
             make_ctx(temp.path().to_path_buf()),
         )
         .await
@@ -518,7 +520,7 @@ async fn read_appends_ancestor_agents_md() {
 
     let output = ReadTool::new()
         .execute(
-            json!({"file_path": "sub/sample.txt"}),
+            json!({"file_path": "sub/sample.txt", "hashline": false}),
             make_ctx(temp.path().to_path_buf()),
         )
         .await
@@ -553,7 +555,7 @@ async fn read_large_file_with_ancestor_agents_md_is_not_withheld() {
 
     let output = ReadTool::new()
         .execute(
-            json!({"file_path": "a/b/large.txt"}),
+            json!({"file_path": "a/b/large.txt", "hashline": false}),
             make_ctx(temp.path().to_path_buf()),
         )
         .await
@@ -631,7 +633,7 @@ async fn read_empty_file_with_ancestor_agents_md_keeps_the_empty_marker() {
 
     let output = ReadTool::new()
         .execute(
-            json!({"file_path": "sub/empty.txt"}),
+            json!({"file_path": "sub/empty.txt", "hashline": false}),
             make_ctx(temp.path().to_path_buf()),
         )
         .await
@@ -726,7 +728,7 @@ impl DedupFixture {
 
     async fn read(&self, extra: serde_json::Value) -> String {
         self.calls.set(self.calls.get() + 1);
-        let mut input = json!({"file_path": "f.txt"});
+        let mut input = json!({"file_path": "f.txt", "hashline": false});
         input
             .as_object_mut()
             .unwrap()
@@ -918,7 +920,7 @@ async fn a_file_whose_name_contains_a_colon_reads_whole() {
     let temp = tempfile::tempdir().expect("tempdir");
     std::fs::write(temp.path().join("a:1"), "alpha\nbeta\n").expect("write");
     let output = ReadTool::new()
-        .execute(json!({"file_path": "a:1"}), make_ctx(temp.path().to_path_buf()))
+        .execute(json!({"file_path": "a:1", "hashline": false}), make_ctx(temp.path().to_path_buf()))
         .await
         .expect("literal colon path");
 
@@ -1081,7 +1083,7 @@ async fn read_injects_a_matching_rulebook_rule_once_per_session() {
     std::fs::write(temp.path().join("src/a.rs"), "fn a() {}\n").expect("source file");
 
     let first = ReadTool::new()
-        .execute(json!({"file_path": "src/a.rs"}), make_ctx(temp.path().to_path_buf()))
+        .execute(json!({"file_path": "src/a.rs", "hashline": false}), make_ctx(temp.path().to_path_buf()))
         .await
         .expect("read")
         .output;
@@ -1092,7 +1094,7 @@ async fn read_injects_a_matching_rulebook_rule_once_per_session() {
     assert!(first.contains("PROJECT-RULE-BODY-7f2a"), "output={first:?}");
 
     let second = ReadTool::new()
-        .execute(json!({"file_path": "src/a.rs"}), make_ctx(temp.path().to_path_buf()))
+        .execute(json!({"file_path": "src/a.rs", "hashline": false}), make_ctx(temp.path().to_path_buf()))
         .await
         .expect("read")
         .output;
@@ -1103,7 +1105,7 @@ async fn read_injects_a_matching_rulebook_rule_once_per_session() {
 
     std::fs::write(temp.path().join("README.md"), "docs\n").expect("readme");
     let unmatched = ReadTool::new()
-        .execute(json!({"file_path": "README.md"}), make_ctx(temp.path().to_path_buf()))
+        .execute(json!({"file_path": "README.md", "hashline": false}), make_ctx(temp.path().to_path_buf()))
         .await
         .expect("read")
         .output;
@@ -1132,7 +1134,7 @@ async fn structural_summary_is_off_by_default() {
     std::fs::write(temp.path().join("big.rs"), long_rust_file()).expect("write file");
 
     let output = ReadTool::new()
-        .execute(json!({"file_path": "big.rs"}), make_ctx(temp.path().to_path_buf()))
+        .execute(json!({"file_path": "big.rs", "hashline": false}), make_ctx(temp.path().to_path_buf()))
         .await
         .expect("read");
 
@@ -1149,7 +1151,7 @@ async fn structural_summary_elides_long_bodies_when_enabled() {
     std::fs::write(temp.path().join("big.rs"), long_rust_file()).expect("write file");
 
     let output = ReadTool::new()
-        .execute(json!({"file_path": "big.rs"}), make_ctx(temp.path().to_path_buf()))
+        .execute(json!({"file_path": "big.rs", "hashline": false}), make_ctx(temp.path().to_path_buf()))
         .await
         .expect("read");
 
