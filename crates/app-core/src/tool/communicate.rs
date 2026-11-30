@@ -567,7 +567,7 @@ fn task_id_from_output_path(path: &std::path::Path) -> Option<&str> {
 /// In background mode this appends human-readable lines to the background
 /// task's output file and pushes determinate progress (terminal/total plan
 /// nodes) into the background task manager, so the UI renders a live swarm
-/// progress card and `bg status` stays meaningful. In inline (blocking) mode
+/// progress card and `wait status` stays meaningful. In inline (blocking) mode
 /// every method is a no-op.
 struct RunPlanReporter {
     task_id: Option<String>,
@@ -766,7 +766,7 @@ fn try_claim_run_plan_driver(
 /// Drive `run_plan` as a managed background task and return immediately.
 ///
 /// The coordinating agent stays responsive: the plan loop runs inside the
-/// shared `BackgroundTaskManager` (task id, progress card, `bg` tool
+/// shared `BackgroundTaskManager` (task id, progress card, `wait` tool
 /// integration), and completion is delivered through the standard notify/wake
 /// path like any other background task.
 async fn run_swarm_plan_in_background(ctx: &ToolContext, params: CommunicateInput) -> Result<ToolOutput> {
@@ -791,7 +791,7 @@ async fn run_swarm_plan_in_background(ctx: &ToolContext, params: CommunicateInpu
             return Ok(ToolOutput::new(match existing {
                 Some(task_id) => format!(
                     "A swarm run_plan driver is already running for this session (task {}). \
-                     Check it with `bg action=\"status\" task_id=\"{}\"` or `swarm plan_status` instead of starting another.",
+                     Check it with `wait action=\"status\" task_id=\"{}\"` or `swarm plan_status` instead of starting another.",
                     task_id, task_id
                 ),
                 None => "A swarm run_plan driver is already starting for this session. \
@@ -841,7 +841,7 @@ async fn run_swarm_plan_in_background(ctx: &ToolContext, params: CommunicateInpu
     } else if notify {
         "A notification will appear when the plan reaches a terminal state."
     } else {
-        "Notifications disabled. Use the `bg` tool to check status."
+        "Notifications disabled. Use the `wait` tool to check status."
     };
     let output = format!(
         "🐝 Swarm plan running in background.\n\n\
@@ -849,7 +849,7 @@ async fn run_swarm_plan_in_background(ctx: &ToolContext, params: CommunicateInpu
          Plan: {} node(s), {} mode\n\
          Output file: {}\n\n\
          {}\n\
-         Check progress: use the `bg` tool with action=\"status\" and task_id=\"{}\", or `swarm plan_status`.\n\
+         Check progress: use the `wait` tool with action=\"status\" and task_id=\"{}\", or `swarm plan_status`.\n\
          Note: a server reload stops this driver (workers keep running); rerun `swarm run_plan` to resume driving the same plan.",
         info.task_id,
         initial_summary.item_count,

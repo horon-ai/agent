@@ -242,7 +242,7 @@ pub(super) fn tool_background_command(tool_name: &str, input: &serde_json::Value
 pub(super) fn reload_interrupted_tool_result(tc: &ToolCall, elapsed_secs: f64) -> (String, bool) {
     let action = tc.input.get("action").and_then(|value| value.as_str()).unwrap_or("");
     let is_wait_like =
-        (tc.name == "bg" && action == "wait") || (tc.name == "swarm" && matches!(action, "await_members" | "run_plan"));
+        (matches!(tc.name.as_str(), "wait" | "bg") && action == "wait") || (tc.name == "swarm" && matches!(action, "await_members" | "run_plan"));
 
     if is_wait_like {
         let input = serde_json::to_string(&tc.input).unwrap_or_else(|_| "{}".to_string());

@@ -41,7 +41,7 @@
 //! # Polls stop at the warning rung, and waiting is capped
 //!
 //! The guard compares inputs, and one family of calls has a legitimately
-//! constant input: a reader of a resource that moves on its own. A `bg` status
+//! constant input: a reader of a resource that moves on its own. A `wait` status
 //! or wait, the `*_output` readers of a background task, and a status-style tool
 //! reached through `mcp_call` are all asked the same way every time, and the
 //! answer is what changes. Repeating one of them is waiting, not being stuck,
@@ -50,8 +50,8 @@
 //! polling cap below bounds the run. Refusing them would end the turn that is
 //! waiting for the very result it asked about and orphan the work behind it.
 //! A cycle made only of polls is treated the same way. A call whose name
-//! suggests it changes something - an MCP write, a `bg` cancel - is not a poll
-//! and keeps the full ladder. Neither is a `bg` watch, delivery, or subscribe:
+//! suggests it changes something - an MCP write, a `wait` cancel - is not a poll
+//! and keeps the full ladder. Neither is a `wait` watch, delivery, or subscribe:
 //! each of those rewrites the task's delivery settings (and may re-arm the
 //! stall watchdog) on every call, so repeating one is a write loop, not a wait.
 //!
@@ -108,7 +108,7 @@ const STOP_AFTER_REFUSALS: u32 = 2;
 /// behind the poll is still worth resuming in a new turn, and the notice says so.
 const POLLING_CALL_CAP: usize = 24;
 
-/// `bg` actions whose result can change while the input stays identical.
+/// `wait` actions whose result can change while the input stays identical.
 ///
 /// `cancel` and `cleanup` change state and stay on the full ladder. So do
 /// `watch`, `delivery`, and `subscribe`: all three run one arm in the tool
@@ -123,7 +123,7 @@ const POLLING_BG_ACTIONS: &[&str] = &["status", "wait", "output", "tail", "list"
 /// the caller learns whether it moved.
 ///
 /// These classify a remote tool's name, the only signal the guard has for it,
-/// so they are kept apart from [`POLLING_BG_ACTIONS`]: `bg`'s `watch`,
+/// so they are kept apart from [`POLLING_BG_ACTIONS`]: `wait`'s `watch`,
 /// `delivery`, and `subscribe` are excluded there because the tool's own code
 /// shows they write, and no such evidence exists for a remote tool. A remote
 /// name carrying one of these words therefore keeps the exemption even when the
@@ -577,7 +577,7 @@ fn target_identity(tool_name: &str, input: &Value) -> Option<String> {
     match tool_name {
         "read" => read_target(input),
         "lsp_diagnostics" => first_string_field(input, &["file_path", "path"]),
-        "bash_output" | "task_output" | "bg" => {
+        "bash_output" | "task_output" | "wait" | "bg" => {
             first_string_field(input, &["task_id", "id", "shell_id", "background_id"])
         }
         _ => None,
@@ -617,13 +617,14 @@ fn first_string_field(input: &Value, names: &[&str]) -> Option<String> {
 fn polling_call(tool_name: &str, input: &Value) -> bool {
     match tool_name {
         "bash_output" | "task_output" => true,
-        "bg" => bg_action_is_polling(input),
+        // `bg` is `wait`'s former name, still carried by resumed sessions.
+        "wait" | "bg" => bg_action_is_polling(input),
         "mcp_call" => input.get("tool").and_then(Value::as_str).is_some_and(names_a_poll),
         name => native_mcp_tool(name).is_some_and(names_a_poll),
     }
 }
 
-/// `bg` decides its action from the `action` field, which its schema requires;
+/// `wait` decides its action from the `action` field, which its schema requires;
 /// an omitted action is inferred from `intent` or rejected, and this guard stays
 /// conservative there rather than duplicating that inference.
 fn bg_action_is_polling(input: &Value) -> bool {

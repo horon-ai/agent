@@ -1,6 +1,6 @@
-//! Tool-surface tests for the `children` and `messages` sources of `bg action=wait`.
+//! Tool-surface tests for the `children` and `messages` sources of `wait action=wait`.
 //!
-//! Each test drives the real `bg` tool so what is asserted is what a caller
+//! Each test drives the real `wait` tool so what is asserted is what a caller
 //! sees, not an internal helper. The agent home, the config cache, and the
 //! process-wide result cache are all global, so every test holds
 //! `lock_test_env()` for its whole body and runs inside `Runtime::block_on`

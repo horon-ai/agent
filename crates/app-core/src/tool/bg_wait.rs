@@ -1,4 +1,4 @@
-//! `bg action=wait` with the extra event sources: child agents and IRC messages.
+//! `wait action=wait` with the extra event sources: child agents and IRC messages.
 //!
 //! The default wait (background tasks only) stays in [`super`] untouched, so
 //! a call without the new flags behaves exactly as before. This module owns the
@@ -197,7 +197,7 @@ fn messages_armed(request: &WaitRequest) -> bool {
 
 fn child_output(child_id: &str, status: &str, request: &WaitRequest) -> ToolOutput {
     let text = format!("Child agent {child_id} finished: {status}\n\nRead its result with `agent://{child_id}`.");
-    ToolOutput::new(text).with_title("bg wait child").with_metadata(json!({
+    ToolOutput::new(text).with_title("wait child").with_metadata(json!({
         "wait_reason": "child_finished",
         "timed_out": false,
         "child_session_id": child_id,
@@ -208,7 +208,7 @@ fn child_output(child_id: &str, status: &str, request: &WaitRequest) -> ToolOutp
 
 fn message_output(envelope: &str, request: &WaitRequest) -> ToolOutput {
     ToolOutput::new(envelope.to_string())
-        .with_title("bg wait message")
+        .with_title("wait message")
         .with_metadata(json!({
             "wait_reason": "message",
             "timed_out": false,
@@ -218,7 +218,7 @@ fn message_output(envelope: &str, request: &WaitRequest) -> ToolOutput {
 
 fn interrupted_output(request: &WaitRequest) -> ToolOutput {
     ToolOutput::new(INTERRUPTED.to_string())
-        .with_title("bg wait interrupted")
+        .with_title("wait interrupted")
         .with_metadata(json!({
             "wait_reason": "interrupted",
             "timed_out": false,
@@ -228,7 +228,7 @@ fn interrupted_output(request: &WaitRequest) -> ToolOutput {
 
 fn nothing_output(request: &WaitRequest) -> ToolOutput {
     ToolOutput::new(NOTHING_TO_WAIT_FOR.to_string())
-        .with_title("bg wait")
+        .with_title("wait")
         .with_metadata(json!({
             "wait_reason": "nothing_to_wait_for",
             "timed_out": false,
@@ -244,7 +244,7 @@ fn all_finished_output(tasks: &[background::TaskStatusFile], finished_children: 
     for (child_id, status) in finished_children {
         text.push_str(&format!("- child {child_id} · {status}\n"));
     }
-    ToolOutput::new(text).with_title("bg wait all").with_metadata(json!({
+    ToolOutput::new(text).with_title("wait all").with_metadata(json!({
         "wait_reason": "all_finished",
         "timed_out": false,
     }))
@@ -260,7 +260,7 @@ fn task_line(task: &background::TaskStatusFile) -> String {
     )
 }
 
-/// The same four labels `bg action=list` prints, so a wait line reads like a
+/// The same four labels `wait action=list` prints, so a wait line reads like a
 /// list row. `bg.rs` keeps its copy private; this one exists only because the
 /// wait module is a sibling rather than a child.
 fn task_status_label(status: &BackgroundTaskStatus) -> &'static str {
@@ -289,7 +289,7 @@ fn timeout_output(pending: &Pending, request: &WaitRequest) -> ToolOutput {
         }
     }
     ToolOutput::new(text)
-        .with_title("bg wait timeout")
+        .with_title("wait timeout")
         .with_metadata(json!({
             "wait_reason": "timeout",
             "timed_out": true,
@@ -422,7 +422,7 @@ pub(crate) async fn wait_with_sources(
                             QueuedInputKind::Message => match irc_global::get().and_then(|bus| bus.take(&me, None)) {
                                 Some(message) => message_output(&format_envelope(&message, None), &request),
                                 None => ToolOutput::new(INTERRUPTED.to_string())
-                                    .with_title("bg wait message")
+                                    .with_title("wait message")
                                     .with_metadata(json!({
                                         "wait_reason": "message_queued",
                                         "timed_out": false,
@@ -454,7 +454,7 @@ pub(crate) async fn wait_with_sources(
                             "unanswerable: {} are waiting on you; send them what they need",
                             ids.join(", ")
                         ))
-                        .with_title("bg wait message")
+                        .with_title("wait message")
                         .with_metadata(json!({"wait_reason": "unanswerable", "timed_out": false})));
                     }
                     // Nobody owes a reply, so the parked wait cannot help; stop
@@ -497,7 +497,7 @@ pub(crate) async fn wait_with_sources(
                                 text.push_str(&task_line(task));
                             }
                             return Ok(ToolOutput::new(text)
-                                .with_title("bg wait progress")
+                                .with_title("wait progress")
                                 .with_metadata(json!({
                                     "wait_reason": "progress",
                                     "timed_out": false,
@@ -543,7 +543,7 @@ fn task_event_output(reason: &str, tasks: &[background::TaskStatusFile]) -> Tool
     for task in tasks {
         text.push_str(&task_line(task));
     }
-    ToolOutput::new(text).with_title("bg wait").with_metadata(json!({
+    ToolOutput::new(text).with_title("wait").with_metadata(json!({
         "wait_reason": reason,
         "timed_out": false,
         "tasks": tasks.iter().map(|task| task.task_id.clone()).collect::<Vec<_>>(),

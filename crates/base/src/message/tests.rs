@@ -447,7 +447,7 @@ fn format_background_task_notification_markdown_uses_code_block_preview() {
 
     assert!(rendered.contains("**Background task** `abc123` · `bash` · ✓ completed · 7.1s · exit 0"));
     assert!(rendered.contains("```text\n[stderr] first line\n[stdout] second line\n```"));
-    assert!(rendered.contains("_Full output:_ `bg action=\"output\" task_id=\"abc123\"`"));
+    assert!(rendered.contains("_Full output:_ `wait action=\"output\" task_id=\"abc123\"`"));
 }
 
 #[test]
@@ -717,7 +717,7 @@ fn parse_background_task_notification_markdown_extracts_fields() -> Result<()> {
         parsed.preview.as_deref(),
         Some("[stderr] first line\n[stdout] second line")
     );
-    assert_eq!(parsed.full_output_command, "bg action=\"output\" task_id=\"abc123\"");
+    assert_eq!(parsed.full_output_command, "wait action=\"output\" task_id=\"abc123\"");
     Ok(())
 }
 
@@ -819,8 +819,8 @@ fn format_background_task_stalled_markdown_renders_tail_and_guidance() {
         "**Background task stalled** `stall01` · `long training run` (`bash`) · no output or progress for 300s (running 1234s total)"
     ));
     assert!(rendered.contains("```text\nepoch 3/10\nloss 0.42\n```"));
-    assert!(rendered.contains("bg action=\"status\" task_id=\"stall01\""));
-    assert!(rendered.contains("bg action=\"cancel\" task_id=\"stall01\""));
+    assert!(rendered.contains("wait action=\"status\" task_id=\"stall01\""));
+    assert!(rendered.contains("wait action=\"cancel\" task_id=\"stall01\""));
     assert!(rendered.contains("re-arms if output resumes"));
 }
 

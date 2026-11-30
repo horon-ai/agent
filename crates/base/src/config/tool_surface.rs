@@ -58,7 +58,6 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "ast_edit",
     "ast_grep",
     "batch",
-    "bg",
     "codemode",
     "context_notes",
     "conversation_search",
@@ -71,6 +70,7 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "memory",
     "new_context",
     "redo",
+    "wait",
 ];
 
 /// Tools a `core`-listed session keeps eager.
@@ -90,7 +90,7 @@ pub const ESSENTIAL_TOOLS: &[&str] = &[
     "ls",
     "agentgrep",
     "todo",
-    "bg",
+    "wait",
     "web_search",
     "webfetch",
 ];

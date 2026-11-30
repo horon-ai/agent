@@ -277,21 +277,21 @@ async fn a_named_service_reports_readiness_and_is_addressable_by_name() {
 
     let status = registry
         .execute(
-            "bg",
+            "wait",
             json!({"action": "status", "task_id": "ticker"}),
             context(session, env.home()),
         )
         .await
-        .expect("bg resolves the service name");
+        .expect("wait resolves the service name");
     assert!(
         status.output.contains("running"),
-        "bg must find the task by its service name: {}",
+        "wait must find the task by its service name: {}",
         status.output
     );
 
     registry
         .execute(
-            "bg",
+            "wait",
             json!({"action": "cancel", "task_id": "ticker"}),
             context(session, env.home()),
         )
@@ -329,13 +329,13 @@ async fn a_duplicate_service_name_is_refused() {
         "{error}"
     );
     assert!(
-        error.to_string().contains("cancel it first with bg action=cancel."),
+        error.to_string().contains("cancel it first with wait action=cancel."),
         "{error}"
     );
 
     registry
         .execute(
-            "bg",
+            "wait",
             json!({"action": "cancel", "task_id": "worker"}),
             context(session, env.home()),
         )
@@ -474,7 +474,7 @@ async fn a_named_service_can_wait_for_a_tcp_port() {
     );
     registry
         .execute(
-            "bg",
+            "wait",
             json!({"action": "cancel", "task_id": "web"}),
             context(session, env.home()),
         )
@@ -506,7 +506,7 @@ async fn a_named_service_can_wait_for_a_tcp_port() {
     );
     registry
         .execute(
-            "bg",
+            "wait",
             json!({"action": "cancel", "task_id": "web-off"}),
             context(session, env.home()),
         )

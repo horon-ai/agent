@@ -157,7 +157,11 @@ pub struct AskResponse {
 /// Built-in tools renamed to the names other coding agents use, as
 /// `(old, new)`. Resumed sessions, configs and SDK tool lists still carry the
 /// old names, so every reader maps them through [`renamed_tool_name`].
-pub const RENAMED_TOOLS: &[(&str, &str)] = &[("websearch", "web_search"), ("skill_manage", "manage_skill")];
+pub const RENAMED_TOOLS: &[(&str, &str)] = &[
+    ("websearch", "web_search"),
+    ("skill_manage", "manage_skill"),
+    ("bg", "wait"),
+];
 
 /// The current name of a renamed built-in, or `None` when `name` is not an
 /// old name.
@@ -270,6 +274,9 @@ mod tests {
         assert_eq!(resolve_tool_name("skill_manage"), "manage_skill");
         assert_eq!(resolve_tool_name("skill"), "manage_skill");
         assert_eq!(resolve_tool_name("manage_skill"), "manage_skill");
+        assert_eq!(resolve_tool_name("bg"), "wait");
+        assert_eq!(resolve_tool_name("functions.bg"), "wait");
+        assert_eq!(resolve_tool_name("wait"), "wait");
     }
 
     #[test]

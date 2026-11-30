@@ -193,7 +193,7 @@ pub async fn accept_message(session_id: &str, message: SoftInterruptMessage) -> 
 
 /// Why an accepted input is about to be queued, for [`crate::bus::BusEvent::SessionInputQueued`].
 ///
-/// `bg action=wait` distinguishes a peer message (the caller wants the text) from
+/// `wait action=wait` distinguishes a peer message (the caller wants the text) from
 /// a user or system interrupt (the caller wants to stop waiting and read the
 /// queue). The only marker separating the two is the envelope `format_envelope`
 /// produces for an IRC delivery: that function is the sole writer of the `<irc`

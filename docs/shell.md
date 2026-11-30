@@ -5,7 +5,7 @@
 | You want | Tool |
 | --- | --- |
 | Run a command and wait for it | `bash` |
-| A long job or a server that keeps running | `bash` with `name` (or `run_in_background: true`), then `bg` |
+| A long job or a server that keeps running | `bash` with `name` (or `run_in_background: true`), then `wait` |
 | Be told when a file changes or a one-off command ends | `monitor` |
 | Python with state kept between cells | `eval` |
 | A script that calls several tools with loops or filters | `codemode` (JavaScript) |
@@ -28,7 +28,7 @@
 - A command that looks destructive (for example `rm -rf` of a broad path) goes through the destructive-command gate ([safety.md](safety.md)).
 - `[tools] bash_pty = auto` gives commands a terminal when they need one.
 
-## Background tasks: `bg`
+## Background tasks: `wait`
 
 | Action | Use |
 | --- | --- |

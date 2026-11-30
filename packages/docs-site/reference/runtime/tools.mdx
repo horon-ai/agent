@@ -31,7 +31,7 @@ memory = "essential"
 
 ### Default layout
 
-- The eleven tools in `ESSENTIAL_TOOLS` (`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `bg`, `web_search`, `webfetch`) are `essential` in every profile (`config.rs` `ESSENTIAL_TOOLS`). Almost every coding turn touches them, so their schemas stay in the cached prefix.
+- The eleven tools in `ESSENTIAL_TOOLS` (`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `wait`, `web_search`, `webfetch`) are `essential` in every profile (`config.rs` `ESSENTIAL_TOOLS`). Almost every coding turn touches them, so their schemas stay in the cached prefix.
 - The default surface is open. `CORE_TOOLS` holds the eighteen tools that have always been reachable, and `CORE_DISCOVERABLE_TOOLS` adds every other built-in tool this build constructs (`config.rs` `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`). The `core` allow-list is those two lists plus `toolbox`; `irc`, `checkpoint` and `rewind` join through their own switches. Each tool is still gated by the switch that registers it, by `[tools] disabled`, and by `[tools.load_mode]`, so any one of them can be removed alone.
 - A `core` session becomes a listing session under three conditions: the profile is the untouched default `core`, no allow-list is given explicitly, and `toolbox` is reachable (`crates/app-core/src/agent.rs` `build_base`, `config.rs` `ToolConfig::toolbox_reachable`). That session sends only the eleven tools and `toolbox` with schemas. Every other reachable tool becomes `discoverable` and is named in the index, including `irc`, `checkpoint` and `rewind` when their switches are on (`config.rs` `ToolLoadTiers::tier`).
 - `eval` is the one conditional eager tool: a listing `core` session sends its schema only when a Python interpreter is on an absolute `PATH` entry (`crates/app-core/src/agent.rs` `build_base`, `crates/app-core/src/tool/eval.rs` `interpreter_on_path`). The PATH scan reads metadata only, never starts a process, and is cached for the life of the process. Without one, `eval` stays listed in the index, and a cell that runs reports that Python 3.10 or later is missing.
@@ -445,11 +445,11 @@ The `todo` tool accepts `blocked` as a status. Writing a task that cannot procee
 
 Set `run_in_background: true` and `notify_pattern` to receive matching stdout or stderr lines from a finite `bash` call while it runs. Use a Rust regex of at most 512 bytes. The tool rejects invalid patterns, foreground calls with a pattern, and patterns on named services before starting a process.
 
-The session that launched the job receives up to 20 matching lines. Each notice identifies the job and its output stream. A last line without a newline is eligible. The output remains available through `bg action=output`, and `notify` still controls the separate completion notice. These live notices do not wake the model.
+The session that launched the job receives up to 20 matching lines. Each notice identifies the job and its output stream. A last line without a newline is eligible. The output remains available through `wait action=output`, and `notify` still controls the separate completion notice. These live notices do not wake the model.
 
 ## Waiting on background work
 
-`bg action=wait` blocks on background tasks. Two optional flags widen it to other events, and a call that sets neither keeps the behaviour it always had (`crates/app-core/src/tool/bg_wait.rs`).
+`wait action=wait` blocks on background tasks. Two optional flags widen it to other events, and a call that sets neither keeps the behaviour it always had (`crates/app-core/src/tool/bg_wait.rs`).
 
 - `children: true` wakes when one of this session's child agents finishes. A child is reported once per daemon process: a delivered-once ledger keyed by parent and child stops a second wait from repeating it, and the result points at `agent://<session_id>` for the body.
 - `messages: true` wakes when a peer (IRC) message is queued for this session. It needs `[tools] irc = true` and a live bus, the same preconditions `irc wait` has; without them the flag changes nothing.

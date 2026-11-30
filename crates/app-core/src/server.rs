@@ -1270,7 +1270,7 @@ impl Server {
         // Reconcile background-task status files orphaned by a previous
         // process image (crash or exec-based reload). Non-detached tasks die
         // with their owning process but their status files still say Running,
-        // which leaves phantom entries in `bg list` and blocks `bg wait`
+        // which leaves phantom entries in `wait list` and blocks `wait action=wait`
         // until timeout. Detached tasks are untouched (they survive reloads
         // and reconcile via their real pid).
         tokio::spawn(async move {

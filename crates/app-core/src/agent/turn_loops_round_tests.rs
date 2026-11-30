@@ -1873,7 +1873,7 @@ async fn status_registry(name: &'static str) -> (Registry, Arc<AtomicUsize>) {
 fn poll_rounds(prefix: &str, count: usize, input: &Value) -> Vec<Vec<StreamEvent>> {
     (0..count)
         .map(|index| {
-            let mut events = tool_use_events(&format!("{prefix}-{index}"), "bg", &input.to_string());
+            let mut events = tool_use_events(&format!("{prefix}-{index}"), "wait", &input.to_string());
             events.push(round_end());
             events
         })
@@ -1886,7 +1886,7 @@ fn poll_rounds(prefix: &str, count: usize, input: &Value) -> Vec<Vec<StreamEvent
 #[tokio::test]
 async fn a_turn_that_only_polls_is_bounded_by_the_cap() {
     let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
-    let (registry, executions) = status_registry("bg").await;
+    let (registry, executions) = status_registry("wait").await;
     let input = json!({ "action": "status", "task_id": "task-7" });
     let (provider, dynamic_prompts) = scripted_provider(poll_rounds("poll", 30, &input));
     let mut agent = Agent::new(provider, registry);
@@ -1941,7 +1941,7 @@ async fn a_turn_that_only_polls_is_bounded_by_the_cap() {
 #[tokio::test]
 async fn a_short_poll_sequence_is_unaffected_by_the_cap() {
     let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
-    let (registry, executions) = status_registry("bg").await;
+    let (registry, executions) = status_registry("wait").await;
     let input = json!({ "action": "status", "task_id": "task-7" });
     let (provider, dynamic_prompts) = scripted_provider(poll_rounds("short", 4, &input));
     let mut agent = Agent::new(provider, registry);

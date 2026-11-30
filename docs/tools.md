@@ -10,7 +10,7 @@ A session resolves one load tier per tool at start and keeps it until the sessio
 | `discoverable` | Named in the system prompt's `# Additional tools` list; reach it through `toolbox` |
 | `off` | Not available |
 
-The default `core` profile reaches every built-in tool. It sends these eleven eagerly: `read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `bg`, `web_search`, `webfetch` (plus `eval` when Python is on `PATH`, plus `toolbox`). Everything else is listed by name.
+The default `core` profile reaches every built-in tool. It sends these eleven eagerly: `read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `wait`, `web_search`, `webfetch` (plus `eval` when Python is on `PATH`, plus `toolbox`). Everything else is listed by name.
 
 | Profile | What the model gets |
 | --- | --- |
@@ -46,7 +46,7 @@ The listed set is fixed at the first request and survives `/clear`; only the pro
 | --- | --- | --- |
 | `read`, `write`, `edit`, `replace`, `apply_patch`, `hashline_edit`, `ast_edit`, `undo`, `redo`, `ls` | Read and change files | [editing.md](editing.md) |
 | `agentgrep`, `ast_grep`, `lsp`, `web_search`, `webfetch`, `session_search`, `conversation_search` | Find code, text, web pages, past work | [search-and-web.md](search-and-web.md) |
-| `bash`, `bg`, `monitor`, `eval`, `codemode`, `batch` | Run commands and programs | [shell.md](shell.md) |
+| `bash`, `wait`, `monitor`, `eval`, `codemode`, `batch` | Run commands and programs | [shell.md](shell.md) |
 | `todo`, `goal`, `context_notes`, `new_context`, `checkpoint`, `rewind` | Track work and manage context | [turns.md](turns.md) |
 | `ask` | Ask the user a question with options | [safety.md](safety.md) |
 | `manage_skill` | Create and edit skills | [skills.md](skills.md) |
@@ -61,7 +61,7 @@ The listed set is fixed at the first request and survives `/clear`; only the pro
 
 - An empty string for an optional argument (`""` or spaces) counts as omitted: `bash` `name`/`notify_pattern`, `agentgrep` `path`/`glob`/`type`/`file`, `hashline_edit` `move_to`/`end_anchor`, `edit` shorthand next to `edits`.
 - Malformed arguments with an obvious fix are repaired before the call runs, and the repair is recorded in the result. Some alternate field names are accepted outright: `ast_grep` takes `path` or `paths`, one string or an array.
-- Old tool names still resolve: `horon_agent_docs` and `documentation` run `horon`; `websearch` runs `web_search` and `skill_manage` runs `manage_skill`. `[tools] disabled`, `[tools.load_mode]` and SDK `enabled`/`disabled` lists accept the old names too.
+- Old tool names still resolve: `horon_agent_docs` and `documentation` run `horon`; `websearch` runs `web_search`, `skill_manage` runs `manage_skill`, and `bg` runs `wait`. `[tools] disabled`, `[tools.load_mode]` and SDK `enabled`/`disabled` lists accept the old names too.
 
 ## Changing the tool set
 

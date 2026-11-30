@@ -820,8 +820,8 @@ impl Registry {
         if build_allows("goal") {
             Self::insert_tool_timed(&mut m, &mut timings, "goal", goal::InitiativeTool::new);
         }
-        if build_allows("bg") {
-            Self::insert_tool_timed(&mut m, &mut timings, "bg", bg::BgTool::new);
+        if build_allows("wait") {
+            Self::insert_tool_timed(&mut m, &mut timings, "wait", bg::BgTool::new);
         }
         if build_allows("monitor") {
             Self::insert_tool_timed(&mut m, &mut timings, "monitor", monitor::MonitorTool::new);

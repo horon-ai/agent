@@ -219,7 +219,7 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
   `CORE_DISCOVERABLE_TOOLS` plus `toolbox`, and `irc`, `checkpoint`, and `rewind`
   join through their own switches. A `core` session sends eleven of them eagerly
   (`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`,
-  `bg`, `web_search`, `webfetch`) plus `toolbox`, and `eval` when a Python
+  `wait`, `web_search`, `webfetch`) plus `toolbox`, and `eval` when a Python
   interpreter is on PATH. It names the rest in the system prompt, and the model
   reaches them through `toolbox` (`packages/docs-site/reference/runtime/tools.mdx`). `manage_skill` and
   `mcp` stay registered. An SDK-driven session keeps `session_search` and

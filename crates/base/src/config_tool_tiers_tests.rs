@@ -417,7 +417,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
         "ast_edit",
         "ast_grep",
         "batch",
-        "bg",
+        "wait",
         "checkpoint",
         "codemode",
         "context_notes",

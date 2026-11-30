@@ -936,7 +936,7 @@ impl BackgroundTaskManager {
     ///
     /// The owning process's task future died with the process (crash or
     /// exec-based server reload), so without this the file reads `Running`
-    /// forever: `bg list`/`bg status` show a phantom task and `bg wait`
+    /// forever: `wait list`/`wait status` show a phantom task and `wait action=wait`
     /// blocks until its timeout.
     pub(super) async fn finalize_orphaned_status_if_needed(
         &self,

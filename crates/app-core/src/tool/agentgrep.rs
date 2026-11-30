@@ -345,7 +345,7 @@ async fn await_or_background_search(
                     "Search is still running after 5s and is continuing in background.\n\n\
                      Task ID: {}\n\
                      Name: {}\n\n\
-                     Use `bg` with action=\"wait\" and task_id=\"{}\" to wait for completion, or action=\"output\" to inspect its output.",
+                     Use `wait` with action=\"wait\" and task_id=\"{}\" to wait for completion, or action=\"output\" to inspect its output.",
                     info.task_id, display_name, info.task_id,
                 ))
                 .with_title(display_name.clone())
