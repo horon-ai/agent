@@ -44,6 +44,7 @@ impl SymbolPreset {
                 tool_done: "✓",
                 tool_error: "✕",
                 prompt_marker: "❯",
+                value_marker: "▸",
                 more_below: "↓",
                 separator: "·",
                 quote: "│",
@@ -59,6 +60,7 @@ impl SymbolPreset {
                 tool_done: "\u{f00c}",
                 tool_error: "\u{f00d}",
                 prompt_marker: "\u{f054}",
+                value_marker: "\u{f0da}",
                 more_below: "\u{f063}",
                 separator: "\u{e0b1}",
                 quote: "\u{2502}",
@@ -74,6 +76,7 @@ impl SymbolPreset {
                 tool_done: "+",
                 tool_error: "x",
                 prompt_marker: ">",
+                value_marker: "-",
                 more_below: "v",
                 separator: "|",
                 quote: "|",
@@ -100,6 +103,10 @@ pub struct Symbols {
     pub tool_error: &'static str,
     /// The mark before the input line.
     pub prompt_marker: &'static str,
+    /// The mark on the chosen row of a command's argument values. It differs
+    /// from the prompt's, so a list drawn just above the input line never
+    /// reads as a second prompt. One column wide, like the prompt's.
+    pub value_marker: &'static str,
     /// The mark before the count of rows hidden below a held transcript view.
     pub more_below: &'static str,
     /// Joins the parts of the status line.

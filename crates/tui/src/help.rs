@@ -384,7 +384,7 @@ pub(crate) fn detail(entries: &[Entry], name: &str) -> Option<String> {
             Group::File if !entry.shadowed => 1,
             Group::Harness => 2,
             Group::File => 3,
-            Group::Skill | Group::Path => 4,
+            Group::Skill | Group::Path | Group::Argument => 4,
         })?;
     let description = if entry.description.is_empty() {
         entry.label()
@@ -551,6 +551,7 @@ fn header(group: Group) -> &'static str {
         Group::File => "command files",
         Group::Skill => "skills",
         Group::Path => "paths",
+        Group::Argument => "arguments",
     }
 }
 
@@ -586,6 +587,39 @@ pub fn prefix(draft: &str) -> Option<&str> {
         return None;
     }
     Some(rest)
+}
+
+/// The command and the half-typed argument of a draft that has a name and a
+/// space: `/model gp` is `("model", "gp")`.
+///
+/// Only the first argument word completes, and `//text` stays a message.
+pub fn argument(draft: &str) -> Option<(&str, &str)> {
+    let rest = draft.trim_start().strip_prefix('/')?;
+    if rest.starts_with('/') {
+        return None;
+    }
+    let (command, tail) = rest.split_once(char::is_whitespace)?;
+    let tail = tail.trim_start();
+    if command.is_empty() || tail.contains(char::is_whitespace) {
+        return None;
+    }
+    Some((command, tail))
+}
+
+/// The argument values of `options` a typed word still spells, best first.
+///
+/// An empty word keeps the options in the order given, and the option the word
+/// names exactly goes first, so `enter` on a finished word sends it.
+pub fn argument_matches(options: Vec<Entry>, typed: &str) -> Vec<Entry> {
+    let mut found: Vec<(i32, Entry)> = options
+        .into_iter()
+        .filter_map(|entry| {
+            let hit = crate::fuzzy::find(typed, &entry.name)?;
+            Some((hit.score, entry))
+        })
+        .collect();
+    found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    named_first(found.into_iter().map(|(_, entry)| entry).collect(), typed)
 }
 
 /// The commands a draft offers, best match first.
@@ -686,7 +720,13 @@ pub fn popup_lines(
             let chosen = first + offset == selected;
             let mut body = String::with_capacity(lead + labels[offset].len() + entry.description.len());
             if chosen {
-                body.push_str(look.symbols.prompt_marker);
+                // A value row is not the prompt: its marker differs from the
+                // input line's so the two never read alike.
+                body.push_str(if entry.group == Group::Argument {
+                    look.symbols.value_marker
+                } else {
+                    look.symbols.prompt_marker
+                });
             } else {
                 body.push_str(&" ".repeat(lead - 1));
             }
@@ -698,7 +738,7 @@ pub fn popup_lines(
             body.push_str(&entry.description);
             // A command's label starts with `/` and the name the matcher saw
             // follows it; a path is drawn as the matcher saw it.
-            let shift = lead + usize::from(entry.group != Group::Path);
+            let shift = lead + usize::from(!matches!(entry.group, Group::Path | Group::Argument));
             let emphasise: Vec<usize> = match crate::fuzzy::find(look.needle, entry.name.as_str()) {
                 Some(found) => found.positions.iter().map(|position| position + shift).collect(),
                 None => Vec::new(),
@@ -766,6 +806,9 @@ pub struct SlashPopup {
     /// The token before the caret the matches belong to, when a skill address
     /// or a path mention opened the list rather than a command line.
     token: Option<crate::mentions::Token>,
+    /// The command whose argument values the matches are, when the draft has a
+    /// command name and a space rather than a bare name.
+    argument: Option<String>,
     matches: Vec<Entry>,
     selected: usize,
     dismissed: bool,
@@ -790,6 +833,7 @@ impl SlashPopup {
             return;
         }
         self.token = None;
+        self.argument = None;
         self.draft.clear();
         self.draft.push_str(draft);
         self.synced = Some(fingerprint);
@@ -801,6 +845,34 @@ impl SlashPopup {
         };
     }
 
+    /// Offer the argument values `matches` of `command` for the draft.
+    ///
+    /// The selection starts on `start`, so a list of models opens on the one in
+    /// force rather than on a change nobody asked for.
+    pub(crate) fn sync_argument(&mut self, draft: &str, command: &str, matches: Vec<Entry>, start: usize) {
+        let fingerprint = crate::input::fingerprint(draft.chars().count(), draft.chars());
+        self.token = None;
+        self.argument = Some(command.to_string());
+        self.draft.clear();
+        self.draft.push_str(draft);
+        self.synced = Some(fingerprint);
+        self.selected = start.min(matches.len().saturating_sub(1));
+        self.dismissed = false;
+        self.matches = matches;
+    }
+
+    /// The command whose argument values are on offer, if any.
+    pub(crate) fn argument_command(&self) -> Option<&str> {
+        self.argument.as_deref()
+    }
+
+    /// Forget what the matches were computed from, so the next sync rebuilds
+    /// them: an answer the list was waiting for has arrived.
+    pub(crate) fn invalidate(&mut self) {
+        self.synced = None;
+        self.draft.clear();
+    }
+
     /// Offer `matches` for the token before the caret.
     ///
     /// The draft fingerprint does not describe a token in the middle of the
@@ -809,6 +881,7 @@ impl SlashPopup {
     pub(crate) fn sync_token(&mut self, token: crate::mentions::Token, matches: Vec<Entry>) {
         self.draft.clear();
         self.synced = None;
+        self.argument = None;
         self.token = Some(token);
         self.matches = matches;
         self.selected = 0;
@@ -838,6 +911,7 @@ impl SlashPopup {
             return;
         }
         self.token = None;
+        self.argument = None;
         self.draft.clear();
         self.matches.clear();
         self.selected = 0;
@@ -895,18 +969,26 @@ impl SlashPopup {
         self.matches.get(self.selected).map(|entry| entry.name.as_str())
     }
 
+    /// The chosen row.
+    pub(crate) fn selected_entry(&self) -> Option<&Entry> {
+        self.matches.get(self.selected)
+    }
+
     /// Whether `enter` takes the chosen row instead of sending the draft.
     ///
     /// A skill address in the middle of the draft is not a line the resolver
-    /// reads, so `enter` always makes it a block. Elsewhere `enter` takes a row
-    /// the draft has not spelled out yet, and sends a draft that already names
-    /// the chosen row.
+    /// reads, so `enter` always makes it a block, and an argument word that
+    /// needs a value after it is taken so the caret waits for that value.
+    /// Elsewhere `enter` takes a row the draft has not spelled out yet, and
+    /// sends a draft that already names the chosen row.
     pub fn enter_takes_row(&self) -> bool {
-        let Some(name) = self.selected_name() else {
+        let Some(entry) = self.selected_entry() else {
             return false;
         };
+        let name = entry.name.as_str();
         match &self.token {
             Some(token) if token.kind == crate::mentions::Kind::Skill => true,
+            None if entry.group == Group::Argument && entry.argument_hint.is_some() => true,
             _ => Some(name) != self.needle(),
         }
     }
@@ -918,6 +1000,7 @@ impl SlashPopup {
     pub fn needle(&self) -> Option<&str> {
         match &self.token {
             Some(token) => Some(token.query.as_str()),
+            None if self.argument.is_some() => argument(&self.draft).map(|(_, typed)| typed),
             None => prefix(&self.draft),
         }
     }

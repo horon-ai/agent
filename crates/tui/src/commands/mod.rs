@@ -325,6 +325,9 @@ pub enum Group {
     Skill,
     /// A file or folder a path mention offers; never a command.
     Path,
+    /// A value the argument of a command takes, offered once the command name
+    /// is typed (`/model <name>`, `/effort <level>`); never a command.
+    Argument,
 }
 
 /// One command as `/help` and the slash popup list it.
@@ -346,7 +349,8 @@ impl Entry {
     /// The name column: `/name` and its argument hint, or a path as written.
     pub fn label(&self) -> String {
         match (&self.argument_hint, self.group) {
-            (_, Group::Path) => self.name.clone(),
+            (Some(hint), Group::Argument) => format!("{} {hint}", self.name),
+            (_, Group::Path | Group::Argument) => self.name.clone(),
             (Some(hint), _) => format!("/{} {hint}", self.name),
             (None, _) => format!("/{}", self.name),
         }
