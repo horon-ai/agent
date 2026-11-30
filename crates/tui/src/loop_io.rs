@@ -205,6 +205,10 @@ pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Co
         dispatch(app, commands, action);
         sent = true;
     }
+    if let Some(action) = app.take_catalog_request() {
+        dispatch(app, commands, action);
+        sent = true;
+    }
     let shown = app.statusline.shows(crate::statusline::SegmentId::Resources) && !app.disconnected;
     // A failed send means the bridge thread is gone and its own `Closed` event
     // says so; here the segment only stops waiting for a reading that cannot come.

@@ -76,6 +76,10 @@ impl App {
         // instead of refusing every entry on the strength of that answer.
         self.model_catalog = models;
         self.model_catalog_loaded = !self.model_catalog.is_empty();
+        self.catalog_requested = false;
+        self.catalog_wanted = false;
+        // An argument list that waited for the catalog is rebuilt from it.
+        self.slash.invalidate();
         if !self.model_catalog_loaded && self.model_cycle_pending.take().is_some() {
             self.warn("the harness returned no models to cycle");
         }
@@ -984,6 +988,11 @@ impl App {
         self.effort_requested = None;
         self.model_requested = None;
         self.model_cycle_pending = None;
+        // A catalog read the argument list asked for may be the request that
+        // failed: the next `/model ` typed asks again rather than waiting on
+        // an answer that will never come.
+        self.catalog_requested = false;
+        self.catalog_wanted = false;
         // A status change that failed on the wire will never be answered, so
         // its marker must not keep the next key from being sent.
         self.todos.clear_edit();

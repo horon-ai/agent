@@ -11,7 +11,7 @@ use super::{Action, App};
 use crate::overlays::picker::{Kind, Picker, Row};
 
 /// The levels the client offers, from the least reasoning to the most.
-const LADDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub(super) const LADDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// The ladder as one line, for the refusal.
 fn ladder_text() -> String {
@@ -24,7 +24,7 @@ fn outside(name: &str) -> String {
 }
 
 /// One line saying what a level asks the model to do, for a picker row.
-fn describe(level: &str) -> &'static str {
+pub(super) fn describe(level: &str) -> &'static str {
     match level {
         "none" => "no reasoning before the answer",
         "minimal" => "the least reasoning this provider allows",
@@ -203,6 +203,7 @@ impl App {
             if self.provider.as_deref() != Some(provider.as_str()) {
                 self.model_catalog.clear();
                 self.model_catalog_loaded = false;
+                self.catalog_requested = false;
                 self.model_shortlist_skipped.clear();
             }
             self.provider = Some(provider);

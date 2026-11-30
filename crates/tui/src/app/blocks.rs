@@ -40,7 +40,106 @@ impl App {
             return;
         }
         let text = self.input.text();
+        if let Some((command, typed)) = crate::help::argument(&text)
+            && self.sync_argument_popup(&text, command, typed)
+        {
+            return;
+        }
         self.slash.sync(&self.commands, &text);
+    }
+
+    /// Offer the values a command's argument takes, as `/model ` and
+    /// `/effort ` are typed. `false` when the command has no list to offer.
+    ///
+    /// The models are the harness's catalog: when it has not been read, one
+    /// request is owed and the list fills in when the answer lands.
+    ///
+    /// Every list keeps the order its source gives (the catalog, the effort
+    /// ladder, the server's usage line); the cursor, never the order, marks the
+    /// value in force, and it stays on that value while typing narrows the list.
+    fn sync_argument_popup(&mut self, text: &str, command: &str, typed: &str) -> bool {
+        use crate::commands::{Entry, Group};
+        let row = |name: &str, description: String| Entry {
+            name: name.to_string(),
+            argument_hint: None,
+            description,
+            group: Group::Argument,
+            shadowed: false,
+        };
+        let (options, current): (Vec<Entry>, Option<String>) = match command {
+            "model" | "switch" => {
+                if !self.model_catalog_loaded {
+                    self.catalog_wanted = true;
+                    return false;
+                }
+                let current = self.model_requested.clone().or_else(|| self.model.clone());
+                let options = self
+                    .model_catalog
+                    .iter()
+                    .map(|model| {
+                        let description = if current.as_deref() == Some(model.as_str()) {
+                            "current".to_string()
+                        } else if self.model_shortlist.iter().any(|entry| entry == model) {
+                            "shortlist".to_string()
+                        } else {
+                            String::new()
+                        };
+                        row(model, description)
+                    })
+                    .collect();
+                (options, current)
+            }
+            "effort" => {
+                let current = self.effort_requested.clone().or_else(|| self.reasoning_effort.clone());
+                let options = super::effort::LADDER
+                    .iter()
+                    .map(|level| {
+                        let mut description = super::effort::describe(level).to_string();
+                        if current.as_deref() == Some(*level) {
+                            description = format!("current, {description}");
+                        }
+                        row(level, description)
+                    })
+                    .collect();
+                (options, current)
+            }
+            other => {
+                // A harness command answers its name before a command file
+                // does, so the words the server takes are the ones to offer.
+                let Some(words) = super::argument_values::subcommands(other) else {
+                    return false;
+                };
+                let options = words
+                    .iter()
+                    .map(|(name, hint, more)| Entry {
+                        argument_hint: more.map(str::to_string),
+                        ..row(name, (*hint).to_string())
+                    })
+                    .collect();
+                (options, None)
+            }
+        };
+        let matches = crate::help::argument_matches(options, typed);
+        if matches.is_empty() {
+            return false;
+        }
+        // The value in force keeps the cursor while the list narrows, so the
+        // cursor never leaves it for a first match nobody picked.
+        let start = current
+            .as_deref()
+            .and_then(|current| matches.iter().position(|entry| entry.name == current))
+            .unwrap_or(0);
+        self.slash.sync_argument(text, command, matches, start);
+        true
+    }
+
+    /// The model catalog request the argument list is waiting for, sent once.
+    pub(crate) fn take_catalog_request(&mut self) -> Option<super::Action> {
+        if !self.catalog_wanted || self.model_catalog_loaded || self.catalog_requested || self.disconnected {
+            return None;
+        }
+        self.catalog_requested = true;
+        Some(super::Action::Models)
     }
 
     /// The token before the caret that opens its own list, when this client
@@ -129,6 +228,16 @@ impl App {
                     end += 1;
                 }
                 self.input.replace_range(token.start, end, "", 0);
+            }
+            None if let Some(command) = self.slash.argument_command().map(str::to_string) => {
+                // A word that needs a value after it leaves the caret where
+                // that value goes, so `enter` never sends it half finished.
+                let more = self
+                    .slash
+                    .selected_entry()
+                    .is_some_and(|entry| entry.argument_hint.is_some());
+                let tail = if more { " " } else { "" };
+                self.input.set_text(&format!("/{command} {name}{tail}"));
             }
             None => match name.strip_prefix("skill:") {
                 Some(skill) => {

@@ -32,6 +32,7 @@ pub use self::action::Action;
 use self::forks::ForkOrigin;
 
 mod action;
+mod argument_values;
 mod blocks;
 mod commands;
 mod copy;
@@ -270,6 +271,10 @@ pub struct App {
     /// in the direction that press asked for, which keeps a single keypress
     /// from becoming a request the harness was never shown.
     model_cycle_pending: Option<bool>,
+    /// An argument list (`/model `) wants the catalog the harness has not given.
+    catalog_wanted: bool,
+    /// That request has been sent and its answer has not come back.
+    catalog_requested: bool,
     /// The queued messages a steer handed to the running turn, until the bridge
     /// answers.
     ///
@@ -499,6 +504,8 @@ impl App {
             model_catalog: Vec::new(),
             model_catalog_loaded: false,
             model_cycle_pending: None,
+            catalog_wanted: false,
+            catalog_requested: false,
             steer_pending: None,
             steer_left_behind: VecDeque::new(),
             session_status: None,
@@ -606,6 +613,8 @@ impl App {
             model_catalog: Vec::new(),
             model_catalog_loaded: false,
             model_cycle_pending: None,
+            catalog_wanted: false,
+            catalog_requested: false,
             steer_pending: None,
             steer_left_behind: VecDeque::new(),
             session_status: None,
@@ -733,6 +742,7 @@ impl App {
         self.effort_after_turn = None;
         self.model_after_turn = None;
         self.model_cycle_pending = None;
+        self.catalog_requested = false;
         // A switch that was already on its way can never be confirmed now, so
         // the cycle keys step from the model the status line still shows.
         self.model_requested = None;
@@ -1004,6 +1014,7 @@ impl App {
                     if self.provider.as_deref() != Some(provider.as_str()) {
                         self.model_catalog.clear();
                         self.model_catalog_loaded = false;
+                        self.catalog_requested = false;
                         self.model_shortlist_skipped.clear();
                     }
                     self.provider = Some(provider.clone());

@@ -896,3 +896,31 @@ fn usage_covers_launch_flags_keys_and_builtin_commands() {
         "stale Ctrl-O description remained in help::USAGE"
     );
 }
+
+#[test]
+fn a_chosen_argument_value_is_marked_unlike_the_prompt_in_every_preset() {
+    let value = |name: &str| crate::commands::Entry {
+        name: name.to_string(),
+        argument_hint: None,
+        description: String::new(),
+        group: crate::commands::Group::Argument,
+        shadowed: false,
+    };
+    let rows = [value("low"), value("high")];
+    let theme = Theme::default();
+    for (preset, marker) in [
+        (SymbolPreset::Unicode, "▸"),
+        (SymbolPreset::Nerd, "\u{f0da}"),
+        (SymbolPreset::Ascii, "-"),
+    ] {
+        let symbols = preset.symbols();
+        assert_ne!(marker, symbols.prompt_marker);
+        let lines = help::popup_lines(&rows, 1, 0, 2, 20, help::Look { needle: "", symbols }, &theme);
+        let text: String = lines[1].spans.iter().map(|span| span.content.as_ref()).collect();
+        assert!(
+            text.starts_with(&format!("{marker} high")),
+            "{}: {text:?}",
+            preset.as_str()
+        );
+    }
+}
