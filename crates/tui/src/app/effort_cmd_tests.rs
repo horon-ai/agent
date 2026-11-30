@@ -577,3 +577,176 @@ fn the_status_line_shows_the_chosen_effort_before_it_is_confirmed() {
     app.on_key(back_tab());
     assert_eq!(app.status_data().effort, Some("xhigh"));
 }
+
+#[test]
+fn typing_effort_and_a_space_offers_the_ladder_on_the_current_level() {
+    let mut app = app();
+    app.reasoning_effort = Some("high".to_string());
+    app.input.set_text("/effort ");
+    app.sync_slash();
+    assert!(app.slash.is_open());
+    assert_eq!(app.slash.matches().len(), LEVELS.len());
+    assert_eq!(app.slash.selected_name(), Some("high"));
+    // Enter takes the row into the draft instead of sending a bare command.
+    assert_eq!(app.on_key(key(KeyCode::Enter)), None);
+    assert_eq!(app.input.text(), "/effort high");
+    // The finished word is then sent as typed.
+    assert_eq!(
+        app.on_key(key(KeyCode::Enter)),
+        Some(Action::Effort("high".to_string()))
+    );
+}
+
+#[test]
+fn a_typed_model_prefix_narrows_the_list_and_an_unread_catalog_is_asked_once() {
+    let mut app = app();
+    app.input.set_text("/model gp");
+    app.sync_slash();
+    assert_eq!(app.take_catalog_request(), Some(Action::Models));
+    assert_eq!(app.take_catalog_request(), None);
+    app.show_models(vec!["claude-x".to_string(), "gpt-y".to_string()], None);
+    app.sync_slash();
+    assert_eq!(app.slash.matches().len(), 1);
+    assert_eq!(app.slash.selected_name(), Some("gpt-y"));
+}
+
+#[test]
+fn the_cursor_stays_on_the_current_model_while_typing_narrows_the_list() {
+    let mut app = app();
+    app.model = Some("gpt-b".to_string());
+    app.show_models(
+        vec!["gpt-a".to_string(), "gpt-b".to_string(), "claude-c".to_string()],
+        None,
+    );
+    app.input.set_text("/model gpt");
+    app.sync_slash();
+    let names: Vec<&str> = app.slash.matches().iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["gpt-a", "gpt-b"]);
+    assert_eq!(app.slash.selected_name(), Some("gpt-b"));
+}
+
+#[test]
+fn a_harness_switch_command_offers_the_words_the_server_takes() {
+    let mut app = app();
+    app.input.set_text("/autoreview ");
+    app.sync_slash();
+    let names: Vec<&str> = app.slash.matches().iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["status", "on", "off", "toggle"]);
+    app.input.set_text("/plan ap");
+    app.sync_slash();
+    assert_eq!(app.slash.selected_name(), Some("approve"));
+}
+
+#[test]
+fn a_free_text_argument_opens_no_list() {
+    let mut app = app();
+    app.input.set_text("/goal ");
+    app.sync_slash();
+    assert!(!app.slash.is_open());
+}
+
+#[test]
+fn every_command_with_words_is_a_command_the_client_lists() {
+    use crate::commands::Group;
+    let app = app();
+    let entries = app.commands.entries();
+    // The built-in `/mcp` and `/swarm` hand their argument to the harness, so
+    // their words are the harness's even though the client owns the name.
+    for (name, group) in [
+        ("advisor", Group::Harness),
+        ("autoreview", Group::Harness),
+        ("autojudge", Group::Harness),
+        ("memory", Group::Harness),
+        ("plan", Group::Harness),
+        ("observations", Group::Harness),
+        ("trim", Group::Harness),
+        ("dirs", Group::Harness),
+        ("transport", Group::Harness),
+        ("fast", Group::Harness),
+        ("modelpreset", Group::Harness),
+        ("agents", Group::Harness),
+        ("subagent_model", Group::Harness),
+        ("remote", Group::Harness),
+        ("overnight", Group::Harness),
+        ("mcp", Group::Builtin),
+        ("swarm", Group::Builtin),
+    ] {
+        assert!(
+            super::argument_values::subcommands(name).is_some(),
+            "/{name} lost its words"
+        );
+        assert!(
+            entries.iter().any(|entry| entry.name == name && entry.group == group),
+            "/{name} is not listed as a {group:?} command"
+        );
+    }
+}
+
+#[test]
+fn a_word_that_needs_a_value_is_taken_with_a_space_and_never_sent_bare() {
+    let mut app = app();
+    app.input.set_text("/dirs add");
+    app.sync_slash();
+    assert_eq!(app.slash.selected_name(), Some("add"));
+    assert_eq!(app.on_key(key(KeyCode::Enter)), None);
+    assert_eq!(app.input.text(), "/dirs add ");
+    assert!(!app.slash.is_open(), "the path is the user's to type");
+}
+
+#[test]
+fn another_spelling_the_server_takes_is_offered_once_something_is_typed() {
+    let mut app = app();
+    app.input.set_text("/memory ");
+    app.sync_slash();
+    let bare: Vec<&str> = app.slash.matches().iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(bare, ["status", "on", "off", "toggle", "extract"]);
+    app.input.set_text("/memory enab");
+    app.sync_slash();
+    assert_eq!(app.slash.selected_name(), Some("enable"));
+    assert_eq!(app.slash.matches()[0].description, "same as on");
+    app.input.set_text("/fast prio");
+    app.sync_slash();
+    assert_eq!(app.slash.selected_name(), Some("priority"));
+}
+
+#[test]
+fn a_word_whose_value_may_be_left_out_is_sent_with_one_enter() {
+    let mut app = app();
+    app.input.set_text("/trim apply");
+    app.sync_slash();
+    assert_eq!(app.slash.matches()[0].label(), "apply [max_chars]");
+    assert!(
+        matches!(app.on_key(key(KeyCode::Enter)), Some(Action::Runtime { .. })),
+        "`/trim apply` waited for a value that may be left out"
+    );
+}
+
+#[test]
+fn the_remote_overnight_and_mcp_commands_offer_their_words() {
+    let mut app = app();
+    app.input.set_text("/remote ");
+    app.sync_slash();
+    let names: Vec<&str> = app.slash.matches().iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["status", "on", "off", "pair", "revoke", "help"]);
+    app.input.set_text("/overnight ");
+    app.sync_slash();
+    let names: Vec<&str> = app.slash.matches().iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["status", "log", "review", "cancel", "help"]);
+    app.input.set_text("/mcp ");
+    app.sync_slash();
+    assert_eq!(app.slash.selected_name(), Some("probe"));
+    assert_eq!(app.on_key(key(KeyCode::Enter)), None);
+    assert_eq!(app.input.text(), "/mcp probe ");
+}
+
+#[test]
+fn a_failed_catalog_read_is_asked_again_when_the_list_is_typed_again() {
+    let mut app = app();
+    app.input.set_text("/model ");
+    app.sync_slash();
+    assert_eq!(app.take_catalog_request(), Some(Action::Models));
+    app.request_failed("models: unavailable");
+    app.input.set_text("/model g");
+    app.sync_slash();
+    assert_eq!(app.take_catalog_request(), Some(Action::Models));
+}

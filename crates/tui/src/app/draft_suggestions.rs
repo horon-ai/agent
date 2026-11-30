@@ -94,3 +94,20 @@ impl App {
         self.ghost_suffix().is_some()
     }
 }
+
+impl App {
+    /// The one-line completion hint drawn under the input, if one applies.
+    ///
+    /// The popup carries the same names with their descriptions, so the hint is
+    /// the fallback for a popup the user closed.
+    pub fn completion_hint(&self) -> Option<String> {
+        let text = self.input.text();
+        let completion = self.commands.complete(&text)?;
+        // A line that already names the command has nothing left to complete,
+        // and naming it again under the draft is noise.
+        if completion.insert == text {
+            return None;
+        }
+        Some(completion.matches.join("  "))
+    }
+}

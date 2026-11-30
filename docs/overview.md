@@ -26,7 +26,7 @@ Both ship from the same release and are installed into the same version director
 
 - The first `horon` starts `horon serve` detached (`setsid`); later clients connect to it. Killing a client never stops the daemon or other clients.
 - It exits five minutes after the last client leaves when no unattended swarm worker is alive, or on `SIGTERM`/`SIGINT` after draining in-flight saves.
-- `horon server reload` hands live sessions to a freshly started binary at the same socket; use it after an upgrade. `horon server stop --force` stops it.
+- `horon server reload` hands live sessions to a freshly started binary at the same socket; use it after an upgrade. `--when-idle` first lets every running turn finish, which is what `horon update` does. `horon server stop --force` stops it.
 - A session idle for `[server] idle_hibernation_secs` (default `1800`) drops its derived caches; the next turn rebuilds them from memory.
 - `horon run` needs no daemon. If its `swarm` tool needs one, the first swarm request starts it.
 

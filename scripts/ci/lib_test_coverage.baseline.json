@@ -125,7 +125,6 @@
       "server::comm_control::tests",
       "server::comm_plan::tests",
       "server::comm_session::comm_session_tests",
-      "server::comm_session::comm_session_tests::spawn_extras",
       "server::comm_worktree::tests",
       "server::comm_worktree::worktree_tests",
       "server::control_receipts::tests",

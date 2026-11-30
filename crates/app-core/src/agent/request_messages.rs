@@ -29,6 +29,9 @@ pub(super) async fn project(
     // The provider reads placeholders; the vault keeps the real bytes for the
     // tool that later needs them. `block` refuses the request here.
     let mode = crate::config::config().tools.secrets_mode;
+    // A shared context `block` refused was left out of the system prompt:
+    // sending the request without it would drop it unnoticed.
+    crate::spawn_context::check_outbound(context.session_id, mode)?;
     let masked = crate::secrets::outbound_messages(messages, context.session_id, mode)?;
     if masked.is_some() {
         record_request_extra_clone(messages);

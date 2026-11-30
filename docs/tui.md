@@ -46,6 +46,7 @@
 | Other sessions | `/resume [id]`, `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
 | Context | `/compact`, `/clear-context`, `/clear` (pane only) |
 | Retry a failed turn | `/retry` |
+| Update horon without leaving (running turns finish first; the client reconnects) | `/update` |
 | Background work, children, todos | `/jobs`, `/swarm`, `/todo` |
 | A side question that does not touch the session | `/side <question>` |
 | Tokens | `/stats` |
@@ -55,7 +56,11 @@
 | Help | `/help [command]`, `/settings` |
 | Leave | `/quit`, `/exit` |
 
-A skill runs with `/<name> <task>` or `/skill:<name> <task>`.
+A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills: each one taken from the popup becomes a `✦ name` block on the first line, and `/skill:` typed anywhere in the draft opens the skill list. `/skill:a /skill:b <task>` reads both skills.
+
+Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/remote`, `/overnight`, `/mcp` and `/swarm`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
+
+Typing `@` or `~/` at the start of a word opens a list of files and folders: `@word` searches the workspace (skipping what `.gitignore` hides), `@dir/` and `~/dir/` list a folder. `tab` or `enter` takes a row; a folder stays open, a file closes the mention with a space.
 
 ## Transcript behavior
 
@@ -64,6 +69,8 @@ A skill runs with `/<name> <task>` or `/skill:<name> <task>`.
 - The wheel moves one row per event; events that arrive before the next frame are drawn together.
 - A left-button drag selects conversation text. The selection follows the text when you scroll, dragging past the top or bottom edge scrolls that way, and `ctrl+c` (or `cmd+c` where the terminal passes it) copies it, including rows scrolled off screen. Releasing the button copies nothing.
 - The status line shows model, effort, context use (`8%|1M`), tokens and the session's average output speed (`tok/s`).
+- While this session's tools run processes, the status line also shows each tool's share of the whole machine, CPU then memory (`bash 31%/4% · eval 2%/1%`); `/resources` lists every process. Shared MCP servers, language servers and the daemon itself are not counted.
+- Each turn you start ends with one dim line, `TPS 145.8 tok/s. Cache hit 99.6%, 14.5s`: the turn's output speed from first to last streamed token, the share of its prompt tokens read from the provider's cache, and its whole duration, tools included. A figure that was not measured is left out (speed needs 500 ms of streaming). `transcript.turn_usage = false` hides the line.
 
 ## Limits
 

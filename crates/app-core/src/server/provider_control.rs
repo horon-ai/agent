@@ -80,6 +80,24 @@ pub(super) fn try_available_models_catalog(
     Some(super::available_models_cache::for_agent(&agent_guard))
 }
 
+/// The catalog pushed to a client after the provider catalog changed.
+///
+/// A running turn holds the agent lock, but the catalog lives on the
+/// provider, so a busy session is answered from it rather than skipped.
+/// Skipping left the bridge, and every `list_models` behind it, on the list
+/// from before a `/model` refresh until the next change.
+pub(super) fn available_models_catalog(
+    agent: &Arc<Mutex<Agent>>,
+    provider: &Arc<dyn Provider>,
+) -> Arc<super::available_models_cache::Catalog> {
+    match agent.try_lock() {
+        Ok(agent_guard) => super::available_models_cache::for_agent(&agent_guard),
+        Err(_) => Arc::new(super::available_models_cache::Catalog::new(
+            available_models_snapshot_from_provider(provider),
+        )),
+    }
+}
+
 fn format_auth_catalog_refresh_complete(
     provider_name: Option<&str>,
     provider_model: Option<&str>,

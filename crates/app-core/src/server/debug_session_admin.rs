@@ -71,6 +71,7 @@ pub(super) async fn maybe_handle_session_admin_command(
             None,
             // A debug session forks nothing.
             None,
+            None,
             mcp_pool,
             None,
             super::headless::HeadlessMemoryScope::IsolatedTest,

@@ -359,12 +359,16 @@ pub(super) async fn spawn_swarm_agent(
         output_schema,
         allowed_tools,
         source_session,
+        shared_context,
     } = extras;
     if let Some(schema) = output_schema.as_ref() {
         // Reject before a session exists: a child that can never submit a valid
         // result must not be spawned at all.
         crate::tool::yield_result::validate_schema(schema)?;
     }
+    // Refused here too, before a checkout or a session exists.
+    let secrets_mode = crate::config::config().tools.secrets_mode;
+    let shared_context = crate::spawn_context::validate(shared_context.as_deref(), secrets_mode)?;
     let mut resolved_working_dir =
         resolve_spawn_working_dir(working_dir, req_session_id, sessions, swarm_members).await;
     let worktree_child = match isolation {
@@ -444,6 +448,7 @@ pub(super) async fn spawn_swarm_agent(
         output_schema,
         allowed_tools.map(|tools| tools.into_iter().collect()),
         source_session,
+        shared_context,
         Some(Arc::clone(mcp_pool)),
         Some(req_session_id.to_string()),
         super::headless::HeadlessMemoryScope::RealProject,
@@ -679,6 +684,7 @@ pub(super) async fn handle_comm_spawn(
                 .allowed_tools
                 .as_ref()
                 .map_or_else(String::new, |tools| tools.join(",")),
+            format!("{:?}", extras.shared_context),
         ],
     );
     let Some(mutation_state) = begin_or_replay(

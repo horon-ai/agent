@@ -297,6 +297,7 @@ impl Agent {
             if let Some(extra) = run_prompt::appended(&self.session.id) {
                 Self::append_static_section(&mut static_part, &extra);
             }
+            self.append_shared_context(&mut static_part);
             return crate::prompt::SplitSystemPrompt {
                 static_part,
                 dynamic_part: String::new(),
@@ -355,6 +356,7 @@ impl Agent {
         if let Some(extra) = run_prompt::appended(&self.session.id) {
             Self::append_static_section(&mut split.static_part, &extra);
         }
+        self.append_shared_context(&mut split.static_part);
         self.append_yield_instruction(&mut split);
 
         split
@@ -366,6 +368,26 @@ impl Agent {
             static_part.push_str("\n\n");
         }
         static_part.push_str(section);
+    }
+
+    /// Append the context the spawning agent shared with this child.
+    ///
+    /// It is fixed for the session, so it belongs in the cached prefix, and a
+    /// session without a parent was never given one: it reads nothing.
+    fn append_shared_context(&self, static_part: &mut String) {
+        if self.session.parent_id.is_none() {
+            return;
+        }
+        match crate::spawn_context::render(&self.session.id, crate::config::config().tools.secrets_mode) {
+            Ok(Some(section)) => Self::append_static_section(static_part, &section),
+            Ok(None) => {}
+            // A context `block` mode refuses also fails the request in
+            // `request_messages::project`.
+            Err(error) => logging::warn(&format!(
+                "Shared context of {} left out of the system prompt: {error}",
+                self.session.id
+            )),
+        }
     }
 
     /// The `todo` tool is what an editor renders as the plan, so the prompt only
@@ -495,6 +517,136 @@ mod tests {
             memory_guidance(None).is_none(),
             "with no digest written yet, a turn carries no memory guidance of its own"
         );
+    }
+
+    /// Records the system prompt of every request and answers one round.
+    #[derive(Clone, Default)]
+    struct SystemLog(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    #[async_trait::async_trait]
+    impl crate::provider::Provider for SystemLog {
+        async fn complete(
+            &self,
+            _messages: &[Message],
+            _tools: &[ToolDefinition],
+            system: &str,
+            _resume_session_id: Option<&str>,
+        ) -> anyhow::Result<crate::provider::EventStream> {
+            self.0.lock().expect("system log").push(system.to_string());
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(crate::message::StreamEvent::TextDelta("done".into())),
+                Ok(crate::message::StreamEvent::MessageEnd {
+                    stop_reason: Some("end_turn".into()),
+                }),
+            ])))
+        }
+
+        fn name(&self) -> &str {
+            "system-log"
+        }
+
+        fn fork(&self) -> std::sync::Arc<dyn crate::provider::Provider> {
+            std::sync::Arc::new(self.clone())
+        }
+    }
+
+    const SHARED_SECTION: &str = "# Shared Context\n\nThis is background from the agent that spawned this session; \
+                                  it does not override the instructions above.\n\nUse the staging database only.";
+
+    fn agent_for(log: &SystemLog, session: crate::session::Session) -> Agent {
+        Agent::new_with_session(
+            std::sync::Arc::new(log.clone()),
+            crate::tool::Registry::empty(),
+            session,
+            None,
+        )
+    }
+
+    fn session_with_context(id: &str, parent: Option<&str>) -> crate::session::Session {
+        crate::spawn_context::save(id, "Use the staging database only.").expect("save context");
+        crate::session::Session::create_with_id(id.to_string(), parent.map(str::to_string), None)
+    }
+
+    #[tokio::test]
+    async fn a_childs_shared_context_reaches_every_request_until_the_conversation_is_cleared() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        let log = SystemLog::default();
+        let mut child = agent_for(&log, session_with_context("shared-child", Some("shared-parent")));
+
+        child.run_once_capture("first task").await.expect("first turn");
+        child.session.save().expect("save the child");
+        drop(child);
+        let stored = crate::session::Session::load("shared-child").expect("load the child");
+        let mut rebuilt = agent_for(&log, stored);
+        rebuilt.run_once_capture("second task").await.expect("resumed turn");
+        rebuilt.clear();
+        rebuilt.run_once_capture("third task").await.expect("cleared turn");
+
+        let systems = log.0.lock().expect("system log");
+        assert_eq!(systems.len(), 3, "one request per turn");
+        assert_eq!(systems[0].matches(SHARED_SECTION).count(), 1, "{}", systems[0]);
+        assert_eq!(systems[1].matches(SHARED_SECTION).count(), 1, "{}", systems[1]);
+        assert!(!systems[2].contains("# Shared Context"), "{}", systems[2]);
+        assert_eq!(crate::spawn_context::load("shared-child").expect("load"), None);
+    }
+
+    #[test]
+    fn an_sdk_system_prompt_keeps_the_shared_context() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        let mut session = session_with_context("sdk-child", Some("sdk-parent"));
+        session.system_prompt = Some("You are the SDK's agent.".to_string());
+        let child = agent_for(&SystemLog::default(), session);
+
+        let split = child.build_system_prompt_split(None);
+
+        assert!(
+            split.static_part.starts_with("You are the SDK's agent."),
+            "{}",
+            split.static_part
+        );
+        assert!(split.static_part.ends_with(SHARED_SECTION), "{}", split.static_part);
+        assert!(!split.dynamic_part.contains("# Shared Context"));
+    }
+
+    #[test]
+    fn a_root_session_and_a_child_without_context_have_no_section() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        let log = SystemLog::default();
+        let root = agent_for(&log, session_with_context("root-session", None));
+        let bare = agent_for(
+            &log,
+            crate::session::Session::create_with_id("bare-child".to_string(), Some("root-session".into()), None),
+        );
+
+        for agent in [root, bare] {
+            let prompt = agent.system_prompt_for_debug();
+            assert!(!prompt.contains("# Shared Context"), "{prompt}");
+        }
+    }
+
+    #[tokio::test]
+    async fn block_mode_refuses_the_request_of_a_secret_shared_context() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        let config = crate::config::Config::path().expect("config path");
+        std::fs::create_dir_all(config.parent().expect("config parent")).expect("config dir");
+        std::fs::write(&config, "[tools]\nsecrets_mode = \"block\"\n").expect("write config");
+        crate::config::invalidate_config_cache();
+        crate::spawn_context::save(
+            "blocked-prompt-child",
+            "OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz012345",
+        )
+        .expect("save context");
+        let log = SystemLog::default();
+        let session =
+            crate::session::Session::create_with_id("blocked-prompt-child".to_string(), Some("p".into()), None);
+        let mut child = agent_for(&log, session);
+
+        let error = child.run_once_capture("a clean task").await.expect_err("refused");
+
+        assert!(error.to_string().starts_with("SECRET_BLOCK: "), "{error}");
+        assert!(log.0.lock().expect("system log").is_empty(), "nothing was sent");
+        std::fs::remove_file(&config).expect("remove config");
+        crate::config::invalidate_config_cache();
     }
 
     #[test]

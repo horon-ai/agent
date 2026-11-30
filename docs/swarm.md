@@ -53,6 +53,18 @@ You review the change you are given and report concrete defects.
 
 Explicit spawn arguments override the definition.
 
+## Shared context
+
+| `spawn_many` task | Where the child gets `context` |
+| --- | --- |
+| Has a message (`initial_message` or `prompt`) or an `agent` with a role prompt | Its system prompt, as `# Shared Context`: on every request, after compaction and restart too |
+| Has neither | Its first message |
+
+- Limit: 16 KiB after trimming. A larger `context` fails the call before any child starts.
+- `[tools] secrets_mode`: `obfuscate` masks credentials in it, `block` refuses them.
+- A split, fork or transfer of the child keeps it, a conversation clear and `session delete` remove it.
+- It is stored in `$HORON_HOME/spawn-context/<session>.md` and does not move with a session to another machine.
+
 ## Plans and task graphs
 
 For larger work a coordinator can run a plan: `propose_plan`, `approve_plan`/`reject_plan`, `run_plan`, `plan_status`, `assign_task`/`assign_next`/`fill_slots`, `expand_node`, `complete_node`, `inject_gap`. Children report with `report`; the parent reads `summary`. A hard cap on live members prevents runaway fan-out.

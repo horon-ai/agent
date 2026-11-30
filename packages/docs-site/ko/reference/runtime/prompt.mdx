@@ -172,6 +172,17 @@ Rust 호출자는 `create_session_with_options(CreateSessionOptions { working_di
 상속된다. 기존 세션에 붙는 것은 그 프롬프트를 바꾸지 않는다. 이 기능은 `system_prompt`
 세션 생성 필드를 지원하는 데몬 버전을 요구한다.
 
+### 띄운 에이전트가 준 공유 context
+
+`swarm spawn_many`로 공유 `context`를 받은 자식은 이를 정적 시스템 프롬프트의
+`# Shared Context` 절로 지닌다. 조립한 프롬프트와 SDK 재정의 모두에 붙는다. 이 절은 나열된 도구
+색인과 실행별로 덧붙인 텍스트 뒤에 오며, 띄운 에이전트가 준 배경이고 위의 지시를 덮어쓰지
+않는다는 문장으로 시작한다. 텍스트는 `$HORON_HOME/spawn-context/<session>.md`에서 읽고 최대
+16 KiB다. 부모가 있는 세션만 이 파일을 읽는다. `[tools] secrets_mode`가 적용되어 `obfuscate`는
+자리표시자를 그리고, `block`은 절을 빼고 요청을 거부한다. 자기 메시지가 없는 태스크는 대신
+context를 첫 메시지로 받는다([팬아웃: `spawn_many`](/ko/reference/runtime/swarm-task-graph)
+참고). 다른 머신으로 옮긴 세션에는 파일이 따라가지 않는다.
+
 ## 턴별 추론 강도 키워드
 
 사용자 메시지에 낱말 하나를 넣어 그 턴의 추론 강도를 올리거나 내릴 수 있다. `ultrathink`는

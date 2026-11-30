@@ -183,6 +183,13 @@ horon --socket /tmp/horon-agent.sock -C /local/checkout --remote-working-dir /re
 연결한다. 재적재 지점은 `shared-server` 채널이며, 세션 구분 없이 같은 경로를 쓴다. 재적재
 도중 중단된 세션은 `reload_recovery` 안내로 이어서 진행한다.
 
+`when_idle`로 요청한 재적재(`Request::Reload { when_idle: true }`, `horon server reload --when-idle`)는 아무것도 끊지 않는다.
+`horon update`, 설치 스크립트, TUI의 `/update`가 이것을 보낸다. 턴을 돌리는 세션이 있으면 데몬은 `deferred` 재적재 진행 줄과 `Done`으로
+곧바로 답한 뒤, 스웜 멤버 중 상태가 `running`인 것이 3초 동안 없을 때까지 기다리고 그때서야 보통의 재적재를 시작한다
+(`crates/app-core/src/server/reload_when_idle.rs`). 3초를 기다리는 것은 다음 턴을 시작하는 대기 메시지의 틈을 한가한 상태로 보지 않기 위해서다.
+기다리는 동안 들어온 두 번째 요청은 아무것도 더 예약하지 않는다. 두 시간이 지나면 기다림을 끝내고 보통의 체크포인트·재개 재적재를
+실행한다. 이 필드는 false일 때 전송하지 않으므로, 이전 데몬은 예전처럼 곧바로 재적재한다.
+
 ## 주요 동작
 
 | 상황 | 동작 |
@@ -191,6 +198,7 @@ horon --socket /tmp/horon-agent.sock -C /local/checkout --remote-working-dir /re
 | 이후 `horon` 실행 | 이미 있는 서버에 연결한다 |
 | 클라이언트 하나 죽이기 | 서버와 다른 클라이언트는 영향받지 않는다 |
 | `/reload` | 서버가 새 바이너리로 exec하고 클라이언트가 다시 연결한다 |
+| `horon update` | 릴리스를 설치한 뒤 돌고 있는 턴이 없을 때 서버를 재적재한다. 열린 클라이언트는 자기 세션에 다시 연결한다 |
 | 모든 클라이언트 닫기 | 살아 있는 무인 swarm 워커 없이 5분이 지나면 공유 서버가 유휴 기한으로 종료한다(디버그 제어가 켜져 있으면 예외) |
 | 세션 재개 | `horon --resume fox`가 기존 세션에 다시 연결한다 |
 | `horon run` | 에이전트가 프로세스 안에서 돌고 도구가 서버를 필요로 하지 않으면 서버를 쓰지 않는다 |

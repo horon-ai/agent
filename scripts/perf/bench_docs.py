@@ -403,26 +403,29 @@ def _run_id(run_url: str | None) -> str | None:
     return match.group(1) if match else None
 
 
-def write_charts(text: str, doc: Path, results: Path, commit: str, run_url: str | None = None,
-                 lang: str = "en") -> str:
-    """Draw the charts and rewrite the charts block; no block, no charts.
+def charts_location(text: str, doc: Path) -> tuple[Path, str]:
+    """The folder a page's charts are written to, and the prefix its links use.
 
     A Markdown page keeps its charts in a `charts/` folder beside it. An MDX page
     of the documentation site keeps them under the site's
     `images/reference/performance/charts/` and links them by site path.
     """
+    site = site_root(doc) if is_mdx(text) else None
+    if site is not None:
+        return site / SITE_CHARTS, "/" + SITE_CHARTS
+    return doc.parent / CHARTS_DIR, CHARTS_DIR
+
+
+def write_charts(text: str, doc: Path, results: Path, commit: str, run_url: str | None = None,
+                 lang: str = "en") -> str:
+    """Draw the charts and rewrite the charts block; no block, no charts."""
     span = charts_span(text)
     if span is None:
         return text
     dirs = find_platform_dirs(results)
     files = bench_charts.render_charts(dirs, commit, lang, _run_id(run_url))
     tui_files = bench_charts.render_tui_charts(dirs, commit, lang, _run_id(run_url))
-    site = site_root(doc) if is_mdx(text) else None
-    if site is not None:
-        folder = site / SITE_CHARTS
-        link = "/" + SITE_CHARTS
-    else:
-        folder, link = doc.parent / CHARTS_DIR, CHARTS_DIR
+    folder, link = charts_location(text, doc)
     if files:
         folder.mkdir(parents=True, exist_ok=True)
         for name, svg in {**files, **tui_files}.items():
@@ -860,12 +863,12 @@ def headless_body(
     return "\n\n".join(parts)
 
 
-def _tui_section(dirs: dict[str, Path], lang: str) -> str:
+def _tui_section(dirs: dict[str, Path], lang: str, charts_link: str) -> str:
     """The TUI version section: one table per OS, from that OS's `tui.md`."""
     text = TEXT[lang]
     parts = ["#" * HEADLESS_LEVEL + " " + text["tui"], text["tui_intro"]]
     if bench_charts.load_tui(dirs):
-        parts += [f"![{text['tui']}]({CHARTS_DIR}/{name})"
+        parts += [f"![{text['tui']}]({charts_link}/{name})"
                   for name in bench_charts.tui_chart_names(lang)]
     for key, title in PLATFORMS:
         directory = dirs.get(key)
@@ -887,6 +890,7 @@ def render_body(
     run_url: str | None = None,
     now: _dt.datetime | None = None,
     lang: str = "en",
+    charts_link: str = CHARTS_DIR,
 ) -> str:
     if lang not in LANGS:
         raise DocError(f"unknown language {lang!r}, expected one of {', '.join(LANGS)}")
@@ -897,7 +901,7 @@ def render_body(
     return "\n\n".join([
         "#" * HEADLESS_LEVEL + " " + text["headless"],
         headless,
-        _tui_section(dirs, lang),
+        _tui_section(dirs, lang, charts_link),
     ])
 
 
@@ -1005,7 +1009,8 @@ def main(argv: list[str]) -> int:
                 raise DocError("the results do not contain " + ", ".join(missing) +
                                "; refusing to replace the recorded block with a partial run")
             text = replace_block(text, args.commit, render_body(args.results, args.commit, args.run_url,
-                                                                lang=args.lang))
+                                                                lang=args.lang,
+                                                                charts_link=charts_location(text, args.doc)[1]))
             wrote = True
         for start, end, build in ((SUMMARY_START, SUMMARY_END, summary_body),
                                   (VERSIONS_START, VERSIONS_END, versions_body)):

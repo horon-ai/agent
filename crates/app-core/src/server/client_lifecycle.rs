@@ -31,8 +31,8 @@ use super::comm_sync::{
 };
 use super::foreground_state::HistoryIds;
 use super::provider_control::{
-    handle_invalidate_openai_usage, handle_notify_auth_changed, handle_set_model, handle_set_reasoning_effort,
-    try_available_models_catalog,
+    available_models_catalog, handle_invalidate_openai_usage, handle_notify_auth_changed, handle_set_model,
+    handle_set_reasoning_effort, try_available_models_catalog,
 };
 use super::{
     AwaitMembersRuntime, ClientConnectionInfo, FileTouchService, PlanProposalStore, SessionControlHandle,
@@ -932,9 +932,7 @@ pub(super) async fn handle_client(
                         }
                     }
                     Ok(BusEvent::ModelsUpdated) => {
-                        let Some(catalog) = try_available_models_catalog(&agent) else {
-                            continue;
-                        };
+                        let catalog = available_models_catalog(&agent, &provider);
                         // Equivalent clients share the snapshot, normalized key,
                         // and size/downgrade decision. Pointer equality makes an
                         // unchanged shared catalog a constant-time fast path.
@@ -2148,10 +2146,11 @@ pub(super) async fn handle_client(
                 });
             }
 
-            Request::Reload { id, force } => {
+            Request::Reload { id, force, when_idle } => {
                 handle_reload(
                     id,
                     force,
+                    when_idle,
                     &client_session_id,
                     &agent,
                     &swarm_members,
@@ -2557,7 +2556,7 @@ pub(super) async fn handle_client(
                         let _ = client_event_tx.send(ServerEvent::RuntimeCommandResult { id, command: command.clone(),
                             data: serde_json::json!({"requested": true, "force": false}),
                             message: "Requested a state-preserving server upgrade if a newer binary is available. Watch reload progress for completion.".into() });
-                        handle_reload(id, false, &client_session_id, &agent, &swarm_members, &client_event_tx).await;
+                        handle_reload(id, false, false, &client_session_id, &agent, &swarm_members, &client_event_tx).await;
                         return Ok((serde_json::Value::Null, String::new()));
                     }
                     if matches!(parsed, horon_agent_harness_api::RuntimeCommand::Continue | horon_agent_harness_api::RuntimeCommand::ResumeAll) {
@@ -2579,8 +2578,7 @@ pub(super) async fn handle_client(
                         // change: drop it so the next list is the refreshed one, not a stale memo.
                         super::available_models_cache::invalidate();
                         crate::bus::Bus::global().publish_models_updated();
-                        let guard = agent.try_lock().map_err(|_| anyhow::anyhow!("Catalog refreshed, but session is busy. Open the model picker after the turn."))?;
-                        let data = serde_json::json!({"refreshed": true, "models": guard.available_models_for_switching(), "routes": guard.model_routes()});
+                        let data = super::client_state::refreshed_catalog_data(&agent, &provider);
                         return Ok((data, "Provider model catalog refreshed.".into()));
                     }
                     if parsed == horon_agent_harness_api::RuntimeCommand::Mcp {
@@ -2606,11 +2604,10 @@ pub(super) async fn handle_client(
                             "swarm_id": member.and_then(|m| m.swarm_id.as_deref()), "role": member.map(|m| &m.role)});
                         return Ok((data.clone(), serde_json::to_string_pretty(&data)?));
                     }
-                    // A per-session status view must answer while the turn that
-                    // it describes still holds the agent lock, so it comes from
-                    // the notes registry instead of the agent.
-                    if parsed == horon_agent_harness_api::RuntimeCommand::Observations {
-                        return super::session_notes::command(&client_session_id, &args);
+                    // A per-session status view (observations, tool processes) must
+                    // answer while the turn it describes holds the agent lock.
+                    if let Some(answer) = super::session_resources::lock_free(parsed, &client_session_id, &args) {
+                        return answer;
                     }
                     let mut guard = agent.try_lock().map_err(|_| anyhow::anyhow!("Session is busy. Retry this runtime command after the current turn."))?;
                     super::runtime_commands::execute(&mut guard, parsed, &args, swarm_enabled, serde_json::Value::Null).await
@@ -2911,7 +2908,7 @@ pub(super) async fn handle_client(
                 iso_apply,
                 output_schema,
                 allowed_tools,
-                source_session,
+                source_session, shared_context,
             } => {
                 let Some(spawn_mode) = parse_swarm_spawn_mode(id, spawn_mode, &client_event_tx) else {
                     return Ok(());
@@ -2928,7 +2925,7 @@ pub(super) async fn handle_client(
                     label,
                     isolation,
                     iso_apply,
-                    super::comm_session::SpawnExtras { output_schema, allowed_tools, source_session },
+                    super::comm_session::SpawnExtras { output_schema, allowed_tools, source_session, shared_context },
                     &client_event_tx,
                     &sessions,
                     &global_session_id,

@@ -39,6 +39,9 @@ pub enum Command {
         arguments: String,
         display: String,
     },
+    /// Read what the session's tool processes use of the machine, for the
+    /// status line. Never drawn in the transcript.
+    Resources,
     /// Read stored token usage for the attached session.
     Stats,
     /// Read the attached session's details: identity, model, messages, tokens.
@@ -122,12 +125,13 @@ pub enum Command {
     /// list read after a connect or a session change stays quiet for a harness
     /// too old to know the command and reports any other failure once.
     Skills { announce: bool },
-    /// Send the queued messages into the running turn as one soft interrupt.
+    /// Send the queued messages into the running turn as one soft interrupt,
+    /// with the images their `[Image #N]` markers name.
     ///
     /// The messages arrive as one body rather than as a new turn, so the model
     /// reads them mid-turn; the answer echoes the text so the client settles
     /// exactly the messages it held.
-    Steer(String),
+    Steer(String, Vec<(String, String)>),
     /// Continue the last failed run of the attached session.
     ///
     /// The run id is not carried here: only the daemon knows which run ended
@@ -219,6 +223,12 @@ pub enum Incoming {
     },
     /// Effective definitions for the attached session.
     Tools(Vec<horon_agent_sdk::api::SessionToolDefinition>),
+    /// One `resources` reading for the named session; `None` when the harness
+    /// does not know the command, which stops the status line asking.
+    Resources {
+        session_id: String,
+        processes: Option<Vec<horon_agent_sdk::api::ToolProcessUsage>>,
+    },
     /// What the harness reports about the session it serves.
     ///
     /// `provider`, `model` and `effort` are what the status line shows, and each
@@ -321,6 +331,17 @@ pub enum Incoming {
     SideFailed { id: u64, message: String },
     /// The connection ended; the string says why.
     Closed(String),
+    /// The connection came back after a [`Incoming::Closed`]: the server
+    /// restarted (an update reloading it onto a new binary, say) and the
+    /// bridge attached to the same session again. It carries the session as it
+    /// is stored now, so the client redraws what it missed.
+    Reconnected {
+        session: Box<AttachedSession>,
+        working_dir: Option<String>,
+        /// The session had stored nothing, so the restarted server no longer
+        /// knew it, and this is a new session in the same directory.
+        replaced: bool,
+    },
 }
 
 /// How a command's failure is worded in the transcript.
@@ -330,6 +351,7 @@ pub(super) fn describe(command: &Command) -> &'static str {
         Command::Runtime { .. } => "could not run the command",
         Command::PackageCommand { .. } => "could not run the package command",
         Command::Stats => "could not read session token usage",
+        Command::Resources => "could not read the tool process usage",
         Command::SessionInfo => "could not read the session details",
         Command::Context(crate::commands::ContextCommand::Clear) => "could not clear model context",
         Command::Context(crate::commands::ContextCommand::Compact) => "could not compact model context",
@@ -348,7 +370,7 @@ pub(super) fn describe(command: &Command) -> &'static str {
         Command::Export { .. } => "could not write the HTML report",
         Command::CancelBackgroundTerminal(_) => "could not cancel the background terminal",
         Command::DaemonSettings => "could not read the daemon settings",
-        Command::Steer(_) => "could not send the queued messages into the turn",
+        Command::Steer(..) => "could not send the queued messages into the turn",
         Command::SetTodoStatus { .. } => "could not change the todo list",
         Command::NewSession { .. } => "could not start a new session",
         Command::Attach(_) => "could not attach to the session",

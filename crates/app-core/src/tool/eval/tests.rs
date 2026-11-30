@@ -256,6 +256,36 @@ fn eval_retains_state_until_reset_or_idle_reclamation() {
 }
 
 #[test]
+fn eval_kernel_counts_toward_its_session_resources_while_it_lives() {
+    isolated(async |home| {
+        home.config("profile = 'full'\neval = true");
+        let registry = Registry::new(Arc::new(OfflineProvider)).await;
+        let session = TestSession::new("eval-resources", &home.cwd);
+        session.approved(&registry, json!({"code": "x = 1"})).await;
+        let rows = crate::session_processes::snapshot(session.id).processes;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].kind, crate::session_processes::ToolProcessKind::Eval);
+        assert_eq!(rows[0].label, "python kernel");
+        assert!(rows[0].memory_bytes > 0);
+        assert!(
+            crate::session_processes::snapshot("eval-resources-other")
+                .processes
+                .is_empty()
+        );
+
+        release_idle_kernel(session.id);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while crate::session_processes::has_processes(session.id) && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            crate::session_processes::snapshot(session.id).processes.is_empty(),
+            "a released kernel is no longer counted"
+        );
+    });
+}
+
+#[test]
 fn eval_cells_see_the_scratch_folder_bash_commands_get() {
     isolated(async |home| {
         home.config("profile = 'full'\neval = true");

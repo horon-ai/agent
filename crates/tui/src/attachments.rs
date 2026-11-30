@@ -168,8 +168,8 @@ fn scaled_side(side: u32, fit: f64, cap: u32) -> u32 {
 /// The blocks the draft carries, and every image it has carried.
 #[derive(Debug, Clone, Default)]
 pub struct Attachments {
-    /// The skill the draft invokes.
-    skill: Option<String>,
+    /// The skills the draft invokes, in the order they were chosen.
+    skills: Vec<String>,
     /// The images the draft carries, in the order they were added.
     draft: Vec<u32>,
     /// Every image pasted in this client, by number.
@@ -181,17 +181,19 @@ pub struct Attachments {
 impl Attachments {
     /// Whether the draft carries a block.
     pub fn is_empty(&self) -> bool {
-        self.skill.is_none() && self.draft.is_empty()
+        self.skills.is_empty() && self.draft.is_empty()
     }
 
-    /// The skill the draft invokes.
-    pub fn skill(&self) -> Option<&str> {
-        self.skill.as_deref()
+    /// The skills the draft invokes.
+    pub fn skills(&self) -> &[String] {
+        &self.skills
     }
 
-    /// Make the draft invoke `name`.
-    pub fn set_skill(&mut self, name: &str) {
-        self.skill = Some(name.to_string());
+    /// Make the draft invoke `name` too; a skill already chosen stays once.
+    pub fn add_skill(&mut self, name: &str) {
+        if !self.skills.iter().any(|skill| skill == name) {
+            self.skills.push(name.to_string());
+        }
     }
 
     /// Add an image to the draft and answer its number.
@@ -207,39 +209,36 @@ impl Attachments {
         &self.draft
     }
 
-    /// Take the last block off the draft: the newest image, then the skill.
+    /// Take the last block off the draft: the newest image, then the newest
+    /// skill.
     pub fn pop(&mut self) -> bool {
         if self.draft.pop().is_some() {
             return true;
         }
-        self.skill.take().is_some()
+        self.skills.pop().is_some()
     }
 
     /// Drop every block from the draft; the images stay in the store.
     pub fn clear(&mut self) {
-        self.skill = None;
+        self.skills.clear();
         self.draft.clear();
     }
 
     /// The line to send for `text`, the blocks written into it, and the draft
     /// emptied of them.
     ///
-    /// Each image becomes an `[Image #N]` marker ahead of the text, and the
-    /// skill becomes the `/skill:<name>` address the line starts with.
+    /// Each image becomes an `[Image #N]` marker ahead of the text, and each
+    /// skill becomes a `/skill:<name>` address at the start of the line, in
+    /// the order they were chosen.
     pub fn compose(&mut self, text: &str) -> String {
-        let mut body: Vec<String> = self.draft.iter().map(|id| format!("[Image #{id}]")).collect();
+        let mut parts: Vec<String> = self.skills.iter().map(|skill| format!("/skill:{skill}")).collect();
+        parts.extend(self.draft.iter().map(|id| format!("[Image #{id}]")));
         let typed = text.trim();
         if !typed.is_empty() {
-            body.push(typed.to_string());
+            parts.push(typed.to_string());
         }
-        let body = body.join(" ");
-        let line = match &self.skill {
-            Some(skill) if body.is_empty() => format!("/skill:{skill}"),
-            Some(skill) => format!("/skill:{skill} {body}"),
-            None => body,
-        };
         self.clear();
-        line
+        parts.join(" ")
     }
 
     /// The images the markers in `text` name, as `(media type, base64)`, each
@@ -264,12 +263,13 @@ impl Attachments {
             .collect()
     }
 
-    /// The blocks drawn before the draft's first row, a space after each.
-    pub fn chip_spans(&self) -> Vec<Span<'static>> {
+    /// The blocks drawn before the draft's first line, a space after each, cut
+    /// to at most `room` cells.
+    pub fn chip_spans(&self, room: u16) -> Vec<Span<'static>> {
         let mut spans = Vec::new();
-        if let Some(skill) = &self.skill {
-            let style = Style::default().fg(SKILL_COLOR).add_modifier(Modifier::BOLD);
-            spans.push(Span::styled(format!("✦ {skill}"), style));
+        let skill_style = Style::default().fg(SKILL_COLOR).add_modifier(Modifier::BOLD);
+        for skill in &self.skills {
+            spans.push(Span::styled(format!("✦ {skill}"), skill_style));
             spans.push(Span::raw(" "));
         }
         for id in &self.draft {
@@ -280,12 +280,26 @@ impl Attachments {
             ));
             spans.push(Span::raw(" "));
         }
-        spans
+        let mut left = room;
+        let mut kept = Vec::with_capacity(spans.len());
+        for span in spans {
+            let width = Self::cells(std::slice::from_ref(&span));
+            if width <= left {
+                left -= width;
+                kept.push(span);
+                continue;
+            }
+            if left > 0 {
+                kept.push(Span::styled(crate::input::clip_cells(&span.content, left), span.style));
+            }
+            break;
+        }
+        kept
     }
 
-    /// The cells [`Self::chip_spans`] take.
-    pub fn chip_cells(&self) -> u16 {
-        let cells: usize = self.chip_spans().iter().map(|span| span.content.width()).sum();
+    /// The cells `spans` take.
+    pub fn cells(spans: &[Span<'_>]) -> u16 {
+        let cells: usize = spans.iter().map(|span| span.content.width()).sum();
         u16::try_from(cells).unwrap_or(u16::MAX)
     }
 

@@ -1,9 +1,143 @@
-//! Time and provider usage for the turn started by this terminal.
+//! Time, output speed and cache use for the turn started by this terminal.
 
-use super::{Instant, Item, Transcript, Turn, TurnMetrics};
+use std::time::{Duration, Instant};
+
+use horon_agent_sdk::api::ApiEvent;
+
+use super::{Item, Transcript};
+
+/// Shortest streaming time a turn's speed is stated for; below it the figure is
+/// mostly timer and delivery noise.
+const MIN_GENERATION: Duration = Duration::from_millis(500);
+
+/// A completed turn's footer: how long it ran, how fast the model wrote and how
+/// much of its prompt came from the provider's cache.
+///
+/// The figures are taken once, when the turn ends, and kept with the item: the
+/// renderer never reads a clock or asks the turn again, so a frame costs the
+/// same whether or not the footer is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnMetrics {
+    /// Wall time from the message being sent to the turn ending, in
+    /// milliseconds.
+    pub elapsed_ms: u64,
+    /// Output tokens of the calls that streamed, and the milliseconds from each
+    /// call's first token to its last, added together. `None` when too little
+    /// was streamed to state a speed.
+    pub speed: Option<(u64, u64)>,
+    /// Prompt tokens read from the cache, and all prompt tokens, added over the
+    /// turn's calls. `None` when no call reported a cache count, which is not
+    /// the same as a turn that missed on every call.
+    pub cache: Option<(u64, u64)>,
+}
+
+/// The turn in progress, while the client is measuring it.
+///
+/// Counts are added as they arrive, with saturation, rather than read as a
+/// difference of session totals, so a counter that resets or moves backwards can
+/// never subtract here.
+#[derive(Debug)]
+pub(super) struct Turn {
+    /// When the message was handed to the harness.
+    started: Instant,
+    /// When the provider call in flight streamed its first and latest token.
+    call: Option<(Instant, Instant)>,
+    /// Output tokens of the calls whose streaming time was measured.
+    streamed_output: u64,
+    /// The streaming time of those calls.
+    generation: Duration,
+    /// Prompt tokens of every call that reported usage.
+    prompt: u64,
+    /// Cache reads, once any call reported a cache count.
+    cache_read: Option<u64>,
+}
+
+impl Turn {
+    fn new(started: Instant) -> Self {
+        Self {
+            started,
+            call: None,
+            streamed_output: 0,
+            generation: Duration::ZERO,
+            prompt: 0,
+            cache_read: None,
+        }
+    }
+
+    /// Follow one event that arrived at `now`.
+    ///
+    /// A call is timed from its first streamed token (text, reasoning or a tool
+    /// call's arguments) to its last one, so neither the wait for the first
+    /// token nor the tools that run afterwards slow the figure down. A call that
+    /// streamed in one piece has no duration and is left out of the speed.
+    fn observe(&mut self, event: &ApiEvent, now: Instant) {
+        match event {
+            ApiEvent::TextDelta { .. } | ApiEvent::ReasoningDelta { .. } | ApiEvent::ToolInputDelta { .. } => {
+                let first = self.call.map_or(now, |(first, _)| first);
+                self.call = Some((first, now));
+            }
+            // An empty replacement retracts the attempt that was streaming, so
+            // the retry is timed from its own first token.
+            ApiEvent::TextReplace { text, .. } if text.is_empty() => self.call = None,
+            ApiEvent::TokenUsage {
+                input,
+                output,
+                cache_read_input,
+                cache_creation_input,
+                ..
+            } => {
+                if let Some((first, last)) = self.call.take()
+                    && *output > 0
+                    && last > first
+                {
+                    self.streamed_output = self.streamed_output.saturating_add(*output);
+                    self.generation = self.generation.saturating_add(last.duration_since(first));
+                }
+                let read = cache_read_input.unwrap_or(0);
+                self.prompt =
+                    self.prompt
+                        .saturating_add(prompt_tokens(*input, read, cache_creation_input.unwrap_or(0)));
+                if cache_read_input.is_some() {
+                    self.cache_read = Some(self.cache_read.unwrap_or(0).saturating_add(read));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn metrics(&self, now: Instant) -> TurnMetrics {
+        TurnMetrics {
+            elapsed_ms: millis(now.saturating_duration_since(self.started)),
+            speed: (self.generation >= MIN_GENERATION).then(|| (self.streamed_output, millis(self.generation))),
+            cache: self
+                .cache_read
+                .filter(|_| self.prompt > 0)
+                .map(|read| (read, self.prompt)),
+        }
+    }
+}
+
+/// All the prompt tokens of one call.
+///
+/// Anthropic reports `input` without the cached tokens, which it counts beside
+/// it; the other wires report an `input` that already contains them. The event
+/// does not say which, but a part cannot exceed its whole: cache counts larger
+/// than `input` are the separate kind.
+fn prompt_tokens(input: u64, cache_read: u64, cache_creation: u64) -> u64 {
+    let cached = cache_read.saturating_add(cache_creation);
+    if cached > input {
+        input.saturating_add(cached)
+    } else {
+        input
+    }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
 
 impl Transcript {
-    /// Keep, or stop keeping, a finished turn's time and token usage.
+    /// Keep, or stop keeping, a finished turn's footer.
     ///
     /// Read when the turn ends, so a turn already running takes the new value
     /// and a turn that already ended keeps the footer it was drawn with.
@@ -15,7 +149,7 @@ impl Transcript {
     /// took; `None` before this client measured a turn.
     pub fn turn_elapsed_ms(&self) -> Option<u64> {
         match &self.turn {
-            Some(turn) => Some(u64::try_from(turn.started.elapsed().as_millis()).unwrap_or(u64::MAX)),
+            Some(turn) => Some(millis(turn.started.elapsed())),
             None => self.last_turn_ms,
         }
     }
@@ -26,54 +160,38 @@ impl Transcript {
     /// time, so the only way to reach this twice without an end is a send that
     /// never produced a turn.
     pub fn begin_turn(&mut self) {
-        self.turn = Some(Turn {
-            started: Instant::now(),
-            input: 0,
-            output: 0,
-            reported: false,
-        });
+        self.turn = Some(Turn::new(Instant::now()));
     }
 
-    /// Add one provider call's usage to the turn being measured.
-    ///
-    /// Counts are added with saturation and never subtracted, so a provider
-    /// that reports a smaller number than an earlier call, or a counter a
-    /// reconnect restarted, cannot make the turn's usage negative. A call that
-    /// reported no usage adds nothing; a turn with no calls at all keeps its
-    /// token field empty.
-    pub fn note_usage(&mut self, input: u64, output: u64) {
-        let Some(turn) = self.turn.as_mut() else {
-            return;
-        };
-        turn.input = turn.input.saturating_add(input);
-        turn.output = turn.output.saturating_add(output);
-        turn.reported = true;
+    /// Add one live event to the turn being measured.
+    pub fn measure_turn(&mut self, event: &ApiEvent) {
+        self.measure_turn_at(event, Instant::now());
     }
 
-    /// Close the turn being measured and draw what it cost under it.
+    pub(crate) fn measure_turn_at(&mut self, event: &ApiEvent, now: Instant) {
+        if let Some(turn) = self.turn.as_mut() {
+            turn.observe(event, now);
+        }
+    }
+
+    /// Close the turn being measured and draw its footer under it.
     ///
     /// Nothing is drawn for a turn this client did not start, or while
-    /// `transcript.turn_usage` is off. The elapsed time is taken once here and
+    /// `transcript.turn_usage` is off. The figures are taken once here and
     /// stored with the item, so drawing it later reads no clock.
     pub fn end_turn(&mut self) {
         let Some(turn) = self.turn.take() else {
             return;
         };
-        self.last_turn_ms = Some(u64::try_from(turn.started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        let metrics = turn.metrics(Instant::now());
+        self.last_turn_ms = Some(metrics.elapsed_ms);
         if !self.turn_usage {
             return;
         }
         // The answer is committed before the footer, so the footer reads as the
         // last line of the turn rather than sitting above streaming text.
         self.finish_stream();
-        let elapsed_ms = u64::try_from(turn.started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        self.push_item(
-            Item::TurnUsage(TurnMetrics {
-                elapsed_ms,
-                tokens: turn.reported.then_some((turn.input, turn.output)),
-            }),
-            None,
-        );
+        self.push_item(Item::TurnUsage(metrics), None);
     }
 
     /// Stop measuring the turn without drawing anything.

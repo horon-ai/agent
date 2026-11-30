@@ -90,6 +90,9 @@ pub fn purge_session_state(session_id: &str) -> Result<PurgeReport> {
     targets.push((home.join("streaming_pids").join(session_id), false));
     targets.push((home.join("internal_pids").join(session_id), false));
     targets.push((home.join("context-notes").join(format!("{session_id}.md")), false));
+    // The shared context a spawn gave the session, and the backup of a rewrite.
+    targets.push((home.join("spawn-context").join(format!("{session_id}.md")), false));
+    targets.push((home.join("spawn-context").join(format!("{session_id}.bak")), false));
     targets.push((home.join("durable-runtime").join(session_id), true));
     targets.push((home.join("failover-budget").join(format!("{session_id}.json")), false));
     // Edit statistics live beside the store root, not under the home root.

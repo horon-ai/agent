@@ -267,10 +267,16 @@ impl Client {
     /// `horon-agent server reload` so an upgrade is picked up without risking a
     /// downgrade. Returns the request id so callers can correlate events.
     pub async fn reload_with_force(&mut self, force: bool) -> Result<u64> {
+        self.reload_with_options(force, false).await
+    }
+
+    /// [`Self::reload_with_force`], optionally deferred until no session is
+    /// running a turn (`when_idle`), so an update never interrupts one.
+    pub async fn reload_with_options(&mut self, force: bool, when_idle: bool) -> Result<u64> {
         let id = self.next_id;
         self.next_id += 1;
 
-        let request = Request::Reload { id, force };
+        let request = Request::Reload { id, force, when_idle };
         let json = serde_json::to_string(&request)? + "\n";
         self.writer.write_all(json.as_bytes()).await?;
         Ok(id)

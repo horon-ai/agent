@@ -231,8 +231,8 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             ServerCommand::Promote { version, json } => {
                 commands::run_server_promote_command(version.as_deref(), json)?;
             }
-            ServerCommand::Reload { force, json } => {
-                commands::run_server_reload_command(force, json).await?;
+            ServerCommand::Reload { force, when_idle, json } => {
+                commands::run_server_reload_command(force, when_idle, json).await?;
             }
             ServerCommand::Stop { force, json } => {
                 commands::run_server_stop_command(force, json).await?;

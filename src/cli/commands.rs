@@ -525,6 +525,11 @@ struct ServerReloadReport {
     reloaded: bool,
     already_current: bool,
     handoff_ready: bool,
+    /// The daemon accepted a `--when-idle` reload and will run it once no
+    /// session is generating. Omitted when false, so existing JSON readers see
+    /// the report they always parsed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    deferred: bool,
     detail: String,
 }
 
@@ -540,7 +545,7 @@ fn validate_server_reload_report(report: &ServerReloadReport) -> Result<()> {
     // running (`had_listener == false`), or the binary was already current
     // (`already_current`). Only the not-ready handoff, where the daemon is
     // genuinely not serving yet, reports failure.
-    if report.had_listener && !report.already_current && !report.handoff_ready {
+    if report.had_listener && !report.already_current && !report.handoff_ready && !report.deferred {
         anyhow::bail!(
             "horon-agent server reload was requested but the new server never became ready: {}",
             report.detail
@@ -564,12 +569,21 @@ fn validate_server_reload_report(report: &ServerReloadReport) -> Result<()> {
 /// - With `force == true`, the server reloads unconditionally.
 /// - If no server is running, this is a successful no-op so installers can call
 ///   it unconditionally.
-pub async fn run_server_reload_command(force: bool, emit_json: bool) -> Result<()> {
+///
+/// With `when_idle`, a daemon that has a session generating answers at once and
+/// reloads after the running turns end, so nothing is interrupted; the report
+/// then says `deferred`.
+pub async fn run_server_reload_command(force: bool, when_idle: bool, emit_json: bool) -> Result<()> {
     let mut stdout = std::io::stdout().lock();
-    run_server_reload_command_to(force, emit_json, &mut stdout).await
+    run_server_reload_command_to(force, when_idle, emit_json, &mut stdout).await
 }
 
-async fn run_server_reload_command_to(force: bool, emit_json: bool, stdout: &mut impl Write) -> Result<()> {
+async fn run_server_reload_command_to(
+    force: bool,
+    when_idle: bool,
+    emit_json: bool,
+    stdout: &mut impl Write,
+) -> Result<()> {
     use crate::protocol::ServerEvent;
     use std::time::Duration;
 
@@ -606,6 +620,7 @@ async fn run_server_reload_command_to(force: bool, emit_json: bool, stdout: &mut
             reloaded: false,
             already_current: false,
             handoff_ready: false,
+            deferred: false,
             detail,
         });
     }
@@ -642,10 +657,11 @@ async fn run_server_reload_command_to(force: bool, emit_json: bool, stdout: &mut
         }
     }
 
-    let request_id = client.reload_with_force(force).await?;
+    let request_id = client.reload_with_options(force, when_idle).await?;
 
     let mut reloading = false;
     let mut skipped = false;
+    let mut deferred: Option<String> = None;
 
     // Drive the request to a terminal state. On a real reload the old server
     // exec's a new process, which drops this connection after it sends Done;
@@ -658,6 +674,9 @@ async fn run_server_reload_command_to(force: bool, emit_json: bool, stdout: &mut
             }
             Ok(ServerEvent::ReloadProgress { step, .. }) if step == "skip" => {
                 skipped = true;
+            }
+            Ok(ServerEvent::ReloadProgress { step, message, .. }) if step == "deferred" => {
+                deferred = Some(message);
             }
             Ok(ServerEvent::ReloadProgress { .. }) => {}
             Ok(ServerEvent::Done { id }) if id == request_id => break,
@@ -684,7 +703,21 @@ async fn run_server_reload_command_to(force: bool, emit_json: bool, stdout: &mut
             reloaded: false,
             already_current: true,
             handoff_ready: true,
+            deferred: false,
             detail: "horon-agent server is already running the newest binary; no reload needed.".to_string(),
+        });
+    }
+
+    if let Some(message) = deferred.filter(|_| !reloading) {
+        return emit(ServerReloadReport {
+            socket: socket.display().to_string(),
+            had_listener: true,
+            forced: force,
+            reloaded: false,
+            already_current: false,
+            handoff_ready: false,
+            deferred: true,
+            detail: message,
         });
     }
 
@@ -708,6 +741,7 @@ async fn run_server_reload_command_to(force: bool, emit_json: bool, stdout: &mut
         reloaded: true,
         already_current: false,
         handoff_ready,
+        deferred: false,
         detail,
     })
 }

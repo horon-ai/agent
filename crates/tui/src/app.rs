@@ -32,6 +32,7 @@ pub use self::action::Action;
 use self::forks::ForkOrigin;
 
 mod action;
+mod argument_values;
 mod blocks;
 mod commands;
 mod copy;
@@ -46,6 +47,7 @@ mod package;
 mod picker;
 mod pins;
 mod prompts;
+mod reconnect;
 pub(crate) mod record;
 mod sending;
 mod sessions;
@@ -269,6 +271,10 @@ pub struct App {
     /// in the direction that press asked for, which keeps a single keypress
     /// from becoming a request the harness was never shown.
     model_cycle_pending: Option<bool>,
+    /// An argument list (`/model `) wants the catalog the harness has not given.
+    catalog_wanted: bool,
+    /// That request has been sent and its answer has not come back.
+    catalog_requested: bool,
     /// The queued messages a steer handed to the running turn, until the bridge
     /// answers.
     ///
@@ -315,6 +321,9 @@ pub struct App {
     pub workspace_known: bool,
     /// The path candidates from the last Tab, for cycling.
     pub(crate) path_cycle: Option<crate::path_completion::Choice>,
+    /// The workspace's files and folders, read when an `@` mention starts
+    /// searching and dropped when no mention is open.
+    pub(crate) mention_index: Option<crate::mentions::Index>,
     /// The user's home directory, shortened to `~` by the `path` segment.
     pub home: Option<String>,
     /// Latest token totals the daemon reported.
@@ -327,6 +336,8 @@ pub struct App {
     pub usage: Option<UsageTotals>,
     /// The daemon's own spend estimate, when it publishes one.
     pub cost: Option<f64>,
+    /// The `resources` segment: its polling state and the text it draws.
+    pub(crate) resources: crate::resources::ResourceState,
     /// How the bottom line is arranged, replaced when `tui.toml` changes.
     pub statusline: Layout,
     /// The status line's separator after applying its appearance settings.
@@ -493,6 +504,8 @@ impl App {
             model_catalog: Vec::new(),
             model_catalog_loaded: false,
             model_cycle_pending: None,
+            catalog_wanted: false,
+            catalog_requested: false,
             steer_pending: None,
             steer_left_behind: VecDeque::new(),
             session_status: None,
@@ -506,12 +519,14 @@ impl App {
             // A new session starts in the launch directory until it reports otherwise.
             workspace_known: true,
             path_cycle: None,
+            mention_index: None,
             home: crate::recording::home_directory(),
             tokens: None,
             throughput: crate::statusline::Throughput::default(),
             capacity: None,
             usage: None,
             cost: None,
+            resources: Default::default(),
             statusline: Layout::default(),
             status_separator: None,
             theme: Theme::default(),
@@ -598,6 +613,8 @@ impl App {
             model_catalog: Vec::new(),
             model_catalog_loaded: false,
             model_cycle_pending: None,
+            catalog_wanted: false,
+            catalog_requested: false,
             steer_pending: None,
             steer_left_behind: VecDeque::new(),
             session_status: None,
@@ -610,12 +627,14 @@ impl App {
             workspace_is_local: false,
             workspace_known: true,
             path_cycle: None,
+            mention_index: None,
             home: crate::recording::home_directory(),
             tokens: None,
             throughput: crate::statusline::Throughput::default(),
             capacity: None,
             usage: None,
             cost: None,
+            resources: Default::default(),
             statusline: Layout::default(),
             status_separator: None,
             theme: Theme::default(),
@@ -723,6 +742,7 @@ impl App {
         self.effort_after_turn = None;
         self.model_after_turn = None;
         self.model_cycle_pending = None;
+        self.catalog_requested = false;
         // A switch that was already on its way can never be confirmed now, so
         // the cycle keys step from the model the status line still shows.
         self.model_requested = None;
@@ -755,6 +775,7 @@ impl App {
             self.stop_replay("ended by live activity");
         }
         self.throughput.observe(event);
+        self.transcript.measure_turn(event);
         match event {
             ApiEvent::TextDelta { text, message_id, .. } => {
                 self.transcript.text_delta(message_id.as_deref(), text);
@@ -993,6 +1014,7 @@ impl App {
                     if self.provider.as_deref() != Some(provider.as_str()) {
                         self.model_catalog.clear();
                         self.model_catalog_loaded = false;
+                        self.catalog_requested = false;
                         self.model_shortlist_skipped.clear();
                     }
                     self.provider = Some(provider.clone());
@@ -1042,8 +1064,6 @@ impl App {
                         cache_creation: *cache_creation_input,
                     },
                 });
-                // The turn footer totals all provider calls in this turn.
-                self.transcript.note_usage(*input, *output);
             }
             // The daemon classifies one miss per completed provider request and
             // reports it right after that request's usage, so the mark lands
@@ -1096,21 +1116,6 @@ impl App {
         self.record_new_assistants();
     }
 
-    /// The one-line completion hint drawn under the input, if one applies.
-    ///
-    /// The popup carries the same names with their descriptions, so the hint is
-    /// the fallback for a popup the user closed.
-    pub fn completion_hint(&self) -> Option<String> {
-        let text = self.input.text();
-        let completion = self.commands.complete(&text)?;
-        // A line that already names the command has nothing left to complete,
-        // and naming it again under the draft is noise.
-        if completion.insert == text {
-            return None;
-        }
-        Some(completion.matches.join("  "))
-    }
-
     /// Draw the waiting line a refusal message names, when its request is still
     /// parked.
     fn park_line_naming(&mut self, message: &str) {
@@ -1130,27 +1135,6 @@ impl App {
             self.transcript.park_request(&request);
             self.scroll.reflow();
         }
-    }
-
-    /// Bring the slash popup in line with the draft.
-    ///
-    /// Called before the keys are read and before a frame is drawn: both need
-    /// the matches of the draft that is on screen, not of the one before it.
-    pub fn sync_slash(&mut self) {
-        // The list only ever offers the first word of a one-line draft, and a
-        // message being written is neither. The fingerprint is what says the
-        // draft is new: without it this built the whole draft twice on every
-        // keystroke, once before the key and once after, to learn nothing.
-        let fingerprint = self.input.fingerprint();
-        if self.slash.is_synced(fingerprint) {
-            return;
-        }
-        if !self.input.starts_with_slash() || self.input.line_count() != 1 {
-            self.slash.clear_for(fingerprint);
-            return;
-        }
-        let text = self.input.text();
-        self.slash.sync(&self.commands, &text);
     }
 
     /// Complete a slash command first, then a path in the local workspace.

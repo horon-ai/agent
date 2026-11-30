@@ -73,6 +73,10 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Private temporary files for draft editing and recording.
 tempfile = "3"
+# An `@` mention searches the workspace's files the way `.gitignore` leaves
+# them visible. The workspace already locks this version for the harness's own
+# file tools, so no package is added.
+ignore = "0.4"
 # An editor value is a command line, and `shlex` is its POSIX word syntax:
 # quotes and escapes are read, nothing is expanded, and no value can run a
 # second command. It is already in the lock for the build scripts' `cc`.

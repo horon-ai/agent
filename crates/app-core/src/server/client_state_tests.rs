@@ -959,3 +959,78 @@ async fn loading_live_resume_disk_fallback_reports_persisted_overrides() {
         crate::env::remove_var("HORON_HOME");
     }
 }
+
+/// A provider whose catalog is the models a gateway's `/models` reported.
+struct GatewayCatalogProvider;
+
+#[async_trait]
+impl Provider for GatewayCatalogProvider {
+    async fn complete(
+        &self,
+        _messages: &[Message],
+        _tools: &[ToolDefinition],
+        _system: &str,
+        _resume_session_id: Option<&str>,
+    ) -> Result<EventStream> {
+        Err(anyhow::anyhow!("not called"))
+    }
+
+    fn name(&self) -> &str {
+        "gateway"
+    }
+
+    fn fork(&self) -> Arc<dyn Provider> {
+        Arc::new(Self)
+    }
+
+    fn model(&self) -> String {
+        "auto/claude-sonnet-5-5".to_string()
+    }
+
+    fn available_models_for_switching(&self) -> Vec<String> {
+        vec!["auto/claude-sonnet-5-5".to_string(), "devin/swe-2".to_string()]
+    }
+}
+
+#[tokio::test]
+async fn refresh_model_list_reply_lists_the_catalog_while_a_turn_runs() {
+    assert_refresh_reply_lists_catalog().await;
+}
+
+#[expect(
+    clippy::await_holding_lock,
+    reason = "the test env lock is held while the agent lock stands for a running turn"
+)]
+async fn assert_refresh_reply_lists_catalog() {
+    let _guard = crate::storage::lock_test_env();
+    let temp_home = tempfile::TempDir::new().expect("create temp home");
+    let prev_home = std::env::var_os("HORON_HOME");
+    crate::env::set_var("HORON_HOME", temp_home.path());
+
+    let provider: Arc<dyn Provider> = Arc::new(GatewayCatalogProvider);
+    let session = crate::session::Session::create_with_id("session_refresh_busy".to_string(), None, None);
+    let agent = Arc::new(Mutex::new(Agent::new_with_session(
+        provider.clone(),
+        Registry::empty(),
+        session,
+        None,
+    )));
+
+    for busy in [true, false] {
+        let turn = if busy { Some(agent.lock().await) } else { None };
+        let data = super::refreshed_catalog_data(&agent, &provider);
+        drop(turn);
+        assert_eq!(data["refreshed"], true);
+        assert_eq!(
+            data["models"],
+            serde_json::json!(["auto/claude-sonnet-5-5", "devin/swe-2"]),
+            "busy={busy}"
+        );
+    }
+
+    if let Some(prev_home) = prev_home {
+        crate::env::set_var("HORON_HOME", prev_home);
+    } else {
+        crate::env::remove_var("HORON_HOME");
+    }
+}

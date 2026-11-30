@@ -8,7 +8,7 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 | --- | --- | --- |
 | `horon` prints a reason and exits `1` | Not a terminal, `HORON_NO_TUI` set, or no `horon-tui` beside the binary | Run in a terminal, unset the variable, or install the client ([install.md](install.md)) |
 | `terminal too small` | Less than 20×6 cells | Enlarge the window |
-| The client lost the server after an upgrade | The daemon was replaced | Close the client and run `horon` again; next time use `horon server reload` |
+| The status line says `disconnected` after an upgrade | The server restarted onto the new binary | Wait: the client reconnects to the same session for up to 90 seconds. If it stays disconnected, the daemon was stopped rather than reloaded; run `horon` again, and upgrade with `horon update` or `horon server reload --when-idle` |
 | `horon --version` shows an unexpected number | Development builds number from git history | Compare `readlink <home>/builds/current/horon-agent` with the installed version folder |
 
 ## Model calls

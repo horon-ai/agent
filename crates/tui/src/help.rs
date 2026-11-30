@@ -153,6 +153,7 @@ Commands:
   /switch [id]   move to another stored session, or pick one from the list
   /tools         browse the current session's enabled tools
   /unpin [id]    take a session out of the pinned group
+  /update        install the newest release; running turns finish first
   /voice [consent|forget|stop|cancel|say <text>|read|status]
                  on-device speech: consent to capture, dictate into the
                  draft (not sent), or speak text locally
@@ -335,6 +336,7 @@ pub(crate) fn local_description(name: &str) -> &'static str {
         "note" => "note, list or remove a local note on a transcript message",
         "pin" => "keep a session at the top of the list, or pin the attached one",
         "unpin" => "take a session out of the pinned group",
+        "update" => "install the newest release; the server reloads once no turn runs and this client reconnects",
         "queue" => "edit, remove or reorder the messages waiting for the turn to end",
         "todo" => "show every todo in the session and mark one done, open or cancelled",
         "quit" => "leave",
@@ -382,7 +384,7 @@ pub(crate) fn detail(entries: &[Entry], name: &str) -> Option<String> {
             Group::File if !entry.shadowed => 1,
             Group::Harness => 2,
             Group::File => 3,
-            Group::Skill => 4,
+            Group::Skill | Group::Path | Group::Argument => 4,
         })?;
     let description = if entry.description.is_empty() {
         entry.label()
@@ -427,6 +429,7 @@ pub(crate) fn harness_description(name: &str) -> &'static str {
         "observations" => "show, enable, disable or clear work and hook notes for this session",
         "productivity" => "generate the productivity report",
         "refresh_model_list" => "re-read the provider's model catalog",
+        "resources" => "show the CPU and memory share of each process this session's tools started",
         "remote" => "show or change the remote access settings",
         "resume_all" => "resume every paused session",
         "review" => "spawn a review of the working tree changes",
@@ -547,6 +550,8 @@ fn header(group: Group) -> &'static str {
         Group::Harness => "harness commands",
         Group::File => "command files",
         Group::Skill => "skills",
+        Group::Path => "paths",
+        Group::Argument => "arguments",
     }
 }
 
@@ -582,6 +587,39 @@ pub fn prefix(draft: &str) -> Option<&str> {
         return None;
     }
     Some(rest)
+}
+
+/// The command and the half-typed argument of a draft that has a name and a
+/// space: `/model gp` is `("model", "gp")`.
+///
+/// Only the first argument word completes, and `//text` stays a message.
+pub fn argument(draft: &str) -> Option<(&str, &str)> {
+    let rest = draft.trim_start().strip_prefix('/')?;
+    if rest.starts_with('/') {
+        return None;
+    }
+    let (command, tail) = rest.split_once(char::is_whitespace)?;
+    let tail = tail.trim_start();
+    if command.is_empty() || tail.contains(char::is_whitespace) {
+        return None;
+    }
+    Some((command, tail))
+}
+
+/// The argument values of `options` a typed word still spells, best first.
+///
+/// An empty word keeps the options in the order given, and the option the word
+/// names exactly goes first, so `enter` on a finished word sends it.
+pub fn argument_matches(options: Vec<Entry>, typed: &str) -> Vec<Entry> {
+    let mut found: Vec<(i32, Entry)> = options
+        .into_iter()
+        .filter_map(|entry| {
+            let hit = crate::fuzzy::find(typed, &entry.name)?;
+            Some((hit.score, entry))
+        })
+        .collect();
+    found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    named_first(found.into_iter().map(|(_, entry)| entry).collect(), typed)
 }
 
 /// The commands a draft offers, best match first.
@@ -622,6 +660,12 @@ fn named_first(mut matches: Vec<Entry>, needle: &str) -> Vec<Entry> {
     matches
 }
 
+/// Whether an argument value row needs another word typed before its line is
+/// sent: `add <path>` does, `apply [max_chars]` may be sent as it is.
+pub(crate) fn needs_value(entry: &Entry) -> bool {
+    entry.group == Group::Argument && entry.argument_hint.as_deref().is_some_and(|hint| hint.starts_with('<'))
+}
+
 /// The rows the popup shows, and the first of them.
 ///
 /// The selection stays on screen as it moves, and a list shorter than the popup
@@ -634,6 +678,42 @@ pub fn window(len: usize, selected: usize, rows: usize) -> (usize, usize) {
     let selected = selected.min(len - 1);
     let first = (selected + 1).saturating_sub(rows);
     (first, rows)
+}
+
+/// The rows a popup of `rows` lines shows, the first of them, and whether its
+/// last line counts the rows it cannot show.
+///
+/// A list longer than the popup gives one row to that count, so a reader can
+/// tell a list of eight from a list of twenty-three.
+pub fn popup_window(len: usize, selected: usize, rows: usize) -> (usize, usize, bool) {
+    if len <= rows || rows < 2 {
+        let (first, count) = window(len, selected, rows);
+        return (first, count, false);
+    }
+    let (first, count) = window(len, selected, rows - 1);
+    (first, count, true)
+}
+
+/// The last line of a popup too short for its list: how many rows sit below
+/// the window and which row is chosen, as `↓ 15 more · 3/23`.
+pub fn overflow_line(
+    first: usize,
+    count: usize,
+    len: usize,
+    selected: usize,
+    width: usize,
+    symbols: Symbols,
+    theme: &Theme,
+) -> Line<'static> {
+    let below = len.saturating_sub(first + count);
+    let position = format!("{}/{len}", selected.min(len.saturating_sub(1)) + 1);
+    let text = if below > 0 {
+        format!("  {} {below} more · {position}", symbols.more_below)
+    } else {
+        format!("  {position}")
+    };
+    let style = Style::default().fg(theme.core.muted);
+    Line::from(marked_fit(&text, &[], width, style, style))
 }
 
 /// What a popup row is drawn with.
@@ -682,7 +762,13 @@ pub fn popup_lines(
             let chosen = first + offset == selected;
             let mut body = String::with_capacity(lead + labels[offset].len() + entry.description.len());
             if chosen {
-                body.push_str(look.symbols.prompt_marker);
+                // A value row is not the prompt: its marker differs from the
+                // input line's so the two never read alike.
+                body.push_str(if entry.group == Group::Argument {
+                    look.symbols.value_marker
+                } else {
+                    look.symbols.prompt_marker
+                });
             } else {
                 body.push_str(&" ".repeat(lead - 1));
             }
@@ -692,9 +778,11 @@ pub fn popup_lines(
                 &" ".repeat(label_width.saturating_sub(UnicodeWidthStr::width(labels[offset].as_str())) + GAP),
             );
             body.push_str(&entry.description);
-            // The label starts with `/`; the name the matcher saw follows it.
+            // A command's label starts with `/` and the name the matcher saw
+            // follows it; a path is drawn as the matcher saw it.
+            let shift = lead + usize::from(!matches!(entry.group, Group::Path | Group::Argument));
             let emphasise: Vec<usize> = match crate::fuzzy::find(look.needle, entry.name.as_str()) {
-                Some(found) => found.positions.iter().map(|position| position + lead + 1).collect(),
+                Some(found) => found.positions.iter().map(|position| position + shift).collect(),
                 None => Vec::new(),
             };
             let style = if chosen {
@@ -757,6 +845,12 @@ pub struct SlashPopup {
     draft: String,
     /// Fingerprint of that draft, so a caller can skip rebuilding it.
     synced: Option<u64>,
+    /// The token before the caret the matches belong to, when a skill address
+    /// or a path mention opened the list rather than a command line.
+    token: Option<crate::mentions::Token>,
+    /// The command whose argument values the matches are, when the draft has a
+    /// command name and a space rather than a bare name.
+    argument: Option<String>,
     matches: Vec<Entry>,
     selected: usize,
     dismissed: bool,
@@ -776,10 +870,12 @@ impl SlashPopup {
         // The length is counted here, once per changed draft, never in the
         // per-frame check.
         let fingerprint = crate::input::fingerprint(draft.chars().count(), draft.chars());
-        if self.draft == draft {
+        if self.token.is_none() && self.draft == draft {
             self.synced = Some(fingerprint);
             return;
         }
+        self.token = None;
+        self.argument = None;
         self.draft.clear();
         self.draft.push_str(draft);
         self.synced = Some(fingerprint);
@@ -789,6 +885,54 @@ impl SlashPopup {
             Some(prefix) => named_first(popup_matches(&registry.entries(), prefix), prefix),
             None => Vec::new(),
         };
+    }
+
+    /// Offer the argument values `matches` of `command` for the draft.
+    ///
+    /// The selection starts on `start`, so a list of models opens on the one in
+    /// force rather than on a change nobody asked for.
+    pub(crate) fn sync_argument(&mut self, draft: &str, command: &str, matches: Vec<Entry>, start: usize) {
+        let fingerprint = crate::input::fingerprint(draft.chars().count(), draft.chars());
+        self.token = None;
+        self.argument = Some(command.to_string());
+        self.draft.clear();
+        self.draft.push_str(draft);
+        self.synced = Some(fingerprint);
+        self.selected = start.min(matches.len().saturating_sub(1));
+        self.dismissed = false;
+        self.matches = matches;
+    }
+
+    /// The command whose argument values are on offer, if any.
+    pub(crate) fn argument_command(&self) -> Option<&str> {
+        self.argument.as_deref()
+    }
+
+    /// Forget what the matches were computed from, so the next sync rebuilds
+    /// them: an answer the list was waiting for has arrived.
+    pub(crate) fn invalidate(&mut self) {
+        self.synced = None;
+        self.draft.clear();
+    }
+
+    /// Offer `matches` for the token before the caret.
+    ///
+    /// The draft fingerprint does not describe a token in the middle of the
+    /// draft, so it is dropped: the next draft that opens no token is read
+    /// again rather than taken for the one before.
+    pub(crate) fn sync_token(&mut self, token: crate::mentions::Token, matches: Vec<Entry>) {
+        self.draft.clear();
+        self.synced = None;
+        self.argument = None;
+        self.token = Some(token);
+        self.matches = matches;
+        self.selected = 0;
+        self.dismissed = false;
+    }
+
+    /// The token the matches belong to, when a token opened the list.
+    pub(crate) fn token(&self) -> Option<&crate::mentions::Token> {
+        self.token.as_ref()
     }
 
     /// Whether the matches already belong to the draft with this fingerprint.
@@ -805,9 +949,11 @@ impl SlashPopup {
     /// command: the list closes without the draft being built to prove it.
     pub fn clear_for(&mut self, fingerprint: u64) {
         self.synced = Some(fingerprint);
-        if self.matches.is_empty() && self.draft.is_empty() {
+        if self.matches.is_empty() && self.draft.is_empty() && self.token.is_none() {
             return;
         }
+        self.token = None;
+        self.argument = None;
         self.draft.clear();
         self.matches.clear();
         self.selected = 0;
@@ -865,16 +1011,46 @@ impl SlashPopup {
         self.matches.get(self.selected).map(|entry| entry.name.as_str())
     }
 
+    /// The chosen row.
+    pub(crate) fn selected_entry(&self) -> Option<&Entry> {
+        self.matches.get(self.selected)
+    }
+
+    /// Whether `enter` takes the chosen row instead of sending the draft.
+    ///
+    /// A skill address in the middle of the draft is not a line the resolver
+    /// reads, so `enter` always makes it a block, and an argument word that
+    /// needs a value after it is taken so the caret waits for that value; a
+    /// word whose value may be left out is sent like any other. Elsewhere
+    /// `enter` takes a row the draft has not spelled out yet, and sends a draft
+    /// that already names the chosen row.
+    pub fn enter_takes_row(&self) -> bool {
+        let Some(entry) = self.selected_entry() else {
+            return false;
+        };
+        let name = entry.name.as_str();
+        match &self.token {
+            Some(token) if token.kind == crate::mentions::Kind::Skill => true,
+            None if needs_value(entry) => true,
+            _ => Some(name) != self.needle(),
+        }
+    }
+
     /// The needle the matches were ranked for, when the draft asks for a list.
     ///
     /// The rows are drawn from it: the characters it matched are the ones the
     /// frame underlines.
     pub fn needle(&self) -> Option<&str> {
-        prefix(&self.draft)
+        match &self.token {
+            Some(token) => Some(token.query.as_str()),
+            None if self.argument.is_some() => argument(&self.draft).map(|(_, typed)| typed),
+            None => prefix(&self.draft),
+        }
     }
 
     /// The rows the popup may show: the first one, and how many.
     pub fn visible(&self) -> (usize, usize) {
-        window(self.matches.len(), self.selected, POPUP_ROWS)
+        let (first, count, _) = popup_window(self.matches.len(), self.selected, POPUP_ROWS);
+        (first, count)
     }
 }

@@ -572,13 +572,16 @@ pub(crate) fn rows_with<'a>(
     };
     // A card that did not get what it asked for is boxed in the error colour,
     // so a failure is found by scanning the edges, not by reading every title.
+    // A running card is boxed in the running colour, so the call still at work
+    // stands out from the finished ones around it.
     let failed = matches!(
         call.state,
         ToolState::Failed(_) | ToolState::Settled(Decision::Denied | Decision::Unanswered, _)
     );
+    let running = matches!(call.state, ToolState::Running);
     let card = Card {
         border: symbols.border,
-        edge: Style::default().fg(if failed { color } else { theme.core.border }),
+        edge: Style::default().fg(if failed || running { color } else { theme.core.border }),
         width: usize::from(width),
     };
     let muted = Style::default().fg(theme.core.muted);
@@ -634,8 +637,9 @@ pub(crate) fn rows_with<'a>(
         && let Some((key, value)) = primary(&shown.input)
     {
         // A multi-line argument always goes below, so its one-line form is
-        // never built.
-        let summary = (!value.contains('\n'))
+        // never built, and so does a running shell command: it is drawn
+        // highlighted under the title while the call is at work.
+        let summary = (!value.contains('\n') && !(running && key == COMMAND_KEY))
             .then(|| one_line(&value))
             .filter(|summary| summary.width() <= room);
         match summary {
@@ -786,20 +790,27 @@ pub(crate) fn rows_with<'a>(
 /// The rows of an argument the title had no room for.
 ///
 /// A shell command is drawn under a `$ ` prompt with its later lines under the
-/// first one's text; any other argument is drawn as it is. Each line is cut to
-/// the preview's width and only the first [`MAX_ARGUMENT_LINES`] are drawn, so
-/// a long script never pushes the call's own result off the pane.
+/// first one's text, coloured by [`crate::shell_highlight`]; any other argument
+/// is drawn as it is. Each line is cut to the preview's width and only the
+/// first [`MAX_ARGUMENT_LINES`] are drawn, so a long script never pushes the
+/// call's own result off the pane.
 fn argument_rows(rows: &mut Vec<Indented>, card: &Card, key: &str, value: &str, theme: &Theme, muted: Style) {
     let text = Style::default().fg(theme.core.text);
     let command = key == COMMAND_KEY;
     let indent = if command { 2 } else { 0 };
     let mut lines = value.lines();
+    let mut at_command = true;
     for (index, line) in lines.by_ref().take(MAX_ARGUMENT_LINES).enumerate() {
+        let shown = truncate_cells(line.trim_end(), MAX_PREVIEW_CELLS);
         let mut spans = Vec::with_capacity(2);
         if command {
             spans.push(Span::styled(if index == 0 { "$ " } else { "  " }, muted));
+            let (words, next) = crate::shell_highlight::line(&shown, at_command, theme);
+            at_command = next;
+            spans.extend(words);
+        } else {
+            spans.push(Span::styled(shown, text));
         }
-        spans.push(Span::styled(truncate_cells(line.trim_end(), MAX_PREVIEW_CELLS), text));
         rows.push(card.boxed(Line::from(spans), indent));
     }
     let hidden = lines.count();

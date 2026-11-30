@@ -7,6 +7,7 @@ impl Session {
     pub fn inherit_history(&mut self, parent: &Session) -> Result<()> {
         anyhow::ensure!(self.id != parent.id, "fork requires an independent session identity");
         self.replace_messages(parent.history_messages()?);
+        crate::spawn_context::copy(&parent.id, &self.id)?;
         self.parent_id = Some(parent.id.clone());
         self.event_state.fork_source = Some(serde_json::json!({
             "source_session_id":parent.id,"source_head_event_id":parent.selected_event_head()
@@ -38,6 +39,7 @@ impl Session {
         history.truncate(boundary);
         let kept = history.len();
         self.replace_messages(history);
+        crate::spawn_context::copy(&parent.id, &self.id)?;
         self.parent_id = Some(parent.id.clone());
         self.event_state.fork_source = Some(serde_json::json!({
             "source_session_id":parent.id,"source_head_event_id":parent.selected_event_head()

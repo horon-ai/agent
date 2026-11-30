@@ -1003,16 +1003,19 @@ fn parse_bool_like(value: &str) -> bool {
 }
 
 pub fn openai_compatible_profile_is_configured(profile: OpenAiCompatibleProfile) -> bool {
-    // When a named config profile (`[providers.<name>]`, selected via
-    // `--provider-profile`) is active, its credentials live under the runtime
-    // env vars set by `apply_named_provider_profile_env`, not the built-in
-    // `openai-compatible.env`. Honor those first so auth-test does not report a
-    // false `not_configured` for a correctly-configured named profile (#402).
-    if let Some(configured) = active_named_provider_profile_is_configured() {
+    let resolved = resolve_openai_compatible_profile_endpoint(profile, None);
+
+    // A named config profile (`[providers.<name>]`) keeps its credentials in
+    // the runtime slot env set by `apply_named_provider_profile_env`, not in
+    // the built-in env files (#402). That answer covers only the preset the
+    // slot names: a no-auth gateway profile says nothing about whether
+    // DeepSeek or Groq has a key, and treating it as theirs listed every
+    // preset's static catalog in the model picker.
+    if runtime_slot_names_profile(&resolved)
+        && let Some(configured) = active_named_provider_profile_is_configured()
+    {
         return configured;
     }
-
-    let resolved = resolve_openai_compatible_profile_endpoint(profile, None);
 
     // The runtime slot may already carry this profile's env, set when the
     // profile was selected (`--provider <profile>`, `--provider-profile`) or
@@ -1090,7 +1093,7 @@ pub fn active_named_provider_profile_credential_source() -> Option<(String, Stri
 /// Returns `None` when no named profile is active (so callers fall back to the
 /// built-in profile checks), `Some(true)` when the profile is no-auth or has a
 /// key, and `Some(false)` when a key is required but missing.
-fn active_named_provider_profile_is_configured() -> Option<bool> {
+pub(crate) fn active_named_provider_profile_is_configured() -> Option<bool> {
     let (key_env, env_file) = active_named_provider_profile_credential_source()?;
 
     // A no-auth profile (localhost or explicit allow-no-auth) is configured.
@@ -1165,3 +1168,7 @@ fn dedup_sources(sources: Vec<(String, String)>) -> Vec<(String, String)> {
 #[cfg(test)]
 #[path = "provider_catalog_tests.rs"]
 mod provider_catalog_tests;
+
+#[cfg(test)]
+#[path = "provider_catalog_named_tests.rs"]
+mod provider_catalog_named_tests;

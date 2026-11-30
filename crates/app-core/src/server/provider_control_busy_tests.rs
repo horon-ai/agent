@@ -74,6 +74,10 @@ impl Provider for TestEffortProvider {
         vec!["test-model-a".to_string(), "test-model-b".to_string()]
     }
 
+    fn available_models_display(&self) -> Vec<String> {
+        self.available_models_for_switching()
+    }
+
     fn context_window(&self) -> usize {
         if self.model() == "test-model-b" { 32_000 } else { 16_000 }
     }
@@ -205,4 +209,31 @@ async fn set_model_does_not_wait_for_busy_agent_lock() {
             ..
         }) if model == "test-model-b" && provider_name == "test-effort"
     ));
+}
+
+#[tokio::test]
+async fn catalog_push_lists_the_provider_models_while_a_turn_runs() {
+    let _guard = crate::storage::lock_test_env();
+    let _runtime = IsolatedRuntimeDir::new();
+    let temp_home = tempfile::TempDir::new().expect("create temp home");
+    let prev_home = std::env::var_os("HORON_HOME");
+    crate::env::set_var("HORON_HOME", temp_home.path());
+
+    let (_provider, agent, _client_event_tx, _client_event_rx) = test_agent("session_busy_catalog_push").await;
+    let provider = agent.lock().await.provider_handle();
+    for busy in [true, false] {
+        let turn = if busy { Some(agent.lock().await) } else { None };
+        let catalog = available_models_catalog(&agent, &provider);
+        drop(turn);
+        let Some(ServerEvent::AvailableModelsUpdated { available_models, .. }) = catalog.live_event() else {
+            panic!("busy={busy}: the catalog push must carry the model list");
+        };
+        assert_eq!(available_models, &["test-model-a", "test-model-b"], "busy={busy}");
+    }
+
+    if let Some(prev_home) = prev_home {
+        crate::env::set_var("HORON_HOME", prev_home);
+    } else {
+        crate::env::remove_var("HORON_HOME");
+    }
 }

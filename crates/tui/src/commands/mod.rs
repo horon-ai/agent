@@ -47,6 +47,7 @@ use horon_agent_sdk::RuntimeCommand;
 mod parse;
 
 pub(crate) mod shell;
+pub(crate) mod update;
 
 #[cfg(test)]
 mod builtin_tests;
@@ -173,6 +174,9 @@ pub enum Local {
     Voice,
     /// Drive an opt-in external real-time voice session adapter (`/live`).
     Live,
+    /// Install the newest release; the server reloads onto it once no turn
+    /// is running, and this client reconnects across the reload.
+    Update,
 }
 
 impl Local {
@@ -221,6 +225,7 @@ impl Local {
             "swarm" => Some(Self::Swarm),
             "voice" => Some(Self::Voice),
             "live" => Some(Self::Live),
+            "update" => Some(Self::Update),
             _ => None,
         }
     }
@@ -272,6 +277,7 @@ impl Local {
             Self::Swarm => "swarm",
             Self::Voice => "voice",
             Self::Live => "live",
+            Self::Update => "update",
         }
     }
 }
@@ -317,6 +323,11 @@ pub enum Group {
     File,
     /// A skill the harness reported, reached as `/skill:<name>`.
     Skill,
+    /// A file or folder a path mention offers; never a command.
+    Path,
+    /// A value the argument of a command takes, offered once the command name
+    /// is typed (`/model <name>`, `/effort <level>`); never a command.
+    Argument,
 }
 
 /// One command as `/help` and the slash popup list it.
@@ -335,11 +346,13 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The name column: `/name` and its argument hint.
+    /// The name column: `/name` and its argument hint, or a path as written.
     pub fn label(&self) -> String {
-        match &self.argument_hint {
-            Some(hint) => format!("/{} {hint}", self.name),
-            None => format!("/{}", self.name),
+        match (&self.argument_hint, self.group) {
+            (Some(hint), Group::Argument) => format!("{} {hint}", self.name),
+            (_, Group::Path | Group::Argument) => self.name.clone(),
+            (Some(hint), _) => format!("/{} {hint}", self.name),
+            (None, _) => format!("/{}", self.name),
         }
     }
 }
@@ -646,8 +659,21 @@ impl Registry {
         // address is the whole remainder after `skill:` and not its first
         // word, because a listed name may contain a space.
         if let Some(after) = rest.strip_prefix("skill:") {
-            if let Some((skill, arguments)) = self.addressed_skill(after) {
-                return expand_skill(skill, trimmed, arguments);
+            if let Some((skill, mut arguments)) = self.addressed_skill(after) {
+                // Several skill blocks send their addresses in a row. Each
+                // address the line starts with is read, and one that names no
+                // listed skill is an error as the first one is.
+                let mut skills = vec![skill];
+                while let Some(next) = arguments.strip_prefix("/skill:") {
+                    let Some((skill, rest)) = self.addressed_skill(next) else {
+                        return Invocation::Error(unknown_skill(next.split_whitespace().next().unwrap_or(next)));
+                    };
+                    if !skills.iter().any(|known| known.name == skill.name) {
+                        skills.push(skill);
+                    }
+                    arguments = rest;
+                }
+                return expand_skills(&skills, trimmed, arguments);
             }
             // No listed name matches. The error names the first word after
             // `skill:`, and an address with no name at all falls through to
@@ -679,7 +705,7 @@ impl Registry {
         if plain_skill_name(word)
             && let Some(skill) = self.skill(word)
         {
-            return expand_skill(skill, trimmed, arguments);
+            return expand_skills(&[skill], trimmed, arguments);
         }
         // A package command is the last source to answer, for the same reason:
         // an installed package must never take over a name a built-in, a
@@ -875,6 +901,7 @@ const LOCAL_NAMES: &[&str] = &[
     "todo",
     "tools",
     "unpin",
+    "update",
     "voice",
 ];
 
@@ -912,6 +939,7 @@ const SERVER_VARIANTS: &[RuntimeCommand] = &[
     RuntimeCommand::Advisor,
     RuntimeCommand::Dirs,
     RuntimeCommand::Mcp,
+    RuntimeCommand::Resources,
 ];
 
 /// Every runtime command under the name the protocol serialises it to.
@@ -960,20 +988,24 @@ fn server_commands() -> &'static [(String, RuntimeCommand)] {
     &server_catalog().names
 }
 
-/// What a listed skill expands to, with the request typed after it.
+/// What the listed skills expand to, with the request typed after them.
 ///
 /// The first clause is the same with and without a request, so a stored line
 /// reads one way whether or not the user added words to it. `display` is the
 /// line the user typed: the transcript shows the invocation, not the sentence
 /// the harness receives.
-fn expand_skill(skill: &Skill, display: &str, arguments: &str) -> Invocation {
+fn expand_skills(skills: &[&Skill], display: &str, arguments: &str) -> Invocation {
+    let addresses: Vec<String> = skills.iter().map(|skill| format!("skill://{}", skill.name)).collect();
+    let read = match addresses.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    let its = if addresses.len() > 1 { "their" } else { "its" };
     let text = if arguments.is_empty() {
-        format!("Read skill://{} and follow its instructions.", skill.name)
+        format!("Read {read} and follow {its} instructions.")
     } else {
-        format!(
-            "Read skill://{} and follow its instructions for this request: {arguments}",
-            skill.name
-        )
+        format!("Read {read} and follow {its} instructions for this request: {arguments}")
     };
     Invocation::Expanded {
         display: display.to_string(),

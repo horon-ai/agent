@@ -369,13 +369,14 @@ fn the_popup_offers_the_commands_a_prefix_matches() {
     assert!(app.slash.is_open(), "the popup is closed for a matching prefix");
     let names: Vec<String> = app.slash.matches().iter().map(|entry| entry.name.clone()).collect();
     assert_eq!(
-        names.iter().take(9).map(String::as_str).collect::<Vec<_>>(),
+        names.iter().take(10).map(String::as_str).collect::<Vec<_>>(),
         vec![
             "record",
             "refresh_model_list",
             "remote",
             "rename",
             "replay",
+            "resources",
             "resume",
             "resume_all",
             "retry",
@@ -384,7 +385,7 @@ fn the_popup_offers_the_commands_a_prefix_matches() {
         "the prefix hits keep their order and come first: {names:?}"
     );
     assert!(
-        names.iter().skip(9).all(|name| !name.starts_with("re")),
+        names.iter().skip(10).all(|name| !name.starts_with("re")),
         "a prefix match was ranked below a fuzzy one: {names:?}"
     );
     assert!(
@@ -425,10 +426,10 @@ fn a_closed_popup_leaves_up_and_down_to_the_history() {
 fn the_selection_stops_at_both_ends_and_tab_fills_it() {
     let mut app = app();
     type_text(&mut app, "/re");
-    for _ in 0..8 {
+    for _ in 0..9 {
         press(&mut app, KeyCode::Down);
     }
-    assert_eq!(app.slash.selected(), 8, "down did not reach /review");
+    assert_eq!(app.slash.selected(), 9, "down did not reach /review");
     assert_eq!(press(&mut app, KeyCode::Tab), None);
     assert_eq!(app.input.text(), "/review ");
     assert!(!app.slash.is_open(), "the popup stayed open after the fill");
@@ -894,4 +895,52 @@ fn usage_covers_launch_flags_keys_and_builtin_commands() {
         !help::USAGE.contains("newest cut tool call"),
         "stale Ctrl-O description remained in help::USAGE"
     );
+}
+
+#[test]
+fn a_chosen_argument_value_is_marked_unlike_the_prompt_in_every_preset() {
+    let value = |name: &str| crate::commands::Entry {
+        name: name.to_string(),
+        argument_hint: None,
+        description: String::new(),
+        group: crate::commands::Group::Argument,
+        shadowed: false,
+    };
+    let rows = [value("low"), value("high")];
+    let theme = Theme::default();
+    for (preset, marker) in [
+        (SymbolPreset::Unicode, "▸"),
+        (SymbolPreset::Nerd, "\u{f0da}"),
+        (SymbolPreset::Ascii, "-"),
+    ] {
+        let symbols = preset.symbols();
+        assert_ne!(marker, symbols.prompt_marker);
+        let lines = help::popup_lines(&rows, 1, 0, 2, 20, help::Look { needle: "", symbols }, &theme);
+        let text: String = lines[1].spans.iter().map(|span| span.content.as_ref()).collect();
+        assert!(
+            text.starts_with(&format!("{marker} high")),
+            "{}: {text:?}",
+            preset.as_str()
+        );
+    }
+}
+
+#[test]
+fn a_list_longer_than_the_popup_counts_the_rows_out_of_view() {
+    // Twenty-three models in eight rows: seven are shown and the eighth says
+    // how many are left and which one is chosen.
+    assert_eq!(help::popup_window(23, 0, 8), (0, 7, true));
+    assert_eq!(help::popup_window(23, 22, 8), (16, 7, true));
+    // A list that fits keeps every row and draws no count.
+    assert_eq!(help::popup_window(7, 3, 8), (0, 7, false));
+    assert_eq!(help::popup_window(8, 7, 8), (0, 8, false));
+    let symbols = SymbolPreset::Unicode.symbols();
+    let theme = Theme::default();
+    let text = |line: ratatui::text::Line<'static>| -> String {
+        line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()
+    };
+    let top = text(help::overflow_line(0, 7, 23, 0, 40, symbols, &theme));
+    assert_eq!(top.trim_end(), "  ↓ 16 more · 1/23");
+    let bottom = text(help::overflow_line(16, 7, 23, 22, 40, symbols, &theme));
+    assert_eq!(bottom.trim_end(), "  23/23");
 }

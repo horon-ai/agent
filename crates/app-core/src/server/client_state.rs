@@ -212,6 +212,22 @@ pub(super) async fn handle_get_history(
     Ok(())
 }
 
+/// The reply `refresh_model_list` sends once the catalog is refreshed.
+///
+/// A running turn holds the agent lock, but the refreshed catalog lives on the
+/// provider, so a busy session answers from it, as `get_model_catalog` does.
+pub(super) fn refreshed_catalog_data(agent: &Arc<Mutex<Agent>>, provider: &Arc<dyn Provider>) -> serde_json::Value {
+    let (models, routes) = match agent.try_lock() {
+        Ok(guard) => (guard.available_models_for_switching(), guard.model_routes()),
+        Err(_) => {
+            let mut routes = provider.model_routes();
+            crate::model_usage::enrich_routes(&mut routes);
+            (provider.available_models_for_switching(), routes)
+        }
+    };
+    serde_json::json!({"refreshed": true, "models": models, "routes": routes})
+}
+
 pub(super) async fn handle_get_model_catalog(
     id: u64,
     session_id: &str,

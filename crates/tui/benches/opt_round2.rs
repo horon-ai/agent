@@ -223,6 +223,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         now: None,
         elapsed_ms: None,
         branch: None,
+        resources: None,
     };
     measure("tui_statusline_render_20000", || {
         let mut total = 0usize;

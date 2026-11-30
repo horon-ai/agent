@@ -411,6 +411,7 @@ pub fn unsupported_capability_message(capability: &str, server: &str) -> String 
 pub struct McpClient {
     handle: McpHandle,
     backend: Backend,
+    resources: Option<crate::session_processes::ProcessTicket>,
 }
 
 /// What actually carries the JSON-RPC messages for a client.
@@ -728,6 +729,7 @@ impl McpClient {
         let mut client = Self {
             handle,
             backend: Backend::Stdio(child),
+            resources: None,
         };
 
         client
@@ -860,6 +862,7 @@ impl McpClient {
         let mut client = Self {
             handle,
             backend: Backend::Remote(connection),
+            resources: None,
         };
 
         if let Err(err) = client.initialize(roots.as_deref()).await {
@@ -887,6 +890,17 @@ impl McpClient {
     /// Get a shareable handle to this client
     pub fn handle(&self) -> McpHandle {
         self.handle.clone()
+    }
+
+    /// Count a session-owned stdio server toward `session_id` while the client
+    /// lives. Pooled, remote and package servers belong to no one session.
+    pub(crate) fn count_toward(&mut self, session_id: &str, name: &str) {
+        use crate::session_processes::{ToolProcessKind, register};
+        if let Backend::Stdio(StdioChild::Direct(child)) = &self.backend
+            && let Some(pid) = child.id().filter(|_| !session_id.is_empty())
+        {
+            self.resources = Some(register(session_id, pid, ToolProcessKind::Mcp, name));
+        }
     }
 
     /// Initialize the MCP connection.

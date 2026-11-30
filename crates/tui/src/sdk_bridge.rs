@@ -28,6 +28,7 @@ mod export;
 mod jobs;
 mod messages;
 mod package_commands;
+mod reconnect;
 mod retry;
 mod runtime;
 mod sessions;
@@ -249,7 +250,10 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
     let worker_client = client.clone();
     thread::Builder::new()
         .name("horon-tui-bridge".to_string())
-        .spawn(move || run_worker(worker_client, stream, session_id, where_, dial, command_rx, event_tx))
+        .spawn({
+            let followed = (session_id, workspace.clone());
+            move || run_worker(worker_client, stream, followed, where_, dial, command_rx, event_tx)
+        })
         .map_err(|error| format!("could not start the harness bridge thread: {error}"))?;
     Ok(Runtime {
         commands: command_tx,
@@ -295,12 +299,15 @@ fn explain_connect(error: &Error, socket: &Path) -> String {
 fn run_worker(
     mut client: HoronAgentClient,
     mut stream: EventStream,
-    mut session_id: String,
+    followed: (String, Option<String>),
     socket: String,
     dial: sessions::Dial,
     commands: Receiver<Command>,
     events: Sender<Incoming>,
 ) {
+    // The directory travels with the session so a reconnect that finds it gone
+    // can open the replacement where the user was working.
+    let (mut session_id, mut working_dir) = followed;
     // One answer before the first keystroke, so the first frame already names
     // the model and the effort instead of waiting for a message to learn them.
     // A failure is one notice and nothing else: the identity event that follows
@@ -391,7 +398,15 @@ fn run_worker(
             }
         }
         match step {
-            Step::UiGone | Step::Closed => return,
+            Step::UiGone => return,
+            // A reload (an update, say) closes the socket for the handoff;
+            // the session survives it, so the worker attaches to it again.
+            Step::Closed => {
+                let followed = (&mut client, &mut stream, &mut session_id, &mut working_dir);
+                if !reconnect::recover(&dial, &socket, &events, followed) {
+                    return;
+                }
+            }
             flowing => match take_command(&commands, flowing == Step::Flowing) {
                 CommandPoll::Command(command) => {
                     // The text is captured before the command is moved, so a
@@ -499,8 +514,13 @@ fn run_worker(
                             // session runs, so the identity event that follows
                             // it names a model already known and costs no
                             // second report.
-                            if let Incoming::Attached { session, .. } = &incoming {
+                            if let Incoming::Attached {
+                                session,
+                                working_dir: dir,
+                            } = &incoming
+                            {
                                 usage_model = session.model.clone();
+                                working_dir = dir.clone();
                             }
                             if events.send(incoming).is_err() {
                                 return;
@@ -828,7 +848,7 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         // A steer answers with the text it carried rather than a line: the
         // client matches that against the messages it is holding, so one
         // refusal restores exactly the messages it was about.
-        Command::Steer(text) => Ok(Some(steer::send(client, session_id, &text))),
+        Command::Steer(text, images) => Ok(Some(steer::send(client, session_id, &text, images))),
         // The edit belongs to the session whose list the user saw. A command
         // that outlived an attach is not applied to the session the worker
         // moved to; nothing is guessed about the list the new session holds.
@@ -865,6 +885,7 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
             display,
         } => package_commands::run(client, session_id, &package_id, &command, &arguments, &display).map(Some),
         Command::Stats => runtime::stats(client, session_id).map(Some),
+        Command::Resources => runtime::resources(client, session_id).map(Some),
         Command::SessionInfo => runtime::session_info(client, session_id).map(Some),
         other => apply(client, session_id, other).map(|message| message.map(Incoming::Info)),
     }
@@ -923,11 +944,12 @@ fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         | Command::CancelBackgroundTerminal(_)
         | Command::DaemonSettings
         | Command::Retry
-        | Command::Steer(_)
+        | Command::Steer(..)
         | Command::SetTodoStatus { .. }
         | Command::Runtime { .. }
         | Command::PackageCommand { .. }
         | Command::Stats
+        | Command::Resources
         | Command::SessionInfo
         | Command::NewSession { .. }
         | Command::Attach(_)
