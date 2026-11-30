@@ -15,7 +15,7 @@ pub const PREVIEW_MAX_BYTES: usize = 32 * 1024;
 #[derive(Debug, serde::Serialize)]
 pub struct Preview {
     pub tool: &'static str,
-    /// For `websearch`, the configured engine order. Never an endpoint or credential.
+    /// For `web_search`, the configured engine order. Never an endpoint or credential.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
     pub output: String,
@@ -34,19 +34,19 @@ pub async fn run(tool: &str, input: Value, working_dir: PathBuf) -> Result<Previ
             None,
             run_tool(&super::agentgrep::AgentGrepTool::new(), input, working_dir).await,
         ),
-        "websearch" => {
+        "web_search" | "websearch" => {
             let config = &crate::config::config().websearch;
             let order: Vec<&str> = std::iter::once(config.engine)
                 .chain(config.fallback_engines.iter().copied())
                 .map(|engine| engine.as_str())
                 .collect();
             (
-                "websearch",
+                "web_search",
                 Some(order.join(" > ")),
                 run_tool(&super::websearch::WebSearchTool::new(), input, working_dir).await,
             )
         }
-        other => bail!("preview supports only read, agentgrep and websearch, not {other:?}"),
+        other => bail!("preview supports only read, agentgrep and web_search, not {other:?}"),
     };
     let text = result?;
     let redacted = crate::secrets::obfuscate(&text, &mut crate::secrets::SecretVault::new(), &[]);

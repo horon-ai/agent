@@ -32,6 +32,7 @@ const KEEP: &[&str] = &[
     "irc",
     "ls",
     "lsp",
+    "manage_skill",
     "mcp",
     "memory",
     "monitor",
@@ -41,13 +42,12 @@ const KEEP: &[&str] = &[
     "replace",
     "rewind",
     "session_search",
-    "skill_manage",
     "swarm",
     "todo",
     "toolbox",
     "undo",
+    "web_search",
     "webfetch",
-    "websearch",
     "write",
 ];
 

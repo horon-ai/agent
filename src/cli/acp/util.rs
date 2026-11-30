@@ -277,7 +277,7 @@ pub(super) fn tool_title(name: &str) -> String {
         "write" => "Writing file".to_string(),
         "edit" | "multiedit" | "patch" | "apply_patch" | "replace" => "Editing files".to_string(),
         "agentgrep" | "grep" | "glob" | "ls" => "Searching workspace".to_string(),
-        "webfetch" | "websearch" => "Fetching web content".to_string(),
+        "webfetch" | "web_search" | "websearch" => "Fetching web content".to_string(),
         other => other.replace('_', " "),
     }
 }
@@ -288,7 +288,7 @@ pub(crate) fn tool_kind(name: &str) -> &'static str {
         "write" | "edit" | "multiedit" | "patch" | "apply_patch" | "replace" => "edit",
         "bash" | "bg" => "execute",
         "agentgrep" | "grep" | "glob" | "ls" | "session_search" | "conversation_search" => "search",
-        "webfetch" | "websearch" | "codesearch" => "fetch",
+        "webfetch" | "web_search" | "websearch" | "codesearch" => "fetch",
         _ => "other",
     }
 }

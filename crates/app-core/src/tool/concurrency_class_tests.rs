@@ -61,7 +61,7 @@ async fn full_registry() -> Registry {
     registry
 }
 
-const CONCURRENT: [&str; 5] = ["read", "ls", "agentgrep", "webfetch", "websearch"];
+const CONCURRENT: [&str; 5] = ["read", "ls", "agentgrep", "webfetch", "web_search"];
 
 const ORDERED: [&str; 9] = [
     "bash",
@@ -70,7 +70,7 @@ const ORDERED: [&str; 9] = [
     "replace",
     "apply_patch",
     "todo",
-    "skill_manage",
+    "manage_skill",
     "mcp",
     "batch",
 ];

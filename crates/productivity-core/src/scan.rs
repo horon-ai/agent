@@ -32,7 +32,9 @@ struct Cache {
     entries: HashMap<String, CacheEntry>,
 }
 
-const CACHE_VERSION: u32 = 1;
+// 2: `websearch` and `skill_manage` are counted as `web_search` and
+// `manage_skill`, so summaries cached under the old keys are rebuilt.
+const CACHE_VERSION: u32 = 2;
 
 fn cache_path() -> Result<PathBuf> {
     let dir = horon_agent_storage::horon_agent_dir()?
@@ -354,6 +356,8 @@ fn canonical_tool_name(name: &str) -> &str {
         "file_edit" => "edit",
         "file_grep" => "grep",
         "todowrite" => "todo",
+        "websearch" => "web_search",
+        "skill_manage" => "manage_skill",
         other => other,
     }
 }

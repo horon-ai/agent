@@ -419,7 +419,7 @@ fn skills_report(data: &Value) -> String {
             report.push_str(&format!("  Install: `{install}`\n"));
         }
     }
-    report.push_str("\nActivate a loaded skill using its slash command. Manage skills with the `skill_manage` tool.\n");
+    report.push_str("\nActivate a loaded skill using its slash command. Manage skills with the `manage_skill` tool.\n");
     report
 }
 

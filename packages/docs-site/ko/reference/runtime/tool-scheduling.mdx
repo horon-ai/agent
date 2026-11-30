@@ -55,13 +55,13 @@ description: "메시지의 도구 호출이 어떻게 실행되는지를 두 가
 | `ls` | `crates/app-core/src/tool/ls.rs:56` `effects` |
 | `agentgrep` | `crates/app-core/src/tool/agentgrep.rs:193` `effects` |
 | `webfetch` | `crates/app-core/src/tool/webfetch.rs:61` `effects` |
-| `websearch` | `crates/app-core/src/tool/websearch.rs:64` `effects` |
+| `web_search` | `crates/app-core/src/tool/websearch.rs:64` `effects` |
 | `bash` | `crates/app-core/src/tool/bash.rs:1480` `effects` |
 | `eval` | `crates/app-core/src/tool/eval.rs:159` `effects` |
 | 패키지 도구(`ext__<id>__<name>`) | `crates/app-core/src/tool/package_tool.rs:92` `effects`(`ToolEffects::process()`) |
 
 나머지는 기본값인 장벽에 남는데, `write`, `edit`, `replace`, `apply_patch`,
-`batch`, `mcp`, `skill_manage`가 그렇다. 레지스트리
+`batch`, `mcp`, `manage_skill`이 그렇다. 레지스트리
 조회는 제공자 별칭을 해석하고, 자기에게 없는 이름에는 `ToolEffects::write()`로 답한다 (`crates/app-core/src/tool/mod.rs:1354` `Registry::effects_for_call`).
 
 ## 그룹당 상한 두 개

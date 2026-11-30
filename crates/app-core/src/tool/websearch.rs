@@ -54,7 +54,7 @@ struct BingSearchOptions<'a> {
 #[async_trait]
 impl Tool for WebSearchTool {
     fn name(&self) -> &str {
-        "websearch"
+        "web_search"
     }
 
     fn description(&self) -> &str {
@@ -82,7 +82,7 @@ impl Tool for WebSearchTool {
                 "engine": {
                     "type": "string",
                     "enum": ["duckduckgo", "bing", "searxng", "custom"],
-                    "description": "Engine. Defaults to configured engine; custom uses websearch.custom."
+                    "description": "Engine. Default: configured engine; custom uses websearch.custom."
                 },
                 "bing_market": {
                     "type": "string",
@@ -584,7 +584,7 @@ mod search_regex {
         match Regex::new(pattern) {
             Ok(regex) => Some(regex),
             Err(err) => {
-                crate::logging::warn(&format!("websearch: failed to compile static regex {label}: {}", err));
+                crate::logging::warn(&format!("web_search: failed to compile static regex {label}: {}", err));
                 None
             }
         }

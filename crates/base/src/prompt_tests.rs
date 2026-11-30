@@ -155,7 +155,7 @@ fn skill_snapshot_budget_keeps_name_order_and_120_char_descriptions() {
     assert!(!section.contains("Descriptions are omitted"));
     let listed: Vec<&str> = section
         .lines()
-        .filter(|line| line.starts_with("- `/") && !line.contains("skill_manage"))
+        .filter(|line| line.starts_with("- `/") && !line.contains("manage_skill"))
         .map(|line| line.trim_start_matches("- `/").split(' ').next().unwrap_or_default())
         .collect();
     let mut sorted = listed.clone();
@@ -164,7 +164,7 @@ fn skill_snapshot_budget_keeps_name_order_and_120_char_descriptions() {
 
     let description = section
         .lines()
-        .find(|line| line.starts_with("- `/") && !line.contains("skill_manage"))
+        .find(|line| line.starts_with("- `/") && !line.contains("manage_skill"))
         .and_then(|line| line.split(" - ").nth(1))
         .expect("entry description");
     assert_eq!(description.chars().count(), SKILL_DESC_MAX_CHARS);
@@ -234,7 +234,7 @@ fn skill_snapshot_budget_korean_names_stay_valid_utf8_under_budget() {
     assert!(std::str::from_utf8(section.as_bytes()).is_ok());
     for line in section
         .lines()
-        .filter(|line| line.starts_with("- `/") && !line.contains("skill_manage"))
+        .filter(|line| line.starts_with("- `/") && !line.contains("manage_skill"))
     {
         assert!(line.ends_with('`'), "partial skill entry: {line}");
     }

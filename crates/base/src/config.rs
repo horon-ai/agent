@@ -857,7 +857,7 @@ pub struct ToolConfig {
     /// default; the server process starts on the first call and shuts down
     /// after its idle window.
     pub lsp: bool,
-    /// Managed skills: let `skill_manage create`/`update` write skill
+    /// Managed skills: let `manage_skill create`/`update` write skill
     /// files into `~/.horon/managed-skills/`. On by default;
     /// `[tools] managed_skills = false` stops a managed skill from being
     /// authored.

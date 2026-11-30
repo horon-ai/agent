@@ -59,13 +59,13 @@ The tools that declare effects are below.
 | `ls` | `crates/app-core/src/tool/ls.rs:56` `effects` |
 | `agentgrep` | `crates/app-core/src/tool/agentgrep.rs:193` `effects` |
 | `webfetch` | `crates/app-core/src/tool/webfetch.rs:61` `effects` |
-| `websearch` | `crates/app-core/src/tool/websearch.rs:64` `effects` |
+| `web_search` | `crates/app-core/src/tool/websearch.rs:64` `effects` |
 | `bash` | `crates/app-core/src/tool/bash.rs:1480` `effects` |
 | `eval` | `crates/app-core/src/tool/eval.rs:159` `effects` |
 | Package tools (`ext__<id>__<name>`) | `crates/app-core/src/tool/package_tool.rs:92` `effects` (`ToolEffects::process()`) |
 
 The rest stay at the barrier default, namely `write`, `edit`, `replace`,
-`apply_patch`, `batch`, `mcp`, and `skill_manage`. Registry lookup resolves provider
+`apply_patch`, `batch`, `mcp`, and `manage_skill`. Registry lookup resolves provider
 aliases and answers `ToolEffects::write()` for a name it does not know
 (`crates/app-core/src/tool/mod.rs:1354` `Registry::effects_for_call`).
 

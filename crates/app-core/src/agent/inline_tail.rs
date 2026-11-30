@@ -124,7 +124,7 @@ fn tool_marker_summary(name: &str, input: &serde_json::Value) -> String {
                 "read" | "write" => "file_path",
                 "edit" | "multiedit" => "file_path",
                 "replace" => "pattern",
-                "agentgrep" | "websearch" => "query",
+                "agentgrep" | "web_search" | "websearch" => "query",
                 "webfetch" => "url",
                 "task" | "subagent" => "description",
                 _ => return None,

@@ -211,12 +211,13 @@ that already have an `execute` callback.
 
 ### Web search
 
-The built-in `websearch` tool searches locally with the engines configured
+The built-in `web_search` tool searches locally with the engines configured
 under `[websearch]` in `config.toml`. It needs no SDK code:
 
-- `enabled` and `disabled` govern it like any other tool.
-- A `custom` tool named `websearch` replaces search entirely. It is called
-  through your callback.
+- `enabled` and `disabled` govern it like any other tool. They also accept
+  its old name, `websearch`.
+- A `custom` tool named `web_search` (or the old `websearch`) replaces search
+  entirely. It is called through your callback under the name you gave it.
 
 ### Assistant messages and final answers
 

@@ -128,10 +128,11 @@
 //!
 //! # Web search
 //!
-//! The built-in `websearch` tool searches locally with the engines configured
+//! The built-in `web_search` tool searches locally with the engines configured
 //! under `[websearch]` in `config.toml`; it needs no SDK code. The session tool
-//! policy governs it like any tool. A custom tool named `websearch` replaces it
-//! and is always called through your application.
+//! policy governs it like any tool. A custom tool named `web_search`, or the
+//! old name `websearch`, replaces it and is always called through your
+//! application. `enabled` and `disabled` accept the old name too.
 //!
 //! # A2UI v1.0 surfaces
 //!

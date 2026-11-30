@@ -219,9 +219,9 @@ Building the list reads only the `SKILL.md` frontmatter (YAML between `---`). It
 
 ### Working-folder skills and `stat` rechecks
 
-Working-folder skills are merged per session from that working folder and never enter the shared user list. Sessions in other repositories cannot see each other's project skills. The merged result is kept in a per-working-folder cache (up to 64 entries), and each request checks only the source folders and each `SKILL.md`'s `metadata`. When nothing changed, no file is read; only changed files are re-read. Edits, additions, deletions, and symlink target changes show up on the next request. `reload_all` in `skill_manage` clears that working folder's cache.
+Working-folder skills are merged per session from that working folder and never enter the shared user list. Sessions in other repositories cannot see each other's project skills. The merged result is kept in a per-working-folder cache (up to 64 entries), and each request checks only the source folders and each `SKILL.md`'s `metadata`. When nothing changed, no file is read; only changed files are re-read. Edits, additions, deletions, and symlink target changes show up on the next request. `reload_all` in `manage_skill` clears that working folder's cache.
 
-On Unix, `FileStamp` looks at length, modification time in nanoseconds, change time (ctime), inode, and device number. So a file edited to the same size with its modification time restored is still caught by ctime. Windows has no ctime or inode, so only length, modification time, and creation time are checked. A file edited to the same size with its modification time restored may not show up on the next request on Windows; use `skill_manage` `reload_all` to re-read.
+On Unix, `FileStamp` looks at length, modification time in nanoseconds, change time (ctime), inode, and device number. So a file edited to the same size with its modification time restored is still caught by ctime. Windows has no ctime or inode, so only length, modification time, and creation time are checked. A file edited to the same size with its modification time restored may not show up on the next request on Windows; use `manage_skill` `reload_all` to re-read.
 
 ### Name collisions
 

@@ -889,6 +889,7 @@ async fn toolbox_list_names_the_listed_core_tools_under_core() {
         "horon",
         "irc",
         "lsp",
+        "manage_skill",
         "mcp",
         "memory",
         "monitor",
@@ -897,7 +898,6 @@ async fn toolbox_list_names_the_listed_core_tools_under_core() {
         "replace",
         "rewind",
         "session_search",
-        "skill_manage",
         "swarm",
         "undo",
     ];

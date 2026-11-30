@@ -76,7 +76,7 @@ pub struct SkillRegistry {
 }
 
 impl SkillRegistry {
-    /// Process-wide shared mutable registry used by both `skill_manage` and
+    /// Process-wide shared mutable registry used by both `manage_skill` and
     /// direct slash invocation paths. Keeping a single registry prevents slash
     /// commands from seeing a stale startup-only skill snapshot after reloads.
     ///

@@ -185,7 +185,7 @@ bing_market = "en-US"
 # Controls which built-in tools are sent to the model.
 # Profiles: "core" (headless default), "full", "acp", "minimal"/"lite", or "none".
 # core is the headless default: bash, read, write, edit, replace, apply_patch,
-# agentgrep, ls, webfetch, websearch, skill_manage, mcp, monitor, undo, and ask.
+# agentgrep, ls, webfetch, web_search, manage_skill, mcp, monitor, undo, and ask.
 # Set "full" to expose every built-in tool.
 # acp keeps the core coding tools plus batch, mcp, todo, and ask for generic
 # ACP clients.
@@ -275,7 +275,7 @@ edit_fuzzy = false
 # gopls for Go, or pyright for Python; it must be on PATH. A server starts on
 # the first call and shuts down after ten idle minutes.
 lsp = true
-# Managed skills: let `skill_manage create`/`update` write skill files into
+# Managed skills: let `manage_skill create`/`update` write skill files into
 # ~/.horon/managed-skills/. An authored skill of the same name always wins, and
 # descriptions are sanitized before they reach the prompt. Set false to stop a
 # managed skill from being authored.

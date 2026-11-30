@@ -197,7 +197,7 @@ async fn preview_runs_read_only_tools_without_a_session_and_redacts_search_outpu
     )
     .unwrap();
     let search = home
-        .run(&["preview", "websearch", r#"{"query":"anything"}"#, "--json"])
+        .run(&["preview", "web_search", r#"{"query":"anything"}"#, "--json"])
         .await;
     assert!(search.status.success(), "{}", text(&search.stderr));
     server.await.unwrap();

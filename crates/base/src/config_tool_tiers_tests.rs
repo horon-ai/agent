@@ -245,8 +245,8 @@ fn acp_profile_never_widens_and_stays_eager() {
     }
     for name in [
         "webfetch",
-        "websearch",
-        "skill_manage",
+        "web_search",
+        "manage_skill",
         "toolbox",
         "swarm",
         "eval",
@@ -396,8 +396,8 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
         "agentgrep",
         "ls",
         "webfetch",
-        "websearch",
-        "skill_manage",
+        "web_search",
+        "manage_skill",
         "mcp",
         "monitor",
         "todo",
@@ -407,7 +407,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
         assert!(allowed.contains(kept), "core profile must keep {kept}");
     }
     assert!(
-        allowed.contains("skill_manage") && allowed.contains("mcp"),
+        allowed.contains("manage_skill") && allowed.contains("mcp"),
         "core profile must keep the skill and mcp tools registered"
     );
 

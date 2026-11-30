@@ -14,7 +14,7 @@ use super::*;
 fn to_tool_use_block_preserves_thought_signature() {
     let call = ToolCall {
         id: "toolu_1".to_string(),
-        name: "websearch".to_string(),
+        name: "web_search".to_string(),
         input: serde_json::json!({"query": "water testing"}),
         intent: None,
         thought_signature: Some("SIG_ABC".to_string()),
@@ -28,7 +28,7 @@ fn to_tool_use_block_preserves_thought_signature() {
             ..
         } => {
             assert_eq!(id, "toolu_1");
-            assert_eq!(name, "websearch");
+            assert_eq!(name, "web_search");
             assert_eq!(
                 thought_signature.as_deref(),
                 Some("SIG_ABC"),

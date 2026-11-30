@@ -88,7 +88,7 @@ fn tool_use_input_is_hidden_by_default_and_searchable_when_requested() {
                 Role::Assistant,
                 vec![ContentBlock::ToolUse {
                     id: "tool-1".to_string(),
-                    name: "websearch".to_string(),
+                    name: "web_search".to_string(),
                     input: json!({
                         "query": "best time post hackernews visibility upvotes"
                     }),

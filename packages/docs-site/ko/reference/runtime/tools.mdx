@@ -31,7 +31,7 @@ memory = "essential"
 
 ### 기본 배치
 
-- `ESSENTIAL_TOOLS`의 열한 도구(`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `bg`, `websearch`, `webfetch`)는 어떤 프로필에서도 `essential`이다 (`config.rs` `ESSENTIAL_TOOLS`). 거의 모든 코딩 턴이 쓰는 도구라 스키마가 캐시 접두사에 남는다.
+- `ESSENTIAL_TOOLS`의 열한 도구(`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `bg`, `web_search`, `webfetch`)는 어떤 프로필에서도 `essential`이다 (`config.rs` `ESSENTIAL_TOOLS`). 거의 모든 코딩 턴이 쓰는 도구라 스키마가 캐시 접두사에 남는다.
 - 기본 표면은 열려 있다. `CORE_TOOLS`는 예전부터 닿던 열여덟 도구이고, `CORE_DISCOVERABLE_TOOLS`가 이 빌드가 만드는 나머지 내장 도구를 모두 더한다 (`config.rs` `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`). `core` 허용 목록은 이 두 목록과 `toolbox`이고, `irc`, `checkpoint`, `rewind`는 각자의 스위치로 합류한다. 도구마다 등록 스위치, `[tools] disabled`, `[tools.load_mode]`가 그대로 적용되므로 어느 하나만 따로 뺄 수 있다.
 - `core` 세션이 목록 모드가 되는 조건은 셋이다. 프로필이 손대지 않은 기본 `core`이고, 허용 목록이 명시되지 않았고, `toolbox`가 닿을 수 있어야 한다 (`crates/app-core/src/agent.rs` `build_base`, `config.rs` `ToolConfig::toolbox_reachable`). 이 세션은 열한 도구와 `toolbox`만 스키마와 함께 보낸다. 닿을 수 있는 나머지 도구는 모두 `discoverable`이 되어 색인에 이름만 올리며, 스위치가 켜진 `irc`, `checkpoint`, `rewind`도 여기에 든다 (`config.rs` `ToolLoadTiers::tier`).
 - `eval`은 조건부로 즉시 보내는 유일한 도구다. 목록 모드 `core` 세션은 절대 경로인 `PATH` 항목에 Python 인터프리터가 있을 때만 스키마를 보낸다 (`crates/app-core/src/agent.rs` `build_base`, `crates/app-core/src/tool/eval.rs` `interpreter_on_path`). `PATH` 검사는 메타데이터만 읽고 프로세스를 띄우지 않으며 프로세스가 살아 있는 동안 한 번만 한다. 인터프리터가 없으면 `eval`은 색인에 남고, 실행한 셀은 Python 3.10 이상이 없다고 알린다.
@@ -89,7 +89,7 @@ memory = "essential"
 
 #### 호스티드 검색
 
-모델 요청은 프로파일 `type`이 고른 방식의 엔드포인트로 직접 나가고, 어느 방식도 요청 본문에 호스티드 도구를 싣지 않으므로 에이전트가 OpenAI 호스티드 `web_search`를 붙이는 경로는 없다. `websearch`는 로컬 도구로만 동작한다.
+모델 요청은 프로파일 `type`이 고른 방식의 엔드포인트로 직접 나가고, 어느 방식도 요청 본문에 호스티드 도구를 싣지 않으므로 에이전트가 OpenAI 호스티드 `web_search` 도구를 붙이는 경로는 없다. horon-agent 자체의 `web_search`(다른 에이전트가 쓰는 이름을 받기 전에는 `websearch`였고, 그 이름도 여전히 이 도구로 해석된다)는 `[websearch]`의 엔진을 돌리는 로컬 도구다.
 
 ### 기본 표면이 열려 있는 이유
 
@@ -578,11 +578,11 @@ config 하위 디렉터리 규칙 본문
 
 ### 경로 정책과의 관계
 
-경로 거부 정책(`path_policy`)은 `skill://` 글자 자체를 작업 폴더 경로로 해석하지 않는다. 대신 `skill://<이름>/<경로>`가 가리키는 실제 파일에 기존 거부 규칙을 그대로 적용하므로, 정책이 막는 파일은 스킬 경로로도 읽을 수 없다. 작업 폴더 밖을 막는 정책을 둔 세션에서는 `~/.horon/skills` 같은 사용자 수준 스킬의 하위 파일이 이 규칙에 걸린다. 그런 세션은 사용자 수준 스킬을 `skill_manage`(action `load`)로 읽는다.
+경로 거부 정책(`path_policy`)은 `skill://` 글자 자체를 작업 폴더 경로로 해석하지 않는다. 대신 `skill://<이름>/<경로>`가 가리키는 실제 파일에 기존 거부 규칙을 그대로 적용하므로, 정책이 막는 파일은 스킬 경로로도 읽을 수 없다. 작업 폴더 밖을 막는 정책을 둔 세션에서는 `~/.horon/skills` 같은 사용자 수준 스킬의 하위 파일이 이 규칙에 걸린다. 그런 세션은 사용자 수준 스킬을 `manage_skill`(action `load`)로 읽는다.
 
 ## 스킬 관리
 
-`skill_manage`의 `create`, `update`, `delete`, `install`은 관리 디렉터리의 스킬만 다룬다. 그 스킬은 `~/.horon/managed-skills/<이름>/SKILL.md`에 있고, 사람이 쓴 스킬과 이름이 겹치면 언제나 사람이 쓴 쪽이 이긴다. 그래서 네 동작 모두 사람이 쓴 스킬을 고치거나, 지우거나, 그 위에 설치하지 못한다.
+`manage_skill`의 `create`, `update`, `delete`, `install`은 관리 디렉터리의 스킬만 다룬다. 그 스킬은 `~/.horon/managed-skills/<이름>/SKILL.md`에 있고, 사람이 쓴 스킬과 이름이 겹치면 언제나 사람이 쓴 쪽이 이긴다. 그래서 네 동작 모두 사람이 쓴 스킬을 고치거나, 지우거나, 그 위에 설치하지 못한다.
 
 | 동작 | 하는 일 | 거절하는 경우 |
 | --- | --- | --- |
@@ -597,7 +597,7 @@ config 하위 디렉터리 규칙 본문
 
 `{"action": "install", "name": "<추천 이름>"}`은 추천 목록 항목이 밝힌 고정 저장소에서 설치한다. 모델이 명령을 넘기지 않는다. `{"action": "install", "source": "<git URL 또는 경로>", "ref": "<브랜치, 태그, 커밋>"}`은 그 밖의 스킬을 설치하고, `source`와 함께 준 `name`은 스킬이 여럿 든 저장소에서 하나를 고른다. 복제는 얕게 하고 대상 옆 준비 디렉터리에 받은 뒤, `SKILL.md` 해석과 이름 검증을 마쳐야 이름 하나로 제자리에 옮긴다. 그래서 거절된 설치는 아무것도 쓰지 않는다. 이름과 설명은 frontmatter에서 읽고, 관리 디렉터리의 `install-lock.json`이 설치마다 이름, 출처, 요청한 ref, 확정된 커밋을 기록한다. 설치기는 `crates/base/src/skill_install.rs`에 있다.
 
-명령줄에서는 `horon skills list [--json]`이 스킬마다 경로를 보여 주고, 설치한 스킬은 설치 잠금에 기록된 출처와 커밋도 보여 준다. `horon skills install <출처> [--ref REF] [--name NAME] --approve`는 `skill_manage install`과 같은 설치기를 실행한다. `--approve`가 없으면 아무것도 쓰지 않는다. `[tools] managed_skills = true`도 필요하다.
+명령줄에서는 `horon skills list [--json]`이 스킬마다 경로를 보여 주고, 설치한 스킬은 설치 잠금에 기록된 출처와 커밋도 보여 준다. `horon skills install <출처> [--ref REF] [--name NAME] --approve`는 `manage_skill install`과 같은 설치기를 실행한다. `--approve`가 없으면 아무것도 쓰지 않는다. `[tools] managed_skills = true`도 필요하다.
 
 출처는 `https://`, `ssh://`, `file://` URL, `user@host:path` 원격, 이미 있는 로컬 폴더만 받는다. 앞이 `-`인 값, `ext::` 같은 `transport::address` 원격, 암호화하지 않은 `http://`와 `git://`은 폴더를 만들기 전에 거절하므로 거절된 출처는 일부만 설치된 스킬을 남기지 않는다. 복제는 임시 폴더에서 하고 이름 변경 한 번으로 완성된 스킬을 제자리에 둔다. 설치 스크립트는 실행하지 않고 기존 스킬을 덮어쓰지 않는다. 레지스트리 검색과 게시는 이 명령에 포함하지 않는다.
 
@@ -611,7 +611,7 @@ config 하위 디렉터리 규칙 본문
 
 거절 문구는 이름이 어느 출처에 속하는지 밝힌다. 예를 들어 작업 폴더의 `.agents/skills`에서 온 스킬이면 "a project skill from the agents source (\<디렉터리>)"처럼 나온다. 이 문구는 스킬 출처 표(`crates/base/src/skill/sources.rs`의 `SOURCES`)를 그대로 읽어 만들므로, 표에 없는 디렉터리를 지어내지 않는다.
 
-계획 모드에서는 쓰는 동작이 모두 거절된다. `install`도 포함되며, 이 동작은 복제를 위해 네트워크 효과까지 선언한다. `skill_manage`는 동작마다 이 효과를 선언하고, 계획 모드 게이트는 쓰기 효과를 가진 호출을 실행 전에 막는다. 그 게이트는 [도구 효과, 계획 모드, 승인 등급](#도구-효과-계획-모드-승인-등급)에 설명되어 있다.
+계획 모드에서는 쓰는 동작이 모두 거절된다. `install`도 포함되며, 이 동작은 복제를 위해 네트워크 효과까지 선언한다. `manage_skill`은 동작마다 이 효과를 선언하고, 계획 모드 게이트는 쓰기 효과를 가진 호출을 실행 전에 막는다. 그 게이트는 [도구 효과, 계획 모드, 승인 등급](#도구-효과-계획-모드-승인-등급)에 설명되어 있다.
 
 ## 압축 파일과 SQLite 데이터베이스 읽기
 
@@ -675,7 +675,7 @@ config 하위 디렉터리 규칙 본문
 - `scope`는 `project`(기본) 또는 `global`이고, `remember`와 같은 저장소에 들어간다. `all`은 읽기 범위라 거부한다.
 - 기록의 범주는 `fact`가 아니라 `lesson`이다. 그래야 recall이 교훈으로 보여 주고 같은 시기의 사실보다 앞에 둔다. `from_extracted`도 `lesson`과 `learning`을 이 범주로 옮기므로, 추출된 교훈이 더 이상 `fact`로 접히지 않는다.
 - 본문은 세션 기록을 저장할 때와 같은 비밀값 마스킹을 거친 뒤 저장되고, 같은 교훈을 다시 보내면 새 기록을 만들지 않고 저장된 기록을 보강한다.
-- `skill`을 주면 `{"action": "create" | "update", "name": "...", "description": "...", "body": "..."}`로 `skill_manage create`/`update`와 같은 코드를 거쳐 관리형 스킬을 쓴다. `name`은 필수라, `skill` 객체에 `name`이 없으면 "`skill.name` is required"로 알리고 아무것도 쓰지 않는다. 스킬 쓰기가 실패하면 결과 둘째 줄에 알리고 교훈은 되돌리지 않는다. 교훈은 이미 저장됐기 때문이다. `skill_manage`와 달리 스킬 목록은 다시 읽지 않으므로, 새 스킬은 다음 `reload_all`이나 재시작 뒤에 보인다.
+- `skill`을 주면 `{"action": "create" | "update", "name": "...", "description": "...", "body": "..."}`로 `manage_skill create`/`update`와 같은 코드를 거쳐 관리형 스킬을 쓴다. `name`은 필수라, `skill` 객체에 `name`이 없으면 "`skill.name` is required"로 알리고 아무것도 쓰지 않는다. 스킬 쓰기가 실패하면 결과 둘째 줄에 알리고 교훈은 되돌리지 않는다. 교훈은 이미 저장됐기 때문이다. `manage_skill`과 달리 스킬 목록은 다시 읽지 않으므로, 새 스킬은 다음 `reload_all`이나 재시작 뒤에 보인다.
 - 스킬 작성에는 여전히 `[tools] managed_skills = true`가 필요하다. 꺼져 있으면 교훈만 저장하고 스킬을 쓰지 않았다고 결과에 적는다.
 
 ## 세션 사이 기억 통합
@@ -1067,7 +1067,7 @@ grep 모드에서 `before`와 `after`로 일치한 줄 앞뒤를 원래 줄 번�
 
 ### 읽기 전용 도구 미리보기
 
-`horon preview <read|agentgrep|websearch> '<JSON 입력>'`는 이 세 내장 도구 중 하나를 모델, 세션, 승인 질문 없이 한 번 실행한다. 입력은 도구가 받는 JSON 객체이며, 도구의 일반 경로 검사를 그대로 적용한다. 출력은 자격 증명을 가리고 32 KiB로 제한한다. `--json`은 `tool`, `output`, `truncated`를 반환하고, `websearch`는 설정된 엔진 순서를 `backend`로 함께 반환한다. 검색 엔드포인트와 키는 표시하지 않는다. 다른 도구 이름은 거부한다.
+`horon preview <read|agentgrep|web_search> '<JSON 입력>'`는 이 세 내장 도구 중 하나를 모델, 세션, 승인 질문 없이 한 번 실행한다. 입력은 도구가 받는 JSON 객체이며, 도구의 일반 경로 검사를 그대로 적용한다. 출력은 자격 증명을 가리고 32 KiB로 제한한다. `--json`은 `tool`, `output`, `truncated`를 반환하고, `web_search`는 설정된 엔진 순서를 `backend`로 함께 반환한다. 검색 엔드포인트와 키는 표시하지 않는다. 다른 도구 이름은 거부한다.
 
 ### 수정을 위임하기 전에 진단 보기
 

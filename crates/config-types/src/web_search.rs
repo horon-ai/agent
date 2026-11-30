@@ -1,8 +1,8 @@
-//! Search-engine configuration for the local `websearch` tool.
+//! Search-engine configuration for the local `web_search` tool.
 
 use super::*;
 
-/// Search engine used by the websearch tool.
+/// Search engine used by the `web_search` tool.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum WebSearchEngine {
@@ -45,7 +45,7 @@ impl WebSearchEngine {
         }
     }
 
-    /// True for engines the local `websearch` tool can run itself.
+    /// True for engines the local `web_search` tool can run itself.
     pub fn is_local(self) -> bool {
         !matches!(self, Self::Native)
     }
@@ -101,7 +101,7 @@ impl Default for CustomWebSearchConfig {
     }
 }
 
-/// Configuration for the websearch tool.
+/// Configuration for the `web_search` tool (`[websearch]` in `config.toml`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WebSearchConfig {
