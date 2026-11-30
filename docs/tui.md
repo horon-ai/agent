@@ -58,7 +58,7 @@
 
 A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills: each one taken from the popup becomes a `✦ name` block on the first line, and `/skill:` typed anywhere in the draft opens the skill list. `/skill:a /skill:b <task>` reads both skills.
 
-Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, and the fixed words of harness commands such as `/plan`, `/memory`, `/fast` and `/autoreview`. The cursor starts on the value in force. `/goal` takes free text and opens no list.
+Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/remote`, `/overnight`, `/mcp` and `/swarm`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
 
 Typing `@` or `~/` at the start of a word opens a list of files and folders: `@word` searches the workspace (skipping what `.gitignore` hides), `@dir/` and `~/dir/` list a folder. `tab` or `enter` takes a row; a folder stays open, a file closes the mention with a space.
 

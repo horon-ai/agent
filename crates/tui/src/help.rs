@@ -660,6 +660,12 @@ fn named_first(mut matches: Vec<Entry>, needle: &str) -> Vec<Entry> {
     matches
 }
 
+/// Whether an argument value row needs another word typed before its line is
+/// sent: `add <path>` does, `apply [max_chars]` may be sent as it is.
+pub(crate) fn needs_value(entry: &Entry) -> bool {
+    entry.group == Group::Argument && entry.argument_hint.as_deref().is_some_and(|hint| hint.starts_with('<'))
+}
+
 /// The rows the popup shows, and the first of them.
 ///
 /// The selection stays on screen as it moves, and a list shorter than the popup
@@ -672,6 +678,42 @@ pub fn window(len: usize, selected: usize, rows: usize) -> (usize, usize) {
     let selected = selected.min(len - 1);
     let first = (selected + 1).saturating_sub(rows);
     (first, rows)
+}
+
+/// The rows a popup of `rows` lines shows, the first of them, and whether its
+/// last line counts the rows it cannot show.
+///
+/// A list longer than the popup gives one row to that count, so a reader can
+/// tell a list of eight from a list of twenty-three.
+pub fn popup_window(len: usize, selected: usize, rows: usize) -> (usize, usize, bool) {
+    if len <= rows || rows < 2 {
+        let (first, count) = window(len, selected, rows);
+        return (first, count, false);
+    }
+    let (first, count) = window(len, selected, rows - 1);
+    (first, count, true)
+}
+
+/// The last line of a popup too short for its list: how many rows sit below
+/// the window and which row is chosen, as `↓ 15 more · 3/23`.
+pub fn overflow_line(
+    first: usize,
+    count: usize,
+    len: usize,
+    selected: usize,
+    width: usize,
+    symbols: Symbols,
+    theme: &Theme,
+) -> Line<'static> {
+    let below = len.saturating_sub(first + count);
+    let position = format!("{}/{len}", selected.min(len.saturating_sub(1)) + 1);
+    let text = if below > 0 {
+        format!("  {} {below} more · {position}", symbols.more_below)
+    } else {
+        format!("  {position}")
+    };
+    let style = Style::default().fg(theme.core.muted);
+    Line::from(marked_fit(&text, &[], width, style, style))
 }
 
 /// What a popup row is drawn with.
@@ -978,9 +1020,10 @@ impl SlashPopup {
     ///
     /// A skill address in the middle of the draft is not a line the resolver
     /// reads, so `enter` always makes it a block, and an argument word that
-    /// needs a value after it is taken so the caret waits for that value.
-    /// Elsewhere `enter` takes a row the draft has not spelled out yet, and
-    /// sends a draft that already names the chosen row.
+    /// needs a value after it is taken so the caret waits for that value; a
+    /// word whose value may be left out is sent like any other. Elsewhere
+    /// `enter` takes a row the draft has not spelled out yet, and sends a draft
+    /// that already names the chosen row.
     pub fn enter_takes_row(&self) -> bool {
         let Some(entry) = self.selected_entry() else {
             return false;
@@ -988,7 +1031,7 @@ impl SlashPopup {
         let name = entry.name.as_str();
         match &self.token {
             Some(token) if token.kind == crate::mentions::Kind::Skill => true,
-            None if entry.group == Group::Argument && entry.argument_hint.is_some() => true,
+            None if needs_value(entry) => true,
             _ => Some(name) != self.needle(),
         }
     }
@@ -1007,6 +1050,7 @@ impl SlashPopup {
 
     /// The rows the popup may show: the first one, and how many.
     pub fn visible(&self) -> (usize, usize) {
-        window(self.matches.len(), self.selected, POPUP_ROWS)
+        let (first, count, _) = popup_window(self.matches.len(), self.selected, POPUP_ROWS);
+        (first, count)
     }
 }

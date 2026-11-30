@@ -334,10 +334,11 @@ session's runtime host, including SSH and managed remote runtimes.
   Cache expiry and content inspection are unavailable and say so.
 - `memory`: toggle, explicit on/off/status, or schedule an `extract`. An extraction
   response means scheduled, not finished.
-- `swarm`: status/on/off/toggle through native membership management.
-- `agents [global] [swarm|review|judge|memory|ambient] [model|inherit]`: read defaults and
-  session overrides, or keep the requested policy scope.
-- `subagent_model`: view, set, or inherit the spawned worker policy.
+- `swarm`: status only (`status`, `show` or `stats`), read from native membership management.
+- `agents [global] [swarm|review|judge|memory|ambient] [<model>|default]`: read defaults and
+  session overrides, or set one; `default` clears the override for that scope.
+- `subagent_model [show|default|<model>]`: view or set the spawned worker model; `default`
+  follows the session's model again.
 - `autoreview`, `autojudge`: show status and keep explicit on/off/toggle.
 - `advisor`: show whether this session's advisor runs (`enabled`, with the configured
   `default_enabled`), or turn it on or off for this session with `on`/`off`. Off stops new

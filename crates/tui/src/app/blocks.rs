@@ -106,14 +106,24 @@ impl App {
             other => {
                 // A harness command answers its name before a command file
                 // does, so the words the server takes are the ones to offer.
+                // Another spelling of a word joins the list only once something
+                // is typed, so `/memory en` finds `enable` while the bare list
+                // stays the usage line.
                 let Some(words) = super::argument_values::subcommands(other) else {
                     return false;
                 };
                 let options = words
                     .iter()
-                    .map(|(name, hint, more)| Entry {
-                        argument_hint: more.map(str::to_string),
-                        ..row(name, (*hint).to_string())
+                    .filter(|word| word.same_as.is_none() || !typed.is_empty())
+                    .map(|word| {
+                        let description = match word.same_as {
+                            Some(listed) => format!("same as {listed}"),
+                            None => word.does.to_string(),
+                        };
+                        Entry {
+                            argument_hint: word.takes.map(str::to_string),
+                            ..row(word.name, description)
+                        }
                     })
                     .collect();
                 (options, None)
@@ -232,10 +242,7 @@ impl App {
             None if let Some(command) = self.slash.argument_command().map(str::to_string) => {
                 // A word that needs a value after it leaves the caret where
                 // that value goes, so `enter` never sends it half finished.
-                let more = self
-                    .slash
-                    .selected_entry()
-                    .is_some_and(|entry| entry.argument_hint.is_some());
+                let more = self.slash.selected_entry().is_some_and(crate::help::needs_value);
                 let tail = if more { " " } else { "" };
                 self.input.set_text(&format!("/{command} {name}{tail}"));
             }
