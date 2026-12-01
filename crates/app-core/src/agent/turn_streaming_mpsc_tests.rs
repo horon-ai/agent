@@ -29,7 +29,7 @@ fn tool_call(name: &str, input: serde_json::Value) -> ToolCall {
 #[test]
 fn reload_interrupted_bg_wait_is_non_error_and_resumable() {
     let tc = tool_call(
-        "bg",
+        "wait",
         json!({"action": "wait", "task_id": "bg-123", "max_wait_seconds": 300}),
     );
 

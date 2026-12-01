@@ -410,7 +410,7 @@ pub(crate) fn publish_running(child_id: &str, parent_session_id: &str, status: &
 ///
 /// Published from here rather than from the swarm layer because this cache is
 /// the one place that already holds both ids for every child, whatever turn or
-/// coordinator finished it. A parent running `bg action=wait` subscribes to this
+/// coordinator finished it. A parent running `wait action=wait` subscribes to this
 /// event instead of polling the cache. The lock is released first so a slow bus
 /// subscriber can never block a result write.
 fn publish_terminal(parent_session_id: &str, child_id: &str, status: &str) {
@@ -432,7 +432,7 @@ pub(crate) struct ChildSnapshot {
 
 /// Every child the in-memory cache still holds for one parent.
 ///
-/// Used by `bg action=wait children=true` to decide, before it blocks, whether
+/// Used by `wait action=wait children=true` to decide, before it blocks, whether
 /// anything is still running. The durable copies are deliberately not consulted:
 /// a stored result is already terminal, so it can never be something to wait
 /// for.

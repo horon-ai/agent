@@ -254,7 +254,7 @@ pub fn format_background_task_notification_markdown(task: &BackgroundTaskComplet
     }
 
     message.push_str(&format!(
-        "\n\n_Full output:_ `bg action=\"output\" task_id=\"{}\"`",
+        "\n\n_Full output:_ `wait action=\"output\" task_id=\"{}\"`",
         task.task_id
     ));
 
@@ -308,7 +308,7 @@ pub fn format_background_task_stalled_markdown(task: &horon_agent_background_typ
     }
 
     message.push_str(&format!(
-        "\n\nThe task is still running. Inspect it (`bg action=\"status\" task_id=\"{}\"`, `bg action=\"output\" task_id=\"{}\"`) and decide whether to keep waiting or cancel it (`bg action=\"cancel\" task_id=\"{}\"`). The watchdog re-arms if output resumes.",
+        "\n\nThe task is still running. Inspect it (`wait action=\"status\" task_id=\"{}\"`, `wait action=\"output\" task_id=\"{}\"`) and decide whether to keep waiting or cancel it (`wait action=\"cancel\" task_id=\"{}\"`). The watchdog re-arms if output resumes.",
         task.task_id, task.task_id, task.task_id
     ));
 

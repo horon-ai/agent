@@ -1,6 +1,6 @@
 //! Installing a whole skill directory into the managed skills directory.
 //!
-//! `skill_manage install` has two sources: an endorsed catalog entry's fixed
+//! `manage_skill install` has two sources: an endorsed catalog entry's fixed
 //! repository and a git source the caller names. Both end the same way: one
 //! directory under `~/.horon/managed-skills/<name>/` that the registry already
 //! scans, plus one record in the install lock file that says where the

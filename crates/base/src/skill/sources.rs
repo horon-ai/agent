@@ -56,7 +56,7 @@ enum PathRule {
     /// Relative to the user's home, sandboxed under `HORON_HOME/external`
     /// while a sandbox is configured.
     UserHome(&'static str),
-    /// horon-agent's managed-skill directory (`skill_manage create`/`update`).
+    /// horon-agent's managed-skill directory (`manage_skill create`/`update`).
     ManagedSkills,
 }
 
@@ -82,7 +82,7 @@ enum Enable {
     ClaudeUser,
     /// `[skills] codex_user`.
     CodexUser,
-    /// `[tools] managed_skills`, shared with `skill_manage create`/`update`.
+    /// `[tools] managed_skills`, shared with `manage_skill create`/`update`.
     ManagedSkills,
 }
 
@@ -505,7 +505,7 @@ fn reused_skill(reuse: &Reused, skill_file: &Path) -> Option<Skill> {
 /// A managed skill never replaces an authored one, which the merge in
 /// [`load_level`] provides: this row has the lowest priority. Symlinked entries
 /// and files are refused, and the description is sanitized again on load
-/// because the file may have been edited after `skill_manage` wrote it.
+/// because the file may have been edited after `manage_skill` wrote it.
 pub(super) fn scan_managed_dir(dir: &Path) -> (Vec<Skill>, ReadStats) {
     let mut stats = ReadStats::default();
     if !dir.is_dir() {
@@ -774,7 +774,7 @@ pub fn project_skill_paths() -> Vec<&'static str> {
 /// Sentence fragment naming where the skill file `path` comes from, such as
 /// `a project skill from the agents source (/repo/.agents/skills)`.
 ///
-/// `skill_manage delete` reports this when it refuses to remove a skill the
+/// `manage_skill delete` reports this when it refuses to remove a skill the
 /// agent did not write, so the refusal says which source owns the name rather
 /// than repeating the file path alone. The row is found by directory, and the
 /// deepest matching directory wins, because a plugin store nests the

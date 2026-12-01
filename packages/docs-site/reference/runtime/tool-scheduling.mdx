@@ -59,13 +59,13 @@ The tools that declare effects are below.
 | `ls` | `crates/app-core/src/tool/ls.rs:56` `effects` |
 | `agentgrep` | `crates/app-core/src/tool/agentgrep.rs:193` `effects` |
 | `webfetch` | `crates/app-core/src/tool/webfetch.rs:61` `effects` |
-| `websearch` | `crates/app-core/src/tool/websearch.rs:64` `effects` |
+| `web_search` | `crates/app-core/src/tool/websearch.rs:64` `effects` |
 | `bash` | `crates/app-core/src/tool/bash.rs:1480` `effects` |
 | `eval` | `crates/app-core/src/tool/eval.rs:159` `effects` |
 | Package tools (`ext__<id>__<name>`) | `crates/app-core/src/tool/package_tool.rs:92` `effects` (`ToolEffects::process()`) |
 
 The rest stay at the barrier default, namely `write`, `edit`, `replace`,
-`apply_patch`, `batch`, `mcp`, and `skill_manage`. Registry lookup resolves provider
+`apply_patch`, `batch`, `mcp`, and `manage_skill`. Registry lookup resolves provider
 aliases and answers `ToolEffects::write()` for a name it does not know
 (`crates/app-core/src/tool/mod.rs:1354` `Registry::effects_for_call`).
 
@@ -232,7 +232,7 @@ The cycle detector skips a rotation whose members all target different identitie
 work that alternates between different files is never warned about (`loop_guard.rs:500`
 `every_member_has_a_target`). That exception is narrower than it sounds.
 `target_identity` exists only for `read`, `lsp_diagnostics`, `bash_output`,
-`task_output`, and `bg` (`loop_guard.rs:576` `target_identity`), and every other tool
+`task_output`, and `wait` (`loop_guard.rs:576` `target_identity`), and every other tool
 answers `None`, so `every_member_has_a_target` is false and the cycle is not exempt.
 Cycling `ls`, `webfetch`, or `agentgrep` three times between two targets therefore does
 trigger. Keeping the set narrow is deliberate. A tool that cannot read its target from
@@ -245,7 +245,7 @@ the module has no similarity score (`crates/app-core/src/agent/loop_guard.rs ~:5
 ### Polling skips the refusal rungs, and waiting is capped
 
 One class of call legitimately has constant input: reading a resource that changes on
-its own. `bg`'s status, wait, output, tail, and list actions, the `bash_output` and
+its own. `wait`'s status, wait, output, tail, and list actions, the `bash_output` and
 `task_output` readers, and stateful remote tools reached through `mcp_call` (or a
 native `mcp__<server>__<tool>` call) ask the same way every time while the answer
 changes. Such a call is classified once per record (`loop_guard.rs:617` `polling_call`),
@@ -299,7 +299,7 @@ operator starts one. That is the intended trade: a finite stop an operator can s
 beats an infinite loop nobody sees.
 
 Classification is deliberately narrow so the exception does not become a hole in real
-work. `bg` counts only the actions listed above. `cancel`, `cleanup`, `watch`,
+work. `wait` counts only the actions listed above. `cancel`, `cleanup`, `watch`,
 `delivery`, and `subscribe` change state and keep the full ladder. The last three all
 take one branch of the tool, and that branch rewrites the job's delivery settings
 through `update_delivery` on every call and re-arms the stall watchdog when

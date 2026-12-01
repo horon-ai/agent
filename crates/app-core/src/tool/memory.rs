@@ -104,7 +104,7 @@ struct MemoryInput {
 /// The optional managed-skill write of a `learn` call (issue #61).
 #[derive(Debug, Deserialize)]
 struct LearnSkillInput {
-    /// `create` or `update`, with the same meaning as in `skill_manage`.
+    /// `create` or `update`, with the same meaning as in `manage_skill`.
     action: String,
     #[serde(default)]
     name: Option<String>,
@@ -603,7 +603,7 @@ fn truncate_for_widget(s: &str, max: usize) -> String {
 
 /// Write the optional managed skill of a `learn` call and describe the result.
 ///
-/// The write goes through the same code as `skill_manage create|update`, but a
+/// The write goes through the same code as `manage_skill create|update`, but a
 /// failure here is a sentence in the tool result rather than a failed call: the
 /// lesson is already stored, and losing it because a skill name was malformed
 /// would be the worse outcome (issue #61). The skills list is deliberately not

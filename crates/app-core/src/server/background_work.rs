@@ -36,7 +36,7 @@ const CANCELLED_ERROR: &str = "Cancelled by user";
 const OUTPUT_TAIL_BYTES: u64 = 64 * 1024;
 
 /// Grace period between TERM and KILL when a terminal is cancelled, matching
-/// `bg cancel`'s default.
+/// `wait cancel`'s default.
 const CANCEL_GRACE: Duration = Duration::from_millis(400);
 
 /// Whether a tool's background work is a display-only terminal.

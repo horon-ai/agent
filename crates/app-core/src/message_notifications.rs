@@ -114,7 +114,7 @@ pub fn format_background_task_notification_markdown(task: &BackgroundTaskComplet
     }
 
     message.push_str(&format!(
-        "\n\n_Full output:_ `bg action=\"output\" task_id=\"{}\"`",
+        "\n\n_Full output:_ `wait action=\"output\" task_id=\"{}\"`",
         task.task_id
     ));
 

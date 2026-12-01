@@ -154,6 +154,21 @@ pub struct AskResponse {
     pub policy: AskPolicy,
 }
 
+/// Built-in tools renamed to the names other coding agents use, as
+/// `(old, new)`. Resumed sessions, configs and SDK tool lists still carry the
+/// old names, so every reader maps them through [`renamed_tool_name`].
+pub const RENAMED_TOOLS: &[(&str, &str)] = &[
+    ("websearch", "web_search"),
+    ("skill_manage", "manage_skill"),
+    ("bg", "wait"),
+];
+
+/// The current name of a renamed built-in, or `None` when `name` is not an
+/// old name.
+pub fn renamed_tool_name(name: &str) -> Option<&'static str> {
+    RENAMED_TOOLS.iter().find(|(old, _)| *old == name).map(|(_, new)| *new)
+}
+
 /// Resolve tool name aliases to their canonical internal names.
 ///
 /// Providers can present tools with Claude Code aliases (e.g. `file_grep`,
@@ -170,6 +185,9 @@ pub fn resolve_tool_name(name: &str) -> &str {
     // Models occasionally preserve that transport namespace when constructing
     // a nested tool call, especially inside `batch`.
     let name = name.strip_prefix("functions.").unwrap_or(name);
+    if let Some(current) = renamed_tool_name(name) {
+        return current;
+    }
 
     match name {
         "communicate" => "swarm",
@@ -191,7 +209,7 @@ pub fn resolve_tool_name(name: &str) -> &str {
         // grep mode accepts `pattern` as an alias for `query`, so these calls
         // work as-is.
         "grep" | "file_grep" => "agentgrep",
-        "skill" | "Skill" => "skill_manage",
+        "skill" | "Skill" => "manage_skill",
         "todoread" | "todowrite" | "todo_read" | "todo_write" | "todos" => "todo",
         // The goal tool shipped as `initiative`; sessions resumed from that
         // vocabulary still emit the old name.
@@ -244,8 +262,21 @@ mod tests {
         assert_eq!(resolve_tool_name("Grep"), "agentgrep");
         assert_eq!(resolve_tool_name("Agent"), "subagent");
         assert_eq!(resolve_tool_name("ScheduleWakeup"), "schedule");
-        assert_eq!(resolve_tool_name("Skill"), "skill_manage");
+        assert_eq!(resolve_tool_name("Skill"), "manage_skill");
         assert_eq!(resolve_tool_name("functions.Read"), "read");
+    }
+
+    #[test]
+    fn resolve_tool_name_maps_the_renamed_search_and_skill_tools() {
+        assert_eq!(resolve_tool_name("websearch"), "web_search");
+        assert_eq!(resolve_tool_name("functions.websearch"), "web_search");
+        assert_eq!(resolve_tool_name("web_search"), "web_search");
+        assert_eq!(resolve_tool_name("skill_manage"), "manage_skill");
+        assert_eq!(resolve_tool_name("skill"), "manage_skill");
+        assert_eq!(resolve_tool_name("manage_skill"), "manage_skill");
+        assert_eq!(resolve_tool_name("bg"), "wait");
+        assert_eq!(resolve_tool_name("functions.bg"), "wait");
+        assert_eq!(resolve_tool_name("wait"), "wait");
     }
 
     #[test]

@@ -264,7 +264,7 @@ fn sanitize_namespace(raw: &str) -> Option<String> {
 
 impl super::SkillRegistry {
     /// Warnings produced by the load that built this registry, already written
-    /// to the log. `skill_manage list` shows them so a namespaced skill is
+    /// to the log. `manage_skill list` shows them so a namespaced skill is
     /// explained where the operator looks for it.
     pub fn collision_warnings(&self) -> &[String] {
         &self.collision_warnings

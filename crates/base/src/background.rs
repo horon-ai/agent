@@ -139,7 +139,7 @@ fn status_temp_path(path: &std::path::Path) -> PathBuf {
 /// document or the new one, never a partial one.
 ///
 /// Status files are rewritten while other code polls them (progress updates,
-/// the terminal write, `bg status`, `bg wait`). `fs::write` truncates the
+/// the terminal write, `wait status`, `wait action=wait`). `fs::write` truncates the
 /// target in place, so a reader that opened it between the truncate and the
 /// last byte parsed an empty or half-written document, and `read_status_file`
 /// reported an existing task as missing. Writing a sibling temporary file and
@@ -1100,7 +1100,7 @@ impl BackgroundTaskManager {
     /// process's reconcile sweep happens to notice. Aborting the handles here
     /// drops the futures (killing children) and persisting a terminal
     /// `Failed` status makes the interruption deterministic and immediately
-    /// visible to `bg wait`/`bg status` and self-dev queue reconciliation.
+    /// visible to `wait action=wait`/`wait status` and self-dev queue reconciliation.
     ///
     /// Returns the number of tasks finalized.
     pub async fn abort_live_tasks_for_reload(&self) -> usize {
@@ -1392,7 +1392,7 @@ impl BackgroundTaskManager {
         };
         if self.retention_policy == ArtifactRetentionPolicy::Preserve && report.over_budget {
             anyhow::bail!(
-                "Background artifact retention is `preserve` and the artifact budget is full: {} bytes and {} files on disk (budgets {} bytes and {} files). Reclaim with `bg action=\"cleanup\"` or set {}=rotate.",
+                "Background artifact retention is `preserve` and the artifact budget is full: {} bytes and {} files on disk (budgets {} bytes and {} files). Reclaim with `wait action=\"cleanup\"` or set {}=rotate.",
                 report.remaining_bytes,
                 report.remaining_files,
                 self.retention.byte_budget,

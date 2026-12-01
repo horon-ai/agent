@@ -80,6 +80,75 @@ async fn sdk_selection_replacement_validation_and_isolation() {
 }
 
 #[tokio::test]
+async fn sdk_lists_and_custom_tools_keep_the_old_builtin_names() {
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _home = TestHomeGuard::new(home.path());
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let agent = crate::agent::Agent::new(provider, registry);
+    let session = agent.session_id().to_owned();
+    let _cleanup = Cleanup(session.clone());
+
+    // Old names in `enabled` select the renamed built-ins.
+    let old_names = SessionToolConfig {
+        enabled: Some(vec!["websearch".into(), "skill_manage".into()]),
+        ..Default::default()
+    };
+    sdk::configure(&session, "owner", old_names, tx.clone()).unwrap();
+    let names: Vec<String> = agent
+        .tool_definitions_for_debug()
+        .await
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
+    assert_eq!(names, ["manage_skill", "web_search"]);
+
+    // An old name in `disabled` removes the renamed built-in.
+    let disabled = SessionToolConfig {
+        disabled: vec!["websearch".into()],
+        ..Default::default()
+    };
+    sdk::configure(&session, "owner", disabled, tx.clone()).unwrap();
+    let names: Vec<String> = agent
+        .tool_definitions_for_debug()
+        .await
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
+    assert!(!names.iter().any(|name| name == "web_search"), "{names:?}");
+    assert!(names.iter().any(|name| name == "webfetch"), "{names:?}");
+
+    // A custom tool under the old name replaces the built-in and keeps the
+    // name the client gave it.
+    let custom_old = SessionToolConfig {
+        custom: vec![custom("websearch")],
+        ..Default::default()
+    };
+    sdk::configure(&session, "owner", custom_old, tx.clone()).unwrap();
+    let definitions = agent.tool_definitions_for_debug().await;
+    assert!(!definitions.iter().any(|d| d.name == "web_search"));
+    let replacement = definitions
+        .iter()
+        .find(|d| d.name == "websearch")
+        .expect("the custom tool is listed");
+    assert_eq!(replacement.description, "SDK callback");
+
+    // An enabled entry that names the client's own custom tool keeps naming it.
+    let custom_enabled = SessionToolConfig {
+        enabled: Some(vec!["websearch".into()]),
+        custom: vec![custom("websearch")],
+        ..Default::default()
+    };
+    sdk::configure(&session, "owner", custom_enabled, tx).unwrap();
+    assert_eq!(
+        sdk::config(&session).unwrap().enabled,
+        Some(vec!["websearch".to_string()])
+    );
+}
+
+#[tokio::test]
 async fn sdk_callbacks_owner_scoped_override_errors_and_disconnect() {
     let _lock = crate::storage::lock_test_env();
     let home = tempfile::tempdir().unwrap();

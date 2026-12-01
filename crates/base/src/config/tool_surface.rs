@@ -11,8 +11,9 @@ use super::{CHECKPOINT_TOOLS, IRC_TOOL};
 /// `request_permission`, `submit_plan`, and the ambient cycle tools. `irc`,
 /// `checkpoint`, and `rewind` join through their own switches; a tool whose
 /// switch is off is never registered, and `[tools] enabled`/`disabled` and
-/// `[tools.load_mode]` still remove any of them. `skill_manage` is the registry
-/// key for the skill tool (`resolve_tool_name` maps `skill` to it); `mcp` is the
+/// `[tools.load_mode]` still remove any of them. `manage_skill` is the registry
+/// key for the skill tool (`resolve_tool_name` maps `skill` and the old name
+/// `skill_manage` to it, and `websearch` to `web_search`); `mcp` is the
 /// wildcard covering every `mcp__server__tool` plus the fixed
 /// `mcp_search`/`mcp_call` surface.
 ///
@@ -29,8 +30,8 @@ pub const CORE_TOOLS: &[&str] = &[
     "agentgrep",
     "ls",
     "webfetch",
-    "websearch",
-    "skill_manage",
+    "web_search",
+    "manage_skill",
     "mcp",
     "monitor",
     "undo",
@@ -57,7 +58,6 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "ast_edit",
     "ast_grep",
     "batch",
-    "bg",
     "codemode",
     "context_notes",
     "conversation_search",
@@ -70,6 +70,7 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "memory",
     "new_context",
     "redo",
+    "wait",
 ];
 
 /// Tools a `core`-listed session keeps eager.
@@ -89,8 +90,8 @@ pub const ESSENTIAL_TOOLS: &[&str] = &[
     "ls",
     "agentgrep",
     "todo",
-    "bg",
-    "websearch",
+    "wait",
+    "web_search",
     "webfetch",
 ];
 

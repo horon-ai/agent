@@ -1197,7 +1197,7 @@ struct BashInput {
     #[serde(default)]
     cwd: Option<String>,
     /// Named long-running service. The call always runs in the background,
-    /// and `bg` plus later calls can address the task by this name. `""` is
+    /// and `wait` plus later calls can address the task by this name. `""` is
     /// read as omitted: a client that fills every field must not turn a
     /// one-shot command into a refused service name.
     #[serde(default, deserialize_with = "super::serde_coerce::opt_string_empty_as_none")]
@@ -1994,8 +1994,8 @@ impl BashTool {
                      Output file: {}\n\
                      Status file: {}\n\n\
                      The command is still running; do not rerun it unless you intentionally want a second copy.\n\
-                     Use `bg` with action=\"wait\" and task_id=\"{}\" to wait for completion or the next progress checkpoint.\n\
-                     Use `bg` with action=\"output\" and task_id=\"{}\" to inspect output.\n\
+                     Use `wait` with action=\"wait\" and task_id=\"{}\" to wait for completion or the next progress checkpoint.\n\
+                     Use `wait` with action=\"output\" and task_id=\"{}\" to inspect output.\n\
                      If you expected it to finish quickly and it did not, the `timeout` parameter is in MILLISECONDS; pass a larger value or omit it.{}{}",
                     timeout_ms as f64 / 1000.0,
                     info.task_id,
@@ -2129,8 +2129,8 @@ impl BashTool {
                      Output file: {}\n\
                      Status file: {}\n\n\
                      The command is still running; do not rerun it unless you intentionally want a second copy.\n\
-                     Use `bg` with action=\"wait\" and task_id=\"{}\" to wait for completion or the next progress checkpoint.\n\
-                     Use `bg` with action=\"output\" and task_id=\"{}\" to inspect output.{}",
+                     Use `wait` with action=\"wait\" and task_id=\"{}\" to wait for completion or the next progress checkpoint.\n\
+                     Use `wait` with action=\"output\" and task_id=\"{}\" to inspect output.{}",
                     timeout_ms as f64 / 1000.0,
                     info.task_id,
                     display_name,
@@ -2171,7 +2171,7 @@ impl BashTool {
                 resource_ticket.detach();
                 spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
                 let output = format!(
-                    "Command continued in background due to reload.\n\nTask ID: {}\nOutput file: {}\nStatus file: {}\n\nUse `bg` with action=\"wait\" and task_id=\"{}\" after reload to wait for completion or the next progress checkpoint.",
+                    "Command continued in background due to reload.\n\nTask ID: {}\nOutput file: {}\nStatus file: {}\n\nUse `wait` with action=\"wait\" and task_id=\"{}\" after reload to wait for completion or the next progress checkpoint.",
                     info.task_id,
                     info.output_file.display(),
                     info.status_file.display(),
@@ -2236,7 +2236,7 @@ impl BashTool {
             && let Some(existing) = running_service(manager, &ctx.session_id, name).await
         {
             return Err(anyhow::anyhow!(
-                "Service '{name}' is already running as task {existing}; cancel it first with bg action=cancel."
+                "Service '{name}' is already running as task {existing}; cancel it first with wait action=cancel."
             ));
         }
 
@@ -2296,7 +2296,7 @@ impl BashTool {
                     let _resource_ticket = child.id().map(|pid| {
                         crate::session_processes::register(&session_id_env, pid, ProcessKind::Background, &command)
                     });
-                    // Record the pid so `bg cancel` can signal the group before
+                    // Record the pid so `wait cancel` can signal the group before
                     // it drops this future; without it a cancelled command's
                     // children keep running orphaned.
                     if let Some(pid) = child.id()
@@ -2444,7 +2444,7 @@ impl BashTool {
         } else if notify {
             "You will be notified when the task completes."
         } else {
-            "Notifications disabled. Use `bg` tool to check status."
+            "Notifications disabled. Use `wait` tool to check status."
         };
         let pattern_note = notify::status_note(params.notify_pattern.as_deref());
 
@@ -2471,9 +2471,9 @@ impl BashTool {
              Output file: {}\n\
              Status file: {}\n\n\
              {notify_msg}{pattern_note}\n\
-             {}To wait for completion/checkpoints: use the `bg` tool with action=\"wait\" and task_id=\"{}\"\n\
-             To check progress immediately: use the `bg` tool with action=\"status\" and task_id=\"{}\"\n\
-             To see output: use the `read` tool on the output file, or `bg` with action=\"output\"\n\n\
+             {}To wait for completion/checkpoints: use the `wait` tool with action=\"wait\" and task_id=\"{}\"\n\
+             To check progress immediately: use the `wait` tool with action=\"status\" and task_id=\"{}\"\n\
+             To see output: use the `read` tool on the output file, or `wait` with action=\"output\"\n\n\
              {}",
             info.task_id,
             display_name,

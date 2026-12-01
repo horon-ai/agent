@@ -757,7 +757,7 @@ impl Registry {
         // Clone the Arc entries (cheap refcount bumps, not deep copies)
         let mut tools = base;
         // SkillTool needs the skills registry reference (shared across sessions)
-        Self::insert_tool(&mut tools, "skill_manage", skill::SkillTool::new(skills.clone()));
+        Self::insert_tool(&mut tools, "manage_skill", skill::SkillTool::new(skills.clone()));
         // The swarm tool captures the user-editable swarm prompt in its
         // description. Construct it once per session rather than sharing the
         // process-wide instance. Existing sessions keep their stable tool
@@ -804,8 +804,8 @@ impl Registry {
         if build_allows("webfetch") {
             Self::insert_tool_timed(&mut m, &mut timings, "webfetch", webfetch::WebFetchTool::new);
         }
-        if build_allows("websearch") {
-            Self::insert_tool_timed(&mut m, &mut timings, "websearch", websearch::WebSearchTool::new);
+        if build_allows("web_search") {
+            Self::insert_tool_timed(&mut m, &mut timings, "web_search", websearch::WebSearchTool::new);
         }
         if build_allows("invalid") {
             Self::insert_tool_timed(&mut m, &mut timings, "invalid", invalid::InvalidTool::new);
@@ -820,8 +820,8 @@ impl Registry {
         if build_allows("goal") {
             Self::insert_tool_timed(&mut m, &mut timings, "goal", goal::InitiativeTool::new);
         }
-        if build_allows("bg") {
-            Self::insert_tool_timed(&mut m, &mut timings, "bg", bg::BgTool::new);
+        if build_allows("wait") {
+            Self::insert_tool_timed(&mut m, &mut timings, "wait", bg::BgTool::new);
         }
         if build_allows("monitor") {
             Self::insert_tool_timed(&mut m, &mut timings, "monitor", monitor::MonitorTool::new);

@@ -219,9 +219,9 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
   `CORE_DISCOVERABLE_TOOLS` plus `toolbox`, and `irc`, `checkpoint`, and `rewind`
   join through their own switches. A `core` session sends eleven of them eagerly
   (`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`,
-  `bg`, `websearch`, `webfetch`) plus `toolbox`, and `eval` when a Python
+  `wait`, `web_search`, `webfetch`) plus `toolbox`, and `eval` when a Python
   interpreter is on PATH. It names the rest in the system prompt, and the model
-  reaches them through `toolbox` (`packages/docs-site/reference/runtime/tools.mdx`). `skill_manage` and
+  reaches them through `toolbox` (`packages/docs-site/reference/runtime/tools.mdx`). `manage_skill` and
   `mcp` stay registered. An SDK-driven session keeps `session_search` and
   `swarm` off unless its `enabled` list names them. `horon-agent acp` is the
   exception to the default: with no explicit profile it applies

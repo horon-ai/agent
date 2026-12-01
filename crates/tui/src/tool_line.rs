@@ -193,14 +193,15 @@ impl Shown {
 ///
 /// A skill read is drawn as `✓ Read skill://name`: the address says what was
 /// read, and an intent or the tool name in front of it would only push it off
-/// the row. `read` names the address itself; `skill_manage` loads by name, and
-/// `load` is its default action.
+/// the row. `read` names the address itself; `manage_skill` (`skill_manage` in
+/// sessions recorded before the rename) loads by name, and `load` is its
+/// default action.
 fn skill_read(shown: &Shown) -> Option<String> {
     match shown.name.as_str() {
         "read" => primary(&shown.input)
             .map(|(_, value)| one_line(&value))
             .filter(|value| value.starts_with("skill://")),
-        "skill_manage" => {
+        "manage_skill" | "skill_manage" => {
             let action = scan_string(&shown.input, "action");
             if action.as_deref().is_some_and(|action| action != "load") {
                 return None;

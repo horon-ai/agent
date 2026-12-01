@@ -1,4 +1,4 @@
-//! `skill_manage install` (issue #79): clone a skill into the managed
+//! `manage_skill install` (issue #79): clone a skill into the managed
 //! directory.
 //!
 //! The installer itself lives in the skill crate (`skill_install`); this file

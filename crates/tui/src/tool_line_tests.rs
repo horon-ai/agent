@@ -646,8 +646,8 @@ fn a_skill_read_is_drawn_as_read_and_its_address() {
         .expect("the address is its own span");
     assert_eq!(address.style.fg, Some(theme.core.warning));
 
-    // Loading by name through skill_manage, even through toolbox, reads the same.
-    let mut loaded = call(r#"{"action":"run","tool":"skill_manage","args":{"name":"hyper-deploy"}}"#);
+    // Loading by name through manage_skill, even through toolbox, reads the same.
+    let mut loaded = call(r#"{"action":"run","tool":"manage_skill","args":{"name":"hyper-deploy"}}"#);
     loaded.name = "toolbox".to_string();
     assert!(row_text(&lines(&loaded, &theme, symbols, 80)[0]).starts_with("╭─ ◐ Read skill://hyper-deploy "));
 

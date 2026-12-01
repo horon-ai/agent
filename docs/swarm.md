@@ -9,7 +9,7 @@
 | One child | `swarm` `action: "spawn"` with `label`, `initial_message` (or `prompt`), optional `agent`, `model`, `effort`, `isolation`, `output_schema` |
 | Several children in one call | `action: "spawn_many"` with `tasks: [{label, initial_message, ...}]` and optional shared `context`; labels must be unique |
 | What is running | `action: "list"` or `"status"`; `/swarm` in the terminal client |
-| Wait for children | `action: "await_members"`, or `bg` `wait` |
+| Wait for children | `action: "await_members"`, or `wait` `wait` |
 | Read a finished child's result | `read agent://<id>` or `read history://<id>` |
 | Talk to a child | `action: "message"`, `"dm"`, `"broadcast"`, or the `irc` tool ([irc.md](irc.md)) |
 | Stop or clean up | `action: "stop"`, `"cleanup"` |

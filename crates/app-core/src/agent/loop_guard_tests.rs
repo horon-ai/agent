@@ -394,12 +394,12 @@ fn identical_bg_polls_warn_once_and_never_refuse_or_stop() {
     let mut guard = LoopGuard::new();
     let input = json!({ "action": "status", "task_id": "task-7" });
 
-    let verdicts = verdicts_of(&mut guard, "bg", &input, 6);
+    let verdicts = verdicts_of(&mut guard, "wait", &input, 6);
     assert_eq!(verdicts[0], LoopGuardVerdict::Allow, "{verdicts:?}");
     assert_eq!(verdicts[1], LoopGuardVerdict::Allow, "{verdicts:?}");
     let warnings = warnings(&verdicts);
     assert_eq!(warnings.len(), 1, "exactly one reminder: {verdicts:?}");
-    assert!(warnings[0].contains("\"bg\""), "{}", warnings[0]);
+    assert!(warnings[0].contains("\"wait\""), "{}", warnings[0]);
     assert!(warnings[0].contains("3 times"), "{}", warnings[0]);
     assert!(
         !warnings[0].contains("will be refused"),
@@ -409,21 +409,21 @@ fn identical_bg_polls_warn_once_and_never_refuse_or_stop() {
     assert_never_refused_or_stopped(&verdicts[3..], "a later poll");
 }
 
-/// Every `bg` action whose result moves on its own, not just `status`: the set
+/// Every `wait` action whose result moves on its own, not just `status`: the set
 /// is the whole polling family, and the newest call is the one that decides.
 #[test]
 fn every_polling_bg_action_keeps_running() {
     for action in ["status", "wait", "output", "tail", "list"] {
         let mut guard = LoopGuard::new();
         let input = json!({ "action": action, "task_id": "task-7" });
-        let verdicts = verdicts_of(&mut guard, "bg", &input, 6);
+        let verdicts = verdicts_of(&mut guard, "wait", &input, 6);
 
         assert_eq!(
             warnings(&verdicts).len(),
             1,
-            "bg {action} must warn exactly once: {verdicts:?}"
+            "wait {action} must warn exactly once: {verdicts:?}"
         );
-        assert_never_refused_or_stopped(&verdicts, &format!("bg {action}"));
+        assert_never_refused_or_stopped(&verdicts, &format!("wait {action}"));
     }
 }
 
@@ -468,20 +468,20 @@ fn a_native_mcp_status_call_keeps_running() {
     assert_never_refused_or_stopped(&verdicts, "mcp__jobs__job_status");
 }
 
-/// A `bg` action that changes state is not a poll, so it keeps the whole
+/// A `wait` action that changes state is not a poll, so it keeps the whole
 /// ladder: the exemption must not become a hole for mutating calls.
 #[test]
 fn a_mutating_bg_action_keeps_the_full_ladder() {
     let mut guard = LoopGuard::new();
     let input = json!({ "action": "cancel", "task_id": "task-7" });
 
-    let verdicts = verdicts_of(&mut guard, "bg", &input, 5);
+    let verdicts = verdicts_of(&mut guard, "wait", &input, 5);
     assert!(matches!(verdicts[2], LoopGuardVerdict::Warn(_)), "{verdicts:?}");
     assert!(matches!(verdicts[3], LoopGuardVerdict::Refuse(_)), "{verdicts:?}");
     assert!(matches!(verdicts[4], LoopGuardVerdict::Stop(_)), "{verdicts:?}");
 }
 
-/// `bg` `delivery`, `watch`, and `subscribe` are not reads. All three run the
+/// `wait` `delivery`, `watch`, and `subscribe` are not reads. All three run the
 /// same arm of the tool (`tool/bg.rs`, `"watch" | "delivery" | "subscribe"`),
 /// which calls `update_delivery` on every invocation and re-arms the stall
 /// watchdog when `stall_wake_seconds` is present, so a repeat is a write loop
@@ -493,30 +493,30 @@ fn bg_delivery_and_watch_keep_the_full_ladder_while_status_does_not() {
         let mut guard = LoopGuard::new();
         let input = json!({ "action": action, "task_id": "task-7" });
 
-        let verdicts = verdicts_of(&mut guard, "bg", &input, 5);
+        let verdicts = verdicts_of(&mut guard, "wait", &input, 5);
         assert!(
             matches!(verdicts[2], LoopGuardVerdict::Warn(_)),
-            "bg {action} must warn at the third identical call: {verdicts:?}"
+            "wait {action} must warn at the third identical call: {verdicts:?}"
         );
         assert!(
             matches!(verdicts[3], LoopGuardVerdict::Refuse(_)),
-            "bg {action} must be refused at the fourth: {verdicts:?}"
+            "wait {action} must be refused at the fourth: {verdicts:?}"
         );
         assert!(
             matches!(verdicts[4], LoopGuardVerdict::Stop(_)),
-            "bg {action} must end the turn at the second refusal: {verdicts:?}"
+            "wait {action} must end the turn at the second refusal: {verdicts:?}"
         );
     }
 
     let mut guard = LoopGuard::new();
     let status = json!({ "action": "status", "task_id": "task-7" });
-    let verdicts = verdicts_of(&mut guard, "bg", &status, 6);
+    let verdicts = verdicts_of(&mut guard, "wait", &status, 6);
     assert_eq!(
         warnings(&verdicts).len(),
         1,
         "a status poll leaves one reminder: {verdicts:?}"
     );
-    assert_never_refused_or_stopped(&verdicts, "bg status");
+    assert_never_refused_or_stopped(&verdicts, "wait status");
 }
 
 /// A remote tool that writes is not a status reader either.
@@ -613,7 +613,7 @@ fn a_cycle_of_polls_warns_once_and_keeps_running() {
 
     let mut verdicts = Vec::new();
     for _ in 0..5 {
-        verdicts.push(guard.record_and_decide("bg", &status));
+        verdicts.push(guard.record_and_decide("wait", &status));
         verdicts.push(guard.record_and_decide("bash_output", &output));
     }
 
@@ -623,7 +623,7 @@ fn a_cycle_of_polls_warns_once_and_keeps_running() {
     );
     match &verdicts[5] {
         LoopGuardVerdict::Warn(message) => {
-            assert!(message.contains("bg -> bash_output"), "{message}");
+            assert!(message.contains("wait -> bash_output"), "{message}");
             assert!(message.contains("will not refuse"), "{message}");
         }
         other => panic!("the third repetition must leave one reminder, got {other:?}"),
@@ -646,13 +646,13 @@ fn a_cycle_with_a_non_poll_member_still_escalates() {
 
     let mut verdicts = Vec::new();
     for _ in 0..3 {
-        verdicts.push(guard.record_and_decide("bg", &status));
+        verdicts.push(guard.record_and_decide("wait", &status));
         verdicts.push(guard.record_and_decide("bash", &shell));
     }
 
     assert!(matches!(verdicts[5], LoopGuardVerdict::Warn(_)), "{verdicts:?}");
     assert!(matches!(
-        guard.record_and_decide("bg", &status),
+        guard.record_and_decide("wait", &status),
         LoopGuardVerdict::Refuse(_)
     ));
     assert!(matches!(
@@ -669,7 +669,7 @@ fn polls_before_a_repeated_read_do_not_soften_it() {
     let mut guard = LoopGuard::new();
     let poll = json!({ "action": "status", "task_id": "task-7" });
     for _ in 0..5 {
-        guard.record_and_decide("bg", &poll);
+        guard.record_and_decide("wait", &poll);
     }
 
     let input = json!({ "file_path": "src/lib.rs" });
@@ -695,13 +695,13 @@ fn polls_before_a_repeated_read_do_not_soften_it() {
 fn reset_clears_the_poll_ladder() {
     let mut guard = LoopGuard::new();
     let poll = json!({ "action": "status", "task_id": "task-7" });
-    let verdicts = verdicts_of(&mut guard, "bg", &poll, 6);
+    let verdicts = verdicts_of(&mut guard, "wait", &poll, 6);
     assert_eq!(warnings(&verdicts).len(), 1, "{verdicts:?}");
 
     guard.reset();
     assert_eq!(guard.window_len(), 0);
 
-    let verdicts = verdicts_of(&mut guard, "bg", &poll, 3);
+    let verdicts = verdicts_of(&mut guard, "wait", &poll, 3);
     assert!(
         matches!(verdicts[2], LoopGuardVerdict::Warn(_)),
         "a fresh turn warns again instead of staying silent: {verdicts:?}"
@@ -784,7 +784,7 @@ fn consecutive_polls_are_capped_and_the_cap_ends_the_turn() {
     let mut guard = LoopGuard::new();
     let poll = json!({ "action": "status", "task_id": "task-7" });
 
-    let verdicts = verdicts_of(&mut guard, "bg", &poll, 25);
+    let verdicts = verdicts_of(&mut guard, "wait", &poll, 25);
 
     // Todo 29 holds: four identical polls are ordinary waiting, and the ladder
     // still never refuses one.
@@ -801,7 +801,7 @@ fn consecutive_polls_are_capped_and_the_cap_ends_the_turn() {
             assert!(message.contains("Loop guard ended the turn"), "{message}");
             assert!(message.contains("cap is 24"), "the notice names the cap: {message}");
             assert!(message.contains("25 times"), "the notice names the count: {message}");
-            assert!(message.contains("\"bg\""), "the notice names the tool: {message}");
+            assert!(message.contains("\"wait\""), "the notice names the tool: {message}");
         }
         other => panic!("the 25th consecutive poll must end the turn, got {other:?}"),
     }
@@ -817,7 +817,7 @@ fn the_polling_cap_counts_polls_whose_input_changes() {
     let mut verdicts = Vec::new();
     for index in 0..25 {
         let poll = json!({ "action": "status", "task_id": format!("task-{index}") });
-        verdicts.push(guard.record_and_decide("bg", &poll));
+        verdicts.push(guard.record_and_decide("wait", &poll));
     }
 
     assert_never_refused_or_stopped(&verdicts[..24], "polls with distinct targets");
@@ -835,7 +835,7 @@ fn a_non_polling_call_resets_the_consecutive_poll_count() {
     let mut guard = LoopGuard::new();
     let poll = json!({ "action": "status", "task_id": "task-7" });
 
-    let before = verdicts_of(&mut guard, "bg", &poll, 24);
+    let before = verdicts_of(&mut guard, "wait", &poll, 24);
     assert_never_refused_or_stopped(&before, "polls up to the cap");
 
     let read = json!({ "file_path": "src/lib.rs" });
@@ -844,10 +844,10 @@ fn a_non_polling_call_resets_the_consecutive_poll_count() {
     // The allowance starts over, which is what proves the count was cleared
     // rather than merely not yet spent: the next poll is the first of a new run,
     // and the run's own 25th poll still ends the turn.
-    let after = verdicts_of(&mut guard, "bg", &poll, 24);
+    let after = verdicts_of(&mut guard, "wait", &poll, 24);
     assert_never_refused_or_stopped(&after, "polls after real work");
     assert!(
-        matches!(guard.record_and_decide("bg", &poll), LoopGuardVerdict::Stop(_)),
+        matches!(guard.record_and_decide("wait", &poll), LoopGuardVerdict::Stop(_)),
         "the fresh run must spend its own full allowance and then stop"
     );
 }
@@ -859,12 +859,12 @@ fn the_polling_cap_clears_at_the_turn_boundary() {
     let mut guard = LoopGuard::new();
     let poll = json!({ "action": "status", "task_id": "task-7" });
 
-    let verdicts = verdicts_of(&mut guard, "bg", &poll, 25);
+    let verdicts = verdicts_of(&mut guard, "wait", &poll, 25);
     assert!(matches!(verdicts[24], LoopGuardVerdict::Stop(_)), "{verdicts:?}");
 
     guard.reset();
 
-    let verdicts = verdicts_of(&mut guard, "bg", &poll, 4);
+    let verdicts = verdicts_of(&mut guard, "wait", &poll, 4);
     assert_never_refused_or_stopped(&verdicts, "the next turn's polls");
     assert_eq!(warnings(&verdicts).len(), 1, "{verdicts:?}");
 }
@@ -902,7 +902,7 @@ fn verdict_sequence(verdicts: &[LoopGuardVerdict]) -> String {
 /// Todo 36 / IS-8: the cycle exemption is not "alternating two targets is
 /// always fine". It applies only when every member of the cycle has a distinct
 /// `target_identity`, and only `read`, `lsp_diagnostics`, `bash_output`,
-/// `task_output` and `bg` supply one. The same shape - two distinct targets,
+/// `task_output` and `wait` supply one. The same shape - two distinct targets,
 /// three repetitions - must therefore fire for `ls` and stay clean for `read`.
 /// That difference is the documented boundary: widening `target_identity` to
 /// `ls` breaks the first half, and dropping `read`'s target breaks the second.

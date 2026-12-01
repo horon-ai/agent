@@ -35,7 +35,7 @@ In the terminal client a skill read shows as `✓ Read skill://<name>`.
 | --- | --- |
 | See every skill and where it came from | `horon skills list [--json]` |
 | Install from a repository | `horon skills install <source> [--ref REF] [--name NAME] --approve` (`https://`, `ssh://`, `file://`, `user@host:path`, or a local folder; plain `http://` and `git://` are refused) |
-| Let the model write one | `skill_manage` `create`, `update`, `delete`, `install`; these touch only `~/.horon/managed-skills` |
+| Let the model write one | `manage_skill` `create`, `update`, `delete`, `install`; these touch only `~/.horon/managed-skills` |
 | A project skill for everyone in the repo | Commit `./.horon/skills/<name>/SKILL.md` |
 
 `create`, `update` and `install` need `[tools] managed_skills = true`; plan mode refuses all writing actions. A list over 48 KiB drops descriptions first, then names; skipped skills stay usable by name.

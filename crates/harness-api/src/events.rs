@@ -297,7 +297,7 @@ pub enum ApiEvent {
     /// only "still working".
     BackgroundProgress {
         session_id: String,
-        /// The `bg` task id, so a client can key one bar per task.
+        /// The `wait` task id, so a client can key one bar per task.
         task_id: String,
         /// Human label for the work, e.g. `bash` or `Model list refresh`.
         label: String,

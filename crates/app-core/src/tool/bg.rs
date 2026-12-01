@@ -152,7 +152,7 @@ fn resolve_action(params: &BgInput) -> Result<String> {
     }
 
     Err(anyhow::anyhow!(
-        "Missing required bg action. Use one of: list, status, output, tail, cancel, cleanup, retention, delivery, subscribe, wait. For example: bg action=\"wait\"."
+        "Missing required wait action. Use one of: list, status, output, tail, cancel, cleanup, retention, delivery, subscribe, wait. For example: wait action=\"wait\"."
     ))
 }
 
@@ -323,7 +323,7 @@ fn output_preview(output: &str, tail: Option<usize>) -> (String, bool) {
     if output.len() > MAX_OUTPUT_BYTES {
         (
             format!(
-                "{}...\n\n(Output truncated. Use `read` tool on the output file for full content, or `bg action=\"tail\"` for recent lines.)",
+                "{}...\n\n(Output truncated. Use `read` tool on the output file for full content, or `wait action=\"tail\"` for recent lines.)",
                 crate::util::truncate_str(output, MAX_OUTPUT_BYTES)
             ),
             true,
@@ -449,7 +449,7 @@ async fn resolve_task_ids(
     match tasks.as_slice() {
         [task] => Ok(vec![task.task_id.clone()]),
         [] => Err(anyhow::anyhow!(
-            "task_id is required for {} action unless exactly one matching running task exists in this session. Try `bg action=\"list\" status_filter=\"running\" session_only=true` or pass latest=true.",
+            "task_id is required for {} action unless exactly one matching running task exists in this session. Try `wait action=\"list\" status_filter=\"running\" session_only=true` or pass latest=true.",
             action
         )),
         _ => Err(anyhow::anyhow!(
@@ -521,7 +521,7 @@ async fn wait_many_polling(
 #[async_trait]
 impl Tool for BgTool {
     fn name(&self) -> &str {
-        "bg"
+        "wait"
     }
 
     fn description(&self) -> &str {
@@ -577,7 +577,7 @@ impl Tool for BgTool {
             "list" => {
                 let tasks = filtered_tasks(manager, &ctx, &params, false).await;
                 if tasks.is_empty() {
-                    return Ok(ToolOutput::new("No matching background tasks found.").with_title("bg list"));
+                    return Ok(ToolOutput::new("No matching background tasks found.").with_title("wait list"));
                 }
 
                 let mut output = String::from("Background Tasks:\n\n");
@@ -612,7 +612,7 @@ impl Tool for BgTool {
                     ));
                 }
 
-                Ok(ToolOutput::new(output).with_title("bg list").with_metadata(json!({
+                Ok(ToolOutput::new(output).with_title("wait list").with_metadata(json!({
                     "tasks": tasks.iter().map(|task| task_metadata(manager, task)).collect::<Vec<_>>(),
                     "count": tasks.len(),
                 })))
@@ -643,7 +643,7 @@ impl Tool for BgTool {
                     }
                     tasks.push(task);
                 }
-                Ok(ToolOutput::new(output).with_title("bg status").with_metadata(json!({
+                Ok(ToolOutput::new(output).with_title("wait status").with_metadata(json!({
                     "tasks": tasks.iter().map(|task| task_metadata(manager, task)).collect::<Vec<_>>(),
                     "task": tasks.first().map(|task| task_metadata(manager, task)),
                 })))
@@ -667,7 +667,7 @@ impl Tool for BgTool {
                 let (rendered, truncated) = output_preview(&output, tail);
                 let status = manager.status(&task_id).await;
                 Ok(ToolOutput::new(rendered)
-                    .with_title(format!("bg {} {}", action, task_id))
+                    .with_title(format!("wait {} {}", action, task_id))
                     .with_metadata(json!({
                         "task_id": task_id,
                         "task": status.as_ref().map(|task| task_metadata(manager, task)),
@@ -684,7 +684,7 @@ impl Tool for BgTool {
                 let grace = Duration::from_millis(params.graceful_timeout_ms.unwrap_or(400));
                 match manager.cancel_with_grace(&task_id, grace).await? {
                     true => Ok(ToolOutput::new(format!("Task {} cancelled.", task_id))
-                        .with_title(format!("bg cancel {}", task_id))
+                        .with_title(format!("wait cancel {}", task_id))
                         .with_metadata(
                             json!({"task_id": task_id, "cancelled": true, "graceful_timeout_ms": grace.as_millis()}),
                         )),
@@ -704,7 +704,7 @@ impl Tool for BgTool {
                     max_age,
                     result.skipped_running_files
                 ))
-                .with_title("bg cleanup")
+                .with_title("wait cleanup")
                 .with_metadata(json!({
                     "removed_files": result.removed_files,
                     "matched_files": result.matched_files,
@@ -718,7 +718,7 @@ impl Tool for BgTool {
             "retention" => {
                 let result = manager.enforce_artifact_budget().await;
                 Ok(ToolOutput::new(format_retention_report(&result))
-                    .with_title("bg retention")
+                    .with_title("wait retention")
                     .with_metadata(json!({
                         "policy": result.policy.as_str(),
                         "removed_files": result.removed_files,
@@ -758,7 +758,7 @@ impl Tool for BgTool {
                             task.wake,
                             stall_line
                         ))
-                        .with_title(format!("bg delivery {}", task_id))
+                        .with_title(format!("wait delivery {}", task_id))
                         .with_metadata(json!({
                             "task_id": task.task_id,
                             "task": task_metadata(manager, &task),
@@ -846,7 +846,7 @@ impl Tool for BgTool {
                         ));
                     }
                     return Ok(ToolOutput::new(output)
-                        .with_title("bg wait multiple")
+                        .with_title("wait multiple")
                         .with_metadata(json!({
                             "wait_reason": reason,
                             "wait_mode": mode,
@@ -890,7 +890,7 @@ impl Tool for BgTool {
                                 "Background task stall watchdog fired: no output or progress for its stall window. The task is still running; inspect it and decide whether to keep waiting or cancel.\n\n".to_string()
                             }
                             background::BackgroundTaskWaitReason::Timeout => format!(
-                                "No terminal event before max wait of {}s. Check again with `bg action=\"wait\" task_id=\"{}\"` or inspect status/output.\n\n",
+                                "No terminal event before max wait of {}s. Check again with `wait action=\"wait\" task_id=\"{}\"` or inspect status/output.\n\n",
                                 capped_wait, task_id
                             ),
                         };
@@ -926,7 +926,7 @@ impl Tool for BgTool {
                         }
 
                         Ok(ToolOutput::new(output)
-                            .with_title(format!("bg wait {}", task_id))
+                            .with_title(format!("wait {}", task_id))
                             .with_metadata(json!({
                                 "task_id": task.task_id,
                                 "task": task_metadata(manager, &task),
@@ -1061,7 +1061,7 @@ mod tests {
         }))?;
 
         let err = resolve_action(&params).expect_err("action should be required");
-        assert!(err.to_string().contains("Missing required bg action"), "err={err:?}");
+        assert!(err.to_string().contains("Missing required wait action"), "err={err:?}");
         Ok(())
     }
 }

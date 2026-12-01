@@ -290,9 +290,9 @@ fn deferred_mcp_surfaces_follow_umbrella_and_per_tool_filters() {
 
 #[test]
 fn test_resolve_skill_aliases_to_skill_manage() {
-    assert_eq!(Registry::resolve_tool_name("skill"), "skill_manage");
-    assert_eq!(Registry::resolve_tool_name("Skill"), "skill_manage");
-    assert_eq!(Registry::resolve_tool_name("skill_manage"), "skill_manage");
+    assert_eq!(Registry::resolve_tool_name("skill"), "manage_skill");
+    assert_eq!(Registry::resolve_tool_name("Skill"), "manage_skill");
+    assert_eq!(Registry::resolve_tool_name("manage_skill"), "manage_skill");
 }
 
 struct BareSchemaTool;
