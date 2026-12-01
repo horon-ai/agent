@@ -21,7 +21,7 @@ use crate::config::CORE_TOOL_PROFILE;
 /// pinned to the listed tier here so the count does not depend on the host's
 /// PATH.
 const CORE_STATIC_BYTES: usize = 2524;
-const CORE_STATIC_SHA256: &str = "cc264f973a3b1763586f83372c95774996ef6ffd58ce6f62777204e990eaf186";
+const CORE_STATIC_SHA256: &str = "751aa3f2675f7149c5d421aaca8e5281fcf2e0f6b41addc2e8c059ac2c0366a2";
 
 /// The pin session names `eval`'s tier, so a host with no Python on PATH and a
 /// host with one produce the same prefix.

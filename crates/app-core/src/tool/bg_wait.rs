@@ -288,16 +288,14 @@ fn timeout_output(pending: &Pending, request: &WaitRequest) -> ToolOutput {
             text.push_str(&format!("- child {child_id} · running\n"));
         }
     }
-    ToolOutput::new(text)
-        .with_title("wait timeout")
-        .with_metadata(json!({
-            "wait_reason": "timeout",
-            "timed_out": true,
-            "max_wait_seconds": seconds,
-            "pending_task_ids": pending.running_tasks,
-            "pending_child_session_ids": pending.running_children,
-            "sources": request.sources.names(),
-        }))
+    ToolOutput::new(text).with_title("wait timeout").with_metadata(json!({
+        "wait_reason": "timeout",
+        "timed_out": true,
+        "max_wait_seconds": seconds,
+        "pending_task_ids": pending.running_tasks,
+        "pending_child_session_ids": pending.running_children,
+        "sources": request.sources.names(),
+    }))
 }
 
 /// Block until the first selected event, the deadline, or an interrupt.
