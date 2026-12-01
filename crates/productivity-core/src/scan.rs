@@ -358,6 +358,7 @@ fn canonical_tool_name(name: &str) -> &str {
         "todowrite" => "todo",
         "websearch" => "web_search",
         "skill_manage" => "manage_skill",
+        "bg" => "wait",
         other => other,
     }
 }
