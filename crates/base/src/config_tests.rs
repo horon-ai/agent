@@ -318,36 +318,36 @@ browser = "essential"
 }
 
 #[test]
-fn edit_mode_honors_the_legacy_hashline_edit_switch_only_when_unset() {
+fn edit_mode_honors_the_former_hashline_edit_switch_only_when_unset() {
     let parse = |text: &str| -> Config { toml::from_str(text).expect("edit mode config should parse") };
     // A config written when hashline editing was its own tool keeps the form it
     // had: turning that tool off meant exact replacement.
-    for legacy_off in [
+    for former_off in [
         "[tools]\nhashline_edit = false\n",
         "[tools]\ndisabled = [\"hashline_edit\"]\n",
         "[tools.load_mode]\nhashline_edit = \"off\"\n",
     ] {
-        assert_eq!(parse(legacy_off).tools.edit_mode(), EditMode::Replace, "{legacy_off}");
+        assert_eq!(parse(former_off).tools.edit_mode(), EditMode::Replace, "{former_off}");
     }
     assert_eq!(
         parse("[tools]\nhashline_edit = true\n").tools.edit_mode(),
         EditMode::Hashline
     );
-    // An explicit mode wins over the legacy switch.
+    // An explicit mode wins over the former switch.
     assert_eq!(
         parse("[tools]\nhashline_edit = false\nedit_mode = \"hashline\"\n")
             .tools
             .edit_mode(),
         EditMode::Hashline
     );
-    // Removing the legacy name never removes `edit` itself.
+    // Removing the former name never removes `edit` itself.
     let cfg = parse("[tools]\nprofile = \"core\"\ndisabled = [\"hashline_edit\"]\n");
     let allowed = cfg
         .tools
         .selection_with_ambient(&crate::config::AmbientConfig::default())
         .allowed_tools
         .expect("the core profile has an allow-list");
-    assert!(allowed.contains("edit"), "disabling the legacy name must keep `edit`");
+    assert!(allowed.contains("edit"), "disabling the former name must keep `edit`");
     assert!(toml::from_str::<Config>("[tools]\nedit_mode = \"sloppy\"\n").is_err());
 }
 

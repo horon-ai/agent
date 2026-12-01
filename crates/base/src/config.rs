@@ -29,7 +29,7 @@ use std::time::{Duration, Instant, SystemTime};
 mod artifact_output;
 pub use artifact_output::ArtifactOutputConfig;
 mod edit_mode;
-pub use edit_mode::{EditMode, LEGACY_HASHLINE_EDIT_TOOL};
+pub use edit_mode::{EditMode, FORMER_HASHLINE_EDIT_TOOL};
 mod tool_surface;
 use tool_surface::is_core_reachable;
 pub use tool_surface::{CORE_DISCOVERABLE_TOOLS, CORE_TOOLS, ESSENTIAL_TOOLS};
@@ -845,10 +845,10 @@ pub struct ToolConfig {
     pub bash_pty: BashPtyMode,
     /// Grammar of the `edit` tool: `hashline` (default) or `replace`. `None`
     /// means the operator named none; [`ToolConfig::edit_mode`] then honors
-    /// the legacy `hashline_edit` switch.
+    /// the former `hashline_edit` switch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit_mode: Option<EditMode>,
-    /// Legacy switch from when hashline editing was its own tool. `false`, or
+    /// Former switch from when hashline editing was its own tool. `false`, or
     /// `hashline_edit` named in `disabled` or turned `off` in `load_mode`,
     /// selects `replace` when `edit_mode` is unset. On by default.
     pub hashline_edit: bool,
@@ -1188,7 +1188,7 @@ impl ToolConfig {
 /// reads it instead.
 fn normalized_tool_name(name: &str) -> &str {
     let name = name.trim().trim_matches('"');
-    if name == LEGACY_HASHLINE_EDIT_TOOL {
+    if name == FORMER_HASHLINE_EDIT_TOOL {
         return name;
     }
     horon_agent_tool_types::resolve_tool_name(name)

@@ -422,7 +422,7 @@ async fn read_hashline_format() {
 #[tokio::test]
 async fn read_default_output_is_byte_identical_to_legacy() {
     let expected = "    1\talpha\n    2\tbeta\n    3\tgamma\n";
-    // `hashline: false` keeps the legacy listing; omitted, it follows `edit_mode`.
+    // `hashline: false` keeps the plain listing; omitted, it follows `edit_mode`.
     assert_eq!(read_fixture("alpha\nbeta\ngamma\n", json!({})).await, expected);
     assert_eq!(
         read_fixture("alpha\nbeta\ngamma\n", json!({"hashline": null})).await,

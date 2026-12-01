@@ -12,7 +12,7 @@ use serde_json::Value;
 /// The fields only the replace form has; any of them selects it.
 const REPLACE_FIELDS: &[&str] = &["edits", "old_string", "new_string"];
 
-/// The mode `[tools] edit_mode` (or its legacy switch) selects.
+/// The mode `[tools] edit_mode` (or its former switch) selects.
 pub(super) fn configured_mode() -> EditMode {
     crate::config::config().tools.edit_mode()
 }

@@ -4,7 +4,7 @@ use super::{LoadMode, ToolConfig};
 use serde::{Deserialize, Serialize};
 
 /// The tool hashline editing used to be, before it became an `edit` mode.
-pub const LEGACY_HASHLINE_EDIT_TOOL: &str = "hashline_edit";
+pub const FORMER_HASHLINE_EDIT_TOOL: &str = "hashline_edit";
 
 /// Which form the `edit` tool advertises.
 ///
@@ -49,14 +49,14 @@ impl ToolConfig {
         if let Some(mode) = self.edit_mode {
             return mode;
         }
-        let is_legacy = |name: &str| name.trim().trim_matches('"') == LEGACY_HASHLINE_EDIT_TOOL;
-        let legacy_off = !self.hashline_edit
-            || self.disabled.iter().any(|name| is_legacy(name))
+        let is_former = |name: &str| name.trim().trim_matches('"') == FORMER_HASHLINE_EDIT_TOOL;
+        let former_off = !self.hashline_edit
+            || self.disabled.iter().any(|name| is_former(name))
             || self
                 .load_mode
                 .iter()
-                .any(|(name, mode)| *mode == LoadMode::Off && is_legacy(name));
-        if legacy_off {
+                .any(|(name, mode)| *mode == LoadMode::Off && is_former(name));
+        if former_off {
             EditMode::Replace
         } else {
             EditMode::Hashline
