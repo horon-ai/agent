@@ -17,11 +17,12 @@ use crate::config::CORE_TOOL_PROFILE;
 /// The `core`-profile static prompt of a session with no prompt files, as the
 /// `prompt` measurement reports it. The eager-set trim that took it to 1,322 B
 /// still applies; opening the default surface added one index row per newly
-/// reachable tool, which is where the current count comes from. `eval` is
+/// reachable tool, and folding `hashline_edit` into `edit` removed one, which
+/// is where the current count comes from. `eval` is
 /// pinned to the listed tier here so the count does not depend on the host's
 /// PATH.
-const CORE_STATIC_BYTES: usize = 2524;
-const CORE_STATIC_SHA256: &str = "751aa3f2675f7149c5d421aaca8e5281fcf2e0f6b41addc2e8c059ac2c0366a2";
+const CORE_STATIC_BYTES: usize = 2449;
+const CORE_STATIC_SHA256: &str = "b8f62513b8c9046542b4dc9432d79dd7a9badb8e8a371fd1ceabeeb25a8d1ea3";
 
 /// The pin session names `eval`'s tier, so a host with no Python on PATH and a
 /// host with one produce the same prefix.

@@ -46,7 +46,7 @@ pub const CORE_TOOLS: &[&str] = &[
 /// The default surface is open: these join the `core` allow-list beside
 /// [`CORE_TOOLS`] and are listed in the session's system prompt instead of
 /// paying for their schemas in the cached prefix. Each one is still gated by the
-/// switch that registers it (`eval`, `redo`, `hashline_edit`, `ast_tools`,
+/// switch that registers it (`eval`, `redo`, `ast_tools`,
 /// `lsp`, `context_notes`, `checkpoint`, `codemode`, and the model roles
 /// `generate_image` needs), by `[tools] disabled`, and
 /// by `[tools.load_mode]`, so any of them can be removed without touching the
@@ -64,7 +64,6 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "eval",
     "generate_image",
     "goal",
-    "hashline_edit",
     "horon",
     "lsp",
     "memory",

@@ -39,8 +39,9 @@ struct ReadInput {
     offset: Option<usize>,
     #[serde(default)]
     limit: Option<usize>,
+    /// `None` takes the default the edit mode sets; see [`ReadInput::hashline`].
     #[serde(default)]
-    hashline: bool,
+    hashline: Option<bool>,
     /// Print the requested lines even when an earlier read already returned
     /// them unchanged.
     #[serde(default)]
@@ -58,6 +59,16 @@ struct NormalizedReadRange {
     offset: usize,
     limit: usize,
     style: ReadRangeStyle,
+}
+
+impl ReadInput {
+    /// Whether lines carry `edit` anchors: the call's own choice, else on
+    /// exactly when `edit` advertises its hashline form, so the anchors it
+    /// asks for are already in the listing.
+    fn hashline(&self) -> bool {
+        self.hashline
+            .unwrap_or_else(|| crate::config::config().tools.edit_mode() == crate::config::EditMode::Hashline)
+    }
 }
 
 fn normalize_read_range(params: &ReadInput) -> Result<NormalizedReadRange> {
@@ -167,7 +178,11 @@ impl Tool for ReadTool {
                 },
                 "hashline": {
                     "type": "boolean",
-                    "description": "Prefix lines with an edit anchor: `{line:>5}#{tag}:{text}`. Default false."
+                    "description": if crate::config::config().tools.edit_mode() == crate::config::EditMode::Hashline {
+                        "Prefix lines with an edit anchor: `{line:>5}#{tag}:{text}`. Default true."
+                    } else {
+                        "Prefix lines with an edit anchor: `{line:>5}#{tag}:{text}`. Default false."
+                    }
                 },
                 "full": {
                     "type": "boolean",
@@ -330,19 +345,22 @@ impl Tool for ReadTool {
             return Ok(ToolOutput::new(repeated.output));
         }
 
-        let summary = if matches!(selector, Selector::None) && !explicit_range && !params.hashline && !params.full {
-            structural_summary(&content, &authored_path, &path)
-        } else {
-            None
-        };
+        // Only an explicit `hashline: true` opts out of the outline: the default
+        // anchors exist for edits, and the outline names the ranges to read.
+        let summary =
+            if matches!(selector, Selector::None) && !explicit_range && params.hashline != Some(true) && !params.full {
+                structural_summary(&content, &authored_path, &path)
+            } else {
+                None
+            };
         // A structural outline elides bodies, so those lines never reached the
         // model and must not count as shown.
         let summarized = summary.is_some();
         let rendered = match summary {
             Some(rendered) => rendered,
             None => match range {
-                Some(range) => render_range(&content, range.offset, range.limit, params.hashline),
-                None => render_with_selector(&content, &selector, params.hashline)?,
+                Some(range) => render_range(&content, range.offset, range.limit, params.hashline()),
+                None => render_with_selector(&content, &selector, params.hashline())?,
             },
         };
         let mut output = rendered.body;
@@ -355,7 +373,7 @@ impl Tool for ReadTool {
                 &content,
                 (range.offset, rendered.last_line),
                 rendered.total_lines,
-                params.hashline,
+                params.hashline(),
                 edit_evidence,
                 previous,
             );
@@ -533,7 +551,7 @@ fn repeated_read_response(
     let total_lines = content.lines().count();
     if prev.hash == hash {
         let end = range.offset.saturating_add(range.limit).min(total_lines);
-        if prev.hashline != params.hashline || !prev.covers(range.offset, end) {
+        if prev.hashline != params.hashline() || !prev.covers(range.offset, end) {
             return None;
         }
         let avoided: usize = content
@@ -557,7 +575,7 @@ fn repeated_read_response(
 
     let snapshot_id = prev.snapshot_id?;
     let whole_file = range.offset == 0 && range.limit >= total_lines;
-    if !whole_file || params.hashline || content.len() > READ_SNAPSHOT_MAX_BYTES {
+    if !whole_file || params.hashline() || content.len() > READ_SNAPSHOT_MAX_BYTES {
         return None;
     }
     let old = artifacts::load(&ctx.session_id, snapshot_id).ok()?;
@@ -896,7 +914,7 @@ fn read_agent_url(params: &ReadInput, ctx: &ToolContext) -> Result<ToolOutput> {
         || params.start_line.is_some()
         || params.end_line.is_some()
         || params.limit.is_some()
-        || params.hashline
+        || params.hashline == Some(true)
     {
         return Err(crate::agent_result_cache::AgentUrlError::RangeNotApplicable.into());
     }

@@ -203,6 +203,9 @@ pub fn resolve_tool_name(name: &str) -> &str {
         // `multiedit` merged into `edit` (which accepts an `edits` array), and
         // `patch` merged into `apply_patch` (which accepts unified diffs).
         "multiedit" | "MultiEdit" | "multi_edit" => "edit",
+        // Hashline editing shipped as its own tool before it became an `edit`
+        // mode; `edit` still accepts that call shape.
+        "hashline_edit" => "edit",
         "patch" | "Patch" => "apply_patch",
         // The native grep tool was removed in favor of agentgrep, but models
         // still frequently call `grep` (and OAuth's `file_grep`). agentgrep's
@@ -258,6 +261,7 @@ mod tests {
         assert_eq!(resolve_tool_name("Edit"), "edit");
         assert_eq!(resolve_tool_name("multiedit"), "edit");
         assert_eq!(resolve_tool_name("MultiEdit"), "edit");
+        assert_eq!(resolve_tool_name("hashline_edit"), "edit");
         assert_eq!(resolve_tool_name("patch"), "apply_patch");
         assert_eq!(resolve_tool_name("Grep"), "agentgrep");
         assert_eq!(resolve_tool_name("Agent"), "subagent");

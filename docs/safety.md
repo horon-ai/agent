@@ -21,7 +21,7 @@ In the terminal client a parked call shows a prompt: `y` once, `a` always (for c
 | Guard | What it refuses |
 | --- | --- |
 | Destructive-command gate (`bash`) | Commands with a broad blast radius ask for a reasoned confirmation that a blind retry cannot satisfy; `/`, `$HOME`, credential stores and device nodes are never deleted |
-| Protected delete paths | `apply_patch`, `hashline_edit` and other deletes of protected paths |
+| Protected delete paths | `apply_patch`, `edit` with `delete: true` and other deletes of protected paths |
 | Workspace containment | File writes outside the workspace and `--add-dir` roots, including through `..` or symlinks |
 | Generated files | Writes to files marked generated (`[tools] block_auto_generated`) |
 | Network targets | `webfetch` to loopback or private addresses |

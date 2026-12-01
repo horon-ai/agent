@@ -29,7 +29,7 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 | `toolbox run needs args` | Put the tool's arguments inside `args`; from the next request that tool is also callable directly ([tools.md](tools.md)) |
 | `old_string not found` / found several times | Re-read the file; give more context or `replace_all: true` ([editing.md](editing.md)) |
 | `No files changed: the patch failed preflight.` | A hunk did not match; re-read and regenerate that hunk; nothing was written |
-| A stale hashline anchor | `read` again with `hashline: true` and use the new anchors |
+| A stale hashline anchor | `read` again (with `hashline: true` under `edit_mode = "replace"`) and use the new anchors |
 | `lsp` fails with a stderr tail | Install the language server and the project's toolchain ([search-and-web.md](search-and-web.md)) |
 | A web search returns nothing | Try another `engine` before concluding |
 | Output ends with an `artifact://` address | `read` that address with a line range |

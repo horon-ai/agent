@@ -103,7 +103,8 @@ image = "my-image-model"
 | --- | --- | --- |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | `[acp] profile` | `standard` | `extended`, `full` |
-| `[tools] redo`, `hashline_edit` | `true` | `false` |
+| `[tools] redo` | `true` | `false` |
+| `[tools] edit_mode` | `hashline` | `replace`; `HORON_AGENT_EDIT_MODE` overrides it for one process |
 | `[tools] ask_policy` | `recommended` | `error` |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC` overrides it per process |

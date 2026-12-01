@@ -885,7 +885,6 @@ async fn toolbox_list_names_the_listed_core_tools_under_core() {
         "conversation_search",
         "eval",
         "goal",
-        "hashline_edit",
         "horon",
         "irc",
         "lsp",

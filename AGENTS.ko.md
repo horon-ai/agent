@@ -97,7 +97,8 @@
 |---|---|---|
 |도구 프로필(`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`)|`core`|`full`, `acp`, `minimal`/`lite`, `none`|
 |`[acp] profile`|`standard`|`extended`, `full`|
-|`[tools] redo`, `hashline_edit`|`true`|`false`면 도구가 빠진다|
+|`[tools] redo`|`true`|`false`면 도구가 빠진다|
+|`[tools] edit_mode`|`hashline` (`edit`이 앵커 기반 `ops`를 광고하고, `read`가 기본으로 앵커를 출력)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE`가 한 프로세스에서 우선한다. 값이 없을 때 예전 `hashline_edit = false`, `disabled = ["hashline_edit"]`, `load_mode` `off`는 `replace`를 고른다. `edit`은 어느 mode에서든 두 형식을 모두 받는다|
 |`[tools] ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`|`true`|`false`면 도구가 빠진다|
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|

@@ -26,7 +26,6 @@ const KEEP: &[&str] = &[
     "eval",
     "generate_image",
     "goal",
-    "hashline_edit",
     "horon",
     "irc",
     "ls",

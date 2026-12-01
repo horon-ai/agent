@@ -26,7 +26,8 @@
 | --- | --- | --- |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | `[acp] profile` | `standard` | `extended`, `full` |
-| `[tools] redo`, `hashline_edit`, `codemode`, `lsp`, `ast_tools`, `context_notes`, `checkpoint` | `true` | `false` removes the tool |
+| `[tools] redo`, `codemode`, `lsp`, `ast_tools`, `context_notes`, `checkpoint` | `true` | `false` removes the tool |
+| `[tools] edit_mode` | `hashline`: `edit` takes anchored `ops`, and `read` prints anchors unless a call passes `hashline: false` | `replace`: `edit` takes `old_string`/`new_string`. `HORON_AGENT_EDIT_MODE` overrides it for one process; `edit` accepts both forms either way |
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC=0` removes it for one process |
 | `[tools] eval` | needs Python 3.10+ on `PATH`; each cell is approved like `bash` | `[tools] disabled = ["eval"]` |
 | `[tools] ask_policy` | `recommended` (an unanswered question takes the recommended option) | `error` (refuse; the model decides alone) |

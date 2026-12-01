@@ -251,10 +251,14 @@ ask_policy = "recommended"
 # `redo`: expose the tool that re-applies the mutation the last `undo` removed.
 # `undo` is always available; this adds the reverse direction.
 redo = true
-# `hashline_edit`: replaces line spans named by the anchors `read` emits with
-# `hashline: true`. Every anchor is checked against the file before any write, so
-# a stale anchor refuses the whole call.
-hashline_edit = true
+# Grammar of the `edit` tool. "hashline" (default) replaces line spans named by
+# the anchors `read` prints by default in this mode; every anchor is checked
+# against the file before any write, so a stale anchor refuses the whole call.
+# "replace" replaces exact `old_string` text with `new_string`, and `read` prints
+# plain numbered lines unless a call asks for `hashline: true`. `edit` accepts
+# both forms in either mode; this picks the one the model is shown.
+# HORON_AGENT_EDIT_MODE overrides it for one process.
+edit_mode = "hashline"
 # `ast_grep`/`ast_edit`: structural search and rewrite over tree-sitter grammars
 # (rust, typescript, tsx, javascript, python, go). `ast_edit` previews a unified
 # diff unless `expected_replacements` is given, so a preview never touches a

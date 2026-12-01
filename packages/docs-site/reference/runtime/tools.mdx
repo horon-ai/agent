@@ -267,7 +267,7 @@ result, described in `packages/docs-site/reference/protocol/harness-api.mdx`.
 
 ## Edit safety
 
-A tool that writes a file records before and after snapshots of that call's changes in the edit journal once the write succeeds. `undo` reverts the most recent unit, and `redo` re-applies the unit the last `undo` removed. `read`'s hashline anchors and `hashline_edit` tag line contents so an edit can name target lines. This document describes the scope and limits of that behaviour in the current tree.
+A tool that writes a file records before and after snapshots of that call's changes in the edit journal once the write succeeds. `undo` reverts the most recent unit, and `redo` re-applies the unit the last `undo` removed. `read`'s hashline anchors tag line contents so an `edit` call in its hashline form can name target lines. This document describes the scope and limits of that behaviour in the current tree.
 
 ### The journal
 
@@ -324,15 +324,16 @@ The Codex envelope (`*** Begin Patch`) is preflighted the same way (`crates/app-
 
 ### hashline anchors
 
-Passing `hashline: true` to `read` prefixes each line with `{line:>5}#{tag}:{body}` (`crates/app-core/src/tool/read.rs:165`). The tag is the first two bytes of the line's SHA-256 written as four lowercase hex digits (`crates/edit-safety/src/hashline.rs:27` `tag_for`). A 16-bit value is not a cryptographic commitment; it is a cheap marker for the line the model read.
+`read` prefixes each line with `{line:>5}#{tag}:{body}` when the call passes `hashline: true`, or omits `hashline` while `[tools] edit_mode` is `hashline`, the default (`crates/app-core/src/tool/read.rs:64` `ReadInput::hashline`). The tag is the first two bytes of the line's SHA-256 written as four lowercase hex digits (`crates/edit-safety/src/hashline.rs:27` `tag_for`). A 16-bit value is not a cryptographic commitment; it is a cheap marker for the line the model read.
 
 - A line longer than 2000 bytes is cut and receives the `----` tag (`read_selector.rs:15` `MAX_LINE_LEN`). That anchor names no content, so it cannot be used for an edit.
-- `hashline_edit` is registered when `[tools] hashline_edit = true`, which is the default. A `core` session reaches it through `toolbox`; `[tools.load_mode] hashline_edit = "essential"` sends it eagerly instead.
-- Input is `file_path` plus an `ops` array. Each op has `start_anchor`, an optional `end_anchor`, and `new_text`.
+- Hashline editing is a form of `edit`, not a tool of its own. `[tools] edit_mode` (`hashline` by default, or `replace`; `HORON_AGENT_EDIT_MODE` for one process) picks the schema and description `edit` is sent with (`crates/base/src/config/edit_mode.rs` `ToolConfig::edit_mode`). With `edit_mode` unset, a legacy `hashline_edit = false`, `disabled = ["hashline_edit"]` or `[tools.load_mode] hashline_edit = "off"` selects `replace`, and none of them removes `edit`.
+- `edit` accepts both forms in either mode: a call that fills `ops`, `move_to` or `delete` takes the hashline path, one that fills `old_string`, `new_string` or `edits` takes exact replacement, and one that fills both is refused (`crates/app-core/src/tool/edit_form.rs` `call_form`). A call to the former name `hashline_edit` resolves to `edit` (`crates/tool-types/src/lib.rs` `resolve_tool_name`), so stored sessions replay unchanged.
+- Hashline input is `file_path` plus an `ops` array. Each op has `start_anchor`, an optional `end_anchor`, and `new_text`.
 - `ops` may be omitted when the call names a file-level effect: `delete: true` removes the file, and `move_to: "<path>"` writes the file's final content to that path and then removes the source. Both run after any line ops, in the same call and the same mutation unit, so one `undo` restores the old content and the old path.
 - A move refuses an existing destination instead of overwriting it; `apply_patch` remains the way to replace a destination deliberately. `move_to` and `delete` cannot be combined. An empty `move_to` or `end_anchor` (`""` or only spaces) is read as omitted.
 - The path policy and the generated-file guard apply to the source and to the move destination, and `delete` also passes the protected-path check.
-- Every anchor is checked against the current on-disk content first. One stale anchor refuses the whole call and writes nothing (`crates/app-core/src/tool/hashline_edit.rs:249` `resolve_ops`).
+- Every anchor is checked against the current on-disk content first. One stale anchor refuses the whole call and writes nothing (`crates/app-core/src/tool/hashline_edit.rs:242` `resolve_ops`).
 - Line numbers start at 1, spans move downward only, and overlapping spans are refused.
 - An empty `new_text` deletes the span. A single trailing newline counts as a separator rather than content.
 - The write path matches `edit`: per-path locking, one mutation unit, and the same file-touch events.
@@ -424,7 +425,7 @@ When `write` creates a new file whose content starts with `#!`, it also grants t
 - Permissions change only on creation. Overwriting an existing file keeps that file's mode, because the owner set the mode and this call changed only the content.
 - The target mode is the creation mode plus the execute bit. The creation mode is `0o666 & !umask`, so the execute bit is added only for readable classes. With umask 022, 644 becomes 755; with 077, 600 becomes 700 (`script_mode`).
 - `umask()` is never called. That value is process-wide and would race another thread creating a file. Instead the mode of the just-created file is read and the execute bit is computed from it.
-- It applies to creation only. Content written to the ACP client buffer does not exist on disk, so no execute bit is touched, and `edit`, `apply_patch`, and `hashline_edit` are unchanged.
+- It applies to creation only. Content written to the ACP client buffer does not exist on disk, so no execute bit is touched, and `edit` and `apply_patch` are unchanged.
 - The result body gains a sentence saying the file was made executable. It is absent when permissions were not changed.
 - Windows has no execute bit, so nothing happens. The same-named function under `#[cfg(not(unix))]` returns `false`.
 
@@ -878,7 +879,7 @@ A call given `accept_large_output: true` and `read`'s text files are not condens
 
 Set `[tools] read_default_limit = 300` to change the default page size for `read` without an explicit `limit` or end line. The default is 5,000 lines. Configured values are clamped to 1–5,000. Explicit `limit` values must be `1` or greater (`limit = 0` is refused). Explicit limits, line ranges, and path selectors keep their own behavior. A partial page reports where to continue.
 
-Normal-mode mutating file tools (`write`, `edit`, `apply_patch`, `replace`, `hashline_edit`, `patch`) enforce canonical workspace containment (including granted `--add-dir` roots) across `..` segments and symbolic links, and `webfetch` rejects loopback, private, link-local/metadata, reserved IPs, `.localhost`/`.local`/`.internal` hostnames, and DNS-resolved or redirected private targets.
+Normal-mode mutating file tools (`write`, `edit`, `apply_patch`, `replace`, `patch`) enforce canonical workspace containment (including granted `--add-dir` roots) across `..` segments and symbolic links, and `webfetch` rejects loopback, private, link-local/metadata, reserved IPs, `.localhost`/`.local`/`.internal` hostnames, and DNS-resolved or redirected private targets.
 
 ### Markdown heading outlines
 
@@ -902,7 +903,7 @@ Reading a file that was already read in the same session compares content hashes
 
 - When the content matches and the requested lines are inside a range already shown, the body is replaced by one line: `[read: <path> lines a-b are unchanged since your earlier read (tool call <id>) ...]`.
 - When the content changed, the earlier read covered the whole file, and this read also covers the whole file, a unified diff against the earlier read is returned. If the diff is larger than 40% of the file, the whole file is sent. The baseline snapshot is kept only for files up to 1 MiB and is not readable through `artifact://`.
-- `full: true` always sends the body. When the `hashline` format differs from the earlier read, it is rendered again.
+- `full: true` always sends the body. When the `hashline` format differs from the earlier read, it is rendered again. A hashline read of a changed file is sent whole rather than as a diff, because a diff carries no anchors; under the default `edit_mode` that is every read that omits `hashline`.
 - Applying compaction, rewinding or editing the conversation, urgent truncation, aging old results, and ending the session all drop that session's records. The deduplication is only correct while the earlier output is still in the context.
 - Python cell reads bypass these records. Python receives the result directly and decides what to print into the model context.
 

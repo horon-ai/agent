@@ -28,6 +28,7 @@ mod context_notes;
 mod conversation_search;
 pub mod diagnostics_list;
 mod edit;
+mod edit_form;
 mod edit_stats;
 pub(crate) mod eval;
 mod file_diff;
@@ -906,9 +907,6 @@ impl Registry {
         Self::insert_tool(&mut tools_map, "ask", ask::AskTool::new());
         if undo::redo_enabled() {
             Self::insert_tool(&mut tools_map, "redo", undo::RedoTool::new());
-        }
-        if hashline_edit::enabled() {
-            Self::insert_tool(&mut tools_map, "hashline_edit", hashline_edit::HashlineEditTool::new());
         }
         if ast_tools::enabled() {
             Self::insert_tool(&mut tools_map, "ast_grep", ast_tools::AstGrepTool::new());

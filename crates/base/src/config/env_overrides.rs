@@ -46,6 +46,11 @@ impl Config {
         {
             self.tools.mcp_tools_token_threshold = parsed;
         }
+        if let Ok(v) = std::env::var("HORON_AGENT_EDIT_MODE")
+            && let Some(parsed) = crate::config::EditMode::parse(&v)
+        {
+            self.tools.edit_mode = Some(parsed);
+        }
         if let Ok(v) = std::env::var("HORON_AGENT_CODEMODE")
             && let Some(parsed) = parse_env_bool(&v)
         {
