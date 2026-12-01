@@ -335,7 +335,9 @@ fn edit_mode_honors_the_legacy_hashline_edit_switch_only_when_unset() {
     );
     // An explicit mode wins over the legacy switch.
     assert_eq!(
-        parse("[tools]\nhashline_edit = false\nedit_mode = \"hashline\"\n").tools.edit_mode(),
+        parse("[tools]\nhashline_edit = false\nedit_mode = \"hashline\"\n")
+            .tools
+            .edit_mode(),
         EditMode::Hashline
     );
     // Removing the legacy name never removes `edit` itself.

@@ -478,313 +478,311 @@ fn clear_noop(session_id: &str, path: &Path) {
 
 /// `edit`'s parameters in hashline mode.
 pub(super) fn parameters_schema() -> Value {
-        json!({
-            "type": "object",
-            "required": ["file_path"],
-            "properties": {
-                "intent": super::intent_schema_property(),
-                "file_path": {
-                    "type": "string",
-                    "description": "File path."
-                },
-                "move_to": {
-                    "type": "string",
-                    "description": "Move the file here after the line ops; the destination must not exist."
-                },
-                "delete": {
-                    "type": "boolean",
-                    "description": "After the line ops, delete the whole file. Cannot be combined with `move_to`."
-                },
-                "ops": {
-                    "type": "array",
-                    "description": "Anchored replacements applied all-or-nothing; spans may not overlap.",
-                    "minItems": 1,
-                    "items": {
-                        "type": "object",
-                        "required": ["start_anchor"],
-                        "properties": {
-                            "start_anchor": {
-                                "type": "string",
-                                "description": "`{line}#{tag}` of the span's first line, as `read` prints it."
-                            },
-                            "end_anchor": {
-                                "type": "string",
-                                "description": "Anchor of the last line of the span, inclusive. Omit to use the single line named by start_anchor."
-                            },
-                            "new_text": {
-                                "type": "string",
-                                "description": "Replacement or inserted text. An empty string deletes the span for kind=replace, and is ignored for kind=delete."
-                            },
-                            "kind": {
-                                "type": "string",
-                                "enum": ["replace", "insert_before", "insert_after", "delete"],
-                                "description": "What to do with the span. Default replace. Inserts use only start_anchor; delete ignores new_text."
-                            },
-                            "block": {
-                                "type": "boolean",
-                                "description": "Expand the span to the enclosing function, class, or block."
-                            }
+    json!({
+        "type": "object",
+        "required": ["file_path"],
+        "properties": {
+            "intent": super::intent_schema_property(),
+            "file_path": {
+                "type": "string",
+                "description": "File path."
+            },
+            "move_to": {
+                "type": "string",
+                "description": "Move the file here after the line ops; the destination must not exist."
+            },
+            "delete": {
+                "type": "boolean",
+                "description": "After the line ops, delete the whole file. Cannot be combined with `move_to`."
+            },
+            "ops": {
+                "type": "array",
+                "description": "Anchored replacements applied all-or-nothing; spans may not overlap.",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "required": ["start_anchor"],
+                    "properties": {
+                        "start_anchor": {
+                            "type": "string",
+                            "description": "`{line}#{tag}` of the span's first line, as `read` prints it."
+                        },
+                        "end_anchor": {
+                            "type": "string",
+                            "description": "Anchor of the last line of the span, inclusive. Omit to use the single line named by start_anchor."
+                        },
+                        "new_text": {
+                            "type": "string",
+                            "description": "Replacement or inserted text. An empty string deletes the span for kind=replace, and is ignored for kind=delete."
+                        },
+                        "kind": {
+                            "type": "string",
+                            "enum": ["replace", "insert_before", "insert_after", "delete"],
+                            "description": "What to do with the span. Default replace. Inserts use only start_anchor; delete ignores new_text."
+                        },
+                        "block": {
+                            "type": "boolean",
+                            "description": "Expand the span to the enclosing function, class, or block."
                         }
                     }
                 }
             }
-        })
+        }
+    })
 }
 
 /// Apply one hashline-grammar `edit` call. The caller has already run the path
 /// policy over `file_path` and `move_to`.
 pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        let mut params: HashlineEditInput = serde_json::from_value(input)?;
-        let file_op = params.file_level_op()?;
-        if params.ops.is_empty() && file_op == FileLevelOp::None {
-            anyhow::bail!("`ops` must contain at least one anchored edit, or name `move_to` or `delete`.");
-        }
-        let path = ctx.resolve_path(Path::new(&params.file_path));
-        if !path.exists() {
-            anyhow::bail!("File not found: {}", params.file_path);
-        }
-        if let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
-            anyhow::bail!(refusal);
-        }
-        if params.delete
-            && let Some(refusal) = super::path_policy::catastrophic_delete_refusal(&path, &params.file_path, &ctx)
-        {
-            anyhow::bail!(refusal);
-        }
-        // A move is decided before any write: an existing destination is
-        // refused rather than overwritten, because moving onto a file the model
-        // has not read would lose it, and `apply_patch` remains the way to
-        // replace a destination's contents deliberately.
-        let move_destination = match &file_op {
-            FileLevelOp::Move(destination) => {
-                let resolved = ctx.resolve_path(Path::new(destination));
-                if resolved == path {
-                    anyhow::bail!("`move_to` names the file itself: {destination}");
-                }
-                if let Some(refusal) = super::generated_guard::refusal(&resolved, destination) {
-                    anyhow::bail!(refusal);
-                }
-                if resolved.exists() {
-                    anyhow::bail!(
-                        "`move_to` destination already exists: {destination}. Choose a new path; `hashline_edit` never overwrites a destination."
-                    );
-                }
-                Some(resolved)
+    let mut params: HashlineEditInput = serde_json::from_value(input)?;
+    let file_op = params.file_level_op()?;
+    if params.ops.is_empty() && file_op == FileLevelOp::None {
+        anyhow::bail!("`ops` must contain at least one anchored edit, or name `move_to` or `delete`.");
+    }
+    let path = ctx.resolve_path(Path::new(&params.file_path));
+    if !path.exists() {
+        anyhow::bail!("File not found: {}", params.file_path);
+    }
+    if let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
+        anyhow::bail!(refusal);
+    }
+    if params.delete
+        && let Some(refusal) = super::path_policy::catastrophic_delete_refusal(&path, &params.file_path, &ctx)
+    {
+        anyhow::bail!(refusal);
+    }
+    // A move is decided before any write: an existing destination is
+    // refused rather than overwritten, because moving onto a file the model
+    // has not read would lose it, and `apply_patch` remains the way to
+    // replace a destination's contents deliberately.
+    let move_destination = match &file_op {
+        FileLevelOp::Move(destination) => {
+            let resolved = ctx.resolve_path(Path::new(destination));
+            if resolved == path {
+                anyhow::bail!("`move_to` names the file itself: {destination}");
             }
-            FileLevelOp::Delete | FileLevelOp::None => None,
-        };
-
-        let mut stripped_prefix_lines = 0usize;
-        for op in &mut params.ops {
-            let (stripped, count) = super::write::strip_hashline_prefixes(&op.new_text);
-            if count > 0 {
-                op.new_text = stripped.into_owned();
-                stripped_prefix_lines += count;
+            if let Some(refusal) = super::generated_guard::refusal(&resolved, destination) {
+                anyhow::bail!(refusal);
             }
+            if resolved.exists() {
+                anyhow::bail!(
+                    "`move_to` destination already exists: {destination}. Choose a new path; `hashline_edit` never overwrites a destination."
+                );
+            }
+            Some(resolved)
         }
+        FileLevelOp::Delete | FileLevelOp::None => None,
+    };
 
-        let _locks =
-            super::file_lock::lock_all(std::iter::once(path.clone()).chain(move_destination.iter().cloned())).await;
-        let content = tokio::fs::read_to_string(&path)
-            .await
-            .map_err(|error| anyhow::anyhow!("cannot read {} as UTF-8 text: {error}", params.file_path))?;
+    let mut stripped_prefix_lines = 0usize;
+    for op in &mut params.ops {
+        let (stripped, count) = super::write::strip_hashline_prefixes(&op.new_text);
+        if count > 0 {
+            op.new_text = stripped.into_owned();
+            stripped_prefix_lines += count;
+        }
+    }
 
-        let lines: Vec<&str> = content.lines().collect();
-        let parts: Vec<String> = content.split('\n').map(str::to_string).collect();
-        let ops = if params.ops.is_empty() {
-            Vec::new()
-        } else {
-            resolve_ops(&params.ops, &content, &lines, &params.file_path)?
-        };
-        let new_content = if ops.is_empty() {
-            content.clone()
-        } else {
-            render(&parts, &ops)
-        };
-        let content_changed = new_content != content;
+    let _locks =
+        super::file_lock::lock_all(std::iter::once(path.clone()).chain(move_destination.iter().cloned())).await;
+    let content = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|error| anyhow::anyhow!("cannot read {} as UTF-8 text: {error}", params.file_path))?;
 
-        if !content_changed && file_op == FileLevelOp::None {
-            let streak = record_noop(&ctx.session_id, &path, &content);
-            if streak >= 3 {
-                return Ok(ToolOutput::new(format!(
-                    "STOP. Edits to {} have been a byte-identical no-op 3 times in a row. Re-read the file and change your approach.",
-                    params.file_path
-                )));
-            }
+    let lines: Vec<&str> = content.lines().collect();
+    let parts: Vec<String> = content.split('\n').map(str::to_string).collect();
+    let ops = if params.ops.is_empty() {
+        Vec::new()
+    } else {
+        resolve_ops(&params.ops, &content, &lines, &params.file_path)?
+    };
+    let new_content = if ops.is_empty() {
+        content.clone()
+    } else {
+        render(&parts, &ops)
+    };
+    let content_changed = new_content != content;
+
+    if !content_changed && file_op == FileLevelOp::None {
+        let streak = record_noop(&ctx.session_id, &path, &content);
+        if streak >= 3 {
             return Ok(ToolOutput::new(format!(
-                "No changes: the edits reproduce the current content of {}.",
+                "STOP. Edits to {} have been a byte-identical no-op 3 times in a row. Re-read the file and change your approach.",
                 params.file_path
             )));
         }
-        clear_noop(&ctx.session_id, &path);
+        return Ok(ToolOutput::new(format!(
+            "No changes: the edits reproduce the current content of {}.",
+            params.file_path
+        )));
+    }
+    clear_noop(&ctx.session_id, &path);
 
-        let before = super::undo::capture(&path).await;
-        let mut pending: Vec<super::undo::PendingFile> = Vec::new();
-        match &file_op {
-            FileLevelOp::None => {
-                tokio::fs::write(&path, &new_content).await?;
-                pending.push(super::undo::PendingFile {
-                    path: path.clone(),
-                    before,
-                    after: super::undo::bytes(new_content.as_bytes()),
-                });
-            }
-            FileLevelOp::Delete => {
-                tokio::fs::remove_file(&path)
-                    .await
-                    .map_err(|error| anyhow::anyhow!("cannot delete {}: {error}", params.file_path))?;
-                pending.push(super::undo::PendingFile {
-                    path: path.clone(),
-                    before,
-                    after: super::undo::ABSENT,
-                });
-            }
-            FileLevelOp::Move(destination) => {
-                let Some(dest) = &move_destination else {
-                    anyhow::bail!("`move_to` is missing its destination path.");
-                };
-                if let Some(parent) = dest.parent() {
-                    tokio::fs::create_dir_all(parent).await?;
-                }
-                let dest_before = super::undo::capture(dest).await;
-                tokio::fs::write(dest, &new_content).await?;
-                if let Err(error) = tokio::fs::remove_file(&path).await {
-                    // Leave one file, not two: drop the copy we just wrote.
-                    if let Err(rollback) = tokio::fs::remove_file(dest).await {
-                        crate::logging::warn(&format!(
-                            "hashline_edit: cannot roll back {} after a failed move: {rollback}",
-                            dest.display()
-                        ));
-                    }
-                    anyhow::bail!(
-                        "cannot remove {} after writing {destination}: {error}",
-                        params.file_path
-                    );
-                }
-                pending.push(super::undo::PendingFile {
-                    path: dest.clone(),
-                    before: dest_before,
-                    after: super::undo::bytes(new_content.as_bytes()),
-                });
-                pending.push(super::undo::PendingFile {
-                    path: path.clone(),
-                    before,
-                    after: super::undo::ABSENT,
-                });
-            }
+    let before = super::undo::capture(&path).await;
+    let mut pending: Vec<super::undo::PendingFile> = Vec::new();
+    match &file_op {
+        FileLevelOp::None => {
+            tokio::fs::write(&path, &new_content).await?;
+            pending.push(super::undo::PendingFile {
+                path: path.clone(),
+                before,
+                after: super::undo::bytes(new_content.as_bytes()),
+            });
         }
-        // One mutation unit for the whole call, so `undo` reverses the edits and
-        // the file-level effect together.
-        super::undo::record(&ctx, pending);
-        super::edit_stats::record(&ctx, &content, &new_content, false).await;
+        FileLevelOp::Delete => {
+            tokio::fs::remove_file(&path)
+                .await
+                .map_err(|error| anyhow::anyhow!("cannot delete {}: {error}", params.file_path))?;
+            pending.push(super::undo::PendingFile {
+                path: path.clone(),
+                before,
+                after: super::undo::ABSENT,
+            });
+        }
+        FileLevelOp::Move(destination) => {
+            let Some(dest) = &move_destination else {
+                anyhow::bail!("`move_to` is missing its destination path.");
+            };
+            if let Some(parent) = dest.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            let dest_before = super::undo::capture(dest).await;
+            tokio::fs::write(dest, &new_content).await?;
+            if let Err(error) = tokio::fs::remove_file(&path).await {
+                // Leave one file, not two: drop the copy we just wrote.
+                if let Err(rollback) = tokio::fs::remove_file(dest).await {
+                    crate::logging::warn(&format!(
+                        "hashline_edit: cannot roll back {} after a failed move: {rollback}",
+                        dest.display()
+                    ));
+                }
+                anyhow::bail!(
+                    "cannot remove {} after writing {destination}: {error}",
+                    params.file_path
+                );
+            }
+            pending.push(super::undo::PendingFile {
+                path: dest.clone(),
+                before: dest_before,
+                after: super::undo::bytes(new_content.as_bytes()),
+            });
+            pending.push(super::undo::PendingFile {
+                path: path.clone(),
+                before,
+                after: super::undo::ABSENT,
+            });
+        }
+    }
+    // One mutation unit for the whole call, so `undo` reverses the edits and
+    // the file-level effect together.
+    super::undo::record(&ctx, pending);
+    super::edit_stats::record(&ctx, &content, &new_content, false).await;
 
-        let intent = params.intent.clone().filter(|value| !value.trim().is_empty());
-        let diff = match &file_op {
-            FileLevelOp::None => {
-                super::file_diff::unified(&params.file_path, &params.file_path, &content, &new_content)
-            }
-            FileLevelOp::Delete => super::file_diff::unified(&params.file_path, "/dev/null", &content, ""),
-            FileLevelOp::Move(destination) => {
-                super::file_diff::unified(&params.file_path, destination, &content, &new_content)
-            }
-        };
-        let summary = match &file_op {
-            FileLevelOp::None => format!(
-                "applied {} anchored edit{} ({})",
-                ops.len(),
-                if ops.len() == 1 { "" } else { "s" },
-                ops.iter().map(ResolvedOp::describe).collect::<Vec<_>>().join(", ")
-            ),
-            FileLevelOp::Delete => "deleted the file".to_string(),
-            FileLevelOp::Move(destination) => format!("moved the file to {destination}"),
-        };
+    let intent = params.intent.clone().filter(|value| !value.trim().is_empty());
+    let diff = match &file_op {
+        FileLevelOp::None => super::file_diff::unified(&params.file_path, &params.file_path, &content, &new_content),
+        FileLevelOp::Delete => super::file_diff::unified(&params.file_path, "/dev/null", &content, ""),
+        FileLevelOp::Move(destination) => {
+            super::file_diff::unified(&params.file_path, destination, &content, &new_content)
+        }
+    };
+    let summary = match &file_op {
+        FileLevelOp::None => format!(
+            "applied {} anchored edit{} ({})",
+            ops.len(),
+            if ops.len() == 1 { "" } else { "s" },
+            ops.iter().map(ResolvedOp::describe).collect::<Vec<_>>().join(", ")
+        ),
+        FileLevelOp::Delete => "deleted the file".to_string(),
+        FileLevelOp::Move(destination) => format!("moved the file to {destination}"),
+    };
+    Bus::global().publish(BusEvent::FileTouch(FileTouch {
+        session_id: ctx.session_id.clone(),
+        path: path.to_path_buf(),
+        op: FileOp::Edit,
+        intent,
+        summary: Some(summary),
+        detail: build_file_touch_preview(&diff),
+    }));
+    if let FileLevelOp::Move(destination) = &file_op {
         Bus::global().publish(BusEvent::FileTouch(FileTouch {
             session_id: ctx.session_id.clone(),
-            path: path.to_path_buf(),
-            op: FileOp::Edit,
-            intent,
-            summary: Some(summary),
-            detail: build_file_touch_preview(&diff),
+            path: move_destination
+                .clone()
+                .unwrap_or_else(|| Path::new(destination).to_path_buf()),
+            op: FileOp::Write,
+            intent: None,
+            summary: Some(format!("moved here from {}", params.file_path)),
+            detail: None,
         }));
-        if let FileLevelOp::Move(destination) = &file_op {
-            Bus::global().publish(BusEvent::FileTouch(FileTouch {
-                session_id: ctx.session_id.clone(),
-                path: move_destination
-                    .clone()
-                    .unwrap_or_else(|| Path::new(destination).to_path_buf()),
-                op: FileOp::Write,
-                intent: None,
-                summary: Some(format!("moved here from {}", params.file_path)),
-                detail: None,
-            }));
-        }
+    }
 
-        let mut body = match &file_op {
-            FileLevelOp::None => format!(
-                "Edited {}: applied {} anchored edit{}\n",
-                params.file_path,
-                ops.len(),
-                if ops.len() == 1 { "" } else { "s" }
-            ),
-            FileLevelOp::Delete => format!("Deleted {}.\n", params.file_path),
-            FileLevelOp::Move(destination) => format!("Moved {} to {destination}.\n", params.file_path),
+    let mut body = match &file_op {
+        FileLevelOp::None => format!(
+            "Edited {}: applied {} anchored edit{}\n",
+            params.file_path,
+            ops.len(),
+            if ops.len() == 1 { "" } else { "s" }
+        ),
+        FileLevelOp::Delete => format!("Deleted {}.\n", params.file_path),
+        FileLevelOp::Move(destination) => format!("Moved {} to {destination}.\n", params.file_path),
+    };
+    for op in &ops {
+        let from = if op.start_anchor == op.end_anchor {
+            format!("`{}`", op.start_anchor)
+        } else {
+            format!("`{}`..`{}`", op.start_anchor, op.end_anchor)
         };
-        for op in &ops {
-            let from = if op.start_anchor == op.end_anchor {
-                format!("`{}`", op.start_anchor)
-            } else {
-                format!("`{}`..`{}`", op.start_anchor, op.end_anchor)
-            };
-            match op.kind {
-                HashlineOpKind::InsertBefore => body.push_str(&format!(
-                    "  ✓ inserted {} line{} before line {}\n",
-                    op.parts.len(),
-                    if op.parts.len() == 1 { "" } else { "s" },
-                    op.start
-                )),
-                HashlineOpKind::InsertAfter => body.push_str(&format!(
-                    "  ✓ inserted {} line{} after line {}\n",
-                    op.parts.len(),
-                    if op.parts.len() == 1 { "" } else { "s" },
-                    op.end
-                )),
-                HashlineOpKind::Delete => body.push_str(&format!("  ✓ deleted {}\n", op.describe())),
-                HashlineOpKind::Replace => body.push_str(&format!(
-                    "  ✓ {} -> {} replacement line{}\n",
-                    op.describe(),
-                    op.parts.len(),
-                    if op.parts.len() == 1 { "" } else { "s" }
-                )),
-            }
-            body.push_str(&format!("    anchors {from}\n"));
-            for note in &op.notes {
-                body.push_str(note);
-                body.push('\n');
-            }
+        match op.kind {
+            HashlineOpKind::InsertBefore => body.push_str(&format!(
+                "  ✓ inserted {} line{} before line {}\n",
+                op.parts.len(),
+                if op.parts.len() == 1 { "" } else { "s" },
+                op.start
+            )),
+            HashlineOpKind::InsertAfter => body.push_str(&format!(
+                "  ✓ inserted {} line{} after line {}\n",
+                op.parts.len(),
+                if op.parts.len() == 1 { "" } else { "s" },
+                op.end
+            )),
+            HashlineOpKind::Delete => body.push_str(&format!("  ✓ deleted {}\n", op.describe())),
+            HashlineOpKind::Replace => body.push_str(&format!(
+                "  ✓ {} -> {} replacement line{}\n",
+                op.describe(),
+                op.parts.len(),
+                if op.parts.len() == 1 { "" } else { "s" }
+            )),
         }
-        if !ops.is_empty() && file_op == FileLevelOp::Delete {
-            body.push_str("  (the file is gone, so these line edits were not kept)\n");
+        body.push_str(&format!("    anchors {from}\n"));
+        for note in &op.notes {
+            body.push_str(note);
+            body.push('\n');
         }
-        if !diff.trim().is_empty() && diff.trim_start().starts_with("---") {
-            body.push_str("\nDiff:\n");
-            body.push_str(diff.trim_end());
+    }
+    if !ops.is_empty() && file_op == FileLevelOp::Delete {
+        body.push_str("  (the file is gone, so these line edits were not kept)\n");
+    }
+    if !diff.trim().is_empty() && diff.trim_start().starts_with("---") {
+        body.push_str("\nDiff:\n");
+        body.push_str(diff.trim_end());
+    }
+    if stripped_prefix_lines > 0 {
+        body.push_str(&format!(
+            "\n(Stripped read-output line prefixes from {stripped_prefix_lines} lines before writing.)"
+        ));
+    }
+    if file_op == FileLevelOp::None {
+        super::config_edit_notice::append_config_edit_notice(&mut body, &path, &content, &new_content);
+        if let Some(extra) = super::nested_agents::inject_rules_for_path(&path, &ctx) {
+            body.push_str(&extra);
         }
-        if stripped_prefix_lines > 0 {
-            body.push_str(&format!(
-                "\n(Stripped read-output line prefixes from {stripped_prefix_lines} lines before writing.)"
-            ));
-        }
-        if file_op == FileLevelOp::None {
-            super::config_edit_notice::append_config_edit_notice(&mut body, &path, &content, &new_content);
-            if let Some(extra) = super::nested_agents::inject_rules_for_path(&path, &ctx) {
-                body.push_str(&extra);
-            }
-        }
+    }
 
-        Ok(super::file_diff::attach(
-            ToolOutput::new(body).with_title(params.file_path.clone()),
-            diff,
-        ))
+    Ok(super::file_diff::attach(
+        ToolOutput::new(body).with_title(params.file_path.clone()),
+        diff,
+    ))
 }
 
 #[cfg(test)]

@@ -56,6 +56,10 @@ impl ToolConfig {
                 .load_mode
                 .iter()
                 .any(|(name, mode)| *mode == LoadMode::Off && is_legacy(name));
-        if legacy_off { EditMode::Replace } else { EditMode::Hashline }
+        if legacy_off {
+            EditMode::Replace
+        } else {
+            EditMode::Hashline
+        }
     }
 }

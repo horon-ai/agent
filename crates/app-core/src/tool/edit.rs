@@ -249,178 +249,176 @@ impl Tool for EditTool {
 
 /// `edit`'s parameters in replace mode.
 fn replace_parameters_schema() -> Value {
-        json!({
-            "type": "object",
-            "required": ["file_path"],
-            "properties": {
-                "intent": super::intent_schema_property(),
-                "file_path": {
-                    "type": "string",
-                    "description": "File path."
-                },
-                "edits": {
-                    "type": "array",
-                    "description": "Replacements applied in order. Each old_string must match exactly once unless replace_all is set.",
-                    "minItems": 1,
-                    "items": {
-                        "type": "object",
-                        "required": ["old_string", "new_string"],
-                        "properties": {
-                            "old_string": {"type": "string", "description": "Exact text to replace."},
-                            "new_string": {"type": "string", "description": "Replacement text."},
-                            "replace_all": {"type": "boolean", "description": "Replace every match."}
-                        }
+    json!({
+        "type": "object",
+        "required": ["file_path"],
+        "properties": {
+            "intent": super::intent_schema_property(),
+            "file_path": {
+                "type": "string",
+                "description": "File path."
+            },
+            "edits": {
+                "type": "array",
+                "description": "Replacements applied in order. Each old_string must match exactly once unless replace_all is set.",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "required": ["old_string", "new_string"],
+                    "properties": {
+                        "old_string": {"type": "string", "description": "Exact text to replace."},
+                        "new_string": {"type": "string", "description": "Replacement text."},
+                        "replace_all": {"type": "boolean", "description": "Replace every match."}
                     }
-                },
-                "old_string": {
-                    "type": "string",
-                    "description": "Single-edit shorthand: exact text to replace. Omit when using edits."
-                },
-                "new_string": {
-                    "type": "string",
-                    "description": "Single-edit shorthand: replacement text."
-                },
-                "replace_all": {
-                    "type": "boolean",
-                    "description": "Single-edit shorthand: replace every match."
                 }
+            },
+            "old_string": {
+                "type": "string",
+                "description": "Single-edit shorthand: exact text to replace. Omit when using edits."
+            },
+            "new_string": {
+                "type": "string",
+                "description": "Single-edit shorthand: replacement text."
+            },
+            "replace_all": {
+                "type": "boolean",
+                "description": "Single-edit shorthand: replace every match."
             }
-        })
+        }
+    })
 }
 
 /// Apply one replace-grammar call. The caller has already run the path policy.
 async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        let params: EditInput = serde_json::from_value(input)?;
-        let mut edits = params.operations()?;
-        let mut stripped_prefix_lines = 0usize;
-        for edit in &mut edits {
-            let (stripped, count) = super::write::strip_hashline_prefixes(&edit.new_string);
-            if count > 0 {
-                edit.new_string = stripped.into_owned();
-                stripped_prefix_lines += count;
-            }
+    let params: EditInput = serde_json::from_value(input)?;
+    let mut edits = params.operations()?;
+    let mut stripped_prefix_lines = 0usize;
+    for edit in &mut edits {
+        let (stripped, count) = super::write::strip_hashline_prefixes(&edit.new_string);
+        if count > 0 {
+            edit.new_string = stripped.into_owned();
+            stripped_prefix_lines += count;
         }
-        let path = ctx.resolve_path(Path::new(&params.file_path));
+    }
+    let path = ctx.resolve_path(Path::new(&params.file_path));
 
-        let _lock = super::file_lock::lock(&path).await;
-        let content = match super::client_fs::read_text(&path, &ctx).await? {
-            super::client_fs::TextRead::Client(text) => text,
-            super::client_fs::TextRead::NotFound => {
+    let _lock = super::file_lock::lock(&path).await;
+    let content = match super::client_fs::read_text(&path, &ctx).await? {
+        super::client_fs::TextRead::Client(text) => text,
+        super::client_fs::TextRead::NotFound => {
+            return Err(anyhow::anyhow!("File not found: {}", params.file_path));
+        }
+        super::client_fs::TextRead::Local => {
+            if !path.exists() {
                 return Err(anyhow::anyhow!("File not found: {}", params.file_path));
             }
-            super::client_fs::TextRead::Local => {
-                if !path.exists() {
-                    return Err(anyhow::anyhow!("File not found: {}", params.file_path));
-                }
-                tokio::fs::read_to_string(&path).await?
-            }
-        };
-        if let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
-            return Err(anyhow::anyhow!(refusal));
+            tokio::fs::read_to_string(&path).await?
         }
+    };
+    if let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
+        return Err(anyhow::anyhow!(refusal));
+    }
 
-        let tools = &crate::config::config().tools;
-        let evidence = tools
-            .enforce_seen_line_guard
-            .then(|| EditEvidence::for_text(&ctx.session_id, &path, &content));
-        let (new_content, applied) = apply_edits(&content, &edits, &params.file_path, tools.edit_fuzzy, evidence)?;
+    let tools = &crate::config::config().tools;
+    let evidence = tools
+        .enforce_seen_line_guard
+        .then(|| EditEvidence::for_text(&ctx.session_id, &path, &content));
+    let (new_content, applied) = apply_edits(&content, &edits, &params.file_path, tools.edit_fuzzy, evidence)?;
 
-        let wrote_to_client = super::client_fs::write_text(&path, &new_content, &ctx).await?;
-        if !wrote_to_client {
-            let before = super::undo::capture(&path).await;
-            tokio::fs::write(&path, &new_content).await?;
-            super::undo::record(
-                &ctx,
-                vec![super::undo::PendingFile {
-                    path: path.clone(),
-                    before,
-                    after: super::undo::bytes(new_content.as_bytes()),
-                }],
-            );
-        }
-        super::edit_stats::record(&ctx, &content, &new_content, false).await;
+    let wrote_to_client = super::client_fs::write_text(&path, &new_content, &ctx).await?;
+    if !wrote_to_client {
+        let before = super::undo::capture(&path).await;
+        tokio::fs::write(&path, &new_content).await?;
+        super::undo::record(
+            &ctx,
+            vec![super::undo::PendingFile {
+                path: path.clone(),
+                before,
+                after: super::undo::bytes(new_content.as_bytes()),
+            }],
+        );
+    }
+    super::edit_stats::record(&ctx, &content, &new_content, false).await;
 
-        let intent = params.intent.clone().filter(|value| !value.trim().is_empty());
+    let intent = params.intent.clone().filter(|value| !value.trim().is_empty());
 
-        let mut body = if let [edit] = edits.as_slice() {
-            let applied = &applied[0];
-            let diff = generate_diff(&edit.old_string, &edit.new_string, applied.start_line);
-            let end_line = applied.start_line + edit.new_string.lines().count().saturating_sub(1);
-            Bus::global().publish(BusEvent::FileTouch(FileTouch {
-                session_id: ctx.session_id.clone(),
-                path: path.to_path_buf(),
-                op: FileOp::Edit,
-                intent,
-                summary: Some(format!(
-                    "edited lines {}-{} ({} occurrence{})",
-                    applied.start_line,
-                    end_line,
-                    applied.occurrences,
-                    if applied.occurrences == 1 { "" } else { "s" }
-                )),
-                detail: build_file_touch_preview(&diff),
-            }));
-            let context = extract_context(&new_content, applied.start_line, end_line, 3);
-            let note = applied.note.clone().unwrap_or_default();
-            format!(
-                "Edited {}: replaced {} occurrence(s){note}\n{}\n\nContext after edit (lines {}-{}):\n{}",
-                params.file_path, applied.occurrences, diff, context.0, context.1, context.2
-            )
-        } else {
-            let diff = generate_diff_summary(&content, &new_content);
-            let replaced: usize = applied.iter().map(|edit| edit.occurrences).sum();
-            Bus::global().publish(BusEvent::FileTouch(FileTouch {
-                session_id: ctx.session_id.clone(),
-                path: path.to_path_buf(),
-                op: FileOp::Edit,
-                intent,
-                summary: Some(format!(
-                    "applied {} edits ({replaced} replacement{})",
-                    edits.len(),
-                    if replaced == 1 { "" } else { "s" }
-                )),
-                detail: build_file_touch_preview(&diff),
-            }));
-            let mut body = format!("Edited {}: applied {} edits\n", params.file_path, edits.len());
-            for (index, edit) in applied.iter().enumerate() {
-                body.push_str(&format!(
-                    "  ✓ Edit {}: replaced {} occurrence{} at line {}{}\n",
-                    index + 1,
-                    edit.occurrences,
-                    if edit.occurrences == 1 { "" } else { "s" },
-                    edit.start_line,
-                    edit.note.clone().unwrap_or_default()
-                ));
-            }
-            if !diff.is_empty() {
-                body.push_str("\nDiff:\n");
-                body.push_str(&diff);
-            }
-            body
-        };
-        if stripped_prefix_lines > 0 {
+    let mut body = if let [edit] = edits.as_slice() {
+        let applied = &applied[0];
+        let diff = generate_diff(&edit.old_string, &edit.new_string, applied.start_line);
+        let end_line = applied.start_line + edit.new_string.lines().count().saturating_sub(1);
+        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+            session_id: ctx.session_id.clone(),
+            path: path.to_path_buf(),
+            op: FileOp::Edit,
+            intent,
+            summary: Some(format!(
+                "edited lines {}-{} ({} occurrence{})",
+                applied.start_line,
+                end_line,
+                applied.occurrences,
+                if applied.occurrences == 1 { "" } else { "s" }
+            )),
+            detail: build_file_touch_preview(&diff),
+        }));
+        let context = extract_context(&new_content, applied.start_line, end_line, 3);
+        let note = applied.note.clone().unwrap_or_default();
+        format!(
+            "Edited {}: replaced {} occurrence(s){note}\n{}\n\nContext after edit (lines {}-{}):\n{}",
+            params.file_path, applied.occurrences, diff, context.0, context.1, context.2
+        )
+    } else {
+        let diff = generate_diff_summary(&content, &new_content);
+        let replaced: usize = applied.iter().map(|edit| edit.occurrences).sum();
+        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+            session_id: ctx.session_id.clone(),
+            path: path.to_path_buf(),
+            op: FileOp::Edit,
+            intent,
+            summary: Some(format!(
+                "applied {} edits ({replaced} replacement{})",
+                edits.len(),
+                if replaced == 1 { "" } else { "s" }
+            )),
+            detail: build_file_touch_preview(&diff),
+        }));
+        let mut body = format!("Edited {}: applied {} edits\n", params.file_path, edits.len());
+        for (index, edit) in applied.iter().enumerate() {
             body.push_str(&format!(
-                "\n(Stripped read-output line prefixes from {stripped_prefix_lines} lines before writing.)"
+                "  ✓ Edit {}: replaced {} occurrence{} at line {}{}\n",
+                index + 1,
+                edit.occurrences,
+                if edit.occurrences == 1 { "" } else { "s" },
+                edit.start_line,
+                edit.note.clone().unwrap_or_default()
             ));
         }
-        if wrote_to_client {
-            body.push_str(
-                "\n\nThe edit was applied through the ACP client's file buffer; the file on disk is unchanged.",
-            );
-        } else {
-            super::config_edit_notice::append_config_edit_notice(&mut body, &path, &content, &new_content);
-            if let Some(extra) = super::nested_agents::inject_rules_for_path(&path, &ctx) {
-                body.push_str(&extra);
-            }
+        if !diff.is_empty() {
+            body.push_str("\nDiff:\n");
+            body.push_str(&diff);
         }
+        body
+    };
+    if stripped_prefix_lines > 0 {
+        body.push_str(&format!(
+            "\n(Stripped read-output line prefixes from {stripped_prefix_lines} lines before writing.)"
+        ));
+    }
+    if wrote_to_client {
+        body.push_str("\n\nThe edit was applied through the ACP client's file buffer; the file on disk is unchanged.");
+    } else {
+        super::config_edit_notice::append_config_edit_notice(&mut body, &path, &content, &new_content);
+        if let Some(extra) = super::nested_agents::inject_rules_for_path(&path, &ctx) {
+            body.push_str(&extra);
+        }
+    }
 
-        Ok(super::file_diff::attach_file_diffs(
-            super::file_diff::attach(
-                ToolOutput::new(body).with_title(params.file_path.clone()),
-                super::file_diff::unified(&params.file_path, &params.file_path, &content, &new_content),
-            ),
-            vec![(path.clone(), Some(content), new_content)],
-        ))
+    Ok(super::file_diff::attach_file_diffs(
+        super::file_diff::attach(
+            ToolOutput::new(body).with_title(params.file_path.clone()),
+            super::file_diff::unified(&params.file_path, &params.file_path, &content, &new_content),
+        ),
+        vec![(path.clone(), Some(content), new_content)],
+    ))
 }
 
 /// Find the 1-based line number where a substring starts

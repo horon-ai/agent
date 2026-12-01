@@ -347,15 +347,12 @@ impl Tool for ReadTool {
 
         // Only an explicit `hashline: true` opts out of the outline: the default
         // anchors exist for edits, and the outline names the ranges to read.
-        let summary = if matches!(selector, Selector::None)
-            && !explicit_range
-            && params.hashline != Some(true)
-            && !params.full
-        {
-            structural_summary(&content, &authored_path, &path)
-        } else {
-            None
-        };
+        let summary =
+            if matches!(selector, Selector::None) && !explicit_range && params.hashline != Some(true) && !params.full {
+                structural_summary(&content, &authored_path, &path)
+            } else {
+                None
+            };
         // A structural outline elides bodies, so those lines never reached the
         // model and must not count as shown.
         let summarized = summary.is_some();

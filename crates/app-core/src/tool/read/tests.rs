@@ -920,7 +920,10 @@ async fn a_file_whose_name_contains_a_colon_reads_whole() {
     let temp = tempfile::tempdir().expect("tempdir");
     std::fs::write(temp.path().join("a:1"), "alpha\nbeta\n").expect("write");
     let output = ReadTool::new()
-        .execute(json!({"file_path": "a:1", "hashline": false}), make_ctx(temp.path().to_path_buf()))
+        .execute(
+            json!({"file_path": "a:1", "hashline": false}),
+            make_ctx(temp.path().to_path_buf()),
+        )
         .await
         .expect("literal colon path");
 
@@ -1083,7 +1086,10 @@ async fn read_injects_a_matching_rulebook_rule_once_per_session() {
     std::fs::write(temp.path().join("src/a.rs"), "fn a() {}\n").expect("source file");
 
     let first = ReadTool::new()
-        .execute(json!({"file_path": "src/a.rs", "hashline": false}), make_ctx(temp.path().to_path_buf()))
+        .execute(
+            json!({"file_path": "src/a.rs", "hashline": false}),
+            make_ctx(temp.path().to_path_buf()),
+        )
         .await
         .expect("read")
         .output;
@@ -1094,7 +1100,10 @@ async fn read_injects_a_matching_rulebook_rule_once_per_session() {
     assert!(first.contains("PROJECT-RULE-BODY-7f2a"), "output={first:?}");
 
     let second = ReadTool::new()
-        .execute(json!({"file_path": "src/a.rs", "hashline": false}), make_ctx(temp.path().to_path_buf()))
+        .execute(
+            json!({"file_path": "src/a.rs", "hashline": false}),
+            make_ctx(temp.path().to_path_buf()),
+        )
         .await
         .expect("read")
         .output;
@@ -1105,7 +1114,10 @@ async fn read_injects_a_matching_rulebook_rule_once_per_session() {
 
     std::fs::write(temp.path().join("README.md"), "docs\n").expect("readme");
     let unmatched = ReadTool::new()
-        .execute(json!({"file_path": "README.md", "hashline": false}), make_ctx(temp.path().to_path_buf()))
+        .execute(
+            json!({"file_path": "README.md", "hashline": false}),
+            make_ctx(temp.path().to_path_buf()),
+        )
         .await
         .expect("read")
         .output;
@@ -1134,7 +1146,10 @@ async fn structural_summary_is_off_by_default() {
     std::fs::write(temp.path().join("big.rs"), long_rust_file()).expect("write file");
 
     let output = ReadTool::new()
-        .execute(json!({"file_path": "big.rs", "hashline": false}), make_ctx(temp.path().to_path_buf()))
+        .execute(
+            json!({"file_path": "big.rs", "hashline": false}),
+            make_ctx(temp.path().to_path_buf()),
+        )
         .await
         .expect("read");
 
@@ -1151,7 +1166,10 @@ async fn structural_summary_elides_long_bodies_when_enabled() {
     std::fs::write(temp.path().join("big.rs"), long_rust_file()).expect("write file");
 
     let output = ReadTool::new()
-        .execute(json!({"file_path": "big.rs", "hashline": false}), make_ctx(temp.path().to_path_buf()))
+        .execute(
+            json!({"file_path": "big.rs", "hashline": false}),
+            make_ctx(temp.path().to_path_buf()),
+        )
         .await
         .expect("read");
 

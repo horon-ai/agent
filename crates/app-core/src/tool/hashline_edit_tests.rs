@@ -531,7 +531,10 @@ fn hashline_edit_is_on_by_default_and_outside_core_tools() {
         assert_eq!(Registry::resolve_tool_name("hashline_edit"), "edit");
         let schema = edit_schema(&registry).await;
         assert!(schema["properties"]["ops"].is_object(), "default edit schema: {schema}");
-        assert!(schema["properties"]["old_string"].is_null(), "default edit schema: {schema}");
+        assert!(
+            schema["properties"]["old_string"].is_null(),
+            "default edit schema: {schema}"
+        );
     });
 }
 
@@ -552,11 +555,14 @@ fn hashline_edit_registers_when_the_gate_is_on() {
         crate::config::Config::invalidate_cache();
         runtime().block_on(async {
             let registry =
-                Registry::new(std::sync::Arc::new(MockProvider) as std::sync::Arc<dyn crate::provider::Provider>)
-                    .await;
+                Registry::new(std::sync::Arc::new(MockProvider) as std::sync::Arc<dyn crate::provider::Provider>).await;
             let schema = edit_schema(&registry).await;
             assert_eq!(schema["properties"]["ops"].is_object(), hashline, "{config}: {schema}");
-            assert_eq!(schema["properties"]["old_string"].is_object(), !hashline, "{config}: {schema}");
+            assert_eq!(
+                schema["properties"]["old_string"].is_object(),
+                !hashline,
+                "{config}: {schema}"
+            );
         });
     }
     std::fs::remove_file(&path).expect("remove config");

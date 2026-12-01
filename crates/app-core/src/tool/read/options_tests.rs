@@ -50,7 +50,8 @@ async fn default_page_size_config_preserves_explicit_ranges_and_next_cursor() {
         assert!(!page.contains("row-5001"));
     }
 
-    let _config = ConfigHome::with_config("[tools]\nedit_mode = \"replace\"\nread_default_limit = 300\nread_dedup = false\n");
+    let _config =
+        ConfigHome::with_config("[tools]\nedit_mode = \"replace\"\nread_default_limit = 300\nread_dedup = false\n");
     let page = read(json!({"file_path": "rows.txt"})).await.unwrap().output;
     assert!(page.contains("300\trow-300\n") && page.contains("offset=300"));
     assert!(!page.contains("row-301"));
