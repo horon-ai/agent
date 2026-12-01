@@ -34,7 +34,7 @@ const FILE_TOUCH_PREVIEW_MAX_LINES: usize = 6;
 const FILE_TOUCH_PREVIEW_MAX_BYTES: usize = 240;
 
 /// `edit`'s description in hashline mode.
-pub(super) const DESCRIPTION: &str = "Replace line spans named by `read` anchors. All ops apply or none do.";
+pub(super) const DESCRIPTION: &str = "Edit lines named by `read` anchors. All ops apply or none do.";
 
 /// The fields only the hashline grammar has; any of them selects it.
 pub(super) const FIELDS: &[&str] = &["ops", "move_to", "delete"];
@@ -489,15 +489,12 @@ pub(super) fn parameters_schema() -> Value {
             },
             "move_to": {
                 "type": "string",
-                "description": "Move the file here after the line ops; the destination must not exist."
+                "description": "New path; must not exist."
             },
-            "delete": {
-                "type": "boolean",
-                "description": "After the line ops, delete the whole file. Cannot be combined with `move_to`."
-            },
+            "delete": {"type": "boolean"},
             "ops": {
                 "type": "array",
-                "description": "Anchored replacements applied all-or-nothing; spans may not overlap.",
+                "description": "Applied all or none; spans may not overlap.",
                 "minItems": 1,
                 "items": {
                     "type": "object",
@@ -505,24 +502,24 @@ pub(super) fn parameters_schema() -> Value {
                     "properties": {
                         "start_anchor": {
                             "type": "string",
-                            "description": "`{line}#{tag}` of the span's first line, as `read` prints it."
+                            "description": "`line#tag` from `read`."
                         },
                         "end_anchor": {
                             "type": "string",
-                            "description": "Anchor of the last line of the span, inclusive. Omit to use the single line named by start_anchor."
+                            "description": "Last line, inclusive; omit for one line."
                         },
                         "new_text": {
                             "type": "string",
-                            "description": "Replacement or inserted text. An empty string deletes the span for kind=replace, and is ignored for kind=delete."
+                            "description": "New text; empty deletes the span."
                         },
                         "kind": {
                             "type": "string",
                             "enum": ["replace", "insert_before", "insert_after", "delete"],
-                            "description": "What to do with the span. Default replace. Inserts use only start_anchor; delete ignores new_text."
+                            "description": "Default replace."
                         },
                         "block": {
                             "type": "boolean",
-                            "description": "Expand the span to the enclosing function, class, or block."
+                            "description": "Widen to the enclosing block."
                         }
                     }
                 }
