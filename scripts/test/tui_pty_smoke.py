@@ -13,9 +13,11 @@ against the mock model server:
 2. a piped stdin keeps the headless message, its install hint, and exit 1.
 3. a missing `horon-tui` does the same on a terminal.
 4. `HORON_NO_TUI=1` does the same on a terminal.
-5. a relaunch over the socket file a killed bridge left behind starts a new
-   bridge instead of dialling the dead one (#363); the case first proves the
-   stale state, so it cannot pass without reproducing the defect.
+5. closing the terminal of the client that started the bridge leaves the bridge
+   serving the other client (#946), and a relaunch over the socket file a killed
+   bridge left behind starts a new bridge instead of dialling the dead one
+   (#363); the case first proves the stale state, so it cannot pass without
+   reproducing the defect.
 
 `--layout build` (default) takes the two built binaries and copies them into one
 directory, which is what the compiler leaves behind. `--layout installed` takes
@@ -2090,12 +2092,15 @@ def wait_for_refused_connect(path: str, timeout: float, what: str) -> None:
 
 
 def stale_socket_case(launch: Launch, case_root: str, base_url: str, transcript: str | None) -> str:
-    """A relaunch over the socket file a killed bridge left behind (#363).
+    """Two clients outlive each other's terminal, and a relaunch recovers from a
+    killed bridge (#946, #363).
 
-    Closing the terminal kills the group the bridge lives in, so the bridge dies
-    and its socket file stays on disk. A launch that read that file as "the
-    bridge is up" skipped starting a bridge and dialled the dead endpoint, which
-    is the reported `no harness answered at ...horon-agent-api.sock` refusal.
+    The bridge runs in a session of its own, so closing the terminal of the
+    client that started it leaves the bridge serving the other client. A bridge
+    killed outright leaves its socket file on disk; a launch that read that file
+    as "the bridge is up" skipped starting a bridge and dialled the dead
+    endpoint, which is the reported `no harness answered at
+    ...horon-agent-api.sock` refusal.
     """
 
     def note(line: str) -> None:
@@ -2127,13 +2132,36 @@ def stale_socket_case(launch: Launch, case_root: str, base_url: str, transcript:
         first.send("ping\r")
         first.read_until(APPROVAL_PROMPT, STEP_TIMEOUT, "the first client still answers")
 
-        # SIGKILL both groups: the bridge dies with the terminal that started it,
-        # the daemon detaches itself with setsid, and the socket file stays.
-        second.close()
-        second = None
+        # SIGKILL the first client's group and hang up its terminal. The bridge
+        # that client started leads a session of its own, so the same bridge
+        # keeps serving the second client. A bridge that died with the terminal
+        # would be replaced by the second client's reconnect loop, so the case
+        # compares pids rather than counting bridges.
+        bridges = case_bridge_pids(case_root)
         first.close()
         first = None
-        wait_for_case_bridges(case_root, 0, STEP_TIMEOUT, "the bridge dies with its terminal")
+        second.send("ping\r")
+        second.read_until(
+            APPROVAL_PROMPT,
+            STEP_TIMEOUT,
+            "the second client still answers after the first client's terminal closed",
+        )
+        if case_bridge_pids(case_root) != bridges:
+            raise Failure(
+                f"the bridge {bridges} did not outlive the terminal that started it: "
+                f"found {case_bridge_pids(case_root)}\n--- transcript ---\n{second.transcript}"
+            )
+
+        # Kill the bridge outright, as a crash or `kill -9` would, so it never
+        # removes its socket file; the daemon detaches itself with setsid. The
+        # second client only dials for its first 30 seconds of reconnecting, so
+        # closing it right away leaves no bridge behind.
+        for pid in case_bridge_pids(case_root):
+            os.kill(pid, signal.SIGKILL)
+        wait_for_case_bridges(case_root, 0, STEP_TIMEOUT, "the killed bridge is gone")
+        second.close()
+        second = None
+        wait_for_case_bridges(case_root, 0, STEP_TIMEOUT, "no bridge after the second client closed")
 
         # Prove the stale state before launching again, so this case cannot pass
         # without reproducing the defect it guards.
@@ -2427,7 +2455,7 @@ def run_build_layout(
         log("case 4 passed")
 
     if 5 in cases:
-        log("case 5: a relaunch over the socket file a killed bridge left behind")
+        log("case 5: the bridge outlives the first terminal, and a relaunch recovers from a killed bridge")
         stale_socket_case(
             build_launch(os.path.join(root, "dead"), agent, tui),
             os.path.join(root, "dead"),
