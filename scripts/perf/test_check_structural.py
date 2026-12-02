@@ -580,9 +580,10 @@ class PromptSectionTest(unittest.TestCase):
         self.assertEqual(named, {"index_clipped_rows"})
 
     def test_a_static_prompt_over_its_ceiling_fails(self):
+        over = json.loads(BUDGET_FILE.read_text(encoding="utf-8"))["bounds"]["prompt_static_bytes_max"] + 1
         lines = replace_line(
             "STRUCTURAL_PERF section=prompt",
-            self.PROMPT_LINE.replace("static_bytes=2510", "static_bytes=2511")
+            self.PROMPT_LINE.replace("static_bytes=2510", f"static_bytes={over}")
             + "index_clipped_rows=1 warm_source_reads=8 unchanged_request_source_reads=0",
         )
         run = run_gate(lines)
