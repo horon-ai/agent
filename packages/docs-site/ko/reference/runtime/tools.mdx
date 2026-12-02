@@ -844,7 +844,7 @@ Windows에서는 나이 검사가 유일한 보호이므로, `target/`이 스크
 
 `[tools] read_default_limit = 300`을 설정하면 `limit`이나 끝 줄을 지정하지 않은 `read`의 기본 페이지 크기를 바꾼다. 기본값은 5,000줄이고 설정값은 1줄부터 5,000줄 사이로 제한한다. 명시적 `limit` 값은 `1` 이상이어야 한다(`limit = 0`은 거부한다). 직접 지정한 줄 수, 줄 범위와 경로에 붙인 줄 선택자는 기존 방식대로 작동한다. 뒤에 줄이 남으면 이어서 읽을 위치를 안내한다.
 
-일반 모드의 파일 변이 도구(`write`, `edit`, `apply_patch`, `replace`, `patch`)는 `..`와 심볼릭 링크를 포함해 정규화된 작업공간(및 `--add-dir`로 허용한 디렉터리) 경계 밖 쓰기를 차단하며, `webfetch`는 루프백·사설망·링크로컬/메타데이터·예약 대역 IP와 `.localhost`/`.local`/`.internal` 호스트명, DNS 해석 또는 리다이렉트 대상의 비공개 주소를 거부한다.
+파일 변이 도구(`write`, `edit`, `apply_patch`, `replace`, `patch`)는 운영자 본인을 위한 프로세스에서 절대 경로, `..`, 심볼릭 링크로 작업 디렉터리 밖에도 쓴다. `bash`와 같은 범위이며, 그런 호출을 먼저 물을지는 승인 모드와 `[tools] restricted_paths`가 정한다. 호스팅 프로세스(`HORON_AGENT_HOSTING_MODE` 설정)나 호스팅 정책 해석에 실패한 프로세스는 `..`와 심볼릭 링크를 포함해 정규화된 작업공간(및 `--add-dir`로 허용한 디렉터리) 경계 밖 쓰기를 차단한다(`crates/app-core/src/tool/path_policy.rs` `workspace_containment_applies`). `webfetch`는 루프백·사설망·링크로컬/메타데이터·예약 대역 IP와 `.localhost`/`.local`/`.internal` 호스트명, DNS 해석 또는 리다이렉트 대상의 비공개 주소를 거부한다.
 
 ### Markdown 제목 요약
 

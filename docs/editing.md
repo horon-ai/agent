@@ -77,6 +77,6 @@ Metavariables `$A` (one node) and `$$$ARGS` (many) work in every supported langu
 
 ## Guards on every write
 
-- Paths must stay inside the workspace (and `--add-dir` roots), across `..` and symlinks.
+- Paths outside the workspace are writable by absolute path, `..` or a symlink, the same as from `bash`; `[tools] approval_mode` and `restricted_paths` decide whether the call asks first ([safety.md](safety.md)). A hosted process (`HORON_AGENT_HOSTING_MODE` set) keeps writes inside the workspace and `--add-dir` roots, across `..` and symlinks.
 - Files marked as generated are refused when `[tools] block_auto_generated = true` (the default).
 - Deleting a protected path (the workspace root, home, system folders) is refused ([safety.md](safety.md)).
