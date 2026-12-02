@@ -1,6 +1,6 @@
 # The terminal client
 
-`horon` on a terminal opens `horon-tui`, a client of the daemon. Closing it leaves the daemon and the session running.
+`horon` on a terminal opens `horon-tui`, a client of the daemon. Closing it, or closing its terminal window, leaves the daemon, the session and every other open client running.
 
 ## User files
 
