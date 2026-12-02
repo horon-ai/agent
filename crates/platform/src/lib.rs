@@ -154,15 +154,6 @@ pub fn spawn_detached_without_console_window(cmd: &mut Command) -> io::Result<Ch
     Current::spawn_detached_without_console_window(cmd)
 }
 
-/// Spawn a fire-and-forget child that must not flash a console window and keeps
-/// the caller's session on Unix.
-///
-/// The SDK launches the runtime this way from a host that owns its own session;
-/// the child is not reaped by the platform, so the caller drops it.
-pub fn spawn_background_consoleless(cmd: &mut Command) -> io::Result<Child> {
-    Current::spawn_background_consoleless(cmd)
-}
-
 /// Spawn `cmd` with a readiness pipe the child inherits where the platform can
 /// pass a descriptor.
 ///

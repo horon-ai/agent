@@ -172,15 +172,6 @@ pub(crate) fn spawn_detached_without_console_window(cmd: &mut Command) -> io::Re
     spawn_detached(cmd)
 }
 
-/// Spawn a background child that keeps the caller's session.
-///
-/// Unix has no console to hide, and a host that already owns its own session
-/// (the SDK launching the runtime) must not have its child moved out of it, so
-/// this is a plain spawn.
-pub(crate) fn spawn_background_consoleless(cmd: &mut Command) -> io::Result<Child> {
-    cmd.spawn()
-}
-
 /// Reap a detached child without blocking the caller.
 pub(crate) fn reap_detached(child: Child) {
     let mut child = child;

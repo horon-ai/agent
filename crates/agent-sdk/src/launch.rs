@@ -613,12 +613,17 @@ fn spawn_detached(program: &Path, args: &[OsString]) -> std::io::Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // A GUI host (HoronAgent Desktop) has no console to share, so each
-    // console-subsystem child would open its own window on Windows; there the
-    // adapter gives the daemon a new process group with a hidden console. On
-    // Unix the child stays in the caller's session, as the SDK has always
-    // launched it, and the caller does not wait for it.
-    drop(horon_agent_platform::spawn_background_consoleless(&mut command)?);
+    // The daemon and the bridge serve every client, not only the one starting
+    // them, so neither may stop with this process's terminal. On Unix the child
+    // leads a session of its own: closing the terminal that started it hangs up
+    // only that terminal's session, and the bridge still ends by itself once no
+    // client is connected and its parent is gone. On Windows a new process
+    // group keeps the host's Ctrl+C or exit from reaching it, and
+    // `CREATE_NO_WINDOW` gives a GUI host's child (HoronAgent Desktop) a hidden
+    // console instead of a window. The caller does not wait for it.
+    drop(horon_agent_platform::spawn_detached_without_console_window(
+        &mut command,
+    )?);
     Ok(())
 }
 
@@ -880,6 +885,49 @@ mod tests {
         let (program, args) = bridge_launch(api, agent, Some(standalone));
         assert_eq!(program, standalone);
         assert_eq!(args, vec![api.as_os_str().to_owned()]);
+    }
+
+    /// The daemon and the bridge started here serve every client, not only the
+    /// one that started them. Closing that client's terminal hangs up its
+    /// session, so a runtime left inside it stopped under every other client
+    /// attached to it: it has to lead a session of its own.
+    #[test]
+    fn runtime_processes_lead_their_own_session() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let sandbox = tempfile::tempdir().expect("sandbox");
+        let program = sandbox.path().join("fake-runtime");
+        let pid_file = sandbox.path().join("runtime.pid");
+        // `exec` keeps the pid the script reports, and the rename makes the file
+        // appear only once it is complete.
+        fs::write(
+            &program,
+            "#!/bin/sh\necho $$ > \"$1.tmp\" && mv \"$1.tmp\" \"$1\" && exec sleep 30\n",
+        )
+        .expect("write fake runtime");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("make fake runtime executable");
+
+        spawn_detached(&program, &[pid_file.as_os_str().to_owned()]).expect("start fake runtime");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let pid = loop {
+            if let Ok(text) = fs::read_to_string(&pid_file) {
+                break text.trim().parse::<libc::pid_t>().expect("fake runtime pid");
+            }
+            assert!(Instant::now() < deadline, "fake runtime never reported its pid");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        // SAFETY: `getsid` only reads the session of a pid, and the child is
+        // sleeping until the kill below.
+        let session = unsafe { libc::getsid(pid) };
+        // SAFETY: the child is this process's own unreaped child, so the pid
+        // still names it; reaping it leaves no zombie behind.
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+            libc::waitpid(pid, std::ptr::null_mut(), 0);
+        }
+
+        assert_eq!(session, pid, "the runtime stayed in the caller's session");
     }
 
     #[test]

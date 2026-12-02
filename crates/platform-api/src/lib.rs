@@ -164,15 +164,6 @@ pub trait PlatformAdapter {
     /// descendants inherit a windowless console instead of allocating one.
     fn spawn_detached_without_console_window(cmd: &mut Command) -> io::Result<Child>;
 
-    /// Spawn a fire-and-forget child that must not flash a console window and
-    /// must not start a new session on Unix.
-    ///
-    /// The SDK launches the runtime this way from a host that owns its own
-    /// session, so the child keeps the caller's session and the caller does not
-    /// wait for it. Windows starts it in a new process group with a hidden
-    /// console, which keeps the host's Ctrl+C or exit from reaching it.
-    fn spawn_background_consoleless(cmd: &mut Command) -> io::Result<Child>;
-
     /// Reap a detached child without blocking the caller.
     fn reap_detached(child: Child);
 

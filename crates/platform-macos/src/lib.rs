@@ -130,10 +130,6 @@ impl PlatformAdapter for Adapter {
         unix::spawn_detached_without_console_window(cmd)
     }
 
-    fn spawn_background_consoleless(cmd: &mut Command) -> io::Result<Child> {
-        unix::spawn_background_consoleless(cmd)
-    }
-
     fn reap_detached(child: Child) {
         unix::reap_detached(child);
     }
