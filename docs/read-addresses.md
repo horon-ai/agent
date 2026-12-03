@@ -4,6 +4,7 @@ Besides ordinary files, `read` resolves these addresses. Line selectors (`:40-80
 
 | Address | Returns | Notes |
 | --- | --- | --- |
+| `rule://<name>` | The active rule's body, whole, without frontmatter or line numbers, headed by `## Rule: <name>` and `Source: <path>` | Unknown names fail with sorted active names; subpaths are refused; skipped under `--no-rules` |
 | `skill://<name>` | The skill's `SKILL.md`, whole, without line numbers, headed by its base directory | An unknown name fails with the list of installed names. See [skills.md](skills.md) |
 | `skill://<name>/<path>` | A file inside the skill folder | Paths leaving the folder are refused |
 | `horon://` | The list of these documentation pages | |

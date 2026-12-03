@@ -9,6 +9,7 @@
 | MCP servers | `<home>/mcp.json`, plus project `.horon/mcp.json`, `.mcp.json`, `.claude/mcp.json` ([mcp.md](mcp.md)) |
 | Sessions | `<home>/sessions/<id>/` |
 | Memory | `<home>/memory/` ([memory.md](memory.md)) |
+| Rules | `<home>/rules/`, `<home>/RULES.md`, `~/.agents/rules/`, `~/.agent/rules/`, project `.horon/rules/`, `.agents/rules/`, `.agent/rules/`, `.omp/rules/`, `.horon/RULES.md`, `.omp/RULES.md`, plus `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` when `[rules] omp_user = true` |
 | Skills | `<home>/skills/`, project `.horon/skills/` ([skills.md](skills.md)) |
 | Packages | `<home>/packages/` ([packages.md](packages.md)) |
 | Terminal client files | see [tui.md](tui.md) |
@@ -35,6 +36,7 @@
 | `[features] crash_bundles` | `true` | `false` |
 | `[features] turn_recovery` | `conservative` | `aggressive`, `off` |
 | `[features] effort_keywords` | `true` | `false` |
+| `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |
 | `[features] pricing_refresh` | `false` | `true`; `HORON_AGENT_PRICING_REFRESH=1\|0` per process |
 | `[prewalk] enabled` | `false` | `true`, which needs `into` (a model id or `role:<name>`) |

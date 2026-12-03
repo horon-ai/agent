@@ -16,7 +16,7 @@
 | SDK socket | `horon api-bridge` (alias `api`) | [harness-api.md](harness-api.md) |
 | Resume a session | `horon --resume <id>` | [sessions.md](sessions.md) |
 
-Common global flags: `-m/--model <id>`, `--provider-profile <name>`, `-p/--provider <id>` (a built-in provider id, default `auto`), `--tool-profile <core|full|acp|minimal|none>`, `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--trust-workspace`, `-C/--cwd <dir>`, `--resume [<id>]`, `--continue` (latest session), `--quiet`. `horon run` adds `--role <role>=<model>`, `--prewalk <model|role:name>`, `--no-prewalk`, `--thinking`, `--max-cost`, `--warn-cost`.
+Common global flags: `-m/--model <id>`, `--provider-profile <name>`, `-p/--provider <id>` (a built-in provider id, default `auto`), `--tool-profile <core|full|acp|minimal|none>`, `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--trust-workspace`, `-C/--cwd <dir>`, `--no-context-files`, `--no-rules`, `--rules <patterns>`, `--no-skills`, `--skills <patterns>`, `--resume [<id>]`, `--continue` (latest session), `--quiet`. `horon run` adds `--role <role>=<model>`, `--prewalk <model|role:name>`, `--no-prewalk`, `--thinking`, `--max-cost`, `--warn-cost`.
 
 ## Providers and models
 

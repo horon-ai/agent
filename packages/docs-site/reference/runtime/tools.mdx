@@ -581,6 +581,13 @@ Where skills come from and what happens when names collide is in the "Skills" se
 - The name is resolved against this session's effective list, which is user skills plus the skills in that session's working folder, so project skills from another repository are invisible.
 - The path is canonicalized and must lie inside the canonical skill folder. `..`, absolute paths, and outward symlinks fail with `skill:// path resolves outside the skill directory`. An unknown skill fails with `skill:// names no installed skill: <name>. Available: <names>` (the first 40 names, sorted), so the next call can use a real name without listing skills first.
 
+### `read rule://`
+
+- `rule://<name>` returns the body of an active native markdown rule (`RuleRegistry::load_for_session` for the session's working folder and `main` or `sub` role; see the "Rules" section of [`PROMPT.md`](/reference/runtime/prompt)). The result starts with `## Rule: <name>` and `Source: <path>`, and frontmatter is dropped.
+- Without a selector or explicit range, `read rule://<name>` returns the whole body without line numbers (`:raw` rendering within the 256 KiB read budget). Line selectors (`rule://rust-style:1-20`) and `start_line`/`end_line`/`offset`/`limit` page with line numbers like a file read.
+- `rule://` accepts only `<name>`. A reference containing `/`, `\`, or `..` fails with `rule:// does not accept subpaths: <ref>; use rule://<name>`, and an empty name fails with `rule:// needs a rule name, as in rule://<name>`. An unknown or inactive rule fails with `rule:// names no active rule: <name>. Available: <names>` (up to 40 sorted active names, or `No rules are active.` when none apply, such as under `--no-rules`).
+- Reading `rule://<name>` records `rule://<name>` in the session's rule-injection cache (`nested_agents::mark_rule_injected`), which shares the 64-session dedupe table with automatic `<project-rule path="rule://<name>">` glob attachment on `read`, `edit`, `hashline_edit`, `write`, and `apply_patch`. Reading a rule first skips attaching its body again when a matching file is touched later in the same session.
+
 ### `read horon://`
 
 - The repository's `docs/` folder is the agent-facing documentation compiled into the binary, read at `horon://<path>` with `docs/` as the root: `docs/tools.md` is `horon://tools.md` and the index is `horon://README.md`. `.md` and letter case may be left out (`horon://Tools`), and a reference that still spells `docs/` resolves too. This developer reference is not bundled.
@@ -590,7 +597,7 @@ Where skills come from and what happens when names collide is in the "Skills" se
 
 ### Relationship to path policy
 
-The path-denial policy (`path_policy`) never treats the literal `skill://` as a working-folder path. Instead it applies the existing denial rules to the real file that `skill://<name>/<path>` names, so a file the policy blocks cannot be read through a skill path either. In a session whose policy blocks everything outside the working folder, a sub-file of a user-level skill such as `~/.horon/skills` hits that rule. Such sessions read user-level skills with `manage_skill` (action `load`).
+The path-denial policy (`path_policy`) treats `skill://` and `rule://` (alongside `agent://`, `artifact://`, `history://`, `horon://`, and `memory://`) as local URI schemes rather than working-folder paths or remote URLs. For `skill://<name>/<path>`, the reader applies the existing denial rules to the real file named by `<path>`, so a file the policy blocks cannot be read through a skill path either. In a session whose policy blocks everything outside the working folder, a sub-file of a user-level skill such as `~/.horon/skills` hits that rule; such sessions read user-level skills with `manage_skill` (action `load`). `rule://<name>` accepts no subpaths and resolves only active rules from configured rule sources, so a workspace-only path policy does not block reading an active user-level rule.
 
 ## Managing skills
 
