@@ -279,6 +279,7 @@ Boundaries, each with the gate that enforces it:
 |`[features] turn_recovery`|`conservative`|`aggressive`, `off`|
 |`[features] foreign_rules`, `stream_rules`, `repeat_guard`|`false`|`true`|
 |`[features] effort_keywords`|`true`|`false`|
+|`[agents] swarm_delegation`|`auto` (workload-based automatic `swarm` delegation in root sessions outside `/effort swarm*`)|`eager`, `off`; `HORON_AGENT_SWARM_DELEGATION` overrides it for one process|
 |`[prewalk] enabled`|`false`|`true`, which then requires `into` (a model id or `role:<name>`) that passes config validation|
 |`[storage] sync`|`full`|`fast`; `HORON_AGENT_STORAGE_SYNC` overrides it for one process, and an unknown value falls back to `full` with one warning|
 |`[features] pricing_refresh`|`false`|`true`; `HORON_AGENT_PRICING_REFRESH=1` or `0` overrides it for one process|
