@@ -2,7 +2,7 @@
 
 use super::{
     AmbientConfig, CHECKPOINT_TOOLS, CLIENTLESS_APPROVAL_TOOL, IRC_TOOL, PLAN_TOOL, ToolConfig, ToolSelection,
-    normalize_tool_name,
+    normalized_tool_name,
 };
 use std::collections::HashSet;
 
@@ -19,12 +19,13 @@ impl ToolConfig {
     /// registered tool, and an explicit `none` profile must stay empty.
     pub fn selection_with_ambient(&self, ambient: &AmbientConfig) -> ToolSelection {
         let mut allowed_tools = self.base_allowed_tools();
-        let disabled_tools: HashSet<String> = self
-            .disabled
-            .iter()
-            .map(|name| normalize_tool_name(name))
-            .filter(|name| !name.is_empty())
-            .collect();
+        let mut disabled_tools = HashSet::with_capacity(self.disabled.len());
+        for name in &self.disabled {
+            let normalized = normalized_tool_name(name);
+            if !normalized.is_empty() && !disabled_tools.contains(normalized) {
+                disabled_tools.insert(normalized.to_string());
+            }
+        }
 
         if ambient.approval_for_clientless_runs
             && let Some(allowed) = allowed_tools.as_mut()
