@@ -205,6 +205,100 @@ async fn spawn_many_refuses_an_oversize_context_before_any_spawn() {
     );
 }
 
+/// Built-in definitions resolve in `spawn_many` with no `.horon/agents` files,
+/// project overrides win by name, and `list_agent_defs` reports `project` vs
+/// `bundled` scopes.
+#[tokio::test]
+async fn spawn_many_bundled_roles_resolve_and_list_agent_defs_reports_scopes() {
+    let _env_lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().expect("home");
+    let _home = EnvGuard::set("HORON_HOME", home.path());
+    let project = tempfile::tempdir().expect("project");
+    let definitions = project.path().join(".horon/agents");
+    std::fs::create_dir_all(&definitions).expect("definition dir");
+    std::fs::write(
+        definitions.join("reviewer.md"),
+        "---\nname: reviewer\ndescription: Custom project reviewer\ntools: [read, ls]\n---\n\nProject reviewer body.\n",
+    )
+    .expect("write project reviewer");
+
+    let ctx = test_ctx("coord", project.path());
+    let params: CommunicateInput = serde_json::from_value(json!({
+        "action": "spawn_many",
+        "context": "Inspect auth middleware."
+    }))
+    .expect("params");
+
+    let scout_task: super::agent_spawn::SpawnBatchTask = serde_json::from_value(json!({
+        "label": "map-auth",
+        "agent": "scout",
+        "prompt": "trace token parsing"
+    }))
+    .expect("scout task");
+    let (_, scout_req) = super::agent_spawn::prepare_task(&ctx, &params, &scout_task).expect("bundled scout");
+    let Request::CommSpawn {
+        initial_message,
+        effort,
+        model,
+        allowed_tools,
+        shared_context,
+        ..
+    } = scout_req
+    else {
+        panic!("expected a spawn request");
+    };
+    assert_eq!(effort.as_deref(), Some("low"));
+    assert_eq!(model, None);
+    assert_eq!(shared_context.as_deref(), Some("Inspect auth middleware."));
+    let scout_msg = initial_message.expect("role + task message");
+    assert!(scout_msg.contains("read-only scout") && scout_msg.ends_with("\n\n---\n\ntrace token parsing"));
+    let scout_tools = allowed_tools.expect("bundled scout allow list");
+    assert!(scout_tools.iter().any(|tool| tool == "read"));
+    assert!(
+        !scout_tools
+            .iter()
+            .any(|tool| matches!(tool.as_str(), "write" | "edit" | "bash"))
+    );
+
+    let reviewer_task: super::agent_spawn::SpawnBatchTask = serde_json::from_value(json!({
+        "label": "check-diff",
+        "agent": "reviewer",
+        "prompt": "audit changes"
+    }))
+    .expect("reviewer task");
+    let (_, reviewer_req) =
+        super::agent_spawn::prepare_task(&ctx, &params, &reviewer_task).expect("project reviewer wins");
+    let Request::CommSpawn {
+        initial_message: reviewer_msg,
+        allowed_tools: reviewer_tools,
+        ..
+    } = reviewer_req
+    else {
+        panic!("expected a spawn request");
+    };
+    assert_eq!(
+        reviewer_msg.as_deref(),
+        Some("Project reviewer body.\n\n---\n\naudit changes")
+    );
+    assert_eq!(reviewer_tools, Some(vec!["read".to_string(), "ls".to_string()]));
+
+    let listed = CommunicateTool::new()
+        .execute(json!({"action": "list_agent_defs"}), ctx)
+        .await
+        .expect("list_agent_defs succeeds");
+    assert!(
+        listed.output.contains("- reviewer (project): Custom project reviewer"),
+        "got: {}",
+        listed.output
+    );
+    assert!(listed.output.contains("- scout (bundled):"), "got: {}", listed.output);
+    assert!(
+        listed.output.contains("- security-reviewer (bundled):"),
+        "got: {}",
+        listed.output
+    );
+}
+
 /// The discovery action lists definitions and names the directories.
 #[tokio::test]
 async fn list_agent_defs_action_lists_discovered_definitions() {
