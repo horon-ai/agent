@@ -13,6 +13,7 @@ pub mod a2ui;
 pub mod app;
 mod artifact;
 pub mod attachments;
+pub mod chart;
 mod clipboard;
 pub mod commands;
 pub mod context;
