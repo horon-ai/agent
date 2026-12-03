@@ -329,7 +329,7 @@ fn report(roles: &[(ModelRole, String)], prewalk: &PrewalkOverride) {
 ///
 /// The base system prompt is not optional and is never skipped. Only sources
 /// that exist are reported, so the line says what the default run would have read.
-fn apply_discovery(launch: &LaunchOverrideArgs) -> Result<()> {
+pub(crate) fn apply_discovery(launch: &LaunchOverrideArgs) -> Result<()> {
     use crate::prompt::{NO_CONTEXT_FILES_ENV, NO_RULES_ENV};
     if launch.no_context_files {
         crate::env::set_var(NO_CONTEXT_FILES_ENV, "1");
