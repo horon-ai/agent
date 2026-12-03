@@ -1,10 +1,13 @@
-//! Virtual URI dispatch (`agent://`, `artifact://`, `skill://`, `horon://`,
-//! `history://`, `memory://`) and scheme classification for `read`.
+//! Virtual URI dispatch (`agent://`, `artifact://`, `rule://`, `skill://`,
+//! `horon://`, `history://`, `memory://`) and scheme classification for `read`.
 
 use super::{ReadInput, ReadRangeStyle, normalize_read_range, page_text, read_horon, read_memory_url, read_skill};
 use crate::tool::read_selector::{Selector, render_range, render_with_selector, split_uri_and_selector};
 use crate::tool::{ToolContext, ToolOutput};
 use anyhow::Result;
+
+#[path = "read_rule.rs"]
+mod read_rule;
 
 /// Dispatch virtual URI schemes before resolving `params.file_path` as a local
 /// filesystem path.
@@ -14,6 +17,9 @@ pub(super) async fn try_read_virtual_url(params: &ReadInput, ctx: &ToolContext) 
     }
     if starts_with_ignore_ascii_case(&params.file_path, "artifact://") {
         return Some(read_artifact_url(params, ctx).await);
+    }
+    if starts_with_ignore_ascii_case(&params.file_path, read_rule::SCHEME) {
+        return Some(read_rule::read_rule_url(params, ctx));
     }
     if starts_with_ignore_ascii_case(&params.file_path, read_skill::SCHEME) {
         return Some(read_skill::read_skill_url(params, ctx).await);
@@ -37,7 +43,7 @@ pub(super) async fn try_read_virtual_url(params: &ReadInput, ctx: &ToolContext) 
 pub(super) fn is_remote_path(path: &str) -> bool {
     if starts_with_ignore_ascii_case(path, "artifact://")
         || starts_with_ignore_ascii_case(path, "history://")
-        || starts_with_ignore_ascii_case(path, "rule://")
+        || starts_with_ignore_ascii_case(path, read_rule::SCHEME)
         || starts_with_ignore_ascii_case(path, read_skill::SCHEME)
         || starts_with_ignore_ascii_case(path, crate::tool::horon_agent_docs::SCHEME)
         || read_memory_url::is_memory_url(path)
