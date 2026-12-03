@@ -5,6 +5,8 @@ use crate::session::StoredMessage;
 
 #[path = "run_prompt.rs"]
 mod run_prompt;
+#[path = "swarm_delegation.rs"]
+mod swarm_delegation;
 
 impl Agent {
     /// Add text after this session's composed system prompt, for this process only.
@@ -251,35 +253,39 @@ impl Agent {
     /// Build the cacheable guidance from the definitions used for this request.
     pub(super) fn build_request_system_prompt(&self, tools: &[ToolDefinition]) -> crate::prompt::SplitSystemPrompt {
         let mut split = self.build_system_prompt_split(None);
-        if self.session.system_prompt.is_some() || !crate::config::config().tools.eval {
+        if self.session.system_prompt.is_some() {
             return split;
         }
-        let Some(eval) = tools.iter().find(|tool| tool.name == "eval") else {
-            return split;
-        };
         let toolbox = tools
             .iter()
             .any(|tool| tool.name == crate::config::TOOLBOX_TOOL && !tool.defer_loading);
-        if eval.defer_loading && !toolbox && !self.provider.supports_deferred_tools() {
-            return split;
+
+        if crate::config::config().tools.eval
+            && let Some(eval) = tools.iter().find(|tool| tool.name == "eval")
+            && (!eval.defer_loading || toolbox || self.provider.supports_deferred_tools())
+        {
+            Self::append_static_section(
+                &mut split.static_part,
+                "# Python cells (`eval`)\n\
+                 Use `eval` for Python computation or data processing, especially when later cells reuse intermediate values. \
+                 Pass Python source as `code`. Variables persist in the session until reset, timeout, or kernel shutdown. \
+                 Set `reset: true` for a fresh kernel. A cell asks for approval exactly like a shell command, and a denied cell does not run. \
+                 Inside Python, call allowed Horon tools with top-level `await`, for example \
+                 `await tool.read(file_path=\"notes.txt\")`. Print values you want back. \
+                 The default timeout is 30 seconds. Each cell can make up to 64 bridge calls, with frames up to 256 KiB.",
+            );
+            if eval.defer_loading && toolbox {
+                split.static_part.push_str(
+                    " If `eval` is not in the direct tool list, use `toolbox` with `action: \"run\"`, `tool: \"eval\"`, \
+                     and `args` containing the cell's `code` and any `timeout` or `reset` options.",
+                );
+            }
         }
 
-        Self::append_static_section(
-            &mut split.static_part,
-            "# Python cells (`eval`)\n\
-             Use `eval` for Python computation or data processing, especially when later cells reuse intermediate values. \
-             Pass Python source as `code`. Variables persist in the session until reset, timeout, or kernel shutdown. \
-             Set `reset: true` for a fresh kernel. A cell asks for approval exactly like a shell command, and a denied cell does not run. \
-             Inside Python, call allowed Horon tools with top-level `await`, for example \
-             `await tool.read(file_path=\"notes.txt\")`. Print values you want back. \
-             The default timeout is 30 seconds. Each cell can make up to 64 bridge calls, with frames up to 256 KiB.",
-        );
-        if eval.defer_loading && toolbox {
-            split.static_part.push_str(
-                " If `eval` is not in the direct tool list, use `toolbox` with `action: \"run\"`, `tool: \"eval\"`, \
-                 and `args` containing the cell's `code` and any `timeout` or `reset` options.",
-            );
+        if let Some(section) = swarm_delegation::section(self, tools, toolbox) {
+            Self::append_static_section(&mut split.static_part, &section);
         }
+
         split
     }
 
@@ -672,5 +678,154 @@ mod tests {
         assert_eq!(tokens["messages"]["count"], 0, "{tokens}");
         assert_eq!(tokens["messages"]["total"], 0, "{tokens}");
         assert_eq!(tokens["context_window"], 200_000, "{tokens}");
+    }
+
+    fn tool_def(name: &str, defer_loading: bool) -> ToolDefinition {
+        ToolDefinition {
+            name: name.to_string(),
+            description: format!("{name} tool"),
+            input_schema: serde_json::json!({"type": "object"}),
+            defer_loading,
+        }
+    }
+
+    #[test]
+    fn swarm_delegation_modes_and_deferred_toolbox_hint_follow_config() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        crate::config::invalidate_config_cache();
+        let root = agent_for(
+            &SystemLog::default(),
+            crate::session::Session::create_with_id("delegation-root".to_string(), None, None),
+        );
+        let deferred_tools = vec![tool_def(crate::config::TOOLBOX_TOOL, false), tool_def("swarm", true)];
+        let eager_tools = vec![tool_def("swarm", false)];
+
+        // Default (`auto`) emits workload guidance + deferred `toolbox` syntax even when `eval` is absent.
+        let auto_deferred = root.build_request_system_prompt(&deferred_tools);
+        assert!(auto_deferred.static_part.contains("# Sub-agents (`swarm`)"));
+        assert!(
+            auto_deferred
+                .static_part
+                .contains("Delegate automatically based on workload")
+        );
+        assert!(auto_deferred.static_part.contains("\"scout\""));
+        assert!(auto_deferred.static_part.contains("\"security-reviewer\""));
+        assert!(
+            auto_deferred
+                .static_part
+                .contains("`action: \"run\"`, `tool: \"swarm\"`")
+        );
+        assert!(!auto_deferred.dynamic_part.contains("# Sub-agents (`swarm`)"));
+
+        // Direct (`defer_loading: false`) `swarm` omits the `toolbox` suffix.
+        let auto_eager = root.build_request_system_prompt(&eager_tools);
+        assert!(auto_eager.static_part.contains("# Sub-agents (`swarm`)"));
+        assert!(
+            !auto_eager
+                .static_part
+                .contains("If `swarm` is not in the direct tool list")
+        );
+
+        let config_path = crate::config::Config::path().expect("config path");
+        std::fs::create_dir_all(config_path.parent().expect("config parent")).expect("config dir");
+
+        std::fs::write(&config_path, "[agents]\nswarm_delegation = \"eager\"\n").expect("write eager config");
+        crate::config::invalidate_config_cache();
+        let eager_mode = root.build_request_system_prompt(&deferred_tools);
+        assert!(eager_mode.static_part.contains("Prefer delegating multi-step work"));
+
+        std::fs::write(&config_path, "[agents]\nswarm_delegation = \"off\"\n").expect("write off config");
+        crate::config::invalidate_config_cache();
+        let off_mode = root.build_request_system_prompt(&deferred_tools);
+        assert!(!off_mode.static_part.contains("# Sub-agents (`swarm`)"));
+
+        std::fs::remove_file(&config_path).expect("remove config");
+        crate::config::invalidate_config_cache();
+    }
+
+    #[test]
+    fn swarm_delegation_skips_children_sdk_overrides_and_unreachable_surfaces() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        crate::config::invalidate_config_cache();
+        let log = SystemLog::default();
+        let tools = vec![tool_def(crate::config::TOOLBOX_TOOL, false), tool_def("swarm", true)];
+
+        let child = agent_for(
+            &log,
+            crate::session::Session::create_with_id("delegation-child".to_string(), Some("parent".into()), None),
+        );
+        assert!(
+            !child
+                .build_request_system_prompt(&tools)
+                .static_part
+                .contains("# Sub-agents (`swarm`)")
+        );
+
+        let mut sdk_session = crate::session::Session::create_with_id("delegation-sdk".to_string(), None, None);
+        sdk_session.system_prompt = Some("Custom SDK prompt.".to_string());
+        let sdk_agent = agent_for(&log, sdk_session);
+        assert!(
+            !sdk_agent
+                .build_request_system_prompt(&tools)
+                .static_part
+                .contains("# Sub-agents (`swarm`)")
+        );
+
+        let root = agent_for(
+            &log,
+            crate::session::Session::create_with_id("delegation-surface".to_string(), None, None),
+        );
+        assert!(
+            !root
+                .build_request_system_prompt(&[tool_def("read", false)])
+                .static_part
+                .contains("# Sub-agents (`swarm`)")
+        );
+        assert!(
+            !root
+                .build_request_system_prompt(&[tool_def("swarm", true)])
+                .static_part
+                .contains("# Sub-agents (`swarm`)"),
+            "deferred swarm without toolbox on a non-deferred provider is unreachable"
+        );
+    }
+
+    #[test]
+    fn swarm_delegation_skips_sessions_already_in_swarm_effort() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        crate::config::invalidate_config_cache();
+        let log = SystemLog::default();
+        let tools = vec![tool_def(crate::config::TOOLBOX_TOOL, false), tool_def("swarm", true)];
+
+        for effort in ["swarm", "swarm-deep"] {
+            let mut session = crate::session::Session::create_with_id(format!("effort-{effort}"), None, None);
+            session.reasoning_effort = Some(effort.to_string());
+            let agent = agent_for(&log, session);
+            assert!(
+                !agent
+                    .build_request_system_prompt(&tools)
+                    .static_part
+                    .contains("# Sub-agents (`swarm`)"),
+                "{effort} already carries its own orchestration directive"
+            );
+        }
+
+        let mut high_session = crate::session::Session::create_with_id("effort-high".to_string(), None, None);
+        high_session.reasoning_effort = Some("high".to_string());
+        let mut high_agent = agent_for(&log, high_session);
+        assert!(
+            high_agent
+                .build_request_system_prompt(&tools)
+                .static_part
+                .contains("# Sub-agents (`swarm`)")
+        );
+
+        high_agent.turn_effort_override = Some("swarm".to_string());
+        assert!(
+            !high_agent
+                .build_request_system_prompt(&tools)
+                .static_part
+                .contains("# Sub-agents (`swarm`)")
+        );
     }
 }
