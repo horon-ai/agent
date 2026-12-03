@@ -50,7 +50,7 @@ The three motion flags are per-launch overrides: they outrank every settings fil
 | `-V`, `--version` | Print the version and exit |
 | `-h`, `--help` | Print the usage and exit |
 
-Run `horon-tui --gallery=unicode` to see how the renderer wraps wide characters, or start with `horon-tui --gallery` to see the first fixture. Use `n` and `p` or the arrow keys to change scenes and `q` to leave. The preview uses fixed data and requires no daemon or model connection.
+Run `horon-tui --gallery=unicode` to see how the renderer wraps wide characters, `horon-tui --gallery=charts` to preview Markdown table and fence charts, or start with `horon-tui --gallery` to see the first fixture. Use `n` and `p` or the arrow keys to change scenes and `q` to leave. The preview uses fixed data and requires no daemon or model connection.
 
 A connection that never opened ends the client. The banner carries the sentence the event stream produced (for example `the event stream ended: ...`), the loop stops, and the process exits with code 1 so a wrapper sees the failure.
 
@@ -114,6 +114,7 @@ The settings of one process are the registry defaults, then the global file, the
 | `transcript.turn_usage` | boolean | `true` | `HORON_TUI_TRANSCRIPT_TURN_USAGE` |
 | `transcript.work_notes` | boolean | `false` | `HORON_TUI_TRANSCRIPT_WORK_NOTES` |
 | `transcript.visual_blocks` | boolean | `true` | `HORON_TUI_TRANSCRIPT_VISUAL_BLOCKS` |
+| `transcript.charts` | boolean | `true` | `HORON_TUI_TRANSCRIPT_CHARTS` |
 | `models.shortlist` | array of model IDs | `[]` | `HORON_TUI_MODELS_SHORTLIST` |
 | `voice.live_enabled` | boolean | `false` | `HORON_TUI_VOICE_LIVE_ENABLED` |
 | `voice.live_adapter` | text | `""` | `HORON_TUI_VOICE_LIVE_ADAPTER` |
@@ -356,9 +357,11 @@ A message you sent is drawn as a filled box the width of the pane, with a blank 
 
 Scroll to an older retained tool result and press Ctrl+O to expand or fold it. Alt+T hides or restores the cards of completed tool calls. Running calls and pending approvals remain visible.
 
-Assistant text is rendered as Markdown: headings, emphasis, inline code, lists, block quotes, fenced code and horizontal rules. A list is nested up to six levels, two columns or one tab per level, and the nesting is drawn from the indent the model wrote. Fenced code keeps its text as typed, and the opening fence's first word is drawn as a language label once the fence line is complete, so a half-received ` ```ru ` does not flash a label that then changes. A table, a link and any syntax the renderer does not claim stay as the source the model wrote, because dropping the text would lose what it said. Wrapped rows keep the indent of the row they continue, so a nested item still reads as nested after a break. A new turn starts one blank row below the previous one.
+Assistant text is rendered as Markdown: headings, emphasis, inline code, lists, block quotes, fenced code, GFM tables and horizontal rules. A list is nested up to six levels, two columns or one tab per level, and the nesting is drawn from the indent the model wrote. Fenced code keeps its text as typed, and the opening fence's first word is drawn as a language label once the fence line is complete, so a half-received ` ```ru ` does not flash a label that then changes. A completed GFM table is drawn with aligned column widths, and a table comparing numeric columns automatically draws a terminal chart beneath it (`multiples` marked `scaled per panel`, `paired`, `grouped`, `bar`, `diverging`, `share`, `progress` or `line`, with a sweep headline such as `after is best on throughput and latency`, a colour legend and `best` badges); `transcript.charts = false` keeps the aligned table and hides the chart. A table still streaming at the end of an open answer, a link and any syntax the renderer does not claim stay as the source the model wrote, because dropping the text would lose what it said. Wrapped rows keep the indent of the row they continue, so a nested item still reads as nested after a break. A new turn starts one blank row below the previous one.
 
 A `diagram` fence can draw a one-line flow such as `load -> parse -> render`. It accepts up to eight labels, with at most 24 characters and 24 display cells per label. The source must fit within 4 KiB and the rendered flow must fit the pane. Incomplete, malformed and oversized flows remain readable as source. Set `transcript.visual_blocks = false` to show every flow as source.
+
+A closed `chart` fence renders through the same chart renderer from either a JSON spec or concise declarative header and `label: value` lines up to 16 KiB with no control characters. Incomplete, malformed and oversized `chart` fences remain readable as source. Set `transcript.charts = false` or `transcript.visual_blocks = false` to show `chart` fences as source; under `symbols = "ascii"`, bars and tracks use `#`, `-`, `|` and `*`.
 
 `transcript.markdown = false` turns the rendering off and draws the same text with its markers as typed.
 
@@ -682,7 +685,7 @@ The archive is optional at every step, and a copy that cannot be verified never 
 - On Linux and macOS the handoff is one process replacing another, so a client that exits takes the terminal command with it and the exit code is the client's. On Windows the launcher starts the client and exits with code 0 at once, so its exit code says nothing about the client.
 - `SIGTERM`, `SIGHUP` and `SIGQUIT` restore the terminal through the same path as `/quit` — mouse capture and bracketed paste off, the shell's title back — and then re-raise, so a wrapper still sees the client die by the signal (143 for `SIGTERM`). `SIGKILL` cannot be caught: a client killed that way leaves both modes on. Windows installs no handler, because its console is torn down with the process.
 - A theme JSON file edited on disk is re-read by the theme loader on its one-second check, but the screen is not redrawn for it: an idle client keeps the picture it has until the next key, event or settings reload.
-- A table and a link are shown as the source the model wrote, and a list indented by one or three spaces rounds down to a whole number of levels, because a level is two columns.
+- A link, an unfinished streaming table, or a pipe row without a GFM delimiter row is shown as the source the model wrote, and a list indented by one or three spaces rounds down to a whole number of levels, because a level is two columns.
 - While a prompt is open the keyboard belongs to it: slash commands cannot be typed, and a letter that is a prompt key answers the prompt instead (an `a` is "allow always", not the start of `/clear`).
 - A draft that ends in a single `\` is not sent as typed: the backslash continues the line, and `\\` is sent as two backslashes.
 - The effort ladder is the client's, so a provider that does not have a level refuses it, and the status line then keeps the level it had.

@@ -6,7 +6,7 @@
 
 | File | Purpose |
 | --- | --- |
-| `<home>/tui.toml` | Settings (`theme`, `symbols`, status line, `transcript.mouse_scroll`, ...) |
+| `<home>/tui.toml` | Settings (`theme`, `symbols`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
 | `<home>/themes/<name>.json` | Colour themes |
 | `<home>/keybindings.toml` | Remapped keys |
 | `<home>/commands/<name>.md`, `<cwd>/.horon/commands/<name>.md` | Your own slash commands (`$1`..`$9`, `$ARGUMENTS`) |
@@ -71,6 +71,9 @@ Typing `@` or `~/` at the start of a word opens a list of files and folders: `@w
 - The status line shows model, effort, context use (`8%|1M`), tokens and the session's average output speed (`tok/s`).
 - While this session's tools run processes, the status line also shows each tool's share of the whole machine, CPU then memory (`bash 31%/4% · eval 2%/1%`); `/resources` lists every process. Shared MCP servers, language servers and the daemon itself are not counted.
 - Each turn you start ends with one dim line, `TPS 145.8 tok/s. Cache hit 99.6%, 14.5s`: the turn's output speed from first to last streamed token, the share of its prompt tokens read from the provider's cache, and its whole duration, tools included. A figure that was not measured is left out (speed needs 500 ms of streaming). `transcript.turn_usage = false` hides the line.
+- Completed GFM Markdown tables draw with aligned column widths, and numeric comparison tables automatically add a chart underneath (`multiples` scaled per panel, `paired`, `grouped`, `bar`, `diverging`, `share`, `progress`, `line`, with a sweep headline, colour legend and `best` markers; incomplete streaming tables stay as source, and `transcript.charts = false` keeps the aligned table while hiding charts).
+- Closed `chart` code fences (JSON spec or declarative `label: value` lines up to 16 KiB) draw through the same chart renderer (`transcript.charts` and `transcript.visual_blocks` apply; incomplete, malformed or oversized fences stay as source, and `symbols = "ascii"` uses `#` and `-`).
+- `horon-tui --gallery=charts` previews Markdown table and fence charts offline without a daemon.
 
 ## Limits
 
