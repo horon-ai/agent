@@ -995,6 +995,7 @@ impl McpClient {
             }
             Backend::Remote(connection) => connection.shutdown().await,
         }
+        self.resources = None;
     }
 
     // Accessors that delegate to the shared handle, so a caller holding the
