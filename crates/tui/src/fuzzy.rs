@@ -24,6 +24,11 @@ pub(crate) struct Match {
     pub positions: Vec<usize>,
 }
 
+/// Score `needle` against `candidate` without allocating matched positions.
+pub(crate) fn score(needle: &str, candidate: &str) -> Option<i32> {
+    best_hit(needle, candidate).map(|(score, _, _)| score)
+}
+
 /// Find `needle` in `candidate`, case-insensitively, as a subsequence.
 ///
 /// An empty needle matches every candidate with no positions, and a candidate
@@ -33,31 +38,55 @@ pub(crate) struct Match {
 /// candidate score higher. Every prefix hit carries the same score, so their
 /// relative order is the caller's to keep.
 pub(crate) fn find(needle: &str, candidate: &str) -> Option<Match> {
-    let mut wanted = needle.chars();
-    let Some(first) = wanted.next() else {
+    if needle.is_empty() {
         return Some(Match {
             score: 0,
             positions: Vec::new(),
         });
+    }
+    let (score, start, byte_start) = best_hit(needle, candidate)?;
+    let mut positions = Vec::with_capacity(needle.len());
+    // The walk is the one the score came from, so it reproduces the winning
+    // positions without re-scanning from the start of the candidate.
+    if !greedy(needle, candidate, byte_start, start, &mut positions) {
+        return None;
+    }
+    Some(Match { score, positions })
+}
+
+/// Return `(best_score, winning_char_start, winning_byte_start)` without allocating.
+fn best_hit(needle: &str, candidate: &str) -> Option<(i32, usize, usize)> {
+    let mut wanted = needle.chars();
+    let Some(first) = wanted.next() else {
+        return Some((0, 0, 0));
     };
-    let needle_len = needle.chars().count();
-    let candidate_len = candidate.chars().count();
+    let needle_len = if needle.is_ascii() {
+        needle.len()
+    } else {
+        1 + wanted.count()
+    };
+    let candidate_len = if candidate.is_ascii() {
+        candidate.len()
+    } else {
+        candidate.chars().count()
+    };
     if candidate_len < needle_len {
         return None;
     }
-    let mut best: Option<(i32, usize)> = None;
-    // One buffer for every attempt, refilled with the winning positions at the
-    // end: a call allocates the list it returns and nothing else.
-    let mut attempt: Vec<usize> = Vec::new();
+    let mut best: Option<(i32, usize, usize)> = None;
     let mut previous: Option<char> = None;
-    for (start, character) in candidate.chars().enumerate() {
-        if same(character, first) && greedy(needle, candidate, start, &mut attempt) {
-            let runs = consecutive(&attempt);
-            let prefix = attempt.first().copied() == Some(0) && runs + 1 == attempt.len();
+    for (start, (byte_start, character)) in candidate.char_indices().enumerate() {
+        if same(character, first) {
+            let Some(runs) = greedy_runs(needle, candidate, byte_start, start) else {
+                // Any later occurrence of `first` has strictly less suffix left,
+                // so no subsequent start can match either.
+                break;
+            };
+            let prefix = start == 0 && runs + 1 == needle_len;
             let mut score = i32::try_from(runs).unwrap_or(i32::MAX).saturating_mul(CONSECUTIVE);
             if prefix {
                 score += PREFIX;
-                if attempt.len() == candidate_len {
+                if needle_len == candidate_len {
                     score += EXACT;
                 }
             } else {
@@ -66,42 +95,54 @@ pub(crate) fn find(needle: &str, candidate: &str) -> Option<Match> {
                 }
                 score -= i32::try_from(candidate_len).unwrap_or(i32::MAX);
             }
-            let better = match best {
-                Some((found, _)) => score > found,
-                None => true,
-            };
-            if better {
-                best = Some((score, start));
+            if best.is_none_or(|(found, _, _)| score > found) {
+                best = Some((score, start, byte_start));
             }
         }
         previous = Some(character);
     }
-    let (score, start) = best?;
-    // The walk is the one the score came from, so it reproduces the winning
-    // positions in the buffer the scan already holds.
-    if !greedy(needle, candidate, start, &mut attempt) {
-        return None;
-    }
-    Some(Match {
-        score,
-        positions: attempt,
-    })
+    best
 }
 
-/// Collect the positions a left-to-right walk from `start` uses, if it finishes.
+/// Walk `needle` greedily from `byte_start` and count adjacent matched pairs,
+/// without allocating a positions buffer.
+fn greedy_runs(needle: &str, candidate: &str, byte_start: usize, start_char: usize) -> Option<usize> {
+    let mut wanted = needle.chars();
+    let Some(mut current) = wanted.next() else {
+        return Some(0);
+    };
+    let mut runs = 0usize;
+    let mut prev_pos: Option<usize> = None;
+    for (offset, character) in candidate[byte_start..].chars().enumerate() {
+        if same(current, character) {
+            let pos = start_char + offset;
+            if prev_pos.is_some_and(|last| last + 1 == pos) {
+                runs += 1;
+            }
+            prev_pos = Some(pos);
+            match wanted.next() {
+                Some(next) => current = next,
+                None => return Some(runs),
+            }
+        }
+    }
+    None
+}
+
+/// Collect the positions a left-to-right walk from `byte_start` uses, if it finishes.
 ///
 /// Greedy is enough here because the caller tries every occurrence of the first
 /// character, and the earliest hit for each of them covers the tighter clusters
 /// a later occurrence would find.
-fn greedy(needle: &str, candidate: &str, start: usize, positions: &mut Vec<usize>) -> bool {
+fn greedy(needle: &str, candidate: &str, byte_start: usize, start_char: usize, positions: &mut Vec<usize>) -> bool {
     positions.clear();
     let mut wanted = needle.chars();
     let Some(mut current) = wanted.next() else {
         return true;
     };
-    for (index, character) in candidate.chars().enumerate().skip(start) {
+    for (offset, character) in candidate[byte_start..].chars().enumerate() {
         if same(current, character) {
-            positions.push(index);
+            positions.push(start_char + offset);
             match wanted.next() {
                 Some(next) => current = next,
                 None => return true,
@@ -111,19 +152,6 @@ fn greedy(needle: &str, candidate: &str, start: usize, positions: &mut Vec<usize
     false
 }
 
-/// How many pairs of adjacent positions the hit holds.
-fn consecutive(positions: &[usize]) -> usize {
-    let mut runs = 0;
-    let mut previous: Option<usize> = None;
-    for position in positions {
-        if previous.is_some_and(|last| last + 1 == *position) {
-            runs += 1;
-        }
-        previous = Some(*position);
-    }
-    runs
-}
-
 /// Characters that end a word, so the character after one starts a new one.
 fn is_separator(character: char) -> bool {
     matches!(character, '-' | '_' | ':' | '/' | ' ')
@@ -131,5 +159,8 @@ fn is_separator(character: char) -> bool {
 
 /// Whether two characters are the same letter, ignoring case.
 fn same(left: char, right: char) -> bool {
+    if left.is_ascii() && right.is_ascii() {
+        return left.eq_ignore_ascii_case(&right);
+    }
     left == right || left.to_lowercase().eq(right.to_lowercase())
 }

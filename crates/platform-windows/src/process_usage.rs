@@ -33,7 +33,7 @@ fn parent_table() -> Option<Vec<(u32, u32)>> {
     if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
         return None;
     }
-    let mut table = Vec::new();
+    let mut table = Vec::with_capacity(256);
     // SAFETY: `PROCESSENTRY32W` is plain old data; `dwSize` is set to its size,
     // which is what the walk requires before the first call.
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
@@ -109,6 +109,9 @@ fn read(pid: u32) -> Option<(u64, ProcessSample)> {
 
 /// Each root and its descendants.
 pub(crate) fn process_tree_usage(roots: &[u32]) -> Vec<Option<ProcessTreeUsage>> {
+    if roots.is_empty() {
+        return Vec::new();
+    }
     let Some(table) = parent_table() else {
         return vec![None; roots.len()];
     };

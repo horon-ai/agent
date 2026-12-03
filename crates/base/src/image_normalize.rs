@@ -104,7 +104,7 @@ pub fn normalize_image_bytes(data: Vec<u8>) -> Result<ProviderImage, String> {
             _ => None,
         };
         if let Some(format) = format
-            && let Err(error) = image::load_from_memory_with_format(&data, format)
+            && let Err(error) = decode_with_limits(&data, format)
         {
             return Err(format!(
                 "the image data is corrupt ({error}), so it cannot be sent to the model"
@@ -116,28 +116,53 @@ pub fn normalize_image_bytes(data: Vec<u8>) -> Result<ProviderImage, String> {
             converted_from: None,
         });
     }
-    match sniff_other_format(&data) {
-        Some(format @ ("BMP" | "ICO" | "TIFF")) => match reencode_png(&data) {
-            Some(png) => Ok(ProviderImage {
-                media_type: "image/png",
-                data: png,
-                converted_from: Some(format),
-            }),
-            None => Err(format!(
-                "{format} data could not be decoded, so it cannot be sent to the model"
-            )),
-        },
-        Some(format) => Err(format!(
-            "{format} is not a format the model can view directly; convert it to PNG or JPEG and read the result"
+    let (name, format) = match sniff_other_format(&data) {
+        Some("BMP") => ("BMP", image::ImageFormat::Bmp),
+        Some("ICO") => ("ICO", image::ImageFormat::Ico),
+        Some("TIFF") => ("TIFF", image::ImageFormat::Tiff),
+        Some(format) => {
+            return Err(format!(
+                "{format} is not a format the model can view directly; convert it to PNG or JPEG and read the result"
+            ));
+        }
+        None => return Err("unrecognised or corrupt image data, so it cannot be sent to the model".into()),
+    };
+    match reencode_png(&data, format) {
+        Some(png) => Ok(ProviderImage {
+            media_type: "image/png",
+            data: png,
+            converted_from: Some(name),
+        }),
+        None => Err(format!(
+            "{name} data could not be decoded, so it cannot be sent to the model"
         )),
-        None => Err("unrecognised or corrupt image data, so it cannot be sent to the model".into()),
     }
 }
 
-fn reencode_png(data: &[u8]) -> Option<Vec<u8>> {
-    let img = image::load_from_memory(data).ok()?;
+/// Bounds on width, height and decoded pixel buffer so a crafted header cannot
+/// force a multi-gigabyte allocation during checksum or conversion decode.
+fn decode_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits
+}
+
+fn decode_with_limits(data: &[u8], format: image::ImageFormat) -> image::ImageResult<image::DynamicImage> {
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
+    reader.limits(decode_limits());
+    reader.decode()
+}
+
+fn reencode_png(data: &[u8], format: image::ImageFormat) -> Option<Vec<u8>> {
+    let Ok(img) = decode_with_limits(data, format) else {
+        return None;
+    };
     let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    let Ok(()) = img.write_to(&mut out, image::ImageFormat::Png) else {
+        return None;
+    };
     Some(out.into_inner())
 }
 
@@ -205,6 +230,35 @@ mod tests {
         .expect("fixture decodes");
         assert_eq!(sniff_provider_media_type(&corrupt), Some("image/png"));
         let err = normalize_image_bytes(corrupt).unwrap_err();
+        assert!(err.starts_with("the image data is corrupt"), "{err}");
+    }
+
+    #[test]
+    fn a_png_header_exceeding_decode_limits_is_refused() {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = 0xFFFF_FFFFu32;
+            for &byte in bytes {
+                crc ^= u32::from(byte);
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 {
+                        (crc >> 1) ^ 0xEDB8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+            !crc
+        }
+
+        let mut ihdr = Vec::from(&b"IHDR"[..]);
+        ihdr.extend_from_slice(&32_768u32.to_be_bytes());
+        ihdr.extend_from_slice(&32_768u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(&ihdr);
+        png.extend_from_slice(&crc32(&ihdr).to_be_bytes());
+        let err = normalize_image_bytes(png).unwrap_err();
         assert!(err.starts_with("the image data is corrupt"), "{err}");
     }
 

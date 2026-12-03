@@ -599,20 +599,18 @@ impl McpManager {
         // An intentional disconnect must not trip the reconnect ladder; the
         // watcher checks this flag when the transport-closed signal arrives.
         self.watch.mark_shutting_down(name);
-        // Check if it's a pool handle
-        {
-            let mut handles = self.pool_handles.write().await;
-            if handles.remove(name).is_some() {
-                if let Some(pool) = &self.pool {
-                    pool.release_handles(&self.session_id, &[name.to_string()]).await;
-                }
-                return Ok(());
+        // Check if it's a pool handle; drop the map lock before awaiting pool work.
+        let removed_pooled = self.pool_handles.write().await.remove(name).is_some();
+        if removed_pooled {
+            if let Some(pool) = &self.pool {
+                pool.release_handles(&self.session_id, &[name.to_string()]).await;
             }
+            return Ok(());
         }
 
-        // Otherwise it's owned
-        let mut clients = self.owned_clients.write().await;
-        if let Some(mut client) = clients.remove(name) {
+        // Otherwise it's owned; drop the map lock before awaiting shutdown.
+        let removed_client = self.owned_clients.write().await.remove(name);
+        if let Some(mut client) = removed_client {
             client.shutdown().await;
         }
         Ok(())
@@ -620,26 +618,36 @@ impl McpManager {
 
     /// Disconnect from all servers
     pub async fn disconnect_all(&self) {
-        // Release pool handles
-        {
+        // Release pool handles after dropping the write guard.
+        let names: Vec<String> = {
             let mut handles = self.pool_handles.write().await;
-            let names: Vec<String> = handles.keys().cloned().collect();
-            for name in &names {
-                self.watch.mark_shutting_down(name);
-            }
-            handles.clear();
-            if let Some(pool) = &self.pool {
-                pool.release_handles(&self.session_id, &names).await;
-            }
+            handles
+                .drain()
+                .map(|(name, _)| {
+                    self.watch.mark_shutting_down(&name);
+                    name
+                })
+                .collect()
+        };
+        if !names.is_empty()
+            && let Some(pool) = &self.pool
+        {
+            pool.release_handles(&self.session_id, &names).await;
         }
 
-        // Shutdown owned clients
-        {
+        // Shutdown owned clients concurrently after dropping the write guard.
+        let mut owned: Vec<McpClient> = {
             let mut clients = self.owned_clients.write().await;
-            for (name, mut client) in clients.drain() {
-                self.watch.mark_shutting_down(&name);
-                client.shutdown().await;
-            }
+            clients
+                .drain()
+                .map(|(name, client)| {
+                    self.watch.mark_shutting_down(&name);
+                    client
+                })
+                .collect()
+        };
+        if !owned.is_empty() {
+            futures::future::join_all(owned.iter_mut().map(McpClient::shutdown)).await;
         }
     }
 
@@ -741,21 +749,18 @@ impl McpManager {
         // started on a live handle may already have reached the server, so its
         // failure is never replayed; only a server that was already gone can be
         // reconnected and retried.
-        let had_live_handle = {
-            let live = self
-                .pool_handles
-                .read()
-                .await
-                .get(server)
-                .is_some_and(|handle| !handle.is_closed());
-            live || self.owned_handle(server).await.is_some()
-        };
+        let had_live_handle = self.watch.is_connected(server).await;
+        if had_live_handle {
+            // The metering lives inside `call_tool_once`, which is the only
+            // place that sees each attempt.
+            return self.call_tool_once(server, tool, arguments).await;
+        }
         let first = self.call_tool_once(server, tool, arguments.clone()).await;
         let result = match first {
             // One reconnect-and-retry, and only when the failure happened
             // before the request was written: replaying a call the server may
             // already have executed is how duplicates happen.
-            Err(error) if !had_live_handle && is_presend_transport_failure(&error) => {
+            Err(error) if is_presend_transport_failure(&error) => {
                 crate::logging::info(&format!(
                     "MCP: transport to '{server}' was gone before the request was sent; reconnecting once"
                 ));
@@ -775,14 +780,10 @@ impl McpManager {
     }
 
     async fn call_tool_once(&self, server: &str, tool: &str, arguments: serde_json::Value) -> Result<ToolCallResult> {
-        // Fast path: already connected via pool handle.
-        {
-            let handles = self.pool_handles.read().await;
-            if let Some(handle) = handles.get(server)
-                && !handle.is_closed()
-            {
-                return handle.call_tool(tool, arguments).await;
-            }
+        // Fast path: already connected via pool handle. Clone the handle and
+        // drop the read guard before awaiting the RPC.
+        if let Some(handle) = self.pool_handle(server).await {
+            return handle.call_tool(tool, arguments).await;
         }
         // Fast path: already connected via owned client. The call runs on a
         // cloned handle so the client map is not locked while the server
@@ -801,13 +802,8 @@ impl McpManager {
             match tokio::time::timeout(CONNECT_ON_CALL_TIMEOUT, connect).await {
                 Ok(Ok(())) => {
                     // Retry once now that we should be connected.
-                    {
-                        let handles = self.pool_handles.read().await;
-                        if let Some(handle) = handles.get(server)
-                            && !handle.is_closed()
-                        {
-                            return handle.call_tool(tool, arguments).await;
-                        }
+                    if let Some(handle) = self.pool_handle(server).await {
+                        return handle.call_tool(tool, arguments).await;
                     }
                     if let Some(handle) = self.owned_handle(server).await {
                         return handle.call_tool(tool, arguments).await;
@@ -828,6 +824,15 @@ impl McpManager {
         }
 
         anyhow::bail!("MCP server '{}' not connected", server)
+    }
+
+    async fn pool_handle(&self, server: &str) -> Option<McpHandle> {
+        self.pool_handles
+            .read()
+            .await
+            .get(server)
+            .filter(|handle| !handle.is_closed())
+            .cloned()
     }
 
     /// Handle of the open owned client for `server`. A handle is a cheap clone,
@@ -927,7 +932,7 @@ impl McpManager {
     /// Ensure a configured server is connected, bounded by `timeout`. No-op if
     /// already connected or not configured. Used to warm a server proactively.
     pub async fn ensure_server_connected(&self, server: &str, timeout: std::time::Duration) -> Result<()> {
-        if self.connected_servers().await.iter().any(|s| s == server) {
+        if self.watch.is_connected(server).await {
             return Ok(());
         }
         let Some(config) = self.config.servers.get(server).cloned() else {

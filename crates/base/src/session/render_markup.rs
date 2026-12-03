@@ -10,7 +10,13 @@
 /// [`reasoning_line_markup`]).
 pub(crate) const REASONING_SENTINEL: &str = "\u{2063}";
 
-const REASONING_ESCAPES: &str = "\\*_`[]<>&~|$";
+#[inline]
+fn is_reasoning_escape(ch: char) -> bool {
+    matches!(
+        ch,
+        '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '&' | '~' | '|' | '$'
+    )
+}
 
 /// Recover the original Markdown from a line produced by
 /// [`reasoning_line_markup`]. Native frontends can style reasoning themselves
@@ -30,14 +36,14 @@ fn reasoning_line_body(line: &str) -> Option<&str> {
 }
 
 fn unescape_reasoning_body(body: &str, out: &mut String) {
-    if !body.contains('\\') {
+    if !body.as_bytes().contains(&b'\\') {
         out.push_str(body);
         return;
     }
     let mut chars = body.chars().peekable();
     while let Some(ch) = chars.next() {
         let escaped = (ch == '\\')
-            .then(|| chars.next_if(|next| REASONING_ESCAPES.contains(*next)))
+            .then(|| chars.next_if(|&next| is_reasoning_escape(next)))
             .flatten();
         out.push(escaped.unwrap_or(ch));
     }
@@ -70,6 +76,9 @@ pub fn split_rendered_reasoning(content: &str) -> Option<(String, String)> {
             continue;
         }
         if let Some(body) = reasoning_line_body(line) {
+            if !has_reasoning {
+                reasoning.reserve(body.len() + blanks);
+            }
             for _ in 0..blanks {
                 if has_reasoning {
                     reasoning.push('\n');
@@ -97,20 +106,6 @@ pub fn split_rendered_reasoning(content: &str) -> Option<(String, String)> {
     Some((reasoning, answer))
 }
 
-/// Escape the characters that would otherwise be interpreted as inline markdown
-/// inside a reasoning line, so the body renders literally inside the dim/italic
-/// emphasis run.
-fn escape_reasoning_inline_markdown(line: &str) -> String {
-    let mut out = String::with_capacity(line.len() + 8);
-    for ch in line.chars() {
-        if REASONING_ESCAPES.contains(ch) {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 /// Wrap a completed reasoning line as dim+italic markdown.
 ///
 /// Empty lines become a bare newline (no empty emphasis run). The result always
@@ -130,14 +125,24 @@ fn escape_reasoning_inline_markdown(line: &str) -> String {
 /// guarantee both asterisks are flanked by non-whitespace regardless of the body.
 pub fn reasoning_line_markup(line: &str) -> String {
     if line.is_empty() {
-        "\n".to_string()
-    } else {
-        format!(
-            "*{0}{1}{0}*  \n",
-            REASONING_SENTINEL,
-            escape_reasoning_inline_markdown(line)
-        )
+        return "\n".to_string();
     }
+    let mut out = String::with_capacity(line.len() + 14);
+    out.push('*');
+    out.push_str(REASONING_SENTINEL);
+    if line.chars().any(is_reasoning_escape) {
+        for ch in line.chars() {
+            if is_reasoning_escape(ch) {
+                out.push('\\');
+            }
+            out.push(ch);
+        }
+    } else {
+        out.push_str(line);
+    }
+    out.push_str(REASONING_SENTINEL);
+    out.push_str("*  \n");
+    out
 }
 
 #[cfg(test)]

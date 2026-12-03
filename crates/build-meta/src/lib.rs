@@ -9,9 +9,11 @@
 
 use std::sync::OnceLock;
 
-#[cfg(test)]
 #[path = "../build_inputs.rs"]
 mod build_inputs;
+
+const _: fn(Option<&std::ffi::OsStr>) -> Vec<String> = build_inputs::metadata_rerun_inputs;
+const _: fn(&str) -> std::collections::HashMap<String, String> = build_inputs::parse_metadata;
 
 /// Compile-time human-readable version string, e.g. `v0.14.6-dev (abc1234)`.
 pub const VERSION: &str = env!("HORON_AGENT_VERSION");
@@ -45,32 +47,7 @@ static RUNTIME_GIT_TAG: OnceLock<Option<String>> = OnceLock::new();
 /// A fast release may wrap a prerelease tag, so the wrapper's semver has to
 /// carry the suffix the tag names; build metadata is refused.
 fn parse_release_semver(value: &str) -> Option<String> {
-    let value = value.trim().trim_start_matches('v');
-    let (core, prerelease) = match value.split_once('-') {
-        Some((core, prerelease)) => (core, Some(prerelease)),
-        None => (value, None),
-    };
-    if core.contains('+') || prerelease.is_some_and(|pre| pre.is_empty() || pre.contains('+')) {
-        return None;
-    }
-    if let Some(prerelease) = prerelease
-        && !prerelease
-            .split('.')
-            .all(|identifier| !identifier.is_empty() && identifier.bytes().all(|byte| byte.is_ascii_alphanumeric()))
-    {
-        return None;
-    }
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u32>().ok()?;
-    let minor = parts.next()?.parse::<u32>().ok()?;
-    let patch = parts.next()?.parse::<u32>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(match prerelease {
-        Some(prerelease) => format!("{major}.{minor}.{patch}-{prerelease}"),
-        None => format!("{major}.{minor}.{patch}"),
-    })
+    build_inputs::parse_semver(value).map(|semver| semver.full())
 }
 
 /// Optional release semver supplied by the fast-release wrapper at process start.

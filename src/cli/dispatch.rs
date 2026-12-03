@@ -543,9 +543,14 @@ use subcommand_mapping::*;
 
 async fn run_default_command(args: Args) -> Result<()> {
     startup_profile::mark("run_main_none_branch");
-    // The auth snapshot is read by every client surface, so probe it now on a
-    // side thread while the server check below runs.
-    crate::auth::AuthStatus::prewarm_fast_in_background();
+    // Only the opt-in CLI bootstrap flow reads `AuthStatus` in this process
+    // before `horon-tui` replaces the process image.
+    if should_detect_cli_bootstrap_credentials(
+        &args.provider,
+        std::env::var_os("HORON_AGENT_CLI_BOOTSTRAP_LOGIN").is_some(),
+    ) {
+        crate::auth::AuthStatus::prewarm_fast_in_background();
+    }
 
     let explicit_provider_or_model =
         args.provider != ProviderChoice::Auto || args.model.is_some() || args.provider_profile.is_some();

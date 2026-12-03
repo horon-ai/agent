@@ -11,7 +11,7 @@
 //! the line when the line is written.
 
 use super::{ToolContext, ToolExecutionMode, path_policy};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +20,10 @@ const PHASE_KEY: &str = "phase";
 /// Room for every field of a `done` line: the call, the input, the timings
 /// and the output sizes.
 const FIELD_CAPACITY: usize = 32;
+
+/// Inline buffer capacity for short owned strings (fits inside the 24-byte
+/// `String`/`Vec` payload already required by [`FieldValue`]).
+const INLINE_TEXT_CAP: usize = 23;
 
 /// The text inputs a line reports the size of, each with its two field names.
 const TEXT_SIZE_FIELDS: [(&str, &str, &str); 5] = [
@@ -34,6 +38,11 @@ const TEXT_SIZE_FIELDS: [(&str, &str, &str); 5] = [
 pub(crate) enum FieldValue<'a> {
     /// Text that outlives the line: a name, an id, a phase, a reason.
     Text(&'a str),
+    /// Short owned UTF-8 text stored inline without a heap allocation.
+    Inline {
+        len: u8,
+        bytes: [u8; INLINE_TEXT_CAP],
+    },
     /// Text made for this line.
     Owned(String),
     Count(usize),
@@ -41,8 +50,6 @@ pub(crate) enum FieldValue<'a> {
     Mode(ToolExecutionMode),
     /// The working directory, `none` without one.
     Cwd(Option<&'a Path>),
-    /// The keys of an object input, sorted and comma-joined.
-    InputKeys(&'a Map<String, Value>),
     /// The paths a call names, each as `key:path`, comma-joined.
     TouchedPaths(Vec<(&'static str, PathBuf)>),
 }
@@ -51,13 +58,16 @@ impl fmt::Display for FieldValue<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Text(text) => f.write_str(text),
+            Self::Inline { len, bytes } => match std::str::from_utf8(&bytes[..usize::from(*len)]) {
+                Ok(text) => f.write_str(text),
+                Err(_) => Ok(()),
+            },
             Self::Owned(text) => f.write_str(text),
             Self::Count(count) => write!(f, "{count}"),
             Self::Millis(millis) => write!(f, "{millis}"),
             Self::Mode(mode) => write!(f, "{mode:?}"),
             Self::Cwd(Some(path)) => write!(f, "{}", path.display()),
             Self::Cwd(None) => f.write_str("none"),
-            Self::InputKeys(object) => fmt::Display::fmt(&SortedKeys(object.keys()), f),
             Self::TouchedPaths(paths) => {
                 for (index, (key, path)) in paths.iter().enumerate() {
                     if index > 0 {
@@ -71,34 +81,64 @@ impl fmt::Display for FieldValue<'_> {
     }
 }
 
-/// Keys printed sorted and comma-joined.
-///
-/// A JSON object hands its keys out sorted unless `serde_json` is built to
-/// keep insertion order, so the sort and its list are paid for only then.
-struct SortedKeys<I>(I);
-
-impl<'k, I> fmt::Display for SortedKeys<I>
-where
-    I: Iterator<Item = &'k String> + Clone,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.clone().is_sorted() {
-            return write_joined(f, self.0.clone());
-        }
-        let mut keys = self.0.clone().collect::<Vec<_>>();
-        keys.sort();
-        write_joined(f, keys.into_iter())
+/// Format object keys sorted and comma-joined once, into an inline buffer when
+/// short or a single owned `String` otherwise, so the lifecycle fields never
+/// borrow `input` across `Tool::execute` and never re-sort on `done`/`error`.
+fn format_sorted_keys<'k>(keys: impl Iterator<Item = &'k String> + Clone) -> FieldValue<'static> {
+    let mut total_len = 0usize;
+    let mut count = 0usize;
+    for key in keys.clone() {
+        total_len += key.len();
+        count += 1;
     }
-}
-
-fn write_joined<'k>(f: &mut fmt::Formatter<'_>, keys: impl Iterator<Item = &'k String>) -> fmt::Result {
-    for (index, key) in keys.enumerate() {
-        if index > 0 {
-            f.write_str(",")?;
-        }
-        f.write_str(key)?;
+    if count == 0 {
+        return FieldValue::Text("");
     }
-    Ok(())
+    total_len += count - 1;
+    if total_len <= INLINE_TEXT_CAP {
+        let mut bytes = [0u8; INLINE_TEXT_CAP];
+        let mut pos = 0usize;
+        let mut push = |key: &str| {
+            if pos > 0 {
+                bytes[pos] = b',';
+                pos += 1;
+            }
+            let end = pos + key.len();
+            bytes[pos..end].copy_from_slice(key.as_bytes());
+            pos = end;
+        };
+        if keys.clone().is_sorted() {
+            for key in keys {
+                push(key);
+            }
+        } else {
+            let mut sorted = keys.collect::<Vec<_>>();
+            sorted.sort_unstable();
+            for key in sorted {
+                push(key);
+            }
+        }
+        return FieldValue::Inline { len: pos as u8, bytes };
+    }
+    let mut out = String::with_capacity(total_len);
+    if keys.clone().is_sorted() {
+        for (index, key) in keys.enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(key);
+        }
+    } else {
+        let mut sorted = keys.collect::<Vec<_>>();
+        sorted.sort_unstable();
+        for (index, key) in sorted.into_iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(key);
+        }
+    }
+    FieldValue::Owned(out)
 }
 
 /// The fields of one lifecycle line, in the order they were added.
@@ -109,7 +149,7 @@ pub(super) fn fields<'a>(
     phase: &'a str,
     requested_name: &'a str,
     resolved_name: &'a str,
-    input: &'a Value,
+    input: &Value,
     ctx: &'a ToolContext,
 ) -> Fields<'a> {
     let mut fields = Vec::with_capacity(FIELD_CAPACITY);
@@ -126,7 +166,7 @@ pub(super) fn fields<'a>(
     ]);
 
     if let Some(object) = input.as_object() {
-        fields.push(("input_keys", FieldValue::InputKeys(object)));
+        fields.push(("input_keys", format_sorted_keys(object.keys())));
 
         let touched_paths = path_policy::touched_paths(input, ctx);
         if !touched_paths.is_empty() {
@@ -332,13 +372,19 @@ mod tests {
     #[test]
     fn keys_handed_out_of_order_are_printed_sorted() {
         let unsorted = ["zeta", "alpha", "mid"].map(str::to_string);
-        assert_eq!(SortedKeys(unsorted.iter()).to_string(), "alpha,mid,zeta");
+        assert_eq!(format_sorted_keys(unsorted.iter()).to_string(), "alpha,mid,zeta");
 
         let sorted = ["alpha", "mid", "zeta"].map(str::to_string);
-        assert_eq!(SortedKeys(sorted.iter()).to_string(), "alpha,mid,zeta");
+        assert_eq!(format_sorted_keys(sorted.iter()).to_string(), "alpha,mid,zeta");
+
+        let long = ["old_string", "new_string", "file_path", "replace_all"].map(str::to_string);
+        assert_eq!(
+            format_sorted_keys(long.iter()).to_string(),
+            "file_path,new_string,old_string,replace_all"
+        );
 
         let none: [String; 0] = [];
-        assert_eq!(SortedKeys(none.iter()).to_string(), "");
+        assert_eq!(format_sorted_keys(none.iter()).to_string(), "");
     }
 
     #[test]

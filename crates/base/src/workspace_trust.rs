@@ -170,11 +170,18 @@ pub fn snapshot(project_root: &Path) -> WorkspaceSnapshot {
         let path = root.join(relative);
         match read_surface(&path) {
             SurfaceRead::Absent => {
-                digest.update(format!("{relative}\0absent\n").as_bytes());
+                digest.update(relative.as_bytes());
+                digest.update(b"\0absent\n");
             }
             SurfaceRead::Present { bytes, identity } => {
                 let sha256 = sha256_hex(&bytes);
-                digest.update(format!("{relative}\0present\0{}\0{sha256}\n", bytes.len()).as_bytes());
+                let mut len_buf = [0u8; 20];
+                digest.update(relative.as_bytes());
+                digest.update(b"\0present\0");
+                digest.update(format_usize_decimal(bytes.len(), &mut len_buf));
+                digest.update(b"\0");
+                digest.update(sha256.as_bytes());
+                digest.update(b"\n");
                 files.push(ProjectConfigFile {
                     relative,
                     sha256,
@@ -183,7 +190,8 @@ pub fn snapshot(project_root: &Path) -> WorkspaceSnapshot {
                 });
             }
             SurfaceRead::Unreadable => {
-                digest.update(format!("{relative}\0unreadable\n").as_bytes());
+                digest.update(relative.as_bytes());
+                digest.update(b"\0unreadable\n");
                 unreadable.push(relative);
             }
         }
@@ -294,8 +302,12 @@ pub fn authorize_project_config(project_root: &Path) -> ProjectConfigAccess {
             ProjectConfigAccess::Allowed { snapshot }
         }
         None => {
-            let entry = stored_decision(&key, &snapshot.digest);
-            match entry {
+            let entry = stored_entry(&key);
+            match entry
+                .as_ref()
+                .filter(|entry| entry.digest == snapshot.digest)
+                .map(|entry| entry.decision)
+            {
                 Some(TrustDecision::Trusted) => ProjectConfigAccess::Allowed { snapshot },
                 Some(TrustDecision::Denied) => {
                     let reason = "denied by a recorded decision".to_owned();
@@ -303,7 +315,7 @@ pub fn authorize_project_config(project_root: &Path) -> ProjectConfigAccess {
                     ProjectConfigAccess::Skipped { reason }
                 }
                 None => {
-                    let reason = untrusted_reason(&key, &snapshot);
+                    let reason = untrusted_reason(entry.as_ref(), &snapshot);
                     warn_skipped(&key, &snapshot.digest, &reason);
                     ProjectConfigAccess::Skipped { reason }
                 }
@@ -312,13 +324,10 @@ pub fn authorize_project_config(project_root: &Path) -> ProjectConfigAccess {
     }
 }
 
-fn untrusted_reason(key: &str, snapshot: &WorkspaceSnapshot) -> String {
-    let entry = trust_file_path()
-        .ok()
-        .and_then(|path| read_trust_file(&path).workspaces.get(key).cloned());
+fn untrusted_reason(entry: Option<&TrustEntry>, snapshot: &WorkspaceSnapshot) -> String {
     match entry {
         Some(entry) if entry.digest != snapshot.digest => {
-            let changed = changed_surfaces(&entry, snapshot);
+            let changed = changed_surfaces(entry, snapshot);
             let changed = if changed.is_empty() {
                 "config digest changed".to_owned()
             } else {
@@ -393,13 +402,31 @@ fn env_decision() -> Option<TrustDecision> {
     }
 }
 
+fn stored_entry(key: &str) -> Option<TrustEntry> {
+    let Ok(path) = trust_file_path() else {
+        return None;
+    };
+    read_trust_file(&path).workspaces.remove(key)
+}
+
 fn stored_decision(key: &str, digest: &str) -> Option<TrustDecision> {
-    let path = trust_file_path().ok()?;
-    read_trust_file(&path)
-        .workspaces
-        .get(key)
+    stored_entry(key)
         .filter(|entry| entry.digest == digest)
         .map(|entry| entry.decision)
+}
+
+fn format_usize_decimal(mut value: usize, buf: &mut [u8; 20]) -> &[u8] {
+    if value == 0 {
+        buf[buf.len() - 1] = b'0';
+        return &buf[buf.len() - 1..];
+    }
+    let mut pos = buf.len();
+    while value > 0 {
+        pos -= 1;
+        buf[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+    }
+    &buf[pos..]
 }
 
 /// Record a trusted decision for `project_root` without a CLI flag.

@@ -9,6 +9,7 @@
 
 use anyhow::{Result, bail};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limits {
@@ -37,14 +38,21 @@ struct Ledger {
 }
 
 static LEDGER: Mutex<Option<Ledger>> = Mutex::new(None);
+static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn ledger() -> std::sync::MutexGuard<'static, Option<Ledger>> {
     LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Whether a process-wide spend cap has been installed.
+pub(crate) fn is_active() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
 /// Start counting spend for this process. Call once, before the first request.
 pub fn install(limits: Limits) {
-    *ledger() = Some(Ledger {
+    let mut guard = ledger();
+    *guard = Some(Ledger {
         limits,
         spent_usd: 0.0,
         priced_requests: 0,
@@ -52,10 +60,14 @@ pub fn install(limits: Limits) {
         warned: false,
         stopped: false,
     });
+    ACTIVE.store(true, Ordering::Release);
 }
 
 /// Refuse a new model request once the ceiling is reached. No-op when no cap is installed.
 pub(crate) fn admit() -> Result<()> {
+    if !is_active() {
+        return Ok(());
+    }
     let mut guard = ledger();
     let Some(ledger) = guard.as_mut() else {
         return Ok(());
@@ -74,6 +86,9 @@ pub(crate) fn admit() -> Result<()> {
 
 /// Count one settled response. `cost_usd` is `None` when the route has no price.
 pub(crate) fn settle(model: &str, cost_usd: Option<f64>) {
+    if !is_active() {
+        return;
+    }
     let mut guard = ledger();
     let Some(ledger) = guard.as_mut() else {
         return;
@@ -106,6 +121,9 @@ pub(crate) fn settle(model: &str, cost_usd: Option<f64>) {
 
 /// What the run spent so far, or `None` when no cap was installed.
 pub fn summary() -> Option<Summary> {
+    if !is_active() {
+        return None;
+    }
     ledger().as_ref().map(|ledger| Summary {
         limits: ledger.limits,
         spent_usd: ledger.spent_usd,

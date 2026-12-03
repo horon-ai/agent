@@ -2606,7 +2606,7 @@ pub(super) async fn handle_client(
                     }
                     // A per-session status view (observations, tool processes) must
                     // answer while the turn it describes holds the agent lock.
-                    if let Some(answer) = super::session_resources::lock_free(parsed, &client_session_id, &args) {
+                    if let Some(answer) = super::session_resources::lock_free(parsed, &client_session_id, &args).await {
                         return answer;
                     }
                     let mut guard = agent.try_lock().map_err(|_| anyhow::anyhow!("Session is busy. Retry this runtime command after the current turn."))?;

@@ -37,6 +37,19 @@ static WAITING: AtomicBool = AtomicBool::new(false);
 
 type Members = Arc<RwLock<HashMap<String, SwarmMember>>>;
 
+struct WaitingGuard;
+
+impl Drop for WaitingGuard {
+    fn drop(&mut self) {
+        WAITING.store(false, Ordering::Release);
+    }
+}
+
+/// Whether any session is running a turn right now.
+async fn any_generating(members: &Members) -> bool {
+    members.read().await.values().any(|member| member.status == "running")
+}
+
 /// The sessions that are running a turn right now, sorted.
 async fn generating(members: &Members) -> Vec<String> {
     let members = members.read().await;
@@ -56,7 +69,7 @@ async fn wait_until_idle(members: &Members, settle: Duration, poll: Duration, ma
     let mut idle_since: Option<Instant> = None;
     loop {
         let now = Instant::now();
-        if generating(members).await.is_empty() {
+        if !any_generating(members).await {
             let since = *idle_since.get_or_insert(now);
             if now.duration_since(since) >= settle {
                 return true;
@@ -108,8 +121,10 @@ pub(super) async fn defer_if_busy(id: u64, members: &Members, requester: &mpsc::
         ));
     }
     if scheduled {
+        let guard = WaitingGuard;
         let members = Arc::clone(members);
         tokio::spawn(async move {
+            let _guard = guard;
             let idle = wait_until_idle(&members, SETTLE, POLL, MAX_WAIT).await;
             if !idle {
                 crate::logging::warn(&format!(
@@ -117,7 +132,6 @@ pub(super) async fn defer_if_busy(id: u64, members: &Members, requester: &mpsc::
                     MAX_WAIT.as_secs()
                 ));
             }
-            WAITING.store(false, Ordering::Release);
             super::client_session::start_reload(None, &members, None).await;
         });
     }

@@ -31,6 +31,7 @@ pub struct SpoolBlocked;
 /// [`FileSpool::rotated_bytes`].
 pub struct FileSpool {
     dir: PathBuf,
+    file: Option<std::fs::File>,
     current: usize,
     written: u64,
     rotated: u64,
@@ -45,6 +46,7 @@ impl FileSpool {
             .map_err(|error| MonitorError::io(format!("cannot create spool dir {}: {error}", dir.display())))?;
         Ok(Self {
             dir,
+            file: None,
             current: 0,
             written: 0,
             rotated: 0,
@@ -61,15 +63,20 @@ impl FileSpool {
     }
 
     fn rotate(&mut self) {
+        self.file = None;
         self.rotated = self.rotated.saturating_add(self.written);
         self.current = (self.current + 1) % SPOOL_FILE_COUNT;
         self.written = 0;
         let path = self.file_path(self.current);
-        let _ = std::fs::OpenOptions::new()
+        match std::fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
-            .open(path);
+            .open(path)
+        {
+            Ok(file) => self.file = Some(file),
+            Err(_) => self.rotation_failed = true,
+        }
     }
 }
 
@@ -83,15 +90,24 @@ impl SpoolSink for FileSpool {
             let room = SPOOL_FILE_BYTES.saturating_sub(self.written);
             if room == 0 {
                 self.rotate();
+                if self.rotation_failed {
+                    return Err(SpoolBlocked);
+                }
                 continue;
             }
             let take = room.min(rest.len() as u64) as usize;
-            let path = self.file_path(self.current);
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-                .map_err(|_| SpoolBlocked)?;
+            let file = match &mut self.file {
+                Some(file) => file,
+                None => {
+                    let path = self.file_path(self.current);
+                    let opened = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(path)
+                        .map_err(|_| SpoolBlocked)?;
+                    self.file.insert(opened)
+                }
+            };
             use std::io::Write;
             file.write_all(&rest[..take]).map_err(|_| SpoolBlocked)?;
             self.written = self.written.saturating_add(take as u64);
@@ -404,21 +420,7 @@ impl CommandWatcher {
     /// Take everything the child produced since the last poll.
     pub fn poll(&mut self) -> Vec<MonitorChange> {
         let mut changes = Vec::new();
-        let fresh = self.queue.drain();
-        self.output.note_dropped(self.queue.take_dropped());
-        if !fresh.is_empty() {
-            for line in &fresh {
-                self.output.push(&format!("[{}] {}\n", line.stream.as_str(), line.text));
-            }
-            changes.push(
-                MonitorChange::new(ChangeKind::Output, summarize_lines(&fresh)).with_detail(serde_json::json!({
-                    "lines": fresh.len(),
-                    "output": self.output.inline(),
-                    "stats": stats_value(&self.output.stats()),
-                })),
-            );
-        }
-        self.output.drain();
+        self.drain_queued_output(&mut changes);
 
         if let Some(status) = self.child.as_mut().and_then(|child| child.try_wait().ok().flatten()) {
             self.finish(status, &mut changes);
@@ -440,6 +442,7 @@ impl CommandWatcher {
             match status {
                 Ok(status) => self.finish_with_child(status, &mut changes),
                 Err(error) => {
+                    self.resources = None;
                     self.exit = None;
                     changes.push(MonitorChange::new(
                         ChangeKind::Exited,
@@ -451,12 +454,7 @@ impl CommandWatcher {
         changes
     }
 
-    fn finish(&mut self, status: std::process::ExitStatus, changes: &mut Vec<MonitorChange>) {
-        self.child = None;
-        self.finish_with_child(status, changes);
-    }
-
-    fn finish_with_child(&mut self, status: std::process::ExitStatus, changes: &mut Vec<MonitorChange>) {
+    fn drain_queued_output(&mut self, changes: &mut Vec<MonitorChange>) {
         let fresh = self.queue.drain();
         self.output.note_dropped(self.queue.take_dropped());
         if !fresh.is_empty() {
@@ -472,6 +470,15 @@ impl CommandWatcher {
             );
         }
         self.output.drain();
+    }
+
+    fn finish(&mut self, status: std::process::ExitStatus, changes: &mut Vec<MonitorChange>) {
+        self.child = None;
+        self.finish_with_child(status, changes);
+    }
+
+    fn finish_with_child(&mut self, status: std::process::ExitStatus, changes: &mut Vec<MonitorChange>) {
+        self.drain_queued_output(changes);
         self.resources = None;
         self.exit = status.code();
         changes.push(
@@ -498,6 +505,7 @@ impl CommandWatcher {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.resources = None;
         self.readers.clear();
     }
 }

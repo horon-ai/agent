@@ -272,14 +272,14 @@ impl Tool for ReadTool {
         // The deny policy saw the raw argument, which may still carry a selector
         // (`secrets.env:1-5`) or a suffix that resolves elsewhere. Check the file
         // that will actually be opened so neither form slips past a deny rule.
-        if path != ctx.resolve_path(Path::new(&params.file_path)) {
+        if suffix_note.is_some() || authored_path != params.file_path {
             super::path_policy::enforce("read", &json!({ "file_path": path.to_string_lossy() }), &ctx)?;
         }
 
         // An image, PDF or binary path needs bytes, vision encoding or PDF
         // extraction, so it stays on local disk even when the client serves text.
-        let local_only = is_image_file(&path) || is_pdf_file(&path) || has_binary_extension(&path);
-        let served = if local_only {
+        let file_kind = classify_file(&path);
+        let served = if file_kind != FileKind::Text {
             super::client_fs::TextRead::Local
         } else {
             super::client_fs::read_text(&path, &ctx).await?
@@ -291,32 +291,38 @@ impl Tool for ReadTool {
 
         let content = match served {
             super::client_fs::TextRead::Client(text) => text,
-            super::client_fs::TextRead::Local | super::client_fs::TextRead::NotFound => {
-                // Check if file exists
-                if !path.exists() {
-                    return Err(file_not_found(&params.file_path, &path));
-                }
-
-                // Check for image files and display in terminal if supported
-                if is_image_file(&path) {
+            super::client_fs::TextRead::Local | super::client_fs::TextRead::NotFound => match file_kind {
+                FileKind::Image => {
+                    if !path.exists() {
+                        return Err(file_not_found(&params.file_path, &path));
+                    }
                     return handle_image_file(&path, &params.file_path);
                 }
-
-                // Check for PDF files and extract text
-                if is_pdf_file(&path) {
+                FileKind::Pdf => {
+                    if !path.exists() {
+                        return Err(file_not_found(&params.file_path, &path));
+                    }
                     return handle_pdf_file(&path, &params.file_path, &ctx.session_id);
                 }
-
-                // Check for binary files
-                if is_binary_file(&path) {
+                FileKind::Binary => {
+                    if !path.exists() {
+                        return Err(file_not_found(&params.file_path, &path));
+                    }
                     return Ok(ToolOutput::new(format!(
                         "Binary file detected: {}\nUse appropriate tools to handle binary files.",
                         params.file_path
                     )));
                 }
-
-                tokio::fs::read_to_string(&path).await?
-            }
+                FileKind::Text => match read_local_text_or_binary(&path, &params.file_path).await? {
+                    LocalTextOutcome::Binary => {
+                        return Ok(ToolOutput::new(format!(
+                            "Binary file detected: {}\nUse appropriate tools to handle binary files.",
+                            params.file_path
+                        )));
+                    }
+                    LocalTextOutcome::Text(text) => text,
+                },
+            },
         };
 
         // Earlier output of this file still in context: skip unchanged lines,
@@ -405,28 +411,13 @@ impl Tool for ReadTool {
         }
 
         // Add metadata
-        if rendered.more {
-            match range {
-                Some(range) => {
-                    let continuation_hint = match range.style {
-                        ReadRangeStyle::OffsetLimit => format!("offset={}", rendered.last_line),
-                        ReadRangeStyle::StartEnd => format!("start_line={}", rendered.last_line + 1),
-                    };
-                    output.push_str(&format!(
-                        "\n... {} more lines (use {} to continue)\n",
-                        rendered.total_lines - rendered.last_line,
-                        continuation_hint
-                    ));
-                }
-                None => {
-                    output.push_str(&format!(
-                        "\n\n[{} more lines in file. Use :{} to continue]",
-                        rendered.total_lines - rendered.last_line,
-                        rendered.last_line + 1
-                    ));
-                }
-            }
-        }
+        append_pagination_hint(
+            &mut output,
+            rendered.more,
+            rendered.last_line,
+            rendered.total_lines,
+            range,
+        );
 
         // Emptiness is read off the listing alone: an empty file still gets the
         // contract, and appending it first would otherwise erase the marker that
@@ -439,12 +430,22 @@ impl Tool for ReadTool {
         // when they are relevant.
         let rule_context = nested_agents::inject_rules_for_path(&path, &ctx);
 
-        let mut final_output = suffix_note.unwrap_or_default();
-        if base_is_empty {
-            final_output.push_str("(empty file)");
-        } else {
-            final_output.push_str(&output);
-        }
+        let mut final_output = match suffix_note {
+            Some(mut prefix) => {
+                if base_is_empty {
+                    prefix.push_str("(empty file)");
+                } else {
+                    prefix.push_str(&output);
+                }
+                prefix
+            }
+            None => {
+                if base_is_empty {
+                    output.push_str("(empty file)");
+                }
+                output
+            }
+        };
         if let Some(extra) = injected {
             final_output.push_str(&extra);
         }
@@ -725,6 +726,36 @@ async fn read_artifact_url(params: &ReadInput, ctx: &ToolContext) -> Result<Tool
     Ok(ToolOutput::new(output).with_title(params.file_path.clone()))
 }
 
+fn append_pagination_hint(
+    output: &mut String,
+    more: bool,
+    last_line: usize,
+    total_lines: usize,
+    range: Option<NormalizedReadRange>,
+) {
+    if !more {
+        return;
+    }
+    let remaining = total_lines - last_line;
+    match range {
+        Some(range) => {
+            let continuation_hint = match range.style {
+                ReadRangeStyle::OffsetLimit => format!("offset={last_line}"),
+                ReadRangeStyle::StartEnd => format!("start_line={}", last_line + 1),
+            };
+            output.push_str(&format!(
+                "\n... {remaining} more lines (use {continuation_hint} to continue)\n"
+            ));
+        }
+        None => {
+            output.push_str(&format!(
+                "\n\n[{remaining} more lines in file. Use :{} to continue]",
+                last_line + 1
+            ));
+        }
+    }
+}
+
 /// Page `content` with the path selector or the offset/limit of `params`,
 /// exactly as a file read pages it, continuation hint included.
 fn page_text(params: &ReadInput, selector: &Selector, content: &str) -> Result<String> {
@@ -744,28 +775,13 @@ fn page_text(params: &ReadInput, selector: &Selector, content: &str) -> Result<S
     };
 
     let mut output = rendered.body;
-    if rendered.more {
-        match range {
-            Some(range) => {
-                let continuation_hint = match range.style {
-                    ReadRangeStyle::OffsetLimit => format!("offset={}", rendered.last_line),
-                    ReadRangeStyle::StartEnd => format!("start_line={}", rendered.last_line + 1),
-                };
-                output.push_str(&format!(
-                    "\n... {} more lines (use {} to continue)\n",
-                    rendered.total_lines - rendered.last_line,
-                    continuation_hint
-                ));
-            }
-            None => {
-                output.push_str(&format!(
-                    "\n\n[{} more lines in file. Use :{} to continue]",
-                    rendered.total_lines - rendered.last_line,
-                    rendered.last_line + 1
-                ));
-            }
-        }
-    }
+    append_pagination_hint(
+        &mut output,
+        rendered.more,
+        rendered.last_line,
+        rendered.total_lines,
+        range,
+    );
     Ok(output)
 }
 
@@ -831,35 +847,15 @@ fn read_history_url(params: &ReadInput, ctx: &ToolContext) -> Result<ToolOutput>
     }
 
     let text = render_stored_history(&stored);
-    let (mut output, more, last_line) = if matches!(selector, Selector::None) {
+    let (rendered, range) = if matches!(selector, Selector::None) {
         let range = normalize_read_range(params)?;
-        let rendered = render_range(&text, range.offset, range.limit, false);
-        let more = rendered.more.then(|| {
-            let hint = match range.style {
-                ReadRangeStyle::OffsetLimit => format!("offset={}", rendered.last_line),
-                ReadRangeStyle::StartEnd => format!("start_line={}", rendered.last_line + 1),
-            };
-            format!(
-                "\n... {} more lines (use {} to continue)\n",
-                rendered.total_lines - rendered.last_line,
-                hint
-            )
-        });
-        (rendered.body, more, rendered.last_line)
+        (render_range(&text, range.offset, range.limit, false), Some(range))
     } else {
-        let rendered = render_with_selector(&text, &selector, false)?;
-        let more = rendered.more.then(|| {
-            format!(
-                "\n\n[{} more lines in file. Use :{} to continue]",
-                rendered.total_lines - rendered.last_line,
-                rendered.last_line + 1
-            )
-        });
-        (rendered.body, more, rendered.last_line)
+        (render_with_selector(&text, &selector, false)?, None)
     };
-    if let Some(more) = more {
-        output.push_str(&more);
-    }
+    let last_line = rendered.last_line;
+    let mut output = rendered.body;
+    append_pagination_hint(&mut output, rendered.more, last_line, rendered.total_lines, range);
     if output.is_empty() {
         output.push_str(&format!("(no messages at or after line {last_line})"));
     }
@@ -924,37 +920,75 @@ fn read_agent_url(params: &ReadInput, ctx: &ToolContext) -> Result<ToolOutput> {
     Ok(ToolOutput::new(text).with_title(params.file_path.clone()))
 }
 
-fn has_binary_extension(path: &Path) -> bool {
-    let Some(ext) = path.extension() else {
-        return false;
-    };
-    let ext = ext.to_string_lossy().to_lowercase();
-    let binary_exts = [
-        "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "exe", "dll",
-        "so", "dylib", "o", "a", "class", "pyc", "wasm", "mp3", "mp4", "avi", "mov", "mkv", "flac", "ogg", "wav",
-    ];
-    binary_exts.contains(&ext.as_str())
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileKind {
+    Image,
+    Pdf,
+    Binary,
+    Text,
 }
 
-fn is_binary_file(path: &Path) -> bool {
-    // Check by extension first (no I/O needed)
-    if has_binary_extension(path) {
-        return true;
+fn classify_file(path: &Path) -> FileKind {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return FileKind::Text;
+    };
+    const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff"];
+    const BINARY_EXTS: &[&str] = &[
+        "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "exe", "dll", "so", "dylib", "o", "a", "class", "pyc", "wasm",
+        "mp3", "mp4", "avi", "mov", "mkv", "flac", "ogg", "wav",
+    ];
+    if IMAGE_EXTS.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)) {
+        FileKind::Image
+    } else if ext.eq_ignore_ascii_case("pdf") {
+        FileKind::Pdf
+    } else if BINARY_EXTS.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)) {
+        FileKind::Binary
+    } else {
+        FileKind::Text
     }
+}
 
-    // Read only the first 8KB to check for binary content (not the entire file)
-    use std::io::Read;
-    if let Ok(mut file) = std::fs::File::open(path) {
-        let mut buf = [0u8; 8192];
-        if let Ok(n) = file.read(&mut buf)
-            && n > 0
-        {
-            let null_count = buf[..n].iter().filter(|&&b| b == 0).count();
-            return null_count > n / 10;
+enum LocalTextOutcome {
+    Binary,
+    Text(String),
+}
+
+async fn read_local_text_or_binary(path: &Path, requested: &str) -> Result<LocalTextOutcome> {
+    let owned_path = path.to_path_buf();
+    let outcome = tokio::task::spawn_blocking(move || read_local_text_or_binary_sync(&owned_path)).await?;
+    match outcome {
+        Ok(outcome) => Ok(outcome),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(file_not_found(requested, path)),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn read_local_text_or_binary_sync(path: &Path) -> std::io::Result<LocalTextOutcome> {
+    use std::io::Read as _;
+
+    let mut file = std::fs::File::open(path)?;
+    let hint = match file.metadata() {
+        Ok(meta) => usize::try_from(meta.len()).unwrap_or(0),
+        Err(_) => 0,
+    };
+    let initial_cap = if hint > 0 && hint < 8192 { hint + 1 } else { 8192 };
+    let mut bytes = Vec::with_capacity(initial_cap);
+    (&mut file).take(8192).read_to_end(&mut bytes)?;
+    if bytes.is_empty() {
+        return Ok(LocalTextOutcome::Text(String::new()));
+    }
+    if bytes.iter().filter(|&&b| b == 0).count() > bytes.len() / 10 {
+        return Ok(LocalTextOutcome::Binary);
+    }
+    if bytes.len() == 8192 {
+        if hint > 8192 {
+            bytes.reserve(hint - 8192 + 1);
         }
+        file.read_to_end(&mut bytes)?;
     }
-
-    false
+    let text = String::from_utf8(bytes)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))?;
+    Ok(LocalTextOutcome::Text(text))
 }
 
 fn file_not_found(requested: &str, path: &Path) -> anyhow::Error {
@@ -991,16 +1025,13 @@ fn find_similar_files(path: &Path) -> Vec<String> {
     suggestions
 }
 
-/// Check if a file is an image based on extension
-fn is_image_file(path: &Path) -> bool {
-    if let Some(ext) = path.extension() {
-        let ext = ext.to_string_lossy().to_lowercase();
-        matches!(
-            ext.as_str(),
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff"
-        )
+fn format_file_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} bytes")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
-        false
+        format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
     }
 }
 
@@ -1010,20 +1041,10 @@ fn is_image_file(path: &Path) -> bool {
 fn handle_image_file(path: &Path, file_path: &str) -> Result<ToolOutput> {
     let data = std::fs::read(path)?;
     let file_size = data.len() as u64;
-
-    let dimensions = get_image_dimensions_from_data(&data);
-
-    let dim_str = dimensions
-        .map(|(w, h)| format!("{}x{}", w, h))
+    let dim_str = get_image_dimensions_from_data(&data)
+        .map(|(w, h)| format!("{w}x{h}"))
         .unwrap_or_else(|| "unknown".to_string());
-
-    let size_str = if file_size < 1024 {
-        format!("{} bytes", file_size)
-    } else if file_size < 1024 * 1024 {
-        format!("{:.1} KB", file_size as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", file_size as f64 / 1024.0 / 1024.0)
-    };
+    let size_str = format_file_size(file_size);
 
     const MAX_IMAGE_SIZE: u64 = 20 * 1024 * 1024;
     let mut output = if file_size <= MAX_IMAGE_SIZE {
@@ -1103,15 +1124,6 @@ fn get_image_dimensions_from_data(data: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// Check if a file is a PDF based on extension
-fn is_pdf_file(path: &Path) -> bool {
-    if let Some(ext) = path.extension() {
-        ext.to_string_lossy().to_lowercase() == "pdf"
-    } else {
-        false
-    }
-}
-
 /// Context budget for extracted PDF text, which is not on disk to re-read.
 #[cfg(feature = "pdf")]
 const PDF_OUTPUT_BUDGET_BYTES: usize = 64 * 1024;
@@ -1119,17 +1131,7 @@ const PDF_OUTPUT_BUDGET_BYTES: usize = 64 * 1024;
 /// Handle reading a PDF file - extract text content
 #[cfg(feature = "pdf")]
 fn handle_pdf_file(path: &Path, file_path: &str, session_id: &str) -> Result<ToolOutput> {
-    // Get file metadata
-    let metadata = std::fs::metadata(path)?;
-    let file_size = metadata.len();
-
-    let size_str = if file_size < 1024 {
-        format!("{} bytes", file_size)
-    } else if file_size < 1024 * 1024 {
-        format!("{:.1} KB", file_size as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", file_size as f64 / 1024.0 / 1024.0)
-    };
+    let size_str = format_file_size(std::fs::metadata(path)?.len());
 
     // Extract text from PDF
     match horon_agent_pdf::extract_text(path) {
@@ -1175,16 +1177,7 @@ fn handle_pdf_file(path: &Path, file_path: &str, session_id: &str) -> Result<Too
 /// Handle reading a PDF file when PDF support is not compiled in.
 #[cfg(not(feature = "pdf"))]
 fn handle_pdf_file(path: &Path, file_path: &str, _session_id: &str) -> Result<ToolOutput> {
-    let metadata = std::fs::metadata(path)?;
-    let file_size = metadata.len();
-
-    let size_str = if file_size < 1024 {
-        format!("{} bytes", file_size)
-    } else if file_size < 1024 * 1024 {
-        format!("{:.1} KB", file_size as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", file_size as f64 / 1024.0 / 1024.0)
-    };
+    let size_str = format_file_size(std::fs::metadata(path)?.len());
 
     Ok(ToolOutput::new(format!(
         "PDF: {} ({})\nPDF text extraction is not available in this build. Rebuild with the `pdf` feature enabled to extract text.",

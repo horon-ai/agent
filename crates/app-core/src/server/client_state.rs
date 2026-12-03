@@ -274,8 +274,7 @@ pub(super) async fn handle_get_model_catalog(
                     .or_else(|_| Session::load_startup_stub(session_id))
                     .ok();
                 let persisted_model = persisted.as_ref().and_then(|session| session.model.clone());
-                let mut model_routes = provider.model_routes();
-                crate::model_usage::enrich_routes(&mut model_routes);
+                let catalog = super::available_models_cache::for_provider(provider.as_ref()).snapshot();
                 (
                     // Same field the non-busy path builds: it must name the
                     // profile, not the multiplexing slot (#1286). This fallback
@@ -283,9 +282,9 @@ pub(super) async fn handle_get_model_catalog(
                     // correct, so `provider.name()` here reached the header and
                     // the spend ledger as `OpenRouter`.
                     Some(provider.display_name()),
-                    persisted_model.or_else(|| Some(provider.model())),
-                    provider.available_models_display(),
-                    model_routes,
+                    persisted_model.or(catalog.provider_model),
+                    catalog.available_models,
+                    catalog.model_routes,
                     provider.active_resolved_credential(),
                     provider.service_tier(),
                     provider.reasoning_effort(),

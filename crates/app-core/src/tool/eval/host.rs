@@ -574,19 +574,29 @@ pub(super) fn find_python_sync(exclude: Option<&Path>, path: &std::ffi::OsStr) -
     };
     let names = [py3.as_ref(), py.as_ref()];
     for dir in std::env::split_paths(path).filter(|dir| dir.is_absolute()) {
-        if !std::fs::metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
-            continue;
-        }
-        let Ok(canonical_dir) = std::fs::canonicalize(&dir) else {
-            continue;
-        };
-        if inside(&canonical_dir) {
-            continue;
-        }
+        // Probe for python3/python before paying `metadata(&dir)` or
+        // `canonicalize(&dir)`: most PATH entries contain neither binary, and a
+        // missing or non-directory entry fails `symlink_metadata` directly.
+        let mut dir_checked = false;
         for name in names {
             let candidate = dir.join(name);
-            if std::fs::symlink_metadata(&candidate).is_err() {
+            let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
                 continue;
+            };
+            if exclude.is_none() && !horon_agent_platform::fs::is_path_link(&meta) {
+                if meta.is_file() && horon_agent_platform::fs::is_executable(&candidate) {
+                    return Ok(candidate);
+                }
+                continue;
+            }
+            if exclude.is_some() && !dir_checked {
+                dir_checked = true;
+                let Ok(canonical_dir) = std::fs::canonicalize(&dir) else {
+                    break;
+                };
+                if !canonical_dir.is_dir() || inside(&canonical_dir) {
+                    break;
+                }
             }
             if let Ok(target) = std::fs::canonicalize(&candidate)
                 && !inside(&target)

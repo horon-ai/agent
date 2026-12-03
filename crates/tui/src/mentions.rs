@@ -77,8 +77,15 @@ pub(crate) struct Token {
 /// character index in the draft `before` starts at. `before` may be cut from a
 /// longer line, so its first character only counts as a line start when
 /// `line_start` says so.
+#[cfg(test)]
 pub(crate) fn token_at(before: &str, offset: usize, line_start: bool) -> Option<Token> {
     let chars: Vec<char> = before.chars().collect();
+    token_at_chars(&chars, offset, line_start)
+}
+
+/// The token that ends at the caret, read directly from a character slice so
+/// non-matching frames allocate nothing.
+pub(crate) fn token_at_chars(chars: &[char], offset: usize, line_start: bool) -> Option<Token> {
     let end = offset + chars.len();
     let opens_at = |index: usize| -> bool {
         if index == 0 {
@@ -89,7 +96,7 @@ pub(crate) fn token_at(before: &str, offset: usize, line_start: bool) -> Option<
     };
     // An open quote keeps a path going across a space.
     if let Some(quote) = chars.iter().rposition(|character| *character == '"') {
-        let inside: String = chars[quote + 1..].iter().collect();
+        let inside = &chars[quote + 1..];
         if quote >= 1 && chars[quote - 1] == '@' && opens_at(quote - 1) {
             return Some(Token {
                 kind: Kind::Path,
@@ -97,11 +104,11 @@ pub(crate) fn token_at(before: &str, offset: usize, line_start: bool) -> Option<
                 quoted: true,
                 start: offset + quote - 1,
                 end,
-                query: inside,
+                query: inside.iter().collect(),
             });
         }
         if opens_at(quote)
-            && let Some(rest) = inside.strip_prefix("~/")
+            && let Some(rest) = inside.strip_prefix(&['~', '/'])
         {
             return Some(Token {
                 kind: Kind::Path,
@@ -109,7 +116,7 @@ pub(crate) fn token_at(before: &str, offset: usize, line_start: bool) -> Option<
                 quoted: true,
                 start: offset + quote,
                 end,
-                query: rest.to_string(),
+                query: rest.iter().collect(),
             });
         }
     }
@@ -120,33 +127,33 @@ pub(crate) fn token_at(before: &str, offset: usize, line_start: bool) -> Option<
     if !opens_at(word_start) {
         return None;
     }
-    let word: String = chars[word_start..].iter().collect();
+    let word = &chars[word_start..];
     let start = offset + word_start;
-    if word.contains('"') {
+    if word.contains(&'"') {
         return None;
     }
-    if let Some(rest) = word.strip_prefix('@') {
+    if let Some(rest) = word.strip_prefix(&['@']) {
         return Some(Token {
             kind: Kind::Path,
             root: Root::Workspace,
             quoted: false,
             start,
             end,
-            query: rest.to_string(),
+            query: rest.iter().collect(),
         });
     }
-    if let Some(rest) = word.strip_prefix("~/") {
+    if let Some(rest) = word.strip_prefix(&['~', '/']) {
         return Some(Token {
             kind: Kind::Path,
             root: Root::Home,
             quoted: false,
             start,
             end,
-            query: rest.to_string(),
+            query: rest.iter().collect(),
         });
     }
-    if let Some(rest) = word.strip_prefix('/')
-        && rest.starts_with("skill:")
+    if let Some(rest) = word.strip_prefix(&['/'])
+        && rest.starts_with(&['s', 'k', 'i', 'l', 'l', ':'])
     {
         return Some(Token {
             kind: Kind::Skill,
@@ -154,7 +161,7 @@ pub(crate) fn token_at(before: &str, offset: usize, line_start: bool) -> Option<
             quoted: false,
             start,
             end,
-            query: rest.to_string(),
+            query: rest.iter().collect(),
         });
     }
     None
@@ -186,6 +193,9 @@ pub(crate) fn render(token: &Token, path: &str) -> (String, usize) {
 
 /// The skill rows a `/skill:` token offers, best match first.
 pub(crate) fn skill_matches(entries: &[Entry], token: &Token) -> Vec<Entry> {
+    if entries.iter().all(|entry| entry.group == Group::Skill) {
+        return crate::help::popup_matches(entries, &token.query);
+    }
     let skills: Vec<Entry> = entries
         .iter()
         .filter(|entry| entry.group == Group::Skill)
@@ -253,23 +263,24 @@ impl Index {
             .iter()
             .filter_map(|path| {
                 let name = file_name(path);
-                match crate::fuzzy::find(query, name) {
-                    Some(hit) => Some((hit.score.saturating_add(NAME_BONUS), path.as_str())),
-                    None => crate::fuzzy::find(query, path).map(|hit| (hit.score, path.as_str())),
+                match crate::fuzzy::score(query, name) {
+                    Some(score) => Some((score.saturating_add(NAME_BONUS), path.as_str())),
+                    None => crate::fuzzy::score(query, path).map(|score| (score, path.as_str())),
                 }
             })
             .collect();
-        scored.sort_by(|(left_score, left), (right_score, right)| {
+        let cmp = |(left_score, left): &(i32, &str), (right_score, right): &(i32, &str)| {
             right_score
                 .cmp(left_score)
                 .then_with(|| left.len().cmp(&right.len()))
                 .then_with(|| left.cmp(right))
-        });
-        scored
-            .into_iter()
-            .take(MAX_ROWS)
-            .map(|(_, path)| path.to_string())
-            .collect()
+        };
+        if scored.len() > MAX_ROWS {
+            scored.select_nth_unstable_by(MAX_ROWS, cmp);
+            scored.truncate(MAX_ROWS);
+        }
+        scored.sort_unstable_by(cmp);
+        scored.into_iter().map(|(_, path)| path.to_string()).collect()
     }
 }
 
@@ -315,6 +326,18 @@ fn path_entry(path: String) -> Entry {
     }
 }
 
+/// Compare two entry names as they sort once formatted (folders with a trailing `/`).
+fn cmp_entry_name(left: &str, right: &str, is_dir: bool) -> std::cmp::Ordering {
+    if is_dir {
+        left.as_bytes()
+            .iter()
+            .chain(std::iter::once(&b'/'))
+            .cmp(right.as_bytes().iter().chain(std::iter::once(&b'/')))
+    } else {
+        left.cmp(right)
+    }
+}
+
 /// The entries of `root/folder` whose name matches `fragment`, as paths
 /// relative to `root`.
 fn listing(root: &Path, folder: &str, fragment: &str) -> Vec<String> {
@@ -338,12 +361,7 @@ fn listing(root: &Path, folder: &str, fragment: &str) -> Vec<String> {
         return Vec::new();
     };
     let show_hidden = fragment.starts_with('.');
-    let prefix = if folder.is_empty() {
-        String::new()
-    } else {
-        format!("{folder}/")
-    };
-    let mut scored: Vec<(i32, String)> = Vec::new();
+    let mut scored: Vec<(i32, bool, String)> = Vec::new();
     for entry in reader.take(MAX_LISTING).flatten() {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
@@ -351,30 +369,56 @@ fn listing(root: &Path, folder: &str, fragment: &str) -> Vec<String> {
         if !safe_name(&name) || (name.starts_with('.') && !show_hidden) {
             continue;
         }
-        let Some(hit) = crate::fuzzy::find(fragment, &name) else {
+        let Some(score) = crate::fuzzy::score(fragment, &name) else {
             continue;
         };
-        // A symlink to a folder lists as a folder, read through the link.
-        let folder_entry = entry.path().is_dir();
-        let mut path = format!("{prefix}{name}");
-        if folder_entry {
-            path.push('/');
-        }
-        scored.push((hit.score, path));
+        // Avoid `stat()` for regular files/directories via `d_type`; follow
+        // symlinks so a symlink to a folder still lists as a folder.
+        let folder_entry = match entry.file_type() {
+            Ok(kind) if kind.is_symlink() => entry.path().is_dir(),
+            Ok(kind) => kind.is_dir(),
+            Err(_) => entry.path().is_dir(),
+        };
+        scored.push((score, folder_entry, name));
     }
-    scored.sort_by(|(left_score, left), (right_score, right)| {
+    let cmp = |(left_score, left_dir, left_name): &(i32, bool, String),
+               (right_score, right_dir, right_name): &(i32, bool, String)| {
         right_score
             .cmp(left_score)
-            .then_with(|| right.ends_with('/').cmp(&left.ends_with('/')))
-            .then_with(|| left.cmp(right))
-    });
-    scored.into_iter().take(MAX_ROWS).map(|(_, path)| path).collect()
+            .then_with(|| right_dir.cmp(left_dir))
+            .then_with(|| cmp_entry_name(left_name, right_name, *left_dir))
+    };
+    if scored.len() > MAX_ROWS {
+        scored.select_nth_unstable_by(MAX_ROWS, cmp);
+        scored.truncate(MAX_ROWS);
+    }
+    scored.sort_unstable_by(cmp);
+    scored
+        .into_iter()
+        .map(|(_, is_dir, name)| {
+            if folder.is_empty() && !is_dir {
+                return name;
+            }
+            let mut path = String::with_capacity(
+                folder.len() + usize::from(!folder.is_empty()) + name.len() + usize::from(is_dir),
+            );
+            if !folder.is_empty() {
+                path.push_str(folder);
+                path.push('/');
+            }
+            path.push_str(&name);
+            if is_dir {
+                path.push('/');
+            }
+            path
+        })
+        .collect()
 }
 
 /// A relative path with `/` between its parts, or nothing when a part cannot
 /// go back into the draft as written.
 fn slash_path(relative: &Path) -> Option<String> {
-    let mut parts = Vec::new();
+    let mut out = String::with_capacity(relative.as_os_str().len());
     for component in relative.components() {
         let Component::Normal(part) = component else {
             return None;
@@ -383,9 +427,12 @@ fn slash_path(relative: &Path) -> Option<String> {
         if !safe_name(part) {
             return None;
         }
-        parts.push(part);
+        if !out.is_empty() {
+            out.push('/');
+        }
+        out.push_str(part);
     }
-    Some(parts.join("/"))
+    Some(out)
 }
 
 /// The last part of a slash path, without the folder's trailing slash.

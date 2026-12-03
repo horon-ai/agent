@@ -44,7 +44,7 @@ pub fn resolve_openai_compatible_profile_with_api_key_hint(
 /// disk and ranks it, which costs milliseconds per profile. Credential checks
 /// (auth status, which runs on the TUI's first frame across every profile)
 /// never look at the model, so they use this cheaper path.
-fn resolve_openai_compatible_profile_endpoint(
+pub(crate) fn resolve_openai_compatible_profile_endpoint(
     profile: OpenAiCompatibleProfile,
     api_key_hint: Option<&str>,
 ) -> ResolvedOpenAiCompatibleProfile {
@@ -125,7 +125,7 @@ fn resolve_openai_compatible_profile_endpoint(
 
 pub fn newest_released_model_for_openai_compatible_profile(profile_id: &str) -> Option<String> {
     let profile = openai_compatible_profile_by_id(profile_id)?;
-    let resolved = resolve_openai_compatible_profile(profile);
+    let resolved = resolve_openai_compatible_profile_endpoint(profile, None);
     newest_released_model_for_resolved_openai_compatible_profile(profile_id, &resolved)
 }
 
@@ -161,18 +161,18 @@ fn newest_released_model_for_resolved_openai_compatible_profile(
         .into_iter()
         .enumerate()
         .filter_map(|(index, model)| {
-            let id = model.id.trim().to_string();
             let created = model.created?;
+            let id = model.id.trim();
             // Never auto-select an obviously non-chat model (TTS/speech/embeddings/
             // rerankers/image/etc.) as a profile's default. Catalogs like Groq,
             // NVIDIA NIM, and Chutes expose their entire model list, and the
             // newest-released entry is frequently a non-chat model (e.g. Groq's
             // `canopylabs/orpheus-*` TTS), which must not become the chat default.
-            if id.is_empty() || !crate::provider::is_listable_model_name(&id) {
+            if id.is_empty() || !crate::provider::is_listable_model_name(id) {
                 return None;
             }
-            let tier = openai_compatible_model_quality_tier(&id);
-            Some((tier, created, std::cmp::Reverse(index), id))
+            let tier = openai_compatible_model_quality_tier(id);
+            Some((tier, created, std::cmp::Reverse(index), id.to_string()))
         })
         // Pick the strongest tier first, then the newest within that tier, then
         // catalog order. Ranking by quality *before* recency stops a brand-new
@@ -221,21 +221,28 @@ const OPENAI_COMPAT_FLAGSHIP_TIER_MARKERS: &[&str] = &[
 /// heuristic only used to break the "newest model" tie sensibly; the user can
 /// always override the selected model.
 fn openai_compatible_model_quality_tier(model_id: &str) -> u8 {
-    let lower = model_id.to_ascii_lowercase();
-    let tokens: Vec<&str> = lower
+    let mut cheap = false;
+    for token in model_id
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .collect();
-    let has = |markers: &[&str]| markers.iter().any(|marker| tokens.contains(marker));
-    // Flagship markers win when both are present (e.g. `qwen3-coder-30b`): a
-    // strong-specialization signal outweighs a size token.
-    if has(OPENAI_COMPAT_FLAGSHIP_TIER_MARKERS) {
-        return 2;
+        .filter(|token| !token.is_empty())
+    {
+        // Flagship markers win when both are present (e.g. `qwen3-coder-30b`): a
+        // strong-specialization signal outweighs a size token.
+        if OPENAI_COMPAT_FLAGSHIP_TIER_MARKERS
+            .iter()
+            .any(|marker| token.eq_ignore_ascii_case(marker))
+        {
+            return 2;
+        }
+        if !cheap
+            && OPENAI_COMPAT_CHEAP_TIER_MARKERS
+                .iter()
+                .any(|marker| token.eq_ignore_ascii_case(marker))
+        {
+            cheap = true;
+        }
     }
-    if has(OPENAI_COMPAT_CHEAP_TIER_MARKERS) {
-        return 0;
-    }
-    1
+    if cheap { 0 } else { 1 }
 }
 
 fn apply_profile_key_based_endpoint_overrides(

@@ -35,34 +35,55 @@ impl Lang {
     /// Resolves a language from a file extension. Unknown extensions return
     /// `None`, so callers can skip a file instead of guessing.
     pub fn from_path<P: AsRef<Path>>(path: P) -> Option<Self> {
-        let path = path.as_ref();
-        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-        Self::from_extension(&extension)
+        Self::from_extension(path.as_ref().extension()?.to_str()?)
     }
 
     pub fn from_extension(extension: &str) -> Option<Self> {
-        Some(match extension {
-            "rs" => Self::Rust,
-            "ts" | "mts" | "cts" => Self::TypeScript,
-            "tsx" => Self::Tsx,
-            "js" | "jsx" | "mjs" | "cjs" => Self::JavaScript,
-            "py" => Self::Python,
-            "go" => Self::Go,
-            _ => return None,
-        })
+        if extension.eq_ignore_ascii_case("rs") {
+            Some(Self::Rust)
+        } else if extension.eq_ignore_ascii_case("ts")
+            || extension.eq_ignore_ascii_case("mts")
+            || extension.eq_ignore_ascii_case("cts")
+        {
+            Some(Self::TypeScript)
+        } else if extension.eq_ignore_ascii_case("tsx") {
+            Some(Self::Tsx)
+        } else if extension.eq_ignore_ascii_case("js")
+            || extension.eq_ignore_ascii_case("jsx")
+            || extension.eq_ignore_ascii_case("mjs")
+            || extension.eq_ignore_ascii_case("cjs")
+        {
+            Some(Self::JavaScript)
+        } else if extension.eq_ignore_ascii_case("py") {
+            Some(Self::Python)
+        } else if extension.eq_ignore_ascii_case("go") {
+            Some(Self::Go)
+        } else {
+            None
+        }
     }
 
     /// Resolves a language from the name a caller wrote (`rust`, `tsx`, …).
     pub fn from_name(name: &str) -> Option<Self> {
-        Some(match name.trim().to_ascii_lowercase().as_str() {
-            "rust" | "rs" => Self::Rust,
-            "typescript" | "ts" => Self::TypeScript,
-            "tsx" => Self::Tsx,
-            "javascript" | "js" | "jsx" => Self::JavaScript,
-            "python" | "py" => Self::Python,
-            "go" | "golang" => Self::Go,
-            _ => return None,
-        })
+        let name = name.trim();
+        if name.eq_ignore_ascii_case("rust") || name.eq_ignore_ascii_case("rs") {
+            Some(Self::Rust)
+        } else if name.eq_ignore_ascii_case("typescript") || name.eq_ignore_ascii_case("ts") {
+            Some(Self::TypeScript)
+        } else if name.eq_ignore_ascii_case("tsx") {
+            Some(Self::Tsx)
+        } else if name.eq_ignore_ascii_case("javascript")
+            || name.eq_ignore_ascii_case("js")
+            || name.eq_ignore_ascii_case("jsx")
+        {
+            Some(Self::JavaScript)
+        } else if name.eq_ignore_ascii_case("python") || name.eq_ignore_ascii_case("py") {
+            Some(Self::Python)
+        } else if name.eq_ignore_ascii_case("go") || name.eq_ignore_ascii_case("golang") {
+            Some(Self::Go)
+        } else {
+            None
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -124,6 +145,9 @@ impl Language for Lang {
 /// character: `$A`, `$$A`, `$$$A` and the anonymous `$$$` all become `expando`
 /// sequences, while a `$` that is literal syntax (`"$HOME"`, `"${x}"`) stays.
 fn pre_process_pattern(expando: char, query: &str) -> Cow<'_, str> {
+    if !query.contains('$') {
+        return Cow::Borrowed(query);
+    }
     let mut output = String::with_capacity(query.len());
     let mut dollars = 0usize;
     for c in query.chars() {
@@ -201,11 +225,70 @@ fn match_from(node: ast_grep_core::NodeMatch<'_, StrDoc<Lang>>) -> Match {
     }
 }
 
+/// Pre-compiled structural pattern for reuse across many source files.
+#[derive(Clone)]
+pub struct CompiledPattern {
+    lang: Lang,
+    pattern: Pattern,
+}
+
+impl CompiledPattern {
+    pub fn new(pattern: &str, lang: Lang) -> Result<Self> {
+        Ok(Self {
+            lang,
+            pattern: compile(pattern, lang)?,
+        })
+    }
+
+    pub fn lang(&self) -> Lang {
+        self.lang
+    }
+
+    /// Finds every non-overlapping match in `source`, in source order.
+    pub fn find(&self, source: &str) -> Vec<Match> {
+        let Ok(doc) = doc_for(source, self.lang) else {
+            return Vec::new();
+        };
+        doc.root().find_all(&self.pattern).map(match_from).collect()
+    }
+
+    /// Rewrites every match in `source` with `template`.
+    pub fn rewrite(&self, source: &str, template: &str) -> Result<(String, usize)> {
+        let doc = doc_for(source, self.lang)?;
+        let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+        for found in doc.root().find_all(&self.pattern) {
+            // The replaced range stops where the pattern's meaning stops, so a
+            // trailing terminator the pattern never named (`;`, `,`) survives the
+            // rewrite. Regenerating the whole matched node would delete it.
+            let range = ast_grep_core::replacer::Replacer::get_replaced_range(template, &found, &self.pattern);
+            let text = ast_grep_core::replacer::Replacer::generate_replacement(template, &found);
+            let text = String::from_utf8(text).map_err(|error| anyhow!("replacement is not UTF-8: {error}"))?;
+            replacements.push((range.start, range.end, text));
+        }
+        if replacements.is_empty() {
+            return Ok((source.to_string(), 0));
+        }
+        replacements.sort_by_key(|(start, _, _)| *start);
+        for pair in replacements.windows(2) {
+            if pair[0].1 > pair[1].0 {
+                return Err(anyhow!("Overlapping replacements detected; refine the pattern."));
+            }
+        }
+        let mut output = String::with_capacity(source.len());
+        let mut cursor = 0usize;
+        for (start, end, text) in &replacements {
+            output.push_str(&source[cursor..*start]);
+            output.push_str(text);
+            cursor = *end;
+        }
+        output.push_str(&source[cursor..]);
+        Ok((output, replacements.len()))
+    }
+}
+
 /// Finds every non-overlapping match of `pattern`, in source order.
 pub fn find(source: &str, lang: Lang, pattern: &str) -> Result<Vec<Match>> {
-    let compiled = compile(pattern, lang)?;
-    let doc = doc_for(source, lang)?;
-    Ok(doc.root().find_all(compiled.clone()).map(match_from).collect())
+    Ok(CompiledPattern::new(pattern, lang)?.find(source))
 }
 
 /// Rewrites every match of `pattern` with `template`.
@@ -213,36 +296,7 @@ pub fn find(source: &str, lang: Lang, pattern: &str) -> Result<Vec<Match>> {
 /// Overlapping matches are refused: applying both would need an arbitrary
 /// ordering rule, and a half-rewritten file is worse than an error.
 pub fn rewrite(source: &str, lang: Lang, pattern: &str, template: &str) -> Result<(String, usize)> {
-    let compiled = compile(pattern, lang)?;
-    let doc = doc_for(source, lang)?;
-    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
-    for found in doc.root().find_all(compiled.clone()) {
-        // The replaced range stops where the pattern's meaning stops, so a
-        // trailing terminator the pattern never named (`;`, `,`) survives the
-        // rewrite. Regenerating the whole matched node would delete it.
-        let range = ast_grep_core::replacer::Replacer::get_replaced_range(template, &found, &compiled);
-        let text = ast_grep_core::replacer::Replacer::generate_replacement(template, &found);
-        let text = String::from_utf8(text).map_err(|error| anyhow!("replacement is not UTF-8: {error}"))?;
-        replacements.push((range.start, range.end, text));
-    }
-    if replacements.is_empty() {
-        return Ok((source.to_string(), 0));
-    }
-    replacements.sort_by_key(|(start, _, _)| *start);
-    for pair in replacements.windows(2) {
-        if pair[0].1 > pair[1].0 {
-            return Err(anyhow!("Overlapping replacements detected; refine the pattern."));
-        }
-    }
-    let mut output = String::with_capacity(source.len());
-    let mut cursor = 0usize;
-    for (start, end, text) in &replacements {
-        output.push_str(&source[cursor..*start]);
-        output.push_str(text);
-        cursor = *end;
-    }
-    output.push_str(&source[cursor..]);
-    Ok((output, replacements.len()))
+    CompiledPattern::new(pattern, lang)?.rewrite(source, template)
 }
 
 /// Kinds that should win over a smaller inner block for `block` expansion.
@@ -288,21 +342,26 @@ pub fn enclosing_block(source: &str, lang: Lang, line: usize) -> Option<(usize, 
         return None;
     }
     let doc = doc_for(source, lang).ok()?;
-    let root = doc.root();
     let target = line - 1;
     let mut best: Option<(u8, usize, usize, usize)> = None;
-    for node in root.dfs() {
-        if !node.is_named() {
-            continue;
-        }
-        let start = node.start_pos().line();
-        let end = node.end_pos().line();
-        if start > target || end < target || end <= start {
-            continue;
-        }
+    walk_enclosing(doc.root(), target, &mut best);
+    best.map(|(_, _, start, end)| (start + 1, end + 1))
+}
+
+fn walk_enclosing(
+    node: ast_grep_core::Node<'_, StrDoc<Lang>>,
+    target: usize,
+    best: &mut Option<(u8, usize, usize, usize)>,
+) {
+    let start = node.start_pos().line();
+    let end = node.end_pos().line();
+    if start > target || end < target || end <= start {
+        return;
+    }
+    if node.is_named() {
         let rank = kind_rank(node.kind().as_ref());
         let candidate = (rank, end - start, start, end);
-        best = match best {
+        *best = match *best {
             None => Some(candidate),
             Some(current) => {
                 let better = rank < current.0 || (rank == current.0 && candidate.1 < current.1);
@@ -310,7 +369,9 @@ pub fn enclosing_block(source: &str, lang: Lang, line: usize) -> Option<(usize, 
             }
         };
     }
-    best.map(|(_, _, start, end)| (start + 1, end + 1))
+    for child in node.children() {
+        walk_enclosing(child, target, best);
+    }
 }
 
 /// Language names accepted by [`Lang::from_name`], for error messages.
@@ -376,19 +437,60 @@ mod tests {
     }
 
     #[test]
+    fn compiled_pattern_reuses_across_sources_and_case_insensitive_paths() {
+        assert_eq!(Lang::from_path("src/MAIN.RS"), Some(Lang::Rust));
+        assert_eq!(Lang::from_extension("TSX"), Some(Lang::Tsx));
+        let compiled = CompiledPattern::new("foo($A)", Lang::Rust).unwrap();
+        assert_eq!(compiled.lang(), Lang::Rust);
+        assert_eq!(compiled.find("fn a() {\n    foo(1);\n}\n")[0].text, "foo(1)");
+        assert_eq!(compiled.find("fn b() {\n    foo(2);\n}\n")[0].text, "foo(2)");
+        let (rewritten, count) = compiled.rewrite("fn c() {\n    foo(3);\n}\n", "bar($A)").unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(rewritten, "fn c() {\n    bar(3);\n}\n");
+    }
+
+    #[test]
     fn enclosing_block_prefers_the_function_over_its_body() {
-        let source = "fn a() {\n    let x = 1;\n    let y = 2;\n}\n";
+        let source =
+            "fn a() {\n    let x = 1;\n    let y = 2;\n}\n\nfn b() {\n    if true {\n        let z = 3;\n    }\n}\n";
         assert_eq!(enclosing_block(source, Lang::Rust, 1), Some((1, 4)));
+        assert_eq!(enclosing_block(source, Lang::Rust, 8), Some((6, 10)));
     }
 
     #[test]
     fn summarize_elides_a_long_body() {
-        let source = "fn a() {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n    let d = 4;\n    let e = 5;\n}\n";
-        let segments = summarize(source, Lang::Rust, 4).expect("long body should be elided");
-        assert!(segments.iter().any(|segment| !segment.kept));
-        let elided = segments.iter().find(|segment| !segment.kept).unwrap();
-        assert!(elided.start_line > 1);
-        assert!(elided.end_line < 7);
+        let source = "impl S {\n    fn a() {\n        let a = 1;\n        let b = 2;\n        let c = 3;\n        let d = 4;\n    }\n}\n\nfn b() {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n    let d = 4;\n    let e = 5;\n}\n";
+        let segments = summarize(source, Lang::Rust, 4).expect("long bodies should be elided");
+        assert_eq!(
+            segments,
+            vec![
+                Segment {
+                    kept: true,
+                    start_line: 1,
+                    end_line: 1,
+                },
+                Segment {
+                    kept: false,
+                    start_line: 2,
+                    end_line: 7,
+                },
+                Segment {
+                    kept: true,
+                    start_line: 8,
+                    end_line: 10,
+                },
+                Segment {
+                    kept: false,
+                    start_line: 11,
+                    end_line: 15,
+                },
+                Segment {
+                    kept: true,
+                    start_line: 16,
+                    end_line: 16,
+                },
+            ]
+        );
     }
 
     #[test]

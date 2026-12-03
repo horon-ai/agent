@@ -553,56 +553,27 @@ impl Agent {
                     repaired
                 ));
             }
-            // Start provider transport setup before deriving and potentially
-            // compacting the request history. This is the first point where the
-            // stable request settings are available.
-            let mut tools = self.tool_definitions().await;
-            let mut split_prompt = self.build_request_system_prompt(&tools);
-            self.provider
-                .prewarm_with_context(&tools, &split_prompt.static_part, &self.provider_request_context())
+            let snapshot = self
+                .prepare_request_snapshot(|event| {
+                    if print_output {
+                        let tokens_str = event.pre_tokens.map(|t| format!(" ({} tokens)", t)).unwrap_or_default();
+                        crate::terminal_println!("📦 Context compacted ({}){}", event.trigger, tokens_str);
+                    }
+                })
                 .await;
-            let (messages, compaction_event) = self.messages_for_provider();
-            if let Some(event) = compaction_event {
-                // Reset cache tracker and tool lock on compaction since the message history changes
-                self.cache_tracker.reset();
-                self.kv_cache_monitor.reset();
-                self.locked_tools = None;
-                if print_output {
-                    let tokens_str = event.pre_tokens.map(|t| format!(" ({} tokens)", t)).unwrap_or_default();
-                    crate::terminal_println!("📦 Context compacted ({}){}", event.trigger, tokens_str);
-                }
-                // Compaction clears the tool lock, so rebuild the foreground
-                // request metadata rather than relying on the pre-compaction snapshot.
-                tools = self.tool_definitions().await;
-                split_prompt = self.build_request_system_prompt(&tools);
-            }
-
-            // `messages` is this turn's single owned request snapshot. Memory and
-            // the nudges below derive a small suffix from it instead of copying
-            // the whole transcript again.
-            // Memory guidance is the consolidation summary; recall is the agent's own `memory` call.
-            let memory_pending = self.build_memory_prompt_nonblocking_shared(std::sync::Arc::clone(&messages));
-            // The static part is the cached system prompt; the dynamic part becomes the turn context.
-            self.log_prompt_prefix_accounting(&split_prompt, &tools);
-
-            // Check for client-side cache violations on the stored transcript, before the
-            // reminders below are stored and appended.
-            self.record_client_cache_request(&messages);
-
-            // The request snapshot now owns everything the provider needs. Drop
-            // the session's derived transcript copy before the network wait.
-            self.session.release_provider_messages_cache();
 
             // Only the appended tail is owned; the transcript prefix stays borrowed.
             // Everything below is stored in the transcript as it is sent, so the
             // next request starts with this one: the turn context, the memory
             // summary and the batch nudge each reach the model once, at the end.
             let mut request_suffix: Vec<Message> = Vec::new();
-            if let Some(turn_context) = self.store_turn_context(&messages, &split_prompt.dynamic_part) {
+            if let Some(turn_context) = self.store_turn_context(&snapshot.messages, &snapshot.split_prompt.dynamic_part)
+            {
                 request_suffix.push(turn_context);
             }
-            if let Some(memory) = memory_pending.as_ref()
-                && let Some((memory_msg, _persisted)) = self.prepare_memory_injection_message(&messages, memory)
+            if let Some(memory) = snapshot.memory_pending.as_ref()
+                && let Some((memory_msg, _persisted)) =
+                    self.prepare_memory_injection_message(&snapshot.messages, memory)
             {
                 let memory_count = memory.count.max(1);
                 let age_ms = memory.computed_at.elapsed().as_millis() as u64;
@@ -613,7 +584,7 @@ impl Agent {
             }
             if self
                 .turn_state
-                .take_batch_nudge(tools.iter().any(|tool| tool.name == "batch"))
+                .take_batch_nudge(snapshot.tools.iter().any(|tool| tool.name == "batch"))
             {
                 let nudge = Message::user(Self::BATCH_NUDGE);
                 self.add_message_with_display_role(Role::User, nudge.content.clone(), Some(StoredDisplayRole::System));
@@ -621,8 +592,8 @@ impl Agent {
             }
             logging::info(&format!(
                 "API call starting: {} messages, {} tools",
-                messages.len() + request_suffix.len(),
-                tools.len()
+                snapshot.messages.len() + request_suffix.len(),
+                snapshot.tools.len()
             ));
             let api_start = Instant::now();
 
@@ -633,41 +604,15 @@ impl Agent {
                 model: Some(self.provider.model()),
             }));
 
-            // A suffix (turn context, memory, batch nudge) is the only reason
-            // the request grows; an unmodified request stays a borrow of the
-            // snapshot.
-            let joined_request =
-                (!request_suffix.is_empty()).then(|| join_request_messages(&messages, &request_suffix));
-            if joined_request.is_some() {
-                record_request_extra_clone(&messages);
-            }
-            let request_base = joined_request.as_deref().unwrap_or(&messages);
-            let stamped = crate::config::config()
-                .features
-                .message_timestamps
-                .then(|| Message::with_timestamps(request_base));
-            if stamped.is_some() {
-                record_request_extra_clone(request_base);
-            }
-            let send_messages = stamped.as_deref().unwrap_or(request_base);
-            let model = self.provider_model();
-            let request_context = crate::hooks::pre_request::RequestContext {
-                session_id: &self.session.id,
-                cwd: self.working_dir(),
-                turn: super::stream_rules::user_turn_index(&self.session),
-                model: &model,
-                system: &split_prompt.static_part,
-            };
-            let outbound = super::request_messages::project(&request_context, send_messages).await?;
-            let send_messages = outbound.as_deref().unwrap_or(send_messages);
-            let prompt_has_recent_tool_result = Self::messages_end_with_tool_result(send_messages);
+            let suffix_len = request_suffix.len();
+            let prepared = self.finalize_request(snapshot, request_suffix, suffix_len).await?;
             self.begin_request()?;
             let completion = self
                 .provider
                 .complete_split_with_context(
-                    send_messages,
-                    &tools,
-                    &split_prompt.static_part,
+                    prepared.send_messages(),
+                    prepared.tools(),
+                    prepared.static_system_prompt(),
                     // The turn context already rides in the transcript.
                     "",
                     self.provider_session_id.as_deref(),
@@ -704,14 +649,7 @@ impl Agent {
                 }
             };
 
-            // The provider returned an owned stream, so the request transcript
-            // copies are no longer needed while the response is consumed.
-            drop(stamped);
-            drop(joined_request);
-            drop(request_suffix);
-            drop(memory_pending);
-            drop(messages);
-            drop(split_prompt);
+            let (tools, prompt_has_recent_tool_result) = prepared.into_stream_state();
 
             // Successful API call - reset retry counter
             self.turn_state.reset_context_limit_retries();
@@ -849,7 +787,8 @@ impl Agent {
 
                 let input_tool_id = match &event {
                     StreamEvent::ToolInputDeltaFor { id, .. } | StreamEvent::ToolUseEndFor { id } => Some(id.clone()),
-                    _ => current_tool.clone(),
+                    StreamEvent::ToolInputDelta(_) | StreamEvent::ToolUseEnd => current_tool.clone(),
+                    _ => None,
                 };
                 match event {
                     StreamEvent::ThinkingStart => {
@@ -943,18 +882,17 @@ impl Agent {
                             input_tool_id.as_ref().and_then(|id| streaming_tools.remove(id))
                         {
                             // Parse the accumulated JSON
-                            let tool_input = ToolCall::parse_streamed_input_to_object(&current_tool_input);
-                            tool.input = tool_input.clone();
-                            tool.intent = ToolCall::intent_from_input(&tool_input);
+                            tool.input = ToolCall::parse_streamed_input_to_object(&current_tool_input);
+                            tool.refresh_intent_from_input();
 
                             if trace {
                                 if current_tool_input.trim().is_empty() {
                                     eprintln!("[trace] tool_input {} (empty)", tool.name);
-                                } else if tool_input == serde_json::Value::Null {
+                                } else if tool.input == serde_json::Value::Null {
                                     eprintln!("[trace] tool_input {} (raw) {}", tool.name, current_tool_input);
                                 } else {
-                                    let pretty = serde_json::to_string_pretty(&tool_input)
-                                        .unwrap_or_else(|_| tool_input.to_string());
+                                    let pretty = serde_json::to_string_pretty(&tool.input)
+                                        .unwrap_or_else(|_| tool.input.to_string());
                                     eprintln!("[trace] tool_input {} {}", tool.name, pretty);
                                 }
                             }

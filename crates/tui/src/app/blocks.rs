@@ -4,11 +4,54 @@
 use super::App;
 
 impl App {
+    /// Hash of non-draft state that can change what the slash or mention popup
+    /// offers (workspace locality/paths, command registry, model catalog).
+    fn slash_context_stamp(&self) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mix_byte = |h: &mut u64, byte: u8| {
+            *h ^= u64::from(byte);
+            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        let mix_u64 = |h: &mut u64, value: u64| {
+            for byte in value.to_le_bytes() {
+                mix_byte(h, byte);
+            }
+        };
+        let mix_opt_str = |h: &mut u64, value: Option<&str>| match value {
+            Some(text) => {
+                mix_byte(h, 1);
+                for &byte in text.as_bytes() {
+                    mix_byte(h, byte);
+                }
+                mix_byte(h, 0xff);
+            }
+            None => mix_byte(h, 0),
+        };
+        let flags = u8::from(self.workspace_is_local)
+            | (u8::from(self.workspace_known) << 1)
+            | (u8::from(self.model_catalog_loaded) << 2);
+        mix_byte(&mut hash, flags);
+        mix_u64(&mut hash, self.commands.generation());
+        mix_u64(&mut hash, self.model_catalog.len() as u64);
+        mix_opt_str(&mut hash, self.cwd.as_deref());
+        mix_opt_str(&mut hash, self.home.as_deref());
+        hash
+    }
+
     /// Bring the slash popup in line with the draft.
     ///
     /// Called before the keys are read and before a frame is drawn: both need
     /// the matches of the draft that is on screen, not of the one before it.
     pub fn sync_slash(&mut self) {
+        let revision = self.input.revision();
+        let cursor = self.input.cursor();
+        let context = self.slash_context_stamp();
+        let fingerprint = self.input.fingerprint();
+        let slash_synced = self.slash.token().is_some() || self.slash.is_synced(fingerprint);
+        if slash_synced && self.input.slash_synced(revision, cursor, context) {
+            return;
+        }
+        let context_changed = self.input.slash_context_changed(context);
         // A skill address or a path mention just before the caret opens its
         // own list wherever it was typed. The token is read from a bounded
         // window before the caret, and the list is only rebuilt when the token
@@ -17,13 +60,16 @@ impl App {
             if token.kind != crate::mentions::Kind::Path {
                 self.mention_index = None;
             }
-            if self.slash.token() != Some(&token) {
+            if context_changed || self.slash.token() != Some(&token) {
                 let matches = match token.kind {
-                    crate::mentions::Kind::Skill => crate::mentions::skill_matches(&self.commands.entries(), &token),
+                    crate::mentions::Kind::Skill => {
+                        crate::mentions::skill_matches(&self.commands.skill_entries(), &token)
+                    }
                     crate::mentions::Kind::Path => self.path_matches(&token),
                 };
                 self.slash.sync_token(token, matches);
             }
+            self.input.note_slash_synced(revision, cursor, context);
             return;
         }
         self.mention_index = None;
@@ -31,21 +77,30 @@ impl App {
         // message being written is neither. The fingerprint is what says the
         // draft is new: without it this built the whole draft twice on every
         // keystroke, once before the key and once after, to learn nothing.
-        let fingerprint = self.input.fingerprint();
-        if self.slash.is_synced(fingerprint) {
+        if !context_changed && self.slash.is_synced(fingerprint) {
+            self.input.note_slash_synced(revision, cursor, context);
             return;
         }
         if !self.input.starts_with_slash() || self.input.line_count() != 1 {
             self.slash.clear_for(fingerprint);
+            self.input.note_slash_synced(revision, cursor, context);
             return;
+        }
+        if context_changed {
+            let dismissed = !self.slash.is_empty() && !self.slash.is_open();
+            if !dismissed {
+                self.slash.invalidate();
+            }
         }
         let text = self.input.text();
         if let Some((command, typed)) = crate::help::argument(&text)
             && self.sync_argument_popup(&text, command, typed)
         {
+            self.input.note_slash_synced(revision, cursor, context);
             return;
         }
         self.slash.sync(&self.commands, &text);
+        self.input.note_slash_synced(revision, cursor, context);
     }
 
     /// Offer the values a command's argument takes, as `/model ` and
@@ -66,18 +121,33 @@ impl App {
             group: Group::Argument,
             shadowed: false,
         };
-        let (options, current): (Vec<Entry>, Option<String>) = match command {
+        let (matches, current): (Vec<Entry>, Option<String>) = match command {
             "model" | "switch" => {
                 if !self.model_catalog_loaded {
                     self.catalog_wanted = true;
                     return false;
                 }
-                let current = self.model_requested.clone().or_else(|| self.model.clone());
-                let options = self
+                let mut scored: Vec<(i32, &str)> = self
                     .model_catalog
                     .iter()
-                    .map(|model| {
-                        let description = if current.as_deref() == Some(model.as_str()) {
+                    .filter_map(|model| {
+                        let score = crate::fuzzy::score(typed, model)?;
+                        Some((score, model.as_str()))
+                    })
+                    .collect();
+                if scored.is_empty() {
+                    return false;
+                }
+                scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                if let Some(at) = scored.iter().position(|(_, name)| *name == typed) {
+                    let exact = scored.remove(at);
+                    scored.insert(0, exact);
+                }
+                let current = self.model_requested.clone().or_else(|| self.model.clone());
+                let matches = scored
+                    .into_iter()
+                    .map(|(_, model)| {
+                        let description = if current.as_deref() == Some(model) {
                             "current".to_string()
                         } else if self.model_shortlist.iter().any(|entry| entry == model) {
                             "shortlist".to_string()
@@ -87,21 +157,36 @@ impl App {
                         row(model, description)
                     })
                     .collect();
-                (options, current)
+                (matches, current)
             }
             "effort" => {
-                let current = self.effort_requested.clone().or_else(|| self.reasoning_effort.clone());
-                let options = super::effort::LADDER
+                let mut scored: Vec<(i32, &str)> = super::effort::LADDER
                     .iter()
-                    .map(|level| {
+                    .filter_map(|&level| {
+                        let score = crate::fuzzy::score(typed, level)?;
+                        Some((score, level))
+                    })
+                    .collect();
+                if scored.is_empty() {
+                    return false;
+                }
+                scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                if let Some(at) = scored.iter().position(|(_, name)| *name == typed) {
+                    let exact = scored.remove(at);
+                    scored.insert(0, exact);
+                }
+                let current = self.effort_requested.clone().or_else(|| self.reasoning_effort.clone());
+                let matches = scored
+                    .into_iter()
+                    .map(|(_, level)| {
                         let mut description = super::effort::describe(level).to_string();
-                        if current.as_deref() == Some(*level) {
+                        if current.as_deref() == Some(level) {
                             description = format!("current, {description}");
                         }
                         row(level, description)
                     })
                     .collect();
-                (options, current)
+                (matches, current)
             }
             other => {
                 // A harness command answers its name before a command file
@@ -112,10 +197,25 @@ impl App {
                 let Some(words) = super::argument_values::subcommands(other) else {
                     return false;
                 };
-                let options = words
+                let mut scored: Vec<(i32, &super::argument_values::Word)> = words
                     .iter()
                     .filter(|word| word.same_as.is_none() || !typed.is_empty())
-                    .map(|word| {
+                    .filter_map(|word| {
+                        let score = crate::fuzzy::score(typed, word.name)?;
+                        Some((score, word))
+                    })
+                    .collect();
+                if scored.is_empty() {
+                    return false;
+                }
+                scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                if let Some(at) = scored.iter().position(|(_, word)| word.name == typed) {
+                    let exact = scored.remove(at);
+                    scored.insert(0, exact);
+                }
+                let matches = scored
+                    .into_iter()
+                    .map(|(_, word)| {
                         let description = match word.same_as {
                             Some(listed) => format!("same as {listed}"),
                             None => word.does.to_string(),
@@ -126,13 +226,9 @@ impl App {
                         }
                     })
                     .collect();
-                (options, None)
+                (matches, None)
             }
         };
-        let matches = crate::help::argument_matches(options, typed);
-        if matches.is_empty() {
-            return false;
-        }
         // The value in force keeps the cursor while the list narrows, so the
         // cursor never leaves it for a first match nobody picked.
         let start = current
@@ -160,8 +256,8 @@ impl App {
     /// this machine: `@` the session's workspace, `~/` the home directory of a
     /// session this client's own daemon runs.
     fn mention_token(&self) -> Option<crate::mentions::Token> {
-        let (offset, before, line_start) = self.input.before_cursor(crate::mentions::TOKEN_WINDOW);
-        let token = crate::mentions::token_at(&before, offset, line_start)?;
+        let (offset, before, line_start) = self.input.chars_before_cursor(crate::mentions::TOKEN_WINDOW);
+        let token = crate::mentions::token_at_chars(before, offset, line_start)?;
         let offered = match (token.kind, token.root) {
             (crate::mentions::Kind::Skill, _) => token.start != 0 || self.input.line_count() != 1,
             (crate::mentions::Kind::Path, crate::mentions::Root::Workspace) => {

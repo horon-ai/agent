@@ -10,13 +10,33 @@
 //! are muted. Nothing is expanded or run, and a string left open at the end of
 //! the line is drawn as a string to the end.
 
+use std::borrow::Cow;
+
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
 use crate::theme::Theme;
 
-/// Characters an operator is made of.
-const OPERATOR: &[char] = &['|', '&', ';', '<', '>'];
+/// Whether a character belongs to a shell operator token.
+fn is_operator(character: char) -> bool {
+    matches!(character, '|' | '&' | ';' | '<' | '>')
+}
+
+/// Borrow common shell operators without allocating.
+fn static_operator(operator: &str) -> Cow<'static, str> {
+    match operator {
+        "|" => Cow::Borrowed("|"),
+        "||" => Cow::Borrowed("||"),
+        "&&" => Cow::Borrowed("&&"),
+        ";" => Cow::Borrowed(";"),
+        "&" => Cow::Borrowed("&"),
+        ">" => Cow::Borrowed(">"),
+        ">>" => Cow::Borrowed(">>"),
+        "<" => Cow::Borrowed("<"),
+        ">&" => Cow::Borrowed(">&"),
+        other => Cow::Owned(other.to_owned()),
+    }
+}
 
 /// The spans `line` is drawn with. `command` says whether the line starts in
 /// command position: a line that continues the one before it with a trailing
@@ -28,59 +48,86 @@ pub(crate) fn line(line: &str, command: bool, theme: &Theme) -> (Vec<Span<'stati
     let quiet = Style::default().fg(theme.core.muted);
     let plain = Style::default().fg(theme.core.text);
 
-    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut spans: Vec<Span<'static>> = Vec::with_capacity(8);
     let mut at_command = command;
-    let chars: Vec<char> = line.chars().collect();
-    let mut index = 0;
-    while index < chars.len() {
-        let start = index;
-        let character = chars[index];
+    let mut iter = line.char_indices().peekable();
+    while let Some((start, character)) = iter.next() {
         if character.is_whitespace() {
-            while index < chars.len() && chars[index].is_whitespace() {
-                index += 1;
+            let mut end = start + character.len_utf8();
+            while let Some(&(pos, next_ch)) = iter.peek() {
+                if !next_ch.is_whitespace() {
+                    break;
+                }
+                end = pos + next_ch.len_utf8();
+                iter.next();
             }
-            spans.push(Span::raw(collect(&chars[start..index])));
+            let slice = &line[start..end];
+            spans.push(if slice == " " {
+                Span::raw(" ")
+            } else {
+                Span::raw(slice.to_owned())
+            });
             continue;
         }
         if character == '#' {
-            spans.push(Span::styled(collect(&chars[start..]), quiet));
+            spans.push(Span::styled(line[start..].to_owned(), quiet));
             break;
         }
-        if OPERATOR.contains(&character) {
-            while index < chars.len() && OPERATOR.contains(&chars[index]) {
-                index += 1;
+        if is_operator(character) {
+            let mut end = start + character.len_utf8();
+            while let Some(&(pos, next_ch)) = iter.peek() {
+                if !is_operator(next_ch) {
+                    break;
+                }
+                end = pos + next_ch.len_utf8();
+                iter.next();
             }
-            let operator = collect(&chars[start..index]);
+            let operator = &line[start..end];
             // A pipe, a list separator or a background `&` starts a new
             // command; a redirection such as `2>&1` does not.
             at_command = !operator.contains(['<', '>']);
-            spans.push(Span::styled(operator, quiet));
+            spans.push(Span::styled(static_operator(operator), quiet));
             continue;
         }
         // One word: quoted parts stay inside it, and an operator or a space
         // ends it.
         let mut quoted = false;
-        while index < chars.len() && !chars[index].is_whitespace() && !OPERATOR.contains(&chars[index]) {
-            if let quote @ ('\'' | '"') = chars[index] {
+        let mut end = start + character.len_utf8();
+        let mut cur = character;
+        loop {
+            if let quote @ ('\'' | '"') = cur {
                 quoted = true;
-                index += 1;
-                while index < chars.len() && chars[index] != quote {
-                    index += usize::from(quote == '"' && chars[index] == '\\') + 1;
+                while let Some((pos, qch)) = iter.next() {
+                    end = pos + qch.len_utf8();
+                    if qch == quote {
+                        break;
+                    }
+                    if quote == '"'
+                        && qch == '\\'
+                        && let Some((esc_pos, esc_ch)) = iter.next()
+                    {
+                        end = esc_pos + esc_ch.len_utf8();
+                    }
                 }
-                index = (index + 1).min(chars.len());
-            } else {
-                index += 1;
+            }
+            match iter.peek().copied() {
+                Some((pos, next_ch)) if !next_ch.is_whitespace() && !is_operator(next_ch) => {
+                    iter.next();
+                    end = pos + next_ch.len_utf8();
+                    cur = next_ch;
+                }
+                _ => break,
             }
         }
-        let word = collect(&chars[start..index]);
-        let assignment = at_command && is_assignment(&word);
+        let word = &line[start..end];
+        let assignment = at_command && is_assignment(word);
         let style = if assignment {
             quiet
         } else if at_command {
             program
         } else if quoted && (word.starts_with('\'') || word.starts_with('"')) {
             string
-        } else if word.starts_with('-') || word.chars().all(|digit| digit.is_ascii_digit()) {
+        } else if word.starts_with('-') || word.bytes().all(|digit| digit.is_ascii_digit()) {
             option
         } else {
             plain
@@ -88,7 +135,7 @@ pub(crate) fn line(line: &str, command: bool, theme: &Theme) -> (Vec<Span<'stati
         if !assignment {
             at_command = false;
         }
-        spans.push(Span::styled(word, style));
+        spans.push(Span::styled(word.to_owned(), style));
     }
     let continues = line.trim_end().ends_with('\\');
     let next = if continues { at_command } else { true };
@@ -102,15 +149,11 @@ fn is_assignment(word: &str) -> bool {
             !name.is_empty()
                 && !name.starts_with(|first: char| first.is_ascii_digit())
                 && name
-                    .chars()
-                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
+                    .bytes()
+                    .all(|character| character.is_ascii_alphanumeric() || character == b'_')
         }
         None => false,
     }
-}
-
-fn collect(chars: &[char]) -> String {
-    chars.iter().collect()
 }
 
 #[cfg(test)]

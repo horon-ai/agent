@@ -160,18 +160,9 @@ pub fn has_processes(session_id: &str) -> bool {
     registry().entries.iter().any(|entry| entry.session_id == session_id)
 }
 
-/// Read every process registered for `session_id`.
-///
-/// A root that is no longer running is forgotten here, so an owner that lost
-/// its ticket (a daemon task that ended abnormally) cannot leave a pid behind
-/// for a later process to inherit.
-pub fn snapshot(session_id: &str) -> ResourceSnapshot {
-    let roots: Vec<(u64, u32)> = registry()
-        .entries
-        .iter()
-        .filter(|entry| entry.session_id == session_id)
-        .map(|entry| (entry.id, entry.pid))
-        .collect();
+/// Machine capacity with no measured processes, for callers that already know
+/// a session has nothing registered.
+pub fn empty_snapshot() -> ResourceSnapshot {
     let capacity = horon_agent_platform::process::machine_capacity();
     let mut snapshot = ResourceSnapshot {
         cpu_count: capacity.logical_cpus,
@@ -184,38 +175,70 @@ pub fn snapshot(session_id: &str) -> ResourceSnapshot {
     if capacity.memory_total_bytes.is_none() {
         snapshot.unavailable.push("memory_total");
     }
+    snapshot
+}
+
+/// Read every process registered for `session_id`.
+///
+/// A root that is no longer running is forgotten here, so an owner that lost
+/// its ticket (a daemon task that ended abnormally) cannot leave a pid behind
+/// for a later process to inherit.
+pub fn snapshot(session_id: &str) -> ResourceSnapshot {
+    let roots: Vec<(u64, u32)> = registry()
+        .entries
+        .iter()
+        .filter(|entry| entry.session_id == session_id)
+        .map(|entry| (entry.id, entry.pid))
+        .collect();
+    let mut snapshot = empty_snapshot();
     if roots.is_empty() {
         return snapshot;
     }
 
-    // The platform walk can take milliseconds, so it runs without the lock.
+    enum SampledTree {
+        Measured(ProcessTreeUsage),
+        RunningUnreadable,
+        Gone,
+    }
+
+    // Both the platform tree walk and any fallback liveness probe can make
+    // syscalls, so they run outside the global registry lock.
     let pids: Vec<u32> = roots.iter().map(|(_, pid)| *pid).collect();
     let trees = horon_agent_platform::process::process_tree_usage(&pids);
+    let sampled: Vec<(u64, SampledTree)> = roots
+        .into_iter()
+        .zip(trees)
+        .map(|((id, pid), tree)| {
+            let outcome = match tree {
+                Some(tree) => SampledTree::Measured(tree),
+                None if horon_agent_platform::is_process_running(pid) => SampledTree::RunningUnreadable,
+                None => SampledTree::Gone,
+            };
+            (id, outcome)
+        })
+        .collect();
+
     let now = Instant::now();
+    let cpus = snapshot.cpu_count;
+    let memory_total = snapshot.memory_total_bytes;
     let mut gone = Vec::new();
     let mut unreadable = false;
     let mut registry = registry();
-    for ((id, pid), tree) in roots.into_iter().zip(trees) {
+    for (id, outcome) in sampled {
         let Some(entry) = registry.entries.iter_mut().find(|entry| entry.id == id) else {
             continue; // Its ticket dropped while the walk ran.
         };
-        let Some(tree) = tree else {
-            if horon_agent_platform::is_process_running(pid) {
-                unreadable = true;
-            } else {
-                gone.push(id);
+        match outcome {
+            SampledTree::Measured(tree) => {
+                snapshot.processes.push(read(entry, &tree, now, cpus, memory_total));
             }
-            continue;
-        };
-        snapshot.processes.push(read(
-            entry,
-            &tree,
-            now,
-            capacity.logical_cpus,
-            capacity.memory_total_bytes,
-        ));
+            SampledTree::RunningUnreadable => unreadable = true,
+            SampledTree::Gone => gone.push(id),
+        }
     }
-    registry.entries.retain(|entry| !gone.contains(&entry.id));
+    if !gone.is_empty() {
+        registry.entries.retain(|entry| !gone.contains(&entry.id));
+    }
     drop(registry);
 
     if unreadable {
@@ -238,41 +261,41 @@ fn read(
     cpus: Option<usize>,
     memory_total: Option<u64>,
 ) -> ProcessUsage {
-    let cpu_ns_by_pid: HashMap<u32, u64> = tree
-        .processes
-        .iter()
-        .map(|sample| (sample.pid, sample.cpu_ns))
-        .collect();
-    let cpu_percent = match &entry.last {
+    let cpu_percent = match &mut entry.last {
         Some(last) if now.saturating_duration_since(last.at) < MIN_INTERVAL => last.cpu_percent,
         Some(last) => {
             // A pid absent from the previous reading started since then, so all
             // of its time falls in the interval.
-            let used = cpu_ns_by_pid.iter().fold(0u64, |total, (pid, cpu_ns)| {
-                let before = last.cpu_ns_by_pid.get(pid).copied().unwrap_or(0);
-                total.saturating_add(cpu_ns.saturating_sub(before))
+            let elapsed = now.saturating_duration_since(last.at);
+            let used = tree.processes.iter().fold(0u64, |total, sample| {
+                let before = last.cpu_ns_by_pid.get(&sample.pid).copied().unwrap_or(0);
+                total.saturating_add(sample.cpu_ns.saturating_sub(before))
             });
-            cpu_share(used, now.saturating_duration_since(last.at), cpus)
+            let share = cpu_share(used, elapsed, cpus);
+            last.at = now;
+            last.cpu_percent = share;
+            last.cpu_ns_by_pid.clear();
+            last.cpu_ns_by_pid
+                .extend(tree.processes.iter().map(|sample| (sample.pid, sample.cpu_ns)));
+            share
         }
         // The first reading averages over the time since the tool started it.
         None => {
-            let used = cpu_ns_by_pid
-                .values()
-                .fold(0u64, |total, cpu_ns| total.saturating_add(*cpu_ns));
-            cpu_share(used, now.saturating_duration_since(entry.registered), cpus)
+            let used = tree
+                .processes
+                .iter()
+                .fold(0u64, |total, sample| total.saturating_add(sample.cpu_ns));
+            let share = cpu_share(used, now.saturating_duration_since(entry.registered), cpus);
+            let mut cpu_ns_by_pid = HashMap::with_capacity(tree.processes.len());
+            cpu_ns_by_pid.extend(tree.processes.iter().map(|sample| (sample.pid, sample.cpu_ns)));
+            entry.last = Some(Reading {
+                at: now,
+                cpu_ns_by_pid,
+                cpu_percent: share,
+            });
+            share
         }
     };
-    if entry
-        .last
-        .as_ref()
-        .is_none_or(|last| now.saturating_duration_since(last.at) >= MIN_INTERVAL)
-    {
-        entry.last = Some(Reading {
-            at: now,
-            cpu_ns_by_pid,
-            cpu_percent,
-        });
-    }
     let memory_bytes = tree.rss_bytes();
     ProcessUsage {
         kind: entry.kind,
@@ -306,12 +329,29 @@ pub fn memory_share(bytes: u64, total: Option<u64>) -> Option<f64> {
 
 /// A label on one line, at most [`LABEL_CHARS`] characters.
 fn short_label(label: &str) -> String {
-    let words = label.split_whitespace().collect::<Vec<_>>().join(" ");
-    if words.chars().count() <= LABEL_CHARS {
-        return words;
+    let mut normalized = label
+        .split_whitespace()
+        .enumerate()
+        .flat_map(|(index, word)| (index > 0).then_some(' ').into_iter().chain(word.chars()));
+    let mut short = String::with_capacity(label.len().min(LABEL_CHARS + 3));
+    let mut count = 0;
+    let mut boundary_char = '\0';
+    for ch in &mut normalized {
+        if count == LABEL_CHARS - 1 {
+            boundary_char = ch;
+            count += 1;
+            break;
+        }
+        short.push(ch);
+        count += 1;
     }
-    let mut short: String = words.chars().take(LABEL_CHARS - 1).collect();
-    short.push('…');
+    if count == LABEL_CHARS {
+        if normalized.next().is_some() {
+            short.push('…');
+        } else {
+            short.push(boundary_char);
+        }
+    }
     short
 }
 

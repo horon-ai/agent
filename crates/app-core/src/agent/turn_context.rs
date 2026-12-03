@@ -42,7 +42,7 @@ impl Agent {
     ) -> Option<(Message, bool)> {
         let text = format!("<system-reminder>\n{}\n</system-reminder>", memory.prompt);
         if !crate::config::config().features.persist_memory_injections {
-            return Some((Message::user(&text), false));
+            return Some((Message::user_owned(text), false));
         }
         let message = crate::message::reminder_update(messages, &text)?;
         self.add_message_with_display_role(Role::User, message.content.clone(), Some(StoredDisplayRole::System));

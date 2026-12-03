@@ -77,58 +77,26 @@ impl Agent {
                     repaired
                 ));
             }
-            // Start provider transport setup before deriving and potentially
-            // compacting the request history. This is the first point where the
-            // stable request settings are available.
-            let mut tools = self.tool_definitions().await;
-            let mut split_prompt = self.build_request_system_prompt(&tools);
-            self.provider
-                .prewarm_with_context(&tools, &split_prompt.static_part, &self.provider_request_context())
+            let snapshot = self
+                .prepare_request_snapshot(|event| {
+                    logging::info(&format!(
+                        "Context compacted ({}{})",
+                        event.trigger,
+                        event.pre_tokens.map(|t| format!(" {} tokens", t)).unwrap_or_default()
+                    ));
+                    let _ = event_tx.send(ServerEvent::Compaction {
+                        trigger: event.trigger.clone(),
+                        pre_tokens: event.pre_tokens,
+                        post_tokens: event.post_tokens,
+                        tokens_saved: event.tokens_saved,
+                        duration_ms: event.duration_ms,
+                        messages_dropped: event.messages_dropped,
+                        messages_compacted: event.messages_compacted,
+                        summary_chars: event.summary_chars,
+                        active_messages: event.active_messages,
+                    });
+                })
                 .await;
-            let (messages, compaction_event) = self.messages_for_provider();
-            if let Some(event) = compaction_event {
-                // Reset cache tracker and tool lock on compaction since the message history changes
-                self.cache_tracker.reset();
-                self.kv_cache_monitor.reset();
-                self.locked_tools = None;
-                logging::info(&format!(
-                    "Context compacted ({}{})",
-                    event.trigger,
-                    event.pre_tokens.map(|t| format!(" {} tokens", t)).unwrap_or_default()
-                ));
-                let _ = event_tx.send(ServerEvent::Compaction {
-                    trigger: event.trigger.clone(),
-                    pre_tokens: event.pre_tokens,
-                    post_tokens: event.post_tokens,
-                    tokens_saved: event.tokens_saved,
-                    duration_ms: event.duration_ms,
-                    messages_dropped: event.messages_dropped,
-                    messages_compacted: event.messages_compacted,
-                    summary_chars: event.summary_chars,
-                    active_messages: event.active_messages,
-                });
-                // Compaction clears the tool lock, so rebuild the foreground
-                // request metadata rather than relying on the pre-compaction snapshot.
-                tools = self.tool_definitions().await;
-                split_prompt = self.build_request_system_prompt(&tools);
-            }
-
-            // `messages` is this turn's single owned request snapshot. Memory,
-            // timestamps and masking each derive a small delta from it instead
-            // of copying the whole transcript again.
-            // Memory guidance is the consolidation summary; recall is the agent's own `memory` call.
-            let memory_pending = self.build_memory_prompt_nonblocking_shared(std::sync::Arc::clone(&messages));
-            // The static part is the cached system prompt; the dynamic part becomes the turn context.
-            self.log_prompt_prefix_accounting(&split_prompt, &tools);
-
-            // Check for client-side cache violations on the stored transcript, before the
-            // reminders below are stored and appended.
-            self.record_client_cache_request(&messages);
-
-            // `messages` now owns the provider-facing request snapshot. Do not
-            // retain the session's second, derived copy for the entire network
-            // wait and response stream.
-            self.session.release_provider_messages_cache();
 
             // Only the appended tail is owned; the transcript prefix stays borrowed. The turn
             // context and a persisted memory summary are stored as they are sent, so the next
@@ -138,12 +106,13 @@ impl Agent {
             let mut request_suffix: Vec<Message> = Vec::new();
             let mut persisted_suffix_len = 0usize;
 
-            if let Some(turn_context) = self.store_turn_context(&messages, &split_prompt.dynamic_part) {
+            if let Some(turn_context) = self.store_turn_context(&snapshot.messages, &snapshot.split_prompt.dynamic_part)
+            {
                 request_suffix.push(turn_context);
                 persisted_suffix_len += 1;
             }
-            if let Some(memory) = memory_pending.as_ref()
-                && let Some((memory_msg, persisted)) = self.prepare_memory_injection_message(&messages, memory)
+            if let Some(memory) = snapshot.memory_pending.as_ref()
+                && let Some((memory_msg, persisted)) = self.prepare_memory_injection_message(&snapshot.messages, memory)
             {
                 let memory_count = memory.count.max(1);
                 let computed_age_ms = memory.computed_at.elapsed().as_millis() as u64;
@@ -163,38 +132,14 @@ impl Agent {
             }
             logging::info(&format!(
                 "API call starting: {} messages, {} tools",
-                messages.len() + request_suffix.len(),
-                tools.len()
+                snapshot.messages.len() + request_suffix.len(),
+                snapshot.tools.len()
             ));
             let api_start = Instant::now();
 
-            // A suffix (turn context, memory) is the only reason the request
-            // grows; an unmodified request stays a borrow of the snapshot.
-            let joined_request =
-                (!request_suffix.is_empty()).then(|| join_request_messages(&messages, &request_suffix));
-            if joined_request.is_some() {
-                record_request_extra_clone(&messages);
-            }
-            let request_base = joined_request.as_deref().unwrap_or(&messages);
-            let stamped = crate::config::config()
-                .features
-                .message_timestamps
-                .then(|| Message::with_timestamps(request_base));
-            if stamped.is_some() {
-                record_request_extra_clone(request_base);
-            }
-            let send_messages = stamped.as_deref().unwrap_or(request_base);
-            let model = self.provider_model();
-            let request_context = crate::hooks::pre_request::RequestContext {
-                session_id: &self.session.id,
-                cwd: self.working_dir(),
-                turn: super::stream_rules::user_turn_index(&self.session),
-                model: &model,
-                system: &split_prompt.static_part,
-            };
-            let outbound = super::request_messages::project(&request_context, send_messages).await?;
-            let send_messages = outbound.as_deref().unwrap_or(send_messages);
-            let prompt_has_recent_tool_result = Self::messages_end_with_tool_result(send_messages);
+            let prepared = self
+                .finalize_request(snapshot, request_suffix, persisted_suffix_len)
+                .await?;
             let provider = Arc::clone(&self.provider);
             // Capture the model id the request was issued with. A provider may
             // transparently switch models mid-request (e.g. Anthropic's retired
@@ -207,25 +152,7 @@ impl Agent {
             let credential_at_request_start = provider.active_resolved_credential();
             let resume_session_id = self.provider_session_id.clone();
             self.last_status_detail = None;
-            // The signature covers the transcript exactly as the provider sees
-            // it, plus the persisted memory tail. `with_timestamps` maps each
-            // message independently, so the stamped request's leading
-            // `messages.len()` entries already are the transcript's timestamped
-            // projection; reusing them avoids stamping the same history twice.
-            // An ephemeral suffix is hashed separately so it never reads as a
-            // mutated prefix on the following turn.
-            let signature_base: &[Message] = match stamped.as_deref() {
-                Some(stamped) => &stamped[..messages.len()],
-                None => &messages,
-            };
-            let (persisted_suffix, ephemeral_suffix) = request_suffix.split_at(persisted_suffix_len);
-            let kv_request = kv_cache_request_event_ref(
-                signature_base.iter().chain(persisted_suffix),
-                signature_base.len() + persisted_suffix.len(),
-                &tools,
-                &split_prompt.static_part,
-                ephemeral_suffix,
-            );
+            let kv_request = prepared.kv_cache_event(self);
             self.begin_kv_cache_monitor_request(&kv_request, &model_at_request_start);
             let _ = event_tx.send(kv_request);
             let mut keepalive = stream_keepalive_ticker();
@@ -242,9 +169,9 @@ impl Agent {
             let provider_context = self.provider_request_context();
             let stream = {
                 let mut complete_future = std::pin::pin!(provider.complete_split_with_context(
-                    send_messages,
-                    &tools,
-                    &split_prompt.static_part,
+                    prepared.send_messages(),
+                    prepared.tools(),
+                    prepared.static_system_prompt(),
                     // The turn context already rides in the transcript.
                     "",
                     resume_session_id.as_deref(),
@@ -315,15 +242,7 @@ impl Agent {
                 continue;
             };
 
-            // `complete_split` has consumed the request and returned an owned
-            // response stream. Keeping these full transcript snapshots alive
-            // while tokens arrive needlessly multiplies active-session memory.
-            drop(stamped);
-            drop(joined_request);
-            drop(request_suffix);
-            drop(memory_pending);
-            drop(messages);
-            drop(split_prompt);
+            let (tools, prompt_has_recent_tool_result) = prepared.into_stream_state();
 
             // Successful API call - reset retry counter
             self.turn_state.reset_context_limit_retries();
@@ -532,7 +451,8 @@ impl Agent {
 
                 let input_tool_id = match &event {
                     StreamEvent::ToolInputDeltaFor { id, .. } | StreamEvent::ToolUseEndFor { id } => Some(id.clone()),
-                    _ => current_tool.clone(),
+                    StreamEvent::ToolInputDelta(_) | StreamEvent::ToolUseEnd => current_tool.clone(),
+                    _ => None,
                 };
                 match event {
                     StreamEvent::ThinkingStart => {

@@ -22,8 +22,14 @@ use crate::theme::changes::RowStyle;
 type Cell = (char, usize, Style);
 
 /// The cells of the line being broken, reused across the lines of a block so
-/// counting a block's height does not allocate once per line.
+/// building a window does not allocate once per line.
 type Cells = Vec<Cell>;
+
+/// One cell for height-only measurement: `(is_whitespace, display_width)`.
+type MeasureCell = (bool, u8);
+
+/// Reusable buffer for [`Source::height`], avoiding `Style` per character.
+type MeasureCells = Vec<MeasureCell>;
 
 /// Columns a continuation row keeps for its own text at the narrowest width.
 ///
@@ -41,11 +47,17 @@ const PADDING: &str = match std::str::from_utf8(&[b' '; 512]) {
 };
 
 /// `columns` blank columns, borrowed from [`PADDING`] whenever they fit in it.
-fn padding(columns: usize) -> Span<'static> {
+pub(crate) fn padding(columns: usize) -> Span<'static> {
     match PADDING.get(..columns) {
         Some(spaces) => Span::raw(spaces),
         None => Span::raw(" ".repeat(columns)),
     }
+}
+
+/// Whether every byte of `text` is printable ASCII (`0x20..=0x7e`), where each
+/// byte is one character and one terminal column with no control codes.
+fn is_printable_ascii(text: &str) -> bool {
+    text.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
 }
 
 /// Columns ratatui draws `text` in.
@@ -55,6 +67,9 @@ fn padding(columns: usize) -> Span<'static> {
 /// A row padded by `str::width` would stop one column short per tab or
 /// newline, so the right edge of a card would no longer line up.
 pub(crate) fn drawn_width(text: &str) -> usize {
+    if is_printable_ascii(text) {
+        return text.len();
+    }
     text.split(char::is_control).map(UnicodeWidthStr::width).sum()
 }
 
@@ -121,8 +136,8 @@ impl Sides {
     }
 
     /// `row` between the two edges, padded out to `inner` columns.
-    fn enclose(&self, row: Line<'static>, inner: usize) -> Line<'static> {
-        let used: usize = row.spans.iter().map(|span| drawn_width(&span.content)).sum();
+    fn enclose(&self, row: Line<'static>, inner: usize, known_used: Option<usize>) -> Line<'static> {
+        let used = known_used.unwrap_or_else(|| row.spans.iter().map(|span| drawn_width(&span.content)).sum());
         let mut spans: Vec<Span<'static>> = Vec::with_capacity(row.spans.len() + 4);
         spans.push(Span::styled(self.edge, self.style));
         // The gap and the padding take the sides' style too: a card's edge
@@ -229,7 +244,10 @@ pub fn wrap_line(line: &Line<'static>, width: usize) -> Vec<Line<'static>> {
 /// few columns of text.
 pub fn wrap_indented(line: &Line<'static>, width: usize, indent: usize) -> Vec<Line<'static>> {
     let mut cells: Cells = Vec::new();
-    fill(&mut cells, line);
+    let (total_width, _) = fill(&mut cells, line);
+    if total_width <= width.max(1) {
+        return vec![row_of(&cells, line, 0)];
+    }
     let mut rows: Vec<Line<'static>> = Vec::new();
     break_rows(&cells, width, indent, |row| {
         rows.push(row_of(&cells[row.start..row.end], line, row.lead));
@@ -246,7 +264,7 @@ pub fn wrap_rows(lines: Vec<Indented>, width: u16) -> Vec<Line<'static>> {
         let inner = bounds(line.sides(), width);
         let wrapped = wrap_indented(line.line(), inner, line.indent());
         match line.sides() {
-            Some(sides) => rows.extend(wrapped.into_iter().map(|row| sides.enclose(row, inner))),
+            Some(sides) => rows.extend(wrapped.into_iter().map(|row| sides.enclose(row, inner, None))),
             None => rows.extend(wrapped),
         }
     }
@@ -328,27 +346,24 @@ impl<'a> Source<'a> {
     /// Rows the block occupies once wrapped, counted without building any.
     pub fn height(&self, width: u16) -> usize {
         let width = usize::from(width);
-        let mut cells: Cells = Vec::new();
+        let mut measure: MeasureCells = Vec::new();
         match self {
-            Self::Built(lines) => lines.iter().map(|line| line_height(&mut cells, line, width)).sum(),
+            Self::Built(lines) => lines.iter().map(|line| line_height(&mut measure, line, width)).sum(),
             Self::Output {
                 head,
                 text,
-                style,
                 indent,
                 sides,
                 tail,
+                ..
             } => {
-                let above: usize = head.iter().map(|line| line_height(&mut cells, line, width)).sum();
+                let above: usize = head.iter().map(|line| line_height(&mut measure, line, width)).sum();
                 let inner = bounds(*sides, width);
                 let rows: usize = text
                     .lines()
-                    .map(|row| {
-                        fill_row(&mut cells, style.of(row), row);
-                        break_rows(&cells, inner, *indent, |_| {})
-                    })
+                    .map(|row| str_height(&mut measure, row, inner, *indent))
                     .sum();
-                let below: usize = tail.iter().map(|line| line_height(&mut cells, line, width)).sum();
+                let below: usize = tail.iter().map(|line| line_height(&mut measure, line, width)).sum();
                 above + rows + below
             }
         }
@@ -374,8 +389,8 @@ impl<'a> Source<'a> {
                     if take == 0 {
                         break;
                     }
-                    fill(&mut cells, line.line());
-                    let window = take_from_line(&cells, line, width, &mut skip, &mut take);
+                    let (total_width, ascii_only) = fill(&mut cells, line.line());
+                    let window = take_from_line(&cells, total_width, ascii_only, line, width, &mut skip, &mut take);
                     rows.extend(window.into_iter().rev());
                 }
             }
@@ -391,8 +406,8 @@ impl<'a> Source<'a> {
                     if take == 0 {
                         break;
                     }
-                    fill(&mut cells, line.line());
-                    let window = take_from_line(&cells, line, width, &mut skip, &mut take);
+                    let (total_width, ascii_only) = fill(&mut cells, line.line());
+                    let window = take_from_line(&cells, total_width, ascii_only, line, width, &mut skip, &mut take);
                     rows.extend(window.into_iter().rev());
                 }
                 // An output row is a line of its own with no style of its own,
@@ -407,16 +422,16 @@ impl<'a> Source<'a> {
                     if take == 0 {
                         break;
                     }
-                    fill_row(&mut cells, style.of(row), row);
-                    let window = take_from_line(&cells, &output, width, &mut skip, &mut take);
+                    let (total_width, ascii_only) = fill_row(&mut cells, style.of(row), row);
+                    let window = take_from_line(&cells, total_width, ascii_only, &output, width, &mut skip, &mut take);
                     rows.extend(window.into_iter().rev());
                 }
                 for line in head.iter().rev() {
                     if take == 0 {
                         break;
                     }
-                    fill(&mut cells, line.line());
-                    let window = take_from_line(&cells, line, width, &mut skip, &mut take);
+                    let (total_width, ascii_only) = fill(&mut cells, line.line());
+                    let window = take_from_line(&cells, total_width, ascii_only, line, width, &mut skip, &mut take);
                     rows.extend(window.into_iter().rev());
                 }
             }
@@ -435,12 +450,27 @@ impl<'a> Source<'a> {
 /// it keeps is drawn between them.
 fn take_from_line(
     cells: &[Cell],
+    total_width: usize,
+    ascii_only: bool,
     line: &Indented,
     width: usize,
     skip: &mut usize,
     take: &mut usize,
 ) -> Vec<Line<'static>> {
     let inner = bounds(line.sides, width);
+    if total_width <= inner.max(1) {
+        if *skip >= 1 {
+            *skip -= 1;
+            return Vec::new();
+        }
+        let built = row_of(cells, &line.line, 0);
+        let row = match line.sides {
+            Some(sides) => sides.enclose(built, inner, ascii_only.then_some(total_width)),
+            None => built,
+        };
+        *take -= 1;
+        return vec![row];
+    }
     let height = break_rows(cells, inner, line.indent, |_| {});
     if *skip >= height {
         *skip -= height;
@@ -453,7 +483,7 @@ fn take_from_line(
         if (start..end).contains(&row.index) {
             let built = row_of(&cells[row.start..row.end], &line.line, row.lead);
             rows.push(match line.sides {
-                Some(sides) => sides.enclose(built, inner),
+                Some(sides) => sides.enclose(built, inner, ascii_only.then_some(row.used)),
                 None => built,
             });
         }
@@ -463,14 +493,85 @@ fn take_from_line(
     rows
 }
 
-/// Rows one built line occupies, counted without building them.
-fn line_height(cells: &mut Cells, line: &Indented, width: usize) -> usize {
-    fill(cells, line.line());
-    break_rows(cells, bounds(line.sides, width), line.indent(), |_| {})
+/// Rows one built line occupies, counted without building them or copying styles.
+fn line_height(measure: &mut MeasureCells, line: &Indented, width: usize) -> usize {
+    let limit = bounds(line.sides, width).max(1);
+    let total_bytes: usize = line.line.spans.iter().map(|span| span.content.len()).sum();
+    if total_bytes <= limit
+        && line
+            .line
+            .spans
+            .iter()
+            .all(|span| is_printable_ascii(span.content.as_ref()))
+    {
+        return 1;
+    }
+    measure.clear();
+    let mut column = 0usize;
+    for span in &line.line.spans {
+        let text = span.content.as_ref();
+        if is_printable_ascii(text) {
+            measure.reserve(text.len());
+            for byte in text.bytes() {
+                measure.push((byte == b' ', 1));
+            }
+            column += text.len();
+        } else {
+            for character in text.chars() {
+                push_measure(measure, &mut column, character);
+            }
+        }
+    }
+    if column <= limit {
+        return 1;
+    }
+    count_rows(measure, limit, line.indent())
+}
+
+/// Rows one raw output line occupies, counted without building spans or styles.
+fn str_height(measure: &mut MeasureCells, text: &str, inner: usize, indent: usize) -> usize {
+    let limit = inner.max(1);
+    if text.len() <= limit && is_printable_ascii(text) {
+        return 1;
+    }
+    measure.clear();
+    let mut column = 0usize;
+    if is_printable_ascii(text) {
+        measure.reserve(text.len());
+        for byte in text.bytes() {
+            measure.push((byte == b' ', 1));
+        }
+        column = text.len();
+    } else {
+        for character in text.chars() {
+            push_measure(measure, &mut column, character);
+        }
+    }
+    if column <= limit {
+        return 1;
+    }
+    count_rows(measure, limit, indent)
 }
 
 /// Columns between tab stops when a tab is expanded into cells.
 const TAB: usize = 4;
+
+/// Append `character`'s measurement cell for height-only counting.
+fn push_measure(measure: &mut MeasureCells, column: &mut usize, character: char) {
+    match character {
+        '\t' => {
+            let pad = TAB - *column % TAB;
+            measure.extend(std::iter::repeat_n((true, 1), pad));
+            *column += pad;
+        }
+        character if character.is_control() => {}
+        character => {
+            let width = UnicodeWidthChar::width(character).unwrap_or(0);
+            measure.push((character.is_whitespace(), u8::try_from(width).unwrap_or(2)));
+            *column += width;
+        }
+    }
+}
 
 /// Append `character` as the cells a terminal really shows, `column` being the
 /// columns already filled on this line.
@@ -496,31 +597,57 @@ fn push_cell(cells: &mut Cells, column: &mut usize, character: char, style: Styl
     }
 }
 
-/// Every cell of `line` in the order it is drawn.
-fn fill(cells: &mut Cells, line: &Line<'static>) {
+/// Every cell of `line` in the order it is drawn, returning `(total_width, ascii_only)`.
+fn fill(cells: &mut Cells, line: &Line<'static>) -> (usize, bool) {
     cells.clear();
     let mut column = 0;
+    let mut ascii_only = true;
     for span in &line.spans {
-        for character in span.content.chars() {
-            push_cell(cells, &mut column, character, span.style);
+        let text = span.content.as_ref();
+        if is_printable_ascii(text) {
+            let style = span.style;
+            cells.reserve(text.len());
+            for byte in text.bytes() {
+                cells.push((byte as char, 1, style));
+            }
+            column += text.len();
+        } else {
+            for character in text.chars() {
+                if !character.is_ascii() {
+                    ascii_only = false;
+                }
+                push_cell(cells, &mut column, character, span.style);
+            }
         }
     }
+    (column, ascii_only)
 }
 
-/// Every cell of one output row, in one style.
-fn fill_row(cells: &mut Cells, style: Style, text: &str) {
+/// Every cell of one output row, in one style, returning `(total_width, ascii_only)`.
+fn fill_row(cells: &mut Cells, style: Style, text: &str) -> (usize, bool) {
     cells.clear();
+    if is_printable_ascii(text) {
+        cells.reserve(text.len());
+        for byte in text.bytes() {
+            cells.push((byte as char, 1, style));
+        }
+        return (text.len(), true);
+    }
     let mut column = 0;
+    let mut ascii_only = true;
     for character in text.chars() {
+        if !character.is_ascii() {
+            ascii_only = false;
+        }
         push_cell(cells, &mut column, character, style);
     }
+    (column, ascii_only)
 }
 
 /// One row a line breaks into.
 ///
-/// `cells[start..end]` is what the row draws, and `lead` is the columns it
-/// spends in front of them, which is how a continuation row stays under the text
-/// its prefix introduced.
+/// `cells[start..end]` is what the row draws, `lead` is the columns it spends
+/// in front of them, and `used` is the total cell width (`lead` + cells).
 #[derive(Debug, Clone, Copy)]
 struct Row {
     /// The row's place in the line, counted from the top.
@@ -531,6 +658,45 @@ struct Row {
     end: usize,
     /// Columns it keeps in front of the cells.
     lead: usize,
+    /// Total cell width of the row, `lead` included.
+    used: usize,
+}
+
+/// Count how many wrapped rows `cells` occupy at `width` and `indent`.
+fn count_rows(cells: &[MeasureCell], width: usize, indent: usize) -> usize {
+    let width = width.max(1);
+    let indent = indent.min(width.saturating_sub(MIN_TEXT_COLUMNS));
+    if cells.is_empty() {
+        return 1;
+    }
+    let mut count = 0;
+    let mut start = 0;
+    while start < cells.len() {
+        let lead = if count == 0 { 0 } else { indent };
+        let budget = width.saturating_sub(lead).max(1);
+        let mut used = 0;
+        let mut end = start;
+        let mut space = None;
+        while end < cells.len() {
+            let cell_width = usize::from(cells[end].1);
+            if used > 0 && used + cell_width > budget {
+                break;
+            }
+            used += cell_width;
+            if cells[end].0 {
+                space = Some(end + 1);
+            }
+            end += 1;
+        }
+        let end = if end < cells.len() {
+            space.filter(|space| *space > start).unwrap_or(end)
+        } else {
+            end
+        };
+        count += 1;
+        start = end;
+    }
+    count
 }
 
 /// Walk `cells` as rows of at most `width` columns, answering how many there are.
@@ -548,6 +714,7 @@ fn break_rows(cells: &[Cell], width: usize, indent: usize, mut row: impl FnMut(R
             start: 0,
             end: 0,
             lead: 0,
+            used: 0,
         });
         return 1;
     }
@@ -558,7 +725,7 @@ fn break_rows(cells: &[Cell], width: usize, indent: usize, mut row: impl FnMut(R
         let budget = width.saturating_sub(lead).max(1);
         let mut used = 0;
         let mut end = start;
-        let mut space = None;
+        let mut space: Option<(usize, usize)> = None;
         while end < cells.len() {
             let cell_width = cells[end].1;
             if used > 0 && used + cell_width > budget {
@@ -566,23 +733,24 @@ fn break_rows(cells: &[Cell], width: usize, indent: usize, mut row: impl FnMut(R
             }
             used += cell_width;
             if cells[end].0.is_whitespace() {
-                space = Some(end + 1);
+                space = Some((end + 1, used));
             }
             end += 1;
         }
         // `end < cells.len()` means the row overflowed. Breaking after the last
         // space keeps whole words; without one the cell limit is the only
         // place left to break.
-        let end = if end < cells.len() {
-            space.filter(|space| *space > start).unwrap_or(end)
+        let (end, row_used) = if end < cells.len() {
+            space.filter(|(space_end, _)| *space_end > start).unwrap_or((end, used))
         } else {
-            end
+            (end, used)
         };
         row(Row {
             index: count,
             start,
             end,
             lead,
+            used: lead + row_used,
         });
         count += 1;
         start = end;
@@ -597,23 +765,24 @@ fn break_rows(cells: &[Cell], width: usize, indent: usize, mut row: impl FnMut(R
 fn row_of(cells: &[Cell], line: &Line<'static>, lead: usize) -> Line<'static> {
     #[cfg(test)]
     built::note();
-    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut spans: Vec<Span<'static>> = Vec::with_capacity(usize::from(lead > 0) + usize::from(!cells.is_empty()));
     if lead > 0 {
         spans.push(padding(lead));
     }
-    let mut text = String::new();
-    let mut style: Option<Style> = None;
-    for &(character, _, cell_style) in cells {
-        if style != Some(cell_style) {
-            if let Some(previous) = style {
-                spans.push(Span::styled(std::mem::take(&mut text), previous));
-            }
-            style = Some(cell_style);
+    let mut i = 0;
+    while i < cells.len() {
+        let cell_style = cells[i].2;
+        let run_start = i;
+        let mut bytes = 0usize;
+        while i < cells.len() && cells[i].2 == cell_style {
+            bytes += cells[i].0.len_utf8();
+            i += 1;
         }
-        text.push(character);
-    }
-    if let Some(previous) = style {
-        spans.push(Span::styled(text, previous));
+        let mut text = String::with_capacity(bytes);
+        for &(character, _, _) in &cells[run_start..i] {
+            text.push(character);
+        }
+        spans.push(Span::styled(text, cell_style));
     }
     Line {
         style: line.style,

@@ -6,17 +6,35 @@
 //! authority: an import or selection colliding with a live owner answers
 //! `busy` instead of changing state behind a running turn.
 
-use crate::translate::{Outbound, flatten_content};
+use crate::translate::Outbound;
 use horon_agent_harness_api::{
     API_VERSION_MAJOR, ApiEvent, ApiRequest, CanonicalEventRecord, CanonicalRecordRef, ErrorCode, HistoryMessage,
     MAX_HISTORY_PAGE, MAX_REPLICATION_WIRE_BYTES, PayloadRef, ServerFrame, SessionBlobChunk, StoreErrorDetail,
 };
 use horon_agent_session_store as store;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::message_content::answer_without_reasoning;
+use crate::message_content::{answer_without_reasoning_blocks, flatten_stored_blocks};
 use std::path::{Path, PathBuf};
+
+fn encoded_json_len<T: Serialize>(value: &T) -> Option<usize> {
+    struct ByteCounter(usize);
+    impl std::io::Write for ByteCounter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = ByteCounter(0);
+    let Ok(()) = serde_json::to_writer(&mut counter, value) else {
+        return None;
+    };
+    Some(counter.0)
+}
 
 pub(crate) fn handle(request: &Value, envelope_bytes: Option<usize>) -> Vec<Outbound> {
     let api_id = request["id"].as_u64().unwrap_or(0);
@@ -24,10 +42,10 @@ pub(crate) fn handle(request: &Value, envelope_bytes: Option<usize>) -> Vec<Outb
     if matches!(req, "export_session_events" | "import_session_events") {
         // The bytes the client actually sent are the ones that occupied memory,
         // so they are what the envelope cap bounds. Only a caller without a
-        // measured frame re-serializes the request to measure it.
+        // measured frame measures the serialized length.
         let measured = match envelope_bytes {
             Some(bytes) => Some(bytes),
-            None => serde_json::to_vec(request).ok().map(|bytes| bytes.len()),
+            None => encoded_json_len(request),
         };
         if measured.is_some_and(|bytes| bytes > MAX_REPLICATION_WIRE_BYTES) {
             return error_reply(
@@ -39,7 +57,7 @@ pub(crate) fn handle(request: &Value, envelope_bytes: Option<usize>) -> Vec<Outb
             );
         }
     }
-    let parsed = match serde_json::from_value::<ApiRequest>(request.clone()) {
+    let parsed = match ApiRequest::deserialize(request) {
         Ok(parsed) => parsed,
         Err(error) => {
             return error_reply(
@@ -417,13 +435,19 @@ fn history_page(
     };
     let mut messages = Vec::with_capacity(end - start);
     for message in pages.page(start, end)? {
-        let value = serde_json::to_value(&message.message).map_err(json_error)?;
+        let stored = message.message;
+        let role = match stored.role {
+            horon_agent_base::message::Role::User => "user",
+            horon_agent_base::message::Role::Assistant => "assistant",
+        };
+        let content = flatten_stored_blocks(&stored.content);
+        let answer = answer_without_reasoning_blocks(&stored.content);
         messages.push(HistoryMessage {
             response_stats: None,
-            role: value["role"].as_str().unwrap_or_default().to_owned(),
-            content: flatten_content(&value["content"]),
-            answer: answer_without_reasoning(&value["content"]),
-            message_id: Some(message.message.id.clone()),
+            role: role.to_owned(),
+            content,
+            answer,
+            message_id: Some(stored.id),
             tool: None,
         });
     }
@@ -433,7 +457,7 @@ fn history_page(
         messages,
         next_cursor,
     };
-    let wire = serde_json::to_vec(&event).map_or(0, |bytes| bytes.len() as u64);
+    let wire = encoded_json_len(&event).unwrap_or(0) as u64;
     horon_agent_perf_counters::record_history_page(0, (end - start) as u64, wire);
     Ok(event)
 }

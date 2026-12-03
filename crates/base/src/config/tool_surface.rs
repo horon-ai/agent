@@ -94,15 +94,9 @@ pub const ESSENTIAL_TOOLS: &[&str] = &[
     "webfetch",
 ];
 
-/// Whether a tool is reachable in the default `core` profile.
-///
-/// The allow-list joins [`CORE_TOOLS`] and [`CORE_DISCOVERABLE_TOOLS`], while
-/// `irc`, `checkpoint`, and `rewind` join at the same tier through their own
-/// switches. One predicate keeps the allow-list and the tier resolver agreeing
-/// about what that profile reaches.
-pub(super) fn is_core_reachable(name: &str) -> bool {
-    CORE_TOOLS.contains(&name)
-        || CORE_DISCOVERABLE_TOOLS.contains(&name)
-        || name == IRC_TOOL
-        || CHECKPOINT_TOOLS.contains(&name)
+/// Whether a tool belongs to the discoverable part of the default `core`
+/// surface: [`CORE_DISCOVERABLE_TOOLS`] plus the switch-joined `irc`,
+/// `checkpoint`, and `rewind` (everything outside [`CORE_TOOLS`]).
+pub(super) fn is_core_discoverable(name: &str) -> bool {
+    CORE_DISCOVERABLE_TOOLS.contains(&name) || name == IRC_TOOL || CHECKPOINT_TOOLS.contains(&name)
 }
