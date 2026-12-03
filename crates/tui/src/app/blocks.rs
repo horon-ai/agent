@@ -5,11 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::App;
 
-fn rank_arguments<'a, T: Copy>(
-    items: impl Iterator<Item = T>,
-    typed: &str,
-    name_of: impl Fn(T) -> &'a str,
-) -> Vec<T> {
+fn rank_arguments<'a, T: Copy>(items: impl Iterator<Item = T>, typed: &str, name_of: impl Fn(T) -> &'a str) -> Vec<T> {
     let mut scored: Vec<(i32, T)> = items
         .filter_map(|item| {
             let score = crate::fuzzy::score(typed, name_of(item))?;
