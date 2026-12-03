@@ -107,7 +107,10 @@ struct ToolShare<'a> {
 
 /// The segment for one reading: the busiest tools, CPU share first.
 pub fn segment_text(rows: &[ToolProcessUsage]) -> String {
-    let mut shares: Vec<ToolShare<'_>> = Vec::new();
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut shares: Vec<ToolShare<'_>> = Vec::with_capacity(rows.len().min(8));
     for row in rows {
         let add = |total: Option<f64>, value: Option<f64>| match (total, value) {
             (Some(total), Some(value)) => Some(total + value),
@@ -130,26 +133,30 @@ pub fn segment_text(rows: &[ToolProcessUsage]) -> String {
         let (a, b) = (key(a), key(b));
         b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1))
     });
-    shares
-        .iter()
-        .take(SEGMENT_TOOLS)
-        .map(|share| {
-            format!(
-                "{} {}/{}",
-                short_kind(share.kind),
-                percent(share.cpu),
-                percent(share.memory)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" · ")
+    let mut out = String::with_capacity(shares.len().min(SEGMENT_TOOLS) * 16);
+    for (index, share) in shares.iter().take(SEGMENT_TOOLS).enumerate() {
+        if index > 0 {
+            out.push_str(" · ");
+        }
+        out.push_str(short_kind(share.kind));
+        out.push(' ');
+        push_percent(&mut out, share.cpu);
+        out.push('/');
+        push_percent(&mut out, share.memory);
+    }
+    out
 }
 
-/// A share as a whole percentage, `?` when the machine's capacity is unknown.
-fn percent(value: Option<f64>) -> String {
+/// Append a share as a whole percentage, `?` when the machine's capacity is unknown.
+fn push_percent(out: &mut String, value: Option<f64>) {
+    use std::fmt::Write as _;
     match value {
-        Some(value) if value.is_finite() => format!("{:.0}%", value.clamp(0.0, 100.0)),
-        _ => "?".to_string(),
+        Some(value) if value.is_finite() => {
+            if write!(out, "{:.0}%", value.clamp(0.0, 100.0)).is_err() {
+                // `fmt::Write` for `String` is infallible.
+            }
+        }
+        _ => out.push('?'),
     }
 }
 

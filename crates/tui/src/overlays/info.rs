@@ -28,6 +28,18 @@ pub enum Outcome {
     Closed,
 }
 
+/// Static horizontal rule (`MAX_WIDTH == 110` cells max).
+const INFO_RULE_BAR: &str =
+    "──────────────────────────────────────────────────────────────────────────────────────────────────────────────";
+
+#[derive(Default)]
+struct WrappedCache {
+    width: u16,
+    muted: ratatui::style::Color,
+    text: ratatui::style::Color,
+    rows: Vec<Line<'static>>,
+}
+
 /// One report on screen.
 pub struct InfoOverlay {
     title: String,
@@ -37,6 +49,7 @@ pub struct InfoOverlay {
     /// Rows the report wrapped to, and the rows the body showed, last frame.
     rows: usize,
     height: usize,
+    cache: WrappedCache,
 }
 
 impl InfoOverlay {
@@ -47,6 +60,7 @@ impl InfoOverlay {
             top: 0,
             rows: 0,
             height: 0,
+            cache: WrappedCache::default(),
         }
     }
 
@@ -83,21 +97,37 @@ impl InfoOverlay {
         self.rows.saturating_sub(self.height)
     }
 
-    /// The report's lines, styled: headings bold, field keys muted.
-    fn lines(&self, theme: &Theme) -> Vec<Line<'static>> {
+    /// Rebuild cached wrapped lines only when the width or theme colors change.
+    fn ensure_wrapped(&mut self, width: u16, theme: &Theme) {
+        let width = width.max(1);
+        if !self.cache.rows.is_empty()
+            && self.cache.width == width
+            && self.cache.muted == theme.core.muted
+            && self.cache.text == theme.core.text
+        {
+            return;
+        }
         let muted = Style::default().fg(theme.core.muted);
         let text = Style::default().fg(theme.core.text);
-        self.text
-            .lines()
-            .map(|line| match line.split_once(": ") {
+        let wrap_width = usize::from(width);
+        let mut rows = Vec::new();
+        for line in self.text.lines() {
+            let styled = match line.split_once(": ") {
                 Some((key, value)) if !key.is_empty() && !key.contains("  ") => Line::from(vec![
                     Span::styled(format!("{key}: "), muted),
                     Span::styled(value.to_string(), text),
                 ]),
                 _ if line.trim().is_empty() => Line::default(),
                 _ => Line::from(Span::styled(line.to_string(), text.add_modifier(Modifier::BOLD))),
-            })
-            .collect()
+            };
+            rows.extend(wrap_indented(&styled, wrap_width, 0));
+        }
+        self.cache = WrappedCache {
+            width,
+            muted: theme.core.muted,
+            text: theme.core.text,
+            rows,
+        };
     }
 }
 
@@ -134,15 +164,12 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut InfoOverlay, theme:
     let [body, rule, footer] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(1)]).areas(padded);
 
-    let rows: Vec<Line<'static>> = overlay
-        .lines(theme)
-        .iter()
-        .flat_map(|line| wrap_indented(line, usize::from(body.width.max(1)), 0))
-        .collect();
-    overlay.rows = rows.len();
+    overlay.ensure_wrapped(body.width, theme);
+    overlay.rows = overlay.cache.rows.len();
     overlay.height = usize::from(body.height);
     overlay.top = overlay.top.min(overlay.limit());
-    let visible: Vec<Line<'static>> = rows.into_iter().skip(overlay.top).take(overlay.height).collect();
+    let end = (overlay.top + overlay.height).min(overlay.rows);
+    let visible = overlay.cache.rows[overlay.top..end].to_vec();
     frame.render_widget(Paragraph::new(visible), body);
 
     let rule_area = Rect {
@@ -150,21 +177,23 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut InfoOverlay, theme:
         width: inner.width,
         ..rule
     };
+    let rule_bytes = usize::from(inner.width).min(usize::from(MAX_WIDTH)) * '─'.len_utf8();
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled("─".repeat(usize::from(inner.width)), border))),
+        Paragraph::new(Line::from(Span::styled(&INFO_RULE_BAR[..rule_bytes], border))),
         rule_area,
     );
-    let mut hint = String::from("↑/↓ scroll · esc close");
-    if overlay.rows > overlay.height {
-        hint.push_str(&format!(
-            " · {}-{} of {}",
-            overlay.top + 1,
-            (overlay.top + overlay.height).min(overlay.rows),
-            overlay.rows
-        ));
-    }
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(hint, Style::default().fg(theme.core.muted)))),
-        footer,
-    );
+    let footer_span = if overlay.rows > overlay.height {
+        Span::styled(
+            format!(
+                "↑/↓ scroll · esc close · {}-{} of {}",
+                overlay.top + 1,
+                end,
+                overlay.rows
+            ),
+            Style::default().fg(theme.core.muted),
+        )
+    } else {
+        Span::styled("↑/↓ scroll · esc close", Style::default().fg(theme.core.muted))
+    };
+    frame.render_widget(Paragraph::new(Line::from(footer_span)), footer);
 }

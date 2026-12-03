@@ -8,6 +8,8 @@ use crate::theme::Theme;
 const MAX_ITEMS: usize = 8;
 /// Cells of the progress bar in the heading.
 const BAR_CELLS: usize = 12;
+const FILLED_BAR: &str = "━━━━━━━━━━━━";
+const EMPTY_BAR: &str = "────────────";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct TodoPanel {
@@ -78,37 +80,34 @@ impl TodoPanel {
         // written with finished steps struck through. A list longer than the
         // panel gives up its oldest finished rows first: the open work is what
         // the panel is for.
-        let mut rows: Vec<TodoRow> = items
-            .iter()
-            .map(|item| {
-                let mut text = String::new();
-                if let Some(group) = item.group.as_deref().filter(|group| !group.trim().is_empty()) {
-                    append_text(&mut text, group);
-                    text.push_str(" / ");
-                }
-                append_text(&mut text, &item.content);
-                if item.status == "blocked"
-                    && let Some(reason) = item.blocker.as_deref().filter(|reason| !reason.trim().is_empty())
-                {
-                    text.push_str(" · ");
-                    append_text(&mut text, reason);
-                }
-                TodoRow {
-                    status: item.status.clone(),
-                    text,
-                }
-            })
-            .collect();
-        while rows.len() > MAX_ITEMS {
-            let finished = rows
-                .iter()
-                .position(|row| matches!(row.status.as_str(), "completed" | "cancelled"));
-            match finished {
-                Some(index) => {
-                    rows.remove(index);
-                }
-                None => rows.truncate(MAX_ITEMS),
+        let excess = items.len().saturating_sub(MAX_ITEMS);
+        let mut drop_finished = excess;
+        let mut rows: Vec<TodoRow> = Vec::with_capacity(items.len().min(MAX_ITEMS));
+        for item in items {
+            let finished = matches!(item.status.as_str(), "completed" | "cancelled");
+            if finished && drop_finished > 0 {
+                drop_finished -= 1;
+                continue;
             }
+            if rows.len() >= MAX_ITEMS {
+                break;
+            }
+            let mut text = String::new();
+            if let Some(group) = item.group.as_deref().filter(|group| !group.trim().is_empty()) {
+                append_text(&mut text, group);
+                text.push_str(" / ");
+            }
+            append_text(&mut text, &item.content);
+            if item.status == "blocked"
+                && let Some(reason) = item.blocker.as_deref().filter(|reason| !reason.trim().is_empty())
+            {
+                text.push_str(" · ");
+                append_text(&mut text, reason);
+            }
+            rows.push(TodoRow {
+                status: item.status.clone(),
+                text,
+            });
         }
         panel.rows = rows;
         panel
@@ -137,32 +136,39 @@ impl TodoPanel {
         let shown = usize::from(height.saturating_sub(1));
         // A panel shorter than the list gives up its finished rows first, in
         // stored order, so the open work stays on screen.
-        let mut kept: Vec<&TodoRow> = self.rows.iter().collect();
-        while kept.len() > shown {
-            match kept
-                .iter()
-                .position(|row| matches!(row.status.as_str(), "completed" | "cancelled"))
-            {
-                Some(index) => {
-                    kept.remove(index);
-                }
-                None => kept.truncate(shown),
+        let mut drop_finished = self.rows.len().saturating_sub(shown);
+        let mut kept: Vec<&TodoRow> = Vec::with_capacity(self.rows.len().min(shown));
+        for row in &self.rows {
+            if matches!(row.status.as_str(), "completed" | "cancelled") && drop_finished > 0 {
+                drop_finished -= 1;
+                continue;
             }
+            if kept.len() >= shown {
+                break;
+            }
+            kept.push(row);
         }
         let hidden = self.items.len().saturating_sub(kept.len());
         let filled = (self.completed * BAR_CELLS).checked_div(self.total).unwrap_or(0);
-        let mut heading = vec![
-            Span::styled(
-                "Todos  ",
-                Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("━".repeat(filled), Style::default().fg(theme.core.success)),
-            Span::styled("─".repeat(BAR_CELLS - filled), Style::default().fg(theme.core.border)),
-            Span::styled(
-                format!(" {}/{} complete", self.completed, self.total),
-                Style::default().fg(theme.core.muted),
-            ),
-        ];
+        let filled_bytes = filled * '━'.len_utf8();
+        let empty_bytes = (BAR_CELLS - filled) * '─'.len_utf8();
+        let mut heading = Vec::with_capacity(5);
+        heading.push(Span::styled(
+            "Todos  ",
+            Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD),
+        ));
+        heading.push(Span::styled(
+            &FILLED_BAR[..filled_bytes],
+            Style::default().fg(theme.core.success),
+        ));
+        heading.push(Span::styled(
+            &EMPTY_BAR[..empty_bytes],
+            Style::default().fg(theme.core.border),
+        ));
+        heading.push(Span::styled(
+            format!(" {}/{} complete", self.completed, self.total),
+            Style::default().fg(theme.core.muted),
+        ));
         if hidden > 0 {
             heading.push(Span::styled(
                 format!(" · {hidden} more"),
@@ -174,23 +180,23 @@ impl TodoPanel {
             let struck = Style::default()
                 .fg(theme.core.muted)
                 .add_modifier(Modifier::CROSSED_OUT);
-            let (glyph, glyph_style, text_style) = match row.status.as_str() {
-                "completed" => ("✓", Style::default().fg(theme.core.success), struck),
-                "cancelled" => ("✕", Style::default().fg(theme.core.muted), struck),
+            let (prefix, glyph_style, text_style) = match row.status.as_str() {
+                "completed" => ("  ✓ ", Style::default().fg(theme.core.success), struck),
+                "cancelled" => ("  ✕ ", Style::default().fg(theme.core.muted), struck),
                 "in_progress" => (
-                    "◐",
+                    "  ◐ ",
                     Style::default().fg(theme.core.accent),
                     text.fg(theme.core.accent).add_modifier(Modifier::BOLD),
                 ),
                 "blocked" => (
-                    "⊘",
+                    "  ⊘ ",
                     Style::default().fg(theme.core.warning),
                     text.fg(theme.core.warning),
                 ),
-                _ => ("○", Style::default().fg(theme.core.muted), text),
+                _ => ("  ○ ", Style::default().fg(theme.core.muted), text),
             };
             Line::from(vec![
-                Span::styled(format!("  {glyph} "), glyph_style),
+                Span::styled(prefix, glyph_style),
                 Span::styled(row.text.as_str(), text_style),
             ])
         }))

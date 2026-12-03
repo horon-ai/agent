@@ -635,11 +635,15 @@ impl App {
         self.path_cycle = None;
         self.work_notes.reset();
         self.transcript.clear();
-        fn strip_leading_system_reminders(text: &str) -> Option<String> {
-            let mut rest = text.trim_start();
-            if !rest.starts_with("<system-reminder>") {
-                return (!rest.is_empty()).then(|| text.to_string());
+        fn strip_leading_system_reminders(text: String) -> Option<String> {
+            let trimmed = text.trim_start();
+            if trimmed.is_empty() {
+                return None;
             }
+            if !trimmed.starts_with("<system-reminder>") {
+                return Some(text);
+            }
+            let mut rest = trimmed;
             while let Some(after_open) = rest.strip_prefix("<system-reminder>") {
                 let end = after_open.find("</system-reminder>")?;
                 rest = after_open[end + "</system-reminder>".len()..].trim_start();
@@ -647,11 +651,13 @@ impl App {
             (!rest.is_empty()).then(|| rest.to_string())
         }
 
-        for (index, message) in session.history.iter().enumerate() {
+        let history_empty = session.history.is_empty();
+        let mut seen_tool_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (index, message) in session.history.into_iter().enumerate() {
             match message.role.as_str() {
                 "user" => {
-                    if let Some(cleaned) = strip_leading_system_reminders(&message.content) {
-                        self.transcript.push_user_stored(cleaned, message.message_id.clone());
+                    if let Some(cleaned) = strip_leading_system_reminders(message.content) {
+                        self.transcript.push_user_stored(cleaned, message.message_id);
                     }
                 }
                 // A stored assistant row carries the reasoning the daemon
@@ -669,9 +675,9 @@ impl App {
                     // from that field: a raw stored row can carry reasoning and
                     // answer as one unmarked string, and `content` keeps that
                     // historical value for clients that do not know the field.
-                    let answer = message.answer.clone().unwrap_or(split);
+                    let answer = message.answer.unwrap_or(split);
                     if !answer.is_empty() {
-                        crate::a2ui::push_replayed_assistant(&mut self.transcript, answer, message.message_id.clone());
+                        crate::a2ui::push_replayed_assistant(&mut self.transcript, answer, message.message_id);
                     }
                 }
                 // A tool row the daemon stored with its call is drawn as the
@@ -679,17 +685,18 @@ impl App {
                 // result as the preview. A row without the call (an older
                 // daemon) has nothing to name, so it stays out of the view.
                 "tool" => {
-                    if let Some(call) = &message.tool {
+                    if let Some(call) = message.tool {
                         let call_id = if call.call_id.is_empty() {
                             format!("history-{index}")
                         } else {
-                            call.call_id.clone()
+                            call.call_id
                         };
-                        self.transcript.tool_start(&call_id, &call.name);
-                        self.transcript.tool_input(&call_id, &call.input);
-                        let error = call.is_error.then_some(message.content.as_str());
-                        let output = (!call.is_error).then_some(message.content.as_str());
-                        self.transcript.tool_done(&call_id, &call.name, output, error);
+                        if seen_tool_ids.insert(call_id.clone()) {
+                            let error = call.is_error.then_some(message.content.as_str());
+                            let output = (!call.is_error).then_some(message.content.as_str());
+                            self.transcript
+                                .push_replayed_tool(call_id, &call.name, &call.input, output, error);
+                        }
                     }
                 }
                 _ => {}
@@ -700,7 +707,7 @@ impl App {
         // note belongs to a session id, so the ones drawn from here on are
         // this session's, never the one just left.
         self.load_notes();
-        if session.history.is_empty() && !started {
+        if history_empty && !started {
             self.transcript.push_notice("the stored session has no messages");
         }
         self.transcript.push_notice(if started {
