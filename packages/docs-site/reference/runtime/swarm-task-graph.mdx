@@ -484,13 +484,19 @@ so it was staged. All four steps are done.
 
 ## 8b. Named agent definitions
 
-A spawn can name a role instead of restating it. `swarm spawn` accepts
-`agent: "<name>"`, resolved against Markdown files with YAML frontmatter:
+A spawn can name a role instead of restating it. `swarm spawn` and `swarm spawn_many` accept
+`agent: "<name>"`, resolved across three tiers in `project > user > bundled` order
+(`crates/base/src/agent_defs.rs`, `crates/base/src/agent_defs/bundled.rs`):
 
-- `<workspace>/.horon/agents/*.md` first, then `~/.horon/agents/*.md`.
-- The first file carrying an exact name wins, so a project definition shadows a
-  home definition of the same name.
-- No definitions means spawn behaves exactly as it did before.
+- `<workspace>/.horon/agents/*.md` first, `~/.horon/agents/*.md` second, and three built-in roles
+  compiled into `horon-agent-base` third: `scout` (read-only investigator at `effort: low`),
+  `reviewer` (independent diff and regression reviewer with read-only tools plus `bash`), and
+  `security-reviewer` (read-only trust-boundary, injection, and secret auditor).
+- The first tier carrying an exact name wins, so a project definition shadows user and bundled
+  definitions of the same name, and a user definition shadows a bundled one.
+- Top-level sessions outside `swarm` / `swarm-deep` effort also receive workload-based delegation
+  guidance naming these roles under `[agents] swarm_delegation` (`"auto"` by default, `"eager"`, or
+  `"off"`; `HORON_AGENT_SWARM_DELEGATION`).
 
 Frontmatter keys follow this repository's spawn vocabulary rather than another
 tool's: `name`, `description`, `tools` (allow list), `model`, `effort`,
@@ -501,9 +507,10 @@ Resolution happens before any session exists:
 
 - Explicit spawn parameters override definition values, so a caller can reuse a
   role and change its model for one run.
-- An unknown name fails and lists the names that do exist.
-- A file that cannot be parsed is reported under its own name rather than
-  hidden, while other definitions stay usable.
+- An unknown name fails and lists the names that do exist, including bundled roles.
+- A `<name>.md` file in `.horon/agents/` or `~/.horon/agents/` that cannot be parsed fails with
+  `Unreadable` under its own name rather than silently falling back to a lower-precedence or
+  bundled role, while other definitions stay usable.
 
 The definition's `tools` reaches the child as an allow list. It narrows the
 child's registry and never widens it: a definition naming three tools gets those
@@ -511,10 +518,10 @@ three, not the configured profile's surface. `model` is a plain model name, not
 a model role.
 
 `swarm` action `list_agent_defs` lists the definitions visible from the current
-workspace. It is a separate action from `list`, which still means "list swarm
+workspace along with each entry's scope (`project`, `user`, or `bundled`). It is a separate action from `list`, which still means "list swarm
 members" and keeps `list_agents` as its alias.
 
-Use `horon agents` to inspect the catalog without starting a session. It shows each definition's source path, scope, configured model, effort and tool allow list. Project entries are shown when the workspace is trusted and take precedence over user entries of the same name. `--trust-workspace` applies to the inspection without writing a trust decision. The output omits role prompts and result schemas.
+Use `horon agents` to inspect the catalog without starting a session. It shows each definition's source path (or `<bundled>/<name>.md`), scope (`project`, `user`, or `bundled`), configured model, effort and tool allow list. Project entries are shown when the workspace is trusted and take precedence over user and bundled entries of the same name. `--trust-workspace` applies to the inspection without writing a trust decision. The output omits role prompts and result schemas.
 
 ## 8c. Fan-out: `spawn_many`
 

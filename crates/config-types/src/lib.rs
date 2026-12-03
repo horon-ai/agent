@@ -14,6 +14,7 @@ mod prewalk;
 pub mod rewind_summary;
 mod serde_lenient;
 mod storage;
+mod swarm_delegation;
 mod swarm_spawn;
 pub use {
     autojudge::{AutoJudgeConfig, DEFAULT_AUTOJUDGE_ATTEMPT_TIMEOUT_MS, MAX_AUTOJUDGE_ATTEMPT_TIMEOUT_MS},
@@ -27,6 +28,7 @@ pub use {
     power::PowerConfig,
     prewalk::{ModelReference, PrewalkConfig, PrewalkConfigError, parse_model_reference},
     storage::{StorageConfig, StorageSyncMode},
+    swarm_delegation::SwarmDelegationMode,
     swarm_spawn::SwarmSpawnMode,
 };
 
@@ -585,6 +587,12 @@ pub struct AgentsConfig {
     /// Default spawn mode for swarm-created agents. Every mode runs the worker
     /// in this process; the value only names how the coordinator reports it.
     pub swarm_spawn_mode: SwarmSpawnMode,
+    /// How readily a top-level session delegates to swarm workers on its own:
+    /// `auto` (default) delegates two or more independent slices or a broad
+    /// unfamiliar area, `eager` delegates every substantial change, `off`
+    /// carries no delegation guidance.
+    /// Env override: `HORON_AGENT_SWARM_DELEGATION`.
+    pub swarm_delegation: SwarmDelegationMode,
     /// Jev Decisions provider for recall: auto, openrouter, typesafe, aimlapi,
     /// or horon-agent. Auto uses a provider-specific BYOK credential before HoronAgent.
     #[serde(default = "default_memory_jev_provider")]
@@ -697,6 +705,7 @@ impl Default for AgentsConfig {
             swarm_root_effort: None,
             swarm_deep_root_effort: None,
             swarm_spawn_mode: SwarmSpawnMode::default(),
+            swarm_delegation: SwarmDelegationMode::default(),
             memory_jev_provider: default_memory_jev_provider(),
             memory_jev_threshold: default_memory_jev_threshold(),
             memory_model: None,

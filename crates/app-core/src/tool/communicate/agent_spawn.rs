@@ -344,6 +344,9 @@ pub(super) fn spawn_schema_properties(props: &mut serde_json::Map<String, Value>
 }
 
 /// Render the discovered agent definitions for the `list_agent_defs` action.
+///
+/// Each entry labels its precedence tier (`project`, `user`, or `bundled`) so
+/// callers can tell custom definitions apart from built-in roles.
 pub(super) fn format_definitions(definitions: &[AgentDefinition]) -> String {
     if definitions.is_empty() {
         return "No agent definitions found. Add Markdown files under .horon/agents/ or ~/.horon/agents/.".to_string();
@@ -351,12 +354,20 @@ pub(super) fn format_definitions(definitions: &[AgentDefinition]) -> String {
     let mut out = format!("{} agent definition(s):\n", definitions.len());
     for definition in definitions {
         let summary = definition.description.as_deref().unwrap_or("(no description)");
-        out.push_str(&format!("- {}: {}", definition.name, summary));
+        out.push_str(&format!(
+            "- {} ({}): {}",
+            definition.name,
+            definition.source.as_str(),
+            summary
+        ));
         if let Some(tools) = definition.tools.as_ref() {
             out.push_str(&format!(" [tools: {}]", tools.join(", ")));
         }
         if let Some(model) = definition.model.as_deref() {
             out.push_str(&format!(" [model: {model}]"));
+        }
+        if let Some(effort) = definition.effort.as_deref() {
+            out.push_str(&format!(" [effort: {effort}]"));
         }
         out.push('\n');
     }
