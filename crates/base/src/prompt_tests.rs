@@ -1036,7 +1036,7 @@ fn with_isolated_rules_env(test: impl FnOnce(&Path, &Path)) {
     let _restore = Restore(keys.map(|k| (k, std::env::var_os(k))));
     let (home, project) = (tempfile::TempDir::new().unwrap(), tempfile::TempDir::new().unwrap());
     crate::env::set_var("HORON_HOME", home.path());
-    keys[1..].iter().for_each(|k| crate::env::remove_var(k));
+    keys[1..].iter().for_each(crate::env::remove_var);
     crate::config::Config::invalidate_cache();
     test(home.path(), project.path());
 }
