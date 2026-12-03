@@ -111,7 +111,7 @@ fn scan(buf: &[u8], eof: bool) -> Scan {
     let text = match std::str::from_utf8(buf) {
         Ok(text) => text,
         // A chunk may end inside a character; decide on the complete prefix.
-        Err(error) => std::str::from_utf8(&buf[..error.valid_up_to()]).unwrap_or_default(),
+        Err(error) => std::str::from_utf8(&buf[..error.valid_up_to()]).unwrap_or(""),
     };
     let head = text.strip_prefix('\u{feff}').unwrap_or(text).trim_start();
     if head.len() < 4 {
@@ -130,7 +130,7 @@ fn parse_meta(yaml: &str) -> RuleMeta {
     let mut meta = RuleMeta::default();
     for (key, value) in fields(yaml) {
         match normalize(&key).as_str() {
-            "name" => meta.name = Some(scalar(&value).unwrap_or_default()),
+            "name" => meta.name = Some(scalar(&value).as_deref().unwrap_or("").to_string()),
             "description" => meta.description = scalar(&value).filter(|text| !text.is_empty()),
             "globs" | "applyto" => {
                 for glob in list(&value) {
@@ -206,15 +206,15 @@ fn scalar(value: &serde_yaml::Value) -> Option<String> {
 fn list(value: &serde_yaml::Value) -> Vec<String> {
     let items: Vec<String> = match value {
         serde_yaml::Value::Sequence(items) => items.iter().filter_map(scalar).collect(),
-        other => scalar(other)
-            .map(|text| {
-                text.trim_start_matches('[')
-                    .trim_end_matches(']')
-                    .split(',')
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default(),
+        other => match scalar(other) {
+            Some(text) => text
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split(',')
+                .map(str::to_string)
+                .collect(),
+            None => return Vec::new(),
+        },
     };
     items
         .into_iter()

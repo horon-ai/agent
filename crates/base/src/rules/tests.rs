@@ -8,14 +8,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const LEGACY_ALLOW_ENV: &str = "HORON_AGENT_RULES";
-
 struct Sandbox {
     home: tempfile::TempDir,
     prev_home: Option<OsString>,
     prev_no_rules: Option<OsString>,
     prev_allow: Option<OsString>,
-    prev_legacy_allow: Option<OsString>,
 }
 
 impl Sandbox {
@@ -23,13 +20,11 @@ impl Sandbox {
         let prev_home = std::env::var_os("HORON_HOME");
         let prev_no_rules = std::env::var_os(crate::prompt::NO_RULES_ENV);
         let prev_allow = std::env::var_os(RULES_ALLOW_ENV);
-        let prev_legacy_allow = std::env::var_os(LEGACY_ALLOW_ENV);
 
         let home = tempfile::tempdir().expect("sandbox home");
         crate::env::set_var("HORON_HOME", home.path());
         crate::env::remove_var(crate::prompt::NO_RULES_ENV);
         crate::env::remove_var(RULES_ALLOW_ENV);
-        crate::env::remove_var(LEGACY_ALLOW_ENV);
 
         if !config_toml.is_empty() {
             std::fs::write(home.path().join("config.toml"), config_toml).expect("write sandbox config");
@@ -41,7 +36,6 @@ impl Sandbox {
             prev_home,
             prev_no_rules,
             prev_allow,
-            prev_legacy_allow,
         }
     }
 
@@ -59,7 +53,6 @@ impl Drop for Sandbox {
         restore_env("HORON_HOME", self.prev_home.take());
         restore_env(crate::prompt::NO_RULES_ENV, self.prev_no_rules.take());
         restore_env(RULES_ALLOW_ENV, self.prev_allow.take());
-        restore_env(LEGACY_ALLOW_ENV, self.prev_legacy_allow.take());
         crate::config::Config::invalidate_cache();
     }
 }
@@ -392,15 +385,27 @@ fn allow_patterns_and_no_rules_env_control_effective_set_and_present_sources() {
     let parsed = parse_patterns(" RULES@project , lang.rust* ").expect("valid @ and . patterns");
     assert_eq!(parsed, vec!["RULES@project".to_string(), "lang.rust*".to_string()]);
 
-    // Fallback `HORON_AGENT_RULES` applies when `HORON_AGENT_RULES_ALLOW` is unset.
-    crate::env::set_var(LEGACY_ALLOW_ENV, "lang.python");
-    let legacy_names: Vec<String> = effective_for_session(Some(ws), false)
+    // When `HORON_AGENT_RULES_ALLOW` is unset, every rule stays active even if an unrelated env var is present.
+    crate::env::set_var("HORON_AGENT_UNRELATED_FILTER", "lang.python");
+    let unfiltered_names: Vec<String> = effective_for_session(Some(ws), false)
         .into_iter()
         .map(|rule| rule.name)
         .collect();
-    assert_eq!(legacy_names, vec!["lang.python".to_string()]);
+    crate::env::remove_var("HORON_AGENT_UNRELATED_FILTER");
+    assert_eq!(
+        unfiltered_names,
+        vec![
+            "lang.python".to_string(),
+            "lang.rust.async".to_string(),
+            "RULES@project".to_string(),
+            "RULES".to_string(),
+        ]
+    );
 
-    // `HORON_AGENT_RULES_ALLOW` overrides `HORON_AGENT_RULES`.
+    // `HORON_AGENT_RULES_ALLOW` filters the effective set to matching patterns, and an empty value allows none.
+    crate::env::set_var(RULES_ALLOW_ENV, "");
+    assert!(effective_for_session(Some(ws), false).is_empty());
+
     crate::env::set_var(RULES_ALLOW_ENV, parsed.join(","));
     let allowed_names: Vec<String> = effective_for_session(Some(ws), false)
         .into_iter()

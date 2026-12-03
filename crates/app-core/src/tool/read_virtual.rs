@@ -62,11 +62,7 @@ pub(super) fn starts_with_ignore_ascii_case(value: &str, prefix: &str) -> bool {
 /// Read a session artifact through the same selector grammar as a file read.
 async fn read_artifact_url(params: &ReadInput, ctx: &ToolContext) -> Result<ToolOutput> {
     let (uri, selector) = split_uri_and_selector(&params.file_path)?;
-    let rest = uri
-        .find("://")
-        .map(|index| &uri[index + 3..])
-        .unwrap_or_default()
-        .trim();
+    let rest = uri.find("://").map(|index| &uri[index + 3..]).unwrap_or("").trim();
     if rest.is_empty() || !rest.chars().all(|ch| ch.is_ascii_digit()) {
         return Err(anyhow::anyhow!("artifact:// ID must be numeric, got: {rest}"));
     }
@@ -204,10 +200,10 @@ fn render_stored_history(messages: &[crate::session::StoredMessage]) -> String {
                     out.push_str(text);
                     out.push('\n');
                 }
-                crate::message::ContentBlock::ToolUse { name, input, .. } => {
-                    let input = serde_json::to_string(input).unwrap_or_default();
-                    out.push_str(&format!("→ {name} {input}\n"));
-                }
+                crate::message::ContentBlock::ToolUse { name, input, .. } => match serde_json::to_string(input) {
+                    Ok(serialized) => out.push_str(&format!("→ {name} {serialized}\n")),
+                    Err(_) => out.push_str(&format!("→ {name} \n")),
+                },
                 crate::message::ContentBlock::ToolResult { content, .. } => {
                     let preview: String = content.chars().take(2000).collect();
                     out.push_str(&format!("← {preview}\n"));

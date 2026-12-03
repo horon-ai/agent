@@ -11,9 +11,6 @@ use anyhow::{Result, bail};
 /// Comma-separated allow patterns; `*` matches any run of characters.
 pub const RULES_ALLOW_ENV: &str = "HORON_AGENT_RULES_ALLOW";
 
-/// Legacy fallback consulted when [`RULES_ALLOW_ENV`] is unset.
-const RULES_ALLOW_FALLBACK_ENV: &str = "HORON_AGENT_RULES";
-
 const MAX_PATTERNS: usize = 32;
 const MAX_PATTERN_LEN: usize = 64;
 
@@ -55,9 +52,9 @@ pub fn parse_patterns(raw: &str) -> Result<Vec<String>> {
 
 /// The allow list of this process, or `None` when every rule is allowed.
 pub(super) fn allow_list() -> Option<Vec<String>> {
-    let raw = std::env::var(RULES_ALLOW_ENV)
-        .or_else(|_| std::env::var(RULES_ALLOW_FALLBACK_ENV))
-        .ok()?;
+    let Ok(raw) = std::env::var(RULES_ALLOW_ENV) else {
+        return None;
+    };
     Some(
         raw.split(',')
             .map(str::trim)

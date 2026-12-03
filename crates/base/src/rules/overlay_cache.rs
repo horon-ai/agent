@@ -90,12 +90,16 @@ fn stamp_if_file(path: &Path) -> Option<FileStamp> {
 fn key_for(working_dir: Option<&Path>, omp_user: bool) -> Option<CacheKey> {
     let dir = match working_dir {
         Some(dir) => dir.to_path_buf(),
-        None => std::env::current_dir().ok()?,
+        None => match std::env::current_dir() {
+            Ok(dir) => dir,
+            Err(_) => return None,
+        },
     };
     let workspace = dir.canonicalize().unwrap_or(dir);
-    let agent_home = crate::storage::horon_agent_dir()
-        .ok()
-        .map(|home| home.canonicalize().unwrap_or(home));
+    let agent_home = match crate::storage::horon_agent_dir() {
+        Ok(home) => Some(home.canonicalize().unwrap_or(home)),
+        Err(_) => None,
+    };
     Some(CacheKey {
         workspace,
         agent_home,
