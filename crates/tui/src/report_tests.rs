@@ -21,6 +21,7 @@ fn drawn(report: &Report, width: u16) -> Vec<String> {
         width,
         markdown: true,
         visual_blocks: true,
+        charts: true,
     };
     wrap::wrap_rows(crate::report::lines(report, &look), width)
         .iter()

@@ -40,6 +40,7 @@ pub(crate) struct Look<'a> {
     pub(crate) width: u16,
     pub(crate) markdown: bool,
     pub(crate) visual_blocks: bool,
+    pub(crate) charts: bool,
 }
 
 impl<'a> Look<'a> {
@@ -51,6 +52,7 @@ impl<'a> Look<'a> {
             width,
             markdown: markdown_enabled(&app.settings),
             visual_blocks: visual_blocks_enabled(&app.settings),
+            charts: charts_enabled(&app.settings),
         }
     }
 }
@@ -71,6 +73,11 @@ pub(crate) fn markdown_enabled(settings: &Settings) -> bool {
 /// has to agree with the height the scrollback measured for it.
 pub(crate) fn visual_blocks_enabled(settings: &Settings) -> bool {
     settings.boolean("transcript.visual_blocks").unwrap_or(true)
+}
+
+/// Whether charts under Markdown tables and in `chart` fences are drawn.
+pub(crate) fn charts_enabled(settings: &Settings) -> bool {
+    settings.boolean("transcript.charts").unwrap_or(true)
 }
 
 /// The lines of one item, in display order.
@@ -240,11 +247,22 @@ pub(crate) fn note(text: &str, look: &Look<'_>) -> Indented {
     Indented::new(line, NOTE_INDENT)
 }
 
-/// An assistant message, committed or still streaming.
+/// A committed assistant message.
 pub(crate) fn answer(text: &str, look: &Look<'_>) -> Vec<Indented> {
+    answer_with(text, look, false)
+}
+
+/// An assistant message still streaming into the open buffer.
+pub(crate) fn open_answer(text: &str, look: &Look<'_>) -> Vec<Indented> {
+    answer_with(text, look, true)
+}
+
+fn answer_with(text: &str, look: &Look<'_>, streaming: bool) -> Vec<Indented> {
     if look.markdown {
         let options = markdown::Options {
             visual_blocks: look.visual_blocks,
+            charts: look.charts,
+            streaming,
         };
         return markdown::render(text, look.theme, look.symbols, look.width, options);
     }

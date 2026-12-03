@@ -298,6 +298,7 @@ fn the_setting_turns_visual_blocks_off() {
         width: 40,
         markdown: true,
         visual_blocks,
+        charts: true,
     };
     let source = "```diagram\nload -> parse\n```";
     assert_eq!(
@@ -407,6 +408,7 @@ fn the_raw_mode_draws_the_source_as_typed() {
         width: 40,
         markdown: false,
         visual_blocks: true,
+        charts: true,
     };
     let rows = item_lines::answer("## head with **bold**", &look);
     assert_eq!(texts(&rows), vec!["## head with **bold**"]);
@@ -428,6 +430,7 @@ fn a_user_line_is_a_box_with_its_text_as_typed() {
         width: 40,
         markdown: true,
         visual_blocks: true,
+        charts: true,
     };
     let item = Item::User("a **user** line".to_string());
     let rows = item_lines::lines(&item, &look, None);
@@ -536,6 +539,7 @@ fn the_setting_reaches_the_applied_settings() {
         width: 40,
         markdown,
         visual_blocks: true,
+        charts: true,
     };
     assert!(item_lines::markdown_enabled(&settings_with(&[])));
     assert!(!item_lines::markdown_enabled(&settings_with(&[(
@@ -646,4 +650,94 @@ fn deep_nesting_gives_way_before_the_text_at_a_narrow_width() {
         rows.iter().any(|row| row.contains("deep")),
         "the words went missing: {rows:?}"
     );
+}
+
+#[test]
+fn chart_integration_happy() {
+    let mut app = app();
+    say(
+        &mut app,
+        "| 지표 | 스폰 반영 전 | 반영 후 |\n\
+         | --- | ---: | ---: |\n\
+         | 분당 경험치 | 103,369 | **355,108** |\n\
+         | 맵 아래쪽 장식 발판에 있던 시간 | 54% | **0%** |\n\
+         | 사다리·줄 위에 있던 시간 | 12% | 22% |\n\
+         | 맞은 횟수 | 20 | 24 |\n\
+         \n\
+         ```chart\n\
+         title: Pipeline throughput\n\
+         kind: bar\n\
+         polarity: higher\n\
+         parse: 420 tok/s\n\
+         render: **610 tok/s**\n\
+         ```",
+    );
+
+    let drawn_on = screen(&mut app, 100, 40);
+    assert!(drawn_on.contains("반영 후 is best on 분당 경험치 and 맵 아래쪽 장식 발판에 있던 시간"));
+    assert!(drawn_on.contains("scaled per panel"));
+    assert!(drawn_on.contains("355,108 best"));
+    assert!(drawn_on.contains("▏ 0% best"));
+    assert!(drawn_on.contains("Pipeline throughput"));
+    assert!(drawn_on.contains("610 tok/s best"));
+
+    let gallery_frame = crate::gallery::frame("charts", 100, 40).expect("charts gallery scene renders");
+    println!("=== gallery::frame(\"charts\", 100, 40) ===\n{gallery_frame}");
+    assert!(gallery_frame.contains("gallery · charts"));
+    assert!(gallery_frame.contains("scaled per panel"));
+    assert!(gallery_frame.contains("반영 후 is best on"));
+    assert!(gallery_frame.contains("Pipeline throughput"));
+    assert!(gallery_frame.contains("610 tok/s best"));
+
+    let charts_off = settings_with(&[("HORON_TUI_TRANSCRIPT_CHARTS", "false")]);
+    assert!(!item_lines::charts_enabled(&charts_off));
+    app.refresh_settings(&charts_off);
+    let drawn_off = screen(&mut app, 100, 40);
+    assert!(drawn_off.contains("분당 경험치"));
+    assert!(drawn_off.contains("355,108"));
+    assert!(!drawn_off.contains("scaled per panel"));
+    assert!(!drawn_off.contains("is best on"));
+    assert!(drawn_off.contains("parse: 420 tok/s"));
+}
+
+#[test]
+fn chart_streaming_and_fallback() {
+    let mut streaming_table = app();
+    streaming_table.transcript.text_delta(
+        None,
+        "| 지표 | 반영 전 | 반영 후 |\n\
+         | --- | ---: | ---: |\n\
+         | 분당 경험치 | 103,369 | **355,108** |\n\
+         | 지연 시간 | 42 ms | **12 ms** |",
+    );
+    let open_table_screen = screen(&mut streaming_table, 100, 30);
+    assert!(
+        !open_table_screen.contains("scaled per panel") && !open_table_screen.contains("is best on"),
+        "unfinished streaming table drew a chart prematurely:\n{open_table_screen}"
+    );
+    assert!(open_table_screen.contains("355,108"));
+
+    streaming_table.transcript.text_delta(None, "\n\n표 아래 설명입니다.");
+    let settled_mid_stream = screen(&mut streaming_table, 100, 30);
+    assert!(
+        settled_mid_stream.contains("scaled per panel"),
+        "settled table followed by another paragraph should render its chart:\n{settled_mid_stream}"
+    );
+
+    let mut streaming_fence = app();
+    streaming_fence
+        .transcript
+        .text_delta(None, "```chart\ntitle: Live\nkind: bar\nalpha: 10\nbeta: 20");
+    let open_fence_screen = screen(&mut streaming_fence, 80, 24);
+    assert!(open_fence_screen.contains("alpha: 10"));
+    assert!(!open_fence_screen.contains("█"));
+
+    let broken_fence = render("```chart\nalpha: not_a_number\nbeta: nope\n```", 80);
+    assert_eq!(
+        texts(&broken_fence),
+        vec!["  chart", "  alpha: not_a_number", "  beta: nope"]
+    );
+
+    let prose_pipes = render("shell pipeline `a | b` or plain a | b text", 80);
+    assert_eq!(texts(&prose_pipes), vec!["shell pipeline a | b or plain a | b text"]);
 }

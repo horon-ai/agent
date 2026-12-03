@@ -161,7 +161,7 @@ fn block_source<'a>(
     let mut source = match block {
         Block::Item(item) => item_lines::source(item, look, expand),
         Block::Reasoning(text) => wrap::Source::built(item_lines::reasoning(text, look)),
-        Block::Answer(text) => wrap::Source::built(item_lines::answer(text, look)),
+        Block::Answer(text) => wrap::Source::built(item_lines::open_answer(text, look)),
     };
     // The reader's note hangs under the message it describes, separated by one
     // blank row so it reads as a mark beside the conversation rather than as
@@ -222,6 +222,7 @@ fn measure_transcript(app: &mut App, width: u16, view: usize) {
         width,
         markdown: item_lines::markdown_enabled(settings),
         visual_blocks: item_lines::visual_blocks_enabled(settings),
+        charts: item_lines::charts_enabled(settings),
     };
     // An open block is first only when nothing is drawn above it, and every
     // other open block carries the blank row `block_source` puts before it.
@@ -254,7 +255,7 @@ fn open_rows(text: Option<&str>, look: &item_lines::Look<'_>, reasoning: bool, f
     let gap = usize::from(!first);
     match text {
         Some(text) if reasoning => gap + wrap::Source::built(item_lines::reasoning(text, look)).height(look.width),
-        Some(text) => gap + wrap::Source::built(item_lines::answer(text, look)).height(look.width),
+        Some(text) => gap + wrap::Source::built(item_lines::open_answer(text, look)).height(look.width),
         None => 0,
     }
 }

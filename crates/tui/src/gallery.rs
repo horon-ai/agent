@@ -59,6 +59,10 @@ pub const SCENES: &[Scene] = &[
         name: "unicode",
         fill: unicode,
     },
+    Scene {
+        name: "charts",
+        fill: charts,
+    },
 ];
 
 /// The scene names, in gallery order, for an error that names what is on offer.
@@ -357,4 +361,27 @@ fn unicode(app: &mut App) {
     );
     app.transcript
         .push_notice("한 줄 안에서 漢字와 ASCII가 섞여도 줄이 넘치지 않아야 합니다");
+}
+
+/// Auto-planned table small multiples and an explicit `chart` fence.
+fn charts(app: &mut App) {
+    app.transcript
+        .push_user("스폰 변경 전후 지표와 단계별 처리량을 비교해 주세요");
+    app.transcript.push_assistant(
+        "| 지표 | 스폰 반영 전 | 반영 후 |\n\
+         | --- | ---: | ---: |\n\
+         | 분당 경험치 | 103,369 | **355,108** |\n\
+         | 맵 아래쪽 장식 발판에 있던 시간 | 54% | **0%** |\n\
+         | 사다리·줄 위에 있던 시간 | 12% | 22% |\n\
+         | 맞은 횟수 | 20 | 24 |\n\
+         \n\
+         ```chart\n\
+         title: Pipeline throughput\n\
+         kind: bar\n\
+         polarity: higher\n\
+         parse: 420 tok/s\n\
+         plan: 380 tok/s\n\
+         render: **610 tok/s**\n\
+         ```\n",
+    );
 }

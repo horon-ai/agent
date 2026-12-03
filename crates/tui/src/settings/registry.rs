@@ -445,6 +445,18 @@ pub const REGISTRY: &[SettingSpec] = &[
         },
     },
     SettingSpec {
+        id: "transcript.charts",
+        kind: SettingKind::Bool,
+        env: "HORON_TUI_TRANSCRIPT_CHARTS",
+        default: DefaultValue::Bool(true),
+        ui: UiMeta {
+            tab: "Transcript",
+            group: "Content",
+            label: "Charts",
+            description: "Draw charts under numeric Markdown tables and in chart fences; off keeps tables and fences as text.",
+        },
+    },
+    SettingSpec {
         id: "models.shortlist",
         kind: SettingKind::Array,
         env: "HORON_TUI_MODELS_SHORTLIST",
