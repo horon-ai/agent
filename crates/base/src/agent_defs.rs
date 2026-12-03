@@ -1,6 +1,6 @@
-//! Named agent definitions for `swarm spawn`.
+//! Named agent definitions for `swarm spawn` and `swarm spawn_many`.
 //!
-//! A definition is a Markdown file whose frontmatter carries the parts of a
+//! A definition is a Markdown document whose frontmatter carries the parts of a
 //! child session a caller would otherwise restate in every prompt: the tool
 //! allow list, the model, the reasoning effort, the structured-result schema,
 //! and a role prompt in the body. The vocabulary matches this repository's
@@ -8,25 +8,51 @@
 //! another tool's key names, so a definition maps onto a spawn request without
 //! translation.
 //!
-//! Discovery is deliberately small: `<workspace>/.horon/agents/` and
-//! horon-agent's own home (`~/.horon/agents/`), read in that order, with the
-//! first file carrying a name winning. A project definition therefore shadows a
-//! home definition of the same name, which is what lets a repository pin its own
-//! reviewer.
+//! Discovery walks three tiers in precedence order: `<workspace>/.horon/agents/`,
+//! horon-agent's own home (`~/.horon/agents/`), and the built-in definitions
+//! compiled into [`bundled`]. The first tier carrying a name wins, so a project
+//! definition shadows both user and bundled definitions of the same name, and a
+//! user definition shadows a bundled one.
 //!
-//! A missing or empty directory is not an error: it means spawn behaves exactly
-//! as it does without definitions. A file that cannot be parsed is skipped with
-//! a debug line, because one malformed definition must not hide the rest.
+//! A missing or empty directory is not an error: built-in roles remain
+//! available everywhere. A file that cannot be parsed is skipped during
+//! listing with a debug line, while a direct lookup for that file's name
+//! surfaces [`AgentDefinitionError::Unreadable`] instead of silently falling
+//! back to a lower-precedence tier.
 
 use anyhow::Result;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod bundled;
+
 /// Project-level definition directory, relative to the workspace root.
 const PROJECT_DIR: &str = ".horon/agents";
 /// User-level definition directory, relative to horon-agent's home.
 const HOME_DIR: &str = "agents";
+
+/// Tier from which an [`AgentDefinition`] was loaded (`Project > User > Bundled`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentDefinitionSource {
+    /// `<workspace>/.horon/agents/*.md`.
+    Project,
+    /// `<horon_home>/agents/*.md`.
+    User,
+    /// Built-in definition compiled into `horon-agent-base`.
+    Bundled,
+}
+
+impl AgentDefinitionSource {
+    /// Stable lowercase scope name reported by `horon agents` and `list_agent_defs`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::User => "user",
+            Self::Bundled => "bundled",
+        }
+    }
+}
 
 /// One discovered agent definition.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,29 +72,56 @@ pub struct AgentDefinition {
     pub output_schema: Option<serde_json::Value>,
     /// The Markdown body, used as the child's role prompt.
     pub prompt: String,
-    /// File the definition was read from.
+    /// Precedence tier this definition came from.
+    pub source: AgentDefinitionSource,
+    /// File the definition was read from, or `<bundled>/<name>.md` for built-in roles.
     pub path: PathBuf,
 }
 
+impl AgentDefinition {
+    pub(super) fn from_parts(
+        name: String,
+        frontmatter: DefinitionFrontmatter,
+        prompt: String,
+        source: AgentDefinitionSource,
+        path: PathBuf,
+    ) -> Self {
+        Self {
+            name,
+            description: clean(frontmatter.description),
+            tools: frontmatter
+                .tools
+                .map(ToolList::into_tools)
+                .filter(|tools| !tools.is_empty()),
+            model: clean(frontmatter.model),
+            effort: clean(frontmatter.effort),
+            output_schema: frontmatter.output_schema,
+            prompt,
+            source,
+            path,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
-struct DefinitionFrontmatter {
-    name: String,
+pub(super) struct DefinitionFrontmatter {
+    pub(super) name: String,
     #[serde(default)]
-    description: Option<String>,
+    pub(super) description: Option<String>,
     #[serde(default)]
-    tools: Option<ToolList>,
+    pub(super) tools: Option<ToolList>,
     #[serde(default)]
-    model: Option<String>,
+    pub(super) model: Option<String>,
     #[serde(default)]
-    effort: Option<String>,
+    pub(super) effort: Option<String>,
     #[serde(default)]
-    output_schema: Option<serde_json::Value>,
+    pub(super) output_schema: Option<serde_json::Value>,
 }
 
 /// A `tools:` entry, written as a YAML sequence or a comma-delimited string.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
-enum ToolList {
+pub(super) enum ToolList {
     CommaDelimited(String),
     Sequence(Vec<String>),
 }
@@ -103,9 +156,12 @@ impl std::fmt::Display for AgentDefinitionError {
                 "Unknown agent '{name}': no agent definitions exist. \
                  Add a .md file under .horon/agents/ or ~/.horon/agents/."
             ),
-            Self::Unknown { name, known } => {
-                write!(formatter, "Unknown agent '{name}'. Known agents: {}.", known.join(", "))
-            }
+            Self::Unknown { name, known } => write!(
+                formatter,
+                "Unknown agent '{name}'. Known agents: {}. \
+                 Add custom .md files under .horon/agents/ or ~/.horon/agents/.",
+                known.join(", ")
+            ),
             Self::Unreadable { name, reason } => {
                 write!(formatter, "Agent definition '{name}' could not be read: {reason}")
             }
@@ -117,29 +173,31 @@ impl std::error::Error for AgentDefinitionError {}
 
 /// Every definition visible from `working_dir`, ordered by name.
 ///
-/// A name that appears in both directories keeps the project file. Files whose
-/// frontmatter does not parse are skipped here: discovery lists what the caller
-/// can actually spawn.
+/// Precedence is `project > user > bundled`. Files whose frontmatter does not
+/// parse are skipped here: discovery lists what the caller can actually spawn.
 pub fn discover(working_dir: Option<&Path>) -> Vec<AgentDefinition> {
     discover_dirs(search_dirs(working_dir))
 }
 
-/// Discover definitions from explicitly selected roots, with the project taking precedence.
+/// Discover definitions from explicitly selected roots (`project > user > bundled`).
 pub fn discover_from_roots(project: Option<&Path>, home: &Path) -> Vec<AgentDefinition> {
     discover_dirs(
         project
-            .map(|root| root.join(PROJECT_DIR))
+            .map(|root| (AgentDefinitionSource::Project, root.join(PROJECT_DIR)))
             .into_iter()
-            .chain([home.join(HOME_DIR)]),
+            .chain([(AgentDefinitionSource::User, home.join(HOME_DIR))]),
     )
 }
 
-fn discover_dirs(directories: impl IntoIterator<Item = PathBuf>) -> Vec<AgentDefinition> {
+fn discover_dirs(directories: impl IntoIterator<Item = (AgentDefinitionSource, PathBuf)>) -> Vec<AgentDefinition> {
     let mut by_name: BTreeMap<String, AgentDefinition> = BTreeMap::new();
-    for directory in directories {
-        for definition in read_dir(&directory) {
+    for (source, directory) in directories {
+        for definition in read_dir(&directory, source) {
             by_name.entry(definition.name.clone()).or_insert(definition);
         }
+    }
+    for definition in bundled::definitions() {
+        by_name.entry(definition.name.clone()).or_insert(definition);
     }
     by_name.into_values().collect()
 }
@@ -147,26 +205,22 @@ fn discover_dirs(directories: impl IntoIterator<Item = PathBuf>) -> Vec<AgentDef
 /// Resolve exactly one definition by name, reporting the known names on a miss.
 ///
 /// The lookup is exact: a definition is a role the caller asked for, not a
-/// fuzzy suggestion.
+/// fuzzy suggestion. If a `<name>.md` file exists in a higher-precedence
+/// directory and fails to parse, [`AgentDefinitionError::Unreadable`] is
+/// returned rather than silently falling back to a lower tier.
 pub fn resolve(name: &str, working_dir: Option<&Path>) -> Result<AgentDefinition, AgentDefinitionError> {
     let name = name.trim();
     let mut known = Vec::new();
-    for directory in search_dirs(working_dir) {
-        for definition in read_dir(&directory) {
+    for (source, directory) in search_dirs(working_dir) {
+        for definition in read_dir(&directory, source) {
             if definition.name == name {
                 return Ok(definition);
             }
             known.push(definition.name);
         }
-    }
-    known.sort();
-    known.dedup();
-    // A file named after the request may exist while failing to parse; say so
-    // instead of pretending the name was never there.
-    for directory in search_dirs(working_dir) {
         let candidate = directory.join(format!("{name}.md"));
         if candidate.is_file()
-            && let Err(error) = parse_definition(&candidate)
+            && let Err(error) = parse_definition(&candidate, source)
         {
             return Err(AgentDefinitionError::Unreadable {
                 name: name.to_string(),
@@ -174,13 +228,21 @@ pub fn resolve(name: &str, working_dir: Option<&Path>) -> Result<AgentDefinition
             });
         }
     }
+    for definition in bundled::definitions() {
+        if definition.name == name {
+            return Ok(definition);
+        }
+        known.push(definition.name);
+    }
+    known.sort();
+    known.dedup();
     Err(AgentDefinitionError::Unknown {
         name: name.to_string(),
         known,
     })
 }
 
-fn search_dirs(working_dir: Option<&Path>) -> Vec<PathBuf> {
+fn search_dirs(working_dir: Option<&Path>) -> Vec<(AgentDefinitionSource, PathBuf)> {
     let mut dirs = Vec::new();
     let project_root = working_dir
         .map(Path::to_path_buf)
@@ -194,15 +256,15 @@ fn search_dirs(working_dir: Option<&Path>) -> Vec<PathBuf> {
             }
         });
     if let Some(root) = project_root {
-        dirs.push(root.join(PROJECT_DIR));
+        dirs.push((AgentDefinitionSource::Project, root.join(PROJECT_DIR)));
     }
     if let Ok(home) = crate::storage::horon_agent_dir() {
-        dirs.push(home.join(HOME_DIR));
+        dirs.push((AgentDefinitionSource::User, home.join(HOME_DIR)));
     }
     dirs
 }
 
-fn read_dir(directory: &Path) -> Vec<AgentDefinition> {
+fn read_dir(directory: &Path, source: AgentDefinitionSource) -> Vec<AgentDefinition> {
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
@@ -233,7 +295,7 @@ fn read_dir(directory: &Path) -> Vec<AgentDefinition> {
     paths.sort();
     paths
         .iter()
-        .filter_map(|path| match parse_definition(path) {
+        .filter_map(|path| match parse_definition(path, source) {
             Ok(definition) => Some(definition),
             Err(error) => {
                 crate::logging::debug(&format!("Agent definitions: {} is not usable: {error}", path.display()));
@@ -243,26 +305,20 @@ fn read_dir(directory: &Path) -> Vec<AgentDefinition> {
         .collect()
 }
 
-fn parse_definition(path: &Path) -> Result<AgentDefinition> {
+fn parse_definition(path: &Path, source: AgentDefinitionSource) -> Result<AgentDefinition> {
     let content = std::fs::read_to_string(path)?;
     let (frontmatter, body) = parse_text(&content)?;
     let name = frontmatter.name.trim().to_string();
     if name.is_empty() {
         anyhow::bail!("name must not be blank");
     }
-    Ok(AgentDefinition {
+    Ok(AgentDefinition::from_parts(
         name,
-        description: clean(frontmatter.description),
-        tools: frontmatter
-            .tools
-            .map(ToolList::into_tools)
-            .filter(|tools| !tools.is_empty()),
-        model: clean(frontmatter.model),
-        effort: clean(frontmatter.effort),
-        output_schema: frontmatter.output_schema,
-        prompt: body,
-        path: path.to_path_buf(),
-    })
+        frontmatter,
+        body,
+        source,
+        path.to_path_buf(),
+    ))
 }
 
 fn clean(value: Option<String>) -> Option<String> {
@@ -271,7 +327,7 @@ fn clean(value: Option<String>) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn parse_text(content: &str) -> Result<(DefinitionFrontmatter, String)> {
+pub(super) fn parse_text(content: &str) -> Result<(DefinitionFrontmatter, String)> {
     let content = content.trim_start_matches('\u{feff}').trim();
     let rest = content
         .strip_prefix("---")
