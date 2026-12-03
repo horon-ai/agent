@@ -130,8 +130,10 @@ fn push_grouped(out: &mut String, mut value: u64) {
 /// rather than failing the whole answer.
 pub(super) fn session_info(client: &HoronAgentClient, session_id: &str) -> Result<Incoming, Error> {
     use std::fmt::Write as _;
+    fn known(value: Option<&str>) -> &str {
+        value.filter(|value| !value.is_empty()).unwrap_or("unknown")
+    }
     let info = client.get_runtime_info(session_id)?;
-    let known = |value: Option<&str>| value.filter(|value| !value.is_empty()).unwrap_or("unknown");
     let mut out = String::with_capacity(256);
     _ = writeln!(out, "ID: {session_id}");
     match client.list_sessions() {

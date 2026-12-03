@@ -99,11 +99,11 @@ fn build_request(
     ctx: &ToolContext,
     params: &CommunicateInput,
     spec: SpawnSpec<'_>,
-    mut cache: Option<&mut DefinitionCache>,
+    cache: Option<&mut DefinitionCache>,
 ) -> Result<Request> {
     let definition = match spec.agent.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => {
-            let resolved = match cache.as_deref_mut() {
+            let resolved = match cache {
                 Some(cache) => match cache.get(name) {
                     Some(entry) => entry.clone(),
                     None => {
@@ -231,6 +231,7 @@ pub(super) async fn spawn_many(ctx: &ToolContext, params: &CommunicateInput) -> 
 
 /// Resolve one task into a label and a request, or the label and the reason it
 /// could not be prepared.
+#[cfg(test)]
 pub(super) fn prepare_task(ctx: &ToolContext, params: &CommunicateInput, task: &SpawnBatchTask) -> PreparedTask {
     prepare_task_cached(ctx, params, task, None)
 }

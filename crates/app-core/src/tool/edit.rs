@@ -105,9 +105,9 @@ fn apply_at_offsets(
     old_len: usize,
     new_string: &str,
     offsets: &[usize],
-    mut evidence: Option<&mut EditEvidence>,
+    evidence: Option<&mut EditEvidence>,
 ) -> Result<()> {
-    if let Some(evidence) = evidence.as_deref_mut() {
+    if let Some(evidence) = evidence {
         for &start in offsets.iter().rev() {
             evidence.replace(content, file_path, start, start + old_len, new_string)?;
         }

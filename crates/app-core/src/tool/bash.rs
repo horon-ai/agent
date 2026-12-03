@@ -719,16 +719,20 @@ fn non_interactive_env(pty: bool) -> Vec<(&'static str, std::borrow::Cow<'static
 /// instead of falling back to a GUI prompt. A bare `false` is the documented
 /// fallback when nothing on `PATH` provides it.
 fn absolute_false_command() -> std::borrow::Cow<'static, str> {
-    static CACHE: LazyLock<Mutex<Option<(std::ffi::OsString, Option<String>)>>> = LazyLock::new(|| Mutex::new(None));
+    struct CachedFalsePath {
+        path: std::ffi::OsString,
+        resolved: Option<String>,
+    }
+    static CACHE: LazyLock<Mutex<Option<CachedFalsePath>>> = LazyLock::new(|| Mutex::new(None));
     let Some(path) = std::env::var_os("PATH") else {
         return std::borrow::Cow::Borrowed("false");
     };
     {
         let guard = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((cached_path, resolved)) = guard.as_ref()
-            && *cached_path == path
+        if let Some(entry) = guard.as_ref()
+            && entry.path == path
         {
-            return match resolved {
+            return match &entry.resolved {
                 Some(found) => std::borrow::Cow::Owned(found.clone()),
                 None => std::borrow::Cow::Borrowed("false"),
             };
@@ -749,7 +753,7 @@ fn absolute_false_command() -> std::borrow::Cow<'static, str> {
         Some(resolved) => std::borrow::Cow::Owned(resolved.clone()),
         None => std::borrow::Cow::Borrowed("false"),
     };
-    *CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((path, found));
+    *CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(CachedFalsePath { path, resolved: found });
     out
 }
 

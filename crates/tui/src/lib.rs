@@ -685,8 +685,7 @@ where
     let mut clock = app
         .statusline
         .shows(statusline::SegmentId::Time)
-        .then(statusline::local_minute)
-        .flatten();
+        .then(statusline::local_minute);
     // Whether the terminal keeps a title worth adding the state to; asked once,
     // because the answer is the terminal's and does not change while it runs.
     let state_supported = channels.title.state_supported();
@@ -765,8 +764,7 @@ where
         let minute = app
             .statusline
             .shows(statusline::SegmentId::Time)
-            .then(statusline::local_minute)
-            .flatten();
+            .then(statusline::local_minute);
         if minute != clock {
             clock = minute;
             changed = true;
@@ -879,12 +877,12 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     app.sync_suggestions();
     let theme: &Theme = &app.theme;
     let symbols = app.symbols;
-    let prompt_lines = app.prompt_lines();
     // A prompt line can be wider than the pane (a long option label, a whole
     // command), and a clipped line hides the choice it names. Wrapping here is
     // what makes the pane taller for it instead of cutting it off.
-    let prompt_rows: Vec<Line<'static>> = prompt_lines
-        .iter()
+    let prompt_rows: Vec<Line<'static>> = app
+        .prompt_lines()
+        .into_iter()
         .enumerate()
         .flat_map(|(index, text)| {
             // The first line is the prompt itself; a background sets it apart
@@ -896,7 +894,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             } else {
                 Style::default().fg(theme.prompt.prompt_text)
             };
-            crate::wrap::wrap_line(&Line::from(text.as_str()), usize::from(frame.area().width))
+            crate::wrap::wrap_line(&Line::from(text), usize::from(frame.area().width))
                 .into_iter()
                 .map(move |row| row.style(style))
         })
