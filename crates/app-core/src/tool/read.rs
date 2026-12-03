@@ -671,7 +671,7 @@ mod tests;
 #[path = "read/options_tests.rs"]
 mod options_tests;
 
-pub(super) fn append_pagination_hint(
+fn append_pagination_hint(
     output: &mut String,
     more: bool,
     last_line: usize,

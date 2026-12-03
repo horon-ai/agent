@@ -385,13 +385,11 @@ fn allow_patterns_and_no_rules_env_control_effective_set_and_present_sources() {
     let parsed = parse_patterns(" RULES@project , lang.rust* ").expect("valid @ and . patterns");
     assert_eq!(parsed, vec!["RULES@project".to_string(), "lang.rust*".to_string()]);
 
-    // When `HORON_AGENT_RULES_ALLOW` is unset, every rule stays active even if an unrelated env var is present.
-    crate::env::set_var("HORON_AGENT_UNRELATED_FILTER", "lang.python");
+    // When `HORON_AGENT_RULES_ALLOW` is unset, all active rules are returned.
     let unfiltered_names: Vec<String> = effective_for_session(Some(ws), false)
         .into_iter()
         .map(|rule| rule.name)
         .collect();
-    crate::env::remove_var("HORON_AGENT_UNRELATED_FILTER");
     assert_eq!(
         unfiltered_names,
         vec![

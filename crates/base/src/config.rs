@@ -4,8 +4,6 @@
 //! Environment variables override config file settings.
 
 pub use horon_agent_config_types::model_roles::{ModelRole, ModelRoles, SessionModelPreset, resolve_role_model};
-pub use horon_agent_config_types::parse_model_reference;
-pub use horon_agent_config_types::rewind_summary;
 pub use horon_agent_config_types::{
     AdvisorConfig, AgentsConfig, AmbientConfig, ApprovalMode, AuthConfig, AutoJudgeConfig, AutoReviewConfig,
     BashInterceptorMode, BashPatternApproval, BashPatternRule, CompactionConfig, CompactionMode, CompactionStrategy,
@@ -14,7 +12,7 @@ pub use horon_agent_config_types::{
     NamedProviderConfig, NamedProviderModelConfig, NamedProviderType, PowerConfig, PrewalkConfig, PrewalkConfigError,
     ProviderConfig, ReasoningDisplayMode, SafetyConfig, SecretsMode, StorageConfig, StorageSyncMode, StreamRuleConfig,
     StreamRuleDelivery, StreamRuleRepeat, SwarmDelegationMode, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel,
-    WebSearchConfig, WebSearchEngine,
+    WebSearchConfig, WebSearchEngine, parse_model_reference, rewind_summary,
 };
 pub use horon_agent_tool_types::AskPolicy;
 pub use mcp::McpSourcesConfig;
@@ -1223,32 +1221,25 @@ mod tool_selection;
 pub use self::server::{DEFAULT_IDLE_HIBERNATION_SECS, ServerConfig};
 
 #[cfg(test)]
-#[path = "config_tests.rs"]
-mod tests;
-
+#[path = "config_channel_compat_tests.rs"]
+mod channel_compat;
 #[cfg(test)]
 #[path = "config/checkpoint_switch_tests.rs"]
 mod checkpoint_switch_tests;
-
-#[cfg(test)]
-#[path = "config/moved_tests.rs"]
-mod moved_tests;
-
-#[cfg(test)]
-#[path = "config_channel_compat_tests.rs"]
-mod channel_compat;
-
-#[cfg(test)]
-#[path = "config_tool_tiers_tests.rs"]
-mod tool_tiers;
-
 #[cfg(test)]
 #[path = "config_display_tests.rs"]
 mod display_tests;
-
+#[cfg(test)]
+#[path = "config/moved_tests.rs"]
+mod moved_tests;
 #[cfg(test)]
 #[path = "config/storage_tests.rs"]
 mod storage_tests;
-
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;
 #[cfg(test)]
 mod tool_profile_tests;
+#[cfg(test)]
+#[path = "config_tool_tiers_tests.rs"]
+mod tool_tiers;

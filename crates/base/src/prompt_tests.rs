@@ -1020,13 +1020,8 @@ fn put_rule(root: &Path, rel: &str, content: impl AsRef<[u8]>) {
 
 fn with_isolated_rules_env(test: impl FnOnce(&Path, &Path)) {
     let _guard = crate::storage::lock_test_env();
-    let keys = [
-        "HORON_HOME",
-        NO_RULES_ENV,
-        crate::rules::RULES_ALLOW_ENV,
-        "HORON_AGENT_RULES",
-    ];
-    struct Restore([(&'static str, Option<std::ffi::OsString>); 4]);
+    let keys = ["HORON_HOME", NO_RULES_ENV, crate::rules::RULES_ALLOW_ENV];
+    struct Restore([(&'static str, Option<std::ffi::OsString>); 3]);
     impl Drop for Restore {
         fn drop(&mut self) {
             for (k, v) in &mut self.0 {
