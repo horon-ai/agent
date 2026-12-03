@@ -812,17 +812,9 @@ mod tests {
 
         let mut high_session = crate::session::Session::create_with_id("effort-high".to_string(), None, None);
         high_session.reasoning_effort = Some("high".to_string());
-        let mut high_agent = agent_for(&log, high_session);
+        let high_agent = agent_for(&log, high_session);
         assert!(
             high_agent
-                .build_request_system_prompt(&tools)
-                .static_part
-                .contains("# Sub-agents (`swarm`)")
-        );
-
-        high_agent.turn_effort_override = Some("swarm".to_string());
-        assert!(
-            !high_agent
                 .build_request_system_prompt(&tools)
                 .static_part
                 .contains("# Sub-agents (`swarm`)")

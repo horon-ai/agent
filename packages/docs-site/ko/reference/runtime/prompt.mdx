@@ -188,7 +188,7 @@ context를 첫 메시지로 받는다([팬아웃: `spawn_many`](/ko/reference/ru
 `Agent::build_request_system_prompt`(`crates/app-core/src/agent/prompting.rs`,
 `crates/app-core/src/agent/swarm_delegation.rs`)는 요청의 도구 카탈로그에서 `swarm`에 닿을 수 있을 때
 (직접 노출되었거나 `toolbox` 및 공급자 기본 지연 로딩 뒤에 있을 때) Python `eval` 활성 여부와 무관하게
-요청의 `static_part`에 캐시 가능한 `# Sub-agents (\`swarm\`)` 절을 붙인다. `swarm`이 `toolbox` 뒤에
+요청의 `static_part`에 캐시 가능한 ``# Sub-agents (`swarm`)`` 절을 붙인다. `swarm`이 `toolbox` 뒤에
 지연 로드된 상태면 `toolbox`의 `action: "run"`, `tool: "swarm"` 단발 호출 예시를 함께 붙여 추론 강도를
 미리 바꾸지 않고도 한 턴에 위임하게 한다.
 

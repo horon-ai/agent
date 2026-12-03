@@ -1,4 +1,4 @@
-//! Request-level `# Sub-agents (\`swarm\`)` guidance for automatic workload delegation.
+//! Request-level ``# Sub-agents (`swarm`)`` guidance for automatic workload delegation.
 //!
 //! Kept in the cached `static_part` of [`Agent::build_request_system_prompt`]
 //! rather than `build_system_prompt_split`, so a session only receives it when
@@ -28,7 +28,7 @@ Prefer delegating multi-step work once scope and cross-slice contracts are clear
 
 const DEFERRED_TOOLBOX_SUFFIX: &str = " If `swarm` is not in the direct tool list, call `toolbox` directly with `action: \"run\"`, `tool: \"swarm\"`, and `args` holding the `swarm` parameters (for example `{\"action\":\"spawn_many\",\"context\":\"...\",\"tasks\":[{\"label\":\"...\",\"agent\":\"scout\",\"prompt\":\"...\"}]}`).";
 
-/// Render `# Sub-agents (\`swarm\`)` when `agent` is a top-level coordinator
+/// Render ``# Sub-agents (`swarm`)`` when `agent` is a top-level coordinator
 /// outside explicit `/effort swarm*` mode and `swarm` is reachable in `tools`.
 pub(super) fn section(agent: &Agent, tools: &[ToolDefinition], toolbox: bool) -> Option<String> {
     if agent.session.system_prompt.is_some() || agent.session.parent_id.is_some() {

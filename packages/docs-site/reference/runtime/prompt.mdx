@@ -171,7 +171,7 @@ not move with a session transferred to another machine.
 ### Request-level automatic delegation (`swarm_delegation`)
 
 `Agent::build_request_system_prompt` (`crates/app-core/src/agent/prompting.rs`,
-`crates/app-core/src/agent/swarm_delegation.rs`) appends a cacheable `# Sub-agents (\`swarm\`)`
+`crates/app-core/src/agent/swarm_delegation.rs`) appends a cacheable ``# Sub-agents (`swarm`)``
 section to the request's `static_part` whenever `swarm` is reachable in that request's tool catalog
 (either directly or through `toolbox` / provider-native deferred loading), independent of whether
 Python `eval` is enabled. When `swarm` is deferred behind `toolbox`, the section appends the
