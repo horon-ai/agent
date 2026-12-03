@@ -13,7 +13,7 @@
 //! than overwriting it, and the line ops plus the file-level effect share one
 //! undo unit, so one `undo` restores the file and its old path.
 
-pub(super) use super::file_diff::touch_preview as build_file_touch_preview;
+use super::file_diff::touch_preview;
 use super::{ToolContext, ToolOutput};
 use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
 use anyhow::Result;
@@ -483,7 +483,6 @@ fn clear_noop(session_id: &str, path: &Path) {
         .remove(&key);
 }
 
-#[allow(dead_code)] // wired by tool::forget_session_caches in Wave 2
 pub(crate) fn forget_session(session_id: &str) {
     NOOP_TRACKER
         .lock()
@@ -714,7 +713,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
         op: FileOp::Edit,
         intent,
         summary: Some(summary),
-        detail: build_file_touch_preview(&diff),
+        detail: touch_preview(&diff),
     }));
     if let FileLevelOp::Move(destination) = &file_op {
         Bus::global().publish(BusEvent::FileTouch(FileTouch {

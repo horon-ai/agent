@@ -146,6 +146,8 @@ pub(crate) fn forget_session_caches(session_id: &str) {
     read_state::forget_session(session_id);
     checkpoint::forget_session(session_id);
     eval::forget_session(session_id);
+    hashline_edit::forget_session(session_id);
+    toolbox::forget_session(session_id);
     horon_agent_session_types::repair_record::forget_session(session_id);
     // A structured-result child that never reached the completion path (or whose
     // last status update was missed) must not leave its schema slot behind.
@@ -972,6 +974,20 @@ impl Registry {
     /// A tool registered inactive is absent here until its activator turns it
     /// on: the definition list is what reaches the model, so an inactive tool
     /// must not appear in it at all.
+    pub(crate) async fn definition(&self, name: &str) -> Option<ToolDefinition> {
+        if self.is_lazy_inactive(name) {
+            return None;
+        }
+        let tools = self.tools.read().await;
+        let overlay = self.session_mcp();
+        let tool = Self::visible_tool(&tools, overlay.as_ref(), name)?;
+        let mut def = tool.to_definition();
+        if def.name != name {
+            def.name = name.to_string();
+        }
+        Some(def)
+    }
+
     pub async fn definitions(&self, allowed_tools: Option<&HashSet<String>>) -> Vec<ToolDefinition> {
         let tools = self.tools.read().await;
         let inactive = self.inactive_lazy_tools();

@@ -165,7 +165,15 @@ impl Tool for ToolboxTool {
     }
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        let raw = input.clone();
+        let stray = match &input {
+            Value::Object(map)
+                if map.get("action").and_then(Value::as_str) == Some("run")
+                    && map.get("args").is_none_or(Value::is_null) =>
+            {
+                stray_args(&input)
+            }
+            _ => None,
+        };
         let input: Input = serde_json::from_value(input)?;
         let registry = self
             .registry
@@ -188,7 +196,7 @@ impl Tool for ToolboxTool {
                         Err(_) => Value::String(text),
                     },
                     Some(args) => args,
-                    None => match stray_args(&raw) {
+                    None => match stray {
                         Some(args) => args,
                         None => missing_args(&registry, &ctx, &name).await?,
                     },
@@ -235,12 +243,7 @@ async fn missing_args(registry: &Registry, ctx: &ToolContext, name: &str) -> Res
     let name = Registry::resolve_tool_name(name);
     let (tiers, policy) = tiers_for(ctx);
     ensure_reachable(registry, policy.as_ref(), &tiers, name)?;
-    let schema = match registry
-        .definitions(None)
-        .await
-        .into_iter()
-        .find(|definition| definition.name == name)
-    {
+    let schema = match registry.definition(name).await {
         Some(definition) => definition.input_schema,
         None => bail!("Unknown tool: {name}"),
     };
@@ -298,6 +301,14 @@ pub(crate) fn request_direct(session_id: &str, name: &str) {
 pub(crate) fn take_direct_requests(session_id: &str) -> Vec<String> {
     let mut requests = DIRECT_REQUESTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     requests.remove(session_id).into_iter().flatten().collect()
+}
+
+/// Release any unconsumed direct-tool requests for a closed session.
+pub(crate) fn forget_session(session_id: &str) {
+    DIRECT_REQUESTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(session_id);
 }
 
 /// The session's load tiers, plus the policy they were resolved against.
@@ -428,10 +439,8 @@ async fn describe(registry: &Registry, ctx: &ToolContext, name: &str) -> Result<
     ensure_reachable(registry, policy.as_ref(), &tiers, name)?;
 
     let definition = registry
-        .definitions(None)
+        .definition(name)
         .await
-        .into_iter()
-        .find(|definition| definition.name == name)
         .ok_or_else(|| anyhow!("Unknown tool: {name}"))?;
     let schema = serde_json::to_string_pretty(&definition.input_schema)?;
     let output = format!(

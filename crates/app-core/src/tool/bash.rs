@@ -646,8 +646,9 @@ pub(crate) fn tool_scratch_dir() -> Option<std::path::PathBuf> {
 /// Order matters only in that later entries win; a caller that sets
 /// `HORON_AGENT_SESSION_ID`/`HORON_AGENT_CWD_FILE` after these still keeps the
 /// last word.
-fn non_interactive_env(pty: bool) -> Vec<(&'static str, String)> {
-    let mut env: Vec<(&'static str, String)> = [
+fn non_interactive_env(pty: bool) -> Vec<(&'static str, std::borrow::Cow<'static, str>)> {
+    use std::borrow::Cow;
+    const PAGERS: [&str; 11] = [
         "PAGER",
         "GIT_PAGER",
         "MANPAGER",
@@ -659,28 +660,9 @@ fn non_interactive_env(pty: bool) -> Vec<(&'static str, String)> {
         "PSQL_PAGER",
         "MYSQL_PAGER",
         "HOMEBREW_PAGER",
-    ]
-    .into_iter()
-    .map(|name| (name, "cat".to_string()))
-    .collect();
-    env.push(("AWS_PAGER", String::new()));
-    env.push(("LESS", "FRX".to_string()));
-    env.push(("TERM", if pty { "xterm-256color" } else { "dumb" }.to_string()));
-    if !pty {
-        env.push(("NO_COLOR", "1".to_string()));
-    }
-    env.push(("PYTHONUNBUFFERED", "1".to_string()));
-    for name in ["GIT_EDITOR", "VISUAL", "EDITOR", "GIT_SEQUENCE_EDITOR"] {
-        env.push((name, "true".to_string()));
-    }
-    env.push(("GIT_TERMINAL_PROMPT", "0".to_string()));
-    env.push(("GCM_INTERACTIVE", "never".to_string()));
-    env.push(("SSH_ASKPASS", absolute_false_command()));
-    if !pty && !ci_suppressed() {
-        env.push(("CI", "true".to_string()));
-    }
-    env.push(("AGENT", "1".to_string()));
-    for (name, value) in [
+    ];
+    const EDITORS: [&str; 4] = ["GIT_EDITOR", "VISUAL", "EDITOR", "GIT_SEQUENCE_EDITOR"];
+    const PACKAGE_MANAGER_FLAGS: [(&str, &str); 19] = [
         ("npm_config_yes", "true"),
         ("npm_config_update_notifier", "false"),
         ("npm_config_fund", "false"),
@@ -699,31 +681,76 @@ fn non_interactive_env(pty: bool) -> Vec<(&'static str, String)> {
         ("GH_PROMPT_DISABLED", "1"),
         ("COMPOSER_NO_INTERACTION", "1"),
         ("CLOUDSDK_CORE_DISABLE_PROMPTS", "1"),
-    ] {
-        env.push((name, value.to_string()));
+    ];
+    let mut env: Vec<(&'static str, Cow<'static, str>)> = Vec::with_capacity(44);
+    for name in PAGERS {
+        env.push((name, Cow::Borrowed("cat")));
+    }
+    env.push(("AWS_PAGER", Cow::Borrowed("")));
+    env.push(("LESS", Cow::Borrowed("FRX")));
+    env.push(("TERM", Cow::Borrowed(if pty { "xterm-256color" } else { "dumb" })));
+    if !pty {
+        env.push(("NO_COLOR", Cow::Borrowed("1")));
+    }
+    env.push(("PYTHONUNBUFFERED", Cow::Borrowed("1")));
+    for name in EDITORS {
+        env.push((name, Cow::Borrowed("true")));
+    }
+    env.push(("GIT_TERMINAL_PROMPT", Cow::Borrowed("0")));
+    env.push(("GCM_INTERACTIVE", Cow::Borrowed("never")));
+    env.push(("SSH_ASKPASS", absolute_false_command()));
+    if !pty && !ci_suppressed() {
+        env.push(("CI", Cow::Borrowed("true")));
+    }
+    env.push(("AGENT", Cow::Borrowed("1")));
+    for (name, value) in PACKAGE_MANAGER_FLAGS {
+        env.push((name, Cow::Borrowed(value)));
     }
     // Console code-page and locale fixes where the platform shell needs them.
-    env.extend(horon_agent_platform::term::shell_env_overrides());
+    env.extend(
+        horon_agent_platform::term::shell_env_overrides()
+            .into_iter()
+            .map(|(name, value)| (name, Cow::Owned(value))),
+    );
     env
 }
 
 /// The absolute path of the `false` program, so `SSH_ASKPASS` fails closed
 /// instead of falling back to a GUI prompt. A bare `false` is the documented
 /// fallback when nothing on `PATH` provides it.
-fn absolute_false_command() -> String {
+fn absolute_false_command() -> std::borrow::Cow<'static, str> {
+    static CACHE: LazyLock<Mutex<Option<(std::ffi::OsString, Option<String>)>>> = LazyLock::new(|| Mutex::new(None));
     let Some(path) = std::env::var_os("PATH") else {
-        return "false".to_string();
+        return std::borrow::Cow::Borrowed("false");
     };
+    {
+        let guard = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached_path, resolved)) = guard.as_ref()
+            && *cached_path == path
+        {
+            return match resolved {
+                Some(found) => std::borrow::Cow::Owned(found.clone()),
+                None => std::borrow::Cow::Borrowed("false"),
+            };
+        }
+    }
+    let mut found = None;
     for dir in std::env::split_paths(&path) {
         if dir.as_os_str().is_empty() {
             continue;
         }
         let candidate = dir.join("false");
         if candidate.is_file() {
-            return candidate.to_string_lossy().into_owned();
+            found = Some(candidate.to_string_lossy().into_owned());
+            break;
         }
     }
-    "false".to_string()
+    let out = match &found {
+        Some(resolved) => std::borrow::Cow::Owned(resolved.clone()),
+        None => std::borrow::Cow::Borrowed("false"),
+    };
+    *CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((path, found));
+    out
 }
 
 /// `HORON_AGENT_BASH_NO_CI=1` lets a caller keep a `CI` value of its own (for a
@@ -805,7 +832,7 @@ fn build_shell_command(cmd_str: &str, pty: bool) -> TokioCommand {
     // Callers add their own variables after this, so those keep the last word.
     if non_interactive_env_enabled() {
         for (name, value) in non_interactive_env(pty) {
-            cmd.env(name, value);
+            cmd.env(name, value.as_ref());
         }
     }
     cmd
@@ -826,7 +853,7 @@ fn build_detached_shell_wrapper(command: &str, cwd_capture: Option<&Path>) -> Op
     let mut cmd = horon_agent_platform::term::detached_shell_command(command, cwd_capture)?;
     if non_interactive_env_enabled() {
         for (name, value) in non_interactive_env(false) {
-            cmd.env(name, value);
+            cmd.env(name, value.as_ref());
         }
     }
     if let Some(dir) = tool_scratch_dir() {
