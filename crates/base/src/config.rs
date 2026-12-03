@@ -13,8 +13,8 @@ pub use horon_agent_config_types::{
     ForeignRulesMode, GatewayConfig, HookCommands, HooksConfig, IrcConfig, ModelReference, NamedProviderAuth,
     NamedProviderConfig, NamedProviderModelConfig, NamedProviderType, PowerConfig, PrewalkConfig, PrewalkConfigError,
     ProviderConfig, ReasoningDisplayMode, SafetyConfig, SecretsMode, StorageConfig, StorageSyncMode, StreamRuleConfig,
-    StreamRuleDelivery, StreamRuleRepeat, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel, WebSearchConfig,
-    WebSearchEngine,
+    StreamRuleDelivery, StreamRuleRepeat, SwarmDelegationMode, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel,
+    WebSearchConfig, WebSearchEngine,
 };
 pub use horon_agent_tool_types::AskPolicy;
 pub use mcp::McpSourcesConfig;
@@ -140,6 +140,7 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "HORON_AGENT_SWARM_MODEL",
     "HORON_AGENT_SWARM_MAX_CONCURRENT_AGENTS",
     "HORON_AGENT_SWARM_SPAWN_MODE",
+    "HORON_AGENT_SWARM_DELEGATION",
     "HORON_AGENT_TOOL_PROFILE",
     "HORON_AGENT_TOOLS",
     "HORON_AGENT_TRUSTED_EXTERNAL_AUTH_SOURCES",
