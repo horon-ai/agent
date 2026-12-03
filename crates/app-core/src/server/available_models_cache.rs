@@ -18,6 +18,24 @@ pub(super) struct Catalog {
     slim: Option<ServerEvent>,
 }
 
+fn encoded_event_len(event: &ServerEvent) -> usize {
+    struct ByteCounter(usize);
+    impl std::io::Write for ByteCounter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = ByteCounter(0);
+    match serde_json::to_writer(&mut counter, event) {
+        Ok(()) => counter.0 + 1,
+        Err(_) => 3,
+    }
+}
+
 impl Catalog {
     pub(super) fn new(snapshot: ModelCatalogSnapshot) -> Self {
         let event = ServerEvent::AvailableModelsUpdated {
@@ -28,7 +46,7 @@ impl Catalog {
             identity: None,
         };
         let dedup_key = Arc::from(available_models_dedup_key(&event));
-        let encoded_len = crate::protocol::encode_event(&event).len();
+        let encoded_len = encoded_event_len(&event);
         let slim = if encoded_len > MAX_LIVE_BYTES {
             let slim = match &event {
                 ServerEvent::AvailableModelsUpdated {
@@ -45,7 +63,7 @@ impl Catalog {
                 },
                 _ => event.clone(),
             };
-            (crate::protocol::encode_event(&slim).len() <= MAX_LIVE_BYTES).then_some(slim)
+            (encoded_event_len(&slim) <= MAX_LIVE_BYTES).then_some(slim)
         } else {
             None
         };
@@ -96,13 +114,20 @@ struct Cache {
 }
 
 impl Cache {
+    fn get_fresh(&mut self, key: &str) -> Option<Arc<Catalog>> {
+        let entry = self.entries.get(key)?;
+        if entry.built_at.elapsed() >= TTL {
+            return None;
+        }
+        self.hits += 1;
+        Some(Arc::clone(&entry.catalog))
+    }
+
     fn get(&mut self, key: Option<String>, build: impl FnOnce() -> ModelCatalogSnapshot) -> Arc<Catalog> {
-        if let Some(key) = key.as_ref()
-            && let Some(entry) = self.entries.get(key)
-            && entry.built_at.elapsed() < TTL
+        if let Some(key) = key.as_deref()
+            && let Some(hit) = self.get_fresh(key)
         {
-            self.hits += 1;
-            return Arc::clone(&entry.catalog);
+            return hit;
         }
         self.builds += 1;
         let catalog = Arc::new(Catalog::new(build()));
@@ -131,30 +156,62 @@ impl Cache {
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::default()));
 
-fn key(agent: &Agent) -> Option<String> {
-    let identity = agent.provider_handle().catalog_sharing_identity()?;
+fn provider_key(provider: &dyn crate::provider::Provider) -> Option<String> {
+    let identity = provider.catalog_sharing_identity()?;
     Some(format!(
         "{identity:?}/{:?}",
         crate::model_usage::catalog_usage_revision()
     ))
 }
 
-pub(super) fn for_agent(agent: &Agent) -> Arc<Catalog> {
+fn provider_snapshot(provider: &dyn crate::provider::Provider) -> ModelCatalogSnapshot {
+    let model = provider.model();
+    let provider_model = provider
+        .explicit_provider_pin_for_current_model()
+        .map_or(model, |pin| format!("{model}@{pin}"));
+    let mut model_routes = provider.model_routes();
+    crate::model_usage::enrich_routes(&mut model_routes);
+    ModelCatalogSnapshot::new(
+        Some(provider.display_name()),
+        Some(provider_model),
+        provider.available_models_display(),
+        model_routes,
+    )
+}
+
+fn lookup(
+    mut key_fn: impl FnMut() -> Option<String>,
+    mut build_fn: impl FnMut() -> ModelCatalogSnapshot,
+) -> Arc<Catalog> {
     // Keep the mutex across the build: concurrent clients wait for one leader
     // instead of each enriching/encoding the same catalog on a miss.
     for _ in 0..3 {
-        let before = key(agent);
-        let catalog = CACHE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(before.clone(), || agent.model_catalog_snapshot());
+        let before = key_fn();
+        let catalog = {
+            let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(key) = before.as_deref()
+                && let Some(hit) = cache.get_fresh(key)
+            {
+                return hit;
+            }
+            cache.get(before.clone(), &mut build_fn)
+        };
         // Provider/catalog refreshes and usage writes can race the build. Never
         // return a memo whose declared inputs changed while it was being built.
-        if before == key(agent) {
+        if before == key_fn() {
             return catalog;
         }
     }
-    Arc::new(Catalog::new(agent.model_catalog_snapshot()))
+    Arc::new(Catalog::new(build_fn()))
+}
+
+pub(super) fn for_provider(provider: &dyn crate::provider::Provider) -> Arc<Catalog> {
+    lookup(|| provider_key(provider), || provider_snapshot(provider))
+}
+
+pub(super) fn for_agent(agent: &Agent) -> Arc<Catalog> {
+    let provider = agent.provider_handle();
+    lookup(|| provider_key(provider.as_ref()), || agent.model_catalog_snapshot())
 }
 
 pub(super) fn stats() -> serde_json::Value {
