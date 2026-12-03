@@ -13,12 +13,14 @@
 //! than overwriting it, and the line ops plus the file-level effect share one
 //! undo unit, so one `undo` restores the file and its old path.
 
+pub(super) use super::file_diff::touch_preview as build_file_touch_preview;
 use super::{ToolContext, ToolOutput};
 use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
 use anyhow::Result;
-use horon_agent_edit_safety::tag_for;
+use horon_agent_edit_safety::{Tag, tag_for};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
@@ -29,9 +31,6 @@ use std::sync::{LazyLock, Mutex};
 const TRUNCATED_TAG: &str = "----";
 
 const TAG_LEN: usize = 4;
-
-const FILE_TOUCH_PREVIEW_MAX_LINES: usize = 6;
-const FILE_TOUCH_PREVIEW_MAX_BYTES: usize = 240;
 
 /// `edit`'s description in hashline mode.
 pub(super) const DESCRIPTION: &str = "Edit lines named by `read` anchors. All ops apply or none do.";
@@ -110,21 +109,21 @@ enum HashlineOpKind {
 struct Anchor {
     raw: String,
     line: usize,
-    tag: String,
+    tag: Tag,
 }
 
-struct ResolvedOp {
+struct ResolvedOp<'a> {
     start: usize,
     end: usize,
     start_anchor: String,
     end_anchor: String,
-    parts: Vec<String>,
+    parts: Vec<&'a str>,
     kind: HashlineOpKind,
     /// Anchor rebases and other notices for this op, in the order they happened.
     notes: Vec<String>,
 }
 
-impl ResolvedOp {
+impl ResolvedOp<'_> {
     fn describe(&self) -> String {
         if self.start == self.end {
             format!("line {}", self.start)
@@ -157,28 +156,28 @@ fn parse_anchor(raw: &str) -> Result<Anchor> {
     if rest.len() < TAG_LEN || !rest.is_char_boundary(TAG_LEN) {
         anyhow::bail!("anchor `{raw}` has no four-character tag after `#`");
     }
-    let tag = &rest[..TAG_LEN];
-    if !tag.chars().all(|c| c.is_ascii_hexdigit()) {
-        anyhow::bail!("anchor `{raw}` has a non-hex tag `{tag}`; a tag is four hexadecimal characters");
-    }
+    let tag_text = &rest[..TAG_LEN];
+    let Some(tag) = Tag::parse_hex(tag_text) else {
+        anyhow::bail!("anchor `{raw}` has a non-hex tag `{tag_text}`; a tag is four hexadecimal characters");
+    };
     let tail = &rest[TAG_LEN..];
     if !tail.is_empty() && !tail.starts_with(':') {
         anyhow::bail!("anchor `{raw}` has more than four characters after `#`; expected a four-character tag");
     }
     Ok(Anchor {
-        raw: raw.trim().to_string(),
+        raw: text.to_string(),
         line,
-        tag: tag.to_ascii_lowercase(),
+        tag,
     })
 }
 
 /// One trailing newline separates lines; it is not content.
-fn new_text_parts(new_text: &str) -> Vec<String> {
+fn new_text_parts(new_text: &str) -> Vec<&str> {
     let text = new_text.strip_suffix('\n').unwrap_or(new_text);
     if text.is_empty() {
         return Vec::new();
     }
-    text.split('\n').map(str::to_string).collect()
+    text.split('\n').collect()
 }
 
 /// Re-anchors a stale anchor by searching within ±20 lines for its tag.
@@ -191,18 +190,21 @@ fn relocate(anchor: &Anchor, lines: &[&str]) -> Option<usize> {
     let line = anchor.line;
     let low = line.saturating_sub(20).max(1);
     let high = (line + 20).min(lines.len());
-    let mut hits = Vec::new();
+    let mut hit = None;
     for candidate in low..=high {
         if candidate == line {
             continue;
         }
         if let Some(text) = lines.get(candidate - 1)
-            && tag_for(text.as_bytes()).to_string() == anchor.tag
+            && tag_for(text.as_bytes()) == anchor.tag
         {
-            hits.push(candidate);
+            if hit.is_some() {
+                return None;
+            }
+            hit = Some(candidate);
         }
     }
-    if hits.len() == 1 { hits.pop() } else { None }
+    hit
 }
 
 fn resolve_one_anchor(
@@ -212,7 +214,7 @@ fn resolve_one_anchor(
     notes: &mut Vec<String>,
 ) -> std::result::Result<(), String> {
     match lines.get(anchor.line - 1) {
-        Some(text) if tag_for(text.as_bytes()).to_string() == anchor.tag => Ok(()),
+        Some(text) if tag_for(text.as_bytes()) == anchor.tag => Ok(()),
         in_range => {
             let Some(replacement) = relocate(anchor, lines) else {
                 return Err(match in_range {
@@ -239,7 +241,12 @@ fn resolve_one_anchor(
     }
 }
 
-fn resolve_ops(ops: &[HashlineOp], content: &str, lines: &[&str], file_path: &str) -> Result<Vec<ResolvedOp>> {
+fn resolve_ops<'a>(
+    ops: &'a [HashlineOp],
+    content: &str,
+    lines: &[&str],
+    file_path: &str,
+) -> Result<Vec<ResolvedOp<'a>>> {
     let mut resolved = Vec::with_capacity(ops.len());
     let mut failures = Vec::new();
     let label = |index: usize| {
@@ -263,7 +270,7 @@ fn resolve_ops(ops: &[HashlineOp], content: &str, lines: &[&str], file_path: &st
             Anchor {
                 raw: start.raw.clone(),
                 line: start.line,
-                tag: start.tag.clone(),
+                tag: start.tag,
             }
         } else {
             match op.end_anchor.as_deref() {
@@ -277,7 +284,7 @@ fn resolve_ops(ops: &[HashlineOp], content: &str, lines: &[&str], file_path: &st
                 None => Anchor {
                     raw: start.raw.clone(),
                     line: start.line,
-                    tag: start.tag.clone(),
+                    tag: start.tag,
                 },
             }
         };
@@ -344,7 +351,7 @@ fn resolve_ops(ops: &[HashlineOp], content: &str, lines: &[&str], file_path: &st
     }
 
     if failures.is_empty() {
-        let mut ordered: Vec<&ResolvedOp> = resolved.iter().collect();
+        let mut ordered: Vec<&ResolvedOp<'_>> = resolved.iter().collect();
         ordered.sort_by_key(|op| op.start);
         for pair in ordered.windows(2) {
             if pair[0].end >= pair[1].start {
@@ -382,63 +389,63 @@ fn resolve_ops(ops: &[HashlineOp], content: &str, lines: &[&str], file_path: &st
     ))
 }
 
-fn render(parts: &[String], ops: &[ResolvedOp]) -> String {
-    let mut parts: Vec<String> = parts.to_vec();
-    let mut ordered: Vec<&ResolvedOp> = ops.iter().collect();
-    // Later spans first, so earlier line numbers stay valid.
-    ordered.sort_by_key(|op| std::cmp::Reverse((op.start, op.end)));
+fn render(raw_parts: &[&str], ops: &[ResolvedOp<'_>], base_len: usize) -> String {
+    let added_bytes: usize = ops
+        .iter()
+        .map(|op| op.parts.iter().map(|part| part.len() + 2).sum::<usize>())
+        .sum();
+    let mut out = String::with_capacity(base_len + added_bytes);
+    let mut first = true;
+    let mut push_part = |part: &str, add_cr: bool| {
+        if !first {
+            out.push('\n');
+        }
+        first = false;
+        out.push_str(part);
+        if add_cr && !part.ends_with('\r') {
+            out.push('\r');
+        }
+    };
+
+    let mut ordered: Vec<&ResolvedOp<'_>> = ops.iter().collect();
+    ordered.sort_by_key(|op| op.start);
+    let mut cursor = 0usize;
     for op in ordered {
         let start = op.start - 1;
         let end = op.end - 1;
+        for &part in &raw_parts[cursor..start] {
+            push_part(part, false);
+        }
         match op.kind {
             HashlineOpKind::Replace | HashlineOpKind::Delete => {
-                let mut replacement = op.parts.clone();
-                if parts.get(end).is_some_and(|line| line.ends_with('\r')) {
-                    for line in &mut replacement {
-                        if !line.ends_with('\r') {
-                            line.push('\r');
-                        }
-                    }
+                let add_cr = raw_parts.get(end).is_some_and(|line| line.ends_with('\r'));
+                for &part in &op.parts {
+                    push_part(part, add_cr);
                 }
-                parts.splice(start..=end, replacement);
             }
             HashlineOpKind::InsertBefore => {
-                parts.splice(start..start, op.parts.clone());
+                for &part in &op.parts {
+                    push_part(part, false);
+                }
+                for &part in &raw_parts[start..=end] {
+                    push_part(part, false);
+                }
             }
             HashlineOpKind::InsertAfter => {
-                parts.splice(end + 1..end + 1, op.parts.clone());
+                for &part in &raw_parts[start..=end] {
+                    push_part(part, false);
+                }
+                for &part in &op.parts {
+                    push_part(part, false);
+                }
             }
         }
+        cursor = end + 1;
     }
-    parts.join("\n")
-}
-
-pub(super) fn build_file_touch_preview(diff: &str) -> Option<String> {
-    let trimmed = diff.trim();
-    if trimmed.is_empty() {
-        return None;
+    for &part in &raw_parts[cursor..] {
+        push_part(part, false);
     }
-
-    let mut lines = trimmed.lines();
-    let mut preview = lines
-        .by_ref()
-        .take(FILE_TOUCH_PREVIEW_MAX_LINES)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut truncated = lines.next().is_some();
-
-    if preview.len() > FILE_TOUCH_PREVIEW_MAX_BYTES {
-        preview = crate::util::truncate_str(&preview, FILE_TOUCH_PREVIEW_MAX_BYTES)
-            .trim_end()
-            .to_string();
-        truncated = true;
-    }
-
-    if truncated {
-        preview.push_str("\n…");
-    }
-
-    Some(preview)
+    out
 }
 
 type NoopKey = (String, String);
@@ -474,6 +481,14 @@ fn clear_noop(session_id: &str, path: &Path) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(&key);
+}
+
+#[allow(dead_code)] // wired by tool::forget_session_caches in Wave 2
+pub(crate) fn forget_session(session_id: &str) {
+    NOOP_TRACKER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .retain(|(recorded_session, _), _| recorded_session != session_id);
 }
 
 /// `edit`'s parameters in hashline mode.
@@ -586,19 +601,17 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
         .await
         .map_err(|error| anyhow::anyhow!("cannot read {} as UTF-8 text: {error}", params.file_path))?;
 
-    let lines: Vec<&str> = content.lines().collect();
-    let parts: Vec<String> = content.split('\n').map(str::to_string).collect();
-    let ops = if params.ops.is_empty() {
-        Vec::new()
+    let (ops, new_content): (Vec<ResolvedOp<'_>>, Cow<'_, str>) = if params.ops.is_empty() {
+        (Vec::new(), Cow::Borrowed(content.as_str()))
     } else {
-        resolve_ops(&params.ops, &content, &lines, &params.file_path)?
+        let lines: Vec<&str> = content.lines().collect();
+        let resolved = resolve_ops(&params.ops, &content, &lines, &params.file_path)?;
+        let raw_parts: Vec<&str> = content.split('\n').collect();
+        let rendered = render(&raw_parts, &resolved, content.len());
+        (resolved, Cow::Owned(rendered))
     };
-    let new_content = if ops.is_empty() {
-        content.clone()
-    } else {
-        render(&parts, &ops)
-    };
-    let content_changed = new_content != content;
+    let new_text = new_content.as_ref();
+    let content_changed = new_text != content;
 
     if !content_changed && file_op == FileLevelOp::None {
         let streak = record_noop(&ctx.session_id, &path, &content);
@@ -615,15 +628,15 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
     }
     clear_noop(&ctx.session_id, &path);
 
-    let before = super::undo::capture(&path).await;
+    let before = super::undo::bytes(content.as_bytes());
     let mut pending: Vec<super::undo::PendingFile> = Vec::new();
     match &file_op {
         FileLevelOp::None => {
-            tokio::fs::write(&path, &new_content).await?;
+            tokio::fs::write(&path, new_text).await?;
             pending.push(super::undo::PendingFile {
                 path: path.clone(),
                 before,
-                after: super::undo::bytes(new_content.as_bytes()),
+                after: super::undo::bytes(new_text.as_bytes()),
             });
         }
         FileLevelOp::Delete => {
@@ -644,7 +657,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
                 tokio::fs::create_dir_all(parent).await?;
             }
             let dest_before = super::undo::capture(dest).await;
-            tokio::fs::write(dest, &new_content).await?;
+            tokio::fs::write(dest, new_text).await?;
             if let Err(error) = tokio::fs::remove_file(&path).await {
                 // Leave one file, not two: drop the copy we just wrote.
                 if let Err(rollback) = tokio::fs::remove_file(dest).await {
@@ -661,7 +674,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
             pending.push(super::undo::PendingFile {
                 path: dest.clone(),
                 before: dest_before,
-                after: super::undo::bytes(new_content.as_bytes()),
+                after: super::undo::bytes(new_text.as_bytes()),
             });
             pending.push(super::undo::PendingFile {
                 path: path.clone(),
@@ -673,16 +686,18 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
     // One mutation unit for the whole call, so `undo` reverses the edits and
     // the file-level effect together.
     super::undo::record(&ctx, pending);
-    super::edit_stats::record(&ctx, &content, &new_content, false).await;
 
     let intent = params.intent.clone().filter(|value| !value.trim().is_empty());
-    let diff = match &file_op {
-        FileLevelOp::None => super::file_diff::unified(&params.file_path, &params.file_path, &content, &new_content),
-        FileLevelOp::Delete => super::file_diff::unified(&params.file_path, "/dev/null", &content, ""),
+    let (diff, stats) = match &file_op {
+        FileLevelOp::None => {
+            super::file_diff::unified_with_stats(&params.file_path, &params.file_path, &content, new_text)
+        }
+        FileLevelOp::Delete => super::file_diff::unified_with_stats(&params.file_path, "/dev/null", &content, ""),
         FileLevelOp::Move(destination) => {
-            super::file_diff::unified(&params.file_path, destination, &content, &new_content)
+            super::file_diff::unified_with_stats(&params.file_path, destination, &content, new_text)
         }
     };
+    super::edit_stats::record_counts(&ctx, stats).await;
     let summary = match &file_op {
         FileLevelOp::None => format!(
             "applied {} anchored edit{} ({})",
@@ -770,7 +785,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
         ));
     }
     if file_op == FileLevelOp::None {
-        super::config_edit_notice::append_config_edit_notice(&mut body, &path, &content, &new_content);
+        super::config_edit_notice::append_config_edit_notice(&mut body, &path, &content, new_text);
         if let Some(extra) = super::nested_agents::inject_rules_for_path(&path, &ctx) {
             body.push_str(&extra);
         }

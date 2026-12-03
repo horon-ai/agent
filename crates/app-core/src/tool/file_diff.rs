@@ -1,7 +1,11 @@
 //! Authoritative, full-file diffs for clients. Keep these in the text result as
 //! well as metadata: persisted ToolResult and ToolDone currently carry only text.
 use super::ToolOutput;
-use similar::TextDiff;
+use horon_agent_harness_api::SessionEditStats;
+use similar::{DiffOp, TextDiff};
+
+const FILE_TOUCH_PREVIEW_MAX_LINES: usize = 6;
+const FILE_TOUCH_PREVIEW_MAX_BYTES: usize = 240;
 
 /// None means unreadable, not an empty file. Never fabricate its prior text.
 pub(super) async fn snapshot(path: &std::path::Path) -> Option<(bool, String)> {
@@ -13,6 +17,10 @@ pub(super) async fn snapshot(path: &std::path::Path) -> Option<(bool, String)> {
 }
 
 pub(super) fn unified(old_path: &str, new_path: &str, old: &str, new: &str) -> String {
+    unified_with_stats(old_path, new_path, old, new).0
+}
+
+pub(super) fn unified_with_stats(old_path: &str, new_path: &str, old: &str, new: &str) -> (String, SessionEditStats) {
     // Quote control characters in headers, rather than letting a filename inject
     // extra diff lines. Ordinary paths (including spaces) remain unchanged.
     fn header(path: &str, prefix: &str) -> String {
@@ -44,13 +52,60 @@ pub(super) fn unified(old_path: &str, new_path: &str, old: &str, new: &str) -> S
     let old_header = header(old_path, "a");
     let new_header = header(new_path, "b");
     if old == new {
-        return format!("--- {old_header}\n+++ {new_header}\n");
+        return (
+            format!("--- {old_header}\n+++ {new_header}\n"),
+            SessionEditStats::default(),
+        );
     }
-    TextDiff::from_lines(old, new)
+    let diff = TextDiff::from_lines(old, new);
+    let mut stats = SessionEditStats::default();
+    for op in diff.ops() {
+        match *op {
+            DiffOp::Equal { .. } => {}
+            DiffOp::Delete { old_len, .. } => stats.removed += old_len as u64,
+            DiffOp::Insert { new_len, .. } => stats.added += new_len as u64,
+            DiffOp::Replace { old_len, new_len, .. } => {
+                stats.removed += old_len as u64;
+                stats.added += new_len as u64;
+            }
+        }
+    }
+    let rendered = diff
         .unified_diff()
         .context_radius(3)
         .header(&old_header, &new_header)
-        .to_string()
+        .to_string();
+    (rendered, stats)
+}
+
+pub(super) fn touch_preview(diff: &str) -> Option<String> {
+    let trimmed = diff.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut lines = trimmed.lines();
+    let mut preview = String::new();
+    for (idx, line) in lines.by_ref().take(FILE_TOUCH_PREVIEW_MAX_LINES).enumerate() {
+        if idx > 0 {
+            preview.push('\n');
+        }
+        preview.push_str(line);
+    }
+    let mut truncated = lines.next().is_some();
+
+    if preview.len() > FILE_TOUCH_PREVIEW_MAX_BYTES {
+        preview = crate::util::truncate_str(&preview, FILE_TOUCH_PREVIEW_MAX_BYTES)
+            .trim_end()
+            .to_string();
+        truncated = true;
+    }
+
+    if truncated {
+        preview.push_str("\n…");
+    }
+
+    Some(preview)
 }
 
 /// Ceiling on the old+new bytes one call may put into a structured diff.
