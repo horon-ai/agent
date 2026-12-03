@@ -43,28 +43,41 @@ pub(super) fn base_system_prompt_parts(working_dir: Option<&Path>) -> Vec<String
     vec![load_base_system_prompt(working_dir)]
 }
 
-/// The static prompt sources that live outside AGENTS.md: the base prompt, the
-/// prompt overlay and the preferred-tools guidance.
+/// The static prompt sources that live outside AGENTS.md: the base prompt,
+/// native markdown rules, the prompt overlay and the preferred-tools guidance.
 ///
-/// Reading them costs six file probes. An agent captures them where it captures
-/// AGENTS.md (a new or restored session, a cleared conversation, a new working
-/// directory), so a request that changed nothing reads no file and an edit made
-/// mid-session cannot move the cached prefix.
+/// An agent captures them where it captures AGENTS.md (a new or restored
+/// session, a cleared conversation, a new working directory), so a request that
+/// changed nothing reads no file and an edit made mid-session cannot move the
+/// cached prefix.
 #[derive(Debug, Clone)]
 pub struct StaticPromptSources {
     pub(super) base: String,
+    pub(super) rules: (Option<String>, usize),
     pub(super) overlay: (Option<String>, usize),
     pub(super) preferred_tools: (Option<String>, usize),
 }
 
 impl StaticPromptSources {
-    /// Read the three sources for `working_dir` from disk.
+    /// Read the static prompt sources for a main session in `working_dir`.
     pub fn load(working_dir: Option<&Path>) -> Self {
+        Self::load_for_session(working_dir, false)
+    }
+
+    /// Read the static prompt sources for `(working_dir, is_subagent)`.
+    pub fn load_for_session(working_dir: Option<&Path>, is_subagent: bool) -> Self {
         Self {
             base: load_base_system_prompt(working_dir),
+            rules: super::rules_section::load_rules_section(working_dir, is_subagent),
             overlay: load_prompt_overlay_files_from_dir(working_dir),
             preferred_tools: load_preferred_tools_files_from_dir(working_dir),
         }
+    }
+
+    /// Refresh only the native markdown rules section without re-probing the
+    /// base prompt, overlay, or preferred-tools files.
+    pub fn reload_rules(&mut self, working_dir: Option<&Path>, is_subagent: bool) {
+        self.rules = super::rules_section::load_rules_section(working_dir, is_subagent);
     }
 }
 

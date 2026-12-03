@@ -1,11 +1,11 @@
 //! The prompt inputs an agent captures once per session boundary.
 //!
-//! AGENTS.md, the base prompt, the prompt overlay, the preferred-tools guidance
-//! and the skills list all feed the cached static prefix. They are read when a
-//! session starts, is restored or cleared, or moves to another working
-//! directory, and never between two requests of the same session: a request
-//! that changed nothing reads no file, and a file edited mid-session cannot
-//! move the prefix a provider has already cached.
+//! AGENTS.md, the base prompt, native markdown rules, the prompt overlay, the
+//! preferred-tools guidance and the skills list all feed the cached static
+//! prefix. They are read when a session starts, is restored or cleared, or
+//! moves to another working directory, and never between two requests of the
+//! same session: a request that changed nothing reads no file, and a file
+//! edited mid-session cannot move the prefix a provider has already cached.
 
 use super::*;
 
@@ -17,17 +17,25 @@ impl Agent {
         self.refresh_prompt_skills_snapshot();
     }
 
-    /// Re-read the base prompt, the overlay and the preferred-tools guidance
-    /// for the session's current working directory.
+    /// Re-read the base prompt, native markdown rules, the overlay and the
+    /// preferred-tools guidance for the session's current working directory.
     pub(super) fn refresh_static_prompt_sources(&mut self) {
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
-        self.static_prompt_sources = crate::prompt::StaticPromptSources::load(working_dir);
+        let is_subagent = self.session.parent_id.is_some();
+        horon_agent_base::rules::register_session_role(&self.session.id, is_subagent);
+        self.static_prompt_sources = crate::prompt::StaticPromptSources::load_for_session(working_dir, is_subagent);
     }
 
     /// Re-capture the frozen skills list and render its system-prompt section.
     /// Only called at session boundaries (new/restored session, working
     /// directory change), never mid-turn.
     pub(super) fn refresh_prompt_skills_snapshot(&mut self) {
+        let is_subagent = self.session.parent_id.is_some();
+        horon_agent_base::rules::register_session_role(&self.session.id, is_subagent);
+        if is_subagent {
+            let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
+            self.static_prompt_sources.reload_rules(working_dir, true);
+        }
         self.prompt_skills_snapshot = self.current_prompt_skill_infos();
         self.prompt_skills_section = crate::prompt::build_available_skills_section(&self.prompt_skills_snapshot);
         self.announced_skills = self
