@@ -636,14 +636,17 @@ impl App {
         self.work_notes.reset();
         self.transcript.clear();
         fn strip_leading_system_reminders(text: String) -> Option<String> {
-            let trimmed = text.trim_start();
-            if trimmed.is_empty() {
-                return None;
-            }
-            if !trimmed.starts_with("<system-reminder>") {
+            let has_reminder = {
+                let trimmed = text.trim_start();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                trimmed.starts_with("<system-reminder>")
+            };
+            if !has_reminder {
                 return Some(text);
             }
-            let mut rest = trimmed;
+            let mut rest = text.trim_start();
             while let Some(after_open) = rest.strip_prefix("<system-reminder>") {
                 let end = after_open.find("</system-reminder>")?;
                 rest = after_open[end + "</system-reminder>".len()..].trim_start();

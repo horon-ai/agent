@@ -128,15 +128,11 @@ fn turn_usage(metrics: &TurnMetrics, look: &Look<'_>) -> Vec<Indented> {
     let mut text = String::with_capacity(48);
     if let Some((tokens, ms)) = metrics.speed {
         let per_second = tokens as f64 * 1000.0 / ms as f64;
-        if write!(text, "TPS {per_second:.1} tok/s. ").is_err() {
-            // `fmt::Write` for `String` is infallible.
-        }
+        _ = write!(text, "TPS {per_second:.1} tok/s. ");
     }
     if let Some((read, prompt)) = metrics.cache {
         let percent = read as f64 * 100.0 / prompt as f64;
-        if write!(text, "Cache hit {percent:.1}%, ").is_err() {
-            // `fmt::Write` for `String` is infallible.
-        }
+        _ = write!(text, "Cache hit {percent:.1}%, ");
     }
     tool_line::push_elapsed(&mut text, metrics.elapsed_ms);
     let style = Style::default().fg(look.theme.transcript.notice);

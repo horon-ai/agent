@@ -662,7 +662,7 @@ fn non_interactive_env(pty: bool) -> Vec<(&'static str, std::borrow::Cow<'static
         "HOMEBREW_PAGER",
     ];
     const EDITORS: [&str; 4] = ["GIT_EDITOR", "VISUAL", "EDITOR", "GIT_SEQUENCE_EDITOR"];
-    const PACKAGE_MANAGER_FLAGS: [(&str, &str); 19] = [
+    const PACKAGE_MANAGER_FLAGS: [(&str, &str); 18] = [
         ("npm_config_yes", "true"),
         ("npm_config_update_notifier", "false"),
         ("npm_config_fund", "false"),

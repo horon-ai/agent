@@ -166,9 +166,10 @@ fn provider_key(provider: &dyn crate::provider::Provider) -> Option<String> {
 
 fn provider_snapshot(provider: &dyn crate::provider::Provider) -> ModelCatalogSnapshot {
     let model = provider.model();
-    let provider_model = provider
-        .explicit_provider_pin_for_current_model()
-        .map_or(model, |pin| format!("{model}@{pin}"));
+    let provider_model = match provider.explicit_provider_pin_for_current_model() {
+        Some(pin) => format!("{model}@{pin}"),
+        None => model,
+    };
     let mut model_routes = provider.model_routes();
     crate::model_usage::enrich_routes(&mut model_routes);
     ModelCatalogSnapshot::new(

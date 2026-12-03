@@ -88,12 +88,13 @@ fn push_usage_lines(out: &mut String, report: &UsageReport) {
     push_grouped(out, totals.requests);
     out.push_str("\nEstimated cost: ");
     match report.estimated_cost {
-        Some(value) => if write!(out, "{value}").is_err() {},
+        Some(value) => _ = write!(out, "{value}"),
         None => out.push_str("unknown"),
     }
 }
 
 /// `value` with a comma between every three digits, as `1,336,303`.
+#[cfg(test)]
 fn grouped(value: u64) -> String {
     let mut out = String::with_capacity(26);
     push_grouped(&mut out, value);
@@ -132,48 +133,43 @@ pub(super) fn session_info(client: &HoronAgentClient, session_id: &str) -> Resul
     let info = client.get_runtime_info(session_id)?;
     let known = |value: Option<&str>| value.filter(|value| !value.is_empty()).unwrap_or("unknown");
     let mut out = String::with_capacity(256);
-    if writeln!(out, "ID: {session_id}").is_err() {}
+    _ = writeln!(out, "ID: {session_id}");
     match client.list_sessions() {
         Ok(sessions) => match sessions.iter().find(|session| session.session_id == session_id) {
             Some(session) => {
-                if write!(
+                _ = write!(
                     out,
                     "Title: {}\nFolder: {}\nStatus: {}\n",
                     known(session.title.as_deref()),
                     known(session.working_dir.as_deref()),
                     session.status
-                )
-                .is_err()
-                {}
+                );
             }
             None => out.push_str("Title: not in the session list\n"),
         },
-        Err(error) => if writeln!(out, "Title: could not list the sessions ({error})").is_err() {},
+        Err(error) => _ = writeln!(out, "Title: could not list the sessions ({error})"),
     }
-    if write!(
+    _ = write!(
         out,
         "Server: {}\n\nProvider\nName: {}\nModel: {}\n",
         info.server,
         known(info.provider.as_deref()),
         known(info.model.as_deref())
-    )
-    .is_err()
-    {}
+    );
     if let Some(serving) = info
         .serving_model
         .as_deref()
         .filter(|serving| Some(*serving) != info.model.as_deref())
-        && writeln!(out, "Served by: {serving}").is_err()
-    {}
+    {
+        _ = writeln!(out, "Served by: {serving}");
+    }
     let resolved_effort = effort(info.reasoning_effort);
-    if write!(
+    _ = write!(
         out,
         "Effort: {}\nCredential: {}\n",
         known(resolved_effort.as_deref()),
         known(info.auth_method.as_deref())
-    )
-    .is_err()
-    {}
+    );
     match client.get_history(session_id) {
         Ok(history) => {
             let mut user_count = 0u64;
@@ -200,14 +196,14 @@ pub(super) fn session_info(client: &HoronAgentClient, session_id: &str) -> Resul
             push_grouped(&mut out, total_count);
             out.push('\n');
         }
-        Err(error) => if writeln!(out, "\nMessages\ncould not read the history ({error})").is_err() {},
+        Err(error) => _ = writeln!(out, "\nMessages\ncould not read the history ({error})"),
     }
     match client.usage_report(Some(session_id)) {
         Ok(report) => {
             out.push_str("\nTokens\n");
             push_usage_lines(&mut out, &report);
         }
-        Err(error) => if write!(out, "\nTokens\ncould not read the usage ({error})").is_err() {},
+        Err(error) => _ = write!(out, "\nTokens\ncould not read the usage ({error})"),
     }
     Ok(Incoming::SessionInfo(out))
 }

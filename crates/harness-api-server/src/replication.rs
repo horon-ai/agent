@@ -30,10 +30,10 @@ fn encoded_json_len<T: Serialize>(value: &T) -> Option<usize> {
         }
     }
     let mut counter = ByteCounter(0);
-    match serde_json::to_writer(&mut counter, value) {
-        Ok(()) => Some(counter.0),
-        Err(_) => None,
-    }
+    let Ok(()) = serde_json::to_writer(&mut counter, value) else {
+        return None;
+    };
+    Some(counter.0)
 }
 
 pub(crate) fn handle(request: &Value, envelope_bytes: Option<usize>) -> Vec<Outbound> {

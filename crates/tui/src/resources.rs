@@ -151,11 +151,7 @@ pub fn segment_text(rows: &[ToolProcessUsage]) -> String {
 fn push_percent(out: &mut String, value: Option<f64>) {
     use std::fmt::Write as _;
     match value {
-        Some(value) if value.is_finite() => {
-            if write!(out, "{:.0}%", value.clamp(0.0, 100.0)).is_err() {
-                // `fmt::Write` for `String` is infallible.
-            }
-        }
+        Some(value) if value.is_finite() => _ = write!(out, "{:.0}%", value.clamp(0.0, 100.0)),
         _ => out.push('?'),
     }
 }

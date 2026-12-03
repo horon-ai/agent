@@ -55,7 +55,7 @@ fn non_interactive_env_disables_pagers_and_prompts() {
     let find = |name: &str| {
         env.iter()
             .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.as_str())
+            .map(|(_, value)| value.as_ref())
     };
     assert_eq!(find("PAGER"), Some("cat"));
     assert_eq!(find("HOMEBREW_PAGER"), Some("cat"));
@@ -76,7 +76,7 @@ fn non_interactive_env_disables_pagers_and_prompts() {
     let find = |name: &str| {
         env.iter()
             .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.as_str())
+            .map(|(_, value)| value.as_ref())
     };
     assert_eq!(find("TERM"), Some("xterm-256color"));
     assert_eq!(find("NO_COLOR"), None);

@@ -128,10 +128,10 @@ pub fn parse_proc_stat(line: &str) -> Option<ProcStat> {
         fn parse<T: std::str::FromStr>(&mut self, number: usize) -> Option<T> {
             let token = self.rest.nth(number - self.next_number)?;
             self.next_number = number + 1;
-            match token.parse::<T>() {
-                Ok(value) => Some(value),
-                Err(_) => None,
-            }
+            let Ok(value) = token.parse::<T>() else {
+                return None;
+            };
+            Some(value)
         }
     }
 

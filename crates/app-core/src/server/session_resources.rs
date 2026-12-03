@@ -71,7 +71,7 @@ fn round_tenth(value: f64) -> f64 {
 }
 
 fn put<W: std::fmt::Write>(out: &mut W, args: std::fmt::Arguments<'_>) {
-    if out.write_fmt(args).is_err() {}
+    _ = out.write_fmt(args);
 }
 
 /// The reading as a table a terminal or a log can show.
