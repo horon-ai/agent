@@ -58,10 +58,10 @@ impl fmt::Display for FieldValue<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Text(text) => f.write_str(text),
-            Self::Inline { len, bytes } => {
-                let text = std::str::from_utf8(&bytes[..usize::from(*len)]).unwrap_or_default();
-                f.write_str(text)
-            }
+            Self::Inline { len, bytes } => match std::str::from_utf8(&bytes[..usize::from(*len)]) {
+                Ok(text) => f.write_str(text),
+                Err(_) => Ok(()),
+            },
             Self::Owned(text) => f.write_str(text),
             Self::Count(count) => write!(f, "{count}"),
             Self::Millis(millis) => write!(f, "{millis}"),

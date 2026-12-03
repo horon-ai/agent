@@ -583,7 +583,7 @@ pub(super) fn find_python_sync(exclude: Option<&Path>, path: &std::ffi::OsStr) -
             let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
                 continue;
             };
-            if exclude.is_none() && !meta.file_type().is_symlink() {
+            if exclude.is_none() && !horon_agent_platform::fs::is_path_link(&meta) {
                 if meta.is_file() && horon_agent_platform::fs::is_executable(&candidate) {
                     return Ok(candidate);
                 }
