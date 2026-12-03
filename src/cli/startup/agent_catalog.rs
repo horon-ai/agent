@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::agent_defs::discover_from_roots;
+use crate::agent_defs::{AgentDefinitionSource, discover_from_roots};
 
 pub(super) fn run(cwd: Option<&Path>) -> Result<()> {
     let project = match cwd {
@@ -16,7 +16,6 @@ pub(super) fn run(cwd: Option<&Path>) -> Result<()> {
 }
 
 fn report(project: &Path, home: &Path, allow_project: bool, mut out: impl Write) -> Result<()> {
-    let project_dir = project.join(".horon/agents");
     let definitions = discover_from_roots(allow_project.then_some(project), home);
     if !allow_project {
         writeln!(out, "Project definitions are hidden until the workspace is trusted.")?;
@@ -25,10 +24,10 @@ fn report(project: &Path, home: &Path, allow_project: bool, mut out: impl Write)
         writeln!(out, "No agent definitions found.")?;
     }
     for definition in definitions {
-        let scope = if allow_project && definition.path.parent() == Some(project_dir.as_path()) {
-            "project"
-        } else {
-            "user"
+        let scope = match definition.source {
+            AgentDefinitionSource::Project => "project",
+            AgentDefinitionSource::User => "user",
+            AgentDefinitionSource::Bundled => "bundled",
         };
         writeln!(out, "{:?} ({scope}): {:?}", definition.name, definition.path)?;
         if let Some(model) = definition.model {
@@ -67,13 +66,16 @@ mod tests {
         report(&project, &home, true, &mut output)?;
         let text = String::from_utf8(output)?;
         assert!(text.contains("\"reviewer\" (project):") && text.contains("project-model"));
+        assert!(text.contains("\"scout\" (bundled):") && text.contains("\"security-reviewer\" (bundled):"));
         assert!(!text.contains("user-model") && !text.contains("PRIVATE ROLE PROMPT"));
+        assert!(!text.contains("You are a read-only scout."));
         assert!(text.contains("configured tools: [\"read\"]"));
 
         let mut output = Vec::new();
         report(&project, &home, false, &mut output)?;
         let text = String::from_utf8(output)?;
         assert!(text.contains("\"reviewer\" (user):") && text.contains("user-model"));
+        assert!(text.contains("\"scout\" (bundled):"));
         assert!(!text.contains("project-model"));
         Ok(())
     }
