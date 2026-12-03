@@ -1158,10 +1158,12 @@ impl Registry {
         let mut tools = self.tools.write().await;
 
         // Replace memory tool with test version
-        tools.insert(
+        if let Some(previous) = tools.insert(
             "memory".to_string(),
             Arc::new(memory::MemoryTool::new_test()) as Arc<dyn Tool>,
-        );
+        ) {
+            arg_repair::invalidate_tool(&previous);
+        }
 
         crate::logging::info("Memory test mode enabled - using isolated storage");
     }
@@ -1737,9 +1739,15 @@ impl Registry {
         // interrupted one and inject a duplicate synthetic result. See
         // `tool::inflight`.
         let _in_flight = inflight::mark_tool_in_flight(&ctx.tool_call_id);
-        let resolved_name = Self::resolve_tool_name_for_session(&ctx.session_id, name);
+        let unqualified_name = name.strip_prefix("functions.").unwrap_or(name);
+        let (resolved_name, is_custom) = if sdk::custom(&ctx.session_id, unqualified_name) {
+            (unqualified_name, true)
+        } else {
+            let resolved = Self::resolve_tool_name(unqualified_name);
+            let is_custom = resolved != unqualified_name && sdk::custom(&ctx.session_id, resolved);
+            (resolved, is_custom)
+        };
         crate::crash::record_tool_operation(resolved_name, &input);
-        let is_custom = sdk::custom(&ctx.session_id, resolved_name);
         let is_eval = !is_custom && resolved_name == eval::NAME;
         // `toolbox` is policy-transparent: it runs a tool on this session's
         // behalf, and the inner `Registry::execute` inside it applies plan mode,
@@ -1766,6 +1774,18 @@ impl Registry {
                 return Err(ToolRejected(format!("Tool '{}' is disabled", resolved_name)).into());
             }
         }
+        // Look up an active non-custom tool once so plan mode and dispatch share
+        // the same registry read, session MCP overlay, and lazy-inactive check.
+        // An inactive lazy tool stays unactivated until after plan mode clears.
+        let (lazy_inactive, active_tool) = if is_custom {
+            (false, None)
+        } else if self.is_lazy_inactive(resolved_name) {
+            (true, None)
+        } else {
+            let tools = self.tools.read().await;
+            let overlay = self.session_mcp();
+            (false, Self::visible_tool(&tools, overlay.as_ref(), resolved_name))
+        };
         // Plan mode is read-only: refuse a call that declares a barrier effect
         // before the tool is resolved, so a planning session cannot write, spawn
         // a process, or reach a tool this registry cannot classify. The
@@ -1774,7 +1794,7 @@ impl Registry {
         let plan_effects = if is_custom || !policy_on_self {
             None
         } else {
-            self.declared_effects(resolved_name, &input).await
+            active_tool.as_ref().map(|tool| tool.effects_for_input(&input))
         };
         if policy_on_self
             && !crate::plan_mode::allows_effects(&ctx.session_id, plan_effects.unwrap_or(ToolEffects::write()))
@@ -1786,51 +1806,63 @@ impl Registry {
         }
         let tool: Arc<dyn Tool> = if is_custom {
             Arc::new(sdk::CallbackTool(resolved_name.into()))
-        } else {
-            // An inactive tool is registered but hidden. `resolve_registered_tool`
-            // drops every guard before it calls the activator and re-reads the
-            // map afterwards, because an activator that registers tools needs
-            // the write lock this call would otherwise be holding.
-            match self.resolve_registered_tool(resolved_name).await {
-                (Some(tool), _) => tool,
-                (None, _) => {
-                    // List available tools so the model can recover instead of
-                    // spiraling through hallucinated names like "ToolSearch" (#104).
+        } else if let Some(tool) = active_tool {
+            tool
+        } else if lazy_inactive && self.activate_if_inactive(resolved_name).await {
+            let tools = self.tools.read().await;
+            let overlay = self.session_mcp();
+            match Self::visible_tool(&tools, overlay.as_ref(), resolved_name) {
+                Some(tool) => tool,
+                None => {
+                    drop(tools);
                     let available = self.advertised_tool_names().await;
                     return Err(Self::unknown_tool_error(name, &available));
                 }
             }
+        } else {
+            // List available tools so the model can recover instead of
+            // spiraling through hallucinated names like "ToolSearch" (#104).
+            let available = self.advertised_tool_names().await;
+            return Err(Self::unknown_tool_error(name, &available));
         };
         if is_eval {
             ctx.working_dir = Some(eval::working_dir(&ctx).await?);
         }
 
-        let working_dir = ctx.working_dir.as_ref().map(|dir| dir.display().to_string());
+        let mut working_dir_cache: Option<Option<String>> = None;
         // Include time spent waiting for and running hooks in dispatch latency.
         let dispatch_started_at = std::time::Instant::now();
-        // Serialize input transforms with other hooks. The dispatcher leaves
-        // its payload for the target's own transformer.
-        let input = if policy_on_self {
+        // Serialize input transforms with other hooks only when a transformer is
+        // configured; skipping the lock when unconfigured keeps parallel reads
+        // from serializing on an empty stage.
+        let pre_tool_transform_configured = policy_on_self && crate::hooks::hook_configured("pre_tool_transform");
+        let input = if pre_tool_transform_configured {
+            let working_dir = working_dir_cache
+                .get_or_insert_with(|| ctx.working_dir.as_ref().map(|dir| dir.display().to_string()))
+                .as_deref();
             let _serial = HOOK_SERIAL.lock().await;
-            if crate::hooks::hook_configured("pre_tool_transform") {
-                session_notes::note_hook(&ctx.session_id, "pre_tool_transform", Some(resolved_name));
-            }
-            crate::hooks::transform_tool_input(&ctx.session_id, working_dir.as_deref(), resolved_name, input).await
+            session_notes::note_hook(&ctx.session_id, "pre_tool_transform", Some(resolved_name));
+            crate::hooks::transform_tool_input(&ctx.session_id, working_dir, resolved_name, input).await
         } else {
             input
         };
-        let hook_transform_ms = elapsed_ms(dispatch_started_at);
+        let hook_transform_ms = if pre_tool_transform_configured {
+            elapsed_ms(dispatch_started_at)
+        } else {
+            0
+        };
 
         // Schema-directed repair: a provider's JSON writer can quote a number,
         // flatten `a[0].b` into a literal key, or send `"true"` for a boolean.
         // Repair against the tool's own schema before the gates read the input,
         // so an approval decision is made on what will actually run. Anything
         // the schema cannot prove is left alone and still fails in the tool.
-        let input = arg_repair_record::record(
-            &ctx,
-            resolved_name,
-            arg_repair::repair_recorded(&tool.parameters_schema(), input),
-        );
+        let repaired = if is_custom {
+            arg_repair::repair_recorded(&tool.parameters_schema(), input)
+        } else {
+            arg_repair::repair_for_tool(&tool, input)
+        };
+        let input = arg_repair_record::record(&ctx, resolved_name, repaired);
         // Approval mode: the user's configured floor on friction, checked before
         // the `pre_tool` hook so a call that must ask is never observed by an
         // external gate as if it had been dispatched. The command-risk hard
@@ -1839,12 +1871,13 @@ impl Registry {
         // inner call applies the same mode to the tool it runs, so one prompt names it.
         let refusal = if policy_on_self {
             // An ACP connection may set the mode for its own turns; any other turn keeps the configured mode.
+            let tools_cfg = &crate::config::config().tools;
             let approval_effects = plan_effects.unwrap_or(ToolEffects::write());
             let approval_mode = run_approval::stricter(
                 &ctx.session_id,
-                approval_override::get(&ctx.session_id).unwrap_or(crate::config::config().tools.approval_mode),
+                approval_override::get(&ctx.session_id).unwrap_or(tools_cfg.approval_mode),
             );
-            let dual_confirm = crate::config::config().tools.dual_confirm_classes.clone();
+            let dual_confirm = &tools_cfg.dual_confirm_classes;
             let danger = crate::approval::danger_class(resolved_name, &input, ctx.working_dir.as_deref());
             // Explicit `[[tools.bash_patterns]]` rules are the user's own policy,
             // so they are consulted before the mode. A deny refuses the call here;
@@ -1866,11 +1899,17 @@ impl Registry {
                 crate::logging::event_warn("TOOL_LIFECYCLE", fields);
                 return Err(ToolRejected(format!("Blocked by bash pattern '{}' (deny).", verdict.pattern)).into());
             }
-            // The paths this call names, and the `restricted_paths` glob that
-            // matched one of them. Both are computed once here so the evaluation
-            // and the grant lookup below see the same answer.
-            let approval_paths =
-                crate::tool::path_policy::named_paths(resolved_name, &input, ctx.working_dir.as_deref());
+            // Only `ApprovalMode::Write` inspects `paths` (for write/append calls
+            // without process/network effects); skip path extraction otherwise.
+            let approval_paths = if approval_mode == crate::config::ApprovalMode::Write
+                && (approval_effects.writes() || approval_effects.appends())
+                && !approval_effects.processes()
+                && !approval_effects.networks()
+            {
+                crate::tool::path_policy::named_paths(resolved_name, &input, ctx.working_dir.as_deref())
+            } else {
+                Vec::new()
+            };
             let restricted =
                 crate::approval_grants::restricted_match(resolved_name, &input, ctx.working_dir.as_deref());
             let evaluation = crate::approval::evaluate_and_audit(
@@ -1878,7 +1917,7 @@ impl Registry {
                     tool: resolved_name,
                     effects: approval_effects,
                     mode: approval_mode,
-                    dual_confirm: &dual_confirm,
+                    dual_confirm,
                     danger,
                     bash_pattern: bash_pattern.as_ref(),
                     paths: &approval_paths,
@@ -1950,7 +1989,9 @@ impl Registry {
         let gate_started_at = std::time::Instant::now();
         let input = if policy_on_self && crate::hooks::hook_configured("pre_tool") {
             let gate_session = ctx.session_id.clone();
-            let gate_cwd = working_dir.clone();
+            let gate_cwd = working_dir_cache
+                .take()
+                .unwrap_or_else(|| ctx.working_dir.as_ref().map(|dir| dir.display().to_string()));
             let gate_tool = resolved_name.to_string();
             let (execution_input, decision) = if is_eval {
                 let payload = serde_json::to_string(&input)?;
@@ -1976,21 +2017,28 @@ impl Registry {
         };
         let hook_gate_ms = elapsed_ms(gate_started_at);
 
-        // Input and context stay as they are from here on: the lifecycle fields are built once, lent to the start line.
+        // Extract flags and post-hook copy before moving `input` into `tool.execute`.
+        // Lifecycle fields own their formatted keys, so moving `input` avoids cloning
+        // large payloads whenever neither `post_tool` nor `post_tool_feedback` is set.
+        let accept_large_output = accepts_large_output(&input);
+        let post_tool_configured = policy_on_self && crate::hooks::hook_configured("post_tool");
+        let post_feedback_configured = policy_on_self && crate::hooks::hook_configured("post_tool_feedback");
+        let post_hook_input = (post_tool_configured || post_feedback_configured).then(|| input.clone());
+
         crate::extensions::observer::tool_before(&ctx, resolved_name);
         let mut fields = lifecycle::fields("start", name, resolved_name, &input, &ctx);
         crate::logging::event_info("TOOL_LIFECYCLE", lifecycle::borrowed(&fields));
 
         let execute_started_at = std::time::Instant::now();
-        let result = tool.execute(input.clone(), ctx.clone()).await;
+        let result = tool.execute(input, ctx.clone()).await;
         let execute_ms = elapsed_ms(execute_started_at);
         crate::extensions::observer::tool_after(&ctx, resolved_name, result.is_ok(), execute_ms);
 
         // The `post_tool` observer fires as soon as the tool returns, before the
         // feedback and guard stages exist, so its DURATION_MS stays the execute
         // span. Dispatch latency is reported by the lifecycle line below.
-        if policy_on_self {
-            Self::fire_post_tool_hook(resolved_name, &input, &ctx, &result, execute_ms);
+        if post_tool_configured && let Some(ref post_input) = post_hook_input {
+            Self::fire_post_tool_hook(resolved_name, post_input, &ctx, &result, execute_ms);
         }
 
         let mut output = match result {
@@ -2017,17 +2065,18 @@ impl Registry {
             }
         };
 
-        let feedback_started_at = std::time::Instant::now();
-        if policy_on_self {
-            Self::apply_post_tool_feedback(resolved_name, &input, &ctx, execute_ms, &mut output).await;
-        }
-        let post_feedback_ms = elapsed_ms(feedback_started_at);
+        let post_feedback_ms = if post_feedback_configured && let Some(ref post_input) = post_hook_input {
+            let feedback_started_at = std::time::Instant::now();
+            Self::apply_post_tool_feedback(resolved_name, post_input, &ctx, execute_ms, &mut output).await;
+            elapsed_ms(feedback_started_at)
+        } else {
+            0
+        };
 
         // Context overflow guard: check if this output would push us over the limit.
         // The flag is recorded on the output too, so the round-owned budget can
         // repeat this decision at the round's running total instead of guessing.
         let guard_started_at = std::time::Instant::now();
-        let accept_large_output = accepts_large_output(&input);
         // Any tool without its own budget (MCP, agentgrep, ...) is condensed
         // here, with the full text kept as an `artifact://`. `read` pages on disk
         // and enforces its own cap; an explicit `accept_large_output` keeps the
@@ -2260,20 +2309,6 @@ impl Registry {
         true
     }
 
-    /// The registered tool `name` resolves to, plus whether this call had to
-    /// activate it.
-    async fn resolve_registered_tool(&self, name: &str) -> (Option<Arc<dyn Tool>>, bool) {
-        if !self.is_lazy_inactive(name) {
-            let tools = self.tools.read().await;
-            return (Self::visible_tool(&tools, self.session_mcp().as_ref(), name), false);
-        }
-        if !self.activate_if_inactive(name).await {
-            return (None, false);
-        }
-        let tools = self.tools.read().await;
-        (Self::visible_tool(&tools, self.session_mcp().as_ref(), name), true)
-    }
-
     /// Registered names the model may call: every inactive tool is omitted, so
     /// an error message can never leak a hidden name.
     async fn advertised_tool_names(&self) -> Vec<String> {
@@ -2304,7 +2339,8 @@ impl Registry {
     /// Disable PTYs on this registry's built-in shell tool, if enabled.
     pub async fn disable_bash_pty(&self) {
         if let Some(tool) = self.tools.write().await.get_mut("bash") {
-            *tool = Arc::new(bash::BashTool::without_pty());
+            let previous = std::mem::replace(tool, Arc::new(bash::BashTool::without_pty()));
+            arg_repair::invalidate_tool(&previous);
         }
     }
 
@@ -2317,7 +2353,9 @@ impl Registry {
             .remove(&name);
         let mut tools = self.tools.write().await;
         let is_mcp = tool.mcp_identity().is_some();
-        tools.insert(name, tool);
+        if let Some(previous) = tools.insert(name, tool) {
+            arg_repair::invalidate_tool(&previous);
+        }
         if is_mcp {
             self.record_mcp_surface(&tools);
         }
@@ -2462,6 +2500,8 @@ impl Registry {
         tools.retain(|_, tool| tool.mcp_identity().is_none());
         tools.extend(names.into_iter().zip(proxies));
         self.record_mcp_surface(&tools);
+        drop(tools);
+        arg_repair::prune_dropped_tools();
     }
 
     /// Atomically replace the MCP surface. Aliases depend on the complete set,
@@ -2471,6 +2511,8 @@ impl Registry {
         tools.retain(|_, tool| tool.mcp_identity().is_none());
         tools.extend(fresh);
         self.record_mcp_surface(&tools);
+        drop(tools);
+        arg_repair::prune_dropped_tools();
     }
 
     /// Remove exact server membership, never a lossy normalized prefix.
@@ -2480,6 +2522,7 @@ impl Registry {
         tools.retain(|name, tool| {
             let keep = !tool.mcp_identity().is_some_and(|(owner, _)| owner == server);
             if !keep {
+                arg_repair::invalidate_tool(tool);
                 removed.push(name.clone());
             }
             keep
@@ -2880,6 +2923,9 @@ impl Registry {
             .remove(name);
         let mut tools = self.tools.write().await;
         let removed = tools.remove(name);
+        if let Some(ref tool) = removed {
+            arg_repair::invalidate_tool(tool);
+        }
         self.record_mcp_surface(&tools);
         removed
     }
@@ -2889,7 +2935,9 @@ impl Registry {
         let mut tools = self.tools.write().await;
         let to_remove: Vec<String> = tools.keys().filter(|k| k.starts_with(prefix)).cloned().collect();
         for name in &to_remove {
-            tools.remove(name);
+            if let Some(removed) = tools.remove(name) {
+                arg_repair::invalidate_tool(&removed);
+            }
         }
         self.record_mcp_surface(&tools);
         drop(tools);
