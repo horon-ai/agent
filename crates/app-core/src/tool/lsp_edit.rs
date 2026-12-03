@@ -76,14 +76,18 @@ pub(super) async fn plan(edit: &WorkspaceEdit, base: &Path) -> Result<Vec<Planne
 
 /// The content `text` has after `edits`.
 ///
-/// Every range is resolved on the original text and the edits are applied from
-/// the end backwards, so an earlier edit cannot shift a later one.
+/// Every range is resolved on the original text and assembled in one forward
+/// pass, so an earlier edit cannot shift a later one.
 pub(super) fn apply_edits(text: &str, edits: &[TextEdit], display: &str) -> Result<String> {
+    if edits.is_empty() {
+        return Ok(text.to_string());
+    }
+    let line_starts = build_line_starts(text);
     let mut ranges = Vec::with_capacity(edits.len());
     for edit in edits {
-        let start = char_offset(text, edit.start_line, edit.start_character)
+        let start = char_offset(text, &line_starts, edit.start_line, edit.start_character)
             .ok_or_else(|| stale_range(display, edit.start_line, edit.start_character))?;
-        let end = char_offset(text, edit.end_line, edit.end_character)
+        let end = char_offset(text, &line_starts, edit.end_line, edit.end_character)
             .ok_or_else(|| stale_range(display, edit.end_line, edit.end_character))?;
         if start > end {
             bail!(
@@ -102,33 +106,49 @@ pub(super) fn apply_edits(text: &str, edits: &[TextEdit], display: &str) -> Resu
             bail!("{display}: the server's edits overlap, so they cannot be applied");
         }
     }
-    let mut out = text.to_string();
-    for (start, end, new_text) in ranges.iter().rev() {
-        out.replace_range(*start..*end, new_text);
+    let added: usize = ranges.iter().map(|(_, _, new_text)| new_text.len()).sum();
+    let removed: usize = ranges.iter().map(|(start, end, _)| end - start).sum();
+    let mut out = String::with_capacity(text.len().saturating_sub(removed).saturating_add(added));
+    let mut cursor = 0usize;
+    for &(start, end, new_text) in &ranges {
+        out.push_str(&text[cursor..start]);
+        out.push_str(new_text);
+        cursor = end;
     }
+    out.push_str(&text[cursor..]);
     Ok(out)
+}
+
+fn build_line_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (index, &byte) in text.as_bytes().iter().enumerate() {
+        if byte == b'\n' {
+            starts.push(index + 1);
+        }
+    }
+    starts
 }
 
 /// Character offset of a 0-based LSP position, or `None` when it is past the
 /// end of the text.
-fn char_offset(text: &str, line: u32, character: u32) -> Option<usize> {
-    let mut current_line = 0u32;
+fn char_offset(text: &str, line_starts: &[usize], line: u32, character: u32) -> Option<usize> {
+    let Ok(idx) = usize::try_from(line) else {
+        return None;
+    };
+    let start = *line_starts.get(idx)?;
+    let end = line_starts.get(idx + 1).map_or(text.len(), |next| next - 1);
+    let slice = &text[start..end];
     let mut units = 0u32;
-    for (offset, ch) in text.char_indices() {
-        if current_line == line && units == character {
-            return Some(offset);
+    for (offset, ch) in slice.char_indices() {
+        if units == character {
+            return Some(start + offset);
         }
-        if ch == '\n' {
-            if current_line == line {
-                return None;
-            }
-            current_line += 1;
-            units = 0;
-        } else {
-            units += u32::from(ch.len_utf16() as u16);
+        if units > character {
+            return None;
         }
+        units += u32::from(ch.len_utf16() as u16);
     }
-    (current_line == line && units == character).then_some(text.len())
+    (units == character).then_some(start + slice.len())
 }
 
 fn stale_range(display: &str, line: u32, character: u32) -> anyhow::Error {
@@ -146,7 +166,7 @@ fn stale_range(display: &str, line: u32, character: u32) -> anyhow::Error {
 pub(super) async fn commit(ctx: &crate::tool::ToolContext, plans: &[PlannedFile]) -> Result<String> {
     let mut body = String::new();
     for plan in plans {
-        crate::tool::path_policy::enforce("lsp", &serde_json::json!({ "file": plan.display }), ctx)?;
+        crate::tool::path_policy::enforce_path("edit", &plan.path, ctx)?;
         if let Some(refusal) = crate::tool::generated_guard::refusal(&plan.path, &plan.display) {
             bail!(refusal);
         }
@@ -168,7 +188,6 @@ pub(super) async fn commit(ctx: &crate::tool::ToolContext, plans: &[PlannedFile]
     }
 
     let mut pending = Vec::with_capacity(plans.len());
-    let mut diffs = Vec::with_capacity(plans.len());
     for plan in plans {
         let before = crate::tool::undo::capture(&plan.path).await;
         tokio::fs::write(&plan.path, &plan.after).await?;
@@ -192,7 +211,6 @@ pub(super) async fn commit(ctx: &crate::tool::ToolContext, plans: &[PlannedFile]
             summary: Some(summary),
             detail: build_preview(&diff),
         }));
-        diffs.push((plan.path.clone(), Some(plan.before.clone()), plan.after.clone()));
     }
     crate::tool::undo::record(ctx, pending);
 

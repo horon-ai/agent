@@ -76,6 +76,7 @@ impl App {
         // instead of refusing every entry on the strength of that answer.
         self.model_catalog = models;
         self.model_catalog_loaded = !self.model_catalog.is_empty();
+        self.model_catalog_generation = self.model_catalog_generation.wrapping_add(1);
         self.catalog_requested = false;
         self.catalog_wanted = false;
         // An argument list that waited for the catalog is rebuilt from it.
@@ -601,6 +602,7 @@ impl App {
         self.model_requested = None;
         self.model_catalog.clear();
         self.model_catalog_loaded = false;
+        self.model_catalog_generation = self.model_catalog_generation.wrapping_add(1);
         self.model_cycle_pending = None;
         // A steer still in flight is kept: its answer belongs to the session
         // being left, and its refusal is still worth showing. It stops holding

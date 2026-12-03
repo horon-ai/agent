@@ -86,6 +86,23 @@ fn apply_edits_accepts_the_position_at_the_end_of_the_file() {
     assert_eq!(after, "abcd");
 }
 
+#[test]
+fn apply_edits_preserves_order_of_same_point_insertions_across_multiple_lines() {
+    let text = "line0\r\nline1\n";
+    let after = apply_edits(
+        text,
+        &[
+            edit(0, 5, 0, 5, "!"),
+            edit(1, 0, 1, 0, "A"),
+            edit(1, 0, 1, 0, "B"),
+            edit(2, 0, 2, 0, "tail"),
+        ],
+        "multi.txt",
+    )
+    .expect("multi-line edits");
+    assert_eq!(after, "line0!\r\nABline1\ntail");
+}
+
 #[tokio::test]
 async fn lsp_rename_applies_every_file_as_one_undo_unit() {
     let dir = tempfile::tempdir().expect("temp dir");

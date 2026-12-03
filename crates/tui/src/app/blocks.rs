@@ -1,41 +1,44 @@
 //! The popup over the draft: what the draft before the caret opens it for,
 //! taking its row into the draft, and attaching images.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use super::App;
+
+fn rank_arguments<'a, T: Copy>(items: impl Iterator<Item = T>, typed: &str, name_of: impl Fn(T) -> &'a str) -> Vec<T> {
+    let mut scored: Vec<(i32, T)> = items
+        .filter_map(|item| {
+            let score = crate::fuzzy::score(typed, name_of(item))?;
+            Some((score, item))
+        })
+        .collect();
+    scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    if let Some(at) = scored.iter().position(|(_, item)| name_of(*item) == typed) {
+        let exact = scored.remove(at);
+        scored.insert(0, exact);
+    }
+    scored.into_iter().map(|(_, item)| item).collect()
+}
 
 impl App {
     /// Hash of non-draft state that can change what the slash or mention popup
-    /// offers (workspace locality/paths, command registry, model catalog).
+    /// offers (workspace locality/paths, command registry, model/effort state).
     fn slash_context_stamp(&self) -> u64 {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        let mix_byte = |h: &mut u64, byte: u8| {
-            *h ^= u64::from(byte);
-            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        };
-        let mix_u64 = |h: &mut u64, value: u64| {
-            for byte in value.to_le_bytes() {
-                mix_byte(h, byte);
-            }
-        };
-        let mix_opt_str = |h: &mut u64, value: Option<&str>| match value {
-            Some(text) => {
-                mix_byte(h, 1);
-                for &byte in text.as_bytes() {
-                    mix_byte(h, byte);
-                }
-                mix_byte(h, 0xff);
-            }
-            None => mix_byte(h, 0),
-        };
-        let flags = u8::from(self.workspace_is_local)
-            | (u8::from(self.workspace_known) << 1)
-            | (u8::from(self.model_catalog_loaded) << 2);
-        mix_byte(&mut hash, flags);
-        mix_u64(&mut hash, self.commands.generation());
-        mix_u64(&mut hash, self.model_catalog.len() as u64);
-        mix_opt_str(&mut hash, self.cwd.as_deref());
-        mix_opt_str(&mut hash, self.home.as_deref());
-        hash
+        let mut hasher = DefaultHasher::new();
+        self.workspace_is_local.hash(&mut hasher);
+        self.workspace_known.hash(&mut hasher);
+        self.model_catalog_loaded.hash(&mut hasher);
+        self.commands.generation().hash(&mut hasher);
+        self.model_catalog_generation.hash(&mut hasher);
+        self.model_catalog.len().hash(&mut hasher);
+        self.cwd.hash(&mut hasher);
+        self.home.hash(&mut hasher);
+        self.model_requested.hash(&mut hasher);
+        self.model.hash(&mut hasher);
+        self.effort_requested.hash(&mut hasher);
+        self.reasoning_effort.hash(&mut hasher);
+        self.model_shortlist.hash(&mut hasher);
+        hasher.finish()
     }
 
     /// Bring the slash popup in line with the draft.
@@ -127,26 +130,15 @@ impl App {
                     self.catalog_wanted = true;
                     return false;
                 }
-                let mut scored: Vec<(i32, &str)> = self
-                    .model_catalog
-                    .iter()
-                    .filter_map(|model| {
-                        let score = crate::fuzzy::score(typed, model)?;
-                        Some((score, model.as_str()))
-                    })
-                    .collect();
-                if scored.is_empty() {
+                let catalog = self.model_catalog.iter().map(String::as_str);
+                let ranked = rank_arguments(catalog, typed, |name| name);
+                if ranked.is_empty() {
                     return false;
                 }
-                scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-                if let Some(at) = scored.iter().position(|(_, name)| *name == typed) {
-                    let exact = scored.remove(at);
-                    scored.insert(0, exact);
-                }
                 let current = self.model_requested.clone().or_else(|| self.model.clone());
-                let matches = scored
+                let matches = ranked
                     .into_iter()
-                    .map(|(_, model)| {
+                    .map(|model| {
                         let description = if current.as_deref() == Some(model) {
                             "current".to_string()
                         } else if self.model_shortlist.iter().any(|entry| entry == model) {
@@ -160,25 +152,15 @@ impl App {
                 (matches, current)
             }
             "effort" => {
-                let mut scored: Vec<(i32, &str)> = super::effort::LADDER
-                    .iter()
-                    .filter_map(|&level| {
-                        let score = crate::fuzzy::score(typed, level)?;
-                        Some((score, level))
-                    })
-                    .collect();
-                if scored.is_empty() {
+                let ladder = super::effort::LADDER.iter().copied();
+                let ranked = rank_arguments(ladder, typed, |level| level);
+                if ranked.is_empty() {
                     return false;
                 }
-                scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-                if let Some(at) = scored.iter().position(|(_, name)| *name == typed) {
-                    let exact = scored.remove(at);
-                    scored.insert(0, exact);
-                }
                 let current = self.effort_requested.clone().or_else(|| self.reasoning_effort.clone());
-                let matches = scored
+                let matches = ranked
                     .into_iter()
-                    .map(|(_, level)| {
+                    .map(|level| {
                         let mut description = super::effort::describe(level).to_string();
                         if current.as_deref() == Some(level) {
                             description = format!("current, {description}");
@@ -197,25 +179,15 @@ impl App {
                 let Some(words) = super::argument_values::subcommands(other) else {
                     return false;
                 };
-                let mut scored: Vec<(i32, &super::argument_values::Word)> = words
-                    .iter()
-                    .filter(|word| word.same_as.is_none() || !typed.is_empty())
-                    .filter_map(|word| {
-                        let score = crate::fuzzy::score(typed, word.name)?;
-                        Some((score, word))
-                    })
-                    .collect();
-                if scored.is_empty() {
+                let aliases = !typed.is_empty();
+                let candidates = words.iter().filter(|word| word.same_as.is_none() || aliases);
+                let ranked = rank_arguments(candidates, typed, |word| word.name);
+                if ranked.is_empty() {
                     return false;
                 }
-                scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-                if let Some(at) = scored.iter().position(|(_, word)| word.name == typed) {
-                    let exact = scored.remove(at);
-                    scored.insert(0, exact);
-                }
-                let matches = scored
+                let matches = ranked
                     .into_iter()
-                    .map(|(_, word)| {
+                    .map(|word| {
                         let description = match word.same_as {
                             Some(listed) => format!("same as {listed}"),
                             None => word.does.to_string(),

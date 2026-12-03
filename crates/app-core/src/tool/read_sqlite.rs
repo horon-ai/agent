@@ -135,11 +135,7 @@ pub(super) fn parse_page(query: Option<&str>) -> (usize, usize) {
 pub(super) fn read_sqlite(params: &ReadInput, ctx: &ToolContext, cwd: &Path) -> Result<ToolOutput> {
     let target = resolve(&params.file_path, cwd).ok_or_else(|| anyhow!("not a SQLite read: {}", params.file_path))?;
     // The policy judged the raw argument, which still carries a table name.
-    crate::tool::path_policy::enforce(
-        "read",
-        &serde_json::json!({ "file_path": target.path.to_string_lossy() }),
-        ctx,
-    )?;
+    crate::tool::path_policy::enforce_path("read", &target.path, ctx)?;
 
     let db = horon_agent_base::sqlite_read::ReadOnlyDb::open(&target.path)
         .map_err(|error| anyhow!("{}: {error}", params.file_path))?;

@@ -258,7 +258,7 @@ impl Tool for ReadTool {
         // (`secrets.env:1-5`) or a suffix that resolves elsewhere. Check the file
         // that will actually be opened so neither form slips past a deny rule.
         if suffix_note.is_some() || authored_path != params.file_path {
-            super::path_policy::enforce("read", &json!({ "file_path": path.to_string_lossy() }), &ctx)?;
+            super::path_policy::enforce_path("read", &path, &ctx)?;
         }
 
         // An image, PDF or binary path needs bytes, vision encoding or PDF

@@ -218,13 +218,13 @@ impl SplitSystemPrompt {
     }
 
     pub fn estimated_tokens(&self) -> usize {
-        crate::util::estimate_tokens(&if self.static_part.is_empty() {
-            self.dynamic_part.clone()
+        if self.static_part.is_empty() {
+            crate::util::estimate_tokens(&self.dynamic_part)
         } else if self.dynamic_part.is_empty() {
-            self.static_part.clone()
+            crate::util::estimate_tokens(&self.static_part)
         } else {
-            format!("{}\n\n{}", self.static_part, self.dynamic_part)
-        })
+            crate::util::estimate_tokens(&format!("{}\n\n{}", self.static_part, self.dynamic_part))
+        }
     }
 }
 
