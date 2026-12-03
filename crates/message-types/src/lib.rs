@@ -2,7 +2,7 @@ pub mod degradation;
 pub mod provider_native;
 mod turn_context;
 
-pub use turn_context::{reminder_update, turn_context_update};
+pub use turn_context::{CacheRelevantMessage, reminder_update, turn_context_update};
 
 use horon_agent_time::{Duration, Precision, Timestamp};
 
@@ -63,15 +63,31 @@ impl ToolDefinition {
         defs.iter().filter(|d| !d.defer_loading).cloned().collect()
     }
 
+    fn borrowed_prompt(&self) -> BorrowedToolPrompt<'_> {
+        BorrowedToolPrompt {
+            description: &self.description,
+            input_schema: &self.input_schema,
+            name: &self.name,
+        }
+    }
+
     /// Serialized size of the full tool definition payload sent to providers.
     pub fn prompt_chars(&self) -> usize {
-        serde_json::json!({
-            "name": self.name,
-            "description": self.description,
-            "input_schema": self.input_schema,
-        })
-        .to_string()
-        .len()
+        struct ByteCountWriter(usize);
+        impl std::io::Write for ByteCountWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0 += buf.len();
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut count = ByteCountWriter(0);
+        match serde_json::to_writer(&mut count, &self.borrowed_prompt()) {
+            Ok(()) => count.0,
+            Err(_) => 0,
+        }
     }
 
     /// Approximate prompt-token cost of this tool's top-level description.
@@ -84,14 +100,10 @@ impl ToolDefinition {
 
     /// Approximate prompt-token cost of the full tool definition payload.
     pub fn prompt_token_estimate(&self) -> usize {
-        estimate_tokens(
-            &serde_json::json!({
-                "name": self.name,
-                "description": self.description,
-                "input_schema": self.input_schema,
-            })
-            .to_string(),
-        )
+        match serde_json::to_string(&self.borrowed_prompt()) {
+            Ok(encoded) => estimate_tokens(&encoded),
+            Err(_) => 0,
+        }
     }
 
     pub fn aggregate_prompt_chars(defs: &[ToolDefinition]) -> usize {
@@ -101,6 +113,18 @@ impl ToolDefinition {
     pub fn aggregate_prompt_token_estimate(defs: &[ToolDefinition]) -> usize {
         defs.iter().map(Self::prompt_token_estimate).sum()
     }
+}
+
+/// Borrowed serialization shape of [`ToolDefinition`] for prompt sizing.
+///
+/// Field order matches `serde_json::Map` (BTreeMap) alphabetical key order so
+/// serialized bytes are identical to `serde_json::json!({ ... })` without
+/// cloning `description` or `input_schema`.
+#[derive(serde::Serialize)]
+struct BorrowedToolPrompt<'a> {
+    description: &'a str,
+    input_schema: &'a serde_json::Value,
+    name: &'a str,
 }
 
 fn estimate_tokens(s: &str) -> usize {
@@ -350,10 +374,14 @@ impl ContentBlock {
 
 impl Message {
     pub fn user(text: &str) -> Self {
+        Self::user_owned(text.to_string())
+    }
+
+    pub fn user_owned(text: String) -> Self {
         Self {
             role: Role::User,
             content: vec![ContentBlock::Text {
-                text: text.to_string(),
+                text,
                 cache_control: None,
             }],
             timestamp: Some(Timestamp::now()),
@@ -549,28 +577,7 @@ pub fn stable_message_hash(message: &Message) -> u64 {
 /// system-reminder messages skip timestamp injection entirely), so removing
 /// the struct-level `timestamp` field cannot hide a real content change.
 pub fn cache_relevant_message_value(message: &Message) -> serde_json::Value {
-    let mut value = serde_json::to_value(message).unwrap_or(serde_json::Value::Null);
-    if let serde_json::Value::Object(map) = &mut value {
-        // Struct-level metadata that is never part of the prompt token stream.
-        map.remove("timestamp");
-        map.remove("tool_duration_ms");
-        if let Some(serde_json::Value::Array(blocks)) = map.get_mut("content") {
-            // `ReasoningTrace` is documented as history-only and is never
-            // replayed to any provider, so it must not affect the cache key.
-            blocks.retain(|block| block.get("type").and_then(|kind| kind.as_str()) != Some("reasoning_trace"));
-            for block in blocks.iter_mut() {
-                if let serde_json::Value::Object(block) = block
-                    && block.get("type").and_then(|kind| kind.as_str()) == Some("text")
-                {
-                    // The ephemeral cache breakpoint marker hops to the newest
-                    // message each turn; it marks where caching ends, not the
-                    // cached content itself.
-                    block.remove("cache_control");
-                }
-            }
-        }
-    }
-    value
+    serde_json::to_value(CacheRelevantMessage(message)).unwrap_or(serde_json::Value::Null)
 }
 
 /// Cache-relevant projections for a whole message list (see
@@ -585,12 +592,17 @@ pub fn cache_relevant_messages(messages: &[Message]) -> Vec<serde_json::Value> {
 /// local TUI path and the server event path must use this same projection so
 /// prefix-change detection never keys off non-transmitted metadata.
 pub fn cache_relevant_message_hashes(messages: &[Message]) -> Vec<u64> {
+    let mut buf = Vec::new();
     messages
         .iter()
         .map(|message| {
-            let encoded = serde_json::to_string(&cache_relevant_message_value(message)).unwrap_or_default();
+            buf.clear();
+            let encoded = match serde_json::to_writer(&mut buf, &CacheRelevantMessage(message)) {
+                Ok(()) => std::str::from_utf8(&buf).unwrap_or(""),
+                Err(_) => "",
+            };
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            std::hash::Hash::hash(&encoded, &mut hasher);
+            std::hash::Hash::hash(encoded, &mut hasher);
             std::hash::Hasher::finish(&hasher)
         })
         .collect()
@@ -669,7 +681,7 @@ fn dynamic_system_context_message(system_dynamic: &str) -> Option<Message> {
     if trimmed.is_empty() {
         return None;
     }
-    Some(Message::user(&format!(
+    Some(Message::user_owned(format!(
         "<system-reminder>\n{}\n</system-reminder>",
         trimmed
     )))

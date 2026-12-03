@@ -54,6 +54,7 @@ mod provisional_init;
 mod pruning_tests;
 mod repl;
 mod request_messages;
+mod request_prep;
 #[cfg(test)]
 pub(crate) use request_messages::request_extra_clone_counters;
 pub use request_messages::tool_result_trim;
@@ -67,7 +68,8 @@ pub(crate) mod run_journal;
 mod session_hooks;
 mod session_replication;
 mod stable_hash;
-pub(crate) use stable_hash::{stable_hash_json, stable_hash_str, stable_json_len};
+#[cfg(test)]
+pub(crate) use stable_hash::stable_json_len;
 pub(crate) use turn_failover::active_profile_fallback_models;
 mod a2ui;
 #[cfg(test)]
@@ -165,21 +167,9 @@ static WORKING_GIT_STATE_CACHE: LazyLock<StdMutex<HashMap<PathBuf, Option<GitSta
     LazyLock::new(|| StdMutex::new(HashMap::new()));
 const STREAM_KEEPALIVE_PONG_ID: u64 = 0;
 
-/// Hash the cache-relevant projection, not the raw `Message`.
-///
-/// Raw hashing keys off non-transmitted metadata (timestamp,
-/// `tool_duration_ms`, `ReasoningTrace` blocks, `cache_control` markers), which
-/// triggers spurious `harness:_prefix_changed` KV-cache miss reports when the
-/// same message is re-serialized with backfilled metadata on the next turn.
-fn projected_message_hash(projected: &serde_json::Value) -> u64 {
-    let encoded = serde_json::to_string(projected).unwrap_or_default();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    std::hash::Hash::hash(&encoded, &mut hasher);
-    std::hash::Hasher::finish(&hasher)
-}
-
-/// Slice-based form of [`kv_cache_request_event_ref`], kept as the reference
-/// implementation the request-preparation tests compare against.
+/// Slice-based form of [`request_prep::kv_cache_request_event_with_tools`],
+/// kept as the reference implementation the request-preparation tests compare
+/// against.
 #[cfg(test)]
 fn kv_cache_request_event(
     messages: &[Message],
@@ -187,76 +177,13 @@ fn kv_cache_request_event(
     system_static: &str,
     ephemeral_messages: &[Message],
 ) -> ServerEvent {
-    kv_cache_request_event_ref(
+    request_prep::kv_cache_request_event_with_tools(
         messages.iter(),
         messages.len(),
-        tools,
+        prompt_snapshot::compute_eager_tools_signature(tools),
         system_static,
         ephemeral_messages,
     )
-}
-
-/// Build the KV-cache signature event from borrowed messages.
-///
-/// The turn already owns one request snapshot, so the signature is derived from
-/// references into it plus whatever small suffix was appended. Taking an
-/// iterator keeps the canonical serialization (`cache_relevant_message_value`,
-/// per-message hashes over that projection, and the raw array length) byte for
-/// byte identical to the slice-based form, which `kv_cache_monitor` keeps
-/// consuming unchanged.
-fn kv_cache_request_event_ref<'a, I>(
-    messages: I,
-    message_count: usize,
-    tools: &[ToolDefinition],
-    system_static: &str,
-    ephemeral_messages: &[Message],
-) -> ServerEvent
-where
-    I: IntoIterator<Item = &'a Message>,
-{
-    // Provider-native deferred definitions are outside the cached prefix.
-    // Late MCP discovery must not look like a harness-induced tools change
-    // when the provider reports a cache miss for some unrelated reason.
-    // Borrow definitions rather than cloning potentially large MCP schemas.
-    let eager_tools: Vec<_> = tools.iter().filter(|tool| !tool.defer_loading).collect();
-    let ephemeral_hash = if ephemeral_messages.is_empty() {
-        None
-    } else {
-        Some(stable_hash_json(ephemeral_messages))
-    };
-    let mut projected: Vec<serde_json::Value> = Vec::with_capacity(message_count);
-    let mut hashes: Vec<u64> = Vec::with_capacity(message_count);
-    // `serde_json` renders an array as `[a,b]`, so the array's length is the
-    // sum of its item lengths plus the brackets and separators. Accumulating it
-    // here keeps `messages_json_chars` identical to serializing the whole array
-    // without allocating that array string a second time.
-    let mut messages_json_chars = 2usize;
-    let mut counted = 0usize;
-    for message in messages {
-        let value = crate::message::cache_relevant_message_value(message);
-        hashes.push(projected_message_hash(&value));
-        projected.push(value);
-        if counted > 0 {
-            messages_json_chars += 1;
-        }
-        messages_json_chars += stable_json_len(message);
-        counted += 1;
-    }
-    debug_assert_eq!(counted, message_count, "cache signature message count drifted");
-    ServerEvent::KvCacheRequest {
-        system_static_hash: stable_hash_str(system_static),
-        tools_hash: stable_hash_json(&eager_tools),
-        messages_hash: stable_hash_json(&projected),
-        message_hashes: hashes,
-        message_count: counted,
-        tool_count: eager_tools.len(),
-        system_static_chars: system_static.chars().count(),
-        tools_json_chars: stable_json_len(&eager_tools),
-        messages_json_chars,
-        ephemeral_hash,
-        ephemeral_chars: stable_json_len(ephemeral_messages),
-        ephemeral_message_count: ephemeral_messages.len(),
-    }
 }
 
 impl Agent {
@@ -422,6 +349,8 @@ pub struct Agent {
     /// The static prompt last estimated for the prefix log line and its token
     /// estimate, so an unchanged prefix is not estimated again per request.
     static_token_estimate: std::sync::Mutex<Option<(String, usize)>>,
+    /// Cached KV-cache signature of eager tools keyed by `Weak<[ToolDefinition]>`.
+    eager_tools_signature_cache: std::sync::Mutex<Option<prompt_snapshot::EagerToolsSignatureCache>>,
     /// Whether the MCP fixed surface (`mcp_search`/`mcp_call`) stays eager.
     ///
     /// `None` until the tool surface first locks, then `true` when at least one
@@ -670,6 +599,7 @@ impl Agent {
             listed_tools_index: std::sync::Mutex::new(None),
             listed_tools_index_frozen: std::sync::atomic::AtomicBool::new(false),
             static_token_estimate: std::sync::Mutex::new(None),
+            eager_tools_signature_cache: std::sync::Mutex::new(None),
             mcp_surface_eager: std::sync::Mutex::new(None),
             provider_session_id: None,
             last_upstream_provider: None,

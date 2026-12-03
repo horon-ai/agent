@@ -48,37 +48,56 @@ fn mach_to_ns(units: u64, (numer, denom): (u64, u64)) -> u64 {
     u64::try_from(nanos).unwrap_or(u64::MAX)
 }
 
-/// The direct children of `pid`.
-fn children(pid: u32) -> Vec<u32> {
+/// Append the direct children of `pid` onto `walked`, reusing `child_buf`.
+///
+/// `child_buf` enters and leaves completely zeroed: only the prefix the kernel
+/// touched is cleared on each call.
+fn push_children(
+    pid: u32,
+    child_buf: &mut Vec<libc::pid_t>,
+    walked: &mut Vec<u32>,
+    seen: &mut std::collections::HashSet<u32>,
+    processes: &mut Vec<ProcessSample>,
+    scale: (u64, u64),
+) {
     let Ok(parent) = libc::pid_t::try_from(pid) else {
-        return Vec::new();
+        return;
     };
-    let mut capacity = CHILD_BUFFER;
+    let mut capacity = child_buf.len();
     loop {
-        let mut buffer = vec![0 as libc::pid_t; capacity];
         let bytes = libc::c_int::try_from(capacity * std::mem::size_of::<libc::pid_t>()).unwrap_or(libc::c_int::MAX);
-        // SAFETY: `buffer` holds `capacity` zeroed pids and `bytes` is exactly
-        // its length in bytes, which is the size the call may write.
-        let returned = unsafe { libc::proc_listchildpids(parent, buffer.as_mut_ptr().cast::<libc::c_void>(), bytes) };
+        // SAFETY: `child_buf` holds `capacity` zeroed pids and `bytes` is that
+        // prefix's length in bytes, which is the size the call may write.
+        let returned =
+            unsafe { libc::proc_listchildpids(parent, child_buf.as_mut_ptr().cast::<libc::c_void>(), bytes) };
         let Ok(returned) = usize::try_from(returned) else {
-            return Vec::new();
+            return;
         };
         // Releases disagree on whether the result counts pids or bytes; the
         // buffer started zeroed and no child has pid 0, so reading up to the
         // smaller of the two and dropping zeros is right either way.
         let filled = returned.min(capacity);
         if filled == capacity && capacity < TREE_PROCESS_CAP {
-            capacity *= 4;
+            child_buf[..filled].fill(0);
+            capacity = (capacity * 4).min(TREE_PROCESS_CAP);
+            child_buf.resize(capacity, 0);
             continue;
         }
-        return buffer[..filled]
-            .iter()
-            .filter_map(|&child| match u32::try_from(child) {
-                // Zero is unused buffer, never a child.
-                Ok(child) if child != 0 => Some(child),
-                _ => None,
-            })
-            .collect();
+        for slot in &mut child_buf[..filled] {
+            let raw = std::mem::replace(slot, 0);
+            // Zero is unused buffer, never a child.
+            let Ok(child) = u32::try_from(raw) else {
+                continue;
+            };
+            if child == 0 || walked.len() >= TREE_PROCESS_CAP || !seen.insert(child) {
+                continue;
+            }
+            walked.push(child);
+            // A child that exited between the listing and the read is
+            // simply absent, never a zero.
+            processes.extend(sample(child, scale));
+        }
+        break;
     }
 }
 
@@ -115,9 +134,13 @@ fn sample(pid: u32, scale: (u64, u64)) -> Option<ProcessSample> {
 
 /// Each root and its descendants.
 pub(crate) fn process_tree_usage(roots: &[u32]) -> Vec<Option<ProcessTreeUsage>> {
+    if roots.is_empty() {
+        return Vec::new();
+    }
     let Some(scale) = timebase() else {
         return vec![None; roots.len()];
     };
+    let mut child_buf = vec![0 as libc::pid_t; CHILD_BUFFER];
     roots
         .iter()
         .map(|&root| {
@@ -129,15 +152,7 @@ pub(crate) fn process_tree_usage(roots: &[u32]) -> Vec<Option<ProcessTreeUsage>>
             while next < walked.len() && walked.len() < TREE_PROCESS_CAP {
                 let parent = walked[next];
                 next += 1;
-                for child in children(parent) {
-                    if walked.len() >= TREE_PROCESS_CAP || !seen.insert(child) {
-                        continue;
-                    }
-                    walked.push(child);
-                    // A child that exited between the listing and the read is
-                    // simply absent, never a zero.
-                    processes.extend(sample(child, scale));
-                }
+                push_children(parent, &mut child_buf, &mut walked, &mut seen, &mut processes, scale);
             }
             Some(ProcessTreeUsage { processes })
         })

@@ -385,18 +385,18 @@ fn run_agentgrep_blocking(params: &AgentGrepInput, ctx: &ToolContext) -> Result<
         }
     }
     let context_path = maybe_write_context_json(params, ctx)?;
-    let request = summarize_agentgrep_request(params, ctx, context_path.as_deref());
     let started_at = std::time::Instant::now();
     let outcome = execute_linked_agentgrep(params, ctx, context_path.as_deref());
     let elapsed_ms = started_at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
 
-    if let Some(path) = context_path {
+    if let Some(ref path) = context_path {
         let _ = std::fs::remove_file(path);
     }
 
     match outcome {
         Ok(output) => {
             if elapsed_ms >= 2_000 {
+                let request = summarize_agentgrep_request(params, ctx, context_path.as_deref());
                 logging::warn(&format!(
                     "agentgrep slow mode={} elapsed_ms={} request={}",
                     params.mode, elapsed_ms, request
@@ -405,6 +405,7 @@ fn run_agentgrep_blocking(params: &AgentGrepInput, ctx: &ToolContext) -> Result<
             Ok(cap_line_lengths(output))
         }
         Err(err) => {
+            let request = summarize_agentgrep_request(params, ctx, context_path.as_deref());
             let detail = err.to_string();
             let detail = util::truncate_str(detail.trim(), 600);
             logging::warn(&format!(
@@ -428,7 +429,11 @@ fn run_agentgrep_blocking(params: &AgentGrepInput, ctx: &ToolContext) -> Result<
 const MAX_RENDERED_LINE_BYTES: usize = 240;
 
 fn cap_line_lengths(mut output: ToolOutput) -> ToolOutput {
-    if output.output.lines().all(|line| line.len() <= MAX_RENDERED_LINE_BYTES) {
+    if output
+        .output
+        .split('\n')
+        .all(|line| line.len() <= MAX_RENDERED_LINE_BYTES)
+    {
         return output;
     }
     let mut capped = String::with_capacity(output.output.len().min(1 << 20));

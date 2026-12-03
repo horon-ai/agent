@@ -32,7 +32,7 @@ pub(crate) fn flatten_content(content: &Value) -> String {
             out.push_str(text);
             prev_was_a2ui = false;
         } else if block["type"].as_str() == Some("a2ui")
-            && let Ok(parsed) = serde_json::from_value::<ContentBlock>(block.clone())
+            && let Ok(parsed) = ContentBlock::deserialize(block)
             && let Some(card) = parsed.a2ui_text_card()
         {
             if !out.is_empty() && !out.ends_with('\n') {
@@ -40,6 +40,42 @@ pub(crate) fn flatten_content(content: &Value) -> String {
             }
             out.push_str(&card);
             prev_was_a2ui = true;
+        }
+    }
+    out
+}
+
+/// Flatten typed [`ContentBlock`] slices directly without a `serde_json::Value`
+/// round-trip. Matches [`flatten_content`] byte-for-byte.
+pub(crate) fn flatten_stored_blocks(blocks: &[ContentBlock]) -> String {
+    let mut out = String::new();
+    let mut prev_was_a2ui = false;
+    for block in blocks {
+        match block {
+            ContentBlock::Text { text, .. }
+            | ContentBlock::Reasoning { text }
+            | ContentBlock::ReasoningTrace { text } => {
+                if prev_was_a2ui
+                    && !text.is_empty()
+                    && !text.starts_with('\n')
+                    && !out.is_empty()
+                    && !out.ends_with('\n')
+                {
+                    out.push('\n');
+                }
+                out.push_str(text);
+                prev_was_a2ui = false;
+            }
+            ContentBlock::A2ui { .. } => {
+                if let Some(card) = block.a2ui_text_card() {
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push_str(&card);
+                    prev_was_a2ui = true;
+                }
+            }
+            _ => {}
         }
     }
     out
@@ -93,7 +129,7 @@ pub(crate) fn answer_without_reasoning(content: &Value) -> Option<String> {
                 prev_was_a2ui = false;
             }
         } else if block["type"].as_str() == Some("a2ui")
-            && let Ok(parsed) = serde_json::from_value::<ContentBlock>(block.clone())
+            && let Ok(parsed) = ContentBlock::deserialize(block)
             && let Some(card) = parsed.a2ui_text_card()
         {
             if !answer.is_empty() && !answer.ends_with('\n') {
@@ -101,6 +137,51 @@ pub(crate) fn answer_without_reasoning(content: &Value) -> Option<String> {
             }
             answer.push_str(&card);
             prev_was_a2ui = true;
+        }
+    }
+    Some(answer)
+}
+
+/// Typed counterpart of [`answer_without_reasoning`] for [`ContentBlock`] slices,
+/// avoiding a `serde_json::Value` round-trip per stored history message.
+pub(crate) fn answer_without_reasoning_blocks(blocks: &[ContentBlock]) -> Option<String> {
+    if !blocks.iter().any(|block| {
+        matches!(
+            block,
+            ContentBlock::Reasoning { .. }
+                | ContentBlock::ReasoningTrace { .. }
+                | ContentBlock::AnthropicThinking { .. }
+                | ContentBlock::OpenAIReasoning { .. }
+        )
+    }) {
+        return None;
+    }
+    let mut answer = String::new();
+    let mut prev_was_a2ui = false;
+    for block in blocks {
+        match block {
+            ContentBlock::Text { text, .. } => {
+                if prev_was_a2ui
+                    && !text.is_empty()
+                    && !text.starts_with('\n')
+                    && !answer.is_empty()
+                    && !answer.ends_with('\n')
+                {
+                    answer.push('\n');
+                }
+                answer.push_str(text);
+                prev_was_a2ui = false;
+            }
+            ContentBlock::A2ui { .. } => {
+                if let Some(card) = block.a2ui_text_card() {
+                    if !answer.is_empty() && !answer.ends_with('\n') {
+                        answer.push('\n');
+                    }
+                    answer.push_str(&card);
+                    prev_was_a2ui = true;
+                }
+            }
+            _ => {}
         }
     }
     Some(answer)

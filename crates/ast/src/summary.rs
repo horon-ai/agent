@@ -3,6 +3,7 @@
 
 use crate::{Lang, doc_for};
 use ast_grep_core::Node;
+use std::cmp::Reverse;
 
 /// One rendered span of the outline, in ascending line order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,56 +21,63 @@ pub struct Segment {
 /// Returns `None` when the language cannot be parsed or nothing would be
 /// elided, because a summary that is identical to the file is not a summary.
 pub fn summarize(source: &str, lang: Lang, min_body_lines: usize) -> Option<Vec<Segment>> {
-    let doc = doc_for(source, lang).ok()?;
     let total = source.lines().count();
     if total == 0 {
         return None;
     }
-    let mut kept: Vec<(usize, usize)> = vec![(1, total)];
+    let doc = doc_for(source, lang).ok()?;
 
     // Turn each long body into an elided hole. Restricting the walk to the
     // root's named children keeps the outline at item granularity instead of
     // drilling into nested statements.
     let mut holes: Vec<(usize, usize)> = Vec::new();
     collect_holes(doc.root(), total, min_body_lines, &mut holes);
-    // Keep only the outermost holes; a nested hole inside an already elided
-    // body adds nothing.
-    holes.sort();
-    let mut outer: Vec<(usize, usize)> = Vec::new();
-    for hole in holes {
-        if outer.iter().any(|(start, end)| hole.0 >= *start && hole.1 <= *end) {
-            continue;
-        }
-        outer.push(hole);
-    }
-    if outer.is_empty() {
+    if holes.is_empty() {
         return None;
     }
 
-    for (start, end) in &outer {
-        if start > end {
+    // Sorting by `(start, Reverse(end))` places any enclosing hole ahead of
+    // holes nested inside it, so a single `max_end` sweep filters nested holes
+    // and emits alternating kept/elided segments in O(H) after sorting.
+    holes.sort_unstable_by_key(|&(start, end)| (start, Reverse(end)));
+    let mut segments = Vec::with_capacity(holes.len() * 2 + 1);
+    let mut cursor = 1usize;
+    let mut max_end = 0usize;
+    let mut any_elided = false;
+
+    for (start, end) in holes {
+        if start > end || end <= max_end {
             continue;
         }
-        let mut next: Vec<(usize, usize)> = Vec::with_capacity(kept.len() + 1);
-        for (keep_start, keep_end) in kept {
-            if keep_end < *start || keep_start > *end {
-                next.push((keep_start, keep_end));
-                continue;
-            }
-            if keep_start < *start {
-                next.push((keep_start, start - 1));
-            }
-            if keep_end > *end {
-                next.push((end + 1, keep_end));
-            }
+        max_end = end;
+        if cursor < start {
+            segments.push(Segment {
+                kept: true,
+                start_line: cursor,
+                end_line: start - 1,
+            });
         }
-        kept = next;
+        let hole_start = start.max(cursor);
+        if hole_start <= end {
+            segments.push(Segment {
+                kept: false,
+                start_line: hole_start,
+                end_line: end,
+            });
+            any_elided = true;
+            cursor = end + 1;
+        }
     }
 
-    let mut segments = segments_from(kept, outer);
-    segments.retain(|segment| segment.start_line <= segment.end_line);
-    if !segments.iter().any(|segment| !segment.kept) {
+    if !any_elided {
         return None;
+    }
+    if cursor <= total {
+        segments.push(Segment {
+            kept: true,
+            start_line: cursor,
+            end_line: total,
+        });
     }
     Some(segments)
 }
@@ -96,22 +104,4 @@ fn collect_holes(
         }
         collect_holes(child, total, min_body_lines, holes);
     }
-}
-
-fn segments_from(kept: Vec<(usize, usize)>, holes: Vec<(usize, usize)>) -> Vec<Segment> {
-    let mut segments: Vec<Segment> = kept
-        .into_iter()
-        .map(|(start, end)| Segment {
-            kept: true,
-            start_line: start,
-            end_line: end,
-        })
-        .collect();
-    segments.extend(holes.into_iter().map(|(start, end)| Segment {
-        kept: false,
-        start_line: start,
-        end_line: end,
-    }));
-    segments.sort_by_key(|segment| segment.start_line);
-    segments
 }

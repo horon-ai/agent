@@ -1,7 +1,9 @@
 //! Virtual URI dispatch (`agent://`, `artifact://`, `rule://`, `skill://`,
 //! `horon://`, `history://`, `memory://`) and scheme classification for `read`.
 
-use super::{ReadInput, ReadRangeStyle, normalize_read_range, page_text, read_horon, read_memory_url, read_skill};
+use super::{
+    ReadInput, append_pagination_hint, normalize_read_range, page_text, read_horon, read_memory_url, read_skill,
+};
 use crate::tool::read_selector::{Selector, render_range, render_with_selector, split_uri_and_selector};
 use crate::tool::{ToolContext, ToolOutput};
 use anyhow::Result;
@@ -137,35 +139,15 @@ fn read_history_url(params: &ReadInput, ctx: &ToolContext) -> Result<ToolOutput>
     }
 
     let text = render_stored_history(&stored);
-    let (mut output, more, last_line) = if matches!(selector, Selector::None) {
+    let (rendered, range) = if matches!(selector, Selector::None) {
         let range = normalize_read_range(params)?;
-        let rendered = render_range(&text, range.offset, range.limit, false);
-        let more = rendered.more.then(|| {
-            let hint = match range.style {
-                ReadRangeStyle::OffsetLimit => format!("offset={}", rendered.last_line),
-                ReadRangeStyle::StartEnd => format!("start_line={}", rendered.last_line + 1),
-            };
-            format!(
-                "\n... {} more lines (use {} to continue)\n",
-                rendered.total_lines - rendered.last_line,
-                hint
-            )
-        });
-        (rendered.body, more, rendered.last_line)
+        (render_range(&text, range.offset, range.limit, false), Some(range))
     } else {
-        let rendered = render_with_selector(&text, &selector, false)?;
-        let more = rendered.more.then(|| {
-            format!(
-                "\n\n[{} more lines in file. Use :{} to continue]",
-                rendered.total_lines - rendered.last_line,
-                rendered.last_line + 1
-            )
-        });
-        (rendered.body, more, rendered.last_line)
+        (render_with_selector(&text, &selector, false)?, None)
     };
-    if let Some(more) = more {
-        output.push_str(&more);
-    }
+    let last_line = rendered.last_line;
+    let mut output = rendered.body;
+    append_pagination_hint(&mut output, rendered.more, last_line, rendered.total_lines, range);
     if output.is_empty() {
         output.push_str(&format!("(no messages at or after line {last_line})"));
     }

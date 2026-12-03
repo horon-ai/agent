@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, RwLock};
 
 mod listing;
 pub use listing::{GrantView, list, revoke, revoke_all};
@@ -233,13 +234,16 @@ fn workspace_root(working_dir: Option<&Path>) -> Option<PathBuf> {
 /// and one not, still asks.
 pub(crate) fn covered(tool: &str, input: &serde_json::Value, working_dir: Option<&Path>, effects: ToolEffects) -> bool {
     // A zero TTL turns grants off completely, including the read below.
-    if config().tools.approval_grant_ttl_days == 0 {
+    if config().tools.approval_grant_ttl_days == 0 || working_dir.is_none() {
+        return false;
+    }
+    let grants = load_grants();
+    if grants.is_empty() {
         return false;
     }
     let Some(workspace) = workspace_root(working_dir) else {
         return false;
     };
-    let grants = load_grants();
     let now = Timestamp::now();
     if grants.iter().any(|grant| grant.covers_tool(tool, &workspace, now)) {
         return true;
@@ -518,15 +522,35 @@ fn has_separator(pattern: &str) -> bool {
     pattern.contains('/') || pattern.contains(std::path::MAIN_SEPARATOR)
 }
 
+type CompiledRestricted = Result<Arc<[glob::Pattern]>, usize>;
+
+struct RestrictedPatternCache {
+    key: Vec<String>,
+    compiled: CompiledRestricted,
+}
+
+static RESTRICTED_PATTERN_CACHE: LazyLock<RwLock<Option<RestrictedPatternCache>>> = LazyLock::new(|| RwLock::new(None));
+
 /// Compile the configured patterns, reporting the first that cannot be parsed.
 ///
 /// The caller turns an error into "restrict everything": an unreadable
-/// restriction must never mean "no restriction".
-fn compile_restricted(configured: &[String]) -> Result<Vec<glob::Pattern>, usize> {
+/// restriction must never mean "no restriction". Cached by the configured slice
+/// so unchanged `[tools] restricted_paths` are not recompiled on every tool call.
+fn compile_restricted(configured: &[String]) -> CompiledRestricted {
+    if let Some(cached) = RESTRICTED_PATTERN_CACHE
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        && cached.key.as_slice() == configured
+    {
+        return cached.compiled.clone();
+    }
     let mut patterns = Vec::with_capacity(configured.len());
+    let mut compiled = Ok(Arc::<[glob::Pattern]>::from([]));
+    let mut failed = false;
     for (index, pattern) in configured.iter().enumerate() {
         match glob::Pattern::new(pattern) {
-            Ok(compiled) => patterns.push(compiled),
+            Ok(pattern) => patterns.push(pattern),
             Err(error) => {
                 if !WARNED_RESTRICTED_PATTERN.swap(true, Ordering::Relaxed) {
                     crate::logging::warn(&format!(
@@ -534,11 +558,22 @@ fn compile_restricted(configured: &[String]) -> Result<Vec<glob::Pattern>, usize
                          every path will ask"
                     ));
                 }
-                return Err(index);
+                compiled = Err(index);
+                failed = true;
+                break;
             }
         }
     }
-    Ok(patterns)
+    if !failed {
+        compiled = Ok(Arc::from(patterns));
+    }
+    *RESTRICTED_PATTERN_CACHE
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(RestrictedPatternCache {
+        key: configured.to_vec(),
+        compiled: compiled.clone(),
+    });
+    compiled
 }
 
 #[cfg(test)]

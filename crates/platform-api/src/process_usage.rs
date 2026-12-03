@@ -59,6 +59,12 @@ pub struct MachineCapacity {
 /// tree to report. A row naming itself as its own parent (pid 0 on some
 /// systems) never loops, and no tree grows past [`TREE_PROCESS_CAP`].
 pub fn tree_members(roots: &[u32], table: &[(u32, u32)]) -> Vec<Vec<u32>> {
+    if roots.is_empty() {
+        return Vec::new();
+    }
+    if !table.iter().any(|(pid, _)| roots.contains(pid)) {
+        return vec![Vec::new(); roots.len()];
+    }
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut known: HashSet<u32> = HashSet::with_capacity(table.len());
     for &(pid, parent) in table {
@@ -112,20 +118,33 @@ pub struct ProcStat {
 /// The command name in field 2 is parenthesised and may itself contain spaces
 /// and parentheses, so the fields are counted from the last `)`.
 pub fn parse_proc_stat(line: &str) -> Option<ProcStat> {
+    struct Fields<'a> {
+        rest: std::str::SplitWhitespace<'a>,
+        next_number: usize,
+    }
+
+    impl<'a> Fields<'a> {
+        // A field that is missing or not a number makes the whole line unreadable.
+        fn parse<T: std::str::FromStr>(&mut self, number: usize) -> Option<T> {
+            let token = self.rest.nth(number - self.next_number)?;
+            self.next_number = number + 1;
+            let Ok(value) = token.parse::<T>() else {
+                return None;
+            };
+            Some(value)
+        }
+    }
+
     let rest = &line[line.rfind(')')? + 1..];
     // After the name: state is field 3, so index 0 here is field 3.
-    let fields: Vec<&str> = rest.split_whitespace().collect();
-    // A field that is missing or not a number makes the whole line unreadable.
-    fn field<T: std::str::FromStr>(fields: &[&str], number: usize) -> Option<T> {
-        let Ok(value) = fields.get(number - 3)?.parse::<T>() else {
-            return None;
-        };
-        Some(value)
-    }
-    let ppid = field::<u32>(&fields, 4)?;
-    let cpu_ticks = field::<u64>(&fields, 14)?.saturating_add(field::<u64>(&fields, 15)?);
+    let mut fields = Fields {
+        rest: rest.split_whitespace(),
+        next_number: 3,
+    };
+    let ppid = fields.parse::<u32>(4)?;
+    let cpu_ticks = fields.parse::<u64>(14)?.saturating_add(fields.parse::<u64>(15)?);
     // A kernel thread reports a resident size of zero, which is a reading.
-    let rss_pages = field::<i64>(&fields, 24)?;
+    let rss_pages = fields.parse::<i64>(24)?;
     Some(ProcStat {
         ppid,
         cpu_ticks,

@@ -97,9 +97,6 @@ pub use stream_timeout::{
 /// Whether reasoning deltas should be persisted in session history for later
 /// provider context reconstruction.
 ///
-/// Whether reasoning deltas should be persisted in session history for later
-/// provider context reconstruction.
-///
 /// Display is controlled separately by `display.show_thinking`. Persist only
 /// when a provider request builder can safely send the stored block back in
 /// the provider-native shape.
@@ -146,60 +143,6 @@ pub(crate) fn cached_live_models_for_openai_compatible_profile(
     } else {
         Some((models, cache_is_stale))
     }
-}
-
-fn direct_openai_compatible_profile_routes(
-    profile: crate::provider_catalog::OpenAiCompatibleProfile,
-) -> Vec<ModelRoute> {
-    let resolved = crate::provider_catalog::resolve_openai_compatible_profile(profile);
-    let static_models = crate::provider_catalog::openai_compatible_profile_static_models(profile);
-    // Pure read: the catalog scheduler owns refresh cadence, so rendering
-    // routes cannot fan out HTTP requests.
-    let (mut models, from_live_catalog) =
-        if let Some((models, _cache_is_stale)) = cached_live_models_for_openai_compatible_profile(&resolved) {
-            (models, true)
-        } else {
-            let mut models = static_models;
-            if models.is_empty()
-                && let Some(default_model) = resolved.default_model.as_ref()
-                && !default_model.trim().is_empty()
-            {
-                models.push(default_model.trim().to_string());
-            }
-            (models, false)
-        };
-
-    let provider = resolved.display_name.clone();
-    let api_method = format!("openai-compatible:{}", resolved.id);
-    let detail = if from_live_catalog {
-        resolved.api_base.clone()
-    } else if resolved.api_base.trim().is_empty() {
-        "fallback: static provider model list".to_string()
-    } else {
-        format!("{}; fallback: static provider model list", resolved.api_base)
-    };
-
-    let mut routes = Vec::new();
-    for model in models.drain(..) {
-        if !is_listable_model_name(&model)
-            || !crate::provider_catalog::openai_compatible_profile_model_supports_chat(&resolved.id, &model)
-            || routes.iter().any(|route: &ModelRoute| route.model == model)
-        {
-            continue;
-        }
-
-        routes.push(ModelRoute {
-            model,
-            provider: provider.clone(),
-            api_method: api_method.clone(),
-            available: true,
-            detail: detail.clone(),
-            usage: None,
-            cheapness: None,
-        });
-    }
-
-    routes
 }
 
 use self::dispatch::CompletionMode;
@@ -265,7 +208,7 @@ pub struct MultiProvider {
     /// explicitly so pickers never see stale routes after a switch.
     /// Unique configuration lineage, preserved only by equivalent forks.
     catalog_scope: u64,
-    routes_memo: Mutex<Option<RoutesMemoEntry>>,
+    routes_memo: Mutex<Option<Arc<RoutesMemoEntry>>>,
     /// Number of model-catalog prefetches launched by the latest auth refresh.
     /// Shared by forks so the server can wait for real work rather than sleeping
     /// through a fixed quiet period after login.
@@ -423,7 +366,8 @@ impl MultiProvider {
 
         let active_profile_id = ProviderRegistry::new(self).active_compatible_profile_id();
         let mut fallback: Option<String> = None;
-        for route in self.fresh_routes_memo_entry().routes {
+        let entry = self.fresh_routes_memo_entry();
+        for route in &entry.routes {
             if !route.available || route.model != model {
                 continue;
             }
@@ -1009,15 +953,16 @@ impl Provider for MultiProvider {
     }
 
     fn available_models_display(&self) -> Vec<String> {
-        self.fresh_routes_memo_entry().listable_models
+        self.fresh_routes_memo_entry().listable_models.clone()
     }
 
     fn ready_models_display(&self) -> Option<Vec<String>> {
-        self.peek_fresh_routes_memo_entry().map(|entry| entry.listable_models)
+        self.peek_fresh_routes_memo_entry()
+            .map(|entry| entry.listable_models.clone())
     }
 
     fn model_routes(&self) -> Vec<ModelRoute> {
-        self.fresh_routes_memo_entry().routes
+        self.fresh_routes_memo_entry().routes.clone()
     }
 
     async fn prefetch_models(&self) -> Result<()> {

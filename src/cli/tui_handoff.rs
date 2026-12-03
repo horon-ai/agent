@@ -92,12 +92,15 @@ pub(crate) fn decide(
 /// The decision for this process: its own terminal state, environment, and
 /// sibling binary.
 pub(crate) fn decide_for_process() -> Handoff {
-    decide(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        std::env::var_os(DISABLE_ENV).is_some(),
-        locate_tui().as_deref(),
-    )
+    let stdin_is_terminal = std::io::stdin().is_terminal();
+    let stdout_is_terminal = std::io::stdout().is_terminal();
+    if !stdin_is_terminal || !stdout_is_terminal {
+        return Handoff::Headless(HeadlessReason::NotATerminal);
+    }
+    if std::env::var_os(DISABLE_ENV).is_some() {
+        return Handoff::Headless(HeadlessReason::DisabledByEnv);
+    }
+    decide(true, true, false, locate_tui().as_deref())
 }
 
 /// The interactive client this process hands over to.
@@ -129,13 +132,15 @@ fn locate_tui() -> Option<PathBuf> {
 
 /// The client beside the binary an installed channel points at.
 fn installed_tui() -> Option<PathBuf> {
-    [crate::build::current_binary_path(), crate::build::stable_binary_path()]
-        .into_iter()
-        .find_map(|channel| match channel.map(std::fs::canonicalize) {
+    fn channel_tui<E>(channel: Result<PathBuf, E>) -> Option<PathBuf> {
+        match channel.map(std::fs::canonicalize) {
             Ok(Ok(real)) => sibling_tui(Some(&real)),
             // An unset or dangling channel has no client to offer.
             Ok(Err(_)) | Err(_) => None,
-        })
+        }
+    }
+
+    channel_tui(crate::build::current_binary_path()).or_else(|| channel_tui(crate::build::stable_binary_path()))
 }
 
 /// The first `horon-tui` file in the directories of `path`.

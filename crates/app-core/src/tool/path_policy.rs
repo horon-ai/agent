@@ -139,18 +139,44 @@ fn enforce_with_containment(
     ctx: &ToolContext,
     containment_applies: impl FnOnce() -> bool,
 ) -> anyhow::Result<()> {
-    if let Some(deny) = session_path_policy(&ctx.session_id) {
-        for path in resolved_paths(tool, input, ctx) {
-            if let Some(reason) = deny(&path) {
+    let deny = session_path_policy(&ctx.session_id);
+    let check_boundary = is_mutating_file_tool(tool) && ctx.working_dir.is_some() && containment_applies();
+    if deny.is_none() && !check_boundary {
+        return Ok(());
+    }
+    let paths = resolved_paths(tool, input, ctx);
+    if let Some(deny) = deny {
+        for path in &paths {
+            if let Some(reason) = deny(path) {
                 return Err(anyhow::anyhow!("Tool call blocked by path policy: {reason}"));
             }
         }
     }
-    if is_mutating_file_tool(tool)
-        && let Some(working_dir) = ctx.working_dir.as_deref()
-        && containment_applies()
+    if check_boundary && let Some(working_dir) = ctx.working_dir.as_deref() {
+        enforce_workspace_write_boundary(tool, &paths, Some(input), ctx, working_dir)?;
+    }
+    Ok(())
+}
+
+/// Refuse `tool` for a single `path` without building a temporary JSON payload.
+#[allow(dead_code)] // Consumed by Wave 2 callers (read_skill, ast_tools, read_sqlite, read_archive).
+pub(crate) fn enforce_path(tool: &str, path: &Path, ctx: &ToolContext) -> anyhow::Result<()> {
+    if path.to_str().is_some_and(is_local_uri) {
+        return Ok(());
+    }
+    let deny = session_path_policy(&ctx.session_id);
+    let check_boundary = is_mutating_file_tool(tool) && ctx.working_dir.is_some() && workspace_containment_applies();
+    if deny.is_none() && !check_boundary {
+        return Ok(());
+    }
+    let resolved = ctx.resolve_path(path);
+    if let Some(deny) = deny
+        && let Some(reason) = deny(&resolved)
     {
-        enforce_workspace_write_boundary(tool, input, ctx, working_dir)?;
+        return Err(anyhow::anyhow!("Tool call blocked by path policy: {reason}"));
+    }
+    if check_boundary && let Some(working_dir) = ctx.working_dir.as_deref() {
+        enforce_workspace_write_boundary(tool, std::slice::from_ref(&resolved), None, ctx, working_dir)?;
     }
     Ok(())
 }
@@ -167,6 +193,10 @@ fn canonical_or_normalized(path: &Path) -> PathBuf {
 }
 
 fn resolve_target_realpath(path: &Path) -> std::io::Result<PathBuf> {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return Ok(real);
+    }
+
     use std::collections::VecDeque;
     use std::path::Component;
 
@@ -273,16 +303,20 @@ fn delete_patch_paths(patch: &str) -> Vec<&str> {
 
 fn enforce_workspace_write_boundary(
     tool: &str,
-    input: &Value,
+    candidates: &[PathBuf],
+    input: Option<&Value>,
     ctx: &ToolContext,
     working_dir: &Path,
 ) -> anyhow::Result<()> {
+    if candidates.is_empty() {
+        return Ok(());
+    }
     let mut allowed_roots = vec![canonical_or_normalized(working_dir)];
     for extra in super::session_additional_dirs(&ctx.session_id) {
         allowed_roots.push(canonical_or_normalized(&extra));
     }
     let protected_deletes: Vec<PathBuf> = if tool == "apply_patch"
-        && let Some(patch) = input.get("patch_text").and_then(Value::as_str)
+        && let Some(patch) = input.and_then(|value| value.get("patch_text")).and_then(Value::as_str)
     {
         delete_patch_paths(patch)
             .into_iter()
@@ -295,11 +329,11 @@ fn enforce_workspace_write_boundary(
         Vec::new()
     };
 
-    for candidate in resolved_paths(tool, input, ctx) {
-        if protected_deletes.iter().any(|protected| protected == &candidate) {
+    for candidate in candidates {
+        if protected_deletes.iter().any(|protected| protected == candidate) {
             continue;
         }
-        let real_target = resolve_target_realpath(&candidate).map_err(|err| {
+        let real_target = resolve_target_realpath(candidate).map_err(|err| {
             anyhow::anyhow!(
                 "Refusing {tool} for {} (cannot resolve path safely: {err})",
                 candidate.display()
@@ -414,9 +448,22 @@ pub(crate) fn touched_paths(input: &Value, ctx: &ToolContext) -> Vec<(&'static s
         }
     }
     if let Some(patch) = object.get("patch_text").and_then(Value::as_str) {
-        for path in patch_paths(patch) {
-            if !touched.iter().any(|(_, existing)| *existing == resolve(path)) {
-                touched.push(("patch", resolve(path)));
+        let patch_entries = patch_paths(patch);
+        if touched.len() + patch_entries.len() > 8 {
+            let mut seen: std::collections::HashSet<PathBuf> =
+                touched.iter().map(|(_, existing)| existing.clone()).collect();
+            for path in patch_entries {
+                let resolved = resolve(path);
+                if seen.insert(resolved.clone()) {
+                    touched.push(("patch", resolved));
+                }
+            }
+        } else {
+            for path in patch_entries {
+                let resolved = resolve(path);
+                if !touched.iter().any(|(_, existing)| *existing == resolved) {
+                    touched.push(("patch", resolved));
+                }
             }
         }
     }

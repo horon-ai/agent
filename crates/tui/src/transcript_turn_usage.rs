@@ -76,6 +76,12 @@ impl Turn {
                 let first = self.call.map_or(now, |(first, _)| first);
                 self.call = Some((first, now));
             }
+            other => self.observe_without_clock(other),
+        }
+    }
+
+    fn observe_without_clock(&mut self, event: &ApiEvent) {
+        match event {
             // An empty replacement retracts the attempt that was streaming, so
             // the retry is timed from its own first token.
             ApiEvent::TextReplace { text, .. } if text.is_empty() => self.call = None,
@@ -165,9 +171,20 @@ impl Transcript {
 
     /// Add one live event to the turn being measured.
     pub fn measure_turn(&mut self, event: &ApiEvent) {
-        self.measure_turn_at(event, Instant::now());
+        let Some(turn) = self.turn.as_mut() else {
+            return;
+        };
+        if matches!(
+            event,
+            ApiEvent::TextDelta { .. } | ApiEvent::ReasoningDelta { .. } | ApiEvent::ToolInputDelta { .. }
+        ) {
+            turn.observe(event, Instant::now());
+        } else {
+            turn.observe_without_clock(event);
+        }
     }
 
+    #[cfg(test)]
     pub(crate) fn measure_turn_at(&mut self, event: &ApiEvent, now: Instant) {
         if let Some(turn) = self.turn.as_mut() {
             turn.observe(event, now);

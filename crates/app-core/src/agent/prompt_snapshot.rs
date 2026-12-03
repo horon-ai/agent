@@ -73,17 +73,12 @@ impl Agent {
     /// root so per-repo skills are session-scoped, immediately visible, and
     /// never leak across sessions (issue #457).
     pub(super) fn session_skills_snapshot(&self) -> std::sync::Arc<crate::skill::SkillRegistry> {
-        let global = self
-            .registry
-            .skills()
-            .try_read()
-            .map(|skills| std::sync::Arc::new(skills.clone()))
-            .unwrap_or_else(|_| self.skills.clone());
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
-        std::sync::Arc::new(crate::skill::SkillRegistry::effective_for_working_dir(
-            &global,
-            working_dir,
-        ))
+        let effective = match self.registry.skills().try_read() {
+            Ok(skills) => crate::skill::SkillRegistry::effective_for_working_dir(&skills, working_dir),
+            Err(_) => crate::skill::SkillRegistry::effective_for_working_dir(&self.skills, working_dir),
+        };
+        std::sync::Arc::new(effective)
     }
 
     /// The skills this turn may use: the authored ones plus the packages'.
@@ -185,12 +180,22 @@ impl Agent {
     }
 
     /// The index rows, or `None` while the index has not been built.
+    #[cfg(test)]
     pub(super) fn listed_tools_rows(&self) -> Option<Vec<(String, String)>> {
         self.listed_tools_index
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
             .map(|index| index.rows.clone())
+    }
+
+    /// Whether the stored index names `mcp_search`, without cloning its rows.
+    pub(super) fn listed_tools_names_mcp_surface(&self) -> Option<bool> {
+        self.listed_tools_index
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|index| index.names_mcp_surface)
     }
 
     /// The rendered index section, when this session lists any tool.
@@ -210,6 +215,26 @@ impl Agent {
         drop(slot);
         logging::warn("listed tools index not built before prompt");
         None
+    }
+
+    /// Cached hash, byte length, and count of eager tools for a locked
+    /// `Arc<[ToolDefinition]>` snapshot.
+    pub(super) fn eager_tools_signature(&self, tools: &Arc<[ToolDefinition]>) -> EagerToolsSignature {
+        let mut cache = self
+            .eager_tools_signature_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = cache.as_ref()
+            && std::ptr::eq(cached.tools.as_ptr(), Arc::as_ptr(tools))
+        {
+            return cached.signature;
+        }
+        let signature = compute_eager_tools_signature(tools);
+        *cache = Some(EagerToolsSignatureCache {
+            tools: Arc::downgrade(tools),
+            signature,
+        });
+        signature
     }
 
     /// Token estimate of the system prompt for the prefix log line.
@@ -242,16 +267,46 @@ impl Agent {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct EagerToolsSignature {
+    pub(crate) hash: u64,
+    pub(crate) json_chars: usize,
+    pub(crate) count: usize,
+}
+
+pub(crate) struct EagerToolsSignatureCache {
+    tools: std::sync::Weak<[ToolDefinition]>,
+    signature: EagerToolsSignature,
+}
+
+pub(crate) fn compute_eager_tools_signature(tools: &[ToolDefinition]) -> EagerToolsSignature {
+    let eager_tools: Vec<_> = tools.iter().filter(|tool| !tool.defer_loading).collect();
+    let (hash, json_chars) = super::stable_hash::stable_hash_and_json_len(&eager_tools);
+    EagerToolsSignature {
+        hash,
+        json_chars,
+        count: eager_tools.len(),
+    }
+}
+
 /// The listed-tools index of a session: its rows and the prompt section
 /// rendered from them when they were stored.
 pub(crate) struct ListedToolsIndex {
+    #[cfg(test)]
     pub(super) rows: Vec<(String, String)>,
+    pub(super) names_mcp_surface: bool,
     pub(super) section: Option<String>,
 }
 
 impl ListedToolsIndex {
     pub(super) fn new(rows: Vec<(String, String)>) -> Self {
+        let names_mcp_surface = rows.iter().any(|(name, _)| name == "mcp_search");
         let section = crate::prompt::build_additional_tools_section(&rows);
-        Self { rows, section }
+        Self {
+            #[cfg(test)]
+            rows,
+            names_mcp_surface,
+            section,
+        }
     }
 }

@@ -89,9 +89,11 @@ pub fn purge_session_state(session_id: &str) -> Result<PurgeReport> {
     targets.push((home.join("active_pids").join(session_id), false));
     targets.push((home.join("streaming_pids").join(session_id), false));
     targets.push((home.join("internal_pids").join(session_id), false));
-    targets.push((home.join("context-notes").join(format!("{session_id}.md")), false));
+    let context_notes_path = home.join("context-notes").join(format!("{session_id}.md"));
+    let spawn_context_path = home.join("spawn-context").join(format!("{session_id}.md"));
+    targets.push((context_notes_path.clone(), false));
     // The shared context a spawn gave the session, and the backup of a rewrite.
-    targets.push((home.join("spawn-context").join(format!("{session_id}.md")), false));
+    targets.push((spawn_context_path.clone(), false));
     targets.push((home.join("spawn-context").join(format!("{session_id}.bak")), false));
     targets.push((home.join("durable-runtime").join(session_id), true));
     targets.push((home.join("failover-budget").join(format!("{session_id}.json")), false));
@@ -109,7 +111,14 @@ pub fn purge_session_state(session_id: &str) -> Result<PurgeReport> {
     targets.push((home.join("sessions/.catalog.dirty").join(session_id), false));
 
     for (path, directory) in targets {
-        if remove_target(&path, directory)? {
+        let result = remove_target(&path, directory);
+        if path == context_notes_path {
+            crate::context_notes::invalidate_path(&path);
+        } else if path == spawn_context_path {
+            crate::spawn_context::invalidate_path(&path);
+            crate::spawn_context::clear_refused(session_id);
+        }
+        if result? {
             report.removed.push(path);
         }
     }

@@ -108,24 +108,29 @@ where
     CLIENT_TERMINAL_ENV.scope(env, future).await
 }
 
-/// The configured commands for `event`, in declaration order.
-pub fn hook_commands(event: &str) -> Vec<String> {
-    if hooks_suppressed() {
-        return Vec::new();
-    }
+fn raw_hook_commands(event: &str) -> Option<&'static crate::config::HookCommands> {
     let hooks = &crate::config::config().hooks;
-    let raw = match event {
+    match event {
         "turn_start" => hooks.turn_start.as_ref(),
         "turn_end" => hooks.turn_end.as_ref(),
         "session_start" => hooks.session_start.as_ref(),
         "session_end" => hooks.session_end.as_ref(),
+        "pre_tool_transform" => hooks.pre_tool_transform.as_ref(),
         "pre_tool" => hooks.pre_tool.as_ref(),
         "post_tool" => hooks.post_tool.as_ref(),
         "post_tool_feedback" => hooks.post_tool_feedback.as_ref(),
         "pre_request" => hooks.pre_request.as_ref(),
         _ => None,
-    };
-    raw.into_iter()
+    }
+}
+
+/// The configured commands for `event`, in declaration order.
+pub fn hook_commands(event: &str) -> Vec<String> {
+    if hooks_suppressed() {
+        return Vec::new();
+    }
+    raw_hook_commands(event)
+        .into_iter()
         .flat_map(|commands| commands.iter())
         .map(str::trim)
         .filter(|command| !command.is_empty())
@@ -138,10 +143,16 @@ pub fn hook_command(event: &str) -> Option<String> {
     hook_commands(event).into_iter().next()
 }
 
-/// Whether a hook is configured for `event`. Cheap; used by hot paths to
-/// skip payload construction entirely when no hook is set.
+/// Whether a hook is configured for `event`. Allocation-free; used by hot paths
+/// to skip payload construction and locking when no hook is set.
 pub fn hook_configured(event: &str) -> bool {
-    !hook_commands(event).is_empty()
+    if hooks_suppressed() {
+        return false;
+    }
+    raw_hook_commands(event)
+        .into_iter()
+        .flat_map(|commands| commands.iter())
+        .any(|command| !command.trim().is_empty())
 }
 
 /// The package observation event one lifecycle hook name corresponds to.
@@ -167,19 +178,7 @@ pub fn observation_event(event: &str) -> Option<horon_agent_extension_types::Obs
 /// replacement JSON object to stdout. Invalid output, errors, and timeouts
 /// fail open and leave the current input untouched.
 pub async fn transform_tool_input(session_id: &str, working_dir: Option<&str>, tool_name: &str, input: Value) -> Value {
-    if hooks_suppressed() {
-        return input;
-    }
-    let commands: Vec<String> = crate::config::config()
-        .hooks
-        .pre_tool_transform
-        .as_ref()
-        .into_iter()
-        .flat_map(|commands| commands.iter())
-        .map(str::trim)
-        .filter(|command| !command.is_empty())
-        .map(str::to_owned)
-        .collect();
+    let commands = hook_commands("pre_tool_transform");
     if commands.is_empty() {
         return input;
     }

@@ -730,6 +730,9 @@ pub struct Look<'a> {
     pub symbols: Symbols,
 }
 
+/// Static spaces for popup column and right-edge padding without heap allocation.
+const POPUP_SPACES: &str = "                                                                                                                                ";
+
 /// The popup's rows as drawn: one line per command, cut to `width` cells.
 ///
 /// Each line is padded to the full width so the row clears whatever the frame
@@ -745,8 +748,10 @@ pub fn popup_lines(
     look: Look<'_>,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
-    let visible: Vec<&Entry> = entries.iter().skip(first).take(count).collect();
-    let labels: Vec<String> = visible.iter().map(|entry| entry.label()).collect();
+    let start = first.min(entries.len());
+    let end = start.saturating_add(count).min(entries.len());
+    let visible = &entries[start..end];
+    let labels: Vec<String> = visible.iter().map(Entry::label).collect();
     let label_width = labels
         .iter()
         .map(|label| UnicodeWidthStr::width(label.as_str()))
@@ -755,12 +760,14 @@ pub fn popup_lines(
     // The marker and the space after it, which every row spends so the names
     // line up whether or not the row is chosen.
     let lead = usize::from(look.symbols.prompt_marker_width()) + 1;
+    let mut emphasise: Vec<usize> = Vec::new();
     visible
         .iter()
         .enumerate()
         .map(|(offset, entry)| {
-            let chosen = first + offset == selected;
-            let mut body = String::with_capacity(lead + labels[offset].len() + entry.description.len());
+            let chosen = start + offset == selected;
+            let gap = label_width.saturating_sub(UnicodeWidthStr::width(labels[offset].as_str())) + GAP;
+            let mut body = String::with_capacity(lead + labels[offset].len() + gap + entry.description.len());
             if chosen {
                 // A value row is not the prompt: its marker differs from the
                 // input line's so the two never read alike.
@@ -770,21 +777,25 @@ pub fn popup_lines(
                     look.symbols.prompt_marker
                 });
             } else {
-                body.push_str(&" ".repeat(lead - 1));
+                for _ in 0..lead - 1 {
+                    body.push(' ');
+                }
             }
             body.push(' ');
             body.push_str(&labels[offset]);
-            body.push_str(
-                &" ".repeat(label_width.saturating_sub(UnicodeWidthStr::width(labels[offset].as_str())) + GAP),
-            );
+            for _ in 0..gap {
+                body.push(' ');
+            }
             body.push_str(&entry.description);
             // A command's label starts with `/` and the name the matcher saw
             // follows it; a path is drawn as the matcher saw it.
-            let shift = lead + usize::from(!matches!(entry.group, Group::Path | Group::Argument));
-            let emphasise: Vec<usize> = match crate::fuzzy::find(look.needle, entry.name.as_str()) {
-                Some(found) => found.positions.iter().map(|position| position + shift).collect(),
-                None => Vec::new(),
-            };
+            emphasise.clear();
+            if !look.needle.is_empty()
+                && let Some(found) = crate::fuzzy::find(look.needle, entry.name.as_str())
+            {
+                let shift = lead + usize::from(!matches!(entry.group, Group::Path | Group::Argument));
+                emphasise.extend(found.positions.into_iter().map(|position| position + shift));
+            }
             let style = if chosen {
                 Style::default()
                     .fg(theme.prompt.prompt_border)
@@ -805,7 +816,7 @@ pub fn popup_lines(
 /// so a wide glyph is never split in half. Runs of like characters share one
 /// span, so a row without an emphasis stays a single span.
 fn marked_fit(text: &str, emphasised: &[usize], width: usize, style: Style, mark: Style) -> Vec<Span<'static>> {
-    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut spans: Vec<Span<'static>> = Vec::with_capacity(4);
     let mut run = String::new();
     let mut run_marked = false;
     let mut used = 0;
@@ -815,7 +826,7 @@ fn marked_fit(text: &str, emphasised: &[usize], width: usize, style: Style, mark
             break;
         }
         used += cell;
-        let marked = emphasised.binary_search(&index).is_ok();
+        let marked = !emphasised.is_empty() && emphasised.binary_search(&index).is_ok();
         if !run.is_empty() && marked != run_marked {
             spans.push(Span::styled(
                 std::mem::take(&mut run),
@@ -829,7 +840,12 @@ fn marked_fit(text: &str, emphasised: &[usize], width: usize, style: Style, mark
         spans.push(Span::styled(run, if run_marked { mark } else { style }));
     }
     if used < width {
-        spans.push(Span::styled(" ".repeat(width - used), style));
+        let pad = width - used;
+        if pad <= POPUP_SPACES.len() {
+            spans.push(Span::styled(&POPUP_SPACES[..pad], style));
+        } else {
+            spans.push(Span::styled(" ".repeat(pad), style));
+        }
     }
     spans
 }

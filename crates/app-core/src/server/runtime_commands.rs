@@ -233,7 +233,9 @@ pub(super) async fn execute(
         // Answered from the notes registry rather than the agent, so the server
         // routes this one before taking the agent lock.
         RuntimeCommand::Observations => return crate::server::session_notes::command(agent.session_id(), args),
-        RuntimeCommand::Resources => return super::session_resources::command_resources(agent.session_id(), args),
+        RuntimeCommand::Resources => {
+            return super::session_resources::command_resources(agent.session_id(), args).await;
+        }
         RuntimeCommand::Goal => {
             let [budget, title @ ..] = args else {
                 bail!("Usage: /goal <token-budget> <objective>");

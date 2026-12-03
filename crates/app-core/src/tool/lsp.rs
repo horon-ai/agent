@@ -510,13 +510,22 @@ fn resolve_position(
 }
 
 fn render_locations(locations: &[horon_agent_lsp::Location], base: &Path) -> String {
+    let mut cache: std::collections::HashMap<&Path, (String, Option<String>)> = std::collections::HashMap::new();
     let mut lines: Vec<String> = locations
         .iter()
         .map(|location| {
-            let display = display_path(&location.path, base);
-            match source_line(&location.path, location.line) {
-                Some(text) if !text.is_empty() => {
-                    format!("{display}:{}:{}: {text}", location.line, location.column)
+            let (display, text) = cache.entry(location.path.as_path()).or_insert_with(|| {
+                (
+                    display_path(&location.path, base),
+                    std::fs::read_to_string(&location.path).ok(),
+                )
+            });
+            match text
+                .as_deref()
+                .and_then(|src| source_line_from_text(src, location.line))
+            {
+                Some(snippet) if !snippet.is_empty() => {
+                    format!("{display}:{}:{}: {snippet}", location.line, location.column)
                 }
                 _ => format!("{display}:{}:{}", location.line, location.column),
             }
@@ -528,28 +537,35 @@ fn render_locations(locations: &[horon_agent_lsp::Location], base: &Path) -> Str
 }
 
 fn render_symbols(symbols: &[horon_agent_lsp::Symbol], depth: usize, output: &mut String) {
+    const SPACES: &str = "                                ";
     for symbol in symbols {
-        output.push_str(&format!(
-            "{}{}: {} ({})\n",
-            "  ".repeat(depth),
-            symbol.line,
-            symbol.name,
-            symbol.kind
-        ));
+        let mut rem = depth * 2;
+        while rem > 0 {
+            let chunk = rem.min(SPACES.len());
+            output.push_str(&SPACES[..chunk]);
+            rem -= chunk;
+        }
+        let wrote = std::fmt::Write::write_fmt(
+            output,
+            format_args!("{}: {} ({})\n", symbol.line, symbol.name, symbol.kind),
+        );
+        debug_assert!(wrote.is_ok());
         render_symbols(&symbol.children, depth + 1, output);
     }
 }
 
-fn source_line(path: &Path, line: u32) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
+fn source_line_from_text(text: &str, line: u32) -> Option<std::borrow::Cow<'_, str>> {
     let source = text.lines().nth(line.checked_sub(1)? as usize)?;
     let trimmed = source.trim();
-    if trimmed.chars().count() <= MAX_LINE_CHARS {
-        return Some(trimmed.to_string());
+    match trimmed.char_indices().nth(MAX_LINE_CHARS) {
+        None => Some(std::borrow::Cow::Borrowed(trimmed)),
+        Some((byte_idx, _)) => {
+            let mut clipped = String::with_capacity(byte_idx + '…'.len_utf8());
+            clipped.push_str(&trimmed[..byte_idx]);
+            clipped.push('…');
+            Some(std::borrow::Cow::Owned(clipped))
+        }
     }
-    let mut clipped: String = trimmed.chars().take(MAX_LINE_CHARS).collect();
-    clipped.push('…');
-    Some(clipped)
 }
 
 fn display_path(path: &Path, base: &Path) -> String {

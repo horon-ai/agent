@@ -357,6 +357,9 @@ fn cut_row(row: Line<'static>, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
+/// Static spaces for right-aligning detail columns without heap allocation.
+const PAD_SPACES: &str = "                                                                                                                                ";
+
 /// One row as it is drawn: the label, the marker for the row in force, and the
 /// second column.
 ///
@@ -379,17 +382,18 @@ fn row_line(row: &Row, chosen: bool, filter: &str, theme: &Theme, symbols: Symbo
     // the input line's prompt. It is drawn even where the theme's selection
     // background is not: a terminal without colour or with the `ascii` symbols
     // still shows which row `enter` would take.
-    let mark = if chosen {
-        symbols.value_marker.to_string()
-    } else {
-        " ".repeat(symbols.value_marker.chars().count())
+    let lead: std::borrow::Cow<'static, str> = match (chosen, symbols.value_marker) {
+        (true, "▸") => std::borrow::Cow::Borrowed(" ▸ "),
+        (true, ">") => std::borrow::Cow::Borrowed(" > "),
+        (false, "▸" | ">") => std::borrow::Cow::Borrowed("   "),
+        (true, marker) => std::borrow::Cow::Owned(format!(" {marker} ")),
+        (false, marker) => std::borrow::Cow::Owned(" ".repeat(marker.chars().count() + 2)),
     };
-    let lead = format!(" {mark} ");
-    let lead_width = UnicodeWidthStr::width(lead.as_str());
+    let lead_width = UnicodeWidthStr::width(lead.as_ref());
     let pinned = if row.pinned { " (pinned)" } else { "" };
-    let pinned_width = UnicodeWidthStr::width(pinned);
+    let pinned_width = if row.pinned { 9 } else { 0 };
     let current = if row.current { " (current)" } else { "" };
-    let current_width = UnicodeWidthStr::width(current);
+    let current_width = if row.current { 10 } else { 0 };
     let available = usize::from(width).saturating_sub(lead_width);
     let name_room = available.saturating_sub(pinned_width + current_width);
     let detail_width = UnicodeWidthStr::width(row.detail.as_str());
@@ -399,12 +403,24 @@ fn row_line(row: &Row, chosen: bool, filter: &str, theme: &Theme, symbols: Symbo
         None
     };
     let label_room = column.map_or(name_room, |column| name_room - column);
-    let label = truncate_cells(&row.label, label_room);
+    let full_label_width = if row.label.is_ascii() {
+        row.label.len()
+    } else {
+        UnicodeWidthStr::width(row.label.as_str())
+    };
+    let (label, label_width): (std::borrow::Cow<'_, str>, usize) = if full_label_width <= label_room {
+        (std::borrow::Cow::Borrowed(row.label.as_str()), full_label_width)
+    } else {
+        let cut = truncate_cells(&row.label, label_room);
+        let cut_width = UnicodeWidthStr::width(cut.as_str());
+        (std::borrow::Cow::Owned(cut), cut_width)
+    };
     // The emphasis is what makes a fuzzy hit legible: `mdl` and `model` both
     // land on `model`, and the underline says which characters the filter used.
-    let matched = fuzzy::find(filter, &row.label);
-    let mut spans = vec![Span::styled(lead, Style::default().fg(theme.core.accent))];
-    spans.extend(label_spans(&label, matched.as_ref(), base));
+    let matched = (!filter.is_empty()).then(|| fuzzy::find(filter, &row.label)).flatten();
+    let mut spans = Vec::with_capacity(6);
+    spans.push(Span::styled(lead, Style::default().fg(theme.core.accent)));
+    push_label_spans(&mut spans, label, matched.as_ref(), base);
     if row.pinned {
         spans.push(Span::styled(pinned, Style::default().fg(theme.core.accent)));
     }
@@ -414,9 +430,13 @@ fn row_line(row: &Row, chosen: bool, filter: &str, theme: &Theme, symbols: Symbo
     if column.is_some() {
         // The pad is what puts the second column on the right edge; it
         // carries the row's own style so a selected row stays one block.
-        let used = lead_width + UnicodeWidthStr::width(label.as_str()) + pinned_width + current_width + detail_width;
+        let used = lead_width + label_width + pinned_width + current_width + detail_width;
         let pad = usize::from(width).saturating_sub(used);
-        spans.push(Span::styled(" ".repeat(pad), base));
+        if pad <= PAD_SPACES.len() {
+            spans.push(Span::styled(&PAD_SPACES[..pad], base));
+        } else {
+            spans.push(Span::styled(" ".repeat(pad), base));
+        }
         let detail = if chosen {
             base
         } else {
@@ -427,22 +447,27 @@ fn row_line(row: &Row, chosen: bool, filter: &str, theme: &Theme, symbols: Symbo
     Line::from(spans)
 }
 
-/// The label split at the characters the filter matched.
+/// Append the label split at the characters the filter matched.
 ///
 /// The matched characters carry the row's style plus bold and underline, so
 /// the mark survives a terminal that renders no colour. `label` is the label
 /// already cut to the pane, and the positions are character indices into the
 /// whole label; cutting keeps a prefix, so the indices still line up.
-fn label_spans(label: &str, matched: Option<&Match>, base: Style) -> Vec<Span<'static>> {
+fn push_label_spans(
+    spans: &mut Vec<Span<'static>>,
+    label: std::borrow::Cow<'_, str>,
+    matched: Option<&Match>,
+    base: Style,
+) {
     let positions: &[usize] = match matched {
         Some(found) => &found.positions,
         None => &[],
     };
     if positions.is_empty() {
-        return vec![Span::styled(label.to_string(), base)];
+        spans.push(Span::styled(label.into_owned(), base));
+        return;
     }
     let emphasis = base.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-    let mut spans: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
     let mut run_matched: Option<bool> = None;
     for (index, character) in label.chars().enumerate() {
@@ -460,5 +485,4 @@ fn label_spans(label: &str, matched: Option<&Match>, base: Style) -> Vec<Span<'s
         let style = if previous { emphasis } else { base };
         spans.push(Span::styled(run, style));
     }
-    spans
 }

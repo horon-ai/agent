@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::sync::LazyLock;
 
 include!(concat!(env!("OUT_DIR"), "/horon_agent_docs.rs"));
 
@@ -40,10 +40,13 @@ fn default_action() -> String {
 }
 
 #[derive(Debug)]
-struct Section<'a> {
-    path: &'a str,
+struct Section {
+    path: &'static str,
+    path_lower: String,
     heading: String,
+    heading_lower: String,
     body: String,
+    body_lower: String,
 }
 
 #[async_trait]
@@ -143,21 +146,36 @@ pub(crate) fn document(reference: &str) -> Result<Option<(&'static str, &'static
     if reference.is_empty() {
         return Ok(None);
     }
-    let path = match reference.get(..5) {
-        Some(head) if head.eq_ignore_ascii_case("docs/") => reference.to_string(),
-        _ => format!("docs/{reference}"),
+    let rel = match reference.get(..5) {
+        Some(head) if head.eq_ignore_ascii_case("docs/") => &reference[5..],
+        _ => reference,
     };
-    let candidates = [path.clone(), format!("{path}.md")];
-    let found = candidates.iter().find_map(|candidate| {
-        HORON_AGENT_DOCS
-            .iter()
-            .find(|(path, _)| *path == candidate.as_str())
-            .or_else(|| {
-                HORON_AGENT_DOCS
-                    .iter()
-                    .find(|(path, _)| path.eq_ignore_ascii_case(candidate))
-            })
-    });
+    let find_exact = |with_md: bool| {
+        HORON_AGENT_DOCS.iter().find(|(path, _)| {
+            let addr = address(path);
+            if with_md {
+                addr.strip_suffix(".md") == Some(rel)
+            } else {
+                addr == rel
+            }
+        })
+    };
+    let find_icase = |with_md: bool| {
+        HORON_AGENT_DOCS.iter().find(|(path, _)| {
+            let addr = address(path);
+            if with_md {
+                addr.len() == rel.len() + 3
+                    && addr[..rel.len()].eq_ignore_ascii_case(rel)
+                    && addr[rel.len()..].eq_ignore_ascii_case(".md")
+            } else {
+                addr.eq_ignore_ascii_case(rel)
+            }
+        })
+    };
+    let found = find_exact(false)
+        .or_else(|| find_icase(false))
+        .or_else(|| find_exact(true))
+        .or_else(|| find_icase(true));
     match found {
         Some((path, body)) => Ok(Some((address(path), body))),
         None => Err(anyhow!(
@@ -179,31 +197,41 @@ fn search(query: &str, limit: Option<usize>) -> String {
     if terms.is_empty() {
         return "Search query must contain at least one word.".to_string();
     }
-    let mut matches = sections()
-        .into_iter()
+    let mut matches = SECTIONS
+        .iter()
         .filter_map(|section| {
-            let heading = section.heading.to_lowercase();
-            let body = section.body.to_lowercase();
-            let path = section.path.to_lowercase();
             let matched = terms
                 .iter()
-                .filter(|term| heading.contains(*term) || body.contains(*term) || path.contains(*term))
+                .filter(|term| {
+                    section.heading_lower.contains(term.as_str())
+                        || section.body_lower.contains(term.as_str())
+                        || section.path_lower.contains(term.as_str())
+                })
                 .count();
             if matched == 0 {
                 return None;
             }
             let occurrences = terms
                 .iter()
-                .map(|term| body.matches(term.as_str()).count().min(10))
+                .map(|term| section.body_lower.matches(term.as_str()).count().min(10))
                 .sum::<usize>();
             let score = matched * 100
-                + terms.iter().filter(|term| heading.contains(*term)).count() * 40
-                + terms.iter().filter(|term| path.contains(*term)).count() * 20
+                + terms
+                    .iter()
+                    .filter(|term| section.heading_lower.contains(term.as_str()))
+                    .count()
+                    * 40
+                + terms
+                    .iter()
+                    .filter(|term| section.path_lower.contains(term.as_str()))
+                    .count()
+                    * 20
                 + occurrences;
             Some((score, section))
         })
         .collect::<Vec<_>>();
-    matches.sort_by_key(|(score, section)| (Reverse(*score), section.path, section.heading.clone()));
+    matches.sort_by_key(|(score, section)| (Reverse(*score), section.path, section.heading.as_str()));
+    let empty = matches.is_empty();
     let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let mut output = format!("Horon docs results for {query:?} (bundled with this Horon build):\n");
     for (index, (_, section)) in matches.into_iter().take(limit).enumerate() {
@@ -216,54 +244,64 @@ fn search(query: &str, limit: Option<usize>) -> String {
             excerpt
         ));
     }
-    if output.lines().count() == 1 {
+    if empty {
         output.push_str("\nNo matching documentation. Try fewer or broader terms.\n");
     }
     output
 }
 
+/// Sorted ASCII stop-words filtered from documentation search queries.
+const STOP_WORDS: &[&str] = &[
+    "a",
+    "about",
+    "an",
+    "and",
+    "does",
+    "for",
+    "horon-agent",
+    "how",
+    "i",
+    "in",
+    "is",
+    "of",
+    "on",
+    "the",
+    "to",
+    "what",
+    "with",
+];
+
 fn terms(query: &str) -> Vec<String> {
-    let stop: HashSet<&str> = [
-        "a",
-        "an",
-        "and",
-        "about",
-        "does",
-        "for",
-        "how",
-        "i",
-        "in",
-        "is",
-        "horon-agent",
-        "of",
-        "on",
-        "the",
-        "to",
-        "what",
-        "with",
-    ]
-    .into_iter()
-    .collect();
     query
         .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
         .map(str::to_lowercase)
-        .filter(|term| term.len() > 1 && !stop.contains(term.as_str()))
+        .filter(|term| term.len() > 1 && STOP_WORDS.binary_search(&term.as_str()).is_err())
         .collect()
 }
 
-fn sections() -> Vec<Section<'static>> {
+static SECTIONS: LazyLock<Vec<Section>> = LazyLock::new(|| {
     let mut result = Vec::new();
-    for (path, document) in HORON_AGENT_DOCS {
+    let push_section =
+        |result: &mut Vec<Section>, path: &'static str, path_lower: &str, heading: String, body: String| {
+            let heading_lower = heading.to_lowercase();
+            let body_lower = body.to_lowercase();
+            result.push(Section {
+                path,
+                path_lower: path_lower.to_string(),
+                heading,
+                heading_lower,
+                body,
+                body_lower,
+            });
+        };
+    for &(path, document) in HORON_AGENT_DOCS {
+        let path_lower = path.to_lowercase();
         let mut heading = "Overview".to_string();
         let mut body = String::new();
         for line in document.lines() {
             if line.starts_with('#') {
                 if !body.trim().is_empty() {
-                    result.push(Section {
-                        path,
-                        heading,
-                        body: std::mem::take(&mut body),
-                    });
+                    push_section(&mut result, path, &path_lower, heading, std::mem::take(&mut body));
                 }
                 heading = line.trim_start_matches('#').trim().to_string();
             } else {
@@ -272,11 +310,11 @@ fn sections() -> Vec<Section<'static>> {
             }
         }
         if !body.trim().is_empty() {
-            result.push(Section { path, heading, body });
+            push_section(&mut result, path, &path_lower, heading, body);
         }
     }
     result
-}
+});
 
 fn relevant_excerpt(body: &str, terms: &[String]) -> String {
     let paragraphs = body

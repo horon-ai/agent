@@ -26,7 +26,9 @@ fn main() {
     generated.push_str("];\n");
 
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("horon_agent_docs.rs");
-    fs::write(out, generated).expect("write generated HoronAgent documentation corpus");
+    if !matches!(fs::read_to_string(&out), Ok(existing) if existing == generated) {
+        fs::write(out, generated).expect("write generated HoronAgent documentation corpus");
+    }
 }
 
 fn collect_markdown(dir: &Path, files: &mut Vec<PathBuf>) {

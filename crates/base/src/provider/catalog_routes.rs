@@ -1,7 +1,8 @@
 use super::{
-    ModelRoute, MultiProvider, ProviderRegistry, dedupe_model_routes, direct_openai_compatible_profile_routes,
+    ModelRoute, MultiProvider, ProviderRegistry, cached_live_models_for_openai_compatible_profile, dedupe_model_routes,
     is_listable_model_name,
 };
+use std::collections::HashSet;
 
 /// Build the full route catalog.
 ///
@@ -64,16 +65,14 @@ fn append_openai_compatible_profile_routes(provider: &MultiProvider, routes: &mu
     let active_profile_id = ProviderRegistry::new(provider).active_compatible_profile_id();
     let mut added_any = false;
     for profile in crate::provider_catalog::openai_compatible_profiles().iter().copied() {
-        if !crate::provider_catalog::openai_compatible_profile_is_configured(profile) {
-            continue;
-        }
-        let resolved = crate::provider_catalog::resolve_openai_compatible_profile(profile);
-
         // The active compatible provider contributes its own
         // live memory/disk catalog below. Do not preempt it with the generic
         // configured-profile path, because its in-memory catalog may be newer
         // than the disk snapshot that this non-active profile path can read.
-        if active_profile_id.as_deref() == Some(resolved.id.as_str()) {
+        if active_profile_id.as_deref() == Some(profile.id) {
+            continue;
+        }
+        if !crate::provider_catalog::openai_compatible_profile_is_configured(profile) {
             continue;
         }
 
@@ -100,6 +99,69 @@ fn append_openai_compatible_profile_routes(provider: &MultiProvider, routes: &mu
     added_any
 }
 
+/// Picker routes for one built-in OpenAI-compatible profile.
+fn direct_openai_compatible_profile_routes(
+    profile: crate::provider_catalog::OpenAiCompatibleProfile,
+) -> Vec<ModelRoute> {
+    let resolved = crate::provider_catalog::resolve_openai_compatible_profile_endpoint(profile, None);
+    // Pure read: the catalog scheduler owns refresh cadence, so rendering
+    // routes cannot fan out HTTP requests.
+    let (models, from_live_catalog) =
+        if let Some((models, _cache_is_stale)) = cached_live_models_for_openai_compatible_profile(&resolved) {
+            (models, true)
+        } else {
+            let mut models = crate::provider_catalog::openai_compatible_profile_static_models(profile);
+            if models.is_empty()
+                && let Some(default_model) = resolved
+                    .default_model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|model| !model.is_empty())
+            {
+                models.push(default_model.to_string());
+            }
+            (models, false)
+        };
+    if models.is_empty() {
+        return Vec::new();
+    }
+
+    let api_method = format!("openai-compatible:{}", resolved.id);
+    let detail = if from_live_catalog {
+        resolved.api_base.clone()
+    } else if resolved.api_base.trim().is_empty() {
+        "fallback: static provider model list".to_string()
+    } else {
+        format!("{}; fallback: static provider model list", resolved.api_base)
+    };
+
+    let mut seen = HashSet::with_capacity(models.len());
+    let keep: Vec<bool> = models
+        .iter()
+        .map(|model| {
+            is_listable_model_name(model)
+                && crate::provider_catalog::openai_compatible_profile_model_supports_chat(&resolved.id, model)
+                && seen.insert(model.as_str())
+        })
+        .collect();
+    let mut routes = Vec::with_capacity(seen.len());
+    drop(seen);
+    for (model, keep) in models.into_iter().zip(keep) {
+        if keep {
+            routes.push(ModelRoute {
+                model,
+                provider: resolved.display_name.clone(),
+                api_method: api_method.clone(),
+                available: true,
+                detail: detail.clone(),
+                usage: None,
+                cheapness: None,
+            });
+        }
+    }
+    routes
+}
+
 /// Picker routes for one user-defined named provider profile from config.
 ///
 /// Text-capable static models plus the profile's `default_model` are offered;
@@ -108,14 +170,14 @@ fn named_provider_profile_routes(
     profile_name: &str,
     profile_config: &crate::config::NamedProviderConfig,
 ) -> Vec<ModelRoute> {
-    let mut models: Vec<String> = profile_config
+    let mut models: Vec<&str> = profile_config
         .models
         .iter()
         .filter(|model| {
             // `input` empty means unspecified (assume text-capable).
             model.input.is_empty() || model.input.iter().any(|input| input == "text")
         })
-        .map(|model| model.id.trim().to_string())
+        .map(|model| model.id.trim())
         .filter(|id| !id.is_empty())
         .collect();
     if models.is_empty()
@@ -125,7 +187,10 @@ fn named_provider_profile_routes(
             .map(str::trim)
             .filter(|model| !model.is_empty())
     {
-        models.push(default_model.to_string());
+        models.push(default_model);
+    }
+    if models.is_empty() {
+        return Vec::new();
     }
 
     let api_method = format!("openai-compatible:{}", profile_name);
@@ -135,13 +200,14 @@ fn named_provider_profile_routes(
         profile_config.base_url.trim().to_string()
     };
 
-    let mut routes: Vec<ModelRoute> = Vec::new();
+    let mut seen = HashSet::with_capacity(models.len());
+    let mut routes = Vec::with_capacity(models.len());
     for model in models {
-        if !is_listable_model_name(&model) || routes.iter().any(|route| route.model == model) {
+        if !is_listable_model_name(model) || !seen.insert(model) {
             continue;
         }
         routes.push(ModelRoute {
-            model,
+            model: model.to_string(),
             provider: profile_name.to_string(),
             api_method: api_method.clone(),
             available: true,

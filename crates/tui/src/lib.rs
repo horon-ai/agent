@@ -681,8 +681,11 @@ where
     let mut failure = None;
     let mut mouse_captured = false;
     let mut frames = loop_io::Frames::new(app.motion, std::time::Instant::now());
-    // Redraw the idle clock only when its minute changes.
-    let mut clock = statusline::local_minute();
+    // Redraw the idle clock only when the status line displays it and its minute changes.
+    let mut clock = app
+        .statusline
+        .shows(statusline::SegmentId::Time)
+        .then(statusline::local_minute);
     // Whether the terminal keeps a title worth adding the state to; asked once,
     // because the answer is the terminal's and does not change while it runs.
     let state_supported = channels.title.state_supported();
@@ -758,7 +761,10 @@ where
         // The one place a copy reaches standard output: the app decided what it
         // carries, and the terminal is asked here, after the frame is measured and before it is drawn.
         changed |= loop_io::flush_copy(app, &mut std::io::stdout().lock(), clipboard::environment());
-        let minute = statusline::local_minute();
+        let minute = app
+            .statusline
+            .shows(statusline::SegmentId::Time)
+            .then(statusline::local_minute);
         if minute != clock {
             clock = minute;
             changed = true;
@@ -871,12 +877,12 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     app.sync_suggestions();
     let theme: &Theme = &app.theme;
     let symbols = app.symbols;
-    let prompt_lines = app.prompt_lines();
     // A prompt line can be wider than the pane (a long option label, a whole
     // command), and a clipped line hides the choice it names. Wrapping here is
     // what makes the pane taller for it instead of cutting it off.
-    let prompt_rows: Vec<Line<'static>> = prompt_lines
-        .iter()
+    let prompt_rows: Vec<Line<'static>> = app
+        .prompt_lines()
+        .into_iter()
         .enumerate()
         .flat_map(|(index, text)| {
             // The first line is the prompt itself; a background sets it apart
@@ -888,7 +894,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             } else {
                 Style::default().fg(theme.prompt.prompt_text)
             };
-            crate::wrap::wrap_line(&Line::from(text.clone()), usize::from(frame.area().width))
+            crate::wrap::wrap_line(&Line::from(text), usize::from(frame.area().width))
                 .into_iter()
                 .map(move |row| row.style(style))
         })
@@ -919,13 +925,13 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // The popup takes its rows from the transcript, so it is held to what is
     // left once the conversation keeps its minimum: on a terminal too short for
     // both, the conversation wins and the popup shows fewer commands.
-    let fixed = u16::from(app.banner.is_some())
+    let base_reserved = u16::from(app.banner.is_some())
         .saturating_add(u16::try_from(prompt_rows.len()).unwrap_or(u16::MAX))
         .saturating_add(u16::from(hint.is_some()))
         .saturating_add(panel_rows)
         .saturating_add(queue_rows)
-        .saturating_add(MIN_TRANSCRIPT_ROWS)
         .saturating_add(1);
+    let fixed = base_reserved.saturating_add(MIN_TRANSCRIPT_ROWS);
     let popup_rows = match popup {
         Some(len) => (u16::try_from(len.min(crate::help::POPUP_ROWS)).unwrap_or(1))
             .min(frame.area().height.saturating_sub(fixed)),
@@ -937,56 +943,40 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             .height
             .saturating_sub(fixed.saturating_add(popup_rows).saturating_add(1)),
     );
-    let reserved = u16::from(app.banner.is_some())
-        .saturating_add(u16::try_from(prompt_rows.len()).unwrap_or(u16::MAX))
-        .saturating_add(u16::from(hint.is_some()))
-        .saturating_add(popup_rows)
-        .saturating_add(todo_rows)
-        .saturating_add(panel_rows)
-        .saturating_add(queue_rows)
-        .saturating_add(1);
+    let reserved = base_reserved.saturating_add(popup_rows).saturating_add(todo_rows);
     let input_rows = frame
         .area()
         .height
         .saturating_sub(reserved.saturating_add(MIN_TRANSCRIPT_ROWS))
         .clamp(1, MAX_INPUT_ROWS);
     let view = app.input.view(text_width, input_rows, first_lead);
-    let mut constraints = vec![Constraint::Min(MIN_TRANSCRIPT_ROWS), Constraint::Length(1)];
-    if popup_rows > 0 {
-        constraints.push(Constraint::Length(popup_rows));
-    }
-    constraints.push(Constraint::Length(u16::try_from(view.rows.len()).unwrap_or(1)));
-    if hint.is_some() {
-        constraints.push(Constraint::Length(1));
-    }
-    // The queued messages and the thumbnail cards sit right above the status
-    // line, which is the row after the transcript until the prompt and the
-    // todo list are put above it.
-    if queue_rows > 0 {
-        constraints.insert(1, Constraint::Length(queue_rows));
-    }
-    if panel_rows > 0 {
-        constraints.insert(1, Constraint::Length(panel_rows));
-    }
-    if !prompt_rows.is_empty() {
-        constraints.insert(1, Constraint::Length(prompt_rows.len() as u16));
-    }
-    if todo_rows > 0 {
-        constraints.insert(1, Constraint::Length(todo_rows));
-    }
-    if app.banner.is_some() {
-        constraints.insert(0, Constraint::Length(1));
-    }
-    let areas = Layout::vertical(constraints).split(frame.area());
-    let mut index = 0;
-    if app.banner.is_some() {
-        if let Some(banner) = app.banner.clone() {
-            let style = Style::default().fg(theme.core.error).add_modifier(Modifier::REVERSED);
-            frame.render_widget(
-                Paragraph::new(Line::from(format!("! {banner}"))).style(style),
-                areas[index],
-            );
+    let mut constraints = [Constraint::Length(0); 10];
+    let mut len = 0usize;
+    for (present, constraint) in [
+        (app.banner.is_some(), Constraint::Length(1)),
+        (true, Constraint::Min(MIN_TRANSCRIPT_ROWS)),
+        (todo_rows > 0, Constraint::Length(todo_rows)),
+        (!prompt_rows.is_empty(), Constraint::Length(prompt_rows.len() as u16)),
+        (panel_rows > 0, Constraint::Length(panel_rows)),
+        (queue_rows > 0, Constraint::Length(queue_rows)),
+        (true, Constraint::Length(1)),
+        (popup_rows > 0, Constraint::Length(popup_rows)),
+        (true, Constraint::Length(u16::try_from(view.rows.len()).unwrap_or(1))),
+        (hint.is_some(), Constraint::Length(1)),
+    ] {
+        if present {
+            constraints[len] = constraint;
+            len += 1;
         }
+    }
+    let areas = Layout::vertical(&constraints[..len]).split(frame.area());
+    let mut index = 0;
+    if let Some(banner) = app.banner.as_deref() {
+        let style = Style::default().fg(theme.core.error).add_modifier(Modifier::REVERSED);
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![Span::raw("! "), Span::raw(banner)])).style(style),
+            areas[index],
+        );
         index += 1;
     }
 
@@ -1099,7 +1089,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // One row per visible line of the draft, the blocks on its first line.
     // The ghost suffix was checked against the exact draft before this frame,
     // so what is drawn is a suffix of the text already on screen.
-    let marker = format!("{} ", symbols.prompt_marker);
+    let marker = dock::prompt_marker(symbols.prompt_marker);
     let look = dock::DraftLook {
         marker: &marker,
         lead: lead_width,
@@ -1167,14 +1157,22 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 /// separator in force, on the theme's background unless `statusline.background`
 /// leaves the terminal's own showing.
 fn status_widget(app: &App, width: u16) -> Paragraph<'static> {
+    let layout = &app.statusline;
     let mut data = app.status_data();
-    data.now = Some(statusline::local_now());
-    data.elapsed_ms = app.transcript.turn_elapsed_ms();
-    let branch = statusline::git_branch(app.cwd.as_deref());
+    if layout.shows(statusline::SegmentId::Time) {
+        data.now = Some(statusline::local_now());
+    }
+    if layout.shows(statusline::SegmentId::Elapsed) {
+        data.elapsed_ms = app.transcript.turn_elapsed_ms();
+    }
+    let branch = layout
+        .shows(statusline::SegmentId::Branch)
+        .then(|| statusline::git_branch(app.cwd.as_deref()))
+        .flatten();
     data.branch = branch.as_deref();
     let mut symbols = app.symbols;
     symbols.separator = app.status_separator.unwrap_or(symbols.separator);
-    let line = statusline::render(&data, &app.statusline, &app.theme, symbols, width);
+    let line = statusline::render(&data, layout, &app.theme, symbols, width);
     Paragraph::new(line).style(Style::default().bg(app.theme.status.status_bg))
 }
 

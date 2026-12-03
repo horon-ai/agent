@@ -8,6 +8,7 @@
 //! pin these directly, and the renderer below is the only place a card's shape
 //! is decided.
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use ratatui::style::{Modifier, Style};
@@ -133,86 +134,166 @@ pub fn summarize(input: &str) -> Option<String> {
 /// The dispatcher a deferred tool is called through.
 const TOOLBOX: &str = "toolbox";
 
-/// What a card says about the call it draws: the tool that did the work, the
-/// arguments that tool got, and the call's stated purpose.
+/// Everything a card's title and argument rows need from a [`ToolCall`],
+/// extracted in one pass with at most one JSON parse.
 ///
 /// A `toolbox run` is drawn as the tool it ran, because "toolbox" says nothing
 /// about what happened: `toolbox {"action":"run","tool":"agentgrep",...}` is an
 /// `agentgrep` card with the run's `args` as its arguments. The purpose is the
 /// `intent` the model wrote, on the call or inside the arguments it ran.
-struct Shown {
-    name: String,
-    input: String,
+///
+/// A skill read is drawn as `✓ Read skill://name`: `read` names the address
+/// itself; `manage_skill` (`skill_manage` in sessions recorded before the
+/// rename) loads by name, and `load` is its default action.
+struct CardMeta<'a> {
+    name: Cow<'a, str>,
     intent: Option<String>,
+    skill: Option<String>,
+    primary: Option<(&'static str, String)>,
 }
 
-impl Shown {
-    fn of(call: &ToolCall) -> Self {
-        // A call still streaming is unfinished JSON, which the scans below read.
-        let parsed = serde_json::from_str::<serde_json::Value>(&call.input);
-        let field = |value: &serde_json::Value, key: &str| {
-            value
-                .get(key)
-                .and_then(serde_json::Value::as_str)
-                .map(one_line)
-                .filter(|text| !text.is_empty())
-        };
-        let mut name = call.name.clone();
-        let mut input = call.input.clone();
-        let mut intent = match &parsed {
-            Ok(value) => field(value, "intent"),
-            Err(_) => scan_string(&call.input, "intent").map(|text| one_line(&text)),
-        };
-        if call.name == TOOLBOX {
-            let inner = match &parsed {
-                Ok(value) => field(value, "tool"),
-                // Still streaming: the name arrives before the arguments.
-                Err(_) => scan_string(&call.input, "tool").map(|text| one_line(&text)),
+impl<'a> CardMeta<'a> {
+    fn of(call: &'a ToolCall) -> Self {
+        if call.input.trim().is_empty() {
+            return Self {
+                name: Cow::Borrowed(call.name.as_str()),
+                intent: None,
+                skill: None,
+                primary: None,
             };
-            if let Some(inner) = inner {
-                name = inner;
-                if let Ok(value) = &parsed
-                    && let Some(args) = value.get("args")
-                {
-                    input = args.to_string();
+        }
+        // A call still streaming is unfinished JSON, which the scan branch reads.
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&call.input) {
+            return Self::from_value(call.name.as_str(), value);
+        }
+        Self::from_partial(call.name.as_str(), &call.input)
+    }
+
+    fn from_value(call_name: &'a str, value: serde_json::Value) -> Self {
+        let mut intent = string_field(&value, "intent");
+        let mut name = Cow::Borrowed(call_name);
+        let mut target = value;
+        if call_name == TOOLBOX
+            && let Some(inner) = string_field(&target, "tool")
+        {
+            name = Cow::Owned(inner);
+            if let serde_json::Value::Object(mut outer) = target {
+                if let Some(args) = outer.remove("args") {
                     if intent.is_none() {
-                        intent = field(args, "intent");
+                        intent = string_field(&args, "intent");
                     }
+                    target = args;
+                } else {
+                    target = serde_json::Value::Object(outer);
                 }
             }
         }
+        let mut skill = None;
+        if matches!(name.as_ref(), "manage_skill" | "skill_manage")
+            && let serde_json::Value::Object(fields) = &target
+        {
+            let action = fields.get("action").and_then(serde_json::Value::as_str);
+            if !action.is_some_and(|action| action != "load")
+                && let Some(skill_name) = fields
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(one_line)
+                    .filter(|text| !text.is_empty())
+            {
+                skill = Some(format!("skill://{skill_name}"));
+            }
+        }
+        let mut primary = if skill.is_none()
+            && let serde_json::Value::Object(mut fields) = target
+        {
+            primary_from_map(&mut fields)
+        } else {
+            None
+        };
+        if name.as_ref() == "read"
+            && let Some((_, ref value)) = primary
+            && value.trim_start().starts_with("skill://")
+        {
+            skill = Some(one_line(value));
+            primary = None;
+        }
         Self {
             name,
-            input,
-            intent: intent.filter(|text| !text.is_empty()),
+            intent,
+            skill,
+            primary,
+        }
+    }
+
+    fn from_partial(call_name: &'a str, input: &str) -> Self {
+        let intent = scan_string(input, "intent")
+            .map(|text| one_line(&text))
+            .filter(|text| !text.is_empty());
+        let mut name = Cow::Borrowed(call_name);
+        if call_name == TOOLBOX
+            && let Some(inner) = scan_string(input, "tool")
+                .map(|text| one_line(&text))
+                .filter(|text| !text.is_empty())
+        {
+            // Still streaming: the name arrives before the arguments.
+            name = Cow::Owned(inner);
+        }
+        let mut skill = None;
+        if matches!(name.as_ref(), "manage_skill" | "skill_manage") {
+            let action = scan_string(input, "action");
+            if !action.as_deref().is_some_and(|action| action != "load") {
+                skill = scan_string(input, "name")
+                    .map(|text| one_line(&text))
+                    .filter(|text| !text.is_empty())
+                    .map(|text| format!("skill://{text}"));
+            }
+        }
+        let mut primary = if skill.is_none() {
+            primary_from_partial(input)
+        } else {
+            None
+        };
+        if name.as_ref() == "read"
+            && let Some((_, ref value)) = primary
+            && value.trim_start().starts_with("skill://")
+        {
+            skill = Some(one_line(value));
+            primary = None;
+        }
+        Self {
+            name,
+            intent,
+            skill,
+            primary,
         }
     }
 }
 
-/// The `skill://` address a call reads, when the call reads a skill.
-///
-/// A skill read is drawn as `✓ Read skill://name`: the address says what was
-/// read, and an intent or the tool name in front of it would only push it off
-/// the row. `read` names the address itself; `manage_skill` (`skill_manage` in
-/// sessions recorded before the rename) loads by name, and `load` is its
-/// default action.
-fn skill_read(shown: &Shown) -> Option<String> {
-    match shown.name.as_str() {
-        "read" => primary(&shown.input)
-            .map(|(_, value)| one_line(&value))
-            .filter(|value| value.starts_with("skill://")),
-        "manage_skill" | "skill_manage" => {
-            let action = scan_string(&shown.input, "action");
-            if action.as_deref().is_some_and(|action| action != "load") {
-                return None;
-            }
-            scan_string(&shown.input, "name")
-                .map(|name| one_line(&name))
-                .filter(|name| !name.is_empty())
-                .map(|name| format!("skill://{name}"))
-        }
+fn string_field(value: &serde_json::Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(one_line)
+        .filter(|text| !text.is_empty())
+}
+
+fn primary_from_map(fields: &mut serde_json::Map<String, serde_json::Value>) -> Option<(&'static str, String)> {
+    // The parsed map is dropped by the caller, so the value is moved out of it
+    // rather than copied.
+    let key = *PRIMARY_KEYS
+        .iter()
+        .find(|key| matches!(fields.get(**key), Some(serde_json::Value::String(_))))?;
+    match fields.remove(key) {
+        Some(serde_json::Value::String(value)) if value.split_whitespace().next().is_some() => Some((key, value)),
         _ => None,
     }
+}
+
+fn primary_from_partial(input: &str) -> Option<(&'static str, String)> {
+    PRIMARY_KEYS
+        .iter()
+        .find_map(|key| scan_string(input, key).map(|value| (*key, value)))
+        .filter(|(_, value)| value.split_whitespace().next().is_some())
 }
 
 /// The interesting argument as the call wrote it, and the key it came from.
@@ -220,40 +301,37 @@ fn primary(input: &str) -> Option<(&'static str, String)> {
     if input.trim().is_empty() {
         return None;
     }
-    let found = if let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str::<serde_json::Value>(input) {
-        // The parsed map is dropped here, so the value is moved out of it
-        // rather than copied.
-        PRIMARY_KEYS
-            .iter()
-            .find(|key| matches!(fields.get(**key), Some(serde_json::Value::String(_))))
-            .and_then(|key| match fields.remove(*key) {
-                Some(serde_json::Value::String(value)) => Some((*key, value)),
-                _ => None,
-            })
+    if let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str::<serde_json::Value>(input) {
+        primary_from_map(&mut fields)
     } else {
-        PRIMARY_KEYS
-            .iter()
-            .find_map(|key| scan_string(input, key).map(|value| (*key, value)))
-    };
-    found.filter(|(_, value)| value.split_whitespace().next().is_some())
+        primary_from_partial(input)
+    }
 }
 
 /// Read `"key": "value"` out of possibly unfinished JSON.
 fn scan_string(input: &str, key: &str) -> Option<String> {
-    let pattern = format!("\"{key}\"");
+    if key.is_empty() {
+        return None;
+    }
+    let bytes = input.as_bytes();
     let mut from = 0;
-    while let Some(found) = input[from..].find(&pattern) {
-        let after = from + found + pattern.len();
-        from = after;
-        let rest = input[after..].trim_start();
-        let Some(rest) = rest.strip_prefix(':') else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let Some(rest) = rest.strip_prefix('"') else {
-            continue;
-        };
-        return Some(unescape_partial(rest));
+    while let Some(found) = input[from..].find(key) {
+        let key_start = from + found;
+        let key_end = key_start + key.len();
+        if key_start > 0 && bytes[key_start - 1] == b'"' && bytes.get(key_end) == Some(&b'"') {
+            let after = key_end + 1;
+            from = after;
+            let rest = input[after..].trim_start();
+            let Some(rest) = rest.strip_prefix(':') else {
+                continue;
+            };
+            let rest = rest.trim_start();
+            let Some(rest) = rest.strip_prefix('"') else {
+                continue;
+            };
+            return Some(unescape_partial(rest));
+        }
+        from = key_end;
     }
     None
 }
@@ -486,6 +564,47 @@ pub(crate) enum CallRows<'a> {
     },
 }
 
+/// Pre-built horizontal bar runs borrowed by [`Card::rule`] for panes up to
+/// this wide without heap allocation.
+const HORIZ_COLUMNS: usize = 256;
+
+const HORIZ_ASCII: &str = match std::str::from_utf8(&[b'-'; HORIZ_COLUMNS]) {
+    Ok(dashes) => dashes,
+    Err(_) => "",
+};
+
+const HORIZ_ROUNDED_BYTES: [u8; HORIZ_COLUMNS * 3] = {
+    let mut buf = [0u8; HORIZ_COLUMNS * 3];
+    let mut i = 0;
+    while i < HORIZ_COLUMNS {
+        buf[i * 3] = 0xe2;
+        buf[i * 3 + 1] = 0x94;
+        buf[i * 3 + 2] = 0x80;
+        i += 1;
+    }
+    buf
+};
+
+const HORIZ_ROUNDED: &str = match std::str::from_utf8(&HORIZ_ROUNDED_BYTES) {
+    Ok(bars) => bars,
+    Err(_) => "",
+};
+
+/// `fill` repetitions of a border's horizontal glyph, borrowed when it fits.
+fn horizontal_fill(line: &'static str, fill: usize) -> Cow<'static, str> {
+    if line == "─"
+        && let Some(slice) = HORIZ_ROUNDED.get(..fill.saturating_mul(3))
+    {
+        return Cow::Borrowed(slice);
+    }
+    if line == "-"
+        && let Some(slice) = HORIZ_ASCII.get(..fill)
+    {
+        return Cow::Borrowed(slice);
+    }
+    Cow::Owned(line.repeat(fill))
+}
+
 /// The box one card is drawn in.
 struct Card {
     /// The glyphs of the box.
@@ -521,8 +640,9 @@ impl Card {
     /// so the closing corner lines up with the sides of the rows between.
     fn rule(&self, open: &'static str, close: &'static str, label: Vec<Span<'static>>) -> Indented {
         let line = self.border.horizontal;
-        let mut used = open.width() + line.width() + close.width();
-        let mut spans = Vec::with_capacity(label.len() + 5);
+        let line_width = line.width();
+        let mut used = open.width() + line_width + close.width();
+        let mut spans = Vec::with_capacity(label.len() + 6);
         spans.push(Span::styled(open, self.edge));
         spans.push(Span::styled(line, self.edge));
         if !label.is_empty() {
@@ -531,13 +651,11 @@ impl Card {
             spans.extend(label);
             spans.push(Span::raw(" "));
         }
-        let fill = self.width.saturating_sub(used) / line.width().max(1);
-        let mut closing = String::with_capacity(line.len() * fill + close.len());
-        for _ in 0..fill {
-            closing.push_str(line);
+        let fill = self.width.saturating_sub(used) / line_width.max(1);
+        if fill > 0 {
+            spans.push(Span::styled(horizontal_fill(line, fill), self.edge));
         }
-        closing.push_str(close);
-        spans.push(Span::styled(closing, self.edge));
+        spans.push(Span::styled(close, self.edge));
         Indented::plain(Line::from(spans))
     }
 }
@@ -600,12 +718,13 @@ pub(crate) fn rows_with<'a>(
     }
     let budget = card.label_budget();
     let lead = glyph.width() + 1;
-    let shown = Shown::of(call);
-    let mut title = vec![Span::styled(glyph, Style::default().fg(color)), Span::raw(" ")];
+    let meta = CardMeta::of(call);
+    let mut title = Vec::with_capacity(6);
+    title.push(Span::styled(glyph, Style::default().fg(color)));
+    title.push(Span::raw(" "));
     let mut used = lead;
-    let skill = skill_read(&shown);
     let mut below = None;
-    if let Some(address) = &skill {
+    if let Some(address) = &meta.skill {
         // `✓ Read skill://name`, the verb in the title style and the address
         // in the warm colour a path gets.
         let verb = "Read";
@@ -614,19 +733,20 @@ pub(crate) fn rows_with<'a>(
         let address = truncate_cells(address, budget.saturating_sub(used + 1));
         title.push(Span::raw(" "));
         title.push(Span::styled(address, Style::default().fg(theme.core.warning)));
-    } else if let Some(intent) = &shown.intent {
+    } else if let Some(intent) = &meta.intent {
         // The purpose leads the title, as a heading: it says what the call was
         // for, and the tool name after it says how.
         let heading = truncate_cells(intent, budget.saturating_sub(used));
         used += heading.width();
         title.push(Span::styled(heading, name));
-        if used + 3 + shown.name.width() <= budget {
+        let name_width = meta.name.width();
+        if used + 3 + name_width <= budget {
             title.push(Span::styled(" · ", muted));
-            title.push(Span::styled(shown.name.clone(), muted.add_modifier(Modifier::BOLD)));
-            used += 3 + shown.name.width();
+            title.push(Span::styled(meta.name.into_owned(), muted.add_modifier(Modifier::BOLD)));
+            used += 3 + name_width;
         }
     } else {
-        let shown_name = truncate_cells(&shown.name, budget.saturating_sub(used));
+        let shown_name = truncate_cells(&meta.name, budget.saturating_sub(used));
         used += shown_name.width();
         title.push(Span::styled(shown_name, name));
     }
@@ -634,8 +754,8 @@ pub(crate) fn rows_with<'a>(
     // command reads as a different command, so one that does not fit is
     // drawn whole under the title instead.
     let room = budget.saturating_sub(used + 1);
-    if skill.is_none()
-        && let Some((key, value)) = primary(&shown.input)
+    if meta.skill.is_none()
+        && let Some((key, value)) = meta.primary
     {
         // A multi-line argument always goes below, so its one-line form is
         // never built, and so does a running shell command: it is drawn
@@ -803,7 +923,7 @@ fn argument_rows(rows: &mut Vec<Indented>, card: &Card, key: &str, value: &str, 
     let mut at_command = true;
     for (index, line) in lines.by_ref().take(MAX_ARGUMENT_LINES).enumerate() {
         let shown = truncate_cells(line.trim_end(), MAX_PREVIEW_CELLS);
-        let mut spans = Vec::with_capacity(2);
+        let mut spans = Vec::with_capacity(if command { 8 } else { 1 });
         if command {
             spans.push(Span::styled(if index == 0 { "$ " } else { "  " }, muted));
             let (words, next) = crate::shell_highlight::line(&shown, at_command, theme);

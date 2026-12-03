@@ -148,6 +148,85 @@ pub(crate) struct Repaired {
     pub(crate) changes: Vec<String>,
 }
 
+struct CachedToolPrepared {
+    tool: std::sync::Weak<dyn super::Tool>,
+    config_gen: u64,
+    edit_mode: crate::config::EditMode,
+    prepared: Arc<Prepared>,
+}
+
+/// Process-wide map from live `Arc<dyn Tool>` data address to its prepared
+/// schema, validated against config reload generation and edit mode. Holding a
+/// `Weak` keeps the `ArcInner` address reserved while cached so a new `Arc`
+/// cannot alias an older entry; mutations in `Registry` also evict replaced
+/// tools explicitly.
+static TOOL_PREPARED: LazyLock<std::sync::RwLock<HashMap<usize, CachedToolPrepared>>> =
+    LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
+
+/// Repair `input` against `tool`'s schema, reusing the cached prepared
+/// validator without calling `Tool::parameters_schema` on cache hits.
+pub(crate) fn repair_for_tool(tool: &Arc<dyn super::Tool>, input: Value) -> Repaired {
+    let prepared = prepared_for_tool(tool);
+    repair_with_prepared(&prepared, input)
+}
+
+fn prepared_for_tool(tool: &Arc<dyn super::Tool>) -> Arc<Prepared> {
+    let edit_mode = crate::config::config().tools.edit_mode();
+    let config_gen = crate::config::config_reload_generation();
+    let tool_ptr = Arc::as_ptr(tool);
+    let key = tool_ptr.cast::<()>() as usize;
+    if let Some(hit) = TOOL_PREPARED
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+        .filter(|entry| {
+            entry.config_gen == config_gen
+                && entry.edit_mode == edit_mode
+                && entry.tool.strong_count() > 0
+                && std::ptr::addr_eq(entry.tool.as_ptr(), tool_ptr)
+        })
+        .map(|entry| Arc::clone(&entry.prepared))
+    {
+        return hit;
+    }
+    let schema = tool.parameters_schema();
+    let built = prepared(&schema);
+    let mut entries = TOOL_PREPARED.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if entries.len() >= PREPARED_CAP && !entries.contains_key(&key) {
+        entries.retain(|_, entry| entry.tool.strong_count() > 0);
+        if entries.len() >= PREPARED_CAP {
+            entries.clear();
+        }
+    }
+    entries.insert(
+        key,
+        CachedToolPrepared {
+            tool: Arc::downgrade(tool),
+            config_gen,
+            edit_mode,
+            prepared: Arc::clone(&built),
+        },
+    );
+    built
+}
+
+/// Drop a replaced or unregistered tool from [`TOOL_PREPARED`].
+pub(crate) fn invalidate_tool(tool: &Arc<dyn super::Tool>) {
+    let key = Arc::as_ptr(tool).cast::<()>() as usize;
+    TOOL_PREPARED
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&key);
+}
+
+/// Remove entries whose owning `Arc<dyn Tool>` has already been dropped.
+pub(crate) fn prune_dropped_tools() {
+    TOOL_PREPARED
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .retain(|_, entry| entry.tool.strong_count() > 0);
+}
+
 /// Repair `input` against `schema`, keeping what the model originally sent.
 ///
 /// The stored call record and the SDK event both want the original arguments and
@@ -155,6 +234,10 @@ pub(crate) struct Repaired {
 /// need the value that runs.
 pub(crate) fn repair_recorded(schema: &Value, input: Value) -> Repaired {
     let prepared = prepared(schema);
+    repair_with_prepared(&prepared, input)
+}
+
+fn repair_with_prepared(prepared: &Prepared, input: Value) -> Repaired {
     let Some(validator) = prepared.validator.as_ref() else {
         return Repaired {
             input,

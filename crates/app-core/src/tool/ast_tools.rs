@@ -10,10 +10,10 @@ use super::{ConcurrencyClass, Tool, ToolContext, ToolEffects, ToolOutput};
 use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
-use horon_agent_ast::{Lang, Match as AstMatch};
+use horon_agent_ast::{CompiledPattern, Lang, Match as AstMatch};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Files one `ast_grep` call may parse, so a search from `/` cannot spin.
@@ -81,7 +81,7 @@ fn files_under(root: &Path) -> Vec<PathBuf> {
             continue;
         }
         if Lang::from_path(entry.path()).is_some() {
-            files.push(entry.path().to_path_buf());
+            files.push(entry.into_path());
         }
     }
     files
@@ -135,12 +135,15 @@ impl Tool for AstGrepTool {
         let params: AstGrepInput = serde_json::from_value(input)?;
         let explicit_lang = params.lang.as_deref();
         let limit = params.limit.unwrap_or(DEFAULT_LIMIT).max(1);
-        let authored = if params.path.is_empty() {
-            vec![".".to_string()]
+        let roots: Vec<PathBuf> = if params.path.is_empty() {
+            vec![ctx.resolve_path(Path::new("."))]
         } else {
-            params.path.clone()
+            params
+                .path
+                .iter()
+                .map(|path| ctx.resolve_path(Path::new(path)))
+                .collect()
         };
-        let roots: Vec<PathBuf> = authored.iter().map(|path| ctx.resolve_path(Path::new(path))).collect();
         if let Some(missing) = roots.iter().find(|root| !root.exists()) {
             anyhow::bail!("Path not found: {}", missing.display());
         }
@@ -164,6 +167,7 @@ impl Tool for AstGrepTool {
             _ => base.as_path(),
         };
         let mut grouped: BTreeMap<String, Vec<AstMatch>> = BTreeMap::new();
+        let mut compiled: HashMap<Lang, CompiledPattern> = HashMap::new();
         let mut total = 0usize;
 
         for file in files {
@@ -180,7 +184,13 @@ impl Tool for AstGrepTool {
             let Ok(source) = tokio::fs::read_to_string(&file).await else {
                 continue;
             };
-            let found = horon_agent_ast::find(&source, lang, &params.pattern)?;
+            let matcher = match compiled.entry(lang) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(CompiledPattern::new(&params.pattern, lang)?)
+                }
+            };
+            let found = matcher.find(&source);
             if found.is_empty() {
                 continue;
             }
@@ -189,12 +199,13 @@ impl Tool for AstGrepTool {
                 .unwrap_or(&file)
                 .to_string_lossy()
                 .replace('\\', "/");
+            let bucket = grouped.entry(display).or_default();
             for found in found {
                 if total >= limit {
                     break;
                 }
                 total += 1;
-                grouped.entry(display.clone()).or_default().push(found);
+                bucket.push(found);
             }
         }
 
@@ -335,6 +346,7 @@ impl Tool for AstEditTool {
             .map(|name| resolve_lang(Some(name), Path::new("")))
             .transpose()?;
 
+        let mut compiled_ops: HashMap<Lang, Vec<CompiledPattern>> = HashMap::new();
         let mut plans: Vec<FilePlan> = Vec::new();
         for authored in &params.paths {
             let path = ctx.resolve_path(Path::new(authored));
@@ -344,7 +356,7 @@ impl Tool for AstEditTool {
             if !path.is_file() {
                 anyhow::bail!("Not a file: {authored}; name the files to rewrite.");
             }
-            super::path_policy::enforce("write", &json!({ "file_path": path.to_string_lossy() }), &ctx)?;
+            super::path_policy::enforce_path("write", &path, &ctx)?;
             let lang = match explicit {
                 Some(lang) => lang,
                 None => resolve_lang(None, &path)?,
@@ -352,10 +364,20 @@ impl Tool for AstEditTool {
             let original = tokio::fs::read_to_string(&path)
                 .await
                 .map_err(|error| anyhow::anyhow!("cannot read {authored} as UTF-8 text: {error}"))?;
+            let patterns = match compiled_ops.entry(lang) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let mut compiled = Vec::with_capacity(params.ops.len());
+                    for op in &params.ops {
+                        compiled.push(CompiledPattern::new(&op.pattern, lang)?);
+                    }
+                    entry.insert(compiled)
+                }
+            };
             let mut rewritten = original.clone();
             let mut replacements = 0usize;
-            for op in &params.ops {
-                let (next, count) = horon_agent_ast::rewrite(&rewritten, lang, &op.pattern, &op.rewrite)?;
+            for (pattern, op) in patterns.iter().zip(&params.ops) {
+                let (next, count) = pattern.rewrite(&rewritten, &op.rewrite)?;
                 rewritten = next;
                 replacements += count;
             }
@@ -414,22 +436,6 @@ impl Tool for AstEditTool {
             });
         }
         super::undo::record(&ctx, pending);
-        for plan in &changed {
-            super::edit_stats::record(&ctx, &plan.original, &plan.rewritten, false).await;
-            let diff = super::file_diff::unified(&plan.display, &plan.display, &plan.original, &plan.rewritten);
-            Bus::global().publish(BusEvent::FileTouch(FileTouch {
-                session_id: ctx.session_id.clone(),
-                path: plan.path.clone(),
-                op: FileOp::Edit,
-                intent: params.intent.clone().filter(|value| !value.trim().is_empty()),
-                summary: Some(format!(
-                    "ast-grep rewrite: {} replacement{}",
-                    plan.replacements,
-                    if plan.replacements == 1 { "" } else { "s" }
-                )),
-                detail: super::hashline_edit::build_file_touch_preview(&diff),
-            }));
-        }
 
         let mut body = format!(
             "Edited {} file{}: {total} replacement{}\n",
@@ -437,9 +443,30 @@ impl Tool for AstEditTool {
             if changed.len() == 1 { "" } else { "s" },
             if total == 1 { "" } else { "s" }
         );
+        let intent = params
+            .intent
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         for plan in &changed {
-            let diff = super::file_diff::unified(&plan.display, &plan.display, &plan.original, &plan.rewritten);
-            body.push_str(&format!("\n{}\n", diff.trim_end()));
+            let (diff, stats) =
+                super::file_diff::unified_with_stats(&plan.display, &plan.display, &plan.original, &plan.rewritten);
+            super::edit_stats::record_counts(&ctx, stats).await;
+            Bus::global().publish(BusEvent::FileTouch(FileTouch {
+                session_id: ctx.session_id.clone(),
+                path: plan.path.clone(),
+                op: FileOp::Edit,
+                intent: intent.map(str::to_owned),
+                summary: Some(format!(
+                    "ast-grep rewrite: {} replacement{}",
+                    plan.replacements,
+                    if plan.replacements == 1 { "" } else { "s" }
+                )),
+                detail: super::file_diff::touch_preview(&diff),
+            }));
+            body.push('\n');
+            body.push_str(diff.trim_end());
+            body.push('\n');
         }
         Ok(ToolOutput::new(body).with_title(params.paths.join(", ")))
     }

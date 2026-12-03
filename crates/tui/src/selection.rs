@@ -155,8 +155,7 @@ impl Selection {
     }
 
     /// The columns selected on conversation row `distance`, inclusive.
-    fn columns(&self, distance: usize, width: u16) -> Option<(u16, u16)> {
-        let (first, last) = self.ordered();
+    fn columns_between(first: Point, last: Point, distance: usize, width: u16) -> Option<(u16, u16)> {
         if distance > first.distance || distance < last.distance {
             return None;
         }
@@ -188,16 +187,23 @@ impl Selection {
                 },
             };
         }
-        if self.is_empty() {
+        if self.is_empty() || geometry.rows == 0 {
             return;
         }
         let area = buffer.area;
         let (first, last) = self.ordered();
-        for distance in last.distance..=first.distance {
+        let vis_low = geometry.offset;
+        let vis_high = geometry.offset + geometry.rows - 1;
+        let start = last.distance.max(vis_low);
+        let end = first.distance.min(vis_high);
+        if start > end {
+            return;
+        }
+        for distance in start..=end {
             let Some(row) = geometry.screen_row(distance) else {
                 continue;
             };
-            let Some((from, to)) = self.columns(distance, geometry.width) else {
+            let Some((from, to)) = Self::columns_between(first, last, distance, geometry.width) else {
                 continue;
             };
             if row >= area.bottom() {
@@ -216,33 +222,44 @@ impl Selection {
     /// the pane would draw them; there may be fewer when the range reaches the
     /// first row of the conversation.
     pub fn text(&self, rows: &[Line<'static>], width: u16) -> String {
-        let (_, last) = self.ordered();
-        let mut lines = Vec::with_capacity(rows.len());
+        let (first, last) = self.ordered();
+        let mut out = String::with_capacity(rows.len().saturating_mul(32));
+        let mut any = false;
         for (index, row) in rows.iter().enumerate() {
             let distance = last.distance + (rows.len() - 1 - index);
-            let Some((from, to)) = self.columns(distance, width) else {
+            let Some((from, to)) = Self::columns_between(first, last, distance, width) else {
                 continue;
             };
-            lines.push(slice_columns(row, from, to));
+            if any {
+                out.push('\n');
+            }
+            any = true;
+            push_sliced_columns(&mut out, row, from, to);
         }
-        lines.join("\n")
+        out
     }
 }
 
-/// The characters of `row` in columns `from..=to`, padding trimmed.
-fn slice_columns(row: &Line<'static>, from: u16, to: u16) -> String {
-    let mut out = String::new();
+/// Append the characters of `row` in columns `from..=to`, padding trimmed.
+fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16) {
+    let row_start = out.len();
+    let from = usize::from(from);
+    let to = usize::from(to);
     let mut column = 0usize;
-    for span in &row.spans {
+    'spans: for span in &row.spans {
         for character in span.content.chars() {
             let width = UnicodeWidthChar::width(character).unwrap_or(0);
-            if column >= usize::from(from) && column <= usize::from(to) {
+            if column > to {
+                break 'spans;
+            }
+            if column >= from {
                 out.push(character);
             }
             column += width;
         }
     }
-    out.trim_end().to_string()
+    let trimmed_len = out[row_start..].trim_end().len();
+    out.truncate(row_start + trimmed_len);
 }
 
 impl crate::app::App {

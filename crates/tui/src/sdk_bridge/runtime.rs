@@ -5,7 +5,7 @@
 //! session flows: each request here is one call in, one answer out, and the
 //! answer is a structure the client draws instead of a line it prints.
 
-use horon_agent_sdk::{Error, HistoryMessage, HoronAgentClient, RuntimeCommand, RuntimeInfo, UsageReport};
+use horon_agent_sdk::{Error, HoronAgentClient, RuntimeCommand, RuntimeInfo, UsageReport};
 
 use super::Incoming;
 use crate::statusline::{UsageSnapshot, UsageTotals};
@@ -64,32 +64,62 @@ pub(super) fn stats(client: &HoronAgentClient, session_id: &str) -> Result<Incom
 
 /// The token and cost lines `/stats` and `/session` both print.
 fn usage_lines(report: &UsageReport) -> String {
+    let mut out = String::with_capacity(128);
+    push_usage_lines(&mut out, report);
+    out
+}
+
+fn push_usage_lines(out: &mut String, report: &UsageReport) {
+    use std::fmt::Write as _;
     let totals = &report.totals;
-    let count = |value: Option<u64>| value.map_or_else(|| "unknown".to_owned(), grouped);
-    let cost = report
-        .estimated_cost
-        .map_or_else(|| "unknown".to_owned(), |value| value.to_string());
-    format!(
-        "Input: {}\nOutput: {}\nCache read: {}\nCache write: {}\nRequests: {}\nEstimated cost: {cost}",
-        count(totals.input),
-        count(totals.output),
-        count(totals.cache_read_input),
-        count(totals.cache_creation_input),
-        grouped(totals.requests)
-    )
+    for (label, value) in [
+        ("Input: ", totals.input),
+        ("\nOutput: ", totals.output),
+        ("\nCache read: ", totals.cache_read_input),
+        ("\nCache write: ", totals.cache_creation_input),
+    ] {
+        out.push_str(label);
+        match value {
+            Some(count) => push_grouped(out, count),
+            None => out.push_str("unknown"),
+        }
+    }
+    out.push_str("\nRequests: ");
+    push_grouped(out, totals.requests);
+    out.push_str("\nEstimated cost: ");
+    match report.estimated_cost {
+        Some(value) => _ = write!(out, "{value}"),
+        None => out.push_str("unknown"),
+    }
 }
 
 /// `value` with a comma between every three digits, as `1,336,303`.
+#[cfg(test)]
 fn grouped(value: u64) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+    let mut out = String::with_capacity(26);
+    push_grouped(&mut out, value);
+    out
+}
+
+fn push_grouped(out: &mut String, mut value: u64) {
+    if value < 1_000 {
+        crate::tool_line::push_u64(out, value);
+        return;
+    }
+    let mut buf = [0u8; 20];
+    let mut idx = buf.len();
+    while value > 0 {
+        idx -= 1;
+        buf[idx] = b'0' + (value % 10) as u8;
+        value /= 10;
+    }
+    let digits = &buf[idx..];
+    for (pos, &byte) in digits.iter().enumerate() {
+        if pos > 0 && (digits.len() - pos).is_multiple_of(3) {
             out.push(',');
         }
-        out.push(digit);
+        out.push(byte as char);
     }
-    out
 }
 
 /// `/session`: who the session is, what runs it, and what it has cost.
@@ -99,57 +129,83 @@ fn grouped(value: u64) -> String {
 /// on their own, and a read the daemon refuses leaves that section saying so
 /// rather than failing the whole answer.
 pub(super) fn session_info(client: &HoronAgentClient, session_id: &str) -> Result<Incoming, Error> {
+    use std::fmt::Write as _;
+    fn known(value: Option<&str>) -> &str {
+        value.filter(|value| !value.is_empty()).unwrap_or("unknown")
+    }
     let info = client.get_runtime_info(session_id)?;
-    let known = |value: Option<&str>| value.filter(|value| !value.is_empty()).unwrap_or("unknown").to_owned();
-    let mut out = format!("ID: {session_id}\n");
+    let mut out = String::with_capacity(256);
+    _ = writeln!(out, "ID: {session_id}");
     match client.list_sessions() {
         Ok(sessions) => match sessions.iter().find(|session| session.session_id == session_id) {
-            Some(session) => out.push_str(&format!(
-                "Title: {}\nFolder: {}\nStatus: {}\n",
-                known(session.title.as_deref()),
-                known(session.working_dir.as_deref()),
-                session.status
-            )),
+            Some(session) => {
+                _ = write!(
+                    out,
+                    "Title: {}\nFolder: {}\nStatus: {}\n",
+                    known(session.title.as_deref()),
+                    known(session.working_dir.as_deref()),
+                    session.status
+                );
+            }
             None => out.push_str("Title: not in the session list\n"),
         },
-        Err(error) => out.push_str(&format!("Title: could not list the sessions ({error})\n")),
+        Err(error) => _ = writeln!(out, "Title: could not list the sessions ({error})"),
     }
-    out.push_str(&format!("Server: {}\n", info.server));
-    out.push_str(&format!(
-        "\nProvider\nName: {}\nModel: {}\n",
+    _ = write!(
+        out,
+        "Server: {}\n\nProvider\nName: {}\nModel: {}\n",
+        info.server,
         known(info.provider.as_deref()),
         known(info.model.as_deref())
-    ));
+    );
     if let Some(serving) = info
         .serving_model
         .as_deref()
         .filter(|serving| Some(*serving) != info.model.as_deref())
     {
-        out.push_str(&format!("Served by: {serving}\n"));
+        _ = writeln!(out, "Served by: {serving}");
     }
-    out.push_str(&format!(
+    let resolved_effort = effort(info.reasoning_effort);
+    _ = write!(
+        out,
         "Effort: {}\nCredential: {}\n",
-        known(effort(info.reasoning_effort.clone()).as_deref()),
+        known(resolved_effort.as_deref()),
         known(info.auth_method.as_deref())
-    ));
+    );
     match client.get_history(session_id) {
         Ok(history) => {
-            let count = |matches: &dyn Fn(&HistoryMessage) -> bool| {
-                grouped(u64::try_from(history.iter().filter(|message| matches(message)).count()).unwrap_or(u64::MAX))
-            };
-            out.push_str(&format!(
-                "\nMessages\nUser: {}\nAssistant: {}\nTool calls: {}\nTotal: {}\n",
-                count(&|message| message.role == "user"),
-                count(&|message| message.role == "assistant"),
-                count(&|message| message.tool.is_some()),
-                count(&|_| true)
-            ));
+            let mut user_count = 0u64;
+            let mut assistant_count = 0u64;
+            let mut tool_count = 0u64;
+            for message in &history {
+                match message.role.as_str() {
+                    "user" => user_count += 1,
+                    "assistant" => assistant_count += 1,
+                    _ => {}
+                }
+                if message.tool.is_some() {
+                    tool_count += 1;
+                }
+            }
+            let total_count = u64::try_from(history.len()).unwrap_or(u64::MAX);
+            out.push_str("\nMessages\nUser: ");
+            push_grouped(&mut out, user_count);
+            out.push_str("\nAssistant: ");
+            push_grouped(&mut out, assistant_count);
+            out.push_str("\nTool calls: ");
+            push_grouped(&mut out, tool_count);
+            out.push_str("\nTotal: ");
+            push_grouped(&mut out, total_count);
+            out.push('\n');
         }
-        Err(error) => out.push_str(&format!("\nMessages\ncould not read the history ({error})\n")),
+        Err(error) => _ = writeln!(out, "\nMessages\ncould not read the history ({error})"),
     }
     match client.usage_report(Some(session_id)) {
-        Ok(report) => out.push_str(&format!("\nTokens\n{}", usage_lines(&report))),
-        Err(error) => out.push_str(&format!("\nTokens\ncould not read the usage ({error})")),
+        Ok(report) => {
+            out.push_str("\nTokens\n");
+            push_usage_lines(&mut out, &report);
+        }
+        Err(error) => _ = write!(out, "\nTokens\ncould not read the usage ({error})"),
     }
     Ok(Incoming::SessionInfo(out))
 }

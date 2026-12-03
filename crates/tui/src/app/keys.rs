@@ -553,12 +553,11 @@ impl App {
             viewport_height,
             ..
         } = self;
-        let (Some(heights), Some(view)) = (scroll.heights(), *viewport_height) else {
+        let (Some(heights), Some(total), Some(view)) = (scroll.heights(), scroll.total_height(), *viewport_height)
+        else {
             return;
         };
         let view = usize::from(view.saturating_sub(1).max(1));
-        let open = scroll.open_heights();
-        let total = heights.iter().sum::<usize>() + open[0] + open[1];
         let top = total.saturating_sub(scroll.offset()).saturating_sub(view);
         transcript.select_tool_at(heights, top, view);
     }

@@ -68,9 +68,7 @@ async fn available_models_snapshot(agent: &Arc<Mutex<Agent>>) -> ModelCatalogSna
 }
 
 fn available_models_snapshot_from_provider(provider: &Arc<dyn Provider>) -> ModelCatalogSnapshot {
-    let mut snapshot = ModelCatalogSnapshot::from_provider(provider.as_ref());
-    crate::model_usage::enrich_routes(&mut snapshot.model_routes);
-    snapshot
+    super::available_models_cache::for_provider(provider.as_ref()).snapshot()
 }
 
 pub(super) fn try_available_models_catalog(
@@ -83,18 +81,15 @@ pub(super) fn try_available_models_catalog(
 /// The catalog pushed to a client after the provider catalog changed.
 ///
 /// A running turn holds the agent lock, but the catalog lives on the
-/// provider, so a busy session is answered from it rather than skipped.
-/// Skipping left the bridge, and every `list_models` behind it, on the list
-/// from before a `/model` refresh until the next change.
+/// provider, so a busy session is answered from the shared provider cache
+/// rather than skipped or rebuilt per client.
 pub(super) fn available_models_catalog(
     agent: &Arc<Mutex<Agent>>,
     provider: &Arc<dyn Provider>,
 ) -> Arc<super::available_models_cache::Catalog> {
     match agent.try_lock() {
         Ok(agent_guard) => super::available_models_cache::for_agent(&agent_guard),
-        Err(_) => Arc::new(super::available_models_cache::Catalog::new(
-            available_models_snapshot_from_provider(provider),
-        )),
+        Err(_) => super::available_models_cache::for_provider(provider.as_ref()),
     }
 }
 
@@ -859,8 +854,8 @@ pub(super) async fn handle_notify_auth_changed(
         // continue refreshing in the background. Push an immediate snapshot so
         // the model picker/header stop looking stale right after login, then
         // push another snapshot when the background refresh announces itself.
-        let mut latest_snapshot = available_models_snapshot(&agent_clone).await;
-        let _ = client_event_tx_clone.send(available_models_snapshot_into_event(latest_snapshot.clone()));
+        let initial_snapshot = available_models_snapshot(&agent_clone).await;
+        let _ = client_event_tx_clone.send(available_models_snapshot_into_event(initial_snapshot));
 
         // Wait for the catalog work that providers actually launched. The old
         // implementation waited for two stacked 750 ms debounce windows even
@@ -878,8 +873,8 @@ pub(super) async fn handle_notify_auth_changed(
                 event = bus_rx.recv() => {
                     if matches!(event, Ok(crate::bus::BusEvent::ModelsUpdated)) {
                         model_update_events = model_update_events.saturating_add(1);
-                        latest_snapshot = available_models_snapshot(&agent_clone).await;
-                        let _ = client_event_tx_clone.send(available_models_snapshot_into_event(latest_snapshot.clone()));
+                        let interim = available_models_snapshot(&agent_clone).await;
+                        let _ = client_event_tx_clone.send(available_models_snapshot_into_event(interim));
                     }
                 }
                 _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
@@ -888,7 +883,7 @@ pub(super) async fn handle_notify_auth_changed(
         let refresh_timed_out = refresh_providers
             .iter()
             .any(|provider| provider.auth_model_refresh_pending());
-        latest_snapshot = available_models_snapshot(&agent_clone).await;
+        let mut latest_snapshot = available_models_snapshot(&agent_clone).await;
         let _ = client_event_tx_clone.send(available_models_snapshot_into_event(latest_snapshot.clone()));
         let settle_ms = settle_started.elapsed().as_millis();
 
@@ -940,15 +935,17 @@ pub(super) async fn handle_notify_auth_changed(
             let _ = client_event_tx_clone.send(available_models_snapshot_into_event(latest_snapshot.clone()));
         }
 
+        let latest_provider_name = latest_snapshot.provider_name;
+        let latest_provider_model = latest_snapshot.provider_model;
         let summary = crate::provider::summarize_model_catalog_refresh(
             before_snapshot.available_models,
-            latest_snapshot.available_models.clone(),
+            latest_snapshot.available_models,
             before_snapshot.model_routes,
-            latest_snapshot.model_routes.clone(),
+            latest_snapshot.model_routes,
         );
         let catalog_message = format_auth_catalog_refresh_complete(
-            latest_snapshot.provider_name.as_deref(),
-            latest_snapshot.provider_model.as_deref(),
+            latest_provider_name.as_deref(),
+            latest_provider_model.as_deref(),
             &summary,
             false,
         );

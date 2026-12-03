@@ -108,15 +108,17 @@ impl Image {
         } else {
             // Formats a provider may refuse, and pictures larger than it takes,
             // are sent as a PNG no wider or taller than the cap.
-            let scaled = if width.max(height) > MAX_SIDE {
-                decoded.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle)
-            } else {
-                decoded.clone()
-            };
             let mut out = Vec::new();
-            scaled
-                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-                .map_err(|error| format!("cannot encode the image: {error}"))?;
+            if width.max(height) > MAX_SIDE {
+                let scaled = decoded.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle);
+                scaled
+                    .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                    .map_err(|error| format!("cannot encode the image: {error}"))?;
+            } else {
+                decoded
+                    .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                    .map_err(|error| format!("cannot encode the image: {error}"))?;
+            }
             ("image/png".to_string(), out)
         };
         // A cell is about twice as tall as it is wide, and each cell holds two
@@ -165,6 +167,18 @@ fn scaled_side(side: u32, fit: f64, cap: u32) -> u32 {
     }
 }
 
+#[derive(Debug, Default)]
+struct RenderCache {
+    chips: std::cell::RefCell<Option<(u64, u16, Vec<Span<'static>>)>>,
+    panel: std::cell::RefCell<Option<(u64, u16, Vec<Line<'static>>)>>,
+}
+
+impl Clone for RenderCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// The blocks the draft carries, and every image it has carried.
 #[derive(Debug, Clone, Default)]
 pub struct Attachments {
@@ -176,6 +190,10 @@ pub struct Attachments {
     store: BTreeMap<u32, Image>,
     /// The number the last image took.
     last: u32,
+    /// Monotonic revision bumped whenever `skills` or `draft` changes.
+    revision: u64,
+    /// Per-frame caches for `chip_spans` and `panel_lines`.
+    cache: RenderCache,
 }
 
 impl Attachments {
@@ -193,6 +211,7 @@ impl Attachments {
     pub fn add_skill(&mut self, name: &str) {
         if !self.skills.iter().any(|skill| skill == name) {
             self.skills.push(name.to_string());
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
@@ -201,6 +220,7 @@ impl Attachments {
         self.last += 1;
         self.store.insert(self.last, image);
         self.draft.push(self.last);
+        self.revision = self.revision.wrapping_add(1);
         self.last
     }
 
@@ -213,15 +233,23 @@ impl Attachments {
     /// skill.
     pub fn pop(&mut self) -> bool {
         if self.draft.pop().is_some() {
+            self.revision = self.revision.wrapping_add(1);
             return true;
         }
-        self.skills.pop().is_some()
+        if self.skills.pop().is_some() {
+            self.revision = self.revision.wrapping_add(1);
+            return true;
+        }
+        false
     }
 
     /// Drop every block from the draft; the images stay in the store.
     pub fn clear(&mut self) {
-        self.skills.clear();
-        self.draft.clear();
+        if !self.skills.is_empty() || !self.draft.is_empty() {
+            self.skills.clear();
+            self.draft.clear();
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// The line to send for `text`, the blocks written into it, and the draft
@@ -248,8 +276,10 @@ impl Attachments {
         let mut rest = text;
         while let Some(at) = rest.find("[Image #") {
             rest = &rest[at + "[Image #".len()..];
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            if rest[digits.len()..].starts_with(']')
+            let digit_len = rest.bytes().take_while(u8::is_ascii_digit).count();
+            let digits = &rest[..digit_len];
+            rest = &rest[digit_len..];
+            if rest.starts_with(']')
                 && let Ok(id) = digits.parse::<u32>()
                 && !named.contains(&id)
             {
@@ -266,18 +296,25 @@ impl Attachments {
     /// The blocks drawn before the draft's first line, a space after each, cut
     /// to at most `room` cells.
     pub fn chip_spans(&self, room: u16) -> Vec<Span<'static>> {
-        let mut spans = Vec::new();
+        if self.is_empty() || room == 0 {
+            return Vec::new();
+        }
+        if let Some((rev, cached_room, spans)) = self.cache.chips.borrow().as_ref()
+            && *rev == self.revision
+            && *cached_room == room
+        {
+            return spans.clone();
+        }
+        let mut spans = Vec::with_capacity(self.skills.len() * 2 + self.draft.len() * 3);
         let skill_style = Style::default().fg(SKILL_COLOR).add_modifier(Modifier::BOLD);
+        let image_style = Style::default().fg(IMAGE_COLOR).add_modifier(Modifier::BOLD);
         for skill in &self.skills {
             spans.push(Span::styled(format!("✦ {skill}"), skill_style));
             spans.push(Span::raw(" "));
         }
         for id in &self.draft {
             spans.push(Span::raw("📷 "));
-            spans.push(Span::styled(
-                format!("#{id}"),
-                Style::default().fg(IMAGE_COLOR).add_modifier(Modifier::BOLD),
-            ));
+            spans.push(Span::styled(format!("#{id}"), image_style));
             spans.push(Span::raw(" "));
         }
         let mut left = room;
@@ -294,6 +331,7 @@ impl Attachments {
             }
             break;
         }
+        *self.cache.chips.borrow_mut() = Some((self.revision, room, kept.clone()));
         kept
     }
 
@@ -311,6 +349,15 @@ impl Attachments {
     /// The thumbnail cards of the draft's images, side by side, as many as fit
     /// `width` cells.
     pub fn panel_lines(&self, width: u16) -> Vec<Line<'static>> {
+        if self.draft.is_empty() {
+            return Vec::new();
+        }
+        if let Some((rev, cached_width, lines)) = self.cache.panel.borrow().as_ref()
+            && *rev == self.revision
+            && *cached_width == width
+        {
+            return lines.clone();
+        }
         let fits = (usize::from(width) + CARD_GAP) / (CARD_WIDTH + CARD_GAP);
         let shown: Vec<(u32, &Image)> = self
             .draft
@@ -323,8 +370,12 @@ impl Attachments {
             let color = CARD_COLORS[(*id as usize).saturating_sub(1) % CARD_COLORS.len()];
             let edge = Style::default().fg(color);
             if index > 0 {
+                const GAP_PAD: &str = const {
+                    assert!(CARD_GAP == 2);
+                    "  "
+                };
                 for line in &mut lines {
-                    line.push(Span::raw(" ".repeat(CARD_GAP)));
+                    line.push(Span::raw(GAP_PAD));
                 }
             }
             lines[0].extend(rule("╭", "╮", &format!("📷 #{id}"), edge));
@@ -350,9 +401,14 @@ impl Attachments {
                 line.push(Span::styled("│", edge));
             }
         }
-        lines.into_iter().map(Line::from).collect()
+        let built: Vec<Line<'static>> = lines.into_iter().map(Line::from).collect();
+        *self.cache.panel.borrow_mut() = Some((self.revision, width, built.clone()));
+        built
     }
 }
+
+/// Static horizontal rule characters (`CARD_WIDTH - 2 == 20` max).
+const CARD_RULE_BAR: &str = "────────────────────";
 
 /// A card's top or bottom border with `label` in its middle.
 fn rule(open: &'static str, close: &'static str, label: &str, edge: Style) -> Vec<Span<'static>> {
@@ -360,10 +416,11 @@ fn rule(open: &'static str, close: &'static str, label: &str, edge: Style) -> Ve
     let label_cells = label.width() + 2;
     let fill = inner.saturating_sub(label_cells);
     let before = fill / 2;
+    let after = fill - before;
     vec![
-        Span::styled(format!("{open}{}", "─".repeat(before)), edge),
+        Span::styled(format!("{open}{}", &CARD_RULE_BAR[..before * '─'.len_utf8()]), edge),
         Span::styled(format!(" {label} "), edge.add_modifier(Modifier::BOLD)),
-        Span::styled(format!("{}{close}", "─".repeat(fill - before)), edge),
+        Span::styled(format!("{}{close}", &CARD_RULE_BAR[..after * '─'.len_utf8()]), edge),
     ]
 }
 
@@ -384,6 +441,13 @@ pub fn image_path(text: &str) -> Option<PathBuf> {
         .or_else(|| trimmed.strip_prefix('"').and_then(|inner| inner.strip_suffix('"')))
         .unwrap_or(trimmed);
     let unquoted = unquoted.strip_prefix("file://").unwrap_or(unquoted);
+    let has_image_ext = Path::new(unquoted)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| IMAGE_EXTENSIONS.iter().any(|cand| ext.eq_ignore_ascii_case(cand)));
+    if !has_image_ext {
+        return None;
+    }
     let mut path = String::with_capacity(unquoted.len());
     let mut characters = unquoted.chars().peekable();
     while let Some(character) = characters.next() {
@@ -397,9 +461,12 @@ pub fn image_path(text: &str) -> Option<PathBuf> {
             path.push(character);
         }
     }
-    let path = PathBuf::from(path.replace("%20", " "));
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    (IMAGE_EXTENSIONS.contains(&extension.as_str()) && path.is_file()).then_some(path)
+    let path = if path.contains("%20") {
+        PathBuf::from(path.replace("%20", " "))
+    } else {
+        PathBuf::from(path)
+    };
+    path.is_file().then_some(path)
 }
 
 /// Characters a shell-escaped drop puts a backslash before. A backslash itself

@@ -52,14 +52,14 @@ enum ReadForm {
 }
 
 /// Identity of a read within the transcript: the same file read the same way.
-type ReadKey = (String, ReadForm);
+type ReadKey<'a> = (&'a str, ReadForm);
 
 /// A non-error `read` result and what it covers.
 #[derive(Debug)]
 struct ReadObservation<'a> {
     index: usize,
     tool_use_id: &'a str,
-    key: ReadKey,
+    key: ReadKey<'a>,
     complete: bool,
 }
 
@@ -80,31 +80,30 @@ pub fn plan_prunes(
 
     let uses = tool_uses(messages);
     let reads = read_observations(messages, &uses);
-    let mut newest_by_key: HashMap<&ReadKey, usize> = HashMap::new();
+    let mut reads_by_id: HashMap<&str, usize> = HashMap::with_capacity(reads.len());
+    let mut newest_by_key: HashMap<ReadKey<'_>, usize> = HashMap::new();
     let mut newest_complete_by_path: HashMap<&str, usize> = HashMap::new();
-    for observation in &reads {
-        let slot = newest_by_key.entry(&observation.key).or_insert(observation.index);
+    for (obs_idx, observation) in reads.iter().enumerate() {
+        reads_by_id.entry(observation.tool_use_id).or_insert(obs_idx);
+        let slot = newest_by_key.entry(observation.key).or_insert(observation.index);
         *slot = (*slot).max(observation.index);
         if observation.complete {
             let slot = newest_complete_by_path
-                .entry(observation.key.0.as_str())
+                .entry(observation.key.0)
                 .or_insert(observation.index);
             *slot = (*slot).max(observation.index);
         }
     }
 
-    let mut tokens_after = vec![0usize; messages.len() + 1];
-    for index in (0..messages.len()).rev() {
-        tokens_after[index] = tokens_after[index + 1].saturating_add(message_token_count(&messages[index]));
-    }
     let aged = messages
         .iter()
         .rev()
         .find_map(|message| message.timestamp)
         .is_some_and(|timestamp| (now - timestamp).whole_seconds() >= CACHE_GUARD_AGE_SECS);
+    let mut tokens_after: Option<Vec<usize>> = None;
 
     let mut planned = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     for (index, message) in messages.iter().enumerate() {
         for block in &message.content {
             let ContentBlock::ToolResult {
@@ -113,7 +112,7 @@ pub fn plan_prunes(
             else {
                 continue;
             };
-            if block.tool_result_failed() || already.contains_key(tool_use_id) || !seen.insert(tool_use_id.clone()) {
+            if block.tool_result_failed() || already.contains_key(tool_use_id) || !seen.insert(tool_use_id.as_str()) {
                 continue;
             }
             let Some((name, _)) = uses.get(tool_use_id.as_str()) else {
@@ -126,13 +125,23 @@ pub fn plan_prunes(
                 tool_use_id,
                 content,
                 &reads,
+                &reads_by_id,
                 &newest_by_key,
                 &newest_complete_by_path,
             ) else {
                 continue;
             };
-            if !aged && tokens_after[index + 1] > CACHE_GUARD_TOKENS {
-                continue;
+            if !aged {
+                let suffix_tokens = tokens_after.get_or_insert_with(|| {
+                    let mut totals = vec![0usize; messages.len() + 1];
+                    for pos in (0..messages.len()).rev() {
+                        totals[pos] = totals[pos + 1].saturating_add(message_token_count(&messages[pos]));
+                    }
+                    totals
+                });
+                if suffix_tokens[index + 1] > CACHE_GUARD_TOKENS {
+                    continue;
+                }
             }
             planned.push((tool_use_id.clone(), kind));
         }
@@ -195,19 +204,18 @@ fn prune_kind(
     tool_use_id: &str,
     content: &str,
     reads: &[ReadObservation<'_>],
-    newest_by_key: &HashMap<&ReadKey, usize>,
+    reads_by_id: &HashMap<&str, usize>,
+    newest_by_key: &HashMap<ReadKey<'_>, usize>,
     newest_complete_by_path: &HashMap<&str, usize>,
 ) -> Option<PruneKind> {
     if name == "read" {
-        let observation = reads
-            .iter()
-            .find(|observation| observation.tool_use_id == tool_use_id)?;
+        let observation = reads_by_id.get(tool_use_id).map(|&obs_idx| &reads[obs_idx])?;
         let newer_same_key = newest_by_key
             .get(&observation.key)
             .is_some_and(|latest| *latest > index);
         let newer_complete_same_path = observation.key.1 != ReadForm::Raw
             && newest_complete_by_path
-                .get(observation.key.0.as_str())
+                .get(observation.key.0)
                 .is_some_and(|latest| *latest > index);
         if newer_same_key || newer_complete_same_path {
             return Some(PruneKind::Superseded);
@@ -224,7 +232,7 @@ fn prune_kind(
 }
 
 /// File path and call form of a `read` tool input.
-fn read_key(input: &serde_json::Value) -> ReadKey {
+fn read_key(input: &serde_json::Value) -> ReadKey<'_> {
     let file_path = input
         .get("file_path")
         .or_else(|| input.get("path"))
@@ -240,7 +248,7 @@ fn read_key(input: &serde_json::Value) -> ReadKey {
     } else {
         form
     };
-    (path.to_string(), form)
+    (path, form)
 }
 
 /// Split a `:selector` suffix off a path, mirroring `read`'s selector grammar.
@@ -306,12 +314,20 @@ fn read_result_is_complete(content: &str) -> bool {
 /// The rendering lives in the `agentgrep` crate; these are the three
 /// zero-result shapes it produces.
 fn is_agentgrep_zero_match(content: &str) -> bool {
-    let lines: Vec<&str> = content.trim_end().lines().map(str::trim_end).collect();
-    let two_line = |second: &str| lines.len() == 2 && lines[0].starts_with("query: ") && lines[1] == second;
-    if two_line("matches: 0 in 0 files") || two_line("top files: 0") {
-        return true;
+    let mut lines = content.trim_end().lines().map(str::trim_end);
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    let Some(second) = lines.next() else {
+        return first == "top results: 0 files, 0 regions";
+    };
+    match lines.next_back() {
+        None => {
+            (first.starts_with("query: ") && matches!(second, "matches: 0 in 0 files" | "top files: 0"))
+                || second == "top results: 0 files, 0 regions"
+        }
+        Some(last) => last == "top results: 0 files, 0 regions",
     }
-    lines.last() == Some(&"top results: 0 files, 0 regions")
 }
 
 /// Whether `message` opens a turn the provider can start its context on.
@@ -507,6 +523,26 @@ mod tests {
             verdict: None,
         }];
         assert!(plan_prunes(&errored, &BTreeMap::new(), Timestamp::now()).is_empty());
+
+        let mut shapes = vec![
+            user("grep"),
+            assistant_use("g_top", "agentgrep", json!({ "query": "a" })),
+            tool_result("g_top", "query: a\ntop files: 0\n"),
+            assistant_use("g_multi", "agentgrep", json!({ "query": "b" })),
+            tool_result("g_multi", "query: b\nscope: src\ntop results: 0 files, 0 regions\n"),
+            assistant_use("g_hit", "agentgrep", json!({ "query": "c" })),
+            tool_result("g_hit", "query: c\nmatches: 0 in 0 files\nsrc/lib.rs:1: hit"),
+        ];
+        for index in 0..6 {
+            shapes.push(user(&format!("note {index}")));
+        }
+        assert_eq!(
+            plan_prunes(&shapes, &BTreeMap::new(), Timestamp::now()),
+            vec![
+                ("g_top".to_string(), PruneKind::Useless),
+                ("g_multi".to_string(), PruneKind::Useless),
+            ]
+        );
     }
 
     #[test]

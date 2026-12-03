@@ -63,6 +63,8 @@ struct Tally {
     width: u16,
     /// Wrapped rows of each committed item, in display order.
     items: Vec<usize>,
+    /// Running sum of `items`, so per-frame height queries stay O(1).
+    items_sum: usize,
     /// Wrapped rows of the open reasoning block and the open answer.
     open: [usize; 2],
 }
@@ -151,6 +153,16 @@ impl Scroll {
             return [0, 0];
         }
         self.tally.as_ref().map_or([0, 0], |tally| tally.open)
+    }
+
+    /// Total wrapped height of the conversation (`items` + open buffers), if measured.
+    pub fn total_height(&self) -> Option<usize> {
+        if self.recount {
+            return None;
+        }
+        self.tally
+            .as_ref()
+            .map(|tally| tally.items_sum + tally.open[0] + tally.open[1])
     }
 
     /// Forget the counted heights.
@@ -304,12 +316,16 @@ impl Scroll {
         let previous_tally = if rebuilt && anchored { self.tally.take() } else { None };
         if rebuilt {
             let mut heights = Vec::with_capacity(items);
+            let mut items_sum = 0usize;
             for index in 0..items {
-                heights.push(rows_of(index));
+                let row_count = rows_of(index);
+                items_sum = items_sum.saturating_add(row_count);
+                heights.push(row_count);
             }
             self.tally = Some(Tally {
                 width,
                 items: heights,
+                items_sum,
                 open,
             });
         }
@@ -333,7 +349,8 @@ impl Scroll {
                 .height
                 .map_or(0, |height| height.saturating_sub(self.offset).saturating_sub(view));
             let mut start = if keep + 1 < counted {
-                tally.items[..keep].iter().sum::<usize>()
+                let tail_old: usize = tally.items[keep..counted].iter().sum();
+                tally.items_sum.saturating_sub(tail_old)
             } else {
                 usize::MAX
             };
@@ -346,17 +363,19 @@ impl Scroll {
                 }
                 start = end;
                 tally.items[index] = new;
+                tally.items_sum = tally.items_sum.saturating_sub(old).saturating_add(new);
             }
             for index in counted..items {
                 let height = rows_of(index);
                 tally.items.push(height);
+                tally.items_sum = tally.items_sum.saturating_add(height);
             }
             tally.open = open;
         }
         let Some(height) = self
             .tally
             .as_ref()
-            .map(|tally| tally.items.iter().sum::<usize>() + tally.open[0] + tally.open[1])
+            .map(|tally| tally.items_sum + tally.open[0] + tally.open[1])
         else {
             return 0;
         };

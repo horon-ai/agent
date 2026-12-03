@@ -124,14 +124,15 @@ fn hidden(call: &crate::transcript::ToolCall, expand: Option<&tool_expand::Frame
 /// Only the figures the turn measured are drawn: one whose calls reported no
 /// usage shows its time alone, and a zero never stands in for a missing count.
 fn turn_usage(metrics: &TurnMetrics, look: &Look<'_>) -> Vec<Indented> {
+    use std::fmt::Write as _;
     let mut text = String::with_capacity(48);
     if let Some((tokens, ms)) = metrics.speed {
         let per_second = tokens as f64 * 1000.0 / ms as f64;
-        text.push_str(&format!("TPS {per_second:.1} tok/s. "));
+        _ = write!(text, "TPS {per_second:.1} tok/s. ");
     }
     if let Some((read, prompt)) = metrics.cache {
         let percent = read as f64 * 100.0 / prompt as f64;
-        text.push_str(&format!("Cache hit {percent:.1}%, "));
+        _ = write!(text, "Cache hit {percent:.1}%, ");
     }
     tool_line::push_elapsed(&mut text, metrics.elapsed_ms);
     let style = Style::default().fg(look.theme.transcript.notice);
@@ -260,12 +261,20 @@ pub(crate) fn reasoning(text: &str, look: &Look<'_>) -> Vec<Indented> {
 
 /// Every line of `text` in one style, with `indent` kept on continuation rows.
 fn plain_lines(text: &str, style: Style, indent: usize) -> Vec<Indented> {
+    let pad: std::borrow::Cow<'static, str> = match indent {
+        0 => std::borrow::Cow::Borrowed(""),
+        INDENT => std::borrow::Cow::Borrowed(INDENT_PAD),
+        other => std::borrow::Cow::Owned(" ".repeat(other)),
+    };
     text.lines()
         .map(|line| {
-            let body = if indent == 0 {
+            let body = if pad.is_empty() {
                 line.to_string()
             } else {
-                format!("{}{line}", " ".repeat(indent))
+                let mut buf = String::with_capacity(pad.len() + line.len());
+                buf.push_str(&pad);
+                buf.push_str(line);
+                buf
             };
             Indented::new(Line::from(Span::styled(body, style)), indent)
         })
@@ -293,8 +302,12 @@ fn user_box(text: &str, look: &Look<'_>) -> Vec<Indented> {
     rows.extend(text.lines().map(|line| {
         let line = line.strip_suffix('\r').unwrap_or(line);
         // An empty line still takes a row of the box.
-        let line = if line.is_empty() { " " } else { line };
-        Indented::boxed(Line::from(Span::styled(line.to_string(), style)), 0, sides)
+        let span = if line.is_empty() {
+            Span::styled(" ", style)
+        } else {
+            Span::styled(line.to_string(), style)
+        };
+        Indented::boxed(Line::from(span), 0, sides)
     }));
     rows.push(blank());
     rows

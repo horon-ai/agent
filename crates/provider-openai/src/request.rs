@@ -7,7 +7,7 @@ use horon_agent_provider_core::openai_schema::{
     strict_normalize_schema,
 };
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static REWRITTEN_ORPHAN_TOOL_OUTPUTS: AtomicU64 = AtomicU64::new(0);
@@ -646,144 +646,133 @@ pub fn build_responses_input_with_logger(
         );
     }
 
-    let mut output_ids: HashSet<String> = HashSet::new();
-    for item in &items {
-        if item.get("type").and_then(|v| v.as_str()) == Some("function_call_output")
-            && let Some(call_id) = item.get("call_id").and_then(|v| v.as_str())
-        {
-            output_ids.insert(call_id.to_string());
-        }
+    enum StagedItem {
+        Item(Value),
+        Output(String),
     }
+    fn field<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
+        item.get(key).and_then(Value::as_str)
+    }
+    let is_call_item = |item: &Value| matches!(field(item, "type"), Some("function_call" | "custom_tool_call"));
+    let is_missing_output = |item: &Value| field(item, "output") == Some(missing_output.as_str());
+    let missing_item = |call_id: &str| serde_json::json!({ "type": "function_call_output", "call_id": call_id, "output": missing_output });
+    let mut output_ids: HashSet<String> = items
+        .iter()
+        .filter(|item| field(item, "type") == Some("function_call_output"))
+        .filter_map(|item| field(item, "call_id").map(str::to_string))
+        .collect();
 
-    let mut normalized: Vec<Value> = Vec::with_capacity(items.len());
-    let mut extra_injected = 0;
+    let mut output_map: HashMap<String, (usize, Value)> = HashMap::new();
+    let mut call_counts: HashMap<String, usize> = HashMap::new();
+    let mut staged: Vec<StagedItem> = Vec::with_capacity(items.len());
+    let mut extra_injected = 0usize;
     for item in items {
-        let is_call = matches!(
-            item.get("type").and_then(|v| v.as_str()),
-            Some("function_call") | Some("custom_tool_call")
-        );
-        let call_id = item.get("call_id").and_then(|v| v.as_str()).map(|v| v.to_string());
-
-        normalized.push(item);
-
-        if is_call
-            && let Some(call_id) = call_id
-            && !output_ids.contains(&call_id)
+        if field(&item, "type") == Some("function_call_output")
+            && let Some(call_id) = field(&item, "call_id").map(str::to_string)
         {
-            extra_injected += 1;
-            output_ids.insert(call_id.clone());
-            normalized.push(serde_json::json!({
-                "type": "function_call_output",
-                "call_id": call_id,
-                "output": missing_output.clone()
-            }));
+            match output_map.entry(call_id.clone()) {
+                Entry::Occupied(mut entry) if is_missing_output(&entry.get().1) && !is_missing_output(&item) => {
+                    let (prev_idx, prev_item) = std::mem::replace(entry.get_mut(), (staged.len(), item));
+                    staged[prev_idx] = StagedItem::Item(prev_item);
+                    staged.push(StagedItem::Output(call_id));
+                }
+                Entry::Occupied(_) => staged.push(StagedItem::Item(item)),
+                Entry::Vacant(entry) => {
+                    entry.insert((staged.len(), item));
+                    staged.push(StagedItem::Output(call_id));
+                }
+            }
+            continue;
+        }
+        let call_id = is_call_item(&item)
+            .then(|| field(&item, "call_id").map(str::to_string))
+            .flatten();
+        staged.push(StagedItem::Item(item));
+        if let Some(call_id) = call_id {
+            *call_counts.entry(call_id.clone()).or_insert(0) += 1;
+            if output_ids.insert(call_id.clone()) {
+                extra_injected += 1;
+                output_map.insert(call_id.clone(), (staged.len(), missing_item(&call_id)));
+                staged.push(StagedItem::Output(call_id));
+            }
         }
     }
 
     if extra_injected > 0 {
         logger(
             OpenAiRequestLogLevel::Info,
-            &format!(
-                "[openai] Safety-injected {} missing tool output(s) at request build",
-                extra_injected
-            ),
+            &format!("[openai] Safety-injected {extra_injected} missing tool output(s) at request build"),
         );
     }
 
-    let mut output_map: HashMap<String, Value> = HashMap::new();
-    for item in &normalized {
-        if item.get("type").and_then(|v| v.as_str()) == Some("function_call_output")
-            && let Some(call_id) = item.get("call_id").and_then(|v| v.as_str())
-        {
-            let is_missing = item
-                .get("output")
-                .and_then(|v| v.as_str())
-                .map(|v| v == missing_output)
-                .unwrap_or(false);
-            match output_map.get(call_id) {
-                Some(existing) => {
-                    let existing_missing = existing
-                        .get("output")
-                        .and_then(|v| v.as_str())
-                        .map(|v| v == missing_output)
-                        .unwrap_or(false);
-                    if existing_missing && !is_missing {
-                        output_map.insert(call_id.to_string(), item.clone());
-                    }
-                }
-                None => {
-                    output_map.insert(call_id.to_string(), item.clone());
-                }
-            }
-        }
-    }
-
-    let mut ordered: Vec<Value> = Vec::with_capacity(normalized.len());
+    let mut ordered: Vec<Value> = Vec::with_capacity(staged.len());
     let mut used_outputs: HashSet<String> = HashSet::new();
-    let mut injected_ordered = 0usize;
-    let mut dropped_duplicate_outputs = 0usize;
-    let mut rewritten_orphans = 0usize;
-    let mut skipped_empty_orphans = 0usize;
+    let (mut injected_ordered, mut dropped_duplicate_outputs, mut rewritten_orphans, mut skipped_empty_orphans) =
+        (0usize, 0usize, 0usize, 0usize);
 
     // Calls the model made in one turn arrive as consecutive call items. They
     // stay consecutive here, with their outputs following the whole run in
     // call order: interleaving each output right after its call would read as
     // one call per turn, which a Chat Completions endpoint receives as several
     // assistant messages and a session-aware gateway as a rewritten history.
-    let is_call_item = |item: &Value| {
-        matches!(
-            item.get("type").and_then(|v| v.as_str()),
-            Some("function_call") | Some("custom_tool_call")
-        )
+    let mut push_orphan = |item: Option<&Value>, ordered: &mut Vec<Value>| {
+        if let Some(msg) = item.and_then(|v| orphan_tool_output_to_user_message(v, &missing_output)) {
+            ordered.push(msg);
+            rewritten_orphans += 1;
+        } else {
+            skipped_empty_orphans += 1;
+        }
     };
-    let mut normalized = normalized.into_iter().peekable();
-    while let Some(item) = normalized.next() {
+    let mut staged = staged.into_iter().peekable();
+    while let Some(entry) = staged.next() {
+        let item = match entry {
+            StagedItem::Output(call_id) => {
+                if used_outputs.contains(&call_id) {
+                    dropped_duplicate_outputs += 1;
+                } else {
+                    push_orphan(output_map.get(&call_id).map(|(_, v)| v), &mut ordered);
+                }
+                continue;
+            }
+            StagedItem::Item(item) => item,
+        };
         if is_call_item(&item) {
             let run_start = ordered.len();
             ordered.push(item);
-            while let Some(next) = normalized.next_if(is_call_item) {
+            while let Some(StagedItem::Item(next)) =
+                staged.next_if(|s| matches!(s, StagedItem::Item(v) if is_call_item(v)))
+            {
                 ordered.push(next);
             }
             for index in run_start..ordered.len() {
-                let Some(call_id) = ordered[index]
-                    .get("call_id")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string)
-                else {
+                let Some(call_id) = field(&ordered[index], "call_id").map(str::to_string) else {
                     continue;
                 };
-                if let Some(output_item) = output_map.get(&call_id) {
-                    ordered.push(output_item.clone());
+                let output_item = match call_counts.get_mut(&call_id) {
+                    Some(count) if *count > 1 => {
+                        *count -= 1;
+                        output_map.get(&call_id).map(|(_, v)| v.clone())
+                    }
+                    _ => output_map.remove(&call_id).map(|(_, v)| v),
+                };
+                if let Some(output_item) = output_item {
+                    ordered.push(output_item);
                 } else {
                     injected_ordered += 1;
-                    ordered.push(serde_json::json!({
-                        "type": "function_call_output",
-                        "call_id": call_id,
-                        "output": missing_output.clone()
-                    }));
+                    ordered.push(missing_item(&call_id));
                 }
                 used_outputs.insert(call_id);
             }
             continue;
         }
-        let kind = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
-
-        if kind == "function_call_output" {
-            if let Some(call_id) = item.get("call_id").and_then(|v| v.as_str())
-                && used_outputs.contains(call_id)
-            {
+        if field(&item, "type") == Some("function_call_output") {
+            if field(&item, "call_id").is_some_and(|id| used_outputs.contains(id)) {
                 dropped_duplicate_outputs += 1;
-                continue;
-            }
-            if let Some(message_item) = orphan_tool_output_to_user_message(&item, &missing_output) {
-                ordered.push(message_item);
-                rewritten_orphans += 1;
             } else {
-                skipped_empty_orphans += 1;
+                push_orphan(Some(&item), &mut ordered);
             }
             continue;
         }
-
         ordered.push(item);
     }
 

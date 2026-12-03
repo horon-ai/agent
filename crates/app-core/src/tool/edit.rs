@@ -8,9 +8,6 @@ use serde_json::{Value, json};
 use similar::{ChangeTag, TextDiff};
 use std::path::Path;
 
-const FILE_TOUCH_PREVIEW_MAX_LINES: usize = 6;
-const FILE_TOUCH_PREVIEW_MAX_BYTES: usize = 240;
-
 /// `edit`'s description in replace mode.
 const REPLACE_DESCRIPTION: &str = "Edit a file by exact replacement. All edits apply or none do.";
 pub struct EditTool;
@@ -87,6 +84,56 @@ struct AppliedEdit {
     note: Option<String>,
 }
 
+fn scan_matches(content: &str, needle: &str, replace_all: bool) -> std::result::Result<Vec<usize>, usize> {
+    let mut iter = content.match_indices(needle).map(|(offset, _)| offset);
+    if replace_all {
+        Ok(iter.collect())
+    } else {
+        let Some(first) = iter.next() else {
+            return Ok(Vec::new());
+        };
+        match iter.next() {
+            None => Ok(vec![first]),
+            Some(_) => Err(2 + iter.count()),
+        }
+    }
+}
+
+fn apply_at_offsets(
+    content: &mut String,
+    file_path: &str,
+    old_len: usize,
+    new_string: &str,
+    offsets: &[usize],
+    evidence: Option<&mut EditEvidence>,
+) -> Result<()> {
+    if let Some(evidence) = evidence {
+        for &start in offsets.iter().rev() {
+            evidence.replace(content, file_path, start, start + old_len, new_string)?;
+        }
+    }
+    if let [first] = offsets {
+        content.replace_range(*first..*first + old_len, new_string);
+    } else if new_string.len() == old_len {
+        for &start in offsets {
+            content.replace_range(start..start + old_len, new_string);
+        }
+    } else {
+        let net = (content.len() as isize + offsets.len() as isize * (new_string.len() as isize - old_len as isize))
+            .max(0) as usize;
+        let mut rebuilt = String::with_capacity(net);
+        let mut cursor = 0;
+        for &start in offsets {
+            rebuilt.push_str(&content[cursor..start]);
+            rebuilt.push_str(new_string);
+            cursor = start + old_len;
+        }
+        rebuilt.push_str(&content[cursor..]);
+        *content = rebuilt;
+    }
+    Ok(())
+}
+
 /// Apply every edit in order to an in-memory copy. Any failure aborts the whole
 /// call so the file is never left half-edited.
 fn apply_edits(
@@ -120,24 +167,27 @@ fn apply_edits(
         // does not occur as written is tried again in the file's CRLF, so the
         // edit lands instead of failing on a difference nobody can see, and the
         // file keeps its line endings.
-        let crlf_strings = (content.contains("\r\n")
+        let mut scan = scan_matches(&content, &edit.old_string, edit.replace_all);
+        let mut crlf_strings = None;
+        if matches!(&scan, Ok(offsets) if offsets.is_empty())
             && edit.old_string.contains('\n')
             && !edit.old_string.contains('\r')
-            && !content.contains(&edit.old_string))
-        .then(|| {
-            (
-                edit.old_string.replace('\n', "\r\n"),
-                edit.new_string.replace("\r\n", "\n").replace('\n', "\r\n"),
-            )
-        })
-        .filter(|(old, _)| content.contains(old.as_str()));
+            && content.contains("\r\n")
+        {
+            let crlf_old = edit.old_string.replace('\n', "\r\n");
+            let crlf_scan = scan_matches(&content, &crlf_old, edit.replace_all);
+            if !matches!(&crlf_scan, Ok(offsets) if offsets.is_empty()) {
+                let crlf_new = edit.new_string.replace("\r\n", "\n").replace('\n', "\r\n");
+                scan = crlf_scan;
+                crlf_strings = Some((crlf_old, crlf_new));
+            }
+        }
         let (old_string, new_string) = match &crlf_strings {
             Some((old, new)) => (old.as_str(), new.as_str()),
             None => (edit.old_string.as_str(), edit.new_string.as_str()),
         };
-        let occurrences = content.matches(old_string).count();
-        if occurrences == 0 {
-            match closest_match(&content, old_string) {
+        let offsets = match scan {
+            Ok(offsets) if offsets.is_empty() => match closest_match(&content, old_string) {
                 Some(found) if fuzzy && found.unique => {
                     let matched_text = &content[found.start_byte..found.end_byte];
                     let replacement = reindent(new_string, old_string, matched_text);
@@ -164,34 +214,28 @@ fn apply_edits(
                     ));
                     continue;
                 }
+            },
+            Err(occurrences) => {
+                failures.push(format!(
+                    "{}old_string found {occurrences} times. Either:\n\
+                     1. Provide more context to make it unique, or\n\
+                     2. Set replace_all: true to replace all occurrences",
+                    label(index)
+                ));
+                continue;
             }
-        }
-        if occurrences > 1 && !edit.replace_all {
-            failures.push(format!(
-                "{}old_string found {occurrences} times. Either:\n\
-                 1. Provide more context to make it unique, or\n\
-                 2. Set replace_all: true to replace all occurrences",
-                label(index)
-            ));
-            continue;
-        }
-        let start_line = find_line_number(&content, old_string);
-        if let Some(evidence) = evidence.as_mut() {
-            let mut matches = content.match_indices(old_string);
-            if edit.replace_all && occurrences > 1 {
-                let offsets: Vec<_> = matches.map(|(start, _)| start).collect();
-                for start in offsets.into_iter().rev() {
-                    evidence.replace(&content, file_path, start, start + old_string.len(), new_string)?;
-                }
-            } else if let Some((start, matched)) = matches.next() {
-                evidence.replace(&content, file_path, start, start + matched.len(), new_string)?;
-            }
-        }
-        content = if edit.replace_all {
-            content.replace(old_string, new_string)
-        } else {
-            content.replacen(old_string, new_string, 1)
+            Ok(offsets) => offsets,
         };
+        let start_line = line_number_at(&content, offsets[0]);
+        let occurrences = offsets.len();
+        apply_at_offsets(
+            &mut content,
+            file_path,
+            old_string.len(),
+            new_string,
+            &offsets,
+            evidence.as_mut(),
+        )?;
         applied.push(AppliedEdit {
             occurrences,
             start_line,
@@ -303,17 +347,18 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
     let path = ctx.resolve_path(Path::new(&params.file_path));
 
     let _lock = super::file_lock::lock(&path).await;
-    let content = match super::client_fs::read_text(&path, &ctx).await? {
-        super::client_fs::TextRead::Client(text) => text,
+    let (content, from_local_disk) = match super::client_fs::read_text(&path, &ctx).await? {
+        super::client_fs::TextRead::Client(text) => (text, false),
         super::client_fs::TextRead::NotFound => {
             return Err(anyhow::anyhow!("File not found: {}", params.file_path));
         }
-        super::client_fs::TextRead::Local => {
-            if !path.exists() {
+        super::client_fs::TextRead::Local => match tokio::fs::read_to_string(&path).await {
+            Ok(text) => (text, true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return Err(anyhow::anyhow!("File not found: {}", params.file_path));
             }
-            tokio::fs::read_to_string(&path).await?
-        }
+            Err(err) => return Err(err.into()),
+        },
     };
     if let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
         return Err(anyhow::anyhow!(refusal));
@@ -327,7 +372,11 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
 
     let wrote_to_client = super::client_fs::write_text(&path, &new_content, &ctx).await?;
     if !wrote_to_client {
-        let before = super::undo::capture(&path).await;
+        let before = if from_local_disk {
+            super::undo::bytes(content.as_bytes())
+        } else {
+            super::undo::capture(&path).await
+        };
         tokio::fs::write(&path, &new_content).await?;
         super::undo::record(
             &ctx,
@@ -338,7 +387,9 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
             }],
         );
     }
-    super::edit_stats::record(&ctx, &content, &new_content, false).await;
+    let (unified_diff, stats) =
+        super::file_diff::unified_with_stats(&params.file_path, &params.file_path, &content, &new_content);
+    super::edit_stats::record_counts(&ctx, stats).await;
 
     let intent = params.intent.clone().filter(|value| !value.trim().is_empty());
 
@@ -358,7 +409,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
                 applied.occurrences,
                 if applied.occurrences == 1 { "" } else { "s" }
             )),
-            detail: build_file_touch_preview(&diff),
+            detail: super::file_diff::touch_preview(&diff),
         }));
         let context = extract_context(&new_content, applied.start_line, end_line, 3);
         let note = applied.note.clone().unwrap_or_default();
@@ -379,7 +430,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
                 edits.len(),
                 if replaced == 1 { "" } else { "s" }
             )),
-            detail: build_file_touch_preview(&diff),
+            detail: super::file_diff::touch_preview(&diff),
         }));
         let mut body = format!("Edited {}: applied {} edits\n", params.file_path, edits.len());
         for (index, edit) in applied.iter().enumerate() {
@@ -413,94 +464,65 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
     }
 
     Ok(super::file_diff::attach_file_diffs(
-        super::file_diff::attach(
-            ToolOutput::new(body).with_title(params.file_path.clone()),
-            super::file_diff::unified(&params.file_path, &params.file_path, &content, &new_content),
-        ),
+        super::file_diff::attach(ToolOutput::new(body).with_title(params.file_path.clone()), unified_diff),
         vec![(path.clone(), Some(content), new_content)],
     ))
 }
 
-/// Find the 1-based line number where a substring starts
-fn find_line_number(content: &str, substring: &str) -> usize {
-    if let Some(pos) = content.find(substring) {
-        content[..pos].bytes().filter(|&byte| byte == b'\n').count() + 1
-    } else {
-        1
-    }
+/// 1-based line number of `byte_offset` inside `content`.
+fn line_number_at(content: &str, byte_offset: usize) -> usize {
+    content.as_bytes()[..byte_offset]
+        .iter()
+        .filter(|&&byte| byte == b'\n')
+        .count()
+        + 1
 }
 
 /// Generate a compact diff: "42- old" / "42+ new"
 fn generate_diff(old: &str, new: &str, start_line: usize) -> String {
+    compact_diff(old, new, start_line, None)
+}
+
+fn generate_diff_summary(old: &str, new: &str) -> String {
+    compact_diff(old, new, 1, Some(30))
+}
+
+fn compact_diff(old: &str, new: &str, start_line: usize, max_lines: Option<usize>) -> String {
     let diff = TextDiff::from_lines(old, new);
     let mut output = String::new();
-
+    let mut lines_shown = 0usize;
     let mut old_line = start_line;
     let mut new_line = start_line;
 
     for change in diff.iter_all_changes() {
-        let content = change.value().trim();
         let (prefix, line_num) = match change.tag() {
-            ChangeTag::Delete => {
-                let num = old_line;
-                old_line += 1;
-                if content.is_empty() {
-                    continue;
-                }
-                ("-", num)
-            }
-            ChangeTag::Insert => {
-                let num = new_line;
-                new_line += 1;
-                if content.is_empty() {
-                    continue;
-                }
-                ("+", num)
-            }
             ChangeTag::Equal => {
                 old_line += 1;
                 new_line += 1;
                 continue;
             }
+            ChangeTag::Delete => {
+                old_line += 1;
+                ("-", old_line - 1)
+            }
+            ChangeTag::Insert => {
+                new_line += 1;
+                ("+", new_line - 1)
+            }
         };
-
-        // Compact format: "42- content" (no spaces)
-        output.push_str(&format!("{}{} {}\n", line_num, prefix, content));
+        let content = change.value().trim();
+        if content.is_empty() {
+            continue;
+        }
+        if max_lines.is_some_and(|cap| lines_shown >= cap) {
+            output.push_str("...\n");
+            break;
+        }
+        output.push_str(&format!("{line_num}{prefix} {content}\n"));
+        lines_shown += 1;
     }
 
-    if output.is_empty() {
-        String::new()
-    } else {
-        output.trim_end().to_string()
-    }
-}
-
-fn build_file_touch_preview(diff: &str) -> Option<String> {
-    let trimmed = diff.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    let mut lines = trimmed.lines();
-    let mut preview = lines
-        .by_ref()
-        .take(FILE_TOUCH_PREVIEW_MAX_LINES)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut truncated = lines.next().is_some();
-
-    if preview.len() > FILE_TOUCH_PREVIEW_MAX_BYTES {
-        preview = crate::util::truncate_str(&preview, FILE_TOUCH_PREVIEW_MAX_BYTES)
-            .trim_end()
-            .to_string();
-        truncated = true;
-    }
-
-    if truncated {
-        preview.push_str("\n…");
-    }
-
-    Some(preview)
+    output.trim_end().to_string()
 }
 
 /// Extract lines around the edited region, returns (start_line, end_line, content)
@@ -543,72 +565,74 @@ fn leading_depth(line: &str) -> usize {
     line.chars().take_while(|c| c.is_whitespace()).count()
 }
 
-fn trim_end_ws(line: &str) -> &str {
-    line.trim_end()
-}
-
 /// Folds the punctuation agents commonly retype differently: curly quotes and
 /// typographic dashes, plus runs of spaces or tabs.
 fn normalize_typography(line: &str) -> String {
-    let mut mapped = String::with_capacity(line.len());
+    let mut out = String::with_capacity(line.len());
+    let mut in_space = false;
     for character in line.chars() {
-        mapped.push(match character {
+        if character == ' ' || character == '\t' {
+            if !in_space {
+                out.push(' ');
+                in_space = true;
+            }
+            continue;
+        }
+        in_space = false;
+        out.push(match character {
             '\u{201c}' | '\u{201d}' | '\u{201e}' | '\u{201f}' | '\u{ab}' | '\u{bb}' => '"',
             '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}' | '\u{b4}' => '\'',
             '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2212}' => '-',
             other => other,
         });
     }
-    let mut collapsed = String::with_capacity(mapped.len());
-    let mut in_space = false;
-    for character in mapped.chars() {
-        if character == ' ' || character == '\t' {
-            if !in_space {
-                collapsed.push(' ');
-            }
-            in_space = true;
-        } else {
-            collapsed.push(character);
-            in_space = false;
-        }
-    }
-    collapsed
+    out
 }
 
-fn levenshtein(a: &str, b: &str) -> usize {
+fn fill_prefixed_chars(out: &mut Vec<char>, mut depth: usize, text: &str) {
+    out.clear();
+    loop {
+        out.push(char::from(b'0' + (depth % 10) as u8));
+        depth /= 10;
+        if depth == 0 {
+            break;
+        }
+    }
+    out.reverse();
+    out.push(':');
+    out.extend(text.chars());
+}
+
+fn levenshtein_chars(a: &[char], b: &[char], previous: &mut Vec<usize>, current: &mut Vec<usize>) -> usize {
     if a == b {
         return 0;
     }
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
     if a.is_empty() {
         return b.len();
     }
     if b.is_empty() {
         return a.len();
     }
-    let mut previous: Vec<usize> = (0..=b.len()).collect();
-    let mut current = vec![0usize; b.len() + 1];
+    previous.clear();
+    previous.extend(0..=b.len());
+    current.resize(b.len() + 1, 0);
     for (i, left) in a.iter().enumerate() {
         current[0] = i + 1;
         for (j, right) in b.iter().enumerate() {
             let cost = usize::from(left != right);
             current[j + 1] = (previous[j + 1] + 1).min(current[j] + 1).min(previous[j] + cost);
         }
-        std::mem::swap(&mut previous, &mut current);
+        std::mem::swap(previous, current);
     }
     previous[b.len()]
 }
 
-fn line_similarity(left: &str, right: &str) -> f64 {
-    let left = normalize_typography(left.trim());
-    let right = normalize_typography(right.trim());
-    let longest = left.chars().count().max(right.chars().count());
+fn line_similarity(left: &[char], right: &[char], previous: &mut Vec<usize>, current: &mut Vec<usize>) -> f64 {
+    let longest = left.len().max(right.len());
     if longest == 0 {
         return 1.0;
     }
-    let distance = levenshtein(&left, &right);
-    1.0 - (distance as f64 / longest as f64)
+    1.0 - (levenshtein_chars(left, right, previous, current) as f64 / longest as f64)
 }
 
 fn line_offsets(content: &str) -> Vec<(usize, usize, &str)> {
@@ -632,62 +656,77 @@ fn line_offsets(content: &str) -> Vec<(usize, usize, &str)> {
 /// trailing-whitespace trim, exact after full trim, exact after punctuation
 /// normalization, then Levenshtein similarity. The first level with a match
 /// decides, so a whitespace-only difference never reports a fuzzy percentage.
-type LineCompare = dyn Fn(&str, &str) -> bool;
-
 fn closest_match(content: &str, old_string: &str) -> Option<FuzzyMatch> {
     let old_lines: Vec<&str> = old_string.lines().collect();
-    if old_lines.is_empty() {
-        return None;
-    }
-    let lines = line_offsets(content);
     let window = old_lines.len();
-    if lines.len() < window {
+    let lines = line_offsets(content);
+    if window == 0 || lines.len() < window {
         return None;
     }
-
-    let equality = |compare: &dyn Fn(&str, &str) -> bool| -> Option<Vec<usize>> {
-        let mut hits = Vec::new();
-        for index in 0..=lines.len() - window {
-            if lines[index..index + window]
-                .iter()
-                .zip(&old_lines)
-                .all(|((_, _, text), old)| compare(text, old))
-            {
-                hits.push(index);
-            }
-        }
-        (!hits.is_empty()).then_some(hits)
+    let exact_hit = |hits: Vec<usize>| {
+        let index = *hits.first()?;
+        Some(FuzzyMatch {
+            start_byte: lines[index].0,
+            end_byte: lines[index + window - 1].1,
+            line: index + 1,
+            similarity: 1.0,
+            unique: hits.len() == 1,
+        })
     };
-
-    let levels: [&LineCompare; 3] = [
-        &|text, old| trim_end_ws(text) == trim_end_ws(old),
-        &|text, old| text.trim() == old.trim(),
-        &|text, old| normalize_typography(text.trim()) == normalize_typography(old.trim()),
-    ];
-    for compare in levels {
-        if let Some(hits) = equality(compare) {
-            let index = hits[0];
-            return Some(FuzzyMatch {
-                start_byte: lines[index].0,
-                end_byte: lines[index + window - 1].1,
-                line: index + 1,
-                similarity: 1.0,
-                unique: hits.len() == 1,
-            });
+    for compare in [
+        |a: &str, b: &str| a.trim_end() == b.trim_end(),
+        |a: &str, b: &str| a.trim() == b.trim(),
+    ] {
+        let hits: Vec<usize> = (0..=lines.len() - window)
+            .filter(|&i| {
+                lines[i..i + window]
+                    .iter()
+                    .zip(&old_lines)
+                    .all(|((_, _, t), o)| compare(t, o))
+            })
+            .collect();
+        if let Some(found) = exact_hit(hits) {
+            return Some(found);
         }
     }
 
-    let mut scored: Vec<(usize, f64)> = Vec::with_capacity(lines.len());
+    let norm_lines: Vec<String> = lines
+        .iter()
+        .map(|(_, _, text)| normalize_typography(text.trim()))
+        .collect();
+    let norm_old: Vec<String> = old_lines.iter().map(|old| normalize_typography(old.trim())).collect();
+    let norm_hits: Vec<usize> = (0..=lines.len() - window)
+        .filter(|&i| norm_lines[i..i + window] == norm_old[..])
+        .collect();
+    if let Some(found) = exact_hit(norm_hits) {
+        return Some(found);
+    }
+
+    let line_depths: Vec<usize> = lines.iter().map(|(_, _, text)| leading_depth(text)).collect();
+    let old_prefixed: Vec<Vec<char>> = old_lines
+        .iter()
+        .zip(&norm_old)
+        .map(|(old, norm)| {
+            let mut chars = Vec::with_capacity(norm.len() + 6);
+            fill_prefixed_chars(&mut chars, leading_depth(old), norm);
+            chars
+        })
+        .collect();
+
+    let mut left_chars = Vec::new();
+    let mut previous = Vec::new();
+    let mut current = Vec::new();
+    let mut scored: Vec<(usize, f64)> = Vec::with_capacity(lines.len() - window + 1);
     for index in 0..=lines.len() - window {
-        let base = leading_depth(lines[index].2);
+        let base = line_depths[index];
         let mut total = 0.0;
-        for (offset, old) in old_lines.iter().enumerate() {
-            let text = lines[index + offset].2;
-            let relative = leading_depth(text).saturating_sub(base);
-            let old_relative = leading_depth(old);
-            let left = format!("{relative}:{}", normalize_typography(text.trim()));
-            let right = format!("{old_relative}:{}", normalize_typography(old.trim()));
-            total += line_similarity(&left, &right);
+        for (offset, right_chars) in old_prefixed.iter().enumerate() {
+            fill_prefixed_chars(
+                &mut left_chars,
+                line_depths[index + offset].saturating_sub(base),
+                &norm_lines[index + offset],
+            );
+            total += line_similarity(&left_chars, right_chars, &mut previous, &mut current);
         }
         scored.push((index, total / window as f64));
     }
@@ -767,46 +806,6 @@ fn fuzzy_miss_message(content: &str, file_path: &str, found: Option<&FuzzyMatch>
         message.push_str("Fuzzy matching is off; enable [tools] edit_fuzzy to accept close matches.");
     }
     message
-}
-
-/// Generate a compact whole-file diff: "42- old" / "42+ new" (max 30 lines)
-fn generate_diff_summary(old: &str, new: &str) -> String {
-    const MAX_LINES: usize = 30;
-    let diff = TextDiff::from_lines(old, new);
-    let mut output = String::new();
-    let mut lines_shown = 0;
-    let mut old_line = 1usize;
-    let mut new_line = 1usize;
-
-    for change in diff.iter_all_changes() {
-        let (prefix, number) = match change.tag() {
-            ChangeTag::Equal => {
-                old_line += 1;
-                new_line += 1;
-                continue;
-            }
-            ChangeTag::Delete => {
-                old_line += 1;
-                ("-", old_line - 1)
-            }
-            ChangeTag::Insert => {
-                new_line += 1;
-                ("+", new_line - 1)
-            }
-        };
-        let content = change.value().trim();
-        if content.is_empty() {
-            continue;
-        }
-        if lines_shown >= MAX_LINES {
-            output.push_str("...\n");
-            break;
-        }
-        output.push_str(&format!("{number}{prefix} {content}\n"));
-        lines_shown += 1;
-    }
-
-    output.trim_end().to_string()
 }
 
 #[cfg(test)]
@@ -969,13 +968,18 @@ mod tests {
     #[test]
     fn test_find_line_number() {
         let content = "line 1\nline 2\nline 3\nline 4";
+        let line_of = |needle: &str| {
+            apply_edits(content, &[op(needle, "x")], "f.txt", false, None)
+                .unwrap()
+                .1[0]
+                .start_line
+        };
 
-        assert_eq!(find_line_number(content, "line 1"), 1);
-        assert_eq!(find_line_number(content, "line 2"), 2);
-        assert_eq!(find_line_number(content, "ine 2"), 2);
-        assert_eq!(find_line_number(content, "line 3"), 3);
-        assert_eq!(find_line_number(content, "line 4"), 4);
-        assert_eq!(find_line_number(content, "not found"), 1);
+        assert_eq!(line_of("line 1"), 1);
+        assert_eq!(line_of("line 2"), 2);
+        assert_eq!(line_of("ine 2"), 2);
+        assert_eq!(line_of("line 3"), 3);
+        assert_eq!(line_of("line 4"), 4);
     }
 
     #[test]

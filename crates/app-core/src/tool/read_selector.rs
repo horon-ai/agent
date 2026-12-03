@@ -621,11 +621,8 @@ pub(crate) fn push_numbered_line(out: &mut String, line_no: usize, line: &str, h
         return true;
     }
     if hashline {
-        let _ = writeln!(
-            out,
-            "{}",
-            horon_agent_edit_safety::format_line(line_no, horon_agent_edit_safety::tag_for(line.as_bytes()), line)
-        );
+        let tag = horon_agent_edit_safety::tag_for(line.as_bytes());
+        let _ = writeln!(out, "{line_no:>5}#{tag}:{line}");
     } else {
         let _ = writeln!(out, "{:>5}\t{}", line_no, line);
     }

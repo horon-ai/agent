@@ -663,3 +663,52 @@ fn eval_frame_deserialize_validation_and_field_order() {
         assert!(serde_json::from_str::<Frame>(bad).is_err(), "expected error for {bad}");
     }
 }
+
+#[test]
+fn find_python_sync_refuses_excluded_dir_and_symlink_into_it() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let cwd = root.join("workspace");
+    let cwd_bin = cwd.join("bin");
+    let link_bin = root.join("link_bin");
+    let outside_bin = root.join("outside_bin");
+    for dir in [&cwd_bin, &link_bin, &outside_bin] {
+        std::fs::create_dir_all(dir).expect("create bin dir");
+    }
+
+    let make_exec = |path: &Path| {
+        std::fs::write(path, "#!/bin/sh\nexit 0\n").expect("write stub");
+        horon_agent_platform::set_permissions_executable(path).expect("chmod stub");
+    };
+    let bin_name = format!("python3{}", std::env::consts::EXE_SUFFIX);
+    let inside_py = cwd_bin.join(&bin_name);
+    let outside_py = outside_bin.join(&bin_name);
+    make_exec(&inside_py);
+    make_exec(&outside_py);
+    let link_created = horon_agent_platform::fs::symlink_file(&inside_py, &link_bin.join(&bin_name)).is_ok();
+
+    let blocked_dirs: Vec<&PathBuf> = if link_created {
+        vec![&cwd_bin, &link_bin]
+    } else {
+        vec![&cwd_bin]
+    };
+    let blocked_only = std::env::join_paths(&blocked_dirs).expect("join blocked PATH");
+    assert!(
+        super::host::find_python_sync(Some(&cwd), &blocked_only).is_err(),
+        "both a Python binary inside cwd and a symlink pointing into cwd must be refused"
+    );
+
+    let mut fallback_dirs = blocked_dirs;
+    fallback_dirs.push(&outside_bin);
+    let with_fallback = std::env::join_paths(&fallback_dirs).expect("join fallback PATH");
+    assert_eq!(
+        super::host::find_python_sync(Some(&cwd), &with_fallback).expect("find Python outside cwd"),
+        outside_py
+    );
+
+    let outside_only = std::env::join_paths([&outside_bin]).expect("join outside PATH");
+    assert_eq!(
+        super::host::find_python_sync(None, &outside_only).expect("find Python without exclusion"),
+        outside_py
+    );
+}

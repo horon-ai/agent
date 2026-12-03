@@ -124,7 +124,8 @@ pub fn process_tree_usage(roots: &[u32]) -> Vec<Option<horon_agent_platform_api:
 /// The processor count and installed memory a share of the machine is
 /// measured against.
 pub fn machine_capacity() -> horon_agent_platform_api::MachineCapacity {
-    Current::machine_capacity()
+    static CAPACITY: std::sync::OnceLock<MachineCapacity> = std::sync::OnceLock::new();
+    *CAPACITY.get_or_init(Current::machine_capacity)
 }
 
 #[cfg(test)]

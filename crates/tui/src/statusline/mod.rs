@@ -23,6 +23,8 @@
 //! a theme file edit, and [`apply_appearance`] applies both on every settings
 //! snapshot the client resolves.
 
+use std::borrow::Cow;
+
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use time::{OffsetDateTime, Time, UtcOffset};
@@ -487,15 +489,25 @@ pub fn local_minute() -> (u32, u32) {
     (u32::from(now.hour()), u32::from(now.minute()))
 }
 
-/// One visible segment: its id, its text and its colour.
+/// One visible segment: its id, its text, its display width and its colour.
 #[derive(Debug, Clone)]
 struct Entry {
     id: SegmentId,
-    text: String,
-    /// The same text without the part that gives way first under width
-    /// pressure, when the segment has such a part.
-    without_effort: Option<String>,
+    text: Cow<'static, str>,
+    width: usize,
+    /// Byte length of `text` before the part that gives way first under width
+    /// pressure (the model's effort suffix), so dropping it truncates in place.
+    effort_trim_len: Option<usize>,
     style: Style,
+}
+
+/// Display width of a status-line segment, avoiding Unicode scanning on ASCII.
+fn text_width(text: &str) -> usize {
+    if text.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
+        text.len()
+    } else {
+        UnicodeWidthStr::width(text)
+    }
 }
 
 /// Draw the status line into `width` columns.
@@ -510,16 +522,22 @@ pub fn render(data: &StatusData<'_>, layout: &Layout, theme: &Theme, symbols: Sy
     let mut left = collect(&layout.left, data, layout, theme, symbols);
     let mut right = collect(&layout.right, data, layout, theme, symbols);
     let available = usize::from(width);
-    let separator = Span::styled(
-        format!(" {} ", symbols.separator),
-        Style::default().fg(theme.core.border),
-    );
-    loop {
-        let used = side_width(&left, &separator)
-            .saturating_add(side_width(&right, &separator))
+    let sep_style = Style::default().fg(theme.core.border);
+    let separator = match symbols.separator {
+        "·" => Span::styled(" · ", sep_style),
+        "|" => Span::styled(" | ", sep_style),
+        "\u{e0b1}" => Span::styled(" \u{e0b1} ", sep_style),
+        other => Span::styled(format!(" {other} "), sep_style),
+    };
+    let sep_width = text_width(&separator.content);
+    let (left_width, right_width) = loop {
+        let left_width = side_width(&left, sep_width);
+        let right_width = side_width(&right, sep_width);
+        let used = left_width
+            .saturating_add(right_width)
             .saturating_add(gap_width(&left, &right));
         if used <= available {
-            break;
+            break (left_width, right_width);
         }
         // The last segment stays even when it is wider than the pane: a
         // clipped model is more useful than an empty bar. What it gives up
@@ -529,87 +547,139 @@ pub fn render(data: &StatusData<'_>, layout: &Layout, theme: &Theme, symbols: Sy
             if drop_effort(&mut left, &mut right) {
                 continue;
             }
-            break;
+            break (left_width, right_width);
         }
         if !drop_lowest(&mut left, &mut right) {
-            break;
+            break (left_width, right_width);
         }
+    };
+    let has_both = !left.is_empty() && !right.is_empty();
+    let gap = available.saturating_sub(left_width).saturating_sub(right_width);
+    let span_count = left
+        .len()
+        .saturating_mul(2)
+        .saturating_add(right.len().saturating_mul(2))
+        .saturating_add(usize::from(has_both && gap > 0));
+    let mut spans = Vec::with_capacity(span_count);
+    push_side(&mut spans, left, &separator);
+    if gap > 0 && has_both {
+        spans.push(crate::wrap::padding(gap));
     }
-    let mut spans = Vec::new();
-    push_side(&mut spans, &left, &separator);
-    let gap = available
-        .saturating_sub(side_width(&left, &separator))
-        .saturating_sub(side_width(&right, &separator));
-    if gap > 0 && !left.is_empty() && !right.is_empty() {
-        spans.push(Span::raw(" ".repeat(gap)));
-    }
-    push_side(&mut spans, &right, &separator);
+    push_side(&mut spans, right, &separator);
     Line::from(spans)
 }
 
 /// The visible segments of one side, in order, without empty entries.
 fn collect(ids: &[SegmentId], data: &StatusData<'_>, layout: &Layout, theme: &Theme, symbols: Symbols) -> Vec<Entry> {
-    let mut entries = Vec::new();
-    for id in ids {
-        let text = segment_text(*id, data, layout, symbols, true);
+    let mut entries = Vec::with_capacity(ids.len());
+    for &id in ids {
+        let (text, effort_trim_len) = segment_entry_text(id, data, layout, symbols);
         if text.is_empty() {
             continue;
         }
-        // The model's effort is what a narrow line gives up first: the model
-        // name alone still says which model answers, while the effort says
-        // how hard it thinks.
-        let without_effort = if *id == SegmentId::Model && effort_text(data).is_some() {
-            Some(segment_text(*id, data, layout, symbols, false))
-        } else {
-            None
-        };
+        let width = text_width(&text);
         entries.push(Entry {
-            id: *id,
+            id,
             text,
-            without_effort,
-            style: segment_style(*id, data, theme),
+            width,
+            effort_trim_len,
+            style: segment_style(id, data, theme),
         });
     }
     entries
 }
 
 /// The text of one segment, or the empty string when it has no data.
+#[cfg(test)]
 fn segment_text(id: SegmentId, data: &StatusData<'_>, layout: &Layout, symbols: Symbols, with_effort: bool) -> String {
-    match id {
+    let (text, trim_len) = segment_entry_text(id, data, layout, symbols);
+    let mut text = text.into_owned();
+    if !with_effort && let Some(trim_len) = trim_len {
+        text.truncate(trim_len);
+    }
+    text
+}
+
+/// The text of one segment (or empty when it has no data), plus the byte offset
+/// where a droppable effort suffix starts.
+fn segment_entry_text(
+    id: SegmentId,
+    data: &StatusData<'_>,
+    layout: &Layout,
+    symbols: Symbols,
+) -> (Cow<'static, str>, Option<usize>) {
+    if id == SegmentId::Status && data.spinner.is_none() {
+        let word = match status_word(data) {
+            "disconnected" => Cow::Borrowed("disconnected"),
+            "requires_action" => Cow::Borrowed("requires_action"),
+            "running" => Cow::Borrowed("running"),
+            "idle" => Cow::Borrowed("idle"),
+            other => Cow::Owned(other.to_owned()),
+        };
+        return (word, None);
+    }
+    let text = match id {
         SegmentId::Model => {
             // The model's own name, without the provider or the route it was
             // reached through: `magpie/group/deepseek-v4.1-flash` reads as
             // `deepseek-v4.1-flash`.
             let name = match (data.provider, data.model) {
-                (_, Some(model)) => model.rsplit('/').next().unwrap_or(model).to_string(),
-                (Some(provider), None) => provider.to_string(),
-                (None, None) => String::new(),
+                (_, Some(model)) => model.rsplit('/').next().unwrap_or(model),
+                (Some(provider), None) => provider,
+                (None, None) => "",
             };
-            match effort_text(data) {
-                Some(effort) if with_effort && !name.is_empty() => {
-                    let separator = segment_separator(symbols);
-                    format!("{name} {separator} {effort}")
-                }
-                _ => name,
+            if name.is_empty() {
+                return (Cow::Borrowed(""), None);
             }
+            // The model's effort is what a narrow line gives up first: the
+            // model name alone still says which model answers, while the effort
+            // says how hard it thinks.
+            if let Some(effort) = effort_text(data) {
+                let separator = segment_separator(symbols);
+                let mut text = String::with_capacity(name.len() + separator.len() + effort.len() + 2);
+                text.push_str(name);
+                let trim_len = text.len();
+                text.push(' ');
+                text.push_str(separator);
+                text.push(' ');
+                text.push_str(effort);
+                return (Cow::Owned(text), Some(trim_len));
+            }
+            return (Cow::Owned(name.to_string()), None);
         }
         SegmentId::Session => match data.session_id {
             Some(id) => short_id(id),
             None => String::new(),
         },
         SegmentId::Status => match data.spinner {
-            Some(glyph) => format!("{} {glyph}", status_word(data)),
-            None => status_word(data).to_string(),
+            Some(glyph) => {
+                let word = status_word(data);
+                let mut text = String::with_capacity(word.len() + 1 + glyph.len());
+                text.push_str(word);
+                text.push(' ');
+                text.push_str(glyph);
+                text
+            }
+            None => unreachable!("handled above"),
         },
         SegmentId::Path => match data.cwd {
             Some(cwd) => shorten_path(cwd, data.home, layout.path_max),
             None => String::new(),
         },
         SegmentId::Tokens => match data.tokens {
-            Some(tokens) => match data.tps {
-                Some(tps) => format!("↑{} ↓{} {tps} tok/s", compact(tokens.input), compact(tokens.output)),
-                None => format!("↑{} ↓{}", compact(tokens.input), compact(tokens.output)),
-            },
+            Some(tokens) => {
+                let mut text = String::with_capacity(if data.tps.is_some() { 32 } else { 20 });
+                text.push('↑');
+                push_compact(&mut text, tokens.input);
+                text.push_str(" ↓");
+                push_compact(&mut text, tokens.output);
+                if let Some(tps) = data.tps {
+                    text.push(' ');
+                    crate::tool_line::push_u64(&mut text, tps);
+                    text.push_str(" tok/s");
+                }
+                text
+            }
             None => String::new(),
         },
         SegmentId::ContextPct => context_text(data, layout.capacity(data)),
@@ -625,18 +695,24 @@ fn segment_text(id: SegmentId, data: &StatusData<'_>, layout: &Layout, symbols: 
         },
         SegmentId::Elapsed => match data.elapsed_ms {
             Some(millis) => {
-                let mut text = String::new();
+                let mut text = String::with_capacity(12);
                 crate::tool_line::push_elapsed(&mut text, millis);
                 text
             }
             None => String::new(),
         },
         SegmentId::Branch => match data.branch {
-            Some(branch) => format!("⑂ {branch}"),
+            Some(branch) => {
+                let mut text = String::with_capacity("⑂ ".len() + branch.len());
+                text.push_str("⑂ ");
+                text.push_str(branch);
+                text
+            }
             None => String::new(),
         },
         SegmentId::Resources => data.resources.map_or_else(String::new, str::to_owned),
-    }
+    };
+    (Cow::Owned(text), None)
 }
 
 /// The reasoning effort, when the daemon reported one worth drawing.
@@ -734,7 +810,10 @@ fn shorten_path(path: &str, home: Option<&str>, max: usize) -> String {
             } else {
                 match path.strip_prefix(home) {
                     Some(rest) if rest.starts_with('/') || rest.starts_with('\\') => {
-                        format!("~{rest}")
+                        let mut out = String::with_capacity(1 + rest.len());
+                        out.push('~');
+                        out.push_str(rest);
+                        out
                     }
                     Some(_) | None => path.to_string(),
                 }
@@ -850,13 +929,15 @@ fn usage_text(usage: Option<UsageTotals>) -> String {
 
 /// Append [`compact`]'s representation directly into `out`.
 pub(crate) fn push_compact(out: &mut String, value: u64) {
+    if value < 1_000 {
+        crate::tool_line::push_u64(out, value);
+        return;
+    }
     use std::fmt::Write as _;
     let result = if value >= 1_000_000 {
         write!(out, "{:.1}m", value as f64 / 1_000_000.0)
-    } else if value >= 1_000 {
-        write!(out, "{:.1}k", value as f64 / 1_000.0)
     } else {
-        write!(out, "{value}")
+        write!(out, "{:.1}k", value as f64 / 1_000.0)
     };
     if result.is_err() {
         // `fmt::Write` for `String` is infallible.
@@ -880,49 +961,50 @@ fn context_text(data: &StatusData<'_>, window: u64) -> String {
     if window == 0 {
         return String::new();
     }
-    let tokens = match data.tokens {
-        Some(tokens) => tokens,
-        None => return String::new(),
+    let Some(tokens) = data.tokens else {
+        return String::new();
     };
-    let percent = tokens.used().saturating_mul(100) / window;
+    let percent = (tokens.used().saturating_mul(100) / window).min(100);
     // The window rides beside the share, as `4%|1M`, so the reader knows what
     // the percentage is of without a separate segment.
-    format!("{}%|{}", percent.min(100), window_label(window))
+    let mut text = String::with_capacity(12);
+    crate::tool_line::push_u64(&mut text, percent);
+    text.push_str("%|");
+    push_window_label(&mut text, window);
+    text
 }
 
-/// A context window as a short count: `1M`, `200K`, `1.5M`, `128K`.
-fn window_label(window: u64) -> String {
+/// Append a context window as a short count (`1M`, `200K`, `1.5M`, `128K`) into `out`.
+fn push_window_label(out: &mut String, window: u64) {
     let (unit, suffix) = if window >= 1_000_000 {
-        (1_000_000, "M")
+        (1_000_000, 'M')
     } else if window >= 1_000 {
-        (1_000, "K")
+        (1_000, 'K')
     } else {
-        return window.to_string();
+        crate::tool_line::push_u64(out, window);
+        return;
     };
     if window.is_multiple_of(unit) {
-        format!("{}{suffix}", window / unit)
+        crate::tool_line::push_u64(out, window / unit);
+        out.push(suffix);
     } else {
         // One decimal, dropped when it is zero: a 1 048 576-token window
         // reads `1M`, the way the provider advertises it.
         let tenths = window.saturating_mul(10) / unit;
-        if tenths.is_multiple_of(10) {
-            format!("{}{suffix}", tenths / 10)
-        } else {
-            format!("{}.{}{suffix}", tenths / 10, tenths % 10)
+        crate::tool_line::push_u64(out, tenths / 10);
+        if !tenths.is_multiple_of(10) {
+            out.push('.');
+            out.push((b'0' + (tenths % 10) as u8) as char);
         }
+        out.push(suffix);
     }
 }
 
 /// Width of one side's spans, separators included.
-fn side_width(entries: &[Entry], separator: &Span<'static>) -> usize {
-    let mut width: usize = 0;
-    for (index, entry) in entries.iter().enumerate() {
-        if index > 0 {
-            width = width.saturating_add(separator.width());
-        }
-        width = width.saturating_add(Span::raw(entry.text.clone()).width());
-    }
-    width
+fn side_width(entries: &[Entry], sep_width: usize) -> usize {
+    let content: usize = entries.iter().map(|entry| entry.width).sum();
+    let seps = entries.len().saturating_sub(1).saturating_mul(sep_width);
+    content.saturating_add(seps)
 }
 
 /// One space between the two sides, when both have something to draw.
@@ -931,12 +1013,12 @@ fn gap_width(left: &[Entry], right: &[Entry]) -> usize {
 }
 
 /// Append one side's text with separators between entries but not around it.
-fn push_side(spans: &mut Vec<Span<'static>>, entries: &[Entry], separator: &Span<'static>) {
-    for (index, entry) in entries.iter().enumerate() {
+fn push_side(spans: &mut Vec<Span<'static>>, entries: Vec<Entry>, separator: &Span<'static>) {
+    for (index, entry) in entries.into_iter().enumerate() {
         if index > 0 {
             spans.push(separator.clone());
         }
-        spans.push(Span::styled(entry.text.clone(), entry.style));
+        spans.push(Span::styled(entry.text, entry.style));
     }
 }
 
@@ -969,8 +1051,9 @@ fn drop_lowest(left: &mut Vec<Entry>, right: &mut Vec<Entry>) -> bool {
 /// dropped.
 fn drop_effort(left: &mut [Entry], right: &mut [Entry]) -> bool {
     for entry in left.iter_mut().chain(right.iter_mut()) {
-        if let Some(text) = entry.without_effort.take() {
-            entry.text = text;
+        if let Some(trim_len) = entry.effort_trim_len.take() {
+            entry.text.to_mut().truncate(trim_len);
+            entry.width = text_width(&entry.text);
             return true;
         }
     }

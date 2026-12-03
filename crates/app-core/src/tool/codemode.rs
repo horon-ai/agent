@@ -152,17 +152,20 @@ fn save_store(session_id: &str, store: &Map<String, Value>) {
         let _ = std::fs::create_dir_all(parent);
     }
     let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, Value::Object(store.clone()).to_string()).is_ok() {
+    if let Ok(bytes) = serde_json::to_vec(store)
+        && std::fs::write(&tmp, bytes).is_ok()
+    {
         let _ = std::fs::rename(&tmp, &path);
     }
 }
 
-fn truncate(text: String, max: usize) -> String {
-    if text.chars().count() <= max {
+fn truncate(mut text: String, max: usize) -> String {
+    let Some((byte_idx, _)) = text.char_indices().nth(max) else {
         return text;
-    }
-    let cut: String = text.chars().take(max).collect();
-    format!("{cut}\n...(truncated; return a smaller value or store() the rest)")
+    };
+    text.truncate(byte_idx);
+    text.push_str("\n...(truncated; return a smaller value or store() the rest)");
+    text
 }
 
 pub(crate) fn render_report(out: &horon_agent_codemode::RunOutput) -> String {
@@ -186,27 +189,33 @@ pub(crate) fn render_report(out: &horon_agent_codemode::RunOutput) -> String {
         }
         (None, Some(value)) => {
             report.push_str("result:\n");
-            let rendered = match value {
-                Value::String(s) => s.clone(),
-                other => serde_json::to_string_pretty(other).unwrap_or_else(|_| other.to_string()),
-            };
-            report.push_str(&rendered);
+            match value {
+                Value::String(s) => report.push_str(s),
+                other => match serde_json::to_string_pretty(other) {
+                    Ok(pretty) => report.push_str(&pretty),
+                    Err(_) => report.push_str(&other.to_string()),
+                },
+            }
             report.push('\n');
         }
         (None, None) => report.push_str("result: undefined\n"),
     }
-    let mut footer = format!(
+    report.push_str(&format!(
         "\n[{} tool call{}, {:.1}s",
         out.tool_calls,
         if out.tool_calls == 1 { "" } else { "s" },
         out.elapsed.as_secs_f64()
-    );
+    ));
     if !out.store.is_empty() {
-        let keys: Vec<&str> = out.store.keys().map(String::as_str).take(20).collect();
-        footer.push_str(&format!(", stored: {}", keys.join(", ")));
+        report.push_str(", stored: ");
+        for (index, key) in out.store.keys().take(20).enumerate() {
+            if index > 0 {
+                report.push_str(", ");
+            }
+            report.push_str(key);
+        }
     }
-    footer.push(']');
-    report.push_str(&footer);
+    report.push(']');
     truncate(report, MAX_REPORT_CHARS)
 }
 

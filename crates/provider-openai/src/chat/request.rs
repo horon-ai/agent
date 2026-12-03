@@ -141,7 +141,7 @@ pub fn build_chat_tools_reporting(
     let declared = crate::request::build_tools_reporting(tools, sink.as_deref_mut());
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(declared.len());
-    for definition in declared.iter().filter_map(chat_tool_definition) {
+    for definition in declared.into_iter().filter_map(chat_tool_definition_owned) {
         let Some(name) = definition["function"]["name"].as_str().map(str::to_string) else {
             continue;
         };
@@ -177,6 +177,32 @@ pub fn chat_tool_definition(tool: &Value) -> Option<Value> {
         function["strict"] = strict.clone();
     }
     Some(json!({ "type": "function", "function": function }))
+}
+
+/// Owned counterpart of [`chat_tool_definition`] that moves `description` and
+/// `parameters` out of the Responses declaration without deep-cloning schemas.
+fn chat_tool_definition_owned(tool: Value) -> Option<Value> {
+    let Value::Object(mut map) = tool else {
+        return None;
+    };
+    let Some(Value::String(name)) = map.remove("name") else {
+        return None;
+    };
+    let description = map
+        .remove("description")
+        .unwrap_or_else(|| Value::String(String::new()));
+    let parameters = map
+        .remove("parameters")
+        .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+    let strict = map.remove("strict");
+    let mut function = serde_json::Map::with_capacity(if strict.is_some() { 4 } else { 3 });
+    function.insert("name".to_string(), Value::String(name));
+    function.insert("description".to_string(), description);
+    function.insert("parameters".to_string(), parameters);
+    if let Some(strict) = strict {
+        function.insert("strict".to_string(), strict);
+    }
+    Some(json!({ "type": "function", "function": Value::Object(function) }))
 }
 
 fn flush_assistant(assistant: &mut Option<Value>, out: &mut Vec<Value>) {
@@ -233,34 +259,44 @@ fn chat_message_content(content: Option<&Value>) -> Value {
         return Value::Null;
     };
 
+    fn promote_texts<'a>(chat_parts: &'a mut Option<Vec<Value>>, texts: &mut Vec<&str>) -> &'a mut Vec<Value> {
+        chat_parts.get_or_insert_with(|| {
+            texts
+                .drain(..)
+                .map(|text| json!({ "type": "text", "text": text }))
+                .collect()
+        })
+    }
     let mut texts: Vec<&str> = Vec::new();
-    let mut chat_parts: Vec<Value> = Vec::new();
-    let mut has_media = false;
+    let mut chat_parts: Option<Vec<Value>> = None;
     for part in parts {
         match part.get("type").and_then(Value::as_str) {
             Some("input_text") | Some("output_text") | Some("text") => {
                 if let Some(text) = part.get("text").and_then(Value::as_str) {
-                    texts.push(text);
-                    chat_parts.push(json!({ "type": "text", "text": text }));
+                    if let Some(parts) = chat_parts.as_mut() {
+                        parts.push(json!({ "type": "text", "text": text }));
+                    } else {
+                        texts.push(text);
+                    }
                 }
             }
             Some("input_image") => {
                 if let Some(url) = part.get("image_url").and_then(image_url_string) {
-                    has_media = true;
-                    chat_parts.push(json!({ "type": "image_url", "image_url": { "url": url } }));
+                    promote_texts(&mut chat_parts, &mut texts)
+                        .push(json!({ "type": "image_url", "image_url": { "url": url } }));
                 }
             }
             Some("input_audio") => {
                 if let Some(audio) = part.get("input_audio") {
-                    has_media = true;
-                    chat_parts.push(json!({ "type": "input_audio", "input_audio": audio }));
+                    promote_texts(&mut chat_parts, &mut texts)
+                        .push(json!({ "type": "input_audio", "input_audio": audio }));
                 }
             }
             _ => {}
         }
     }
 
-    if has_media {
+    if let Some(chat_parts) = chat_parts {
         Value::Array(chat_parts)
     } else if texts.len() > 1 {
         Value::String(texts.join("\n"))
@@ -292,5 +328,75 @@ fn tool_output_text(output: Option<&Value>) -> String {
         }
         Some(other) => other.to_string(),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_part_text_and_media_preserve_order_and_plain_text_joins() {
+        let input = vec![
+            json!({
+                "type": "message",
+                "role": "user",
+                "content": [
+                    { "type": "input_text", "text": "line one" },
+                    { "type": "input_text", "text": "line two" }
+                ]
+            }),
+            json!({
+                "type": "message",
+                "role": "user",
+                "content": [
+                    { "type": "input_text", "text": "before" },
+                    { "type": "input_image", "image_url": "data:image/png;base64,AA" },
+                    { "type": "input_text", "text": "after" }
+                ]
+            }),
+        ];
+        let chat = responses_input_to_chat_messages(&input);
+        assert_eq!(chat[0]["content"], json!("line one\nline two"));
+        assert_eq!(
+            chat[1]["content"],
+            json!([
+                { "type": "text", "text": "before" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,AA" } },
+                { "type": "text", "text": "after" }
+            ])
+        );
+    }
+
+    #[test]
+    fn build_responses_input_reorders_outputs_drops_duplicates_and_rewrites_orphans() {
+        use horon_agent_message_types::{ContentBlock, Role};
+
+        let messages = vec![Message {
+            role: Role::User,
+            content: vec![ContentBlock::OpenAICompaction {
+                encrypted_content: "enc".into(),
+                window: vec![
+                    json!({"type":"function_call","name":"a","arguments":"{}","call_id":"c1"}),
+                    json!({"type":"function_call","name":"b","arguments":"{}","call_id":"c2"}),
+                    json!({"type":"function_call_output","call_id":"c1","output":"out1"}),
+                    json!({"type":"function_call_output","call_id":"c1","output":"dup1"}),
+                    json!({"type":"function_call_output","call_id":"c2","output":"out2"}),
+                    json!({"type":"function_call_output","call_id":"orphan_9","output":"stray"}),
+                ],
+            }],
+            timestamp: None,
+            tool_duration_ms: None,
+        }];
+        let out = crate::request::build_responses_input(&messages);
+        assert_eq!(out[0]["call_id"], json!("c1"));
+        assert_eq!(out[1]["call_id"], json!("c2"));
+        assert_eq!(out[2]["output"], json!("out1"));
+        assert_eq!(out[3]["output"], json!("out2"));
+        assert_eq!(out.len(), 5, "{out:?}");
+        assert_eq!(
+            out[4]["content"][0]["text"],
+            json!("[Recovered orphaned tool output: orphan_9]\nstray")
+        );
     }
 }
