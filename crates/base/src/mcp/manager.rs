@@ -749,14 +749,11 @@ impl McpManager {
         // started on a live handle may already have reached the server, so its
         // failure is never replayed; only a server that was already gone can be
         // reconnected and retried.
-        let had_live_handle = self.watch.is_connected(server).await;
-        if had_live_handle {
-            // The metering lives inside `call_tool_once`, which is the only
-            // place that sees each attempt.
-            return self.call_tool_once(server, tool, arguments).await;
+        if let Some(handle) = self.watch.handle_for(server).await {
+            return handle.call_tool(tool, arguments).await;
         }
         let first = self.call_tool_once(server, tool, arguments.clone()).await;
-        let result = match first {
+        match first {
             // One reconnect-and-retry, and only when the failure happened
             // before the request was written: replaying a call the server may
             // already have executed is how duplicates happen.
@@ -772,24 +769,14 @@ impl McpManager {
                 }
             }
             other => other,
-        };
-        // The metering lives inside `call_tool_once`, which is the only place
-        // that sees each attempt; a second meter here would count every call
-        // twice for a server whose report aggregates by sponsor.
-        result
+        }
     }
 
     async fn call_tool_once(&self, server: &str, tool: &str, arguments: serde_json::Value) -> Result<ToolCallResult> {
-        // Fast path: already connected via pool handle. Clone the handle and
-        // drop the read guard before awaiting the RPC.
-        if let Some(handle) = self.pool_handle(server).await {
-            return handle.call_tool(tool, arguments).await;
-        }
-        // Fast path: already connected via owned client. The call runs on a
-        // cloned handle so the client map is not locked while the server
-        // answers: a disconnect must be able to stop a server whose call is
-        // still in flight instead of waiting out the request timeout.
-        if let Some(handle) = self.owned_handle(server).await {
+        // Fast path: already connected. Clone the handle and drop the read
+        // guard before awaiting the RPC so a disconnect can stop an in-flight
+        // server without waiting out the request timeout.
+        if let Some(handle) = self.watch.handle_for(server).await {
             return handle.call_tool(tool, arguments).await;
         }
 
@@ -802,10 +789,7 @@ impl McpManager {
             match tokio::time::timeout(CONNECT_ON_CALL_TIMEOUT, connect).await {
                 Ok(Ok(())) => {
                     // Retry once now that we should be connected.
-                    if let Some(handle) = self.pool_handle(server).await {
-                        return handle.call_tool(tool, arguments).await;
-                    }
-                    if let Some(handle) = self.owned_handle(server).await {
+                    if let Some(handle) = self.watch.handle_for(server).await {
                         return handle.call_tool(tool, arguments).await;
                     }
                     anyhow::bail!("MCP server '{server}' connected but exposed no handle for tool '{tool}'");
@@ -826,41 +810,11 @@ impl McpManager {
         anyhow::bail!("MCP server '{}' not connected", server)
     }
 
-    async fn pool_handle(&self, server: &str) -> Option<McpHandle> {
-        self.pool_handles
-            .read()
-            .await
-            .get(server)
-            .filter(|handle| !handle.is_closed())
-            .cloned()
-    }
-
-    /// Handle of the open owned client for `server`. A handle is a cheap clone,
-    /// so no lock is held while it is used.
-    async fn owned_handle(&self, server: &str) -> Option<McpHandle> {
-        self.owned_clients
-            .read()
-            .await
-            .get(server)
-            .map(McpClient::handle)
-            .filter(|handle| !handle.is_closed())
-    }
-
     /// Handle for `server`, connecting a configured server on first use exactly
     /// like a tool call does. Capability-gated access (resources, prompts) is
     /// not a `tools/call`, so it needs its own way in.
     pub async fn server_handle(&self, server: &str) -> Result<McpHandle> {
-        if let Some(handle) = self
-            .pool_handles
-            .read()
-            .await
-            .get(server)
-            .filter(|handle| !handle.is_closed())
-            .cloned()
-        {
-            return Ok(handle);
-        }
-        if let Some(handle) = self.owned_handle(server).await {
+        if let Some(handle) = self.watch.handle_for(server).await {
             return Ok(handle);
         }
         let Some(config) = self.config.servers.get(server).cloned() else {
@@ -877,17 +831,8 @@ impl McpManager {
                 CONNECT_ON_CALL_TIMEOUT.as_secs()
             ),
         }
-        if let Some(handle) = self
-            .pool_handles
-            .read()
-            .await
-            .get(server)
-            .filter(|handle| !handle.is_closed())
-            .cloned()
-        {
-            return Ok(handle);
-        }
-        self.owned_handle(server)
+        self.watch
+            .handle_for(server)
             .await
             .ok_or_else(|| anyhow::anyhow!("MCP server '{server}' connected but exposed no handle"))
     }

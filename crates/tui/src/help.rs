@@ -606,22 +606,6 @@ pub fn argument(draft: &str) -> Option<(&str, &str)> {
     Some((command, tail))
 }
 
-/// The argument values of `options` a typed word still spells, best first.
-///
-/// An empty word keeps the options in the order given, and the option the word
-/// names exactly goes first, so `enter` on a finished word sends it.
-pub fn argument_matches(options: Vec<Entry>, typed: &str) -> Vec<Entry> {
-    let mut found: Vec<(i32, Entry)> = options
-        .into_iter()
-        .filter_map(|entry| {
-            let hit = crate::fuzzy::find(typed, &entry.name)?;
-            Some((hit.score, entry))
-        })
-        .collect();
-    found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-    named_first(found.into_iter().map(|(_, entry)| entry).collect(), typed)
-}
-
 /// The commands a draft offers, best match first.
 ///
 /// A shadowed command file is left out: the built-in answers that name, so

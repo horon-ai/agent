@@ -265,6 +265,8 @@ pub struct App {
     /// cycle from asking again on every press and from treating "not read yet"
     /// as "the harness lists nothing".
     model_catalog_loaded: bool,
+    /// Bumped whenever `model_catalog` is replaced or cleared.
+    model_catalog_generation: u64,
     /// The direction a cycle press asked for while the catalog was unread.
     ///
     /// The first press reads the list and waits for it; the walk then follows
@@ -504,6 +506,7 @@ impl App {
             model_shortlist_skipped: Vec::new(),
             model_catalog: Vec::new(),
             model_catalog_loaded: false,
+            model_catalog_generation: 0,
             model_cycle_pending: None,
             catalog_wanted: false,
             catalog_requested: false,
@@ -919,6 +922,7 @@ impl App {
                     if self.provider.as_deref() != Some(provider.as_str()) {
                         self.model_catalog.clear();
                         self.model_catalog_loaded = false;
+                        self.model_catalog_generation = self.model_catalog_generation.wrapping_add(1);
                         self.catalog_requested = false;
                         self.model_shortlist_skipped.clear();
                     }

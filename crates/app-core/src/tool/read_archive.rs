@@ -145,7 +145,7 @@ pub(super) fn read_archive(params: &ReadInput, ctx: &ToolContext, cwd: &Path) ->
         resolve(&params.file_path, cwd)?.ok_or_else(|| anyhow!("not an archive read: {}", params.file_path))?;
     // The policy judged the raw argument, which may not equal the archive path
     // once a member selector is stripped off it.
-    crate::tool::path_policy::enforce("read", &serde_json::json!({ "file_path": path.to_string_lossy() }), ctx)?;
+    crate::tool::path_policy::enforce_path("read", &path, ctx)?;
 
     let Some((member, selector)) = member else {
         let members = list_members(&path, kind)?;

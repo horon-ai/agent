@@ -218,8 +218,8 @@ impl BlockingWriter {
             return Err(StoreError::busy("retry the reserved event before submitting another"));
         }
         // Reserve exact canonical bytes before any commit I/O.
-        self.pending = Some((event.event_id.clone(), line.clone()));
-        let result = self.commit(sealed, &line);
+        self.pending = Some((event.event_id.clone(), line));
+        let result = self.commit(sealed);
         if result.is_ok() {
             self.pending = None;
         }
@@ -250,7 +250,7 @@ impl BlockingWriter {
         Ok(())
     }
 
-    fn commit(&mut self, sealed: &SealedEvent, line: &[u8]) -> Result<AppendOutcome, StoreError> {
+    fn commit(&mut self, sealed: &SealedEvent) -> Result<AppendOutcome, StoreError> {
         let event = sealed.envelope();
         self.reconcile()?;
         let existing = match self.state.check_event((&self.paths, &self.id), event) {
@@ -287,10 +287,14 @@ impl BlockingWriter {
         if !existing {
             self.disk.hit(IoPoint::LogWrite)?;
             // The newline is a completion marker; readers ignore the body until it exists.
-            let (newline, body) = line.split_last().ok_or_else(|| corrupt("empty canonical line"))?;
+            let (&newline, body) = self
+                .pending
+                .as_ref()
+                .and_then(|(_, line)| line.split_last())
+                .ok_or_else(|| corrupt("empty canonical line"))?;
             self.state.probe.append(&mut file, (&log_path, body))?;
             self.disk.hit(IoPoint::LogBodyWritten)?;
-            self.state.probe.append(&mut file, (&log_path, &[*newline]))?;
+            self.state.probe.append(&mut file, (&log_path, &[newline]))?;
         }
         // One platform flush confirms both stages: the adapter maps the data and
         // the full flush to the same call on every supported OS, so a second one

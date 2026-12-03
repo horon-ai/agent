@@ -159,7 +159,6 @@ fn enforce_with_containment(
 }
 
 /// Refuse `tool` for a single `path` without building a temporary JSON payload.
-#[allow(dead_code)] // Consumed by Wave 2 callers (read_skill, ast_tools, read_sqlite, read_archive).
 pub(crate) fn enforce_path(tool: &str, path: &Path, ctx: &ToolContext) -> anyhow::Result<()> {
     if path.to_str().is_some_and(is_local_uri) {
         return Ok(());

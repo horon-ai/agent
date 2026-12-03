@@ -203,6 +203,7 @@ impl App {
             if self.provider.as_deref() != Some(provider.as_str()) {
                 self.model_catalog.clear();
                 self.model_catalog_loaded = false;
+                self.model_catalog_generation = self.model_catalog_generation.wrapping_add(1);
                 self.catalog_requested = false;
                 self.model_shortlist_skipped.clear();
             }
