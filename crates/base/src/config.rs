@@ -19,6 +19,7 @@ pub use horon_agent_config_types::{
 pub use horon_agent_tool_types::AskPolicy;
 pub use mcp::McpSourcesConfig;
 pub use messages::{InterruptMode, MessageDeliveryMode, MessagesConfig};
+pub use rules::RulesConfig;
 use serde::{Deserialize, Serialize};
 pub use skills::SkillsConfig;
 use std::collections::{BTreeMap, HashSet};
@@ -425,6 +426,9 @@ pub struct Config {
 
     /// `[skills]`: which collections beside horon-agent's own are read.
     pub skills: SkillsConfig,
+
+    /// `[rules]`: which rule collections beside horon-agent's own are read.
+    pub rules: RulesConfig,
 
     /// `[mcp]`: which MCP configs beside horon-agent's own are read.
     pub mcp: McpSourcesConfig,
@@ -1204,6 +1208,7 @@ mod default_file;
 mod env_overrides;
 mod mcp;
 mod messages;
+mod rules;
 mod server;
 mod skills;
 mod tool_selection;

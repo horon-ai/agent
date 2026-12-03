@@ -73,8 +73,9 @@ message_timestamps = true
 persist_memory_injections = true
 # Import rule files written for other agent tools (.cursor/rules/*.mdc, .cursorrules,
 # .clinerules, Copilot instructions, Windsurf rules, GEMINI.md) into the system
-# prompt, read-only. AGENTS.md and CLAUDE.md are skipped because they are injected
-# natively.
+# prompt, read-only. AGENTS.md is skipped because it is injected natively, and
+# CLAUDE.md is never read. Native rule files (.horon/rules, .agents/rules) are
+# read without this switch; see [rules].
 foreign_rules = false
 # Recognize per-turn effort keywords in user messages: `ultrathink` raises to
 # the highest supported effort and `chillax` lowers to the lowest for that one
@@ -390,6 +391,18 @@ approval_grant_ttl_days = 7
 claude_user = false
 # ~/.codex/skills.
 codex_user = false
+
+[rules]
+# Markdown rule files read beside AGENTS.md. horon-agent always reads
+# ~/.horon/rules, ~/.agents/rules and ~/.agent/rules, and per workspace
+# .horon/rules, .agents/rules, .agent/rules, .omp/rules and RULES.md in .horon
+# or .omp. A rule with `alwaysApply: true` goes into the system prompt; one
+# with a `description` or `globs` is listed and read with `read rule://<name>`,
+# and its globs attach it to a matching file the session touches.
+#
+# ~/.omp/agent/rules and ~/.omp/agent/RULES.md, written for omp. Off by
+# default, because reading them puts another agent's instructions here.
+omp_user = false
 
 [mcp]
 # MCP server configs beside horon-agent's own that are read too. horon-agent
