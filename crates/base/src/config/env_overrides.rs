@@ -781,7 +781,7 @@ mod swarm_delegation_env_tests {
 
     /// Loads the config from an isolated home holding `file`, with the
     /// delegation override set to `env`, and restores both afterwards.
-    fn load(file: &str, env: Option<&str>) -> Result<SwarmDelegationMode, String> {
+    fn load(file: &str, env: Option<&str>) -> anyhow::Result<SwarmDelegationMode> {
         let _lock = crate::storage::lock_test_env();
         let dir = tempfile::tempdir().expect("temp home");
         let previous_home = std::env::var_os("HORON_HOME");
@@ -803,31 +803,34 @@ mod swarm_delegation_env_tests {
             }
         }
         Config::invalidate_cache();
-        loaded.map_err(|error| format!("{error:#}"))
+        loaded
     }
 
     #[test]
     fn swarm_delegation_defaults_to_auto_and_follows_the_file_and_the_environment() {
-        assert_eq!(load("", None), Ok(SwarmDelegationMode::Auto));
+        assert_eq!(load("", None).expect("default config"), SwarmDelegationMode::Auto);
         assert_eq!(
-            load("[agents]\nswarm_delegation = \"off\"\n", None),
-            Ok(SwarmDelegationMode::Off)
+            load("[agents]\nswarm_delegation = \"off\"\n", None).expect("off config"),
+            SwarmDelegationMode::Off
         );
         assert_eq!(
-            load("[agents]\nswarm_delegation = \"off\"\n", Some(" Eager ")),
-            Ok(SwarmDelegationMode::Eager),
+            load("[agents]\nswarm_delegation = \"off\"\n", Some(" Eager ")).expect("env override"),
+            SwarmDelegationMode::Eager,
             "the environment wins over the file"
         );
         assert_eq!(
-            load("[agents]\nswarm_delegation = \"eager\"\n", Some("sometimes")),
-            Ok(SwarmDelegationMode::Eager),
+            load("[agents]\nswarm_delegation = \"eager\"\n", Some("sometimes")).expect("invalid env ignored"),
+            SwarmDelegationMode::Eager,
             "an unknown environment value keeps the file's mode"
         );
     }
 
     #[test]
     fn swarm_delegation_refuses_an_unknown_mode_in_the_file() {
-        let error = load("[agents]\nswarm_delegation = \"always\"\n", None).expect_err("an unknown mode is refused");
+        let error = format!(
+            "{:#}",
+            load("[agents]\nswarm_delegation = \"always\"\n", None).expect_err("an unknown mode is refused")
+        );
         assert!(
             error.contains("swarm_delegation") || error.contains("always"),
             "{error}"
