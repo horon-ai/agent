@@ -109,6 +109,9 @@ pub struct Input {
     boundaries: RefCell<Boundaries>,
     /// Cached `(revision, hash)` for [`Self::fingerprint`].
     fingerprint_cache: Cell<Option<(u64, u64)>>,
+    /// Cached `(revision, cursor, context_stamp)` from the last `sync_slash`
+    /// call, so steady frames return before scanning for mention tokens.
+    slash_sync: Cell<Option<(u64, usize, u64)>>,
     /// The pane the last frame drew with, cleared by every edit so a click can
     /// never be read against text the frame did not show.
     drawn: Option<Drawn>,
@@ -134,6 +137,7 @@ impl Default for Input {
             revision: 0,
             boundaries: RefCell::new(Boundaries::default()),
             fingerprint_cache: Cell::new(None),
+            slash_sync: Cell::new(None),
             drawn: None,
         }
     }
@@ -251,6 +255,45 @@ impl Input {
         self.characters[start..end].iter().collect()
     }
 
+    /// Monotonic counter bumped on every mutation to the buffer.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether the slash popup was already synced for this `(revision, cursor, context)`.
+    pub(crate) fn slash_synced(&self, revision: u64, cursor: usize, context: u64) -> bool {
+        self.slash_sync.get() == Some((revision, cursor, context))
+    }
+
+    /// Whether the non-draft slash context stamp changed since the last sync.
+    pub(crate) fn slash_context_changed(&self, context: u64) -> bool {
+        self.slash_sync
+            .get()
+            .is_some_and(|(_, _, previous)| previous != context)
+    }
+
+    /// Record the `(revision, cursor, context)` that `sync_slash` just synced.
+    pub(crate) fn note_slash_synced(&self, revision: u64, cursor: usize, context: u64) {
+        self.slash_sync.set(Some((revision, cursor, context)));
+    }
+
+    /// Whether the draft starts with optional whitespace followed by `/` and
+    /// contains no whitespace after it, i.e. the only shape command completion
+    /// can match.
+    pub(crate) fn is_completable_slash_prefix(&self) -> bool {
+        let mut chars = self.characters.iter().copied().skip_while(|ch| ch.is_whitespace());
+        matches!(chars.next(), Some('/')) && !chars.any(char::is_whitespace)
+    }
+
+    /// The caret's line up to the caret as a borrowed character slice, at most
+    /// `limit` characters: where it starts in the draft, the slice, and whether
+    /// it starts at the beginning of the line.
+    pub(crate) fn chars_before_cursor(&self, limit: usize) -> (usize, &[char], bool) {
+        let line_start = self.line_start(self.line_of_cursor());
+        let start = self.cursor.saturating_sub(limit).max(line_start);
+        (start, &self.characters[start..self.cursor], start == line_start)
+    }
+
     /// The caret's line up to the caret, at most `limit` characters of it:
     /// where that text starts in the draft, the text, and whether it starts at
     /// the beginning of the line.
@@ -258,13 +301,8 @@ impl Input {
     /// A token that opens a list is read from here, so the work per key is
     /// bounded by `limit` whatever the length of the line.
     pub fn before_cursor(&self, limit: usize) -> (usize, String, bool) {
-        let line_start = self.line_start(self.line_of_cursor());
-        let start = self.cursor.saturating_sub(limit).max(line_start);
-        (
-            start,
-            self.characters[start..self.cursor].iter().collect(),
-            start == line_start,
-        )
+        let (start, chars, at_start) = self.chars_before_cursor(limit);
+        (start, chars.iter().collect(), at_start)
     }
 
     /// The character at `index`, when the draft holds one there.
@@ -906,34 +944,38 @@ pub fn clip_cells(text: &str, cells: u16) -> String {
 
 /// Characters hashed before the scan stops.
 ///
-/// The popup's matches depend on the first word of a one-line draft, so a
-/// prefix this long is more than any command name, and a pasted paragraph must
-/// not cost a pass per frame.
-const FINGERPRINT_CELLS: usize = 64;
+/// Short drafts up to this length hash completely so same-length argument edits
+/// such as `/effort low` -> `/effort max` never collide, while long pasted
+/// paragraphs stop at the first word so hashing stays bounded.
+const FINGERPRINT_CELLS: usize = 128;
 
-/// Fingerprint of a draft, from its length and its first word.
+/// Fingerprint of a draft, from its length and its leading text.
 ///
 /// One definition for both sides of the comparison: the editor hashes the
 /// characters it holds, the popup hashes the text it was handed, and neither
 /// builds a string to find out that nothing changed.
 ///
-/// The length is a parameter so the per-frame caller can read it without a pass
-/// (the editor knows `characters.len()`); the scan stops at the first whitespace
-/// and after [`FINGERPRINT_CELLS`] characters, so a pasted paragraph costs a
-/// bounded read. Two drafts of the same length whose first words match hash
-/// alike, which is what the popup needs: only the first word changes what it
-/// offers.
+/// Drafts up to [`FINGERPRINT_CELLS`] characters hash every character so
+/// argument edits of equal length produce distinct fingerprints; longer drafts
+/// stop at the first whitespace so a pasted paragraph costs a bounded read.
 pub fn fingerprint(length: usize, characters: impl Iterator<Item = char>) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for character in characters
-        .take_while(|character| !character.is_whitespace())
-        .take(FINGERPRINT_CELLS)
-    {
-        hash ^= u64::from(character as u32);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    if length <= FINGERPRINT_CELLS {
+        for character in characters.take(FINGERPRINT_CELLS) {
+            hash ^= u64::from(character as u32);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    } else {
+        for character in characters
+            .take_while(|character| !character.is_whitespace())
+            .take(FINGERPRINT_CELLS)
+        {
+            hash ^= u64::from(character as u32);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
     }
-    // Folded in after the word, so a draft that grew or shrank differs even
-    // when its first word is the same one.
+    // Folded in after the text, so a draft that grew or shrank differs even
+    // when its hashed prefix is the same one.
     hash ^= (length as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     hash
 }

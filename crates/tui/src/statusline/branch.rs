@@ -16,8 +16,15 @@ const FRESH: Duration = Duration::from_secs(2);
 /// Characters of a detached head's commit that are shown.
 const SHORT_COMMIT: usize = 7;
 
+struct CachedBranch {
+    cwd: String,
+    head_path: Option<PathBuf>,
+    read_at: Instant,
+    branch: Option<String>,
+}
+
 thread_local! {
-    static CACHE: RefCell<Option<(String, Instant, Option<String>)>> = const { RefCell::new(None) };
+    static CACHE: RefCell<Option<CachedBranch>> = const { RefCell::new(None) };
 }
 
 /// The branch of the repository `cwd` is in, or `None` outside one.
@@ -25,27 +32,57 @@ pub(crate) fn git_branch(cwd: Option<&str>) -> Option<String> {
     let cwd = cwd?;
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some((dir, read_at, branch)) = cache.as_ref()
-            && dir == cwd
-            && read_at.elapsed() < FRESH
+        if let Some(entry) = cache.as_mut()
+            && entry.cwd == cwd
         {
-            return branch.clone();
+            if entry.read_at.elapsed() < FRESH {
+                return entry.branch.clone();
+            }
+            // Re-read the cached `HEAD` path directly in one syscall when it is
+            // still readable; walk parent directories again only if it fails or
+            // no repository existed before.
+            if let Some(head) = entry.head_path.as_deref()
+                && let Ok(text) = std::fs::read_to_string(head)
+            {
+                let branch = branch_of(&text);
+                entry.read_at = Instant::now();
+                entry.branch = branch.clone();
+                return branch;
+            }
+            let (head_path, branch) = resolve_branch(Path::new(cwd));
+            entry.head_path = head_path;
+            entry.read_at = Instant::now();
+            entry.branch = branch.clone();
+            return branch;
         }
-        let branch = read_branch(Path::new(cwd));
-        *cache = Some((cwd.to_string(), Instant::now(), branch.clone()));
+        let (head_path, branch) = resolve_branch(Path::new(cwd));
+        *cache = Some(CachedBranch {
+            cwd: cwd.to_string(),
+            head_path,
+            read_at: Instant::now(),
+            branch: branch.clone(),
+        });
         branch
     })
 }
 
-/// Read the branch from the nearest repository at or above `start`.
-fn read_branch(start: &Path) -> Option<String> {
-    let head = head_file(start)?;
-    // An unreadable `HEAD` names no branch, which hides the segment.
-    let text = match std::fs::read_to_string(head) {
-        Ok(text) => text,
-        Err(_) => return None,
+/// Resolve the `HEAD` path and read its branch from the nearest repository at
+/// or above `start`.
+fn resolve_branch(start: &Path) -> (Option<PathBuf>, Option<String>) {
+    let Some(head) = head_file(start) else {
+        return (None, None);
     };
-    branch_of(&text)
+    // An unreadable `HEAD` names no branch, which hides the segment.
+    let Ok(text) = std::fs::read_to_string(&head) else {
+        return (None, None);
+    };
+    (Some(head), branch_of(&text))
+}
+
+/// Read the branch from the nearest repository at or above `start`.
+#[cfg(test)]
+fn read_branch(start: &Path) -> Option<String> {
+    resolve_branch(start).1
 }
 
 /// The `HEAD` file of the nearest repository at or above `start`.
