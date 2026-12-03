@@ -183,6 +183,22 @@ Rust 호출자는 `create_session_with_options(CreateSessionOptions { working_di
 context를 첫 메시지로 받는다([팬아웃: `spawn_many`](/ko/reference/runtime/swarm-task-graph)
 참고). 다른 머신으로 옮긴 세션에는 파일이 따라가지 않는다.
 
+### 요청 수준 자동 위임(`swarm_delegation`)
+
+`Agent::build_request_system_prompt`(`crates/app-core/src/agent/prompting.rs`,
+`crates/app-core/src/agent/swarm_delegation.rs`)는 요청의 도구 카탈로그에서 `swarm`에 닿을 수 있을 때
+(직접 노출되었거나 `toolbox` 및 공급자 기본 지연 로딩 뒤에 있을 때) Python `eval` 활성 여부와 무관하게
+요청의 `static_part`에 캐시 가능한 ``# Sub-agents (`swarm`)`` 절을 붙인다. `swarm`이 `toolbox` 뒤에
+지연 로드된 상태면 `toolbox`의 `action: "run"`, `tool: "swarm"` 단발 호출 예시를 함께 붙여 추론 강도를
+미리 바꾸지 않고도 한 턴에 위임하게 한다.
+
+자식 세션(`parent_id.is_some()`), SDK `system_prompt` 재정의, 도구 표면이 `swarm`에 닿지 않는 세션,
+`[features] swarm = false`, 그리고 이미 `swarm`이나 `swarm-deep` 모드에 있는 세션(대신
+`SWARM_EFFORT_DIRECTIVE`를 지님)에는 이 절을 넣지 않는다. `[agents] swarm_delegation`
+(`HORON_AGENT_SWARM_DELEGATION`)이 정책을 고른다. 기본값 `"auto"`는 30줄 안팎의 단일 파일 수정과 단일
+조각을 직접 처리하고 2개 이상의 독립 조각이나 낯선 코드 탐색만 병렬 위임하며, `"eager"`는 조각 간
+계약이 정해지면 다단계 작업을 우선 위임하고, `"off"`는 이 절을 끈다([이름 붙은 에이전트 정의](/ko/reference/runtime/swarm-task-graph) 참고).
+
 ## 턴별 추론 강도 키워드
 
 사용자 메시지에 낱말 하나를 넣어 그 턴의 추론 강도를 올리거나 내릴 수 있다. `ultrathink`는

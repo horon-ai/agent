@@ -418,12 +418,19 @@ agent reasoning (arbitrary)
 
 ## 8b. 이름 붙은 에이전트 정의
 
-spawn은 역할을 매번 다시 적지 않고 이름으로 부를 수 있다. `swarm spawn`이
-`agent: "<name>"`을 받고, 다음 YAML 프런트매터를 가진 Markdown 파일에서 찾는다.
+spawn은 역할을 매번 다시 적지 않고 이름으로 부를 수 있다. `swarm spawn`과 `swarm spawn_many`는
+`agent: "<name>"`을 받아 `project > user > bundled` 3단계 순서로 해석한다
+(`crates/base/src/agent_defs.rs`, `crates/base/src/agent_defs/bundled.rs`).
 
-- 먼저 `<워크스페이스>/.horon/agents/*.md`, 그다음 `~/.horon/agents/*.md`.
-- 정확히 같은 이름을 가진 첫 파일이 이긴다. 그래서 프로젝트 정의가 같은 이름의 홈 정의를 가린다.
-- 정의가 없으면 spawn은 이전과 똑같이 동작한다.
+- 첫째는 `<워크스페이스>/.horon/agents/*.md`, 둘째는 `~/.horon/agents/*.md`, 셋째는
+  `horon-agent-base`에 내장된 기본 역할 3종인 `scout`(`effort: low`의 읽기 전용 탐색자),
+  `reviewer`(읽기 전용 도구와 `bash`를 가진 독립 변경·회귀 검토자), `security-reviewer`(신뢰 경계,
+  주입, 비밀 노출을 점검하는 읽기 전용 보안 감사자)다.
+- 정확히 같은 이름을 가진 첫 단계가 이긴다. 프로젝트 정의는 같은 이름의 사용자·내장 정의를 가리고,
+  사용자 정의는 내장 정의를 가린다.
+- `swarm`이나 `swarm-deep` 모드 밖의 최상위 세션도 `[agents] swarm_delegation`(기본값 `"auto"`,
+  `"eager"`, `"off"`, 환경변수 `HORON_AGENT_SWARM_DELEGATION`)에 따라 이 역할들을 안내하는 작업량
+  기반 자동 위임 지침을 받는다.
 
 프런트매터 키는 다른 도구의 이름이 아니라 이 저장소의 spawn 어휘를 따른다. `name`,
 `description`, `tools`(허용 목록), `model`, `effort`, `output_schema`(JSON 스키마)다. Markdown
@@ -432,17 +439,19 @@ spawn은 역할을 매번 다시 적지 않고 이름으로 부를 수 있다. `
 해석은 세션이 만들어지기 전에 끝난다.
 
 - 명시한 spawn 매개변수가 정의 값보다 우선한다. 그래서 역할을 재사용하면서 한 번만 모델을 바꿀 수 있다.
-- 모르는 이름은 실패하고 실제로 있는 이름을 나열한다.
-- 해석할 수 없는 파일은 다른 정의를 막지 않고, 그 파일 이름으로 따로 보고된다.
+- 모르는 이름은 실패하고 내장 역할을 포함해 실제로 있는 이름을 나열한다.
+- `.horon/agents/`나 `~/.horon/agents/`에 있는 `<name>.md` 파일이 해석에 실패하면 하위 단계나 내장
+  역할로 조용히 넘어가지 않고 그 이름으로 `Unreadable` 오류를 돌려주며, 나머지 정의는 그대로 쓸 수 있다.
 
 정의의 `tools`는 허용 목록으로 자식에 전달된다. 자식 레지스트리를 좁히기만 하고 넓히지 않는다.
 도구 셋을 적은 정의는 설정된 프로필의 표면이 아니라 그 셋만 받는다. `model`은 모델 역할이
 아니라 평범한 모델 이름이다.
 
-`swarm` 액션 `list_agent_defs`는 현재 워크스페이스에서 보이는 정의를 나열한다. `list`와 다른
+`swarm` 액션 `list_agent_defs`는 현재 워크스페이스에서 보이는 정의를 각 항목의 범위(`project`,
+`user`, `bundled`)와 함께 나열한다. `list`와 다른
 별도 액션이며, `list`는 계속 "swarm 멤버 나열"을 뜻하고 `list_agents`를 별칭으로 유지한다.
 
-`horon agents`는 세션을 시작하지 않고 정의 목록을 확인한다. 각 정의의 원본 경로, 범위, 설정된 모델과 추론 강도 및 도구 허용 목록을 표시한다. 신뢰하는 작업공간에서는 이름이 같은 사용자 정의보다 프로젝트 정의가 우선한다. `--trust-workspace`는 신뢰 결정을 저장하지 않고 이번 조회에 적용한다. 역할 프롬프트와 결과 스키마는 출력에서 제외한다.
+`horon agents`는 세션을 시작하지 않고 정의 목록을 확인한다. 각 정의의 원본 경로(내장 역할은 `<bundled>/<name>.md`), 범위(`project`, `user`, `bundled`), 설정된 모델과 추론 강도 및 도구 허용 목록을 표시한다. 신뢰하는 작업공간에서는 이름이 같은 사용자·내장 정의보다 프로젝트 정의가 우선한다. `--trust-workspace`는 신뢰 결정을 저장하지 않고 이번 조회에 적용한다. 역할 프롬프트와 결과 스키마는 출력에서 제외한다.
 
 ## 8c. 팬아웃: `spawn_many`
 

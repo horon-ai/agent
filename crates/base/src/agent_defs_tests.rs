@@ -1,6 +1,8 @@
-//! Tests for agent-definition discovery under `.horon/agents/`.
+//! Tests for agent-definition discovery and `project > user > bundled` shadowing.
 
-use super::{AgentDefinitionError, compose_initial_message, discover, resolve};
+use super::{
+    AgentDefinitionError, AgentDefinitionSource, compose_initial_message, discover, discover_from_roots, resolve,
+};
 
 /// A sandboxed `HORON_HOME`, so a test never reads the real `~/.horon/agents`.
 ///
@@ -24,7 +26,7 @@ impl Sandbox {
         }
     }
 
-    /// `<home>/agents` — horon-agent's own definition directory.
+    /// `<home>/agents` - horon-agent's own definition directory.
     fn home_agents(&self) -> std::path::PathBuf {
         self._dir.path().join("agents")
     }
@@ -48,12 +50,12 @@ fn scout_definition(directory: &std::path::Path) {
     write_definition(
         directory,
         "scout.md",
-        "---\nname: scout\ndescription: Read-only investigator\ntools: [read, agentgrep, ls]\n---\n\nInvestigate and report.\n",
+        "---\nname: scout\ndescription: Custom project scout\ntools: [read, agentgrep, ls]\n---\n\nInvestigate and report.\n",
     );
 }
 
 #[test]
-fn project_definition_shadows_the_home_definition() {
+fn project_definition_shadows_the_home_and_bundled_definitions() {
     let sandbox = Sandbox::new();
     let project = tempfile::tempdir().expect("project");
     scout_definition(&project.path().join(".horon/agents"));
@@ -64,7 +66,9 @@ fn project_definition_shadows_the_home_definition() {
     );
 
     let resolved = resolve("scout", Some(project.path())).expect("project definition wins");
-    assert_eq!(resolved.description.as_deref(), Some("Read-only investigator"));
+    assert_eq!(resolved.source, AgentDefinitionSource::Project);
+    assert_eq!(resolved.source.as_str(), "project");
+    assert_eq!(resolved.description.as_deref(), Some("Custom project scout"));
     assert_eq!(resolved.prompt, "Investigate and report.");
     assert_eq!(
         resolved.tools,
@@ -73,30 +77,69 @@ fn project_definition_shadows_the_home_definition() {
 }
 
 #[test]
-fn home_definition_is_used_when_the_project_has_none() {
+fn home_definition_shadows_bundled_when_the_project_has_none() {
     let sandbox = Sandbox::new();
     let project = tempfile::tempdir().expect("project");
     write_definition(
         &sandbox.home_agents(),
         "reviewer.md",
-        "---\nname: reviewer\ndescription: Reviews diffs\nmodel: gpt-5.5\neffort: high\n---\n\nReview.\n",
+        "---\nname: reviewer\ndescription: Home diff reviewer\nmodel: gpt-5.5\neffort: high\n---\n\nReview.\n",
     );
 
     let resolved = resolve("reviewer", Some(project.path())).expect("home definition resolves");
+    assert_eq!(resolved.source, AgentDefinitionSource::User);
+    assert_eq!(resolved.source.as_str(), "user");
     assert_eq!(resolved.model.as_deref(), Some("gpt-5.5"));
     assert_eq!(resolved.effort.as_deref(), Some("high"));
     assert_eq!(resolved.tools, None);
 }
 
 #[test]
-fn unknown_name_reports_the_known_agents() {
-    let sandbox = Sandbox::new();
+fn bundled_definitions_resolve_when_no_custom_directories_exist() {
+    let _sandbox = Sandbox::new();
     let project = tempfile::tempdir().expect("project");
-    scout_definition(&project.path().join(".horon/agents"));
+
+    let scout = resolve("scout", Some(project.path())).expect("bundled scout resolves");
+    assert_eq!(scout.source, AgentDefinitionSource::Bundled);
+    assert_eq!(scout.source.as_str(), "bundled");
+    assert_eq!(scout.effort.as_deref(), Some("low"));
+    assert_eq!(scout.model, None);
+    let scout_tools = scout.tools.expect("scout carries an allow list");
+    assert!(scout_tools.iter().any(|tool| tool == "read"));
+    assert!(
+        !scout_tools
+            .iter()
+            .any(|tool| matches!(tool.as_str(), "write" | "edit" | "bash"))
+    );
+
+    let reviewer = resolve("reviewer", Some(project.path())).expect("bundled reviewer resolves");
+    assert_eq!(reviewer.source, AgentDefinitionSource::Bundled);
+    let reviewer_tools = reviewer.tools.expect("reviewer carries an allow list");
+    assert!(reviewer_tools.iter().any(|tool| tool == "bash"));
+    assert!(
+        !reviewer_tools
+            .iter()
+            .any(|tool| matches!(tool.as_str(), "write" | "edit"))
+    );
+
+    let security = resolve("security-reviewer", Some(project.path())).expect("bundled security-reviewer resolves");
+    assert_eq!(security.source, AgentDefinitionSource::Bundled);
+    let security_tools = security.tools.expect("security-reviewer carries an allow list");
+    assert!(
+        !security_tools
+            .iter()
+            .any(|tool| matches!(tool.as_str(), "write" | "edit" | "bash"))
+    );
+}
+
+#[test]
+fn unknown_name_reports_known_agents_and_custom_definition_paths() {
+    let _sandbox = Sandbox::new();
+    let project = tempfile::tempdir().expect("project");
     write_definition(
-        &sandbox.home_agents(),
-        "reviewer.md",
-        "---\nname: reviewer\ndescription: Reviews diffs\n---\n\nReview.\n",
+        &project.path().join(".horon/agents"),
+        "auditor.md",
+        "---\nname: auditor\ndescription: Custom auditor\n---\n\nAudit.\n",
     );
 
     let error = resolve("missing", Some(project.path())).expect_err("unknown name must fail");
@@ -104,62 +147,105 @@ fn unknown_name_reports_the_known_agents() {
         panic!("expected an unknown-name error");
     };
     assert_eq!(name, "missing");
-    assert_eq!(known, &vec!["reviewer".to_string(), "scout".to_string()]);
-    assert!(error.to_string().contains("reviewer, scout"), "got: {error}");
-}
-
-#[test]
-fn unknown_name_with_no_definitions_says_where_to_put_one() {
-    let _sandbox = Sandbox::new();
-    let project = tempfile::tempdir().expect("project");
-
-    let error = resolve("scout", Some(project.path())).expect_err("no definitions exist");
+    assert_eq!(
+        known,
+        &vec![
+            "auditor".to_string(),
+            "reviewer".to_string(),
+            "scout".to_string(),
+            "security-reviewer".to_string(),
+        ]
+    );
     let message = error.to_string();
-    assert!(message.contains("no agent definitions exist"), "got: {message}");
+    assert!(
+        message.contains("auditor, reviewer, scout, security-reviewer"),
+        "got: {message}"
+    );
     assert!(message.contains(".horon/agents/"), "got: {message}");
 }
 
 #[test]
-fn a_definition_that_fails_to_parse_is_reported_for_its_own_name() {
-    let _sandbox = Sandbox::new();
-    let project = tempfile::tempdir().expect("project");
-    write_definition(
-        &project.path().join(".horon/agents"),
-        "broken.md",
-        "---\nname: broken\ndescription: never closed\n",
-    );
-
-    let error = resolve("broken", Some(project.path())).expect_err("unparsable definition fails");
-    assert!(
-        matches!(error, AgentDefinitionError::Unreadable { .. }),
-        "expected an unreadable error, got: {error:?}"
-    );
-    assert!(discover(Some(project.path())).is_empty());
-}
-
-#[test]
-fn discover_lists_names_in_order_and_skips_unparsable_files() {
+fn a_definition_that_fails_to_parse_is_reported_even_when_a_bundled_role_matches() {
     let _sandbox = Sandbox::new();
     let project = tempfile::tempdir().expect("project");
     let definitions = project.path().join(".horon/agents");
-    scout_definition(&definitions);
     write_definition(
         &definitions,
-        "reviewer.md",
-        "---\nname: reviewer\ndescription: Reviews diffs\n---\n\nReview.\n",
+        "broken.md",
+        "---\nname: broken\ndescription: never closed\n",
     );
-    write_definition(&definitions, "ignored.txt", "not markdown\n");
+    write_definition(
+        &definitions,
+        "scout.md",
+        "---\nname: scout\ndescription: broken override\n",
+    );
 
-    let listed = discover(Some(project.path()));
-    let names: Vec<&str> = listed.iter().map(|definition| definition.name.as_str()).collect();
-    assert_eq!(names, vec!["reviewer", "scout"]);
+    for bad_name in ["broken", "scout"] {
+        let error = resolve(bad_name, Some(project.path())).expect_err("unparsable definition fails");
+        assert!(
+            matches!(error, AgentDefinitionError::Unreadable { ref name, .. } if name == bad_name),
+            "expected an unreadable error for {bad_name}, got: {error:?}"
+        );
+    }
 }
 
 #[test]
-fn no_definition_directory_means_no_definitions() {
-    let _sandbox = Sandbox::new();
+fn discover_merges_project_user_and_bundled_in_order_and_skips_non_markdown() {
+    let sandbox = Sandbox::new();
     let project = tempfile::tempdir().expect("project");
-    assert!(discover(Some(project.path())).is_empty());
+    let definitions = project.path().join(".horon/agents");
+    scout_definition(&definitions);
+    write_definition(&definitions, "ignored.txt", "not markdown\n");
+    write_definition(
+        &definitions,
+        "broken.md",
+        "---\nname: broken\ndescription: never closed\n",
+    );
+    write_definition(
+        &sandbox.home_agents(),
+        "reviewer.md",
+        "---\nname: reviewer\ndescription: Home reviewer\n---\n\nReview.\n",
+    );
+
+    let listed = discover(Some(project.path()));
+    let summary: Vec<(&str, AgentDefinitionSource)> = listed
+        .iter()
+        .map(|definition| (definition.name.as_str(), definition.source))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("reviewer", AgentDefinitionSource::User),
+            ("scout", AgentDefinitionSource::Project),
+            ("security-reviewer", AgentDefinitionSource::Bundled),
+        ]
+    );
+}
+
+#[test]
+fn discover_from_roots_omits_project_tier_when_project_is_untrusted() {
+    let sandbox = Sandbox::new();
+    let project = tempfile::tempdir().expect("project");
+    scout_definition(&project.path().join(".horon/agents"));
+    write_definition(
+        &sandbox.home_agents(),
+        "reviewer.md",
+        "---\nname: reviewer\ndescription: Home reviewer\n---\n\nReview.\n",
+    );
+
+    let untrusted = discover_from_roots(None, sandbox._dir.path());
+    let summary: Vec<(&str, AgentDefinitionSource)> = untrusted
+        .iter()
+        .map(|definition| (definition.name.as_str(), definition.source))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("reviewer", AgentDefinitionSource::User),
+            ("scout", AgentDefinitionSource::Bundled),
+            ("security-reviewer", AgentDefinitionSource::Bundled),
+        ]
+    );
 }
 
 #[test]

@@ -109,6 +109,7 @@
 |`[features] turn_recovery`|`conservative`|`aggressive`, `off`|
 |`[features] foreign_rules`, `stream_rules`, `repeat_guard`|`false`|`true`|
 |`[features] effort_keywords`|`true`|`false`|
+|`[agents] swarm_delegation`|`auto` (`/effort swarm*` 밖의 최상위 세션에서 작업량 기준으로 `swarm`을 자동 위임)|`eager`, `off`. `HORON_AGENT_SWARM_DELEGATION`이 단일 프로세스에 대해 덮어쓴다|
 |`[prewalk] enabled`|`false`|`true`. 켜면 설정 검증을 통과하는 `into`(모델 ID 또는 `role:<name>`)가 필요하다|
 |`[storage] sync`|`full`|`fast`. `HORON_AGENT_STORAGE_SYNC`가 단일 프로세스에 대해 덮어쓰며, 알 수 없는 값은 경고 한 줄과 함께 `full`로 폴백한다|
 |`[features] pricing_refresh`|`false`|`true`. `HORON_AGENT_PRICING_REFRESH=1` 또는 `0`이 단일 프로세스에 대해 덮어쓴다|
