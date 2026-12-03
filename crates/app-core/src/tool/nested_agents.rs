@@ -161,10 +161,10 @@ fn not_yet_injected(paths: &[PathBuf], injected: &InjectedSessions, session_id: 
         .count()
 }
 
-/// Per-session dedupe for glob-triggered foreign rule injection, with the same
-/// bounded lifetime model as the AGENTS.md cache above. Keys are the rule
-/// paths as the workspace reports them, so a rule read twice in one session is
-/// injected once.
+/// Per-session dedupe for glob-triggered native (`rule://<name>`) and foreign
+/// rule injection, with the same bounded lifetime model as the AGENTS.md cache
+/// above. Reading `rule://<name>` explicitly records the same key so a later
+/// matching file touch in the same session does not inject a second copy.
 static RULE_INJECTED: std::sync::LazyLock<Mutex<RuleInjectedSessions>> =
     std::sync::LazyLock::new(|| Mutex::new(RuleInjectedSessions::default()));
 
@@ -203,6 +203,17 @@ fn rule_cache() -> &'static Mutex<RuleInjectedSessions> {
     &RULE_INJECTED
 }
 
+/// Record `key` (such as `rule://<name>`) as already delivered in `session_id`,
+/// so a subsequent glob touch of a matching file skips duplicate attachment.
+pub(crate) fn mark_rule_injected(session_id: &str, key: &str) {
+    let mut guard = match rule_cache().lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard.ensure_session(session_id);
+    guard.mark_injected(session_id, key.to_string());
+}
+
 #[cfg(test)]
 pub(crate) fn clear_rule_session_cache_for_test() {
     let mut guard = match rule_cache().lock() {
@@ -213,23 +224,46 @@ pub(crate) fn clear_rule_session_cache_for_test() {
     guard.order.clear();
 }
 
-/// Append the bodies of foreign rules whose globs match the file a session just
-/// touched.
+/// Append the bodies of native and foreign rules whose globs match the file a
+/// session just touched.
 ///
-/// Only rulebook mode injects: inline mode already put every body in the system
-/// prompt, so a second copy here would duplicate context. Each rule is injected
-/// at most once per session, and the appended text is bounded by the same
-/// per-read budget the AGENTS.md injection uses.
+/// Always-applied native rules and inline-mode foreign rules are skipped
+/// because the system prompt already carries their bodies. Each rule is
+/// injected at most once per session and bounded by the per-read context budget.
 pub(crate) fn inject_rules_for_path(file_path: &Path, ctx: &ToolContext) -> Option<String> {
-    let config = crate::config::config();
-    if !config.features.foreign_rules || config.features.foreign_rules_mode != crate::config::ForeignRulesMode::Rulebook
-    {
+    if std::env::var(horon_agent_base::prompt::NO_RULES_ENV).is_ok_and(|value| value == "1") {
         return None;
     }
     let working_dir = ctx.working_dir.as_deref()?;
     let relative = relative_to_working_dir(file_path, working_dir)?;
-    let rules = horon_agent_base::foreign_rules::discover(working_dir);
-    if rules.is_empty() {
+
+    let is_subagent = horon_agent_base::rules::session_is_subagent(&ctx.session_id);
+    let native_rules: Vec<_> = horon_agent_base::rules::effective_for_session(Some(working_dir), is_subagent)
+        .into_iter()
+        .filter(|rule| {
+            !rule.always_apply
+                && !rule.globs.is_empty()
+                && rule.globs.iter().any(|pattern| glob_matches(pattern, &relative))
+        })
+        .collect();
+
+    let config = crate::config::config();
+    let foreign_rules: Vec<_> = if config.features.foreign_rules
+        && config.features.foreign_rules_mode == crate::config::ForeignRulesMode::Rulebook
+    {
+        horon_agent_base::foreign_rules::discover(working_dir)
+            .into_iter()
+            .filter(|rule| {
+                rule.scope != "always"
+                    && !rule.globs.is_empty()
+                    && rule.globs.iter().any(|pattern| glob_matches(pattern, &relative))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    if native_rules.is_empty() && foreign_rules.is_empty() {
         return None;
     }
 
@@ -240,35 +274,48 @@ pub(crate) fn inject_rules_for_path(file_path: &Path, ctx: &ToolContext) -> Opti
     guard.ensure_session(&ctx.session_id);
 
     let mut out = String::new();
-    for rule in &rules {
+    for rule in &native_rules {
         if out.len() >= MAX_BYTES_PER_READ {
             break;
         }
-        if rule.scope == "always" || rule.globs.is_empty() {
+        let key = format!("rule://{}", rule.name);
+        if guard.already_injected(&ctx.session_id, &key) {
             continue;
         }
-        if !rule.globs.iter().any(|pattern| glob_matches(pattern, &relative)) {
+        let Ok(raw_body) = rule.body() else {
             continue;
+        };
+        let trimmed = raw_body.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        append_rule_block(&mut out, &key, trimmed);
+        guard.mark_injected(&ctx.session_id, key);
+    }
+
+    for rule in &foreign_rules {
+        if out.len() >= MAX_BYTES_PER_READ {
+            break;
         }
         if guard.already_injected(&ctx.session_id, &rule.path) {
             continue;
         }
-        let room = MAX_BYTES_PER_FILE.min(MAX_BYTES_PER_READ.saturating_sub(out.len()));
-        let (body, truncated) = truncate_utf8(&rule.body, room.saturating_sub(64));
-        out.push_str(&format!(
-            "\n\n<project-rule path=\"{}\">\n{}\n</project-rule>",
-            rule.path, body
-        ));
-        if truncated {
-            out.push_str(&format!(
-                "\n[Note: rule body truncated to save context window; read the rule directly for the rest: {}]",
-                rule.path
-            ));
-        }
+        append_rule_block(&mut out, &rule.path, &rule.body);
         guard.mark_injected(&ctx.session_id, rule.path.clone());
     }
 
     (!out.is_empty()).then_some(out)
+}
+
+fn append_rule_block(out: &mut String, key: &str, body_text: &str) {
+    let room = MAX_BYTES_PER_FILE.min(MAX_BYTES_PER_READ.saturating_sub(out.len()));
+    let (body, truncated) = truncate_utf8(body_text, room.saturating_sub(64));
+    out.push_str(&format!("\n\n<project-rule path=\"{key}\">\n{body}\n</project-rule>"));
+    if truncated {
+        out.push_str(&format!(
+            "\n[Note: rule body truncated to save context window; read the rule directly for the rest: {key}]"
+        ));
+    }
 }
 
 /// The touched file's path relative to the working directory, with `/`
@@ -833,5 +880,120 @@ mod tests {
         );
         assert!(!injected.contains('\u{FFFD}'), "no replacement character");
         assert!(std::str::from_utf8(injected.as_bytes()).is_ok(), "valid utf-8");
+    }
+
+    struct RuleEnvGuard {
+        _env_lock: std::sync::MutexGuard<'static, ()>,
+        _home: tempfile::TempDir,
+        previous_home: Option<std::ffi::OsString>,
+        previous_no_rules: Option<std::ffi::OsString>,
+        previous_rules_allow: Option<std::ffi::OsString>,
+    }
+
+    impl RuleEnvGuard {
+        fn isolated() -> Self {
+            let env_lock = crate::storage::lock_test_env();
+            let home = tempfile::TempDir::new().expect("temp home");
+            std::fs::write(home.path().join("config.toml"), "[features]\nforeign_rules = false\n")
+                .expect("write config");
+            let previous_home = std::env::var_os("HORON_HOME");
+            let previous_no_rules = std::env::var_os(horon_agent_base::prompt::NO_RULES_ENV);
+            let previous_rules_allow = std::env::var_os(horon_agent_base::rules::RULES_ALLOW_ENV);
+            crate::env::set_var("HORON_HOME", home.path());
+            crate::env::remove_var(horon_agent_base::prompt::NO_RULES_ENV);
+            crate::env::remove_var(horon_agent_base::rules::RULES_ALLOW_ENV);
+            crate::config::invalidate_config_cache();
+            Self {
+                _env_lock: env_lock,
+                _home: home,
+                previous_home,
+                previous_no_rules,
+                previous_rules_allow,
+            }
+        }
+    }
+
+    impl Drop for RuleEnvGuard {
+        fn drop(&mut self) {
+            match self.previous_home.take() {
+                Some(value) => crate::env::set_var("HORON_HOME", value),
+                None => crate::env::remove_var("HORON_HOME"),
+            }
+            match self.previous_no_rules.take() {
+                Some(value) => crate::env::set_var(horon_agent_base::prompt::NO_RULES_ENV, value),
+                None => crate::env::remove_var(horon_agent_base::prompt::NO_RULES_ENV),
+            }
+            match self.previous_rules_allow.take() {
+                Some(value) => crate::env::set_var(horon_agent_base::rules::RULES_ALLOW_ENV, value),
+                None => crate::env::remove_var(horon_agent_base::rules::RULES_ALLOW_ENV),
+            }
+            crate::config::invalidate_config_cache();
+        }
+    }
+
+    #[test]
+    fn injects_matching_native_glob_rule_once_when_foreign_rules_off_and_skips_always_apply() {
+        let _lock = cache_test_lock();
+        let _env = RuleEnvGuard::isolated();
+        let temp = tempfile::TempDir::new().expect("temp workspace");
+        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        write(
+            &root.join(".horon/rules/rust-check.md"),
+            "---\ndescription: Rust checks\nglobs:\n  - src/**/*.rs\n---\n\nCheck error context.",
+        );
+        write(
+            &root.join(".horon/rules/always-on.md"),
+            "---\nalwaysApply: true\nglobs:\n  - src/**/*.rs\n---\n\nAlready in static system prompt.",
+        );
+        write(&root.join("src/main.rs"), "fn main() {}\n");
+        write(&root.join("src/other.rs"), "pub fn other() {}\n");
+        write(&root.join("README.md"), "# Readme\n");
+
+        let ctx = ctx_for("native-glob-session-410", &root);
+        assert!(
+            !crate::config::config().features.foreign_rules,
+            "foreign_rules stays false by default"
+        );
+        assert!(
+            inject_rules_for_path(&root.join("README.md"), &ctx).is_none(),
+            "non-matching path must inject nothing"
+        );
+
+        let first = inject_rules_for_path(&root.join("src/main.rs"), &ctx).expect("first matching touch");
+        assert_eq!(
+            first,
+            "\n\n<project-rule path=\"rule://rust-check\">\nCheck error context.\n</project-rule>"
+        );
+        assert!(
+            !first.contains("Already in static system prompt."),
+            "alwaysApply rules belong in # Rules, not per-file attachment: {first:?}"
+        );
+
+        assert!(
+            inject_rules_for_path(&root.join("src/other.rs"), &ctx).is_none(),
+            "second matching touch in the same session must not duplicate the rule"
+        );
+    }
+
+    #[test]
+    fn no_rules_env_suppresses_native_rule_glob_injection() {
+        let _lock = cache_test_lock();
+        let _env = RuleEnvGuard::isolated();
+        let temp = tempfile::TempDir::new().expect("temp workspace");
+        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        write(
+            &root.join(".horon/rules/rust-check.md"),
+            "---\ndescription: Rust checks\nglobs:\n  - src/**/*.rs\n---\n\nCheck error context.",
+        );
+        write(&root.join("src/main.rs"), "fn main() {}\n");
+
+        crate::env::set_var(horon_agent_base::prompt::NO_RULES_ENV, "1");
+        let ctx = ctx_for("native-glob-no-rules-411", &root);
+        let injected = inject_rules_for_path(&root.join("src/main.rs"), &ctx);
+        println!("QA HORON_AGENT_NO_RULES=1 inject_rules_for_path -> {injected:?}");
+        assert!(
+            injected.is_none(),
+            "HORON_AGENT_NO_RULES=1 must suppress native glob attachment: {injected:?}"
+        );
     }
 }

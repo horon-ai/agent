@@ -968,6 +968,14 @@ jobs:
             --timeout 600 --min-passed 1 \
             -- tui_handoff --nocapture
 
+      - name: Run CLI args cohort
+        shell: bash
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent \
+            --timeout 600 --min-passed 29 \
+            -- cli::args::tests:: --nocapture
+
       - name: Run CLI continue cohort
         shell: bash
         run: |
@@ -1577,6 +1585,12 @@ jobs:
         # takes and releases, nested marks included.
         # `tool::apply_patch::apply_patch_tests` (35) covers both patch formats,
         # including rejection before writes, client buffers and local undo.
+        # `tool::read::read_virtual::read_rule::tests` (4),
+        # `tool::nested_agents::tests` (18), and
+        # `tool::path_policy::path_policy_tests` (12) cover `rule://` reads,
+        # session-role visibility, ancestor `AGENTS.md` injection,
+        # once-per-session `<project-rule>` glob attachment, and `rule://`
+        # path-policy containment.
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -1638,6 +1652,18 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- tool::agentgrep::tests::grep_context_merges_overlaps_and_preserves_paths_only --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 4 \
+            -- tool::read::read_virtual::read_rule::tests:: --test-threads=1 --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 18 \
+            -- tool::nested_agents::tests:: --test-threads=1 --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 12 \
+            -- tool::path_policy::path_policy_tests:: --nocapture
 
       - name: Run instant handling cohort
         shell: bash

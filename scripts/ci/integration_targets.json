@@ -74,7 +74,7 @@
     {
       "package": "horon-agent",
       "target": "launch_overrides_cli",
-      "min_passed": 9
+      "min_passed": 13
     },
     {
       "package": "horon-agent",

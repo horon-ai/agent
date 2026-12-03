@@ -15,10 +15,11 @@ horon-agent builds the system prompt in several layers. Two of them are files th
    file (see below). Trailing whitespace is trimmed from the built-in text as it is from a
    replacement file, so the next layer follows exactly one blank line.
 2. Feature modules (for example the `[[stream_rules]]` guidance below).
-3. `AGENTS.md`: the project's `./AGENTS.md` and the global `~/AGENTS.md`. An `AGENTS.md` in a subdirectory that this layer does not cover is attached separately to `read` results when `[tools] nested_agents_md` is on ([`packages/docs-site/reference/runtime/tools.mdx`](/reference/runtime/tools)).
-4. Prompt overlay: `./.horon/prompt-overlay.md` and `~/.horon/prompt-overlay.md`.
-5. Preferred tools: `./.horon/preferred-tools.md` and `~/.horon/preferred-tools.md`.
-6. Memory and the active skill prompt. These are not part of the system prompt: they reach the model as reminders appended to the conversation (the turn context and the memory summary, see [Requests only grow](/reference/runtime/turns#requests-only-grow-the-turn-context)). Where the skill list comes from is in the "Skills" section below.
+3. `AGENTS.md`: the project's `./AGENTS.md` and the global `~/AGENTS.md` (followed by imported foreign rules when `[features] foreign_rules` is on). An `AGENTS.md` in a subdirectory that this layer does not cover is attached separately to `read` results when `[tools] nested_agents_md` is on ([`packages/docs-site/reference/runtime/tools.mdx`](/reference/runtime/tools)).
+4. Native markdown rules: `# Rules` (always-applied bodies) and `# Available Rules` (summary index of conditional rules), captured in `StaticPromptSources` at session boundaries (see the "Rules" section below).
+5. Prompt overlay: `./.horon/prompt-overlay.md` and `~/.horon/prompt-overlay.md`.
+6. Preferred tools: `./.horon/preferred-tools.md` and `~/.horon/preferred-tools.md`.
+7. Memory and the active skill prompt. These are not part of the system prompt: they reach the model as reminders appended to the conversation (the turn context and the memory summary, see [Requests only grow](/reference/runtime/turns#requests-only-grow-the-turn-context)). Where the skill list comes from is in the "Skills" section below.
 
 ### Adding guidance (the most common task)
 
@@ -27,7 +28,7 @@ Append instructions without touching the base prompt.
 - `~/.horon/prompt-overlay.md`: applies everywhere.
 - `./.horon/prompt-overlay.md`: applies to one project.
 
-Both are included when both exist. If in layers 4 to 6 the project path and the global path resolve to the same canonical path (for example when working in `$HOME` or through a symlink alias), the file is included once under the project heading. Different files are both included even when their contents match. The global `.horon` directory follows `HORON_HOME` when it is set. Layer 4 includes only the working directory and the global file; an `AGENTS.md` in a directory below is attached to `read` results rather than to the prompt (`[tools] nested_agents_md`, on by default, overridden by `HORON_AGENT_NESTED_AGENTS_MD`).
+Both are included when both exist. If in layers 3, 5, and 6 the project path and the global path resolve to the same canonical path (for example when working in `$HOME` or through a symlink alias), the file is included once under the project heading. Different files are both included even when their contents match. The global `.horon` directory follows `HORON_HOME` when it is set. Layer 3 includes only the working directory and the global file; an `AGENTS.md` in a directory below is attached to `read` results rather than to the prompt (`[tools] nested_agents_md`, on by default, overridden by `HORON_AGENT_NESTED_AGENTS_MD`).
 
 ### Importing context files (`@path`)
 
@@ -60,7 +61,7 @@ To replace layer 1 entirely, create one of these files.
 
 The first non-empty file wins. Without one, the built-in default is used. An empty or whitespace-only file falls back to the default, so an empty prompt cannot be shipped by accident.
 
-This replaces only the base prompt. AGENTS.md, overlays, skills, and memory still apply. The file is read when a session captures its prompt, not on every request (see Notes).
+This replaces only the base prompt. AGENTS.md, native rules, overlays, skills, and memory still apply. The file is read when a session captures its prompt, not on every request (see Notes).
 
 ### Enforcing rules mid-stream (\[\[stream_rules]])
 
@@ -125,9 +126,9 @@ read in advance, and unrelated rules take no context.
 ### Notes
 
 - Changes to these files apply to **new sessions**. A running session keeps the prompt it captured
-  at start: the base prompt, AGENTS.md, the overlay, the preferred-tools guidance and the skills
-  list are read again only at a session boundary (a new session, a working directory change, a
-  clear, or a restored session).
+  at start: the base prompt, AGENTS.md, native rules, the overlay, the preferred-tools guidance and
+  the skills list are read again only at a session boundary (a new session, a working directory
+  change, a clear, or a restored session).
 - Editing the built-in `system_prompt.md` takes a rebuild, because it is embedded with
   `include_str!`.
 - Swarm model routing guidance has a similar dedicated file, `.horon/swarm-prompt.md`.
@@ -210,6 +211,64 @@ planner, auto-poke continuations) never arm one.
 
 Set `[features] effort_keywords = false` to turn the scan off. A model without effort
 support ignores the keyword.
+
+## Rules
+
+Native markdown rules are `.md` or `.mdc` files inside rule directories plus sticky `RULES.md` files. Always-applied rules enter `# Rules` inline; conditional rules with a `description` or `globs` enter `# Available Rules` as a compact index and load on demand.
+
+### Sources and precedence
+
+Sources are resolved in order from one table (`crates/base/src/rules/sources.rs`). Every project row outranks every user row, and within each level `horon-agent` outranks `agents`, which outranks `omp`.
+
+| Level | Source id | Entries | Sticky rule name | When it is on |
+| --- | --- | --- | --- | --- |
+| Project | `horon-agent` | `.horon/rules/`, `.horon/RULES.md` | `RULES@project` | Always |
+| Project | `agents` | `.agents/rules/`, `.agent/rules/` | none | Always |
+| Project | `omp` | `.omp/rules/`, `.omp/RULES.md` | `RULES@project` | Always |
+| User | `horon-agent` | `~/.horon/rules/`, `~/.horon/RULES.md` | `RULES` | Always |
+| User | `agents` | `~/.agents/rules/`, `~/.agent/rules/` | none | Always |
+| User | `omp` | `~/.omp/agent/rules/`, `~/.omp/agent/RULES.md` | `RULES` | `[rules] omp_user = true` |
+
+Each directory scans direct `.md` and `.mdc` files sorted by path. `~/.horon` follows `HORON_HOME` when set (`horon_agent_dir`), while user-home paths (`~/.agents`, `~/.agent`, `~/.omp`) resolve through `user_home_path`, which sandboxes them under `$HORON_HOME/external/` when `HORON_HOME` is set so an isolated run never reads the host home. `[rules] omp_user` is `false` by default because `~/.omp/agent/rules` belongs to another agent; when `false` and rules exist there, one debug log line notes how to enable it.
+
+### Name collisions and filtering
+
+- First match wins by `name` (`Project > User`, `horon-agent > agents > omp`). Unlike skills, rules do not namespace collisions: a project rule replaces a user rule of the same name. Sticky `RULES.md` files always apply under `RULES@project` in a workspace and `RULES` in the user's home, so project and user sticky files coexist while `.horon/RULES.md` still overrides `.omp/RULES.md`.
+- `enabled: false` claims its `name` before being dropped, so a project rule with `enabled: false` suppresses lower-priority rules of the same name.
+- Valid rule names are non-empty, do not start with `.`, and contain only letters, digits, `-`, `_`, `.`, and `@` (`/` and `\` are rejected). When frontmatter sets an invalid `name`, the file is skipped without falling back to the file stem; when `name` is omitted, a valid file stem becomes the name.
+- `agents` filters by session role (`main` for root sessions, `sub` when `session.parent_id` is set, tracked in memory by `register_session_role` for up to 1,024 sessions) using case-insensitive `*` wildcards. Process overrides `--no-rules` (`HORON_AGENT_NO_RULES=1`) and `--rules <patterns>` (`HORON_AGENT_RULES_ALLOW`) filter the effective set across every surface.
+
+### Frontmatter, caching, and prompt budgets
+
+```markdown
+---
+name: rust-style
+description: Rust error handling and module layout conventions
+globs: ["crates/**/*.rs", "src/**/*.rs"]
+alwaysApply: false
+enabled: true
+agents: ["main", "sub"]
+---
+Prefer `anyhow::Context` at I/O boundaries.
+```
+
+| Field | Accepted spellings | Meaning |
+| --- | --- | --- |
+| `name` | `name` | Rule identifier (defaults to file stem; sticky `RULES.md` always uses `RULES@project` or `RULES`) |
+| `description` | `description` | Summary shown in `# Available Rules`, collapsed to one line and clipped at 240 characters |
+| `alwaysApply` | `alwaysApply`, `always_apply`, `always-apply`, `trigger: always_on` | Inline the rule body under `# Rules` (default `false`, except sticky `RULES.md` which is always `true`) |
+| `globs` | `globs`, `applyTo`, `apply_to` | Sequence or comma-separated workspace-relative globs for `# Available Rules` and automatic attachment |
+| `enabled` | `enabled` | Keep (`true`, default) or suppress (`false`) this rule name |
+| `agents` | `agents` | Sequence or comma-separated role patterns (`main`, `sub`, `*`); empty matches all sessions |
+
+Key matching ignores `-`, `_`, and ASCII case, and a frontmatter block that is not valid YAML falls back to line-by-line `key: value` parsing so unquoted globs still load. Discovery reads frontmatter in 4 KiB chunks up to 16 KiB (falling back to a full read only when unclosed within 16 KiB), keeps bodies unloaded on disk behind a `FileStamp` cache (`Rule::body`), and stores up to 64 per-workspace `stat` slots (`overlay_cache.rs`) so unchanged directories and files cost zero `read_dir` and zero `File::open` calls.
+
+`StaticPromptSources` captures the rendered section once per session boundary and records its byte count in `ContextInfo::rules_chars` (`rules` in the context breakdown). With no matching rules, zero bytes are added to the static prompt, and in-session requests perform zero prompt source reads. `# Rules` renders non-empty always-apply bodies in discovery precedence order up to 64 KiB (`ALWAYS_RULES_BUDGET_BYTES`), cutting on a UTF-8 character boundary with an omission note when exceeded. `# Available Rules` sorts conditional rules (non-always rules with a `description` or `globs`) by `name` up to 32 KiB (`AVAILABLE_RULES_BUDGET_BYTES`) and notes how many entries were omitted.
+
+### Reading rules and glob attachment
+
+- The model loads any active rule on demand with `read` at `rule://<name>` (see [`TOOLS.md`](/reference/runtime/tools)).
+- When `read`, `edit`, `hashline_edit`, `write`, or `apply_patch` touches a file inside the working directory whose workspace-relative path matches a conditional rule's `globs`, `nested_agents::inject_rules_for_path` appends `<project-rule path="rule://<name>">` once per session (up to 16 KiB per rule and 32 KiB per call across 64 tracked sessions). Always-applied rules and rules already read through `read rule://<name>` in that session are skipped so bodies are never duplicated.
 
 ## Skills
 

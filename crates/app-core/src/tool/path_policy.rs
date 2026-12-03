@@ -387,7 +387,7 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
     for key in keys {
         if let Some(path) = object.get(*key).and_then(Value::as_str) {
             // A URI-shaped reference names content its reader resolves
-            // (`agent://`, `artifact://`, `history://`, `horon://`, `memory://`, `skill://`), not a file
+            // (`agent://`, `artifact://`, `history://`, `horon://`, `memory://`, `rule://`, `skill://`), not a file
             // in the working directory; a deny rule on the literal text would
             // reject the whole read. The `skill://` reader checks the real file.
             if is_local_uri(path) {
@@ -515,6 +515,7 @@ fn is_local_uri(path: &str) -> bool {
         "history://",
         "horon://",
         "memory://",
+        "rule://",
         "skill://",
     ]
     .iter()
@@ -857,5 +858,58 @@ mod path_policy_tests {
             hosted,
         )
         .expect("explicitly granted additional_dir must allow writes");
+    }
+
+    #[test]
+    fn path_policy_allows_rule_uri_while_denying_outside_paths() {
+        let (temp, workspace) = workspace();
+        let allowed = workspace.join("src");
+        std::fs::create_dir_all(&allowed).expect("create allowed dir");
+        let outside = temp.path().join("outside.txt");
+        std::fs::write(&outside, "secret").expect("seed outside file");
+
+        let allowed_root = canonical_or_normalized(&allowed);
+        let session = "path-policy-rule-uri";
+        let _guard = register_session_path_policy(
+            session,
+            Arc::new(move |path: &Path| {
+                let real = canonical_or_normalized(path);
+                (!real.starts_with(allowed_root.as_path()))
+                    .then(|| format!("{} is outside the allowed workspace", path.display()))
+            }),
+        );
+        let ctx = context(session, &workspace);
+
+        enforce("read", &json!({ "file_path": "rule://sample" }), &ctx)
+            .expect("rule://sample must bypass filesystem path denial");
+        enforce("read", &json!({ "file_path": "RULE://sample" }), &ctx)
+            .expect("RULE://sample must bypass filesystem path denial case-insensitively");
+        enforce("read", &json!({ "file_path": "src/lib.rs" }), &ctx).expect("inside-allowed path must succeed");
+
+        let dotdot_err = enforce("read", &json!({ "file_path": "../outside.txt" }), &ctx)
+            .expect_err("../outside.txt must be denied by path policy");
+        assert_blocked(&dotdot_err);
+
+        let abs_err = enforce("read", &json!({ "file_path": outside }), &ctx)
+            .expect_err("outside absolute path must be denied by path policy");
+        assert_blocked(&abs_err);
+    }
+
+    #[test]
+    fn read_effects_treat_rule_uri_as_local_and_https_as_remote() {
+        let tool = ReadTool::new();
+
+        for local in ["rule://sample", "RULE://sample"] {
+            let effects = tool.effects_for_input(&json!({ "file_path": local }));
+            assert_eq!(effects, crate::tool::ToolEffects::read(), "{local} must stay local");
+            assert!(!effects.networks(), "{local} must not claim network effects");
+        }
+
+        let remote = tool.effects_for_input(&json!({ "file_path": "https://example.com/x" }));
+        assert_eq!(
+            remote,
+            crate::tool::ToolEffects::read().union(crate::tool::ToolEffects::network())
+        );
+        assert!(remote.networks(), "https:// URLs must claim network effects");
     }
 }

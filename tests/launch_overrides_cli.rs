@@ -494,3 +494,218 @@ async fn no_skills_wins_over_skills_and_hides_every_skill() {
     assert!(stderr.contains("launch override: skills off"), "{stderr}");
     assert!(stderr.contains("--skills alpha-* ignored"), "{stderr}");
 }
+
+fn write_rule_file(path: &Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("create rule parent directory");
+    }
+    std::fs::write(path, content).expect("write rule file");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rules_patterns_keep_only_matching_rules_in_the_prompt() {
+    let home = Home::new();
+    let mock = Mock::start(None).await;
+    write_launch_config(&home, &mock.base_url, "role:plan");
+    write_rule_file(&home.path().join(".horon/RULES.md"), "PROJECT-STICKY-RULE-1001\n");
+    write_rule_file(
+        &home.path().join(".horon/rules/rust-always.md"),
+        "---\nalwaysApply: true\n---\nRUST-ALWAYS-BODY-1002\n",
+    );
+    write_rule_file(
+        &home.path().join(".horon/rules/rust-lint.md"),
+        "---\ndescription: Rust lint convention\n---\nRUST-LINT-BODY-1003\n",
+    );
+    write_rule_file(
+        &home.path().join(".horon/rules/py-always.md"),
+        "---\nalwaysApply: true\n---\nPY-ALWAYS-BODY-1004\n",
+    );
+    write_rule_file(
+        &home.path().join(".horon/rules/py-lint.md"),
+        "---\ndescription: Python lint convention\n---\nPY-LINT-BODY-1005\n",
+    );
+
+    let output = home
+        .run(&[
+            "run",
+            "--provider-profile",
+            "qa",
+            "--rules",
+            "rust-*",
+            "--rules",
+            "RULES@project",
+            "hello",
+        ])
+        .await;
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let request = mock.request_text();
+    assert!(request.contains("PROJECT-STICKY-RULE-1001"), "RULES@project stays");
+    assert!(request.contains("RUST-ALWAYS-BODY-1002"), "matching alwaysApply stays");
+    assert!(
+        request.contains("rule://rust-lint") && request.contains("Rust lint convention"),
+        "matching conditional rule stays in Available Rules"
+    );
+    assert!(
+        !request.contains("RUST-LINT-BODY-1003"),
+        "conditional rule body is not inlined"
+    );
+    assert!(
+        !request.contains("PY-ALWAYS-BODY-1004"),
+        "non-matching alwaysApply rule is hidden"
+    );
+    assert!(
+        !request.contains("rule://py-lint") && !request.contains("Python lint convention"),
+        "non-matching conditional rule is hidden"
+    );
+    assert!(
+        text(&output.stderr).contains("launch override: rules limited to rust-*,RULES@project (this invocation only)"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_rules_wins_over_rules_and_reports_skipped_native_sources() {
+    let home = Home::new();
+    let mock = Mock::start(None).await;
+    write_launch_config(&home, &mock.base_url, "role:plan");
+    write_rule_file(
+        &home.path().join(".horon/rules/rust-always.md"),
+        "---\nalwaysApply: true\n---\nRUST-NATIVE-MARKER-2001\n",
+    );
+    write_rule_file(
+        &home.path().join("rules/user-always.md"),
+        "---\nalwaysApply: true\n---\nUSER-NATIVE-MARKER-2002\n",
+    );
+
+    let output = home
+        .run(&[
+            "run",
+            "--provider-profile",
+            "qa",
+            "--no-rules",
+            "--rules",
+            "rust-*",
+            "hello",
+        ])
+        .await;
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let request = mock.request_text();
+    assert!(!request.contains("RUST-NATIVE-MARKER-2001"));
+    assert!(!request.contains("USER-NATIVE-MARKER-2002"));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("launch override: --no-rules skips .horon/rules, ~/.horon/rules (this invocation only); --rules rust-* ignored"),
+        "{stderr}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_rules_patterns_fail_before_any_request() {
+    let mock = Mock::start(None).await;
+    let home = Home::new();
+    write_launch_config(&home, &mock.base_url, "role:plan");
+
+    for (args, expected) in [
+        (
+            vec!["run", "--rules", "", "hello"],
+            "--rules needs at least one name or pattern",
+        ),
+        (
+            vec!["run", "--no-rules", "--rules", "", "hello"],
+            "--rules needs at least one name or pattern",
+        ),
+        (vec!["run", "--rules", "bad/char", "hello"], "contains '/'"),
+    ] {
+        let output = home.run(&args).await;
+        assert!(!output.status.success(), "{args:?} must fail");
+        assert!(
+            text(&output.stderr).contains(expected),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert_eq!(mock.requests(), 0, "a rejected --rules override sends no request");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preview_read_applies_rules_and_no_rules_discovery_overrides() {
+    let home = Home::new();
+    write_rule_file(
+        &home.path().join(".horon/rules/rust-style.md"),
+        "---\ndescription: Rust style guide\nglobs: [\"src/**/*.rs\"]\n---\nPrefer explicit iterators over index loops.\n",
+    );
+    write_rule_file(&home.path().join("src/lib.rs"), "pub fn answer() -> u32 { 42 }\n");
+
+    let allowed = home
+        .run(&[
+            "--rules",
+            "rust-*",
+            "preview",
+            "read",
+            r#"{"file_path":"rule://rust-style"}"#,
+        ])
+        .await;
+    assert!(allowed.status.success(), "{}", text(&allowed.stderr));
+    let allowed_stdout = text(&allowed.stdout);
+    assert!(allowed_stdout.contains("## Rule: rust-style"), "{allowed_stdout}");
+    assert!(
+        allowed_stdout.contains("Prefer explicit iterators over index loops."),
+        "{allowed_stdout}"
+    );
+    assert!(
+        text(&allowed.stderr).contains("launch override: rules limited to rust-* (this invocation only)"),
+        "{}",
+        text(&allowed.stderr)
+    );
+
+    let attached = home.run(&["preview", "read", r#"{"file_path":"src/lib.rs"}"#]).await;
+    assert!(attached.status.success(), "{}", text(&attached.stderr));
+    assert!(
+        text(&attached.stdout).contains(r#"<project-rule path="rule://rust-style">"#),
+        "{}",
+        text(&attached.stdout)
+    );
+
+    let filtered_file = home
+        .run(&["--rules", "other-*", "preview", "read", r#"{"file_path":"src/lib.rs"}"#])
+        .await;
+    assert!(filtered_file.status.success(), "{}", text(&filtered_file.stderr));
+    assert!(
+        !text(&filtered_file.stdout).contains("<project-rule"),
+        "{}",
+        text(&filtered_file.stdout)
+    );
+
+    let skipped = home
+        .run(&[
+            "--no-rules",
+            "--rules",
+            "rust-*",
+            "preview",
+            "read",
+            r#"{"file_path":"rule://rust-style"}"#,
+        ])
+        .await;
+    assert!(!skipped.status.success());
+    let skipped_stderr = text(&skipped.stderr);
+    assert!(
+        skipped_stderr
+            .contains("launch override: --no-rules skips .horon/rules (this invocation only); --rules rust-* ignored"),
+        "{skipped_stderr}"
+    );
+    assert!(
+        skipped_stderr.contains("rule:// names no active rule: rust-style. No rules are active."),
+        "{skipped_stderr}"
+    );
+
+    let invalid = home
+        .run(&["--rules", "", "preview", "read", r#"{"file_path":"rule://rust-style"}"#])
+        .await;
+    assert!(!invalid.status.success());
+    assert!(
+        text(&invalid.stderr).contains("--rules needs at least one name or pattern"),
+        "{}",
+        text(&invalid.stderr)
+    );
+}

@@ -6,11 +6,13 @@ mod discovery;
 mod git_context;
 mod hardware;
 mod package_source;
+mod rules_section;
 mod static_sources;
 pub mod template;
 
 pub use discovery::{NO_CONTEXT_FILES_ENV, NO_RULES_ENV};
 pub use package_source::{MAX_RULES_SECTION_BYTES, append_package_rules, render_rules};
+pub use rules_section::{ALWAYS_RULES_BUDGET_BYTES, AVAILABLE_RULES_BUDGET_BYTES};
 
 use git_context::get_git_info;
 use hardware::hardware_context;
@@ -488,6 +490,8 @@ pub struct ContextInfo {
     pub has_global_agents_md: bool,
     /// Global AGENTS.md size (chars)
     pub global_agents_md_chars: usize,
+    /// Native markdown rules section size (chars)
+    pub rules_chars: usize,
     /// Skills section size (chars)
     pub skills_chars: usize,
     /// Memory section size (chars)
@@ -534,6 +538,7 @@ impl ContextInfo {
             + self.project_agents_md_chars
             + self.foreign_rules_chars
             + self.global_agents_md_chars
+            + self.rules_chars
             + self.skills_chars
             + self.memory_chars
             + self.prompt_overlay_chars
@@ -563,6 +568,9 @@ impl ContextInfo {
         }
         if self.has_global_agents_md {
             parts.push(("~agents", self.global_agents_md_chars, "📋"));
+        }
+        if self.rules_chars > 0 {
+            parts.push(("rules", self.rules_chars, "📏"));
         }
         if self.skills_chars > 0 {
             parts.push(("skills", self.skills_chars, "🔧"));
@@ -647,6 +655,13 @@ pub fn build_system_prompt_full_with_capabilities(
     if let Some((foreign_content, foreign_chars)) = foreign_rules_section(capabilities, working_dir) {
         info.foreign_rules_chars = foreign_chars;
         parts.push(foreign_content);
+    }
+
+    // Native markdown rules from project and user rule directories.
+    let (rules_content, rules_chars) = rules_section::load_rules_section(working_dir, false);
+    if let Some(content) = rules_content {
+        info.rules_chars = rules_chars;
+        parts.push(content);
     }
 
     // Add optional prompt overlays from ~/.horon/ and ./.horon/
@@ -748,8 +763,8 @@ pub fn build_system_prompt_split_with_agents_md(
 }
 
 /// Build a split prompt from sources captured earlier: the AGENTS.md snapshot,
-/// the base prompt, overlay and preferred-tools snapshot, and the skills
-/// section already rendered by [`build_available_skills_section`].
+/// the base prompt, native markdown rules, overlay and preferred-tools snapshot,
+/// and the skills section already rendered by [`build_available_skills_section`].
 ///
 /// This is the per-request path of a long-lived agent. It reads no captured
 /// prompt source and copies each captured section once, straight into the
@@ -795,6 +810,7 @@ fn build_system_prompt_split_with_capabilities_and_agents_md(
     let (md_content, md_info) = agents_md;
     let captured_len = [
         md_content.as_deref(),
+        sources.rules.0.as_deref(),
         sources.overlay.0.as_deref(),
         sources.preferred_tools.0.as_deref(),
         skills_section,
@@ -824,6 +840,12 @@ fn build_system_prompt_split_with_capabilities_and_agents_md(
     if let Some((foreign_content, foreign_chars)) = foreign_rules_section(capabilities, working_dir) {
         info.foreign_rules_chars = foreign_chars;
         push_static_section(&mut static_part, &foreign_content);
+    }
+
+    // Native markdown rules captured at the session boundary.
+    if let Some(content) = &sources.rules.0 {
+        info.rules_chars = sources.rules.1;
+        push_static_section(&mut static_part, content);
     }
 
     // Add optional prompt overlays from ~/.horon/ and ./.horon/
