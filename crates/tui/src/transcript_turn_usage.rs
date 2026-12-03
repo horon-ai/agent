@@ -184,6 +184,7 @@ impl Transcript {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn measure_turn_at(&mut self, event: &ApiEvent, now: Instant) {
         if let Some(turn) = self.turn.as_mut() {
             turn.observe(event, now);
