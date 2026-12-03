@@ -954,40 +954,38 @@ enum LocalTextOutcome {
 }
 
 async fn read_local_text_or_binary(path: &Path, requested: &str) -> Result<LocalTextOutcome> {
-    use tokio::io::AsyncReadExt;
-
-    let mut file = match tokio::fs::File::open(path).await {
-        Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(file_not_found(requested, path)),
-        Err(err) => return Err(err.into()),
-    };
-    let mut head = [0u8; 8192];
-    let mut n = 0usize;
-    while n < head.len() {
-        let read = file.read(&mut head[n..]).await?;
-        if read == 0 {
-            break;
-        }
-        n += read;
+    let owned_path = path.to_path_buf();
+    let outcome = tokio::task::spawn_blocking(move || read_local_text_or_binary_sync(&owned_path)).await?;
+    match outcome {
+        Ok(outcome) => Ok(outcome),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(file_not_found(requested, path)),
+        Err(err) => Err(err.into()),
     }
-    if n == 0 {
+}
+
+fn read_local_text_or_binary_sync(path: &Path) -> std::io::Result<LocalTextOutcome> {
+    use std::io::Read as _;
+
+    let mut file = std::fs::File::open(path)?;
+    let hint = match file.metadata() {
+        Ok(meta) => usize::try_from(meta.len()).unwrap_or(0),
+        Err(_) => 0,
+    };
+    let initial_cap = if hint > 0 && hint < 8192 { hint + 1 } else { 8192 };
+    let mut bytes = Vec::with_capacity(initial_cap);
+    (&mut file).take(8192).read_to_end(&mut bytes)?;
+    if bytes.is_empty() {
         return Ok(LocalTextOutcome::Text(String::new()));
     }
-    if head[..n].iter().filter(|&&b| b == 0).count() > n / 10 {
+    if bytes.iter().filter(|&&b| b == 0).count() > bytes.len() / 10 {
         return Ok(LocalTextOutcome::Binary);
     }
-    if n < head.len() {
-        let text = String::from_utf8(head[..n].to_vec())
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))?;
-        return Ok(LocalTextOutcome::Text(text));
+    if bytes.len() == 8192 {
+        if hint > 8192 {
+            bytes.reserve(hint - 8192 + 1);
+        }
+        file.read_to_end(&mut bytes)?;
     }
-    let total_hint = match file.metadata().await {
-        Ok(meta) => meta.len() as usize,
-        Err(_) => n,
-    };
-    let mut bytes = Vec::with_capacity(total_hint.max(n) + 1);
-    bytes.extend_from_slice(&head[..n]);
-    file.read_to_end(&mut bytes).await?;
     let text = String::from_utf8(bytes)
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))?;
     Ok(LocalTextOutcome::Text(text))
