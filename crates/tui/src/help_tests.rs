@@ -897,6 +897,18 @@ fn usage_covers_launch_flags_keys_and_builtin_commands() {
         !help::USAGE.contains("newest cut tool call"),
         "stale Ctrl-O description remained in help::USAGE"
     );
+    let scenes_section = help::USAGE
+        .split_once("Scenes:")
+        .and_then(|(_, rest)| rest.split_once("--motion"))
+        .map(|(section, _)| section)
+        .expect("help::USAGE must include a Scenes: listing under --gallery");
+    for scene in crate::gallery::SCENES {
+        assert!(
+            scenes_section.contains(scene.name),
+            "gallery scene `{}` missing from help::USAGE Scenes listing",
+            scene.name
+        );
+    }
 }
 
 #[test]

@@ -44,7 +44,7 @@ Options:
   --gallery[=<scene>]       Draw the built-in fixtures through the renderer and
                             leave; no socket is opened and no session is read.
                             Scenes: conversation, tools, error, prompt,
-                            unicode (default: conversation)
+                            unicode, charts (default: conversation)
   --motion <mode>           full, reduced or static; overrides the `motion`
                             setting for this launch
   --spinner-interval <ms>   Milliseconds one spinner frame stays, 40 to 2000;
