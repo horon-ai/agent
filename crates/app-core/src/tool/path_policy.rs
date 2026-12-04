@@ -12,6 +12,11 @@
 //! - A symbolic link can name an allowed path and resolve to a denied one.
 //!
 //! This is a guard against mistakes, not a sandbox.
+//!
+//! Workspace containment for the mutating file tools is a separate check that
+//! applies only to a hosted process (see `workspace_containment_applies`).
+//! A process serving its own operator lets `write`, `edit`, `apply_patch` and
+//! `replace` reach any path the OS account can, as `bash` always could.
 
 use super::ToolContext;
 use serde_json::Value;
@@ -110,17 +115,67 @@ pub(crate) fn catastrophic_delete_refusal(path: &Path, display: &str, ctx: &Tool
 /// Called by each tool before it reads or writes anything, so a refusal costs
 /// nothing and leaves the filesystem untouched.
 pub(crate) fn enforce(tool: &str, input: &Value, ctx: &ToolContext) -> anyhow::Result<()> {
-    if let Some(deny) = session_path_policy(&ctx.session_id) {
-        for path in resolved_paths(tool, input, ctx) {
-            if let Some(reason) = deny(&path) {
+    enforce_with_containment(tool, input, ctx, workspace_containment_applies)
+}
+
+/// Whether mutating file tools must stay inside the workspace and the
+/// `--add-dir` roots.
+///
+/// Only a hosted process keeps that boundary: its tenant does not own the host
+/// filesystem. A process serving its own operator writes wherever the OS
+/// account can, and the approval mode and `[tools] restricted_paths` decide
+/// whether it asks first. A hosting policy that failed to resolve keeps the
+/// boundary.
+fn workspace_containment_applies() -> bool {
+    match crate::hosting::current() {
+        Ok(policy) => policy.is_hosted(),
+        Err(_) => true,
+    }
+}
+
+fn enforce_with_containment(
+    tool: &str,
+    input: &Value,
+    ctx: &ToolContext,
+    containment_applies: impl FnOnce() -> bool,
+) -> anyhow::Result<()> {
+    let deny = session_path_policy(&ctx.session_id);
+    let check_boundary = is_mutating_file_tool(tool) && ctx.working_dir.is_some() && containment_applies();
+    if deny.is_none() && !check_boundary {
+        return Ok(());
+    }
+    let paths = resolved_paths(tool, input, ctx);
+    if let Some(deny) = deny {
+        for path in &paths {
+            if let Some(reason) = deny(path) {
                 return Err(anyhow::anyhow!("Tool call blocked by path policy: {reason}"));
             }
         }
     }
-    if is_mutating_file_tool(tool)
-        && let Some(working_dir) = ctx.working_dir.as_deref()
+    if check_boundary && let Some(working_dir) = ctx.working_dir.as_deref() {
+        enforce_workspace_write_boundary(tool, &paths, Some(input), ctx, working_dir)?;
+    }
+    Ok(())
+}
+
+/// Refuse `tool` for a single `path` without building a temporary JSON payload.
+pub(crate) fn enforce_path(tool: &str, path: &Path, ctx: &ToolContext) -> anyhow::Result<()> {
+    if path.to_str().is_some_and(is_local_uri) {
+        return Ok(());
+    }
+    let deny = session_path_policy(&ctx.session_id);
+    let check_boundary = is_mutating_file_tool(tool) && ctx.working_dir.is_some() && workspace_containment_applies();
+    if deny.is_none() && !check_boundary {
+        return Ok(());
+    }
+    let resolved = ctx.resolve_path(path);
+    if let Some(deny) = deny
+        && let Some(reason) = deny(&resolved)
     {
-        enforce_workspace_write_boundary(tool, input, ctx, working_dir)?;
+        return Err(anyhow::anyhow!("Tool call blocked by path policy: {reason}"));
+    }
+    if check_boundary && let Some(working_dir) = ctx.working_dir.as_deref() {
+        enforce_workspace_write_boundary(tool, std::slice::from_ref(&resolved), None, ctx, working_dir)?;
     }
     Ok(())
 }
@@ -137,6 +192,10 @@ fn canonical_or_normalized(path: &Path) -> PathBuf {
 }
 
 fn resolve_target_realpath(path: &Path) -> std::io::Result<PathBuf> {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return Ok(real);
+    }
+
     use std::collections::VecDeque;
     use std::path::Component;
 
@@ -243,16 +302,20 @@ fn delete_patch_paths(patch: &str) -> Vec<&str> {
 
 fn enforce_workspace_write_boundary(
     tool: &str,
-    input: &Value,
+    candidates: &[PathBuf],
+    input: Option<&Value>,
     ctx: &ToolContext,
     working_dir: &Path,
 ) -> anyhow::Result<()> {
+    if candidates.is_empty() {
+        return Ok(());
+    }
     let mut allowed_roots = vec![canonical_or_normalized(working_dir)];
     for extra in super::session_additional_dirs(&ctx.session_id) {
         allowed_roots.push(canonical_or_normalized(&extra));
     }
     let protected_deletes: Vec<PathBuf> = if tool == "apply_patch"
-        && let Some(patch) = input.get("patch_text").and_then(Value::as_str)
+        && let Some(patch) = input.and_then(|value| value.get("patch_text")).and_then(Value::as_str)
     {
         delete_patch_paths(patch)
             .into_iter()
@@ -265,11 +328,11 @@ fn enforce_workspace_write_boundary(
         Vec::new()
     };
 
-    for candidate in resolved_paths(tool, input, ctx) {
-        if protected_deletes.iter().any(|protected| protected == &candidate) {
+    for candidate in candidates {
+        if protected_deletes.iter().any(|protected| protected == candidate) {
             continue;
         }
-        let real_target = resolve_target_realpath(&candidate).map_err(|err| {
+        let real_target = resolve_target_realpath(candidate).map_err(|err| {
             anyhow::anyhow!(
                 "Refusing {tool} for {} (cannot resolve path safely: {err})",
                 candidate.display()
@@ -291,8 +354,9 @@ fn enforce_workspace_write_boundary(
 /// Each tool reads its paths from a different key. `agentgrep` also accepts
 /// `file`/`file_path` for a single-file search; its `pattern` key is the search
 /// query, not a path, so it is not consulted here. `apply_patch` names its paths
-/// inside the patch text, including move destinations, and `hashline_edit` names
-/// a move destination in `move_to`.
+/// inside the patch text, including move destinations, and `edit` in its hashline
+/// form names a move destination in `move_to` (`hashline_edit` is that form's
+/// former name).
 fn resolved_paths(tool: &str, input: &Value, ctx: &ToolContext) -> Vec<PathBuf> {
     named_paths(tool, input, ctx.working_dir.as_deref())
 }
@@ -305,12 +369,12 @@ fn resolved_paths(tool: &str, input: &Value, ctx: &ToolContext) -> Vec<PathBuf> 
 /// matchable.
 pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str> {
     let keys: &[&str] = match tool {
-        "read" | "write" | "edit" => &["file_path"],
+        "read" | "write" => &["file_path"],
+        "edit" | "hashline_edit" => &["file_path", "move_to"],
         "replace" => &["path", "file_path"],
         "ls" => &["path"],
         "agentgrep" => &["path", "file", "file_path"],
         "lsp" => &["file"],
-        "hashline_edit" => &["file_path", "move_to"],
         "apply_patch" => &["file_path", "path"],
         _ => &[],
     };
@@ -322,7 +386,7 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
     for key in keys {
         if let Some(path) = object.get(*key).and_then(Value::as_str) {
             // A URI-shaped reference names content its reader resolves
-            // (`agent://`, `artifact://`, `history://`, `horon://`, `memory://`, `skill://`), not a file
+            // (`agent://`, `artifact://`, `history://`, `horon://`, `memory://`, `rule://`, `skill://`), not a file
             // in the working directory; a deny rule on the literal text would
             // reject the whole read. The `skill://` reader checks the real file.
             if is_local_uri(path) {
@@ -383,9 +447,22 @@ pub(crate) fn touched_paths(input: &Value, ctx: &ToolContext) -> Vec<(&'static s
         }
     }
     if let Some(patch) = object.get("patch_text").and_then(Value::as_str) {
-        for path in patch_paths(patch) {
-            if !touched.iter().any(|(_, existing)| *existing == resolve(path)) {
-                touched.push(("patch", resolve(path)));
+        let patch_entries = patch_paths(patch);
+        if touched.len() + patch_entries.len() > 8 {
+            let mut seen: std::collections::HashSet<PathBuf> =
+                touched.iter().map(|(_, existing)| existing.clone()).collect();
+            for path in patch_entries {
+                let resolved = resolve(path);
+                if seen.insert(resolved.clone()) {
+                    touched.push(("patch", resolved));
+                }
+            }
+        } else {
+            for path in patch_entries {
+                let resolved = resolve(path);
+                if !touched.iter().any(|(_, existing)| *existing == resolved) {
+                    touched.push(("patch", resolved));
+                }
             }
         }
     }
@@ -437,6 +514,7 @@ fn is_local_uri(path: &str) -> bool {
         "history://",
         "horon://",
         "memory://",
+        "rule://",
         "skill://",
     ]
     .iter()
@@ -645,84 +723,192 @@ mod path_policy_tests {
     }
 
     #[tokio::test]
-    async fn normal_mode_blocks_dotdot_symlink_and_outside_writes_but_allows_add_dir() {
+    async fn normal_mode_writes_outside_the_workspace() {
+        let (temp, workspace) = workspace();
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("create outside dir");
+        let outside_file = outside.join("notes.txt");
+        std::fs::write(&outside_file, "ORIG").expect("seed outside file");
+
+        let absolute = outside.join("absolute.txt");
+        WriteTool::new()
+            .execute(
+                json!({"file_path": absolute, "content": "ABS"}),
+                context("normal-outside-absolute", &workspace),
+            )
+            .await
+            .expect("an absolute path outside the workspace is writable");
+        assert_eq!(std::fs::read_to_string(&absolute).unwrap(), "ABS");
+
+        WriteTool::new()
+            .execute(
+                json!({"file_path": "../outside/relative.txt", "content": "REL"}),
+                context("normal-outside-dotdot", &workspace),
+            )
+            .await
+            .expect("a ../ path outside the workspace is writable");
+        assert_eq!(std::fs::read_to_string(outside.join("relative.txt")).unwrap(), "REL");
+
+        ApplyPatchTool::new()
+            .execute(
+                json!({"patch_text": "*** Begin Patch\n*** Add File: ../outside/patched.txt\n+PATCHED\n*** End Patch"}),
+                context("normal-outside-patch", &workspace),
+            )
+            .await
+            .expect("apply_patch outside the workspace runs");
+        assert_eq!(
+            std::fs::read_to_string(outside.join("patched.txt")).unwrap(),
+            "PATCHED\n"
+        );
+
+        EditTool::new()
+            .execute(
+                json!({"file_path": outside_file, "old_string": "ORIG", "new_string": "EDITED"}),
+                context("normal-outside-edit", &workspace),
+            )
+            .await
+            .expect("edit outside the workspace runs");
+        assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), "EDITED");
+
+        let link = workspace.join("outside_link.txt");
+        if horon_agent_platform::fs::symlink_file(&outside_file, &link).is_ok() {
+            WriteTool::new()
+                .execute(
+                    json!({"file_path": "outside_link.txt", "content": "LINKED"}),
+                    context("normal-outside-symlink", &workspace),
+                )
+                .await
+                .expect("a symlink to a file outside the workspace is writable");
+            assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), "LINKED");
+        }
+    }
+
+    #[test]
+    fn hosted_mode_blocks_dotdot_symlink_and_outside_writes_but_allows_add_dir() {
+        let hosted = || true;
         let (temp, workspace) = workspace();
         let outside = temp.path().join("outside_secret");
         std::fs::create_dir_all(&outside).expect("create outside dir");
         let outside_file = outside.join("secret.txt");
         std::fs::write(&outside_file, "ORIG").expect("seed outside secret");
+
         let symlink_target = workspace.join("escape_link.txt");
         if horon_agent_platform::fs::symlink_file(&outside_file, &symlink_target).is_ok() {
-            let err = WriteTool::new()
-                .execute(
-                    json!({"file_path": "escape_link.txt", "content": "PWNED"}),
-                    context("normal-ws-symlink", &workspace),
-                )
-                .await
-                .expect_err("symlink pointing outside workspace must be blocked");
+            let err = enforce_with_containment(
+                "write",
+                &json!({"file_path": "escape_link.txt", "content": "PWNED"}),
+                &context("hosted-ws-symlink", &workspace),
+                hosted,
+            )
+            .expect_err("symlink pointing outside workspace must be blocked");
             assert!(err.to_string().contains("outside the workspace"), "{err}");
-            assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), "ORIG");
 
             let dangling = workspace.join("dangling_escape.txt");
             let outside_new = outside.join("dangling_target.txt");
             if horon_agent_platform::fs::symlink_file(&outside_new, &dangling).is_ok() {
-                let err = WriteTool::new()
-                    .execute(
-                        json!({"file_path": "dangling_escape.txt", "content": "PWNED"}),
-                        context("normal-ws-dangling", &workspace),
-                    )
-                    .await
-                    .expect_err("dangling symlink outside workspace must be blocked");
+                let err = enforce_with_containment(
+                    "write",
+                    &json!({"file_path": "dangling_escape.txt", "content": "PWNED"}),
+                    &context("hosted-ws-dangling", &workspace),
+                    hosted,
+                )
+                .expect_err("dangling symlink outside workspace must be blocked");
                 assert!(err.to_string().contains("outside the workspace"), "{err}");
-                assert!(!outside_new.exists());
             }
         }
 
-        // `../` relative escape from workspace must fail cleanly across write/apply_patch/edit.
-        let dotdot_err = WriteTool::new()
-            .execute(
-                json!({"file_path": "../outside_secret/pwned_rel.txt", "content": "PWNED"}),
-                context("normal-ws-dotdot", &workspace),
-            )
-            .await
-            .expect_err("../ escape write must be blocked");
+        let dotdot_err = enforce_with_containment(
+            "write",
+            &json!({"file_path": "../outside_secret/pwned_rel.txt", "content": "PWNED"}),
+            &context("hosted-ws-dotdot", &workspace),
+            hosted,
+        )
+        .expect_err("../ escape write must be blocked");
         assert!(dotdot_err.to_string().contains("outside the workspace"), "{dotdot_err}");
-        assert!(!outside.join("pwned_rel.txt").exists());
 
-        let patch_err = ApplyPatchTool::new()
-            .execute(
-                json!({"patch_text": "*** Begin Patch\n*** Add File: ../outside_secret/patch_rel.txt\n+bad\n*** End Patch"}),
-                context("normal-ws-patch", &workspace),
-            )
-            .await
-            .expect_err("../ escape apply_patch must be blocked");
+        let patch_err = enforce_with_containment(
+            "apply_patch",
+            &json!({"patch_text": "*** Begin Patch\n*** Add File: ../outside_secret/patch_rel.txt\n+bad\n*** End Patch"}),
+            &context("hosted-ws-patch", &workspace),
+            hosted,
+        )
+        .expect_err("../ escape apply_patch must be blocked");
         assert!(patch_err.to_string().contains("outside the workspace"), "{patch_err}");
-        assert!(!outside.join("patch_rel.txt").exists());
 
-        let edit_err = EditTool::new()
-            .execute(
-                json!({"file_path": "../outside_secret/secret.txt", "old_string": "ORIG", "new_string": "PWNED"}),
-                context("normal-ws-edit", &workspace),
-            )
-            .await
-            .expect_err("../ escape edit must be blocked");
+        let edit_err = enforce_with_containment(
+            "edit",
+            &json!({"file_path": outside_file, "old_string": "ORIG", "new_string": "PWNED"}),
+            &context("hosted-ws-edit", &workspace),
+            hosted,
+        )
+        .expect_err("absolute edit outside the workspace must be blocked");
         assert!(edit_err.to_string().contains("outside the workspace"), "{edit_err}");
-        assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), "ORIG");
 
-        // Writing inside an explicitly granted `--add-dir` root works cleanly.
+        // A granted `--add-dir` root stays writable in a hosted process.
         let extra = temp.path().join("extra_dir");
         std::fs::create_dir_all(&extra).expect("create extra dir");
-        let add_session = "normal-ws-add-dir";
+        let add_session = "hosted-ws-add-dir";
         let _reg = crate::tool::register_session_tool_policy(add_session, None, Default::default());
         crate::tool::register_session_additional_dirs(add_session, &[extra.to_string_lossy().into_owned()]);
-        let allowed_extra = extra.join("allowed.txt");
-        WriteTool::new()
-            .execute(
-                json!({"file_path": allowed_extra, "content": "OK"}),
-                context(add_session, &workspace),
-            )
-            .await
-            .expect("explicitly granted additional_dir must allow writes");
-        assert_eq!(std::fs::read_to_string(&allowed_extra).unwrap(), "OK");
+        enforce_with_containment(
+            "write",
+            &json!({"file_path": extra.join("allowed.txt"), "content": "OK"}),
+            &context(add_session, &workspace),
+            hosted,
+        )
+        .expect("explicitly granted additional_dir must allow writes");
+    }
+
+    #[test]
+    fn path_policy_allows_rule_uri_while_denying_outside_paths() {
+        let (temp, workspace) = workspace();
+        let allowed = workspace.join("src");
+        std::fs::create_dir_all(&allowed).expect("create allowed dir");
+        let outside = temp.path().join("outside.txt");
+        std::fs::write(&outside, "secret").expect("seed outside file");
+
+        let allowed_root = canonical_or_normalized(&allowed);
+        let session = "path-policy-rule-uri";
+        let _guard = register_session_path_policy(
+            session,
+            Arc::new(move |path: &Path| {
+                let real = canonical_or_normalized(path);
+                (!real.starts_with(allowed_root.as_path()))
+                    .then(|| format!("{} is outside the allowed workspace", path.display()))
+            }),
+        );
+        let ctx = context(session, &workspace);
+
+        enforce("read", &json!({ "file_path": "rule://sample" }), &ctx)
+            .expect("rule://sample must bypass filesystem path denial");
+        enforce("read", &json!({ "file_path": "RULE://sample" }), &ctx)
+            .expect("RULE://sample must bypass filesystem path denial case-insensitively");
+        enforce("read", &json!({ "file_path": "src/lib.rs" }), &ctx).expect("inside-allowed path must succeed");
+
+        let dotdot_err = enforce("read", &json!({ "file_path": "../outside.txt" }), &ctx)
+            .expect_err("../outside.txt must be denied by path policy");
+        assert_blocked(&dotdot_err);
+
+        let abs_err = enforce("read", &json!({ "file_path": outside }), &ctx)
+            .expect_err("outside absolute path must be denied by path policy");
+        assert_blocked(&abs_err);
+    }
+
+    #[test]
+    fn read_effects_treat_rule_uri_as_local_and_https_as_remote() {
+        let tool = ReadTool::new();
+
+        for local in ["rule://sample", "RULE://sample"] {
+            let effects = tool.effects_for_input(&json!({ "file_path": local }));
+            assert_eq!(effects, crate::tool::ToolEffects::read(), "{local} must stay local");
+            assert!(!effects.networks(), "{local} must not claim network effects");
+        }
+
+        let remote = tool.effects_for_input(&json!({ "file_path": "https://example.com/x" }));
+        assert_eq!(
+            remote,
+            crate::tool::ToolEffects::read().union(crate::tool::ToolEffects::network())
+        );
+        assert!(remote.networks(), "https:// URLs must claim network effects");
     }
 }

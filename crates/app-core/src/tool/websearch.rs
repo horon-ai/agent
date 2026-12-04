@@ -54,7 +54,7 @@ struct BingSearchOptions<'a> {
 #[async_trait]
 impl Tool for WebSearchTool {
     fn name(&self) -> &str {
-        "websearch"
+        "web_search"
     }
 
     fn description(&self) -> &str {
@@ -82,7 +82,7 @@ impl Tool for WebSearchTool {
                 "engine": {
                     "type": "string",
                     "enum": ["duckduckgo", "bing", "searxng", "custom"],
-                    "description": "Engine. Defaults to configured engine; custom uses websearch.custom."
+                    "description": "Engine. Default: configured engine; custom uses websearch.custom."
                 },
                 "bing_market": {
                     "type": "string",
@@ -486,15 +486,24 @@ fn custom_request(
         .map_err(|e| anyhow::anyhow!("Custom search request failed: {}", e.without_url()))
 }
 
-async fn search_custom(config: &CustomWebSearchConfig, query: &str, count: usize) -> Result<Vec<SearchResult>> {
+fn custom_http_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
     // Never forward user-configured credentials to redirect destinations.
-    let client = reqwest::Client::builder()
+    let built = reqwest::Client::builder()
         .use_preconfigured_tls(horon_agent_platform::tls_client_config().as_ref().clone())
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|_| anyhow::anyhow!("Custom search HTTP client initialization failed"))?;
-    let request = custom_request(&client, config, query, count, |name| {
+    Ok(CLIENT.get_or_init(|| built))
+}
+
+async fn search_custom(config: &CustomWebSearchConfig, query: &str, count: usize) -> Result<Vec<SearchResult>> {
+    let client = custom_http_client()?;
+    let request = custom_request(client, config, query, count, |name| {
         match std::env::var(name) {
             Ok(value) => Some(value),
             Err(error) => {
@@ -584,7 +593,7 @@ mod search_regex {
         match Regex::new(pattern) {
             Ok(regex) => Some(regex),
             Err(err) => {
-                crate::logging::warn(&format!("websearch: failed to compile static regex {label}: {}", err));
+                crate::logging::warn(&format!("web_search: failed to compile static regex {label}: {}", err));
                 None
             }
         }

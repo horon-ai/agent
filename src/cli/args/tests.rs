@@ -550,3 +550,34 @@ fn run_parses_a2ui_flag_and_repeatable_catalogs() {
         other => panic!("expected Run command, got {other:?}"),
     }
 }
+
+#[test]
+fn global_rules_and_no_rules_flags_parse_with_repeatable_patterns() {
+    let before = Args::try_parse_from([
+        "horon-agent",
+        "--rules",
+        "RULES@project,rust-*",
+        "--rules",
+        "lang.rust*",
+        "--no-rules",
+        "run",
+        "check rules",
+    ])
+    .expect("parse repeatable --rules and --no-rules before subcommand");
+    assert!(before.launch.no_rules);
+    assert_eq!(before.launch.rules, vec!["RULES@project,rust-*", "lang.rust*"]);
+
+    let after = Args::try_parse_from([
+        "horon-agent",
+        "run",
+        "--rules",
+        "RULES@project",
+        "--rules",
+        "lang.rust*",
+        "--no-rules",
+        "check rules",
+    ])
+    .expect("parse repeatable --rules and --no-rules after subcommand");
+    assert!(after.launch.no_rules);
+    assert_eq!(after.launch.rules, vec!["RULES@project", "lang.rust*"]);
+}

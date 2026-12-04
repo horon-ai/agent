@@ -2452,7 +2452,7 @@ async fn cancelling_a_background_command_delivers_sigterm_first() {
     super::super::bg::BgTool::new()
         .execute(json!({"action": "cancel", "task_id": task_id}), make_ctx(None))
         .await
-        .expect("bg cancel should succeed");
+        .expect("wait cancel should succeed");
 
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {

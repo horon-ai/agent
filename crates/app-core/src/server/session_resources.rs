@@ -14,20 +14,30 @@ use crate::session_processes::{self, ResourceSnapshot};
 
 /// The answer to `command` when it is one a session gives without its agent,
 /// or `None` for every other command.
-pub(super) fn lock_free(command: RuntimeCommand, session_id: &str, args: &[String]) -> Option<Result<(Value, String)>> {
+pub(super) async fn lock_free(
+    command: RuntimeCommand,
+    session_id: &str,
+    args: &[String],
+) -> Option<Result<(Value, String)>> {
     match command {
         RuntimeCommand::Observations => Some(super::session_notes::command(session_id, args)),
-        RuntimeCommand::Resources => Some(command_resources(session_id, args)),
+        RuntimeCommand::Resources => Some(command_resources(session_id, args).await),
         _ => None,
     }
 }
 
 /// `resources`: this session's tool processes and their share of the machine.
-pub(super) fn command_resources(session_id: &str, args: &[String]) -> Result<(Value, String)> {
+pub(super) async fn command_resources(session_id: &str, args: &[String]) -> Result<(Value, String)> {
     if !args.is_empty() {
         bail!("This command accepts no arguments");
     }
-    let resources = reply(session_processes::snapshot(session_id));
+    let snapshot = if session_processes::has_processes(session_id) {
+        let owned_id = session_id.to_owned();
+        tokio::task::spawn_blocking(move || session_processes::snapshot(&owned_id)).await?
+    } else {
+        session_processes::empty_snapshot()
+    };
+    let resources = reply(snapshot);
     let message = render(&resources);
     Ok((serde_json::to_value(&resources)?, message))
 }
@@ -60,42 +70,92 @@ fn round_tenth(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
 
+fn put<W: std::fmt::Write>(out: &mut W, args: std::fmt::Arguments<'_>) {
+    _ = out.write_fmt(args);
+}
+
 /// The reading as a table a terminal or a log can show.
 fn render(resources: &SessionResources) -> String {
     if resources.processes.is_empty() {
         return "No tool process of this session is running.".to_string();
     }
-    let percent = |value: Option<f64>| value.map_or_else(|| "?".to_string(), |value| format!("{value:.1}%"));
-    let row = |kind: &str, cpu: &str, ram: &str, bytes: &str, count: &str, label: &str| {
-        format!("{kind:<11} {cpu:>6}  {ram:>6} {bytes:>10}  {count:>9}  {label}")
-            .trim_end()
-            .to_string()
-    };
-    let mut out = row("Tool", "CPU", "RAM", "", "Processes", "Command");
+    let mut out = String::with_capacity(128 + resources.processes.len() * 80);
+    out.push_str("Tool           CPU     RAM             Processes  Command");
     for usage in &resources.processes {
         out.push('\n');
-        out.push_str(&row(
-            &usage.kind,
-            &percent(usage.cpu_percent),
-            &percent(usage.memory_percent),
-            &format!("({})", human_bytes(usage.memory_bytes)),
-            &usage.process_count.to_string(),
-            &usage.label,
-        ));
+        let row_start = out.len();
+        put(&mut out, format_args!("{:<11} ", usage.kind));
+        match usage.cpu_percent {
+            Some(value) => put(&mut out, format_args!("{value:>5.1}%  ")),
+            None => out.push_str("     ?  "),
+        }
+        match usage.memory_percent {
+            Some(value) => put(&mut out, format_args!("{value:>5.1}% ")),
+            None => out.push_str("     ? "),
+        }
+        let mut mem_buf = ByteBuf::new();
+        mem_buf.push(b'(');
+        write_human_bytes(&mut mem_buf, usage.memory_bytes);
+        mem_buf.push(b')');
+        put(
+            &mut out,
+            format_args!("{:>10}  {:>9}  {}", mem_buf.as_str(), usage.process_count, usage.label),
+        );
+        out.truncate(row_start + out[row_start..].trim_end().len());
     }
     out.push('\n');
     if let Some(cpus) = resources.cpu_count {
-        out.push_str(&format!("\nShares of the whole machine: {cpus} logical processors"));
+        put(
+            &mut out,
+            format_args!("\nShares of the whole machine: {cpus} logical processors"),
+        );
         if let Some(total) = resources.memory_total_bytes {
-            out.push_str(&format!(", {} memory", human_bytes(total)));
+            out.push_str(", ");
+            write_human_bytes(&mut out, total);
+            out.push_str(" memory");
         }
         out.push('.');
     }
-    out.trim_end().to_string()
+    out.truncate(out.trim_end().len());
+    out
+}
+
+struct ByteBuf {
+    bytes: [u8; 32],
+    len: usize,
+}
+
+impl ByteBuf {
+    fn new() -> Self {
+        Self { bytes: [0; 32], len: 0 }
+    }
+
+    fn push(&mut self, byte: u8) {
+        if self.len < self.bytes.len() {
+            self.bytes[self.len] = byte;
+            self.len += 1;
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
+    }
+}
+
+impl std::fmt::Write for ByteBuf {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let rest = &mut self.bytes[self.len..];
+        if s.len() > rest.len() {
+            return Err(std::fmt::Error);
+        }
+        rest[..s.len()].copy_from_slice(s.as_bytes());
+        self.len += s.len();
+        Ok(())
+    }
 }
 
 /// Bytes in the largest binary unit that keeps the number at or above one.
-fn human_bytes(bytes: u64) -> String {
+fn write_human_bytes<W: std::fmt::Write>(out: &mut W, bytes: u64) {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
     let mut unit = 0;
@@ -104,12 +164,25 @@ fn human_bytes(bytes: u64) -> String {
         unit += 1;
     }
     if unit == 0 {
-        format!("{bytes} B")
+        put(out, format_args!("{bytes} B"));
     } else {
-        format!("{value:.1} {}", UNITS[unit])
+        put(out, format_args!("{value:.1} {}", UNITS[unit]));
     }
 }
 
 #[cfg(test)]
-#[path = "session_resources_tests.rs"]
-mod tests;
+mod tests {
+    fn lock_free(
+        command: horon_agent_harness_api::RuntimeCommand,
+        session_id: &str,
+        args: &[String],
+    ) -> Option<anyhow::Result<(serde_json::Value, String)>> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+            .block_on(super::lock_free(command, session_id, args))
+    }
+
+    include!("session_resources_tests.rs");
+}

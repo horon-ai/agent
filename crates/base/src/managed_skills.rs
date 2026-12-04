@@ -1,5 +1,5 @@
-//! Skills the model authors itself through `skill_manage create`/`update`, and
-//! removes with `skill_manage delete`.
+//! Skills the model authors itself through `manage_skill create`/`update`, and
+//! removes with `manage_skill delete`.
 //!
 //! Managed skills live beside the authored ones but in a directory of their
 //! own (`~/.horon/managed-skills/<name>/SKILL.md`), so an authored skill

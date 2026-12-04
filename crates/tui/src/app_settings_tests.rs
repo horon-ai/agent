@@ -260,3 +260,47 @@ fn the_title_state_setting_reaches_the_app() {
     app.refresh_settings(&settings_with(dir.path(), "[title]\nstate = true\n"));
     assert!(app.title_state, "the setting did not reach the window title");
 }
+
+#[test]
+fn charts_toggle_invalidates_scroll_heights_and_recomputes_rows() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let mut app = app();
+    for turn in 0..4 {
+        app.transcript.push_user(format!("turn {turn}"));
+    }
+    app.transcript.push_assistant(
+        "| 지표 | 반영 전 | 반영 후 |\n\
+         | --- | ---: | ---: |\n\
+         | 분당 경험치 | 103,369 | **355,108** |\n\
+         | 지연 시간 | 42 ms | **12 ms** |\n",
+    );
+
+    app.scroll.up(3);
+    let mut terminal = Terminal::new(TestBackend::new(96, 16)).expect("test backend");
+    crate::draw(&mut terminal, &mut app).expect("draw held frame with charts on");
+    let height_with_charts = app
+        .scroll
+        .total_height()
+        .expect("held frame measured conversation height with charts on");
+
+    app.refresh_settings(&settings_with(dir.path(), "[transcript]\ncharts = false\n"));
+    assert!(
+        app.scroll.heights().is_none(),
+        "toggling transcript.charts off must invalidate cached scroll heights"
+    );
+
+    crate::draw(&mut terminal, &mut app).expect("draw held frame with charts off");
+    let height_without_charts = app
+        .scroll
+        .total_height()
+        .expect("held frame re-measured conversation height with charts off");
+    assert!(
+        height_without_charts < height_with_charts,
+        "disabling transcript.charts must shrink measured height ({height_without_charts} vs {height_with_charts})"
+    );
+
+    app.refresh_settings(&settings_with(dir.path(), "[transcript]\ncharts = true\n"));
+    assert!(app.scroll.heights().is_none());
+    crate::draw(&mut terminal, &mut app).expect("draw held frame with charts restored");
+    assert_eq!(app.scroll.total_height(), Some(height_with_charts));
+}

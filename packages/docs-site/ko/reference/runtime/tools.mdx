@@ -31,7 +31,7 @@ memory = "essential"
 
 ### 기본 배치
 
-- `ESSENTIAL_TOOLS`의 열한 도구(`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `bg`, `websearch`, `webfetch`)는 어떤 프로필에서도 `essential`이다 (`config.rs` `ESSENTIAL_TOOLS`). 거의 모든 코딩 턴이 쓰는 도구라 스키마가 캐시 접두사에 남는다.
+- `ESSENTIAL_TOOLS`의 열한 도구(`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `wait`, `web_search`, `webfetch`)는 어떤 프로필에서도 `essential`이다 (`config.rs` `ESSENTIAL_TOOLS`). 거의 모든 코딩 턴이 쓰는 도구라 스키마가 캐시 접두사에 남는다.
 - 기본 표면은 열려 있다. `CORE_TOOLS`는 예전부터 닿던 열여덟 도구이고, `CORE_DISCOVERABLE_TOOLS`가 이 빌드가 만드는 나머지 내장 도구를 모두 더한다 (`config.rs` `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`). `core` 허용 목록은 이 두 목록과 `toolbox`이고, `irc`, `checkpoint`, `rewind`는 각자의 스위치로 합류한다. 도구마다 등록 스위치, `[tools] disabled`, `[tools.load_mode]`가 그대로 적용되므로 어느 하나만 따로 뺄 수 있다.
 - `core` 세션이 목록 모드가 되는 조건은 셋이다. 프로필이 손대지 않은 기본 `core`이고, 허용 목록이 명시되지 않았고, `toolbox`가 닿을 수 있어야 한다 (`crates/app-core/src/agent.rs` `build_base`, `config.rs` `ToolConfig::toolbox_reachable`). 이 세션은 열한 도구와 `toolbox`만 스키마와 함께 보낸다. 닿을 수 있는 나머지 도구는 모두 `discoverable`이 되어 색인에 이름만 올리며, 스위치가 켜진 `irc`, `checkpoint`, `rewind`도 여기에 든다 (`config.rs` `ToolLoadTiers::tier`).
 - `eval`은 조건부로 즉시 보내는 유일한 도구다. 목록 모드 `core` 세션은 절대 경로인 `PATH` 항목에 Python 인터프리터가 있을 때만 스키마를 보낸다 (`crates/app-core/src/agent.rs` `build_base`, `crates/app-core/src/tool/eval.rs` `interpreter_on_path`). `PATH` 검사는 메타데이터만 읽고 프로세스를 띄우지 않으며 프로세스가 살아 있는 동안 한 번만 한다. 인터프리터가 없으면 `eval`은 색인에 남고, 실행한 셀은 Python 3.10 이상이 없다고 알린다.
@@ -89,7 +89,7 @@ memory = "essential"
 
 #### 호스티드 검색
 
-모델 요청은 프로파일 `type`이 고른 방식의 엔드포인트로 직접 나가고, 어느 방식도 요청 본문에 호스티드 도구를 싣지 않으므로 에이전트가 OpenAI 호스티드 `web_search`를 붙이는 경로는 없다. `websearch`는 로컬 도구로만 동작한다.
+모델 요청은 프로파일 `type`이 고른 방식의 엔드포인트로 직접 나가고, 어느 방식도 요청 본문에 호스티드 도구를 싣지 않으므로 에이전트가 OpenAI 호스티드 `web_search` 도구를 붙이는 경로는 없다. horon-agent 자체의 `web_search`(다른 에이전트가 쓰는 이름을 받기 전에는 `websearch`였고, 그 이름도 여전히 이 도구로 해석된다)는 `[websearch]`의 엔진을 돌리는 로컬 도구다.
 
 ### 기본 표면이 열려 있는 이유
 
@@ -267,7 +267,7 @@ ACP에서는 두 범위 옵션(`allow-path`, `allow-folder`)을 v2 세션에서�
 
 ## 편집 안전 장치
 
-파일을 쓰는 도구는 쓰기가 성공한 뒤 그 호출의 변경 전후 스냅샷을 편집 저널에 남긴다. `undo`는 가장 최근 단위를 되돌리고, `redo`는 마지막 `undo`가 지운 단위를 다시 적용한다. `read`의 hashline 앵커와 `hashline_edit`는 줄 내용을 짧은 태그로 묶어 편집 대상 줄을 지정한다. 이 문서는 현재 트리에 있는 이 동작의 범위와 한계를 설명한다.
+파일을 쓰는 도구는 쓰기가 성공한 뒤 그 호출의 변경 전후 스냅샷을 편집 저널에 남긴다. `undo`는 가장 최근 단위를 되돌리고, `redo`는 마지막 `undo`가 지운 단위를 다시 적용한다. `read`의 hashline 앵커는 줄 내용을 짧은 태그로 묶어, hashline 형식의 `edit` 호출이 편집 대상 줄을 지정하게 한다. 이 문서는 현재 트리에 있는 이 동작의 범위와 한계를 설명한다.
 
 ### 저널
 
@@ -324,15 +324,16 @@ Codex 봉투(`*** Begin Patch`)도 같은 방식으로 사전 검사한다(`crat
 
 ### hashline 앵커
 
-`read`에 `hashline: true`를 주면 각 줄 앞에 `{줄번호:>5}#{태그}:{본문}`을 붙인다 (`crates/app-core/src/tool/read.rs:165`). 태그는 그 줄 바이트의 SHA-256 첫 두 바이트를 소문자 16진수 네 자리로 쓴 것이다 (`crates/edit-safety/src/hashline.rs:27` `tag_for`). 16비트 값이므로 암호학적 약속이 아니라, 모델이 읽은 줄을 가리키는 값싼 표식이다.
+`read`는 호출이 `hashline: true`를 주거나, `hashline`을 생략했는데 `[tools] edit_mode`가 기본값 `hashline`이면 각 줄 앞에 `{줄번호:>5}#{태그}:{본문}`을 붙인다 (`crates/app-core/src/tool/read.rs:64` `ReadInput::hashline`). 태그는 그 줄 바이트의 SHA-256 첫 두 바이트를 소문자 16진수 네 자리로 쓴 것이다 (`crates/edit-safety/src/hashline.rs:27` `tag_for`). 16비트 값이므로 암호학적 약속이 아니라, 모델이 읽은 줄을 가리키는 값싼 표식이다.
 
 - 2000바이트를 넘는 줄은 잘리고 `----` 태그를 받는다 (`read_selector.rs:15` `MAX_LINE_LEN`). 이 앵커는 내용을 가리키지 않으므로 편집에 쓸 수 없다.
-- `hashline_edit`는 기본값인 `[tools] hashline_edit = true`일 때 등록된다. `core` 세션은 `toolbox`로 닿고, `[tools.load_mode] hashline_edit = "essential"`이면 즉시 보낸다.
-- 입력은 `file_path`와 `ops` 배열이다. 각 op는 `start_anchor`, 선택적 `end_anchor`, `new_text`를 가진다.
+- hashline 편집은 별도 도구가 아니라 `edit`의 한 형식이다. `[tools] edit_mode`(기본 `hashline`, 또는 `replace`; 한 프로세스에서는 `HORON_AGENT_EDIT_MODE`)가 `edit`이 보내는 스키마와 설명을 고른다 (`crates/base/src/config/edit_mode.rs` `ToolConfig::edit_mode`). `edit_mode`가 없으면 예전 `hashline_edit = false`, `disabled = ["hashline_edit"]`, `[tools.load_mode] hashline_edit = "off"`는 `replace`를 고르며, 어느 것도 `edit`을 빼지 않는다.
+- `edit`은 어느 mode에서든 두 형식을 받는다. `ops`, `move_to`, `delete`를 채운 호출은 hashline 경로로, `old_string`, `new_string`, `edits`를 채운 호출은 정확 일치 치환으로 가고, 둘 다 채운 호출은 거부한다 (`crates/app-core/src/tool/edit_form.rs` `call_form`). 예전 이름 `hashline_edit` 호출은 `edit`으로 해석되므로 (`crates/tool-types/src/lib.rs` `resolve_tool_name`) 저장된 세션은 그대로 재생된다.
+- hashline 입력은 `file_path`와 `ops` 배열이다. 각 op는 `start_anchor`, 선택적 `end_anchor`, `new_text`를 가진다.
 - 파일 단위 동작을 지정하면 `ops`를 생략할 수 있다. `delete: true`는 파일을 지우고, `move_to: "<경로>"`는 줄 편집을 마친 내용을 그 경로에 쓴 뒤 원본을 지운다. 둘 다 줄 편집 뒤에 같은 호출, 같은 변이 단위로 적용되므로 `undo` 한 번이 내용과 원래 경로를 함께 되돌린다.
 - 이동은 이미 있는 대상을 덮어쓰지 않고 거부한다. 대상을 의도적으로 교체하려면 `apply_patch`를 쓴다. `move_to`와 `delete`는 함께 쓸 수 없다. 비어 있는 `move_to`나 `end_anchor`(`""`나 공백만)는 생략한 것으로 읽는다.
 - 경로 정책과 생성 파일 가드는 원본과 이동 대상 모두에 적용되고, `delete`는 보호 경로 검사도 통과해야 한다.
-- 모든 앵커를 디스크의 현재 내용과 먼저 대조한다. 하나라도 낡았으면 호출 전체를 거부하고 파일을 쓰지 않는다 (`crates/app-core/src/tool/hashline_edit.rs:249` `resolve_ops`).
+- 모든 앵커를 디스크의 현재 내용과 먼저 대조한다. 하나라도 낡았으면 호출 전체를 거부하고 파일을 쓰지 않는다 (`crates/app-core/src/tool/hashline_edit.rs:242` `resolve_ops`).
 - 줄 번호는 1부터 시작하고, span은 아래로만 진행하며, 겹치는 span은 거부한다.
 - `new_text`가 빈 문자열이면 span을 지운다. 끝의 줄바꿈 하나는 내용이 아니라 구분자로 본다.
 - 쓰기 경로는 `edit`와 같다. 경로별 잠금, 변이 단위 하나, 같은 파일 접촉 이벤트를 쓴다.
@@ -413,7 +414,7 @@ Chat Completions를 말하지 않는 모델을 쓰는 유일한 도구다. `[too
 - 권한은 새로 만들 때만 바뀐다. 이미 있는 파일을 덮어쓸 때는 그 파일의 기존 모드를 그대로 둔다. 모드는 파일 주인이 정한 값이고, 이번 호출은 내용만 바꿨기 때문이다.
 - 목표 모드는 만들기 모드에 실행 비트를 더한 값이다. 만들기 모드는 `0o666 & !umask`이므로 읽을 수 있는 분류에만 실행 비트를 붙인다. umask가 022이면 644가 755가 되고, 077이면 600이 700이 된다 (`script_mode`).
 - `umask()`를 부르지 않는다. 그 호출은 프로세스 전체 값이라 다른 스레드가 파일을 만드는 순간과 경쟁한다. 대신 방금 만들어진 파일의 모드를 읽어 실행 비트를 그 모드에서 계산한다.
-- 만들기일 때만 적용한다. ACP 클라이언트 버퍼로 쓴 경우에는 디스크에 파일이 없으므로 실행 비트를 건드리지 않고, `edit`, `apply_patch`, `hashline_edit`도 그대로다.
+- 만들기일 때만 적용한다. ACP 클라이언트 버퍼로 쓴 경우에는 디스크에 파일이 없으므로 실행 비트를 건드리지 않고, `edit`, `apply_patch`도 그대로다.
 - 결과 본문에 파일을 실행 가능하게 만들었다는 문장이 붙는다. 권한을 바꾸지 않았으면 붙지 않는다.
 - 윈도우에는 실행 비트가 없으므로 아무것도 하지 않는다. `#[cfg(not(unix))]`의 같은 이름 함수가 `false`를 돌려준다.
 
@@ -434,11 +435,11 @@ Chat Completions를 말하지 않는 모델을 쓰는 유일한 도구다. `[too
 
 유한한 `bash` 호출에 `run_in_background: true`와 `notify_pattern`을 지정하면 실행 중에 표준 출력과 표준 오류에서 패턴과 일치한 줄을 받는다. Rust 정규식은 최대 512 바이트다. 식이 잘못됐거나 포그라운드 호출 또는 이름이 있는 서비스에 식을 지정하면 프로세스를 시작하기 전에 거부한다.
 
-작업을 시작한 세션은 일치한 줄을 최대 20 개 받는다. 각 알림에는 작업과 출력 스트림을 표시한다. 마지막 줄에 줄바꿈이 없어도 비교한다. 출력은 `bg action=output`으로 계속 조회할 수 있고, 별도 완료 알림은 `notify`로 제어한다. 실시간 알림은 모델을 깨우지 않는다.
+작업을 시작한 세션은 일치한 줄을 최대 20 개 받는다. 각 알림에는 작업과 출력 스트림을 표시한다. 마지막 줄에 줄바꿈이 없어도 비교한다. 출력은 `wait action=output`으로 계속 조회할 수 있고, 별도 완료 알림은 `notify`로 제어한다. 실시간 알림은 모델을 깨우지 않는다.
 
 ## 백그라운드 작업 기다리기
 
-`bg action=wait`는 백그라운드 작업을 기다린다. 선택 플래그 두 개가 기다리는 대상을 넓히고, 둘 다 주지 않은 호출은 예전과 똑같이 동작한다 (`crates/app-core/src/tool/bg_wait.rs`).
+`wait action=wait`는 백그라운드 작업을 기다린다. 선택 플래그 두 개가 기다리는 대상을 넓히고, 둘 다 주지 않은 호출은 예전과 똑같이 동작한다 (`crates/app-core/src/tool/bg_wait.rs`).
 
 - `children: true`는 이 세션의 자식 에이전트가 끝날 때 깨어난다. 자식은 데몬 프로세스마다 한 번만 보고한다. 부모와 자식으로 묶은 전달 완료 원장이 두 번째 기다림에서 같은 자식을 다시 돌려주지 않고, 결과는 본문 위치로 `agent://<session_id>`를 가리킨다.
 - `messages: true`는 이 세션 앞으로 피어(IRC) 메시지가 대기열에 들어올 때 깨어난다. `[tools] irc = true`와 살아 있는 버스가 필요하고, 이것은 `irc wait`가 요구하는 조건과 같다. 둘 중 하나가 없으면 플래그는 아무것도 바꾸지 않는다.
@@ -569,6 +570,13 @@ config 하위 디렉터리 규칙 본문
 - 이름은 이 세션의 실효 목록에서 찾는다. 사용자 스킬에 그 세션 작업 폴더의 스킬을 더한 목록이라, 다른 저장소의 프로젝트 스킬은 보이지 않는다.
 - 경로는 실제 경로로 바꾼 뒤 스킬 폴더의 실제 경로 안에 있어야 한다. `..`, 절대 경로, 밖을 가리키는 심링크는 `skill:// path resolves outside the skill directory` 오류가 된다. 없는 스킬은 `skill:// names no installed skill: <이름>. Available: <이름들>`(정렬한 앞 40개) 오류라서, 다음 호출이 스킬 목록을 먼저 묻지 않고 맞는 이름을 쓸 수 있다.
 
+### `read rule://`
+
+- `rule://<이름>`은 현재 세션의 작업 폴더와 역할(`main` 또는 `sub`)에 해당하는 활성 네이티브 마크다운 규칙 본문을 돌려준다(`RuleRegistry::load_for_session`, [`PROMPT.ko.md`](/ko/reference/runtime/prompt)의 "규칙" 절 참고). 결과는 `## Rule: <이름>`, `Source: <경로>` 두 줄로 시작하고 앞머리는 빠진다.
+- 선택자나 범위 인자가 없으면 `read rule://<이름>`은 줄 번호 없이 본문 전체를 돌려준다(256 KiB 읽기 한도 안의 `:raw` 표시). 줄 선택자(`rule://rust-style:1-20`)나 `start_line`·`end_line`·`offset`·`limit`을 주면 일반 파일 읽기처럼 줄 번호를 붙여 나눠 읽는다.
+- `rule://`은 `<이름>`만 받는다. `/`, `\`, `..`이 들어간 주소는 `rule:// does not accept subpaths: <참조>; use rule://<name>` 오류를 내고 빈 이름은 `rule:// needs a rule name, as in rule://<name>` 오류를 낸다. 없거나 비활성인 규칙은 `rule:// names no active rule: <이름>. Available: <이름들>`(정렬한 활성 이름 앞 40개, `--no-rules`처럼 활성 규칙이 하나도 없으면 `No rules are active.`) 오류를 돌려준다.
+- `rule://<이름>`을 읽으면 세션 규칙 주입 캐시에 `rule://<이름>`이 기록된다(`nested_agents::mark_rule_injected`). 이 캐시는 `read`, `edit`, `hashline_edit`, `write`, `apply_patch`가 파일 글롭 매칭 시 덧붙이는 `<project-rule path="rule://<이름>">`와 같은 64개 세션 중복 방지 표를 쓰므로 먼저 읽은 규칙은 같은 세션에서 나중에 매칭 파일을 건드려도 본문이 다시 붙지 않는다.
+
 ### `read horon://`
 
 - 저장소의 `docs/` 폴더는 바이너리에 컴파일되는 에이전트용 문서이고, `docs/`를 뿌리로 `horon://<경로>`로 읽는다. `docs/tools.md`는 `horon://tools.md`이고 목차는 `horon://README.md`다. `.md`와 대소문자는 생략해도 되고(`horon://Tools`), `docs/`를 붙여 쓴 주소도 읽힌다. 이 개발자 레퍼런스는 바이너리에 들어가지 않는다.
@@ -578,11 +586,11 @@ config 하위 디렉터리 규칙 본문
 
 ### 경로 정책과의 관계
 
-경로 거부 정책(`path_policy`)은 `skill://` 글자 자체를 작업 폴더 경로로 해석하지 않는다. 대신 `skill://<이름>/<경로>`가 가리키는 실제 파일에 기존 거부 규칙을 그대로 적용하므로, 정책이 막는 파일은 스킬 경로로도 읽을 수 없다. 작업 폴더 밖을 막는 정책을 둔 세션에서는 `~/.horon/skills` 같은 사용자 수준 스킬의 하위 파일이 이 규칙에 걸린다. 그런 세션은 사용자 수준 스킬을 `skill_manage`(action `load`)로 읽는다.
+경로 거부 정책(`path_policy`)은 `skill://`과 `rule://`을 `agent://`, `artifact://`, `history://`, `horon://`, `memory://`와 함께 작업 폴더 경로나 원격 URL이 아닌 로컬 URI 스킴으로 다룬다. `skill://<이름>/<경로>`는 `<경로>`가 가리키는 실제 파일에 기존 거부 규칙을 그대로 적용하므로 정책이 막는 파일은 스킬 경로로도 읽을 수 없다. 작업 폴더 밖을 막는 정책을 둔 세션에서는 `~/.horon/skills` 같은 사용자 수준 스킬의 하위 파일이 이 규칙에 걸리며 그런 세션은 사용자 수준 스킬을 `manage_skill`(action `load`)로 읽는다. 반면 `rule://<이름>`은 하위 경로를 받지 않고 설정된 규칙 출처에서 활성화된 규칙만 풀기 때문에 작업 폴더 전용 경로 정책이 활성 사용자 규칙 읽기를 막지 않는다.
 
 ## 스킬 관리
 
-`skill_manage`의 `create`, `update`, `delete`, `install`은 관리 디렉터리의 스킬만 다룬다. 그 스킬은 `~/.horon/managed-skills/<이름>/SKILL.md`에 있고, 사람이 쓴 스킬과 이름이 겹치면 언제나 사람이 쓴 쪽이 이긴다. 그래서 네 동작 모두 사람이 쓴 스킬을 고치거나, 지우거나, 그 위에 설치하지 못한다.
+`manage_skill`의 `create`, `update`, `delete`, `install`은 관리 디렉터리의 스킬만 다룬다. 그 스킬은 `~/.horon/managed-skills/<이름>/SKILL.md`에 있고, 사람이 쓴 스킬과 이름이 겹치면 언제나 사람이 쓴 쪽이 이긴다. 그래서 네 동작 모두 사람이 쓴 스킬을 고치거나, 지우거나, 그 위에 설치하지 못한다.
 
 | 동작 | 하는 일 | 거절하는 경우 |
 | --- | --- | --- |
@@ -597,7 +605,7 @@ config 하위 디렉터리 규칙 본문
 
 `{"action": "install", "name": "<추천 이름>"}`은 추천 목록 항목이 밝힌 고정 저장소에서 설치한다. 모델이 명령을 넘기지 않는다. `{"action": "install", "source": "<git URL 또는 경로>", "ref": "<브랜치, 태그, 커밋>"}`은 그 밖의 스킬을 설치하고, `source`와 함께 준 `name`은 스킬이 여럿 든 저장소에서 하나를 고른다. 복제는 얕게 하고 대상 옆 준비 디렉터리에 받은 뒤, `SKILL.md` 해석과 이름 검증을 마쳐야 이름 하나로 제자리에 옮긴다. 그래서 거절된 설치는 아무것도 쓰지 않는다. 이름과 설명은 frontmatter에서 읽고, 관리 디렉터리의 `install-lock.json`이 설치마다 이름, 출처, 요청한 ref, 확정된 커밋을 기록한다. 설치기는 `crates/base/src/skill_install.rs`에 있다.
 
-명령줄에서는 `horon skills list [--json]`이 스킬마다 경로를 보여 주고, 설치한 스킬은 설치 잠금에 기록된 출처와 커밋도 보여 준다. `horon skills install <출처> [--ref REF] [--name NAME] --approve`는 `skill_manage install`과 같은 설치기를 실행한다. `--approve`가 없으면 아무것도 쓰지 않는다. `[tools] managed_skills = true`도 필요하다.
+명령줄에서는 `horon skills list [--json]`이 스킬마다 경로를 보여 주고, 설치한 스킬은 설치 잠금에 기록된 출처와 커밋도 보여 준다. `horon skills install <출처> [--ref REF] [--name NAME] --approve`는 `manage_skill install`과 같은 설치기를 실행한다. `--approve`가 없으면 아무것도 쓰지 않는다. `[tools] managed_skills = true`도 필요하다.
 
 출처는 `https://`, `ssh://`, `file://` URL, `user@host:path` 원격, 이미 있는 로컬 폴더만 받는다. 앞이 `-`인 값, `ext::` 같은 `transport::address` 원격, 암호화하지 않은 `http://`와 `git://`은 폴더를 만들기 전에 거절하므로 거절된 출처는 일부만 설치된 스킬을 남기지 않는다. 복제는 임시 폴더에서 하고 이름 변경 한 번으로 완성된 스킬을 제자리에 둔다. 설치 스크립트는 실행하지 않고 기존 스킬을 덮어쓰지 않는다. 레지스트리 검색과 게시는 이 명령에 포함하지 않는다.
 
@@ -611,7 +619,7 @@ config 하위 디렉터리 규칙 본문
 
 거절 문구는 이름이 어느 출처에 속하는지 밝힌다. 예를 들어 작업 폴더의 `.agents/skills`에서 온 스킬이면 "a project skill from the agents source (\<디렉터리>)"처럼 나온다. 이 문구는 스킬 출처 표(`crates/base/src/skill/sources.rs`의 `SOURCES`)를 그대로 읽어 만들므로, 표에 없는 디렉터리를 지어내지 않는다.
 
-계획 모드에서는 쓰는 동작이 모두 거절된다. `install`도 포함되며, 이 동작은 복제를 위해 네트워크 효과까지 선언한다. `skill_manage`는 동작마다 이 효과를 선언하고, 계획 모드 게이트는 쓰기 효과를 가진 호출을 실행 전에 막는다. 그 게이트는 [도구 효과, 계획 모드, 승인 등급](#도구-효과-계획-모드-승인-등급)에 설명되어 있다.
+계획 모드에서는 쓰는 동작이 모두 거절된다. `install`도 포함되며, 이 동작은 복제를 위해 네트워크 효과까지 선언한다. `manage_skill`은 동작마다 이 효과를 선언하고, 계획 모드 게이트는 쓰기 효과를 가진 호출을 실행 전에 막는다. 그 게이트는 [도구 효과, 계획 모드, 승인 등급](#도구-효과-계획-모드-승인-등급)에 설명되어 있다.
 
 ## 압축 파일과 SQLite 데이터베이스 읽기
 
@@ -675,7 +683,7 @@ config 하위 디렉터리 규칙 본문
 - `scope`는 `project`(기본) 또는 `global`이고, `remember`와 같은 저장소에 들어간다. `all`은 읽기 범위라 거부한다.
 - 기록의 범주는 `fact`가 아니라 `lesson`이다. 그래야 recall이 교훈으로 보여 주고 같은 시기의 사실보다 앞에 둔다. `from_extracted`도 `lesson`과 `learning`을 이 범주로 옮기므로, 추출된 교훈이 더 이상 `fact`로 접히지 않는다.
 - 본문은 세션 기록을 저장할 때와 같은 비밀값 마스킹을 거친 뒤 저장되고, 같은 교훈을 다시 보내면 새 기록을 만들지 않고 저장된 기록을 보강한다.
-- `skill`을 주면 `{"action": "create" | "update", "name": "...", "description": "...", "body": "..."}`로 `skill_manage create`/`update`와 같은 코드를 거쳐 관리형 스킬을 쓴다. `name`은 필수라, `skill` 객체에 `name`이 없으면 "`skill.name` is required"로 알리고 아무것도 쓰지 않는다. 스킬 쓰기가 실패하면 결과 둘째 줄에 알리고 교훈은 되돌리지 않는다. 교훈은 이미 저장됐기 때문이다. `skill_manage`와 달리 스킬 목록은 다시 읽지 않으므로, 새 스킬은 다음 `reload_all`이나 재시작 뒤에 보인다.
+- `skill`을 주면 `{"action": "create" | "update", "name": "...", "description": "...", "body": "..."}`로 `manage_skill create`/`update`와 같은 코드를 거쳐 관리형 스킬을 쓴다. `name`은 필수라, `skill` 객체에 `name`이 없으면 "`skill.name` is required"로 알리고 아무것도 쓰지 않는다. 스킬 쓰기가 실패하면 결과 둘째 줄에 알리고 교훈은 되돌리지 않는다. 교훈은 이미 저장됐기 때문이다. `manage_skill`과 달리 스킬 목록은 다시 읽지 않으므로, 새 스킬은 다음 `reload_all`이나 재시작 뒤에 보인다.
 - 스킬 작성에는 여전히 `[tools] managed_skills = true`가 필요하다. 꺼져 있으면 교훈만 저장하고 스킬을 쓰지 않았다고 결과에 적는다.
 
 ## 세션 사이 기억 통합
@@ -843,7 +851,7 @@ Windows에서는 나이 검사가 유일한 보호이므로, `target/`이 스크
 
 `[tools] read_default_limit = 300`을 설정하면 `limit`이나 끝 줄을 지정하지 않은 `read`의 기본 페이지 크기를 바꾼다. 기본값은 5,000줄이고 설정값은 1줄부터 5,000줄 사이로 제한한다. 명시적 `limit` 값은 `1` 이상이어야 한다(`limit = 0`은 거부한다). 직접 지정한 줄 수, 줄 범위와 경로에 붙인 줄 선택자는 기존 방식대로 작동한다. 뒤에 줄이 남으면 이어서 읽을 위치를 안내한다.
 
-일반 모드의 파일 변이 도구(`write`, `edit`, `apply_patch`, `replace`, `hashline_edit`, `patch`)는 `..`와 심볼릭 링크를 포함해 정규화된 작업공간(및 `--add-dir`로 허용한 디렉터리) 경계 밖 쓰기를 차단하며, `webfetch`는 루프백·사설망·링크로컬/메타데이터·예약 대역 IP와 `.localhost`/`.local`/`.internal` 호스트명, DNS 해석 또는 리다이렉트 대상의 비공개 주소를 거부한다.
+파일 변이 도구(`write`, `edit`, `apply_patch`, `replace`, `patch`)는 운영자 본인을 위한 프로세스에서 절대 경로, `..`, 심볼릭 링크로 작업 디렉터리 밖에도 쓴다. `bash`와 같은 범위이며, 그런 호출을 먼저 물을지는 승인 모드와 `[tools] restricted_paths`가 정한다. 호스팅 프로세스(`HORON_AGENT_HOSTING_MODE` 설정)나 호스팅 정책 해석에 실패한 프로세스는 `..`와 심볼릭 링크를 포함해 정규화된 작업공간(및 `--add-dir`로 허용한 디렉터리) 경계 밖 쓰기를 차단한다(`crates/app-core/src/tool/path_policy.rs` `workspace_containment_applies`). `webfetch`는 루프백·사설망·링크로컬/메타데이터·예약 대역 IP와 `.localhost`/`.local`/`.internal` 호스트명, DNS 해석 또는 리다이렉트 대상의 비공개 주소를 거부한다.
 
 ### Markdown 제목 요약
 
@@ -867,7 +875,7 @@ grep 모드에서 `before`와 `after`로 일치한 줄 앞뒤를 원래 줄 번�
 
 - 내용이 같고 요청한 줄이 앞서 보여 준 범위 안에 있으면 본문 대신 `[read: <경로> lines a-b are unchanged since your earlier read (tool call <id>) ...]` 한 줄을 돌려준다.
 - 내용이 바뀌었고 앞서 파일 전체를 읽었으며 이번에도 전체를 읽으면, 앞선 읽기와의 unified diff를 돌려준다. diff가 파일의 40%보다 크면 전체를 보낸다. 기준 스냅샷은 1 MiB 이하 파일만 남기고 `artifact://`로는 읽을 수 없다.
-- `full: true`를 주면 항상 본문을 보낸다. `hashline` 형식이 앞선 읽기와 다르면 다시 그린다.
+- `full: true`를 주면 항상 본문을 보낸다. `hashline` 형식이 앞선 읽기와 다르면 다시 그린다. diff에는 앵커가 없으므로 바뀐 파일의 hashline 읽기는 diff가 아니라 전체로 보낸다. 기본 `edit_mode`에서는 `hashline`을 생략한 모든 읽기가 여기에 해당한다.
 - 압축 적용, 대화 되감기·수정, 긴급 절단, 오래된 결과 축약, 세션 종료 때 그 세션의 기록을 지운다. 앞선 출력이 컨텍스트에 그대로 남아 있을 때만 단락이 맞기 때문이다.
 - Python 셀의 읽기는 이 기록을 건너뛴다. Python이 결과를 직접 받고 모델 문맥에 출력할 내용을 정한다.
 
@@ -1067,7 +1075,7 @@ grep 모드에서 `before`와 `after`로 일치한 줄 앞뒤를 원래 줄 번�
 
 ### 읽기 전용 도구 미리보기
 
-`horon preview <read|agentgrep|websearch> '<JSON 입력>'`는 이 세 내장 도구 중 하나를 모델, 세션, 승인 질문 없이 한 번 실행한다. 입력은 도구가 받는 JSON 객체이며, 도구의 일반 경로 검사를 그대로 적용한다. 출력은 자격 증명을 가리고 32 KiB로 제한한다. `--json`은 `tool`, `output`, `truncated`를 반환하고, `websearch`는 설정된 엔진 순서를 `backend`로 함께 반환한다. 검색 엔드포인트와 키는 표시하지 않는다. 다른 도구 이름은 거부한다.
+`horon preview <read|agentgrep|web_search> '<JSON 입력>'`는 이 세 내장 도구 중 하나를 모델, 세션, 승인 질문 없이 한 번 실행한다. 입력은 도구가 받는 JSON 객체이며, 도구의 일반 경로 검사를 그대로 적용한다. 출력은 자격 증명을 가리고 32 KiB로 제한한다. `--json`은 `tool`, `output`, `truncated`를 반환하고, `web_search`는 설정된 엔진 순서를 `backend`로 함께 반환한다. 검색 엔드포인트와 키는 표시하지 않는다. 다른 도구 이름은 거부한다.
 
 ### 수정을 위임하기 전에 진단 보기
 

@@ -1939,7 +1939,7 @@ fn test_render_messages_honors_background_task_display_role_override() {
     session.add_message_with_display_role(
             Role::User,
             vec![ContentBlock::Text {
-                text: "**Background task** `abc123` · `bash` · ✓ completed · 7.1s · exit 0\n\n_No output captured._\n\n_Full output:_ `bg action=\"output\" task_id=\"abc123\"`".to_string(),
+                text: "**Background task** `abc123` · `bash` · ✓ completed · 7.1s · exit 0\n\n_No output captured._\n\n_Full output:_ `wait action=\"output\" task_id=\"abc123\"`".to_string(),
                 cache_control: None,
             }],
             Some(StoredDisplayRole::BackgroundTask),

@@ -15,6 +15,7 @@ use super::{Tool, ToolContext, ToolEffects, ToolOutput, artifacts, nested_agents
 use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
+use read_virtual::is_remote_path;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -39,8 +40,9 @@ struct ReadInput {
     offset: Option<usize>,
     #[serde(default)]
     limit: Option<usize>,
+    /// `None` takes the default the edit mode sets; see [`ReadInput::hashline`].
     #[serde(default)]
-    hashline: bool,
+    hashline: Option<bool>,
     /// Print the requested lines even when an earlier read already returned
     /// them unchanged.
     #[serde(default)]
@@ -58,6 +60,16 @@ struct NormalizedReadRange {
     offset: usize,
     limit: usize,
     style: ReadRangeStyle,
+}
+
+impl ReadInput {
+    /// Whether lines carry `edit` anchors: the call's own choice, else on
+    /// exactly when `edit` advertises its hashline form, so the anchors it
+    /// asks for are already in the listing.
+    fn hashline(&self) -> bool {
+        self.hashline
+            .unwrap_or_else(|| crate::config::config().tools.edit_mode() == crate::config::EditMode::Hashline)
+    }
 }
 
 fn normalize_read_range(params: &ReadInput) -> Result<NormalizedReadRange> {
@@ -167,7 +179,11 @@ impl Tool for ReadTool {
                 },
                 "hashline": {
                     "type": "boolean",
-                    "description": "Prefix lines with an edit anchor: `{line:>5}#{tag}:{text}`. Default false."
+                    "description": if crate::config::config().tools.edit_mode() == crate::config::EditMode::Hashline {
+                        "Prefix lines with an edit anchor: `{line:>5}#{tag}:{text}`. Default true."
+                    } else {
+                        "Prefix lines with an edit anchor: `{line:>5}#{tag}:{text}`. Default false."
+                    }
                 },
                 "full": {
                     "type": "boolean",
@@ -181,24 +197,8 @@ impl Tool for ReadTool {
         super::path_policy::enforce("read", &input, &ctx)?;
         let params: ReadInput = serde_json::from_value(input)?;
 
-        if crate::agent_result_cache::is_agent_url(&params.file_path) {
-            return read_agent_url(&params, &ctx);
-        }
-        if starts_with_ignore_ascii_case(&params.file_path, "artifact://") {
-            return read_artifact_url(&params, &ctx).await;
-        }
-        if starts_with_ignore_ascii_case(&params.file_path, read_skill::SCHEME) {
-            return read_skill::read_skill_url(&params, &ctx).await;
-        }
-        if starts_with_ignore_ascii_case(&params.file_path, super::horon_agent_docs::SCHEME) {
-            return read_horon::read_horon_url(&params);
-        }
-
-        if is_history_url(&params.file_path) {
-            return read_history_url(&params, &ctx);
-        }
-        if read_memory_url::is_memory_url(&params.file_path) {
-            return read_memory_url::read_memory_url(&params, &ctx);
+        if let Some(result) = read_virtual::try_read_virtual_url(&params, &ctx).await {
+            return result;
         }
 
         let cwd = ctx
@@ -257,14 +257,14 @@ impl Tool for ReadTool {
         // The deny policy saw the raw argument, which may still carry a selector
         // (`secrets.env:1-5`) or a suffix that resolves elsewhere. Check the file
         // that will actually be opened so neither form slips past a deny rule.
-        if path != ctx.resolve_path(Path::new(&params.file_path)) {
-            super::path_policy::enforce("read", &json!({ "file_path": path.to_string_lossy() }), &ctx)?;
+        if suffix_note.is_some() || authored_path != params.file_path {
+            super::path_policy::enforce_path("read", &path, &ctx)?;
         }
 
         // An image, PDF or binary path needs bytes, vision encoding or PDF
         // extraction, so it stays on local disk even when the client serves text.
-        let local_only = is_image_file(&path) || is_pdf_file(&path) || has_binary_extension(&path);
-        let served = if local_only {
+        let file_kind = classify_file(&path);
+        let served = if file_kind != FileKind::Text {
             super::client_fs::TextRead::Local
         } else {
             super::client_fs::read_text(&path, &ctx).await?
@@ -276,32 +276,38 @@ impl Tool for ReadTool {
 
         let content = match served {
             super::client_fs::TextRead::Client(text) => text,
-            super::client_fs::TextRead::Local | super::client_fs::TextRead::NotFound => {
-                // Check if file exists
-                if !path.exists() {
-                    return Err(file_not_found(&params.file_path, &path));
-                }
-
-                // Check for image files and display in terminal if supported
-                if is_image_file(&path) {
+            super::client_fs::TextRead::Local | super::client_fs::TextRead::NotFound => match file_kind {
+                FileKind::Image => {
+                    if !path.exists() {
+                        return Err(file_not_found(&params.file_path, &path));
+                    }
                     return handle_image_file(&path, &params.file_path);
                 }
-
-                // Check for PDF files and extract text
-                if is_pdf_file(&path) {
+                FileKind::Pdf => {
+                    if !path.exists() {
+                        return Err(file_not_found(&params.file_path, &path));
+                    }
                     return handle_pdf_file(&path, &params.file_path, &ctx.session_id);
                 }
-
-                // Check for binary files
-                if is_binary_file(&path) {
+                FileKind::Binary => {
+                    if !path.exists() {
+                        return Err(file_not_found(&params.file_path, &path));
+                    }
                     return Ok(ToolOutput::new(format!(
                         "Binary file detected: {}\nUse appropriate tools to handle binary files.",
                         params.file_path
                     )));
                 }
-
-                tokio::fs::read_to_string(&path).await?
-            }
+                FileKind::Text => match read_local_text_or_binary(&path, &params.file_path).await? {
+                    LocalTextOutcome::Binary => {
+                        return Ok(ToolOutput::new(format!(
+                            "Binary file detected: {}\nUse appropriate tools to handle binary files.",
+                            params.file_path
+                        )));
+                    }
+                    LocalTextOutcome::Text(text) => text,
+                },
+            },
         };
 
         // Earlier output of this file still in context: skip unchanged lines,
@@ -330,19 +336,22 @@ impl Tool for ReadTool {
             return Ok(ToolOutput::new(repeated.output));
         }
 
-        let summary = if matches!(selector, Selector::None) && !explicit_range && !params.hashline && !params.full {
-            structural_summary(&content, &authored_path, &path)
-        } else {
-            None
-        };
+        // Only an explicit `hashline: true` opts out of the outline: the default
+        // anchors exist for edits, and the outline names the ranges to read.
+        let summary =
+            if matches!(selector, Selector::None) && !explicit_range && params.hashline != Some(true) && !params.full {
+                structural_summary(&content, &authored_path, &path)
+            } else {
+                None
+            };
         // A structural outline elides bodies, so those lines never reached the
         // model and must not count as shown.
         let summarized = summary.is_some();
         let rendered = match summary {
             Some(rendered) => rendered,
             None => match range {
-                Some(range) => render_range(&content, range.offset, range.limit, params.hashline),
-                None => render_with_selector(&content, &selector, params.hashline)?,
+                Some(range) => render_range(&content, range.offset, range.limit, params.hashline()),
+                None => render_with_selector(&content, &selector, params.hashline())?,
             },
         };
         let mut output = rendered.body;
@@ -355,7 +364,7 @@ impl Tool for ReadTool {
                 &content,
                 (range.offset, rendered.last_line),
                 rendered.total_lines,
-                params.hashline,
+                params.hashline(),
                 edit_evidence,
                 previous,
             );
@@ -387,28 +396,13 @@ impl Tool for ReadTool {
         }
 
         // Add metadata
-        if rendered.more {
-            match range {
-                Some(range) => {
-                    let continuation_hint = match range.style {
-                        ReadRangeStyle::OffsetLimit => format!("offset={}", rendered.last_line),
-                        ReadRangeStyle::StartEnd => format!("start_line={}", rendered.last_line + 1),
-                    };
-                    output.push_str(&format!(
-                        "\n... {} more lines (use {} to continue)\n",
-                        rendered.total_lines - rendered.last_line,
-                        continuation_hint
-                    ));
-                }
-                None => {
-                    output.push_str(&format!(
-                        "\n\n[{} more lines in file. Use :{} to continue]",
-                        rendered.total_lines - rendered.last_line,
-                        rendered.last_line + 1
-                    ));
-                }
-            }
-        }
+        append_pagination_hint(
+            &mut output,
+            rendered.more,
+            rendered.last_line,
+            rendered.total_lines,
+            range,
+        );
 
         // Emptiness is read off the listing alone: an empty file still gets the
         // contract, and appending it first would otherwise erase the marker that
@@ -421,12 +415,22 @@ impl Tool for ReadTool {
         // when they are relevant.
         let rule_context = nested_agents::inject_rules_for_path(&path, &ctx);
 
-        let mut final_output = suffix_note.unwrap_or_default();
-        if base_is_empty {
-            final_output.push_str("(empty file)");
-        } else {
-            final_output.push_str(&output);
-        }
+        let mut final_output = match suffix_note {
+            Some(mut prefix) => {
+                if base_is_empty {
+                    prefix.push_str("(empty file)");
+                } else {
+                    prefix.push_str(&output);
+                }
+                prefix
+            }
+            None => {
+                if base_is_empty {
+                    output.push_str("(empty file)");
+                }
+                output
+            }
+        };
         if let Some(extra) = injected {
             final_output.push_str(&extra);
         }
@@ -533,7 +537,7 @@ fn repeated_read_response(
     let total_lines = content.lines().count();
     if prev.hash == hash {
         let end = range.offset.saturating_add(range.limit).min(total_lines);
-        if prev.hashline != params.hashline || !prev.covers(range.offset, end) {
+        if prev.hashline != params.hashline() || !prev.covers(range.offset, end) {
             return None;
         }
         let avoided: usize = content
@@ -557,7 +561,7 @@ fn repeated_read_response(
 
     let snapshot_id = prev.snapshot_id?;
     let whole_file = range.offset == 0 && range.limit >= total_lines;
-    if !whole_file || params.hashline || content.len() > READ_SNAPSHOT_MAX_BYTES {
+    if !whole_file || params.hashline() || content.len() > READ_SNAPSHOT_MAX_BYTES {
         return None;
     }
     let old = artifacts::load(&ctx.session_id, snapshot_id).ok()?;
@@ -658,6 +662,8 @@ mod read_memory_url;
 mod read_skill;
 #[path = "read_sqlite.rs"]
 mod read_sqlite;
+#[path = "read_virtual.rs"]
+mod read_virtual;
 #[cfg(test)]
 mod tests;
 
@@ -665,48 +671,35 @@ mod tests;
 #[path = "read/options_tests.rs"]
 mod options_tests;
 
-/// A path that leaves the filesystem: an `agent://` reference or any URL scheme.
-///
-/// `artifact://`, `history://`, `horon://` and `skill://` name local data, so they are not
-/// network effects even though they look like URLs.
-fn is_remote_path(path: &str) -> bool {
-    if starts_with_ignore_ascii_case(path, "artifact://")
-        || starts_with_ignore_ascii_case(path, "history://")
-        || starts_with_ignore_ascii_case(path, read_skill::SCHEME)
-        || starts_with_ignore_ascii_case(path, super::horon_agent_docs::SCHEME)
-        || read_memory_url::is_memory_url(path)
-    {
-        return false;
+fn append_pagination_hint(
+    output: &mut String,
+    more: bool,
+    last_line: usize,
+    total_lines: usize,
+    range: Option<NormalizedReadRange>,
+) {
+    if !more {
+        return;
     }
-    crate::agent_result_cache::is_agent_url(path) || path.contains("://")
-}
-
-fn starts_with_ignore_ascii_case(value: &str, prefix: &str) -> bool {
-    value
-        .get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
-}
-
-/// Read a session artifact through the same selector grammar as a file read.
-async fn read_artifact_url(params: &ReadInput, ctx: &ToolContext) -> Result<ToolOutput> {
-    let (uri, selector) = super::read_selector::split_uri_and_selector(&params.file_path)?;
-    let rest = uri
-        .find("://")
-        .map(|index| &uri[index + 3..])
-        .unwrap_or_default()
-        .trim();
-    if rest.is_empty() || !rest.chars().all(|ch| ch.is_ascii_digit()) {
-        return Err(anyhow::anyhow!("artifact:// ID must be numeric, got: {rest}"));
+    let remaining = total_lines - last_line;
+    match range {
+        Some(range) => {
+            let continuation_hint = match range.style {
+                ReadRangeStyle::OffsetLimit => format!("offset={last_line}"),
+                ReadRangeStyle::StartEnd => format!("start_line={}", last_line + 1),
+            };
+            output.push_str(&format!(
+                "\n... {remaining} more lines (use {continuation_hint} to continue)\n"
+            ));
+        }
+        None => {
+            output.push_str(&format!(
+                "\n\n[{remaining} more lines in file. Use :{} to continue]",
+                last_line + 1
+            ));
+        }
     }
-    let id: u64 = rest
-        .parse()
-        .map_err(|_| anyhow::anyhow!("artifact:// ID must be numeric, got: {rest}"))?;
-    let path = crate::artifacts::path(&ctx.session_id, id)?;
-    let content = tokio::fs::read_to_string(&path).await?;
-    let output = page_text(params, &selector, &content)?;
-    Ok(ToolOutput::new(output).with_title(params.file_path.clone()))
 }
-
 /// Page `content` with the path selector or the offset/limit of `params`,
 /// exactly as a file read pages it, continuation hint included.
 fn page_text(params: &ReadInput, selector: &Selector, content: &str) -> Result<String> {
@@ -726,217 +719,85 @@ fn page_text(params: &ReadInput, selector: &Selector, content: &str) -> Result<S
     };
 
     let mut output = rendered.body;
-    if rendered.more {
-        match range {
-            Some(range) => {
-                let continuation_hint = match range.style {
-                    ReadRangeStyle::OffsetLimit => format!("offset={}", rendered.last_line),
-                    ReadRangeStyle::StartEnd => format!("start_line={}", rendered.last_line + 1),
-                };
-                output.push_str(&format!(
-                    "\n... {} more lines (use {} to continue)\n",
-                    rendered.total_lines - rendered.last_line,
-                    continuation_hint
-                ));
-            }
-            None => {
-                output.push_str(&format!(
-                    "\n\n[{} more lines in file. Use :{} to continue]",
-                    rendered.total_lines - rendered.last_line,
-                    rendered.last_line + 1
-                ));
-            }
-        }
-    }
+    append_pagination_hint(
+        &mut output,
+        rendered.more,
+        rendered.last_line,
+        rendered.total_lines,
+        range,
+    );
     Ok(output)
 }
 
-/// Whether a path names the stored-transcript reader (`history://...`).
-fn is_history_url(path: &str) -> bool {
-    path.get(.."history://".len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("history://"))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileKind {
+    Image,
+    Pdf,
+    Binary,
+    Text,
 }
 
-/// Renders this session's stored transcript, then pages it like a file.
-///
-/// The transcript is the durable history, not the provider-bound view: a
-/// compacted-away message is still here. Selectors and offset/limit apply to
-/// the rendered text exactly as they do to a file read, so `history://current:1-5`
-/// is a bounded peek rather than a whole-transcript dump.
-///
-/// `history://<session-id>` reads a session in this session's spawn tree: the
-/// same boundary a consult fork uses, so a coordinator can re-read a child's
-/// transcript after it finished without being able to browse anyone else's.
-fn read_history_url(params: &ReadInput, ctx: &ToolContext) -> Result<ToolOutput> {
-    if !crate::config::config().tools.context_notes {
-        return Err(anyhow::anyhow!(
-            "history:// is available when [tools] context_notes is on."
-        ));
-    }
-    let (target, selector) = super::read_selector::split_uri_and_selector(&params.file_path)?;
-    // The scheme is matched case-insensitively, exactly as the dispatch that
-    // routed here did.
-    let scheme = "history://";
-    let requested = target
-        .get(..scheme.len())
-        .filter(|prefix| prefix.eq_ignore_ascii_case(scheme))
-        // A byte slice of a longer string can split a character, and a URL
-        // that does can only be malformed anyway.
-        .and_then(|_| target.get(scheme.len()..))
-        .ok_or_else(|| {
-            anyhow::anyhow!("Only history://current and history://<session-id> are supported, got: {target}")
-        })?;
-    let session_id = if requested.eq_ignore_ascii_case("current") {
-        ctx.session_id.clone()
-    } else {
-        requested.to_string()
+fn classify_file(path: &Path) -> FileKind {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return FileKind::Text;
     };
-
-    let explicit_range =
-        params.start_line.is_some() || params.end_line.is_some() || params.offset.is_some() || params.limit.is_some();
-    if !matches!(selector, Selector::None) && explicit_range {
-        return Err(anyhow::anyhow!(
-            "Use either a path selector (path:N-M) or start_line/end_line/offset/limit, not both."
-        ));
-    }
-
-    let unavailable = || anyhow::anyhow!("No stored history for this session yet.");
-    let session = crate::session::Session::load(&session_id).map_err(|_| unavailable())?;
-    // One rule decides who may read another session's records: the same spawn
-    // tree boundary a consult fork uses, applied here to stored transcripts.
-    if session_id != ctx.session_id {
-        crate::session_scope::ensure_visible(&ctx.session_id, &session)?;
-    }
-    let stored = session.history_messages().map_err(|_| unavailable())?;
-    if stored.is_empty() {
-        return Err(unavailable());
-    }
-
-    let text = render_stored_history(&stored);
-    let (mut output, more, last_line) = if matches!(selector, Selector::None) {
-        let range = normalize_read_range(params)?;
-        let rendered = render_range(&text, range.offset, range.limit, false);
-        let more = rendered.more.then(|| {
-            let hint = match range.style {
-                ReadRangeStyle::OffsetLimit => format!("offset={}", rendered.last_line),
-                ReadRangeStyle::StartEnd => format!("start_line={}", rendered.last_line + 1),
-            };
-            format!(
-                "\n... {} more lines (use {} to continue)\n",
-                rendered.total_lines - rendered.last_line,
-                hint
-            )
-        });
-        (rendered.body, more, rendered.last_line)
-    } else {
-        let rendered = render_with_selector(&text, &selector, false)?;
-        let more = rendered.more.then(|| {
-            format!(
-                "\n\n[{} more lines in file. Use :{} to continue]",
-                rendered.total_lines - rendered.last_line,
-                rendered.last_line + 1
-            )
-        });
-        (rendered.body, more, rendered.last_line)
-    };
-    if let Some(more) = more {
-        output.push_str(&more);
-    }
-    if output.is_empty() {
-        output.push_str(&format!("(no messages at or after line {last_line})"));
-    }
-
-    Ok(ToolOutput::new(output).with_title(if session_id == ctx.session_id {
-        "history://current".to_string()
-    } else {
-        format!("history://{session_id}")
-    }))
-}
-
-/// Plain-text rendering of the stored transcript.
-///
-/// Each message becomes `## {role} #{index}`, its text blocks verbatim, tool
-/// calls as `→ {name} {compact json input}`, and tool results as
-/// `← {first 2000 chars}`. Reasoning and provider-native blocks are dropped:
-/// they are not something a model can act on when re-reading its own history.
-fn render_stored_history(messages: &[crate::session::StoredMessage]) -> String {
-    let mut out = String::new();
-    for (index, message) in messages.iter().enumerate() {
-        if index > 0 {
-            out.push('\n');
-        }
-        let role = match message.role {
-            crate::message::Role::User => "user",
-            crate::message::Role::Assistant => "assistant",
-        };
-        out.push_str(&format!("## {role} #{}\n", index + 1));
-        for block in &message.content {
-            match block {
-                crate::message::ContentBlock::Text { text, .. } => {
-                    out.push_str(text);
-                    out.push('\n');
-                }
-                crate::message::ContentBlock::ToolUse { name, input, .. } => {
-                    let input = serde_json::to_string(input).unwrap_or_default();
-                    out.push_str(&format!("→ {name} {input}\n"));
-                }
-                crate::message::ContentBlock::ToolResult { content, .. } => {
-                    let preview: String = content.chars().take(2000).collect();
-                    out.push_str(&format!("← {preview}\n"));
-                }
-                _ => {}
-            }
-        }
-    }
-    out
-}
-
-fn read_agent_url(params: &ReadInput, ctx: &ToolContext) -> Result<ToolOutput> {
-    if params.offset.is_some()
-        || params.start_line.is_some()
-        || params.end_line.is_some()
-        || params.limit.is_some()
-        || params.hashline
-    {
-        return Err(crate::agent_result_cache::AgentUrlError::RangeNotApplicable.into());
-    }
-    let rest = crate::agent_result_cache::strip_scheme(&params.file_path)
-        .ok_or_else(|| anyhow::anyhow!("not an agent:// path: {}", params.file_path))?;
-    let text = crate::agent_result_cache::read(rest, &ctx.session_id)?;
-    Ok(ToolOutput::new(text).with_title(params.file_path.clone()))
-}
-
-fn has_binary_extension(path: &Path) -> bool {
-    let Some(ext) = path.extension() else {
-        return false;
-    };
-    let ext = ext.to_string_lossy().to_lowercase();
-    let binary_exts = [
-        "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "exe", "dll",
-        "so", "dylib", "o", "a", "class", "pyc", "wasm", "mp3", "mp4", "avi", "mov", "mkv", "flac", "ogg", "wav",
+    const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff"];
+    const BINARY_EXTS: &[&str] = &[
+        "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "exe", "dll", "so", "dylib", "o", "a", "class", "pyc", "wasm",
+        "mp3", "mp4", "avi", "mov", "mkv", "flac", "ogg", "wav",
     ];
-    binary_exts.contains(&ext.as_str())
+    if IMAGE_EXTS.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)) {
+        FileKind::Image
+    } else if ext.eq_ignore_ascii_case("pdf") {
+        FileKind::Pdf
+    } else if BINARY_EXTS.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)) {
+        FileKind::Binary
+    } else {
+        FileKind::Text
+    }
 }
 
-fn is_binary_file(path: &Path) -> bool {
-    // Check by extension first (no I/O needed)
-    if has_binary_extension(path) {
-        return true;
-    }
+enum LocalTextOutcome {
+    Binary,
+    Text(String),
+}
 
-    // Read only the first 8KB to check for binary content (not the entire file)
-    use std::io::Read;
-    if let Ok(mut file) = std::fs::File::open(path) {
-        let mut buf = [0u8; 8192];
-        if let Ok(n) = file.read(&mut buf)
-            && n > 0
-        {
-            let null_count = buf[..n].iter().filter(|&&b| b == 0).count();
-            return null_count > n / 10;
+async fn read_local_text_or_binary(path: &Path, requested: &str) -> Result<LocalTextOutcome> {
+    let owned_path = path.to_path_buf();
+    let outcome = tokio::task::spawn_blocking(move || read_local_text_or_binary_sync(&owned_path)).await?;
+    match outcome {
+        Ok(outcome) => Ok(outcome),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(file_not_found(requested, path)),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn read_local_text_or_binary_sync(path: &Path) -> std::io::Result<LocalTextOutcome> {
+    use std::io::Read as _;
+
+    let mut file = std::fs::File::open(path)?;
+    let hint = match file.metadata() {
+        Ok(meta) => usize::try_from(meta.len()).unwrap_or(0),
+        Err(_) => 0,
+    };
+    let initial_cap = if hint > 0 && hint < 8192 { hint + 1 } else { 8192 };
+    let mut bytes = Vec::with_capacity(initial_cap);
+    (&mut file).take(8192).read_to_end(&mut bytes)?;
+    if bytes.is_empty() {
+        return Ok(LocalTextOutcome::Text(String::new()));
+    }
+    if bytes.iter().filter(|&&b| b == 0).count() > bytes.len() / 10 {
+        return Ok(LocalTextOutcome::Binary);
+    }
+    if bytes.len() == 8192 {
+        if hint > 8192 {
+            bytes.reserve(hint - 8192 + 1);
         }
+        file.read_to_end(&mut bytes)?;
     }
-
-    false
+    let text = String::from_utf8(bytes)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))?;
+    Ok(LocalTextOutcome::Text(text))
 }
 
 fn file_not_found(requested: &str, path: &Path) -> anyhow::Error {
@@ -973,16 +834,13 @@ fn find_similar_files(path: &Path) -> Vec<String> {
     suggestions
 }
 
-/// Check if a file is an image based on extension
-fn is_image_file(path: &Path) -> bool {
-    if let Some(ext) = path.extension() {
-        let ext = ext.to_string_lossy().to_lowercase();
-        matches!(
-            ext.as_str(),
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff"
-        )
+fn format_file_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} bytes")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
-        false
+        format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
     }
 }
 
@@ -992,20 +850,10 @@ fn is_image_file(path: &Path) -> bool {
 fn handle_image_file(path: &Path, file_path: &str) -> Result<ToolOutput> {
     let data = std::fs::read(path)?;
     let file_size = data.len() as u64;
-
-    let dimensions = get_image_dimensions_from_data(&data);
-
-    let dim_str = dimensions
-        .map(|(w, h)| format!("{}x{}", w, h))
+    let dim_str = get_image_dimensions_from_data(&data)
+        .map(|(w, h)| format!("{w}x{h}"))
         .unwrap_or_else(|| "unknown".to_string());
-
-    let size_str = if file_size < 1024 {
-        format!("{} bytes", file_size)
-    } else if file_size < 1024 * 1024 {
-        format!("{:.1} KB", file_size as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", file_size as f64 / 1024.0 / 1024.0)
-    };
+    let size_str = format_file_size(file_size);
 
     const MAX_IMAGE_SIZE: u64 = 20 * 1024 * 1024;
     let mut output = if file_size <= MAX_IMAGE_SIZE {
@@ -1085,15 +933,6 @@ fn get_image_dimensions_from_data(data: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// Check if a file is a PDF based on extension
-fn is_pdf_file(path: &Path) -> bool {
-    if let Some(ext) = path.extension() {
-        ext.to_string_lossy().to_lowercase() == "pdf"
-    } else {
-        false
-    }
-}
-
 /// Context budget for extracted PDF text, which is not on disk to re-read.
 #[cfg(feature = "pdf")]
 const PDF_OUTPUT_BUDGET_BYTES: usize = 64 * 1024;
@@ -1101,17 +940,7 @@ const PDF_OUTPUT_BUDGET_BYTES: usize = 64 * 1024;
 /// Handle reading a PDF file - extract text content
 #[cfg(feature = "pdf")]
 fn handle_pdf_file(path: &Path, file_path: &str, session_id: &str) -> Result<ToolOutput> {
-    // Get file metadata
-    let metadata = std::fs::metadata(path)?;
-    let file_size = metadata.len();
-
-    let size_str = if file_size < 1024 {
-        format!("{} bytes", file_size)
-    } else if file_size < 1024 * 1024 {
-        format!("{:.1} KB", file_size as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", file_size as f64 / 1024.0 / 1024.0)
-    };
+    let size_str = format_file_size(std::fs::metadata(path)?.len());
 
     // Extract text from PDF
     match horon_agent_pdf::extract_text(path) {
@@ -1157,16 +986,7 @@ fn handle_pdf_file(path: &Path, file_path: &str, session_id: &str) -> Result<Too
 /// Handle reading a PDF file when PDF support is not compiled in.
 #[cfg(not(feature = "pdf"))]
 fn handle_pdf_file(path: &Path, file_path: &str, _session_id: &str) -> Result<ToolOutput> {
-    let metadata = std::fs::metadata(path)?;
-    let file_size = metadata.len();
-
-    let size_str = if file_size < 1024 {
-        format!("{} bytes", file_size)
-    } else if file_size < 1024 * 1024 {
-        format!("{:.1} KB", file_size as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", file_size as f64 / 1024.0 / 1024.0)
-    };
+    let size_str = format_file_size(std::fs::metadata(path)?.len());
 
     Ok(ToolOutput::new(format!(
         "PDF: {} ({})\nPDF text extraction is not available in this build. Rebuild with the `pdf` feature enabled to extract text.",

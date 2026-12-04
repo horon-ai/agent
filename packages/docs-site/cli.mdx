@@ -100,7 +100,7 @@ and a session a running daemon has open is refused.
 | `horon skills ...` | List skills with their provenance, or install one from an approved source. |
 | `horon mcp list` | Configured MCP servers and their local authentication state, without connecting (refused under `HORON_AGENT_HOSTING_MODE=shared-worker` with `HOSTED_POLICY`, exit `1`). `test <server>`, `login <server>` and `logout <server>` manage one remote server's OAuth credentials; the bare `horon mcp` prints its usage because it needs a subcommand. |
 | `horon memory list\|search\|export\|import\|stats` | Stored memories: list them by scope and tag, search, export (masking recognizable credentials and writing `0o600` with `O_NOFOLLOW`), import a JSON file, or print statistics. |
-| `horon preview <read\|agentgrep\|websearch> <json>` | Run one read-only built-in locally without a model or session. |
+| `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only built-in locally without a model or session. |
 | `horon diagnostics <files...>` | List language-server diagnostics before edits, or delegate selected ones (`--select` with `--delegate`). |
 | `horon config show [--json] \| check [--json]` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, or an unknown `[provider] default_provider`. |
 | `horon images ...` | List generated images of a session or copy one (read-only). |

@@ -219,9 +219,9 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
   `CORE_DISCOVERABLE_TOOLS` plus `toolbox`, and `irc`, `checkpoint`, and `rewind`
   join through their own switches. A `core` session sends eleven of them eagerly
   (`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`,
-  `bg`, `websearch`, `webfetch`) plus `toolbox`, and `eval` when a Python
+  `wait`, `web_search`, `webfetch`) plus `toolbox`, and `eval` when a Python
   interpreter is on PATH. It names the rest in the system prompt, and the model
-  reaches them through `toolbox` (`packages/docs-site/reference/runtime/tools.mdx`). `skill_manage` and
+  reaches them through `toolbox` (`packages/docs-site/reference/runtime/tools.mdx`). `manage_skill` and
   `mcp` stay registered. An SDK-driven session keeps `session_search` and
   `swarm` off unless its `enabled` list names them. `horon-agent acp` is the
   exception to the default: with no explicit profile it applies
@@ -267,7 +267,8 @@ Boundaries, each with the gate that enforces it:
 |---|---|---|
 |Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`)|`core`|`full`, `acp`, `minimal`/`lite`, `none`|
 |`[acp] profile`|`standard`|`extended`, `full`|
-|`[tools] redo`, `hashline_edit`|`true`|`false` removes the tool|
+|`[tools] redo`|`true`|`false` removes the tool|
+|`[tools] edit_mode`|`hashline` (`edit` advertises anchored `ops`; `read` prints anchors by default)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE` overrides it for one process. With `edit_mode` unset, a legacy `hashline_edit = false`, `disabled = ["hashline_edit"]` or `load_mode` `off` selects `replace`. `edit` accepts both forms in either mode|
 |`[tools] ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`|`true`|`false` removes the tool|
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
@@ -278,6 +279,7 @@ Boundaries, each with the gate that enforces it:
 |`[features] turn_recovery`|`conservative`|`aggressive`, `off`|
 |`[features] foreign_rules`, `stream_rules`, `repeat_guard`|`false`|`true`|
 |`[features] effort_keywords`|`true`|`false`|
+|`[agents] swarm_delegation`|`auto` (workload-based automatic `swarm` delegation in root sessions outside `/effort swarm*`)|`eager`, `off`; `HORON_AGENT_SWARM_DELEGATION` overrides it for one process|
 |`[prewalk] enabled`|`false`|`true`, which then requires `into` (a model id or `role:<name>`) that passes config validation|
 |`[storage] sync`|`full`|`fast`; `HORON_AGENT_STORAGE_SYNC` overrides it for one process, and an unknown value falls back to `full` with one warning|
 |`[features] pricing_refresh`|`false`|`true`; `HORON_AGENT_PRICING_REFRESH=1` or `0` overrides it for one process|

@@ -265,6 +265,8 @@ pub struct App {
     /// cycle from asking again on every press and from treating "not read yet"
     /// as "the harness lists nothing".
     model_catalog_loaded: bool,
+    /// Bumped whenever `model_catalog` is replaced or cleared.
+    model_catalog_generation: u64,
     /// The direction a cycle press asked for while the catalog was unread.
     ///
     /// The first press reads the list and waits for it; the walk then follows
@@ -459,6 +461,7 @@ pub struct App {
 impl App {
     /// A connected app.
     pub fn new(description: String, events: Receiver<Incoming>) -> Self {
+        let horon_home = horon_agent_sdk::user_horon_agent_home();
         Self {
             transcript: Transcript::new(),
             // In memory until `run` gives the client the file it owns: a test
@@ -503,6 +506,7 @@ impl App {
             model_shortlist_skipped: Vec::new(),
             model_catalog: Vec::new(),
             model_catalog_loaded: false,
+            model_catalog_generation: 0,
             model_cycle_pending: None,
             catalog_wanted: false,
             catalog_requested: false,
@@ -546,8 +550,8 @@ impl App {
             background_jobs: Vec::new(),
             settings: Settings::defaults(),
             daemon_settings: crate::settings::DaemonSettings::default(),
-            themes_dir: horon_agent_sdk::user_horon_agent_home().join("themes"),
-            artifacts_dir: horon_agent_sdk::user_horon_agent_home().join("artifacts"),
+            themes_dir: horon_home.join("themes"),
+            artifacts_dir: horon_home.join("artifacts"),
             overlay: None,
             side: None,
             info: None,
@@ -570,108 +574,12 @@ impl App {
     /// process exits non-zero once it has been drawn.
     pub fn failure(message: &str) -> Self {
         let (_sender, receiver) = mpsc::channel();
-        Self {
-            transcript: Transcript::new(),
-            notes: crate::notes::NoteStore::memory(),
-            note_keys: Default::default(),
-            todos: Default::default(),
-            input: Input::new(),
-            history: History::new(),
-            prompt: None,
-            waiting_prompts: VecDeque::new(),
-            banner: Some(message.to_string()),
-            running: false,
-            exit_code: 1,
-            pending_turn: false,
-            queue: Vec::new(),
-            in_flight: None,
-            disconnected: true,
-            resend_held: false,
-            viewport_height: None,
-            repaint_requested: false,
-            scroll: Scroll::new(),
-            // Placeholder until the settings resolve: the terminal is not
-            // captured yet, and `refresh_settings` decides from the registry's
-            // default once the files are read.
-            mouse_scroll: false,
-            // Off unless a settings layer asks for it: a window named after its
-            // session is what every setup saw before the key existed.
-            title_state: false,
-            work_notes: crate::work_notes::WorkNotes::default(),
-            description: "not connected".to_string(),
-            events: receiver,
-            model: None,
-            provider: None,
-            reasoning_effort: None,
-            effort_requested: None,
-            effort_after_turn: None,
-            model_after_turn: None,
-            model_requested: None,
-            model_shortlist: Vec::new(),
-            model_shortlist_source: Vec::new(),
-            model_shortlist_skipped: Vec::new(),
-            model_catalog: Vec::new(),
-            model_catalog_loaded: false,
-            model_cycle_pending: None,
-            catalog_wanted: false,
-            catalog_requested: false,
-            steer_pending: None,
-            steer_left_behind: VecDeque::new(),
-            session_status: None,
-            session_id: None,
-            session_title: None,
-            new_session_pending: false,
-            fork_origin: None,
-            fork_pending: None,
-            cwd: None,
-            workspace_is_local: false,
-            workspace_known: true,
-            path_cycle: None,
-            mention_index: None,
-            home: crate::recording::home_directory(),
-            tokens: None,
-            throughput: crate::statusline::Throughput::default(),
-            capacity: None,
-            usage: None,
-            cost: None,
-            resources: Default::default(),
-            statusline: Layout::default(),
-            status_separator: None,
-            theme: Theme::default(),
-            symbols: Symbols::default(),
-            bindings: Bindings::default(),
-            motion: Motion::default(),
-            motion_frame: 0,
-            slash: crate::help::SlashPopup::new(),
-            attachments: crate::attachments::Attachments::default(),
-            selection: None,
-            pane: crate::selection::Geometry::default(),
-            suggestions: Suggestions::new(),
-            suggestions_enabled: false,
-            commands: Registry::default(),
-            skills: Vec::new(),
-            package_send: None,
-            background_jobs: Vec::new(),
-            settings: Settings::defaults(),
-            daemon_settings: crate::settings::DaemonSettings::default(),
-            themes_dir: horon_agent_sdk::user_horon_agent_home().join("themes"),
-            artifacts_dir: horon_agent_sdk::user_horon_agent_home().join("artifacts"),
-            overlay: None,
-            side: None,
-            info: None,
-            picker: None,
-            pins: pins::SessionPins::default(),
-            pending_change: None,
-            terminal_signals: crate::progress::Options::default(),
-            outcome: None,
-            commit_review: None,
-            pending_copy: None,
-            recorder: None,
-            voice: crate::voice::Voice::new(),
-            replay: None,
-            record_scan: (0, 0),
-            record_generation: 0,
-        }
+        let mut app = Self::new("not connected".to_string(), receiver);
+        app.banner = Some(message.to_string());
+        app.running = false;
+        app.exit_code = 1;
+        app.disconnected = true;
+        app
     }
 
     /// Ask for the screen to be painted again in full.
@@ -1014,6 +922,7 @@ impl App {
                     if self.provider.as_deref() != Some(provider.as_str()) {
                         self.model_catalog.clear();
                         self.model_catalog_loaded = false;
+                        self.model_catalog_generation = self.model_catalog_generation.wrapping_add(1);
                         self.catalog_requested = false;
                         self.model_shortlist_skipped.clear();
                     }

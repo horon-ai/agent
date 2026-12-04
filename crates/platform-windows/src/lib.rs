@@ -181,17 +181,6 @@ impl PlatformAdapter for Adapter {
         cmd.spawn()
     }
 
-    fn spawn_background_consoleless(cmd: &mut Command) -> io::Result<Child> {
-        // Same flags as the SDK has always used for the runtime it launches: a
-        // new process group keeps the host's Ctrl+C or exit from reaching the
-        // daemon, and `CREATE_NO_WINDOW` keeps the console hidden.
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
-
-        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
-        cmd.spawn()
-    }
-
     fn reap_detached(child: Child) {
         // Closing the process handle is sufficient on Windows. Unlike Unix,
         // the child does not need to be waited on to avoid a zombie process.

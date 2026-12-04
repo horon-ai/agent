@@ -398,9 +398,10 @@ fn grouping_fills_a_group_to_ten_before_it_starts_another() {
 #[tokio::test]
 async fn the_network_cap_counts_aliased_network_names() {
     // A provider alias resolves to the same paid network tool, so five aliased
-    // calls must split at four exactly like five canonical ones.
+    // calls must split at four exactly like five canonical ones. The calls use
+    // the namespaced old name, which resolves to `web_search`.
     let registry = registry_with(vec![FakeTool {
-        name: "websearch",
+        name: "web_search",
         effects: ToolEffects::read().union(ToolEffects::network()),
         behavior: Behavior::EchoCallId,
     }])

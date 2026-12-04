@@ -7,15 +7,15 @@ description: The open default tool surface, three loading tiers, deferred loadin
 
 The default `core` profile reaches every built-in tool. Its allow-list is the
 eighteen `CORE_TOOLS` (`bash`, `read`, `write`, `edit`, `replace`,
-`apply_patch`, `agentgrep`, `ls`, `webfetch`, `websearch`, `skill_manage`,
+`apply_patch`, `agentgrep`, `ls`, `webfetch`, `web_search`, `manage_skill`,
 `mcp`, `monitor`, `undo`, `ask`, `todo`, `session_search`, `swarm`) plus
-`CORE_DISCOVERABLE_TOOLS` (`eval`, `bg`, `batch`, `memory`, `goal`, `lsp`,
-`ast_grep`, `ast_edit`, `redo`, `hashline_edit`, `context_notes`, `codemode`
+`CORE_DISCOVERABLE_TOOLS` (`eval`, `wait`, `batch`, `memory`, `goal`, `lsp`,
+`ast_grep`, `ast_edit`, `redo`, `context_notes`, `codemode`
 and the rest) plus `toolbox`; `irc`, `checkpoint` and `rewind` join through
 their switches. A switch set to `false` removes its tool.
 
 Eleven of them are sent eagerly with schemas in every session (`read`, `write`,
-`edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `bg`, `websearch`,
+`edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `wait`, `web_search`,
 `webfetch`), and `eval` joins them when a Python interpreter is on `PATH`,
 because sessions call them often. Every other tool is named in a system-prompt
 index and reached through `toolbox`, which keeps the first request small and
@@ -72,8 +72,9 @@ restore rebuilds it.
 
 ## Edit safety
 
-- A journal backs `undo` for file edits; `redo` and hashline anchors are on by
-  default (`[tools] redo`, `[tools] hashline_edit`).
+- A journal backs `undo` for file edits; `redo` is on by default
+  (`[tools] redo`), and `edit` takes hashline anchors by default
+  (`[tools] edit_mode = "hashline"`; `replace` selects exact-text edits).
 - `apply_patch` is the multi-file patch tool; `replace` is the single-string edit.
 - Tool output over the condense threshold is summarized rather than dropped, and
   `read` deduplicates content it has already returned in the session.
@@ -85,7 +86,7 @@ credentials (under `HORON_AGENT_HOSTING_MODE=shared-worker`, `horon mcp list`
 is refused with `HOSTED_POLICY` and exit `1`). Everything external comes in over MCP. Project-local MCP config is
 skipped until its digest is trusted (`--trust-workspace` records the decision).
 
-Skills are read through `skill://` and managed with `skill_manage`; the workspace
+Skills are read through `skill://` and managed with `manage_skill`; the workspace
 convention is `.horon/skills/<name>/SKILL.md`. A skill read returns the whole
 `SKILL.md` without line numbers in one call.
 

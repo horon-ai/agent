@@ -31,7 +31,7 @@ memory = "essential"
 
 ### Default layout
 
-- The eleven tools in `ESSENTIAL_TOOLS` (`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `bg`, `websearch`, `webfetch`) are `essential` in every profile (`config.rs` `ESSENTIAL_TOOLS`). Almost every coding turn touches them, so their schemas stay in the cached prefix.
+- The eleven tools in `ESSENTIAL_TOOLS` (`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `wait`, `web_search`, `webfetch`) are `essential` in every profile (`config.rs` `ESSENTIAL_TOOLS`). Almost every coding turn touches them, so their schemas stay in the cached prefix.
 - The default surface is open. `CORE_TOOLS` holds the eighteen tools that have always been reachable, and `CORE_DISCOVERABLE_TOOLS` adds every other built-in tool this build constructs (`config.rs` `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`). The `core` allow-list is those two lists plus `toolbox`; `irc`, `checkpoint` and `rewind` join through their own switches. Each tool is still gated by the switch that registers it, by `[tools] disabled`, and by `[tools.load_mode]`, so any one of them can be removed alone.
 - A `core` session becomes a listing session under three conditions: the profile is the untouched default `core`, no allow-list is given explicitly, and `toolbox` is reachable (`crates/app-core/src/agent.rs` `build_base`, `config.rs` `ToolConfig::toolbox_reachable`). That session sends only the eleven tools and `toolbox` with schemas. Every other reachable tool becomes `discoverable` and is named in the index, including `irc`, `checkpoint` and `rewind` when their switches are on (`config.rs` `ToolLoadTiers::tier`).
 - `eval` is the one conditional eager tool: a listing `core` session sends its schema only when a Python interpreter is on an absolute `PATH` entry (`crates/app-core/src/agent.rs` `build_base`, `crates/app-core/src/tool/eval.rs` `interpreter_on_path`). The PATH scan reads metadata only, never starts a process, and is cached for the life of the process. Without one, `eval` stays listed in the index, and a cell that runs reports that Python 3.10 or later is missing.
@@ -89,7 +89,7 @@ In a listing `core` daemon, listed tools such as `replace`, `webfetch`, and `ask
 
 #### Hosted search
 
-Model requests go straight to the endpoint the profile's `type` names, and no wire carries hosted tools in the body, so nothing attaches OpenAI's hosted `web_search`. `websearch` works only as a local tool.
+Model requests go straight to the endpoint the profile's `type` names, and no wire carries hosted tools in the body, so nothing attaches OpenAI's hosted `web_search` tool. horon-agent's own `web_search` (called `websearch` before it took the name other agents use, which still resolves to it) is a local tool that runs the engines under `[websearch]`.
 
 ### Why the default surface is open
 
@@ -267,7 +267,7 @@ result, described in `packages/docs-site/reference/protocol/harness-api.mdx`.
 
 ## Edit safety
 
-A tool that writes a file records before and after snapshots of that call's changes in the edit journal once the write succeeds. `undo` reverts the most recent unit, and `redo` re-applies the unit the last `undo` removed. `read`'s hashline anchors and `hashline_edit` tag line contents so an edit can name target lines. This document describes the scope and limits of that behaviour in the current tree.
+A tool that writes a file records before and after snapshots of that call's changes in the edit journal once the write succeeds. `undo` reverts the most recent unit, and `redo` re-applies the unit the last `undo` removed. `read`'s hashline anchors tag line contents so an `edit` call in its hashline form can name target lines. This document describes the scope and limits of that behaviour in the current tree.
 
 ### The journal
 
@@ -324,15 +324,16 @@ The Codex envelope (`*** Begin Patch`) is preflighted the same way (`crates/app-
 
 ### hashline anchors
 
-Passing `hashline: true` to `read` prefixes each line with `{line:>5}#{tag}:{body}` (`crates/app-core/src/tool/read.rs:165`). The tag is the first two bytes of the line's SHA-256 written as four lowercase hex digits (`crates/edit-safety/src/hashline.rs:27` `tag_for`). A 16-bit value is not a cryptographic commitment; it is a cheap marker for the line the model read.
+`read` prefixes each line with `{line:>5}#{tag}:{body}` when the call passes `hashline: true`, or omits `hashline` while `[tools] edit_mode` is `hashline`, the default (`crates/app-core/src/tool/read.rs:64` `ReadInput::hashline`). The tag is the first two bytes of the line's SHA-256 written as four lowercase hex digits (`crates/edit-safety/src/hashline.rs:27` `tag_for`). A 16-bit value is not a cryptographic commitment; it is a cheap marker for the line the model read.
 
 - A line longer than 2000 bytes is cut and receives the `----` tag (`read_selector.rs:15` `MAX_LINE_LEN`). That anchor names no content, so it cannot be used for an edit.
-- `hashline_edit` is registered when `[tools] hashline_edit = true`, which is the default. A `core` session reaches it through `toolbox`; `[tools.load_mode] hashline_edit = "essential"` sends it eagerly instead.
-- Input is `file_path` plus an `ops` array. Each op has `start_anchor`, an optional `end_anchor`, and `new_text`.
+- Hashline editing is a form of `edit`, not a tool of its own. `[tools] edit_mode` (`hashline` by default, or `replace`; `HORON_AGENT_EDIT_MODE` for one process) picks the schema and description `edit` is sent with (`crates/base/src/config/edit_mode.rs` `ToolConfig::edit_mode`). With `edit_mode` unset, a legacy `hashline_edit = false`, `disabled = ["hashline_edit"]` or `[tools.load_mode] hashline_edit = "off"` selects `replace`, and none of them removes `edit`.
+- `edit` accepts both forms in either mode: a call that fills `ops`, `move_to` or `delete` takes the hashline path, one that fills `old_string`, `new_string` or `edits` takes exact replacement, and one that fills both is refused (`crates/app-core/src/tool/edit_form.rs` `call_form`). A call to the former name `hashline_edit` resolves to `edit` (`crates/tool-types/src/lib.rs` `resolve_tool_name`), so stored sessions replay unchanged.
+- Hashline input is `file_path` plus an `ops` array. Each op has `start_anchor`, an optional `end_anchor`, and `new_text`.
 - `ops` may be omitted when the call names a file-level effect: `delete: true` removes the file, and `move_to: "<path>"` writes the file's final content to that path and then removes the source. Both run after any line ops, in the same call and the same mutation unit, so one `undo` restores the old content and the old path.
 - A move refuses an existing destination instead of overwriting it; `apply_patch` remains the way to replace a destination deliberately. `move_to` and `delete` cannot be combined. An empty `move_to` or `end_anchor` (`""` or only spaces) is read as omitted.
 - The path policy and the generated-file guard apply to the source and to the move destination, and `delete` also passes the protected-path check.
-- Every anchor is checked against the current on-disk content first. One stale anchor refuses the whole call and writes nothing (`crates/app-core/src/tool/hashline_edit.rs:249` `resolve_ops`).
+- Every anchor is checked against the current on-disk content first. One stale anchor refuses the whole call and writes nothing (`crates/app-core/src/tool/hashline_edit.rs:242` `resolve_ops`).
 - Line numbers start at 1, spans move downward only, and overlapping spans are refused.
 - An empty `new_text` deletes the span. A single trailing newline counts as a separator rather than content.
 - The write path matches `edit`: per-path locking, one mutation unit, and the same file-touch events.
@@ -424,7 +425,7 @@ When `write` creates a new file whose content starts with `#!`, it also grants t
 - Permissions change only on creation. Overwriting an existing file keeps that file's mode, because the owner set the mode and this call changed only the content.
 - The target mode is the creation mode plus the execute bit. The creation mode is `0o666 & !umask`, so the execute bit is added only for readable classes. With umask 022, 644 becomes 755; with 077, 600 becomes 700 (`script_mode`).
 - `umask()` is never called. That value is process-wide and would race another thread creating a file. Instead the mode of the just-created file is read and the execute bit is computed from it.
-- It applies to creation only. Content written to the ACP client buffer does not exist on disk, so no execute bit is touched, and `edit`, `apply_patch`, and `hashline_edit` are unchanged.
+- It applies to creation only. Content written to the ACP client buffer does not exist on disk, so no execute bit is touched, and `edit` and `apply_patch` are unchanged.
 - The result body gains a sentence saying the file was made executable. It is absent when permissions were not changed.
 - Windows has no execute bit, so nothing happens. The same-named function under `#[cfg(not(unix))]` returns `false`.
 
@@ -445,11 +446,11 @@ The `todo` tool accepts `blocked` as a status. Writing a task that cannot procee
 
 Set `run_in_background: true` and `notify_pattern` to receive matching stdout or stderr lines from a finite `bash` call while it runs. Use a Rust regex of at most 512 bytes. The tool rejects invalid patterns, foreground calls with a pattern, and patterns on named services before starting a process.
 
-The session that launched the job receives up to 20 matching lines. Each notice identifies the job and its output stream. A last line without a newline is eligible. The output remains available through `bg action=output`, and `notify` still controls the separate completion notice. These live notices do not wake the model.
+The session that launched the job receives up to 20 matching lines. Each notice identifies the job and its output stream. A last line without a newline is eligible. The output remains available through `wait action=output`, and `notify` still controls the separate completion notice. These live notices do not wake the model.
 
 ## Waiting on background work
 
-`bg action=wait` blocks on background tasks. Two optional flags widen it to other events, and a call that sets neither keeps the behaviour it always had (`crates/app-core/src/tool/bg_wait.rs`).
+`wait action=wait` blocks on background tasks. Two optional flags widen it to other events, and a call that sets neither keeps the behaviour it always had (`crates/app-core/src/tool/bg_wait.rs`).
 
 - `children: true` wakes when one of this session's child agents finishes. A child is reported once per daemon process: a delivered-once ledger keyed by parent and child stops a second wait from repeating it, and the result points at `agent://<session_id>` for the body.
 - `messages: true` wakes when a peer (IRC) message is queued for this session. It needs `[tools] irc = true` and a live bus, the same preconditions `irc wait` has; without them the flag changes nothing.
@@ -580,6 +581,13 @@ Where skills come from and what happens when names collide is in the "Skills" se
 - The name is resolved against this session's effective list, which is user skills plus the skills in that session's working folder, so project skills from another repository are invisible.
 - The path is canonicalized and must lie inside the canonical skill folder. `..`, absolute paths, and outward symlinks fail with `skill:// path resolves outside the skill directory`. An unknown skill fails with `skill:// names no installed skill: <name>. Available: <names>` (the first 40 names, sorted), so the next call can use a real name without listing skills first.
 
+### `read rule://`
+
+- `rule://<name>` returns the body of an active native markdown rule (`RuleRegistry::load_for_session` for the session's working folder and `main` or `sub` role; see the "Rules" section of [`PROMPT.md`](/reference/runtime/prompt)). The result starts with `## Rule: <name>` and `Source: <path>`, and frontmatter is dropped.
+- Without a selector or explicit range, `read rule://<name>` returns the whole body without line numbers (`:raw` rendering within the 256 KiB read budget). Line selectors (`rule://rust-style:1-20`) and `start_line`/`end_line`/`offset`/`limit` page with line numbers like a file read.
+- `rule://` accepts only `<name>`. A reference containing `/`, `\`, or `..` fails with `rule:// does not accept subpaths: <ref>; use rule://<name>`, and an empty name fails with `rule:// needs a rule name, as in rule://<name>`. An unknown or inactive rule fails with `rule:// names no active rule: <name>. Available: <names>` (up to 40 sorted active names, or `No rules are active.` when none apply, such as under `--no-rules`).
+- Reading `rule://<name>` records `rule://<name>` in the session's rule-injection cache (`nested_agents::mark_rule_injected`), which shares the 64-session dedupe table with automatic `<project-rule path="rule://<name>">` glob attachment on `read`, `edit`, `hashline_edit`, `write`, and `apply_patch`. Reading a rule first skips attaching its body again when a matching file is touched later in the same session.
+
 ### `read horon://`
 
 - The repository's `docs/` folder is the agent-facing documentation compiled into the binary, read at `horon://<path>` with `docs/` as the root: `docs/tools.md` is `horon://tools.md` and the index is `horon://README.md`. `.md` and letter case may be left out (`horon://Tools`), and a reference that still spells `docs/` resolves too. This developer reference is not bundled.
@@ -589,11 +597,11 @@ Where skills come from and what happens when names collide is in the "Skills" se
 
 ### Relationship to path policy
 
-The path-denial policy (`path_policy`) never treats the literal `skill://` as a working-folder path. Instead it applies the existing denial rules to the real file that `skill://<name>/<path>` names, so a file the policy blocks cannot be read through a skill path either. In a session whose policy blocks everything outside the working folder, a sub-file of a user-level skill such as `~/.horon/skills` hits that rule. Such sessions read user-level skills with `skill_manage` (action `load`).
+The path-denial policy (`path_policy`) treats `skill://` and `rule://` (alongside `agent://`, `artifact://`, `history://`, `horon://`, and `memory://`) as local URI schemes rather than working-folder paths or remote URLs. For `skill://<name>/<path>`, the reader applies the existing denial rules to the real file named by `<path>`, so a file the policy blocks cannot be read through a skill path either. In a session whose policy blocks everything outside the working folder, a sub-file of a user-level skill such as `~/.horon/skills` hits that rule; such sessions read user-level skills with `manage_skill` (action `load`). `rule://<name>` accepts no subpaths and resolves only active rules from configured rule sources, so a workspace-only path policy does not block reading an active user-level rule.
 
 ## Managing skills
 
-`create`, `update`, `delete`, and `install` in `skill_manage` touch only skills in the managed directory. Those live at `~/.horon/managed-skills/<name>/SKILL.md`, and a human-written skill with the same name always wins. So none of the four actions can edit, delete, or install over a human-written skill.
+`create`, `update`, `delete`, and `install` in `manage_skill` touch only skills in the managed directory. Those live at `~/.horon/managed-skills/<name>/SKILL.md`, and a human-written skill with the same name always wins. So none of the four actions can edit, delete, or install over a human-written skill.
 
 | Action | What it does | When it refuses |
 | --- | --- | --- |
@@ -608,7 +616,7 @@ The path-denial policy (`path_policy`) never treats the literal `skill://` as a 
 
 `{"action": "install", "name": "<endorsed name>"}` installs an endorsed catalog entry from the fixed repository its source names; the model never supplies a command. `{"action": "install", "source": "<git URL or path>", "ref": "<branch, tag, or commit>"}` installs any other skill, and `name` beside `source` chooses one skill inside a repository that holds several. The clone is shallow, lands in a staging directory beside the target, and moves into place with one rename only after its `SKILL.md` parsed and its name validated, so a refused install writes nothing. The name comes from the frontmatter, a description is taken from it as well, and `install-lock.json` in the managed directory records the name, source, requested ref, and resolved commit of every install. The installer lives in `crates/base/src/skill_install.rs`.
 
-From the command line, `horon skills list [--json]` shows each skill with its path and, for an installed one, the source and commit recorded in the install lock. `horon skills install <source> [--ref REF] [--name NAME] --approve` runs the same installer as `skill_manage install`. Without `--approve` nothing is written. It also needs `[tools] managed_skills = true`.
+From the command line, `horon skills list [--json]` shows each skill with its path and, for an installed one, the source and commit recorded in the install lock. `horon skills install <source> [--ref REF] [--name NAME] --approve` runs the same installer as `manage_skill install`. Without `--approve` nothing is written. It also needs `[tools] managed_skills = true`.
 
 A source is accepted only as an `https://`, `ssh://` or `file://` URL, a `user@host:path` remote, or an existing local directory. A leading `-`, a `transport::address` remote such as `ext::`, and unencrypted `http://` or `git://` are refused before any directory is created, so a refused source leaves no partial skill. The clone lands in a staging directory and one rename moves the finished skill into place. No install script runs, and an existing skill is never overwritten. Registry search and publication are not part of this command.
 
@@ -622,7 +630,7 @@ The safety rules for `delete` live in one place, `remove` in `crates/base/src/ma
 
 Refusal text names the source a name belongs to. A skill from a working folder's `.agents/skills`, for example, reads "a project skill from the agents source (\<directory>)". The text is built by reading the skill source table (`SOURCES` in `crates/base/src/skill/sources.rs`), so it never invents a directory the table does not have.
 
-In plan mode every action that writes is refused, `install` included, which additionally declares the network effect for its clone. `skill_manage` declares those effects per action, and the plan-mode gate blocks calls with the write effect before execution. That gate is described in [Tool effects, plan mode, and approval tiers](#tool-effects-plan-mode-and-approval-tiers).
+In plan mode every action that writes is refused, `install` included, which additionally declares the network effect for its clone. `manage_skill` declares those effects per action, and the plan-mode gate blocks calls with the write effect before execution. That gate is described in [Tool effects, plan mode, and approval tiers](#tool-effects-plan-mode-and-approval-tiers).
 
 ## Reading archives and SQLite databases
 
@@ -709,7 +717,7 @@ Memory is stored in the per-user markdown wiki: one markdown page per memory plu
 - `scope` is `project` (default) or `global`, landing in the same stores as `remember`. `all` is a read scope and is refused.
 - The record's category is `lesson`, not `fact`, so recall can surface it as a lesson and rank it above a fact of the same age. `from_extracted` maps `lesson` and `learning` to that category too, so an extracted lesson is no longer folded into `fact`.
 - The text is masked with the same secret rules as saved history before it is stored, and the repeat of an identical lesson reinforces the stored record instead of adding a second one.
-- With `skill` given, `{"action": "create" | "update", "name": "...", "description": "...", "body": "..."}` writes a managed skill through the same code as `skill_manage create`/`update`. `name` is required: a `skill` object without it is reported as "`skill.name` is required" and nothing is written. A skill failure is reported on a second line of the result and never rolls back the lesson: the lesson is already stored. Unlike `skill_manage`, the skills list is not reloaded, so a new skill appears after the next `reload_all` or restart.
+- With `skill` given, `{"action": "create" | "update", "name": "...", "description": "...", "body": "..."}` writes a managed skill through the same code as `manage_skill create`/`update`. `name` is required: a `skill` object without it is reported as "`skill.name` is required" and nothing is written. A skill failure is reported on a second line of the result and never rolls back the lesson: the lesson is already stored. Unlike `manage_skill`, the skills list is not reloaded, so a new skill appears after the next `reload_all` or restart.
 - Authoring a skill still requires `[tools] managed_skills = true`; with it off, the lesson is stored and the result says the skill was not written.
 
 ## Cross-session memory consolidation
@@ -878,7 +886,7 @@ A call given `accept_large_output: true` and `read`'s text files are not condens
 
 Set `[tools] read_default_limit = 300` to change the default page size for `read` without an explicit `limit` or end line. The default is 5,000 lines. Configured values are clamped to 1–5,000. Explicit `limit` values must be `1` or greater (`limit = 0` is refused). Explicit limits, line ranges, and path selectors keep their own behavior. A partial page reports where to continue.
 
-Normal-mode mutating file tools (`write`, `edit`, `apply_patch`, `replace`, `hashline_edit`, `patch`) enforce canonical workspace containment (including granted `--add-dir` roots) across `..` segments and symbolic links, and `webfetch` rejects loopback, private, link-local/metadata, reserved IPs, `.localhost`/`.local`/`.internal` hostnames, and DNS-resolved or redirected private targets.
+Mutating file tools (`write`, `edit`, `apply_patch`, `replace`, `patch`) write outside the working directory in a process that serves its own operator, by absolute path, `..` segments or symbolic links, the same reach `bash` has; the approval mode and `[tools] restricted_paths` decide whether such a call asks first. A hosted process (`HORON_AGENT_HOSTING_MODE` set), or one whose hosting policy failed to resolve, enforces canonical workspace containment (including granted `--add-dir` roots) across `..` segments and symbolic links (`crates/app-core/src/tool/path_policy.rs` `workspace_containment_applies`). `webfetch` rejects loopback, private, link-local/metadata, reserved IPs, `.localhost`/`.local`/`.internal` hostnames, and DNS-resolved or redirected private targets.
 
 ### Markdown heading outlines
 
@@ -902,7 +910,7 @@ Reading a file that was already read in the same session compares content hashes
 
 - When the content matches and the requested lines are inside a range already shown, the body is replaced by one line: `[read: <path> lines a-b are unchanged since your earlier read (tool call <id>) ...]`.
 - When the content changed, the earlier read covered the whole file, and this read also covers the whole file, a unified diff against the earlier read is returned. If the diff is larger than 40% of the file, the whole file is sent. The baseline snapshot is kept only for files up to 1 MiB and is not readable through `artifact://`.
-- `full: true` always sends the body. When the `hashline` format differs from the earlier read, it is rendered again.
+- `full: true` always sends the body. When the `hashline` format differs from the earlier read, it is rendered again. A hashline read of a changed file is sent whole rather than as a diff, because a diff carries no anchors; under the default `edit_mode` that is every read that omits `hashline`.
 - Applying compaction, rewinding or editing the conversation, urgent truncation, aging old results, and ending the session all drop that session's records. The deduplication is only correct while the earlier output is still in the context.
 - Python cell reads bypass these records. Python receives the result directly and decides what to print into the model context.
 
@@ -1105,7 +1113,7 @@ report that replaces the branch, and undo.
 
 ### Preview a read-only tool
 
-`horon preview <read|agentgrep|websearch> '<json input>'` runs one of these three built-ins once, without a model, a session or an approval prompt. The input is the tool's own JSON object, and the tool applies its normal path checks. Output is redacted for credentials and capped at 32 KiB. `--json` returns `tool`, `output`, `truncated` and, for `websearch`, the configured engine order as `backend`; the search endpoint and any key are never shown. Any other tool name is refused.
+`horon preview <read|agentgrep|web_search> '<json input>'` runs one of these three built-ins once, without a model, a session or an approval prompt. The input is the tool's own JSON object, and the tool applies its normal path checks. Output is redacted for credentials and capped at 32 KiB. `--json` returns `tool`, `output`, `truncated` and, for `web_search`, the configured engine order as `backend`; the search endpoint and any key are never shown. Any other tool name is refused.
 
 ### Diagnostics before delegating a fix
 

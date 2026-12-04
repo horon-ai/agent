@@ -1,4 +1,4 @@
-//! `skill_manage` action `delete` (issue #62).
+//! `manage_skill` action `delete` (issue #62).
 //!
 //! The action exists so a wrong or outdated skill the model wrote itself can
 //! stop matching. These tests pin the boundaries that make it safe: the
@@ -298,7 +298,7 @@ async fn skill_delete_is_refused_in_plan_mode_inner() {
 
     let registry = Registry::empty();
     registry
-        .register("skill_manage".to_string(), Arc::new(empty_tool()))
+        .register("manage_skill".to_string(), Arc::new(empty_tool()))
         .await;
 
     let session = "skill-delete-plan-mode";
@@ -306,7 +306,7 @@ async fn skill_delete_is_refused_in_plan_mode_inner() {
     crate::plan_mode::set_state(session, crate::plan_mode::PlanState::Planning);
     let refusal = registry
         .execute(
-            "skill_manage",
+            "manage_skill",
             json!({"action": "delete", "name": "planned-removal"}),
             ToolContext {
                 session_id: session.to_string(),
@@ -319,7 +319,7 @@ async fn skill_delete_is_refused_in_plan_mode_inner() {
 
     assert_eq!(
         refusal.to_string(),
-        crate::plan_mode::block_message("skill_manage"),
+        crate::plan_mode::block_message("manage_skill"),
         "the refusal must be the plan-mode message, not a tool error"
     );
     assert!(skill_file.is_file(), "a refused delete must not touch the disk");

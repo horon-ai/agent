@@ -2,6 +2,8 @@
 
 `swarm` starts child sessions in the daemon, gives them work, and collects their results. `horon run` starts a daemon on demand for its first swarm request.
 
+Top-level sessions outside `/effort swarm` and `/effort swarm-deep` receive automatic workload-based delegation guidance controlled by `[agents] swarm_delegation` (`"auto"` by default, `"eager"`, or `"off"`; overridden per process by `HORON_AGENT_SWARM_DELEGATION`). Under `"auto"`, single-file edits (~30 lines or under) and single cohesive slices stay inline while 2+ independent slices or broad unfamiliar exploration fan out automatically via `spawn_many` or `spawn` (through `toolbox` `action: "run"` when `swarm` is deferred).
+
 ## Common tasks
 
 | Need | Call |
@@ -9,7 +11,7 @@
 | One child | `swarm` `action: "spawn"` with `label`, `initial_message` (or `prompt`), optional `agent`, `model`, `effort`, `isolation`, `output_schema` |
 | Several children in one call | `action: "spawn_many"` with `tasks: [{label, initial_message, ...}]` and optional shared `context`; labels must be unique |
 | What is running | `action: "list"` or `"status"`; `/swarm` in the terminal client |
-| Wait for children | `action: "await_members"`, or `bg` `wait` |
+| Wait for children | `action: "await_members"`, or `wait` `wait` |
 | Read a finished child's result | `read agent://<id>` or `read history://<id>` |
 | Talk to a child | `action: "message"`, `"dm"`, `"broadcast"`, or the `irc` tool ([irc.md](irc.md)) |
 | Stop or clean up | `action: "stop"`, `"cleanup"` |
@@ -38,7 +40,15 @@ If the inherited model cannot be used, the error names the model and inherited p
 
 ## Named agent definitions
 
-A spawn can say `agent: "<name>"` instead of restating a role. Definitions are Markdown files with YAML frontmatter in `<workspace>/.horon/agents/*.md` (first) and `~/.horon/agents/*.md`:
+A spawn can say `agent: "<name>"` instead of restating a role. Precedence is `project > user > bundled`: `<workspace>/.horon/agents/*.md` first, `~/.horon/agents/*.md` second, and three built-in roles compiled into the binary third:
+
+| Built-in role | Purpose | Default tools / effort |
+| --- | --- | --- |
+| `scout` | Read-only codebase investigator (`path:line` evidence) | `read`, `agentgrep`, `ls`, `ast_grep`, `lsp`, `web_search`, `webfetch`; `effort: low` |
+| `reviewer` | Independent bug, regression, and test-gap reviewer (no edits) | `read`, `agentgrep`, `ls`, `ast_grep`, `lsp`, `bash` |
+| `security-reviewer` | Read-only trust-boundary, injection, and secret auditor | `read`, `agentgrep`, `ls`, `ast_grep`, `lsp` |
+
+Custom definitions are Markdown files with YAML frontmatter that replace any lower-tier role of the same name:
 
 ```markdown
 ---
@@ -51,7 +61,7 @@ effort: high
 You review the change you are given and report concrete defects.
 ```
 
-Explicit spawn arguments override the definition.
+Explicit spawn arguments override the definition. Both `swarm` `action: "list_agent_defs"` and `horon agents` label each entry's scope (`project`, `user`, or `bundled`).
 
 ## Shared context
 

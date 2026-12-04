@@ -13,12 +13,48 @@ pub const MAX_HEADER_BYTES: usize = 16 * 1024;
 /// Largest message body this client accepts.
 pub const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 
+/// Space reserved for `"Content-Length: <usize>\r\n\r\n"` (16 + 20 + 4 bytes).
+const HEADER_RESERVE: usize = 40;
+
+/// Serialize one JSON value directly into a single framed buffer.
+pub(crate) fn encode_json(message: &serde_json::Value) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(HEADER_RESERVE + 256);
+    frame.resize(HEADER_RESERVE, 0);
+    if serde_json::to_writer(&mut frame, message).is_err() {
+        frame.truncate(HEADER_RESERVE);
+    }
+    finish_frame(frame)
+}
+
 /// Wrap one JSON body in a base-protocol frame.
+#[cfg(test)]
 pub fn encode(body: &[u8]) -> Vec<u8> {
-    let header = format!("Content-Length: {}\r\n\r\n", body.len());
-    let mut frame = Vec::with_capacity(header.len() + body.len());
-    frame.extend_from_slice(header.as_bytes());
+    let mut frame = Vec::with_capacity(HEADER_RESERVE + body.len());
+    frame.resize(HEADER_RESERVE, 0);
     frame.extend_from_slice(body);
+    finish_frame(frame)
+}
+
+fn finish_frame(mut frame: Vec<u8>) -> Vec<u8> {
+    let body_len = frame.len() - HEADER_RESERVE;
+    frame[HEADER_RESERVE - 4..HEADER_RESERVE].copy_from_slice(b"\r\n\r\n");
+    let mut n = body_len;
+    let mut pos = HEADER_RESERVE - 4;
+    loop {
+        pos -= 1;
+        frame[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let prefix = b"Content-Length: ";
+    pos -= prefix.len();
+    frame[pos..pos + prefix.len()].copy_from_slice(prefix);
+    if pos > 0 {
+        frame.copy_within(pos.., 0);
+        frame.truncate(frame.len() - pos);
+    }
     frame
 }
 

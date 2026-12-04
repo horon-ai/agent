@@ -452,6 +452,9 @@ pub struct Registry {
     stamps: [Option<Vec<FileStamp>>; 2],
     last_check: Instant,
     warnings: Vec<String>,
+    /// Bumped whenever files, skills, or package commands change, so steady
+    /// frames can tell the command registry is unchanged without cloning entries.
+    generation: u64,
 }
 
 impl Registry {
@@ -466,6 +469,7 @@ impl Registry {
             stamps: [None, None],
             last_check: Instant::now(),
             warnings: Vec::new(),
+            generation: 0,
         }
     }
 
@@ -520,6 +524,11 @@ impl Registry {
         &self.files
     }
 
+    /// Revision counter bumped whenever files, skills, or package commands change.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Replace the skills the harness reported for the session in force.
     ///
     /// The whole list is replaced rather than merged: it belongs to one
@@ -527,6 +536,7 @@ impl Registry {
     /// resolving the moment the client moves.
     pub fn set_skills(&mut self, skills: Vec<Skill>) {
         self.skills = skills;
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// Replace the package commands the harness listed for the session in force.
@@ -536,6 +546,22 @@ impl Registry {
     /// offered must stop resolving the moment the client moves.
     pub fn set_package_commands(&mut self, packages: Vec<PackageCommand>) {
         self.packages = packages;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Only the skill entries the harness reported, avoiding rebuilding the
+    /// full command list on inline `/skill:` completion.
+    pub(crate) fn skill_entries(&self) -> Vec<Entry> {
+        self.skills
+            .iter()
+            .map(|skill| Entry {
+                name: format!("skill:{}", skill.name),
+                argument_hint: None,
+                description: skill.description.clone(),
+                group: Group::Skill,
+                shadowed: false,
+            })
+            .collect()
     }
 
     /// Every command in force, as `/help` and the slash popup list it.
@@ -544,20 +570,19 @@ impl Registry {
     /// harness's own names, then the commands the installed packages supply,
     /// then the command files, then the skills the harness reported.
     pub fn entries(&self) -> Vec<Entry> {
-        let mut entries: Vec<Entry> = LOCAL_NAMES
-            .iter()
-            .map(|name| Entry {
-                name: (*name).to_string(),
-                argument_hint: None,
-                description: crate::help::local_description(name).to_string(),
-                group: Group::Builtin,
-                shadowed: false,
-            })
-            .collect();
-        let mut names: Vec<&str> = server_commands().iter().map(|(name, _)| name.as_str()).collect();
-        names.sort_unstable();
-        entries.extend(names.into_iter().map(|name| Entry {
-            name: name.to_string(),
+        let server = server_commands();
+        let mut entries = Vec::with_capacity(
+            LOCAL_NAMES.len() + server.len() + self.packages.len() + self.files.len() + self.skills.len(),
+        );
+        entries.extend(LOCAL_NAMES.iter().map(|name| Entry {
+            name: (*name).to_string(),
+            argument_hint: None,
+            description: crate::help::local_description(name).to_string(),
+            group: Group::Builtin,
+            shadowed: false,
+        }));
+        entries.extend(server.iter().map(|(name, _)| Entry {
+            name: name.clone(),
             argument_hint: None,
             description: crate::help::harness_description(name).to_string(),
             group: Group::Harness,
@@ -794,6 +819,7 @@ impl Registry {
         }
         files.sort_by(|left, right| left.name.cmp(&right.name));
         self.files = files;
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// Every readable markdown file in one command directory.
@@ -978,6 +1004,7 @@ fn server_catalog() -> &'static ServerCatalog {
                 Err(error) => catalog.warnings.push(format!("cannot name {command:?}: {error}")),
             }
         }
+        catalog.names.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
         catalog
     });
     &CATALOG

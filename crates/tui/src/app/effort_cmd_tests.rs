@@ -750,3 +750,41 @@ fn a_failed_catalog_read_is_asked_again_when_the_list_is_typed_again() {
     app.sync_slash();
     assert_eq!(app.take_catalog_request(), Some(Action::Models));
 }
+
+#[test]
+fn an_open_argument_popup_follows_runtime_and_shortlist_updates_without_retyping() {
+    let mut app = app();
+    app.reasoning_effort = Some("low".to_string());
+    app.input.set_text("/effort ");
+    app.sync_slash();
+    assert_eq!(app.slash.selected_name(), Some("low"));
+
+    app.runtime_info(None, None, Some("high".to_string()), None);
+    app.sync_slash();
+    assert_eq!(app.slash.selected_name(), Some("high"));
+    let high_desc = app
+        .slash
+        .matches()
+        .iter()
+        .find(|entry| entry.name == "high")
+        .map(|entry| entry.description.as_str());
+    assert!(high_desc.is_some_and(|text| text.starts_with("current,")));
+
+    app.model = Some("gpt-a".to_string());
+    app.show_models(vec!["gpt-a".to_string(), "gpt-b".to_string()], None);
+    app.input.set_text("/model ");
+    app.sync_slash();
+    assert_eq!(app.slash.selected_name(), Some("gpt-a"));
+
+    app.apply_model_shortlist(&["gpt-a".to_string()]);
+    app.runtime_info(None, Some("gpt-b".to_string()), None, None);
+    app.sync_slash();
+    assert_eq!(app.slash.selected_name(), Some("gpt-b"));
+    assert_eq!(app.slash.matches()[0].description, "shortlist");
+    assert_eq!(app.slash.matches()[1].description, "current");
+
+    app.show_models(vec!["claude-x".to_string(), "claude-y".to_string()], None);
+    app.sync_slash();
+    let names: Vec<&str> = app.slash.matches().iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["claude-x", "claude-y"]);
+}

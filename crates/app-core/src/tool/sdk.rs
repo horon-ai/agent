@@ -57,6 +57,7 @@ const SDK_DEFAULT_OFF_TOOLS: &[&str] = &["session_search", "swarm"];
 /// same overlay, so a tool the client did not name is unreachable everywhere
 /// rather than only in the list.
 fn apply_defaults(mut config: SessionToolConfig) -> SessionToolConfig {
+    rename_old_builtin_names(&mut config);
     // Collect the names first: the `disabled` push below mutates `config`.
     let named: Vec<String> = config
         .enabled
@@ -72,6 +73,24 @@ fn apply_defaults(mut config: SessionToolConfig) -> SessionToolConfig {
         }
     }
     config
+}
+
+/// Point `enabled` and `disabled` entries that use a renamed built-in's old
+/// name (`websearch`, `skill_manage`) at its current name, so a client written
+/// before the rename keeps the surface it asked for. An entry that names one
+/// of the client's own custom tools is left alone: it means that tool.
+fn rename_old_builtin_names(config: &mut SessionToolConfig) {
+    let custom: HashSet<String> = config.custom.iter().map(|tool| tool.name.clone()).collect();
+    let current = |name: &mut String| {
+        if custom.contains(name.as_str()) {
+            return;
+        }
+        if let Some(new) = horon_agent_tool_types::renamed_tool_name(name) {
+            *name = new.to_string();
+        }
+    };
+    config.enabled.iter_mut().flatten().for_each(current);
+    config.disabled.iter_mut().for_each(current);
 }
 
 pub(crate) fn configure(
@@ -152,7 +171,11 @@ pub(crate) fn apply_definitions(session: &str, mut tools: Vec<ToolDefinition>) -
     if let Some(config) = config(session) {
         let disabled: HashSet<_> = config.disabled.into_iter().collect();
         for custom in config.custom {
-            tools.retain(|t| t.name != custom.name);
+            // A custom tool replaces the built-in of the same name, and one
+            // that still uses a renamed built-in's old name replaces that
+            // built-in under its current name.
+            let renamed = horon_agent_tool_types::renamed_tool_name(&custom.name);
+            tools.retain(|t| t.name != custom.name && Some(t.name.as_str()) != renamed);
             tools.push(ToolDefinition {
                 name: custom.name,
                 description: custom.description,

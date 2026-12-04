@@ -101,6 +101,9 @@ impl App {
     /// The popup carries the same names with their descriptions, so the hint is
     /// the fallback for a popup the user closed.
     pub fn completion_hint(&self) -> Option<String> {
+        if !self.input.is_completable_slash_prefix() {
+            return None;
+        }
         let text = self.input.text();
         let completion = self.commands.complete(&text)?;
         // A line that already names the command has nothing left to complete,

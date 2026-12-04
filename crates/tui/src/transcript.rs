@@ -830,6 +830,7 @@ impl Transcript {
             && self
                 .items
                 .iter()
+                .rev()
                 .any(|item| matches!(item, Item::Tool(call) if call.is_call(call_id)));
         if known {
             return;
@@ -840,6 +841,35 @@ impl Transcript {
             at: Instant::now(),
         });
         self.push_item(Item::Tool(ToolCall::new(call_id, name)), None);
+    }
+
+    /// Append a completed tool call from stored session history in O(1).
+    pub fn push_replayed_tool(
+        &mut self,
+        call_id: String,
+        name: &str,
+        input: &str,
+        output: Option<&str>,
+        error: Option<&str>,
+    ) {
+        self.finish_reasoning();
+        self.finish_stream();
+        let state = self.finished_state(error);
+        let preview = output.and_then(|text| tool_line::cut_output(text, self.tool_output_lines));
+        if !Self::settled(&state)
+            && output
+                .zip(preview.as_ref())
+                .is_some_and(|(t, h)| tool_expand::cut(t, h))
+        {
+            self.keep_output(&call_id, output);
+        }
+        let mut call = ToolCall::new(&call_id, name);
+        call.call_id = call_id;
+        call.state = state;
+        call.duration_ms = Some(0);
+        call.output = preview;
+        tool_line::append_input(&mut call.input, input);
+        self.push_item(Item::Tool(call), None);
     }
 
     /// Whether a refusal line names `request_id`.
@@ -896,8 +926,8 @@ impl Transcript {
     /// names the id yet: `decide_request` settles a row that arrives later.
     pub fn park_request(&mut self, request_id: &str) {
         self.restate_request(request_id, |state| match state {
-            ToolState::Failed(message) => Some(ToolState::Waiting(message)),
-            _ => None,
+            ToolState::Failed(message) => Ok(ToolState::Waiting(message)),
+            other => Err(other),
         });
     }
 
@@ -920,9 +950,9 @@ impl Transcript {
         };
         self.restate_request(request_id, |state| match state {
             ToolState::Failed(message) | ToolState::Waiting(message) | ToolState::Settled(_, message) => {
-                Some(ToolState::Settled(decision, message))
+                Ok(ToolState::Settled(decision, message))
             }
-            _ => None,
+            other => Err(other),
         });
         // One entry per request: a second answer to the same request is refused
         // by the daemon and must not reorder what the row says.
@@ -943,11 +973,14 @@ impl Transcript {
             .map(|(_, decision)| *decision)
     }
 
-    /// The decision already recorded for the refusal in `state`, if any.
-    fn decided_for_name(&self, state: &ToolState) -> Option<Decision> {
-        match state {
-            ToolState::Failed(message) => self.decided_for(message),
-            _ => None,
+    /// Resolve a finished call's state from its error text and any recorded gate decision.
+    fn finished_state(&self, error: Option<&str>) -> ToolState {
+        match error.filter(|msg| !msg.is_empty()) {
+            Some(msg) => match self.decided_for(msg) {
+                Some(decision) => ToolState::Settled(decision, msg.to_string()),
+                None => ToolState::Failed(msg.to_string()),
+            },
+            None => ToolState::Done,
         }
     }
 
@@ -960,34 +993,37 @@ impl Transcript {
             .map(|(_, decision)| *decision)
     }
 
-    /// Apply `restate` to every line naming `request_id`.
-    ///
-    /// A line that becomes parked or decided draws no output at all, so the text
-    /// kept for it goes too: the key must not report a press that changes
-    /// nothing on screen.
-    fn restate_request(&mut self, request_id: &str, restate: impl Fn(ToolState) -> Option<ToolState>) {
-        self.mark_changed(0);
-        for item in &mut self.items {
-            if let Item::Tool(call) = item
-                && let ToolState::Failed(message) | ToolState::Waiting(message) | ToolState::Settled(_, message) =
-                    &call.state
-                && Self::names_request(message, request_id)
-            {
-                let state = call.state.clone();
-                if let Some(next) = restate(state) {
-                    call.state = next;
+    /// Apply `restate` to every line naming `request_id` in one pass without cloning `ToolState`.
+    fn restate_request(&mut self, request_id: &str, restate: impl Fn(ToolState) -> Result<ToolState, ToolState>) {
+        if request_id.is_empty() {
+            return;
+        }
+        let mut earliest_changed: Option<usize> = None;
+        {
+            let Self { items, expand, .. } = self;
+            for (index, item) in items.iter_mut().enumerate() {
+                if let Item::Tool(call) = item
+                    && let ToolState::Failed(msg) | ToolState::Waiting(msg) | ToolState::Settled(_, msg) = &call.state
+                    && Self::names_request(msg, request_id)
+                {
+                    let prev = std::mem::replace(&mut call.state, ToolState::Done);
+                    match restate(prev) {
+                        Ok(next) => {
+                            call.state = next;
+                            if earliest_changed.is_none() {
+                                earliest_changed = Some(index);
+                            }
+                        }
+                        Err(unchanged) => call.state = unchanged,
+                    }
+                    if Self::settled(&call.state) {
+                        expand.forget(&call.call_id);
+                    }
                 }
             }
         }
-        // A second pass, after the states are settled: only a line that ended up
-        // parked or decided loses its kept text, and the loop above cannot also
-        // touch the table while it holds the items.
-        for item in &self.items {
-            if let Item::Tool(call) = item
-                && Self::settled(&call.state)
-            {
-                self.expand.forget(&call.call_id);
-            }
+        if let Some(index) = earliest_changed {
+            self.mark_changed(index);
         }
     }
 
@@ -1034,10 +1070,6 @@ impl Transcript {
     /// cut result with nothing open changes heights only on its own line, which
     /// the scrollback re-measures as the newest item.
     pub fn tool_done(&mut self, call_id: &str, name: &str, output: Option<&str>, error: Option<&str>) -> bool {
-        let state = match error {
-            Some(message) if !message.is_empty() => ToolState::Failed(message.to_string()),
-            _ => ToolState::Done,
-        };
         let elapsed = self.take_start(call_id, name);
         let preview = output.and_then(|text| tool_line::cut_output(text, self.tool_output_lines));
         let hides = output
@@ -1045,10 +1077,7 @@ impl Transcript {
             .is_some_and(|(text, head)| tool_expand::cut(text, head));
         // A refusal can arrive after its prompt was answered, and the row still
         // has to say what happened to the request rather than that it failed.
-        let state = match (&state, self.decided_for_name(&state)) {
-            (ToolState::Failed(message), Some(decision)) => ToolState::Settled(decision, message.clone()),
-            _ => state,
-        };
+        let state = self.finished_state(error);
         let Some(call) = self.call_for(call_id, name) else {
             let mut call = ToolCall::new(call_id, name);
             call.state = state;

@@ -38,9 +38,13 @@ pub(crate) struct LaunchOverrideArgs {
     #[arg(long = "no-context-files", global = true)]
     pub(crate) no_context_files: bool,
 
-    /// Skip imported rules, prompt overlays and preferred-tools guidance for this launch only.
+    /// Skip native rules, imported rules, prompt overlays and preferred-tools guidance for this launch only; wins over --rules.
     #[arg(long = "no-rules", global = true)]
     pub(crate) no_rules: bool,
+
+    /// Keep only native rules matching these comma-separated names or `*` patterns for this launch only. Repeatable.
+    #[arg(long = "rules", global = true, value_name = "PATTERNS", action = clap::ArgAction::Append)]
+    pub(crate) rules: Vec<String>,
 
     /// Hide every skill from this launch only; wins over --skills.
     #[arg(long = "no-skills", global = true)]
@@ -329,8 +333,9 @@ fn report(roles: &[(ModelRole, String)], prewalk: &PrewalkOverride) {
 ///
 /// The base system prompt is not optional and is never skipped. Only sources
 /// that exist are reported, so the line says what the default run would have read.
-fn apply_discovery(launch: &LaunchOverrideArgs) -> Result<()> {
+pub(crate) fn apply_discovery(launch: &LaunchOverrideArgs) -> Result<()> {
     use crate::prompt::{NO_CONTEXT_FILES_ENV, NO_RULES_ENV};
+    use crate::rules::{RULES_ALLOW_ENV, parse_patterns, present_sources};
     if launch.no_context_files {
         crate::env::set_var(NO_CONTEXT_FILES_ENV, "1");
         let mut sources = vec![("project AGENTS.md", PathBuf::from("AGENTS.md"))];
@@ -340,6 +345,12 @@ fn apply_discovery(launch: &LaunchOverrideArgs) -> Result<()> {
         let skipped = existing(&sources);
         report_skipped("--no-context-files", &skipped);
     }
+    let rule_patterns = launch
+        .rules
+        .iter()
+        .map(|raw| parse_patterns(raw))
+        .collect::<Result<Vec<_>>>()?
+        .concat();
     if launch.no_rules {
         crate::env::set_var(NO_RULES_ENV, "1");
         let mut sources = vec![(
@@ -355,10 +366,29 @@ fn apply_discovery(launch: &LaunchOverrideArgs) -> Result<()> {
             sources.push(("~/.horon/preferred-tools.md", dir.join("preferred-tools.md")));
         }
         let mut skipped = existing(&sources);
+        skipped.extend(present_sources(None));
         if crate::config::config().features.foreign_rules {
             skipped.push("imported foreign rules");
         }
-        report_skipped("--no-rules", &skipped);
+        if rule_patterns.is_empty() {
+            report_skipped("--no-rules", &skipped);
+        } else {
+            let list = if skipped.is_empty() {
+                "no source was present".to_string()
+            } else {
+                skipped.join(", ")
+            };
+            output::stderr_info(format!(
+                "launch override: --no-rules skips {list} (this invocation only); --rules {} ignored",
+                rule_patterns.join(",")
+            ));
+        }
+    } else if !rule_patterns.is_empty() {
+        let joined = rule_patterns.join(",");
+        crate::env::set_var(RULES_ALLOW_ENV, &joined);
+        output::stderr_info(format!(
+            "launch override: rules limited to {joined} (this invocation only)"
+        ));
     }
     apply_skill_filter(launch)
 }

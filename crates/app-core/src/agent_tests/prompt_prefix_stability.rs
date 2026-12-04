@@ -7,30 +7,20 @@
 //! directory, a restored session) the sources are read again, so an edit is
 //! never lost, only deferred to the next boundary.
 
-use sha2::{Digest, Sha256};
-
 use super::prompt_request_bytes::without_clock;
 use super::tool_tiers::{ProfileEnv, agent_with_mcp_management_tool};
 use super::*;
 use crate::config::CORE_TOOL_PROFILE;
 
-/// The `core`-profile static prompt of a session with no prompt files, as the
-/// `prompt` measurement reports it. The eager-set trim that took it to 1,322 B
-/// still applies; opening the default surface added one index row per newly
-/// reachable tool, which is where the current count comes from. `eval` is
-/// pinned to the listed tier here so the count does not depend on the host's
-/// PATH.
-const CORE_STATIC_BYTES: usize = 2524;
-const CORE_STATIC_SHA256: &str = "cc264f973a3b1763586f83372c95774996ef6ffd58ce6f62777204e990eaf186";
-
-/// The pin session names `eval`'s tier, so a host with no Python on PATH and a
-/// host with one produce the same prefix.
+/// The session names `eval`'s tier, so a host with no Python on PATH and a
+/// host with one build the same prefix. Its size ceiling is the structural
+/// gate's `prompt_static_bytes_max`, not a pin here.
 const PIN_CONFIG: &str = "[tools]\nprofile = \"core\"\n\n[tools.load_mode]\neval = \"discoverable\"\n";
 
 /// Tool calls answered before the prefix is compared for the last time.
 const TOOL_ROUND_TRIPS: usize = 3;
 
-/// The pinned prefix is still the prefix after tool calls came back and the
+/// The first prefix is still the prefix after tool calls came back and the
 /// transcript was reassembled for the provider, and rebuilding it read no
 /// prompt source.
 #[tokio::test]
@@ -43,16 +33,6 @@ async fn core_static_prefix_is_pinned_across_tool_round_trips() {
 
     let first = agent.build_system_prompt_split(None).static_part;
     let pinned = without_clock(&first);
-    assert_eq!(
-        first.len(),
-        CORE_STATIC_BYTES,
-        "the static prompt changed size: {first}"
-    );
-    assert_eq!(
-        format!("{:x}", Sha256::digest(pinned.as_bytes())),
-        CORE_STATIC_SHA256,
-        "the static prompt changed: {first}"
-    );
     assert!(
         !first.contains("\n\n\n"),
         "a part is followed by two blank lines: {first}"

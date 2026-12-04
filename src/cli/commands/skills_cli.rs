@@ -1,7 +1,7 @@
 //! `skills list` and `skills install`: the existing managed-skill installer
 //! from the command line.
 //!
-//! Install goes through the same code as `skill_manage install`: the source is
+//! Install goes through the same code as `manage_skill install`: the source is
 //! checked before anything is written, the clone lands in a staging directory,
 //! and one rename puts the finished skill in place. No install script runs.
 use anyhow::{Result, bail};

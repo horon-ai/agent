@@ -11,7 +11,7 @@
 | Relationships between symbols | `agentgrep` `mode: trace` |
 | Code by syntax shape (`foo($A)`) | `ast_grep` |
 | Definitions, references, hover, symbols, diagnostics, rename, code actions | `lsp` |
-| A web search | `websearch` |
+| A web search | `web_search` |
 | One web page | `webfetch` |
 | Something said in an earlier session | `session_search` |
 | Something earlier in this conversation (after compaction) | `conversation_search` |
@@ -40,7 +40,7 @@ The language server must be on `PATH` and the project's own toolchain must be in
 
 When a server fails to start, stops responding or times out, the error quotes its last stderr lines (up to 8). `action: status` lists running servers. `horon diagnostics <files>` gives the same diagnostics from the shell.
 
-## `websearch`
+## `web_search`
 
 - Engines: `duckduckgo`, `bing`, `searxng`, `custom` (`[websearch] custom`, an HTTP JSON endpoint). With no `engine` the configured order is tried.
 - `num_results` defaults to 8, at most 20. `bing_market` (or `HORON_AGENT_BING_MARKET`) picks the Bing market.

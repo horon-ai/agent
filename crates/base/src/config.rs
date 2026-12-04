@@ -4,8 +4,6 @@
 //! Environment variables override config file settings.
 
 pub use horon_agent_config_types::model_roles::{ModelRole, ModelRoles, SessionModelPreset, resolve_role_model};
-pub use horon_agent_config_types::parse_model_reference;
-pub use horon_agent_config_types::rewind_summary;
 pub use horon_agent_config_types::{
     AdvisorConfig, AgentsConfig, AmbientConfig, ApprovalMode, AuthConfig, AutoJudgeConfig, AutoReviewConfig,
     BashInterceptorMode, BashPatternApproval, BashPatternRule, CompactionConfig, CompactionMode, CompactionStrategy,
@@ -13,12 +11,13 @@ pub use horon_agent_config_types::{
     ForeignRulesMode, GatewayConfig, HookCommands, HooksConfig, IrcConfig, ModelReference, NamedProviderAuth,
     NamedProviderConfig, NamedProviderModelConfig, NamedProviderType, PowerConfig, PrewalkConfig, PrewalkConfigError,
     ProviderConfig, ReasoningDisplayMode, SafetyConfig, SecretsMode, StorageConfig, StorageSyncMode, StreamRuleConfig,
-    StreamRuleDelivery, StreamRuleRepeat, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel, WebSearchConfig,
-    WebSearchEngine,
+    StreamRuleDelivery, StreamRuleRepeat, SwarmDelegationMode, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel,
+    WebSearchConfig, WebSearchEngine, parse_model_reference, rewind_summary,
 };
 pub use horon_agent_tool_types::AskPolicy;
 pub use mcp::McpSourcesConfig;
 pub use messages::{InterruptMode, MessageDeliveryMode, MessagesConfig};
+pub use rules::RulesConfig;
 use serde::{Deserialize, Serialize};
 pub use skills::SkillsConfig;
 use std::collections::{BTreeMap, HashSet};
@@ -28,8 +27,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 mod artifact_output;
 pub use artifact_output::ArtifactOutputConfig;
+mod edit_mode;
+pub use edit_mode::{EditMode, FORMER_HASHLINE_EDIT_TOOL};
 mod tool_surface;
-use tool_surface::is_core_reachable;
+use tool_surface::is_core_discoverable;
 pub use tool_surface::{CORE_DISCOVERABLE_TOOLS, CORE_TOOLS, ESSENTIAL_TOOLS};
 
 const CONFIG_CACHE_CHECK_INTERVAL: Duration = if cfg!(test) {
@@ -38,10 +39,11 @@ const CONFIG_CACHE_CHECK_INTERVAL: Duration = if cfg!(test) {
     Duration::from_millis(500)
 };
 
+// Kept strictly sorted in ASCII lexicographical order for `binary_search` in `config_env_fingerprint`.
 const CONFIG_ENV_KEYS: &[&str] = &[
+    "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_PROJECT_ID",
     "HOME",
-    "HORON_AGENT_SWARM_STALL_AFTER_SECS",
-    "HORON_AGENT_SWARM_STALL_NUDGE",
     "HORON_AGENT_ACP_PROFILE",
     "HORON_AGENT_ACP_PROTOCOL_V2",
     "HORON_AGENT_ACP_TOOL_PROFILE",
@@ -51,47 +53,49 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "HORON_AGENT_AMBIENT_MODEL",
     "HORON_AGENT_AMBIENT_PROACTIVE",
     "HORON_AGENT_AMBIENT_PROVIDER",
-    "HORON_AGENT_AUTO_POKE",
+    "HORON_AGENT_ANTHROPIC_REASONING_EFFORT",
+    "HORON_AGENT_AUTOJUDGE_ATTEMPT_TIMEOUT_MS",
     "HORON_AGENT_AUTOJUDGE_ENABLED",
     "HORON_AGENT_AUTOJUDGE_MODEL",
-    "HORON_AGENT_AUTOJUDGE_ATTEMPT_TIMEOUT_MS",
     "HORON_AGENT_AUTOREVIEW_ENABLED",
     "HORON_AGENT_AUTOREVIEW_MODEL",
     "HORON_AGENT_AUTO_POKE",
-    "HORON_AGENT_CHECK_UPDATES",
     "HORON_AGENT_BING_API_KEY",
     "HORON_AGENT_BING_API_KEY_ENV",
     "HORON_AGENT_BING_MARKET",
-    "HORON_AGENT_GEMINI_FORCE_OAUTH",
-    "GOOGLE_CLOUD_PROJECT",
-    "GOOGLE_CLOUD_PROJECT_ID",
-    "HORON_AGENT_WAKE_MODE",
-    "HORON_AGENT_IDLE_HIBERNATION_SECS",
+    "HORON_AGENT_CHECK_UPDATES",
+    "HORON_AGENT_CODEMODE",
+    "HORON_AGENT_COMPACTION_SUMMARY_MODEL",
     "HORON_AGENT_CROSS_PROVIDER_FAILOVER",
     "HORON_AGENT_DEBUG_SOCKET",
     "HORON_AGENT_DEFAULT_REASONING_DISPLAY",
     "HORON_AGENT_DIFF_LINE_WRAP",
-    "HORON_AGENT_DISABLE_BASE_TOOLS",
     "HORON_AGENT_DISABLED_TOOLS",
+    "HORON_AGENT_DISABLE_BASE_TOOLS",
+    "HORON_AGENT_EDIT_MODE",
     "HORON_AGENT_GATEWAY_BIND_ADDR",
     "HORON_AGENT_GATEWAY_ENABLED",
     "HORON_AGENT_GATEWAY_PORT",
-    "HORON_HOME",
-    "HORON_AGENT_HOOK_PRE_TOOL",
-    "HORON_AGENT_HOOK_PRE_TOOL_TRANSFORM",
-    "HORON_AGENT_HOOK_PRE_TOOL_TRANSFORM_TIMEOUT_MS",
-    "HORON_AGENT_HOOK_PRE_TOOL_TIMEOUT_MS",
+    "HORON_AGENT_GEMINI_FORCE_OAUTH",
     "HORON_AGENT_HOOK_POST_TOOL",
     "HORON_AGENT_HOOK_POST_TOOL_FEEDBACK",
     "HORON_AGENT_HOOK_POST_TOOL_FEEDBACK_TIMEOUT_MS",
     "HORON_AGENT_HOOK_PRE_REQUEST",
     "HORON_AGENT_HOOK_PRE_REQUEST_TIMEOUT_MS",
+    "HORON_AGENT_HOOK_PRE_TOOL",
+    "HORON_AGENT_HOOK_PRE_TOOL_TIMEOUT_MS",
+    "HORON_AGENT_HOOK_PRE_TOOL_TRANSFORM",
+    "HORON_AGENT_HOOK_PRE_TOOL_TRANSFORM_TIMEOUT_MS",
     "HORON_AGENT_HOOK_SESSION_END",
     "HORON_AGENT_HOOK_SESSION_START",
     "HORON_AGENT_HOOK_TURN_END",
     "HORON_AGENT_HOOK_TURN_START",
+    "HORON_AGENT_IDLE_HIBERNATION_SECS",
     "HORON_AGENT_IRC",
     "HORON_AGENT_KV_CACHE_MISS_NOTICES",
+    "HORON_AGENT_MAX_RETRIES",
+    "HORON_AGENT_MCP_TOOLS",
+    "HORON_AGENT_MCP_TOOLS_TOKEN_THRESHOLD",
     "HORON_AGENT_MEMORY_EMBEDDING_BACKEND",
     "HORON_AGENT_MEMORY_EMBEDDING_BASE_URL",
     "HORON_AGENT_MEMORY_EMBEDDING_DIM",
@@ -100,9 +104,9 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "HORON_AGENT_MEMORY_JEV_PROVIDER",
     "HORON_AGENT_MEMORY_MODEL",
     "HORON_AGENT_MEMORY_SIDECAR_ENABLED",
-    "HORON_AGENT_PERSIST_MEMORY_INJECTIONS",
     "HORON_AGENT_MESSAGE_TIMESTAMPS",
     "HORON_AGENT_MODEL",
+    "HORON_AGENT_NESTED_AGENTS_MD",
     "HORON_AGENT_NO_EMOJI",
     "HORON_AGENT_NTFY_SERVER",
     "HORON_AGENT_NTFY_TOPIC",
@@ -111,38 +115,37 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "HORON_AGENT_OPENAI_REASONING_EFFORT",
     "HORON_AGENT_OPENAI_SERVICE_TIER",
     "HORON_AGENT_OPENAI_TRANSPORT",
-    "HORON_AGENT_ANTHROPIC_REASONING_EFFORT",
+    "HORON_AGENT_PERSIST_MEMORY_INJECTIONS",
     "HORON_AGENT_PRESERVE_REASONING_CONTEXT",
     "HORON_AGENT_PREVENT_SLEEP_WHILE_STREAMING",
     "HORON_AGENT_PROVIDER",
+    "HORON_AGENT_READ_DEDUP",
     "HORON_AGENT_REASONING_DISPLAY",
+    "HORON_AGENT_RETRY_BACKOFF_CAP_SECS",
     "HORON_AGENT_SAME_PROVIDER_ACCOUNT_FAILOVER",
     "HORON_AGENT_SEARXNG_URL",
     "HORON_AGENT_SHOW_THINKING",
     "HORON_AGENT_STORAGE_SYNC",
     "HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS",
-    "HORON_AGENT_MAX_RETRIES",
-    "HORON_AGENT_MCP_TOOLS",
-    "HORON_AGENT_MCP_TOOLS_TOKEN_THRESHOLD",
-    "HORON_AGENT_CODEMODE",
-    "HORON_AGENT_NESTED_AGENTS_MD",
-    "HORON_AGENT_READ_DEDUP",
-    "HORON_AGENT_TOOL_RESULT_AGING",
-    "HORON_AGENT_COMPACTION_SUMMARY_MODEL",
-    "HORON_AGENT_RETRY_BACKOFF_CAP_SECS",
-    "HORON_AGENT_SWARM_ENABLED",
-    "HORON_AGENT_SWARM_EFFORT",
-    "HORON_AGENT_SWARM_ROOT_EFFORT",
     "HORON_AGENT_SWARM_DEEP_ROOT_EFFORT",
-    "HORON_AGENT_SWARM_MODEL",
+    "HORON_AGENT_SWARM_DELEGATION",
+    "HORON_AGENT_SWARM_EFFORT",
+    "HORON_AGENT_SWARM_ENABLED",
     "HORON_AGENT_SWARM_MAX_CONCURRENT_AGENTS",
+    "HORON_AGENT_SWARM_MODEL",
+    "HORON_AGENT_SWARM_ROOT_EFFORT",
     "HORON_AGENT_SWARM_SPAWN_MODE",
-    "HORON_AGENT_TOOL_PROFILE",
+    "HORON_AGENT_SWARM_STALL_AFTER_SECS",
+    "HORON_AGENT_SWARM_STALL_NUDGE",
     "HORON_AGENT_TOOLS",
+    "HORON_AGENT_TOOL_PROFILE",
+    "HORON_AGENT_TOOL_RESULT_AGING",
     "HORON_AGENT_TRUSTED_EXTERNAL_AUTH_SOURCES",
     "HORON_AGENT_UPDATE_CHANNEL",
+    "HORON_AGENT_WAKE_MODE",
     "HORON_AGENT_WEBSEARCH_ENGINE",
     "HORON_AGENT_WEBSEARCH_FALLBACK_ENGINES",
+    "HORON_HOME",
     "XDG_CONFIG_HOME",
 ];
 
@@ -268,12 +271,13 @@ pub fn config() -> &'static Config {
 fn config_env_fingerprint() -> Vec<(String, String)> {
     let mut values = std::env::vars_os()
         .filter_map(|(key, value)| {
-            let key = key.to_string_lossy().to_string();
-            if CONFIG_ENV_KEYS.contains(&key.as_str()) {
-                Some((key, value.to_string_lossy().to_string()))
-            } else {
-                None
-            }
+            let key = key.to_str()?;
+            CONFIG_ENV_KEYS.binary_search(&key).is_ok().then(|| {
+                let value = value
+                    .into_string()
+                    .unwrap_or_else(|raw| raw.to_string_lossy().into_owned());
+                (key.to_owned(), value)
+            })
         })
         .collect::<Vec<_>>();
     values.sort_by(|left, right| left.0.cmp(&right.0));
@@ -422,6 +426,9 @@ pub struct Config {
 
     /// `[skills]`: which collections beside horon-agent's own are read.
     pub skills: SkillsConfig,
+
+    /// `[rules]`: which rule collections beside horon-agent's own are read.
+    pub rules: RulesConfig,
 
     /// `[mcp]`: which MCP configs beside horon-agent's own are read.
     pub mcp: McpSourcesConfig,
@@ -743,7 +750,7 @@ impl ToolLoadTiers {
         // dispatcher, so it is listed exactly where that dispatcher is: a
         // `core`-listed session. Outside one it keeps its session default, which
         // is what `full` already deferred before the surface opened.
-        if self.core_listed && is_core_reachable(normalized) {
+        if self.core_listed && is_core_discoverable(normalized) {
             return LoadMode::Discoverable;
         }
         self.default
@@ -840,8 +847,14 @@ pub struct ToolConfig {
     /// Terminal allocation for the `bash` tool: `auto` (default), `off`, or
     /// `always`. A call's own `pty` argument overrides it.
     pub bash_pty: BashPtyMode,
-    /// `hashline_edit`: expose the tool that replaces line spans named
-    /// by the anchors `read` emits with `hashline: true`. On by default.
+    /// Grammar of the `edit` tool: `hashline` (default) or `replace`. `None`
+    /// means the operator named none; [`ToolConfig::edit_mode`] then honors
+    /// the former `hashline_edit` switch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_mode: Option<EditMode>,
+    /// Former switch from when hashline editing was its own tool. `false`, or
+    /// `hashline_edit` named in `disabled` or turned `off` in `load_mode`,
+    /// selects `replace` when `edit_mode` is unset. On by default.
     pub hashline_edit: bool,
     /// `ast_grep`/`ast_edit`: structural search and rewrite over
     /// tree-sitter grammars. On by default.
@@ -857,7 +870,7 @@ pub struct ToolConfig {
     /// default; the server process starts on the first call and shuts down
     /// after its idle window.
     pub lsp: bool,
-    /// Managed skills: let `skill_manage create`/`update` write skill
+    /// Managed skills: let `manage_skill create`/`update` write skill
     /// files into `~/.horon/managed-skills/`. On by default;
     /// `[tools] managed_skills = false` stops a managed skill from being
     /// authored.
@@ -973,6 +986,7 @@ impl Default for ToolConfig {
             artifact_output: ArtifactOutputConfig::default(),
             block_auto_generated: true,
             bash_pty: BashPtyMode::Auto,
+            edit_mode: None,
             hashline_edit: true,
             ast_tools: true,
             read_summary: false,
@@ -1035,8 +1049,10 @@ impl ToolConfig {
         let overrides: BTreeMap<String, LoadMode> = self
             .load_mode
             .iter()
-            .map(|(name, mode)| (normalize_tool_name(name), *mode))
-            .filter(|(name, _)| !name.is_empty())
+            .filter_map(|(name, mode)| {
+                let normalized = normalized_tool_name(name);
+                (!normalized.is_empty()).then(|| (normalized.to_string(), *mode))
+            })
             .collect();
         let full = self.profile.trim().eq_ignore_ascii_case("full");
         let default = if full && allowed_tools.is_none() {
@@ -1062,11 +1078,11 @@ impl ToolConfig {
         let named_off = self
             .load_mode
             .iter()
-            .any(|(name, mode)| *mode == LoadMode::Off && normalize_tool_name(name) == TOOLBOX_TOOL);
+            .any(|(name, mode)| *mode == LoadMode::Off && normalized_tool_name(name) == TOOLBOX_TOOL);
         let disabled = self
             .disabled
             .iter()
-            .any(|name| normalize_tool_name(name) == TOOLBOX_TOOL);
+            .any(|name| normalized_tool_name(name) == TOOLBOX_TOOL);
         !named_off && !disabled
     }
 
@@ -1082,15 +1098,18 @@ impl ToolConfig {
 
     fn base_allowed_tools(&self) -> Option<HashSet<String>> {
         let (explicit, enables_all_tools) = self.normalized_enabled_tools();
-
-        let profile = self.profile.trim().to_ascii_lowercase();
         if enables_all_tools {
-            None
-        } else if !explicit.is_empty() {
-            Some(explicit)
-        } else if self.disable_base_tools || matches!(profile.as_str(), "none" | "off" | "disabled") {
+            return None;
+        }
+        if !explicit.is_empty() {
+            return Some(explicit);
+        }
+
+        let profile = self.profile.trim();
+        let is_profile = |names: &[&str]| names.iter().any(|name| profile.eq_ignore_ascii_case(name));
+        if self.disable_base_tools || is_profile(&["none", "off", "disabled"]) {
             Some(HashSet::new())
-        } else if matches!(profile.as_str(), "acp") {
+        } else if profile.eq_ignore_ascii_case("acp") {
             Some(
                 [
                     "bash",
@@ -1113,7 +1132,7 @@ impl ToolConfig {
                 .map(|name| name.to_string())
                 .collect(),
             )
-        } else if matches!(profile.as_str(), "minimal" | "lite" | "small") {
+        } else if is_profile(&["minimal", "lite", "small"]) {
             Some(
                 [
                     "bash",
@@ -1129,7 +1148,7 @@ impl ToolConfig {
                 .map(|name| name.to_string())
                 .collect(),
             )
-        } else if profile == CORE_TOOL_PROFILE {
+        } else if profile.eq_ignore_ascii_case(CORE_TOOL_PROFILE) {
             // The default surface is open: every built-in this build can
             // construct joins the list, and the dispatcher comes along so the
             // tools this session lists instead of sending stay reachable.
@@ -1152,27 +1171,36 @@ impl ToolConfig {
 
     fn normalized_enabled_tools(&self) -> (HashSet<String>, bool) {
         let mut enabled = HashSet::new();
-        let mut enables_all_tools = false;
 
         for name in &self.enabled {
-            let normalized = normalize_tool_name(name);
+            let normalized = normalized_tool_name(name);
             if normalized.is_empty() {
                 continue;
             }
             if normalized == "*" || normalized.eq_ignore_ascii_case("all") {
-                enables_all_tools = true;
-            } else {
-                enabled.insert(normalized);
+                return (HashSet::new(), true);
+            }
+            if !enabled.contains(normalized) {
+                enabled.insert(normalized.to_string());
             }
         }
 
-        (enabled, enables_all_tools)
+        (enabled, false)
     }
 }
 
 /// The canonical spelling of a configured tool name, borrowed from `name`.
+///
+/// A call to `hashline_edit` resolves to `edit`, but a configuration entry for
+/// it does not: `disabled = ["hashline_edit"]` meant "no hashline editing", not
+/// "no editing", so it stays a name no tool has and [`ToolConfig::edit_mode`]
+/// reads it instead.
 fn normalized_tool_name(name: &str) -> &str {
-    horon_agent_tool_types::resolve_tool_name(name.trim().trim_matches('"'))
+    let name = name.trim().trim_matches('"');
+    if name == FORMER_HASHLINE_EDIT_TOOL {
+        return name;
+    }
+    horon_agent_tool_types::resolve_tool_name(name)
 }
 
 fn normalize_tool_name(name: &str) -> String {
@@ -1185,6 +1213,7 @@ mod default_file;
 mod env_overrides;
 mod mcp;
 mod messages;
+mod rules;
 mod server;
 mod skills;
 mod tool_selection;
@@ -1192,32 +1221,25 @@ mod tool_selection;
 pub use self::server::{DEFAULT_IDLE_HIBERNATION_SECS, ServerConfig};
 
 #[cfg(test)]
-#[path = "config_tests.rs"]
-mod tests;
-
+#[path = "config_channel_compat_tests.rs"]
+mod channel_compat;
 #[cfg(test)]
 #[path = "config/checkpoint_switch_tests.rs"]
 mod checkpoint_switch_tests;
-
-#[cfg(test)]
-#[path = "config/moved_tests.rs"]
-mod moved_tests;
-
-#[cfg(test)]
-#[path = "config_channel_compat_tests.rs"]
-mod channel_compat;
-
-#[cfg(test)]
-#[path = "config_tool_tiers_tests.rs"]
-mod tool_tiers;
-
 #[cfg(test)]
 #[path = "config_display_tests.rs"]
 mod display_tests;
-
+#[cfg(test)]
+#[path = "config/moved_tests.rs"]
+mod moved_tests;
 #[cfg(test)]
 #[path = "config/storage_tests.rs"]
 mod storage_tests;
-
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;
 #[cfg(test)]
 mod tool_profile_tests;
+#[cfg(test)]
+#[path = "config_tool_tiers_tests.rs"]
+mod tool_tiers;

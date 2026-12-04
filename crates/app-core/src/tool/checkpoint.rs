@@ -36,13 +36,14 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 /// shape is what keeps the report of a rewind out of the transcript.
 pub(crate) const MARKER_TAG: &str = "<system-reminder>\nhoron checkpoint";
 
+const MARKER_TEXT: &str = "<system-reminder>\nhoron checkpoint\n\
+A checkpoint was recorded here. Call `rewind` with a report to fold the work \
+after this point into that report. Files, background tasks and process state are not \
+restored.";
+
 /// The record a checkpoint leaves in the transcript.
 fn marker_text() -> String {
-    format!(
-        "{MARKER_TAG}\nA checkpoint was recorded here. Call `rewind` with a report to fold the work \
-         after this point into that report. Files, background tasks and process state are not \
-         restored."
-    )
+    MARKER_TEXT.to_owned()
 }
 
 /// Whether `message` is a checkpoint record.
@@ -281,7 +282,8 @@ impl Tool for RewindTool {
         let Some(marker) = newest_marker_index(&history) else {
             anyhow::bail!("No checkpoint is active. Call `checkpoint` first, in an earlier turn.");
         };
-        if messages_before(&session, marker) == 0 {
+        let before = messages_before(&session, marker);
+        if before == 0 {
             anyhow::bail!(
                 "The active checkpoint has no earlier conversation to rewind to, so there is nothing \
                  to fold into a report."
@@ -291,8 +293,7 @@ impl Tool for RewindTool {
             let folded = history.len().saturating_sub(marker + 1);
             return Ok(ToolOutput::new(format!(
                 "Dry run: a rewind now would fold {folded} message(s) after the checkpoint into the report \
-                 and keep the {} before it. Nothing was queued.",
-                messages_before(&session, marker)
+                 and keep the {before} before it. Nothing was queued.",
             ))
             .with_title("rewind (dry run)"));
         }

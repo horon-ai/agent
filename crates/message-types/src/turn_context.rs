@@ -74,7 +74,140 @@ pub fn turn_context_update(messages: &[Message], system_dynamic: &str) -> Option
     reminder.push_str(TURN_CONTEXT_OPEN);
     reminder.push_str(body);
     reminder.push_str(TURN_CONTEXT_CLOSE);
-    Some(Message::user(&reminder))
+    Some(Message::user_owned(reminder))
+}
+
+/// Borrowed zero-DOM cache-relevant projection of a [`Message`].
+///
+/// Excludes `timestamp`, `tool_duration_ms`, history-only
+/// [`ContentBlock::ReasoningTrace`] blocks, and positional `cache_control`
+/// markers, emitting object keys in `serde_json::Map` (BTreeMap) alphabetical
+/// order so serialized bytes match [`crate::cache_relevant_message_value`]
+/// byte-for-byte without allocating an intermediate [`serde_json::Value`] tree.
+#[derive(Clone, Copy)]
+pub struct CacheRelevantMessage<'a>(pub &'a Message);
+
+impl serde::Serialize for CacheRelevantMessage<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(2))?;
+        map.serialize_entry("content", &CacheRelevantBlocks(&self.0.content))?;
+        map.serialize_entry("role", &self.0.role)?;
+        map.end()
+    }
+}
+
+struct CacheRelevantBlocks<'a>(&'a [ContentBlock]);
+
+impl serde::Serialize for CacheRelevantBlocks<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(None)?;
+        for block in self.0 {
+            if !matches!(block, ContentBlock::ReasoningTrace { .. }) {
+                seq.serialize_element(&CacheRelevantBlock(block))?;
+            }
+        }
+        seq.end()
+    }
+}
+
+struct CacheRelevantBlock<'a>(&'a ContentBlock);
+
+impl serde::Serialize for CacheRelevantBlock<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        macro_rules! entries {
+            (@step $m:expr,) => {};
+            (@step $m:expr, ? $k:literal => $v:expr $(, $($rest:tt)*)?) => {
+                if let Some(v) = $v {
+                    $m.serialize_entry($k, v)?;
+                }
+                entries!(@step $m, $($($rest)*)?);
+            };
+            (@step $m:expr, $k:literal => $v:expr $(, $($rest:tt)*)?) => {
+                $m.serialize_entry($k, $v)?;
+                entries!(@step $m, $($($rest)*)?);
+            };
+            ($($tt:tt)*) => {{
+                let mut map = serializer.serialize_map(None)?;
+                entries!(@step map, $($tt)*);
+                map.end()
+            }};
+        }
+        match self.0 {
+            ContentBlock::Text { text, .. } => entries!("text" => text, "type" => "text"),
+            ContentBlock::Reasoning { text } => entries!("text" => text, "type" => "reasoning"),
+            ContentBlock::ReasoningTrace { .. } => serializer.serialize_map(Some(0))?.end(),
+            ContentBlock::AnthropicThinking { thinking, signature } => {
+                entries!("signature" => signature, "thinking" => thinking, "type" => "anthropic_thinking")
+            }
+            ContentBlock::OpenAIReasoning {
+                id,
+                summary,
+                encrypted_content,
+                status,
+            } => entries!(
+                ? "encrypted_content" => encrypted_content,
+                "id" => id,
+                ? "status" => status,
+                "summary" => summary,
+                "type" => "open_a_i_reasoning",
+            ),
+            ContentBlock::ToolUse {
+                id,
+                name,
+                input,
+                thought_signature,
+            } => entries!(
+                "id" => id,
+                "input" => input,
+                "name" => name,
+                ? "thought_signature" => thought_signature,
+                "type" => "tool_use",
+            ),
+            ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+                verdict,
+            } => entries!(
+                "content" => content,
+                ? "is_error" => is_error,
+                "tool_use_id" => tool_use_id,
+                "type" => "tool_result",
+                ? "verdict" => verdict,
+            ),
+            ContentBlock::Image { media_type, data } => {
+                entries!("data" => data, "media_type" => media_type, "type" => "image")
+            }
+            ContentBlock::Audio { format, data } => {
+                entries!("data" => data, "format" => format, "type" => "audio")
+            }
+            ContentBlock::OpenAICompaction {
+                encrypted_content,
+                window,
+            } => entries!(
+                "encrypted_content" => encrypted_content,
+                "type" => "open_a_i_compaction",
+                ? "window" => (!window.is_empty()).then_some(window),
+            ),
+            ContentBlock::ToolReference { tool_use_id, tool_name } => {
+                entries!("tool_name" => tool_name, "tool_use_id" => tool_use_id, "type" => "tool_reference")
+            }
+            ContentBlock::ProviderNative { provider, item } => {
+                entries!("item" => item, "provider" => provider, "type" => "provider_native")
+            }
+            ContentBlock::A2ui {
+                envelopes,
+                fallback_text,
+            } => entries!(
+                "envelopes" => envelopes,
+                ? "fallback_text" => fallback_text,
+                "type" => "a2ui",
+            ),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -153,6 +286,116 @@ mod tests {
         assert_user_text(
             &reminder_update(&transcript, newer).expect("a changed summary is sent"),
             newer,
+        );
+    }
+
+    #[test]
+    fn cache_relevant_message_matches_dom_projection_for_all_block_variants() {
+        use crate::{CacheControl, ToolDefinition, ToolVerdict, cache_relevant_message_hashes};
+        use horon_agent_time::Timestamp;
+        use serde_json::json;
+
+        let msg = Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::Text {
+                    text: "hello".into(),
+                    cache_control: Some(CacheControl::ephemeral(Some("1h".into()))),
+                },
+                ContentBlock::Reasoning { text: "r".into() },
+                ContentBlock::ReasoningTrace { text: "dropped".into() },
+                ContentBlock::AnthropicThinking {
+                    thinking: "t".into(),
+                    signature: "sig".into(),
+                },
+                ContentBlock::OpenAIReasoning {
+                    id: "rs_1".into(),
+                    summary: vec!["s".into()],
+                    encrypted_content: Some("enc".into()),
+                    status: Some("completed".into()),
+                },
+                ContentBlock::OpenAIReasoning {
+                    id: "rs_2".into(),
+                    summary: vec![],
+                    encrypted_content: None,
+                    status: None,
+                },
+                ContentBlock::ToolUse {
+                    id: "c1".into(),
+                    name: "read".into(),
+                    input: json!({"b": 2, "a": 1}),
+                    thought_signature: Some("tsig".into()),
+                },
+                ContentBlock::ToolResult {
+                    tool_use_id: "c1".into(),
+                    content: "ok".into(),
+                    is_error: Some(false),
+                    verdict: Some(ToolVerdict::Ok),
+                },
+                ContentBlock::Image {
+                    media_type: "image/png".into(),
+                    data: "AA".into(),
+                },
+                ContentBlock::Audio {
+                    format: "wav".into(),
+                    data: "BB".into(),
+                },
+                ContentBlock::OpenAICompaction {
+                    encrypted_content: "e1".into(),
+                    window: vec![json!({"type": "message"})],
+                },
+                ContentBlock::OpenAICompaction {
+                    encrypted_content: "e2".into(),
+                    window: vec![],
+                },
+                ContentBlock::ToolReference {
+                    tool_use_id: "c1".into(),
+                    tool_name: "mcp__x".into(),
+                },
+                ContentBlock::ProviderNative {
+                    provider: "openai".into(),
+                    item: json!({"type": "web_search_call"}),
+                },
+                ContentBlock::A2ui {
+                    envelopes: vec![json!({"version": "1.0"})],
+                    fallback_text: Some("card".into()),
+                },
+            ],
+            timestamp: Some(Timestamp::now()),
+            tool_duration_ms: Some(123),
+        };
+
+        // Independent DOM reference built directly from `Message` serialization.
+        let mut dom = serde_json::to_value(&msg).expect("serialize message");
+        let obj = dom.as_object_mut().expect("object");
+        obj.remove("timestamp");
+        obj.remove("tool_duration_ms");
+        let blocks = obj.get_mut("content").and_then(|v| v.as_array_mut()).expect("content");
+        blocks.retain(|b| b.get("type").and_then(|v| v.as_str()) != Some("reasoning_trace"));
+        for block in blocks.iter_mut() {
+            if block.get("type").and_then(|v| v.as_str()) == Some("text") {
+                block.as_object_mut().expect("block").remove("cache_control");
+            }
+        }
+        let expected_json = serde_json::to_string(&dom).expect("dom json");
+        let actual_json = serde_json::to_string(&CacheRelevantMessage(&msg)).expect("zero-dom json");
+        assert_eq!(actual_json, expected_json);
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&expected_json, &mut hasher);
+        let expected_hash = std::hash::Hasher::finish(&hasher);
+        assert_eq!(cache_relevant_message_hashes(&[msg]), vec![expected_hash]);
+
+        let tool = ToolDefinition::new(
+            "search",
+            "Find matching files.",
+            json!({"type": "object", "properties": {"q": {"type": "string"}}}),
+        );
+        let expected_tool_json = r#"{"description":"Find matching files.","input_schema":{"properties":{"q":{"type":"string"}},"type":"object"},"name":"search"}"#;
+        assert_eq!(tool.prompt_chars(), expected_tool_json.len());
+        assert_eq!(
+            tool.prompt_token_estimate(),
+            horon_agent_token_estimate::estimate_tokens(expected_tool_json)
         );
     }
 }

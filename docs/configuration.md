@@ -9,6 +9,7 @@
 | MCP servers | `<home>/mcp.json`, plus project `.horon/mcp.json`, `.mcp.json`, `.claude/mcp.json` ([mcp.md](mcp.md)) |
 | Sessions | `<home>/sessions/<id>/` |
 | Memory | `<home>/memory/` ([memory.md](memory.md)) |
+| Rules | `<home>/rules/`, `<home>/RULES.md`, `~/.agents/rules/`, `~/.agent/rules/`, project `.horon/rules/`, `.agents/rules/`, `.agent/rules/`, `.omp/rules/`, `.horon/RULES.md`, `.omp/RULES.md`, plus `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` when `[rules] omp_user = true` |
 | Skills | `<home>/skills/`, project `.horon/skills/` ([skills.md](skills.md)) |
 | Packages | `<home>/packages/` ([packages.md](packages.md)) |
 | Terminal client files | see [tui.md](tui.md) |
@@ -26,7 +27,8 @@
 | --- | --- | --- |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | `[acp] profile` | `standard` | `extended`, `full` |
-| `[tools] redo`, `hashline_edit`, `codemode`, `lsp`, `ast_tools`, `context_notes`, `checkpoint` | `true` | `false` removes the tool |
+| `[tools] redo`, `codemode`, `lsp`, `ast_tools`, `context_notes`, `checkpoint` | `true` | `false` removes the tool |
+| `[tools] edit_mode` | `hashline`: `edit` takes anchored `ops`, and `read` prints anchors unless a call passes `hashline: false` | `replace`: `edit` takes `old_string`/`new_string`. `HORON_AGENT_EDIT_MODE` overrides it for one process; `edit` accepts both forms either way |
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC=0` removes it for one process |
 | `[tools] eval` | needs Python 3.10+ on `PATH`; each cell is approved like `bash` | `[tools] disabled = ["eval"]` |
 | `[tools] ask_policy` | `recommended` (an unanswered question takes the recommended option) | `error` (refuse; the model decides alone) |
@@ -34,6 +36,8 @@
 | `[features] crash_bundles` | `true` | `false` |
 | `[features] turn_recovery` | `conservative` | `aggressive`, `off` |
 | `[features] effort_keywords` | `true` | `false` |
+| `[agents] swarm_delegation` | `auto` (workload-based automatic `swarm` delegation) | `eager`, `off`; `HORON_AGENT_SWARM_DELEGATION` per process |
+| `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |
 | `[features] pricing_refresh` | `false` | `true`; `HORON_AGENT_PRICING_REFRESH=1\|0` per process |
 | `[prewalk] enabled` | `false` | `true`, which needs `into` (a model id or `role:<name>`) |

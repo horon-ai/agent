@@ -50,6 +50,17 @@ struct DiagnosticsState {
     items: Vec<Diagnostic>,
 }
 
+#[derive(Clone, Copy)]
+struct OpenedFile {
+    version: i32,
+    len: usize,
+    hash: u64,
+    /// Diagnostics generation recorded just before `version` was sent, so an
+    /// unchanged file can reuse diagnostics published after `version` while
+    /// still waiting when no report has arrived for `version` yet.
+    baseline_generation: u64,
+}
+
 /// A running language server and the state needed to talk to it.
 pub struct Client {
     spec: &'static ServerSpec,
@@ -62,8 +73,8 @@ pub struct Client {
     pending: Arc<PendingMap>,
     diagnostics: Arc<DiagnosticsMap>,
     diagnostics_notify: Arc<Notify>,
-    /// Files already opened, and the last `didChange` version sent for each.
-    opened: Mutex<HashMap<PathBuf, i32>>,
+    /// Files already opened, with their last sent version and content hash.
+    opened: Mutex<HashMap<PathBuf, OpenedFile>>,
     next_id: AtomicU64,
     alive: Arc<AtomicBool>,
     /// The last lines the server wrote to stderr. A server that cannot start
@@ -77,7 +88,7 @@ impl Client {
     /// Return the live client for `(spec, root)`, starting one if needed.
     pub async fn get(spec: &'static ServerSpec, root: PathBuf) -> Result<Arc<Client>> {
         let root = std::fs::canonicalize(&root).unwrap_or(root);
-        let key = (spec.name.to_string(), root.clone());
+        let key = (spec.name, root.clone());
         if let Some(client) = cache().lock().await.get(&key).filter(|client| client.is_alive()) {
             client.touch();
             return Ok(Arc::clone(client));
@@ -130,19 +141,13 @@ impl Client {
         self.touch();
 
         let deadline = Instant::now() + timeout;
-        let baseline = self
-            .diagnostics
-            .lock()
-            .await
-            .get(&uri)
-            .map(|state| state.generation)
-            .unwrap_or(0);
         let notified = self.diagnostics_notify.notified();
         tokio::pin!(notified);
 
-        self.ensure_open(&path).await?;
+        let baseline = self.ensure_open(&path).await?;
 
         loop {
+            notified.set(self.diagnostics_notify.notified());
             if let Some(state) = self.diagnostics.lock().await.get(&uri)
                 && state.generation > baseline
             {
@@ -150,23 +155,23 @@ impl Client {
             }
             let now = Instant::now();
             if now >= deadline {
-                return Ok(self
-                    .diagnostics
-                    .lock()
-                    .await
-                    .get(&uri)
-                    .map(|state| state.items.clone())
-                    .unwrap_or_default());
+                let items = self.diagnostics.lock().await.get(&uri).map(|s| s.items.clone());
+                return Ok(items.unwrap_or_default());
             }
             let _ = tokio::time::timeout(deadline - now, notified.as_mut()).await;
         }
     }
 
-    /// Places the definition of the symbol at `line`/`column` (both 1-based).
-    pub async fn definition(&self, path: &Path, line: u32, column: u32, timeout: Duration) -> Result<Vec<Location>> {
+    async fn prepare_file(&self, path: &Path) -> Result<PathBuf> {
         let path = canonical(path);
         self.touch();
         self.ensure_open(&path).await?;
+        Ok(path)
+    }
+
+    /// Places the definition of the symbol at `line`/`column` (both 1-based).
+    pub async fn definition(&self, path: &Path, line: u32, column: u32, timeout: Duration) -> Result<Vec<Location>> {
+        let path = self.prepare_file(path).await?;
         let value = self
             .request("textDocument/definition", position_params(&path, line, column), timeout)
             .await?;
@@ -195,9 +200,7 @@ impl Client {
 
     /// Every reference to the symbol at `line`/`column` (both 1-based).
     pub async fn references(&self, path: &Path, line: u32, column: u32, timeout: Duration) -> Result<Vec<Location>> {
-        let path = canonical(path);
-        self.touch();
-        self.ensure_open(&path).await?;
+        let path = self.prepare_file(path).await?;
         let mut params = position_params(&path, line, column);
         params["context"] = json!({ "includeDeclaration": true });
         let value = self.request("textDocument/references", params, timeout).await?;
@@ -211,9 +214,7 @@ impl Client {
 
     /// The hover text for the symbol at `line`/`column` (both 1-based).
     pub async fn hover(&self, path: &Path, line: u32, column: u32, timeout: Duration) -> Result<Option<String>> {
-        let path = canonical(path);
-        self.touch();
-        self.ensure_open(&path).await?;
+        let path = self.prepare_file(path).await?;
         let value = self
             .request("textDocument/hover", position_params(&path, line, column), timeout)
             .await?;
@@ -228,9 +229,7 @@ impl Client {
 
     /// The outline of one file.
     pub async fn document_symbols(&self, path: &Path, timeout: Duration) -> Result<Vec<Symbol>> {
-        let path = canonical(path);
-        self.touch();
-        self.ensure_open(&path).await?;
+        let path = self.prepare_file(path).await?;
         let params = json!({ "textDocument": { "uri": path_to_uri(&path) } });
         let value = self.request("textDocument/documentSymbol", params, timeout).await?;
         if value.is_null() {
@@ -297,9 +296,7 @@ impl Client {
         new_name: &str,
         timeout: Duration,
     ) -> Result<Option<WorkspaceEdit>> {
-        let path = canonical(path);
-        self.touch();
-        self.ensure_open(&path).await?;
+        let path = self.prepare_file(path).await?;
         let mut params = position_params(&path, line, column);
         params["newName"] = Value::String(new_name.to_string());
         let value = self.request("textDocument/rename", params, timeout).await?;
@@ -319,9 +316,7 @@ impl Client {
         end_character: u32,
         timeout: Duration,
     ) -> Result<Vec<CodeAction>> {
-        let path = canonical(path);
-        self.touch();
-        self.ensure_open(&path).await?;
+        let path = self.prepare_file(path).await?;
         let params = json!({
             "textDocument": { "uri": path_to_uri(&path) },
             "range": {
@@ -341,18 +336,17 @@ impl Client {
             };
             let edit = action
                 .get("edit")
-                .filter(|edit| edit.is_object())
+                .filter(|e| e.is_object())
                 .map(parse_workspace_edit)
                 .transpose()?;
             let disabled = action
-                .get("disabled")
-                .and_then(|disabled| disabled.get("reason"))
+                .pointer("/disabled/reason")
                 .and_then(Value::as_str)
                 .map(str::to_string);
             parsed.push(CodeAction {
                 title: title.to_string(),
                 kind: action.get("kind").and_then(Value::as_str).map(str::to_string),
-                command_only: edit.is_none() && action.get("command").is_some_and(|command| command.is_object()),
+                command_only: edit.is_none() && action.get("command").is_some_and(Value::is_object),
                 edit,
                 disabled,
             });
@@ -395,9 +389,8 @@ impl Client {
     }
 
     fn send(&self, message: &Value) -> Result<()> {
-        let frame = crate::framing::encode(message.to_string().as_bytes());
         self.writer
-            .send(frame)
+            .send(crate::framing::encode_json(message))
             .map_err(|_| anyhow!("language server '{}' is not running", self.spec.name))
     }
 
@@ -471,44 +464,22 @@ impl Client {
             .unwrap_or_else(|| self.root.display().to_string());
 
         let capabilities = json!({
-            "general": {
-                "positionEncodings": ["utf-16"],
-            },
-            "workspace": {
-                "applyEdit": false,
-                "configuration": true,
-                "workspaceFolders": true,
-                "symbol": {},
-            },
+            "general": { "positionEncodings": ["utf-16"] },
+            "workspace": { "applyEdit": false, "configuration": true, "workspaceFolders": true, "symbol": {} },
             "textDocument": {
-                "synchronization": {
-                    "dynamicRegistration": false,
-                    "didSave": false,
-                    "willSave": false,
-                    "willSaveWaitUntil": false,
-                },
-                "publishDiagnostics": {
-                    "relatedInformation": false,
-                    "versionSupport": false,
-                    "codeDescriptionSupport": false,
-                    "dataSupport": false,
-                },
+                "synchronization": { "dynamicRegistration": false, "didSave": false, "willSave": false, "willSaveWaitUntil": false },
+                "publishDiagnostics": { "relatedInformation": false, "versionSupport": false, "codeDescriptionSupport": false, "dataSupport": false },
                 "definition": { "linkSupport": true },
                 "references": {},
                 "hover": { "contentFormat": ["markdown", "plaintext"] },
                 "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
             },
-            "window": {
-                "workDoneProgress": true,
-            },
+            "window": { "workDoneProgress": true },
         });
 
         let mut params = json!({
             "processId": std::process::id(),
-            "clientInfo": {
-                "name": "horon-agent",
-                "version": env!("CARGO_PKG_VERSION"),
-            },
+            "clientInfo": { "name": "horon-agent", "version": env!("CARGO_PKG_VERSION") },
             "rootUri": root_uri,
             "workspaceFolders": [{ "uri": root_uri, "name": folder_name }],
             "capabilities": capabilities,
@@ -528,42 +499,48 @@ impl Client {
         Ok(())
     }
 
-    /// Send the current on-disk content, opening the document the first time.
-    async fn ensure_open(&self, path: &Path) -> Result<()> {
+    /// Send the current on-disk content when new or changed, returning the
+    /// diagnostics baseline generation for the active document version.
+    async fn ensure_open(&self, path: &Path) -> Result<u64> {
         let text = tokio::fs::read_to_string(path)
             .await
             .with_context(|| format!("could not read {}", path.display()))?;
-        let uri = path_to_uri(path);
+        let (len, hash) = (text.len(), content_hash(&text));
 
         let mut opened = self.opened.lock().await;
-        match opened.get(path).copied() {
-            None => {
-                self.notify(
-                    "textDocument/didOpen",
-                    json!({
-                        "textDocument": {
-                            "uri": uri,
-                            "languageId": language_id(path),
-                            "version": 1,
-                            "text": text,
-                        }
-                    }),
-                )?;
-                opened.insert(path.to_path_buf(), 1);
-            }
-            Some(version) => {
-                let version = version + 1;
-                self.notify(
-                    "textDocument/didChange",
-                    json!({
-                        "textDocument": { "uri": uri, "version": version },
-                        "contentChanges": [{ "text": text }],
-                    }),
-                )?;
-                opened.insert(path.to_path_buf(), version);
-            }
+        if let Some(existing) = opened.get(path).copied()
+            && existing.len == len
+            && existing.hash == hash
+        {
+            return Ok(existing.baseline_generation);
         }
-        Ok(())
+
+        let uri = path_to_uri(path);
+        let baseline_generation = self.diagnostics.lock().await.get(&uri).map_or(0, |s| s.generation);
+        let version = match opened.get(path).copied() {
+            None => {
+                let doc = json!({ "uri": uri, "languageId": language_id(path), "version": 1, "text": text });
+                self.notify("textDocument/didOpen", json!({ "textDocument": doc }))?;
+                1
+            }
+            Some(existing) => {
+                let version = existing.version + 1;
+                let params =
+                    json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] });
+                self.notify("textDocument/didChange", params)?;
+                version
+            }
+        };
+        opened.insert(
+            path.to_path_buf(),
+            OpenedFile {
+                version,
+                len,
+                hash,
+                baseline_generation,
+            },
+        );
+        Ok(baseline_generation)
     }
 
     async fn spawn(spec: &'static ServerSpec, root: PathBuf) -> Result<Self> {
@@ -581,18 +558,10 @@ impl Client {
             .spawn()
             .with_context(|| format!("could not start {} ({})", spec.name, spec.program))?;
         let pid = child.id().unwrap_or_default();
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| anyhow!("{}: stdin is unavailable", spec.name))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| anyhow!("{}: stdout is unavailable", spec.name))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| anyhow!("{}: stderr is unavailable", spec.name))?;
+        let missing_pipe = |pipe| anyhow!("{}: {pipe} is unavailable", spec.name);
+        let stdin = child.stdin.take().ok_or_else(|| missing_pipe("stdin"))?;
+        let stdout = child.stdout.take().ok_or_else(|| missing_pipe("stdout"))?;
+        let stderr = child.stderr.take().ok_or_else(|| missing_pipe("stderr"))?;
 
         let (writer_tx, mut writer_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let pending: Arc<PendingMap> = Arc::new(Mutex::new(HashMap::new()));
@@ -602,8 +571,7 @@ impl Client {
         let child_slot = Arc::new(StdMutex::new(Some(child)));
 
         {
-            let name = spec.name;
-            let alive = Arc::clone(&alive);
+            let (name, alive) = (spec.name, Arc::clone(&alive));
             tokio::spawn(async move {
                 let mut stdin = stdin;
                 while let Some(frame) = writer_rx.recv().await {
@@ -618,8 +586,7 @@ impl Client {
 
         let stderr_tail = Arc::new(StdMutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
         let stderr_pump = {
-            let name = spec.name;
-            let tail = Arc::clone(&stderr_tail);
+            let (name, tail) = (spec.name, Arc::clone(&stderr_tail));
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
@@ -638,32 +605,27 @@ impl Client {
         };
 
         {
-            let pending = Arc::clone(&pending);
-            let diagnostics = Arc::clone(&diagnostics);
-            let notify = Arc::clone(&diagnostics_notify);
-            let alive = Arc::clone(&alive);
-            let writer = writer_tx.clone();
-            let child_slot = Arc::clone(&child_slot);
-            let name = spec.name;
-            let root = root.clone();
+            let (pending, diagnostics, notify) = (
+                Arc::clone(&pending),
+                Arc::clone(&diagnostics),
+                Arc::clone(&diagnostics_notify),
+            );
+            let (alive, writer, child_slot) = (Arc::clone(&alive), writer_tx.clone(), Arc::clone(&child_slot));
+            let (name, root) = (spec.name, root.clone());
             tokio::spawn(async move {
                 let mut reader = BufReader::new(stdout);
                 loop {
                     match crate::framing::read_message(&mut reader).await {
                         Ok(Some(body)) => match serde_json::from_slice::<Value>(&body) {
-                            Ok(message) => {
-                                handle_message(message, &pending, &diagnostics, &notify, &writer, name, &root).await;
-                            }
-                            Err(error) => {
-                                horon_agent_logging::warn(&format!("lsp [{name}]: unparsable message: {error}"));
-                            }
+                            Ok(msg) => handle_message(msg, &pending, &diagnostics, &notify, &writer, name, &root).await,
+                            Err(err) => horon_agent_logging::warn(&format!("lsp [{name}]: unparsable message: {err}")),
                         },
                         Ok(None) => {
                             horon_agent_logging::debug(&format!("lsp [{name}]: stdout closed"));
                             break;
                         }
-                        Err(error) => {
-                            horon_agent_logging::warn(&format!("lsp [{name}]: read error: {error}"));
+                        Err(err) => {
+                            horon_agent_logging::warn(&format!("lsp [{name}]: read error: {err}"));
                             break;
                         }
                     }
@@ -725,7 +687,7 @@ pub async fn running_clients() -> Vec<ClientStatus> {
     statuses
 }
 
-type CacheKey = (String, PathBuf);
+type CacheKey = (&'static str, PathBuf);
 
 static CACHE: LazyLock<Mutex<HashMap<CacheKey, Arc<Client>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -735,7 +697,7 @@ fn cache() -> &'static Mutex<HashMap<CacheKey, Arc<Client>>> {
 
 fn spawn_idle_monitor(client: &Arc<Client>) {
     let weak: Weak<Client> = Arc::downgrade(client);
-    let key: CacheKey = (client.spec.name.to_string(), client.root.clone());
+    let key: CacheKey = (client.spec.name, client.root.clone());
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(IDLE_CHECK_INTERVAL).await;
@@ -771,19 +733,26 @@ async fn handle_message(
     server_name: &str,
     root: &Path,
 ) {
-    if let Some(method) = message.get("method").and_then(Value::as_str) {
-        if let Some(id) = message.get("id") {
-            let result = server_request_result(method, message.get("params"), server_name, root);
+    let Value::Object(mut obj) = message else {
+        return;
+    };
+    if obj.get("method").and_then(Value::as_str).is_some() {
+        if let Some(id) = obj.remove("id") {
+            let Some(Value::String(method)) = obj.remove("method") else {
+                return;
+            };
+            let params = obj.remove("params");
+            let result = server_request_result(&method, params.as_ref(), server_name, root);
             let response = json!({ "jsonrpc": "2.0", "id": id, "result": result });
-            let _ = writer.send(crate::framing::encode(response.to_string().as_bytes()));
+            let _ = writer.send(crate::framing::encode_json(&response));
             return;
         }
 
-        if method == "textDocument/publishDiagnostics" {
-            let Some(params) = message.get("params") else {
+        if obj.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics") {
+            let Some(params) = obj.remove("params") else {
                 return;
             };
-            match serde_json::from_value::<lsp_types::PublishDiagnosticsParams>(params.clone()) {
+            match serde_json::from_value::<lsp_types::PublishDiagnosticsParams>(params) {
                 Ok(params) => {
                     let uri = params.uri.as_str().to_string();
                     let path = uri_to_path(&uri).unwrap_or_default();
@@ -799,7 +768,7 @@ async fn handle_message(
                         })
                         .collect();
                     let mut map = diagnostics.lock().await;
-                    let generation = map.get(&uri).map(|state| state.generation).unwrap_or(0) + 1;
+                    let generation = map.get(&uri).map_or(0, |state| state.generation) + 1;
                     map.insert(uri, DiagnosticsState { generation, items });
                     drop(map);
                     notify.notify_waiters();
@@ -812,19 +781,22 @@ async fn handle_message(
         return;
     }
 
-    let Some(id) = message.get("id").and_then(Value::as_u64) else {
+    let Some(id) = obj.get("id").and_then(Value::as_u64) else {
         return;
     };
     let Some(sender) = pending.lock().await.remove(&id) else {
         return;
     };
-    let outcome = match message.get("error") {
-        Some(error) => Err(error
-            .get("message")
-            .and_then(Value::as_str)
-            .map(str::to_string)
+    let outcome = match obj.remove("error") {
+        Some(mut error) => Err(error
+            .as_object_mut()
+            .and_then(|err| err.remove("message"))
+            .and_then(|msg| match msg {
+                Value::String(text) => Some(text),
+                _ => None,
+            })
             .unwrap_or_else(|| error.to_string())),
-        None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
+        None => Ok(obj.remove("result").unwrap_or(Value::Null)),
     };
     let _ = sender.send(outcome);
 }
@@ -836,20 +808,14 @@ fn server_request_result(method: &str, params: Option<&Value>, server_name: &str
         // what we want, so a `rust-analyzer` section only pins the check mode
         // we already requested at initialize time.
         "workspace/configuration" => {
-            let count = params
-                .and_then(|params| params.get("items"))
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .unwrap_or(0);
+            let Some(items) = params.and_then(|p| p.get("items")).and_then(Value::as_array) else {
+                return Value::Array(Vec::new());
+            };
             Value::Array(
-                (0..count)
-                    .map(|index| {
-                        let section = params
-                            .and_then(|params| params.get("items"))
-                            .and_then(|items| items.get(index))
-                            .and_then(|item| item.get("section"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
+                items
+                    .iter()
+                    .map(|item| {
+                        let section = item.get("section").and_then(Value::as_str).unwrap_or("");
                         if server_name == "rust-analyzer" && section.starts_with("rust-analyzer") {
                             json!({ "checkOnSave": false })
                         } else {
@@ -928,34 +894,34 @@ fn severity_of(severity: Option<lsp_types::DiagnosticSeverity>) -> DiagnosticSev
 }
 
 fn symbol_kind_name(kind: lsp_types::SymbolKind) -> &'static str {
-    // `SymbolKind` is a newtype whose `Debug` prints the variant in PascalCase.
-    match format!("{kind:?}").as_str() {
-        "File" => "file",
-        "Module" => "module",
-        "Namespace" => "namespace",
-        "Package" => "package",
-        "Class" => "class",
-        "Method" => "method",
-        "Property" => "property",
-        "Field" => "field",
-        "Constructor" => "constructor",
-        "Enum" => "enum",
-        "Interface" => "interface",
-        "Function" => "function",
-        "Variable" => "variable",
-        "Constant" => "constant",
-        "String" => "string",
-        "Number" => "number",
-        "Boolean" => "boolean",
-        "Array" => "array",
-        "Object" => "object",
-        "Key" => "key",
-        "Null" => "null",
-        "EnumMember" => "enum member",
-        "Struct" => "struct",
-        "Event" => "event",
-        "Operator" => "operator",
-        "TypeParameter" => "type parameter",
+    use lsp_types::SymbolKind;
+    match kind {
+        SymbolKind::FILE => "file",
+        SymbolKind::MODULE => "module",
+        SymbolKind::NAMESPACE => "namespace",
+        SymbolKind::PACKAGE => "package",
+        SymbolKind::CLASS => "class",
+        SymbolKind::METHOD => "method",
+        SymbolKind::PROPERTY => "property",
+        SymbolKind::FIELD => "field",
+        SymbolKind::CONSTRUCTOR => "constructor",
+        SymbolKind::ENUM => "enum",
+        SymbolKind::INTERFACE => "interface",
+        SymbolKind::FUNCTION => "function",
+        SymbolKind::VARIABLE => "variable",
+        SymbolKind::CONSTANT => "constant",
+        SymbolKind::STRING => "string",
+        SymbolKind::NUMBER => "number",
+        SymbolKind::BOOLEAN => "boolean",
+        SymbolKind::ARRAY => "array",
+        SymbolKind::OBJECT => "object",
+        SymbolKind::KEY => "key",
+        SymbolKind::NULL => "null",
+        SymbolKind::ENUM_MEMBER => "enum member",
+        SymbolKind::STRUCT => "struct",
+        SymbolKind::EVENT => "event",
+        SymbolKind::OPERATOR => "operator",
+        SymbolKind::TYPE_PARAMETER => "type parameter",
         _ => "symbol",
     }
 }
@@ -978,21 +944,28 @@ fn hover_text(contents: lsp_types::HoverContents) -> String {
 }
 
 fn language_id(path: &Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("rs") => "rust",
-        Some("ts") | Some("mts") | Some("cts") => "typescript",
-        Some("tsx") => "typescriptreact",
-        Some("js") | Some("mjs") | Some("cjs") => "javascript",
-        Some("jsx") => "javascriptreact",
-        Some("go") => "go",
-        Some("py") => "python",
-        _ => "plaintext",
-    }
+    const IDS: &[(&[&str], &str)] = &[
+        (&["rs"], "rust"),
+        (&["ts", "mts", "cts"], "typescript"),
+        (&["tsx"], "typescriptreact"),
+        (&["js", "mjs", "cjs"], "javascript"),
+        (&["jsx"], "javascriptreact"),
+        (&["go"], "go"),
+        (&["py"], "python"),
+    ];
+    let Some(ext) = path.extension().and_then(|extension| extension.to_str()) else {
+        return "plaintext";
+    };
+    IDS.iter()
+        .find(|(exts, _)| exts.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)))
+        .map_or("plaintext", |(_, id)| *id)
+}
+
+fn content_hash(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hasher = DefaultHasher::new();
+    hasher.write(text.as_bytes());
+    hasher.finish()
 }
 
 /// Read a `WorkspaceEdit` from a server response.
@@ -1005,22 +978,18 @@ fn parse_workspace_edit(value: &Value) -> Result<WorkspaceEdit> {
     let mut edit = WorkspaceEdit::default();
     if let Some(changes) = value.get("changes").and_then(Value::as_object) {
         for (uri, edits) in changes {
-            let Some(path) = uri_to_path(uri) else {
-                continue;
-            };
-            push_file_edits(&mut edit, path, edits)?;
+            if let Some(path) = uri_to_path(uri) {
+                push_file_edits(&mut edit, path, edits)?;
+            }
         }
     }
     if let Some(changes) = value.get("documentChanges").and_then(Value::as_array) {
         for change in changes {
-            let Some(uri) = change
-                .get("textDocument")
-                .and_then(|document| document.get("uri"))
+            let Some(path) = change
+                .pointer("/textDocument/uri")
                 .and_then(Value::as_str)
+                .and_then(uri_to_path)
             else {
-                continue;
-            };
-            let Some(path) = uri_to_path(uri) else {
                 continue;
             };
             if let Some(edits) = change.get("edits") {
@@ -1044,15 +1013,16 @@ fn push_file_edits(edit: &mut WorkspaceEdit, path: PathBuf, edits: &Value) -> Re
         };
         let (start_line, start_character) = parse_position(range.get("start"));
         let (end_line, end_character) = parse_position(range.get("end"));
+        let new_text = entry
+            .get("newText")
+            .and_then(Value::as_str)
+            .map_or_else(String::new, str::to_string);
         text_edits.push(TextEdit {
             start_line,
             start_character,
             end_line,
             end_character,
-            new_text: match entry.get("newText").and_then(Value::as_str) {
-                Some(text) => text.to_string(),
-                None => String::new(),
-            },
+            new_text,
         });
     }
     if let Some(existing) = edit.files.iter_mut().find(|file| file.path == path) {
@@ -1111,3 +1081,119 @@ fn now_millis() -> u64 {
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use std::future::Future;
+
+    fn harness(root: PathBuf) -> (Arc<Client>, mpsc::UnboundedReceiver<Vec<u8>>) {
+        let (writer, rx) = mpsc::unbounded_channel();
+        let client = Arc::new(Client {
+            spec: &crate::server::SERVERS[0],
+            root,
+            pid: 0,
+            child: Arc::new(StdMutex::new(None)),
+            writer,
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            diagnostics: Arc::new(Mutex::new(HashMap::new())),
+            diagnostics_notify: Arc::new(Notify::new()),
+            opened: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            alive: Arc::new(AtomicBool::new(true)),
+            stderr_tail: Arc::new(StdMutex::new(VecDeque::new())),
+            last_used_millis: AtomicU64::new(0),
+        });
+        (client, rx)
+    }
+
+    async fn next_json(rx: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> Value {
+        let frame = rx.recv().await.expect("frame");
+        let mut reader = BufReader::new(frame.as_slice());
+        let body = crate::framing::read_message(&mut reader).await.unwrap().unwrap();
+        serde_json::from_slice(&body).expect("json")
+    }
+
+    async fn feed(c: &Client, payload: Value) {
+        handle_message(
+            payload,
+            &c.pending,
+            &c.diagnostics,
+            &c.diagnostics_notify,
+            &c.writer,
+            c.spec.name,
+            &c.root,
+        )
+        .await;
+    }
+
+    async fn publish(c: &Client, file: &Path, msg: &str) {
+        let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 1 } });
+        let params = json!({ "uri": path_to_uri(file), "diagnostics": [{ "range": range, "message": msg }] });
+        let body = json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params });
+        feed(c, body).await;
+    }
+
+    #[tokio::test]
+    async fn unrelated_diagnostics_do_not_busy_spin_until_timeout() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (target, other) = (dir.path().join("target.rs"), dir.path().join("other.rs"));
+        std::fs::write(&target, "fn main() {}\n").expect("write target");
+        let (client, mut rx) = harness(dir.path().to_path_buf());
+        let notifier = Arc::clone(&client);
+        tokio::spawn(async move {
+            assert_eq!(next_json(&mut rx).await["method"], "textDocument/didOpen");
+            publish(&notifier, &other, "unrelated").await;
+        });
+
+        let (polls, items) = {
+            let mut polls = 0usize;
+            let mut fut = std::pin::pin!(client.diagnostics(&target, Duration::from_millis(60)));
+            let items = std::future::poll_fn(|cx| {
+                polls += 1;
+                fut.as_mut().poll(cx)
+            })
+            .await
+            .expect("diagnostics");
+            (polls, items)
+        };
+        assert!(items.is_empty());
+        assert!(polls < 20, "diagnostics busy-spun across {polls} polls");
+    }
+
+    #[tokio::test]
+    async fn unchanged_files_skip_did_change_and_edits_resync_diagnostics() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("lib.rs");
+        std::fs::write(&target, "fn v1() {}\n").expect("write v1");
+        let (client, mut rx) = harness(dir.path().to_path_buf());
+        let (server, file_for_server) = (Arc::clone(&client), canonical(&target));
+        let responder = tokio::spawn(async move {
+            assert_eq!(next_json(&mut rx).await["method"], "textDocument/didOpen");
+            let hover1 = next_json(&mut rx).await;
+            assert_eq!(hover1["method"], "textDocument/hover");
+            publish(&server, &file_for_server, "v1 error").await;
+            feed(&server, json!({ "jsonrpc": "2.0", "id": hover1["id"], "result": null })).await;
+
+            let hover2 = next_json(&mut rx).await;
+            assert_eq!(hover2["method"], "textDocument/hover");
+            feed(&server, json!({ "jsonrpc": "2.0", "id": hover2["id"], "result": null })).await;
+
+            let changed = next_json(&mut rx).await;
+            assert_eq!(changed["method"], "textDocument/didChange");
+            assert_eq!(changed["params"]["textDocument"]["version"], 2);
+            publish(&server, &file_for_server, "v2 error").await;
+        });
+
+        let wait = Duration::from_secs(2);
+        assert_eq!(client.hover(&target, 1, 1, wait).await.unwrap(), None);
+        assert_eq!(client.hover(&target, 1, 1, wait).await.unwrap(), None);
+        let cached = client.diagnostics(&target, Duration::from_millis(50)).await.unwrap();
+        assert_eq!(cached[0].message, "v1 error");
+
+        std::fs::write(&target, "fn v2_longer() {}\n").expect("write v2");
+        let updated = client.diagnostics(&target, wait).await.unwrap();
+        assert_eq!(updated[0].message, "v2 error");
+        responder.await.expect("responder");
+    }
+}

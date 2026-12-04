@@ -1,8 +1,9 @@
 //! Read-only import of rule files written for other agent tools.
 //!
 //! Nothing here writes to a foreign file or interprets rule content: bodies are
-//! returned as plain text and injected as data. `AGENTS.md` and `CLAUDE.md` are
-//! skipped because [`crate::prompt`] already injects the native conventions.
+//! returned as plain text and injected as data. `AGENTS.md` is skipped because
+//! [`crate::prompt`] already injects it; `CLAUDE.md` is skipped and never read,
+//! because only `AGENTS.md` is supported (#50).
 
 use std::path::{Path, PathBuf};
 

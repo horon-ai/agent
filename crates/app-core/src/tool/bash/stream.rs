@@ -148,6 +148,7 @@ where
 struct BoundedOutput {
     head: String,
     tail: String,
+    tail_start: usize,
     spilling: bool,
     total: usize,
 }
@@ -161,21 +162,34 @@ impl BoundedOutput {
             if self.head.len() > MAX_COLLECTED_OUTPUT_BYTES {
                 self.spilling = true;
                 let split = self.head.len().saturating_sub(COLLECTED_OUTPUT_TAIL_BYTES);
-                let split = match self.head[split..].find('\n') {
+                let split = match self.head.as_bytes()[split..].iter().position(|&b| b == b'\n') {
                     Some(offset) => split + offset + 1,
-                    None => split,
+                    None => {
+                        let mut boundary = split;
+                        while !self.head.is_char_boundary(boundary) {
+                            boundary += 1;
+                        }
+                        boundary
+                    }
                 };
                 self.tail = self.head.split_off(split);
+                self.tail_start = 0;
             }
             return;
         }
         self.tail.push_str(line);
         self.tail.push('\n');
-        while self.tail.len() > COLLECTED_OUTPUT_TAIL_BYTES {
-            let Some(newline) = self.tail.find('\n') else {
-                break;
-            };
-            self.tail.drain(..=newline);
+        let active_len = self.tail.len() - self.tail_start;
+        if active_len > COLLECTED_OUTPUT_TAIL_BYTES {
+            let min_drop = active_len - COLLECTED_OUTPUT_TAIL_BYTES;
+            let search_from = self.tail_start + min_drop - 1;
+            if let Some(rel) = self.tail.as_bytes()[search_from..].iter().position(|&b| b == b'\n') {
+                self.tail_start = search_from + rel + 1;
+            }
+            if self.tail_start >= COLLECTED_OUTPUT_TAIL_BYTES && self.tail_start * 2 >= self.tail.len() {
+                self.tail.drain(..self.tail_start);
+                self.tail_start = 0;
+            }
         }
     }
 
@@ -183,8 +197,9 @@ impl BoundedOutput {
         if !self.spilling {
             return self.head;
         }
-        let elided = self.total.saturating_sub(self.head.len() + self.tail.len());
-        format!("{}\n[…{elided}B elided…]\n{}", self.head, self.tail)
+        let tail = &self.tail[self.tail_start..];
+        let elided = self.total.saturating_sub(self.head.len() + tail.len());
+        format!("{}\n[…{elided}B elided…]\n{tail}", self.head)
     }
 }
 

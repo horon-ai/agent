@@ -1914,11 +1914,11 @@ async fn a_grouped_sdk_result_is_admitted_in_request_order() {
 #[tokio::test]
 async fn a_streamed_turn_that_only_polls_is_bounded_by_the_cap() {
     let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
-    let (registry, executions) = counting_registry("bg", ConcurrencyClass::Concurrent).await;
+    let (registry, executions) = counting_registry("wait", ConcurrencyClass::Concurrent).await;
     let input = json!({ "action": "status", "task_id": "task-7" });
     let rounds: Vec<Vec<StreamEvent>> = (0..30)
         .map(|index| {
-            let mut events = tool_use_events(&format!("poll-{index}"), "bg", &input.to_string());
+            let mut events = tool_use_events(&format!("poll-{index}"), "wait", &input.to_string());
             events.push(round_end());
             events
         })

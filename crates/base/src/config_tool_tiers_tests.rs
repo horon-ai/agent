@@ -40,7 +40,7 @@ fn core_profile_without_listing_keeps_every_allowed_tool_essential() {
     assert!(!tiers.core_listed(), "the flag is stored as the caller resolved it");
     assert_eq!(
         allowed.len(),
-        18 + 16 + 3 + 1,
+        18 + 15 + 3 + 1,
         "core is the open set plus irc, the checkpoint pair, and the dispatcher"
     );
     for name in &allowed {
@@ -152,7 +152,7 @@ fn full_profile_defers_every_tool_outside_core() {
         LoadMode::Essential,
         "swarm is core now, so full keeps it eager rather than deferring it"
     );
-    for name in ["memory", "batch", "hashline_edit"] {
+    for name in ["memory", "batch", "redo"] {
         assert_eq!(
             tiers.tier(name),
             LoadMode::Discoverable,
@@ -245,8 +245,8 @@ fn acp_profile_never_widens_and_stays_eager() {
     }
     for name in [
         "webfetch",
-        "websearch",
-        "skill_manage",
+        "web_search",
+        "manage_skill",
         "toolbox",
         "swarm",
         "eval",
@@ -396,8 +396,8 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
         "agentgrep",
         "ls",
         "webfetch",
-        "websearch",
-        "skill_manage",
+        "web_search",
+        "manage_skill",
         "mcp",
         "monitor",
         "todo",
@@ -407,7 +407,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
         assert!(allowed.contains(kept), "core profile must keep {kept}");
     }
     assert!(
-        allowed.contains("skill_manage") && allowed.contains("mcp"),
+        allowed.contains("manage_skill") && allowed.contains("mcp"),
         "core profile must keep the skill and mcp tools registered"
     );
 
@@ -417,7 +417,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
         "ast_edit",
         "ast_grep",
         "batch",
-        "bg",
+        "wait",
         "checkpoint",
         "codemode",
         "context_notes",
@@ -425,7 +425,6 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
         "eval",
         "generate_image",
         "goal",
-        "hashline_edit",
         "horon",
         "irc",
         "lsp",
@@ -447,7 +446,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
     // constant lists, the switch-joined irc and checkpoint pair, the dispatcher.
     assert_eq!(
         allowed.len(),
-        18 + 16 + 3 + 1,
+        18 + 15 + 3 + 1,
         "core profile is the two tool lists plus irc, checkpoint/rewind, and the dispatcher"
     );
 }

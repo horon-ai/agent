@@ -26,6 +26,7 @@ fn look_with(width: u16, symbols: Symbols) -> Look<'static> {
         width,
         markdown: true,
         visual_blocks: true,
+        charts: true,
     }
 }
 

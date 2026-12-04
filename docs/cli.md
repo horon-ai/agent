@@ -16,7 +16,7 @@
 | SDK socket | `horon api-bridge` (alias `api`) | [harness-api.md](harness-api.md) |
 | Resume a session | `horon --resume <id>` | [sessions.md](sessions.md) |
 
-Common global flags: `-m/--model <id>`, `--provider-profile <name>`, `-p/--provider <id>` (a built-in provider id, default `auto`), `--tool-profile <core|full|acp|minimal|none>`, `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--trust-workspace`, `-C/--cwd <dir>`, `--resume [<id>]`, `--continue` (latest session), `--quiet`. `horon run` adds `--role <role>=<model>`, `--prewalk <model|role:name>`, `--no-prewalk`, `--thinking`, `--max-cost`, `--warn-cost`.
+Common global flags: `-m/--model <id>`, `--provider-profile <name>`, `-p/--provider <id>` (a built-in provider id, default `auto`), `--tool-profile <core|full|acp|minimal|none>`, `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--trust-workspace`, `-C/--cwd <dir>`, `--no-context-files`, `--no-rules`, `--rules <patterns>`, `--no-skills`, `--skills <patterns>`, `--resume [<id>]`, `--continue` (latest session), `--quiet`. `horon run` adds `--role <role>=<model>`, `--prewalk <model|role:name>`, `--no-prewalk`, `--thinking`, `--max-cost`, `--warn-cost`.
 
 ## Providers and models
 
@@ -51,7 +51,7 @@ Common global flags: `-m/--model <id>`, `--provider-profile <name>`, `-p/--provi
 | `horon skills ...` | List skills with provenance, install from an approved source ([skills.md](skills.md)) |
 | `horon package install\|list\|verify\|disable\|remove` | Rust extension and plugin packages ([packages.md](packages.md)) |
 | `horon memory list\|search\|export\|import\|stats` / `horon memory migrate` | Stored memories ([memory.md](memory.md)) |
-| `horon preview <read\|agentgrep\|websearch> <json>` | Run one read-only tool without a model |
+| `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only tool without a model |
 | `horon diagnostics <files...>` | Language-server diagnostics |
 | `horon agents` | Named agent definitions ([swarm.md](swarm.md)) |
 | `horon api-credentials issue\|rotate\|revoke\|list` | Tokens for `api-bridge --api-bind` |

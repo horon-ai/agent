@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-/// `skill_manage install` (issue #79): the managed directory is the only one the
+/// `manage_skill install` (issue #79): the managed directory is the only one the
 /// action reaches, and plan mode never reaches it at all.
 #[path = "skill_install_action.rs"]
 mod skill_install_action;
@@ -88,7 +88,7 @@ pub(super) const MANAGED_SKILLS_DISABLED: &str =
 #[async_trait]
 impl Tool for SkillTool {
     fn name(&self) -> &str {
-        "skill_manage"
+        "manage_skill"
     }
 
     fn description(&self) -> &str {
@@ -181,7 +181,7 @@ impl Tool for SkillTool {
         .await
         .map_err(|err| {
             crate::logging::warn(&format!(
-                "[tool:skill_manage] action failed action={} skill={} session_id={} error={}",
+                "[tool:manage_skill] action failed action={} skill={} session_id={} error={}",
                 action_label, name_label, ctx.session_id, err
             ));
             err
@@ -204,13 +204,13 @@ impl SkillTool {
             {
                 match endorsed.install {
                     Some(install) => anyhow::anyhow!(
-                        "Skill '{}' is endorsed but not installed. Run skill_manage with action=install and name='{}', or install it with `{}`, then run skill_manage reload_all.",
+                        "Skill '{}' is endorsed but not installed. Run manage_skill with action=install and name='{}', or install it with `{}`, then run manage_skill reload_all.",
                         name,
                         name,
                         install
                     ),
                     None => anyhow::anyhow!(
-                        "Skill '{}' is endorsed but not installed (source: {}). Install it into ~/.horon/skills/{}/SKILL.md, then run skill_manage reload_all.",
+                        "Skill '{}' is endorsed but not installed (source: {}). Install it into ~/.horon/skills/{}/SKILL.md, then run manage_skill reload_all.",
                         name,
                         endorsed.source,
                         name
@@ -304,7 +304,7 @@ impl SkillTool {
             ))
             .with_title("Skills: Not found")),
             Err(e) => {
-                crate::logging::warn(&format!("[tool:skill_manage] reload failed skill={} error={}", name, e));
+                crate::logging::warn(&format!("[tool:manage_skill] reload failed skill={} error={}", name, e));
                 Ok(ToolOutput::new(format!("Failed to reload skill '{}': {}", name, e))
                     .with_title("Skills: Reload failed"))
             }
@@ -344,7 +344,7 @@ impl SkillTool {
                 Ok(ToolOutput::new(output).with_title(format!("Skills: Reloaded {}", global_count)))
             }
             Err(e) => {
-                crate::logging::warn(&format!("[tool:skill_manage] reload_all failed error={}", e));
+                crate::logging::warn(&format!("[tool:manage_skill] reload_all failed error={}", e));
                 Ok(ToolOutput::new(format!("Failed to reload skills: {}", e)).with_title("Skills: Reload failed"))
             }
         }
@@ -407,7 +407,7 @@ impl SkillTool {
             let source = crate::skill::describe_source(&skill.path, working_dir)
                 .unwrap_or_else(|| format!("a skill at {}", skill.path.display()));
             anyhow::bail!(
-                "Skill '{name}' is {source}, so skill_manage cannot delete it. Only skills in {} can be deleted, and nothing was removed.",
+                "Skill '{name}' is {source}, so manage_skill cannot delete it. Only skills in {} can be deleted, and nothing was removed.",
                 crate::managed_skills::dir()?.display()
             );
         }
@@ -433,9 +433,9 @@ impl SkillTool {
             Ok(_) => String::new(),
             Err(err) => {
                 crate::logging::warn(&format!(
-                    "[tool:skill_manage] managed skill reload failed name={name} error={err}"
+                    "[tool:manage_skill] managed skill reload failed name={name} error={err}"
                 ));
-                format!("\n\nThe skills registry reload failed: {err}. Run skill_manage reload_all.")
+                format!("\n\nThe skills registry reload failed: {err}. Run manage_skill reload_all.")
             }
         }
     }
@@ -505,13 +505,13 @@ pub(crate) struct ManagedSkillWrite {
     pub(crate) description: String,
 }
 
-/// The file half of `skill_manage create|update`.
+/// The file half of `manage_skill create|update`.
 ///
 /// `action` is `create` (refuses a name the managed directory already holds)
 /// or `update` (refuses a name it does not hold). The two differ only in that
 /// existence rule, so the memory tool's `learn` action shares this code path
 /// instead of writing `SKILL.md` itself (issue #61). Callers keep what
-/// surrounds it: `skill_manage` also refuses a name an authored skill owns and
+/// surrounds it: `manage_skill` also refuses a name an authored skill owns and
 /// reloads the skills list afterwards, and `learn` deliberately does neither.
 pub(crate) fn write_managed_skill_file(
     action: &str,
@@ -609,7 +609,7 @@ fn append_endorsed_skills(output: &mut String, installed: &std::collections::Has
     }
 
     output.push_str(
-        "\nActivate a loaded skill by loading it with skill_manage (action=load) or typing its slash command.\n",
+        "\nActivate a loaded skill by loading it with manage_skill (action=load) or typing its slash command.\n",
     );
     output.push_str("NVIDIA CUDA-X skills come from the official catalog at https://github.com/NVIDIA/skills.\n");
 }
@@ -671,7 +671,7 @@ mod tests {
     #[test]
     fn test_tool_name() {
         let tool = create_test_tool();
-        assert_eq!(tool.name(), "skill_manage");
+        assert_eq!(tool.name(), "manage_skill");
     }
 
     #[test]
@@ -953,7 +953,7 @@ mod tests {
 
         assert!(
             result.output.contains("Omitted body."),
-            "an omitted skill must still load through skill_manage, got: {}",
+            "an omitted skill must still load through manage_skill, got: {}",
             result.output
         );
     }

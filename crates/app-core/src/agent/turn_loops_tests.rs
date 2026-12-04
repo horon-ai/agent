@@ -281,7 +281,7 @@ async fn five_cycles_keep_a_bounded_reminder_that_names_the_newest() {
             "webfetch",
             serde_json::json!({ "url": "https://example.com" }),
         ),
-        ("src/five.rs", "websearch", serde_json::json!({ "query": "five" })),
+        ("src/five.rs", "web_search", serde_json::json!({ "query": "five" })),
     ];
     let mut warnings = Vec::new();
     for (path, tool, input) in cycles {
@@ -353,7 +353,7 @@ async fn five_cycles_keep_a_bounded_reminder_that_names_the_newest() {
     let prompt = agent.build_system_prompt_split(None);
     std::println!("QA system prompt tail:\n---\n{}\n---", prompt.dynamic_part);
     assert!(
-        prompt.dynamic_part.contains("read -> websearch"),
+        prompt.dynamic_part.contains("read -> web_search"),
         "the request carries the newest warning: {}",
         prompt.dynamic_part
     );

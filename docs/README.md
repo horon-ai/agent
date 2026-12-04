@@ -23,7 +23,7 @@ The developer reference (internal design, CI, benchmarks, crate layout) lives on
 | [editing.md](editing.md) | Changing files: `read`, `write`, `edit`, `apply_patch`, hashline and AST edits, undo |
 | [search-and-web.md](search-and-web.md) | Finding code or text: `agentgrep`, `ast_grep`, `lsp`, web search and fetch, history search |
 | [shell.md](shell.md) | Running commands: `bash`, background tasks, `monitor`, `eval`, `codemode`, `batch` |
-| [read-addresses.md](read-addresses.md) | `read` of `skill://`, `horon://`, `memory://`, `artifact://`, `history://`, archives, databases, images |
+| [read-addresses.md](read-addresses.md) | `read` of `rule://`, `skill://`, `horon://`, `memory://`, `artifact://`, `history://`, archives, databases, images |
 | [skills.md](skills.md) | Finding, reading, installing, or writing a skill |
 | [mcp.md](mcp.md) | Connecting MCP servers, workspace trust, calling server tools |
 | [memory.md](memory.md) | Saving and recalling facts across sessions |

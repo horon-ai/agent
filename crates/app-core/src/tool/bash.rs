@@ -646,8 +646,9 @@ pub(crate) fn tool_scratch_dir() -> Option<std::path::PathBuf> {
 /// Order matters only in that later entries win; a caller that sets
 /// `HORON_AGENT_SESSION_ID`/`HORON_AGENT_CWD_FILE` after these still keeps the
 /// last word.
-fn non_interactive_env(pty: bool) -> Vec<(&'static str, String)> {
-    let mut env: Vec<(&'static str, String)> = [
+fn non_interactive_env(pty: bool) -> Vec<(&'static str, std::borrow::Cow<'static, str>)> {
+    use std::borrow::Cow;
+    const PAGERS: [&str; 11] = [
         "PAGER",
         "GIT_PAGER",
         "MANPAGER",
@@ -659,28 +660,9 @@ fn non_interactive_env(pty: bool) -> Vec<(&'static str, String)> {
         "PSQL_PAGER",
         "MYSQL_PAGER",
         "HOMEBREW_PAGER",
-    ]
-    .into_iter()
-    .map(|name| (name, "cat".to_string()))
-    .collect();
-    env.push(("AWS_PAGER", String::new()));
-    env.push(("LESS", "FRX".to_string()));
-    env.push(("TERM", if pty { "xterm-256color" } else { "dumb" }.to_string()));
-    if !pty {
-        env.push(("NO_COLOR", "1".to_string()));
-    }
-    env.push(("PYTHONUNBUFFERED", "1".to_string()));
-    for name in ["GIT_EDITOR", "VISUAL", "EDITOR", "GIT_SEQUENCE_EDITOR"] {
-        env.push((name, "true".to_string()));
-    }
-    env.push(("GIT_TERMINAL_PROMPT", "0".to_string()));
-    env.push(("GCM_INTERACTIVE", "never".to_string()));
-    env.push(("SSH_ASKPASS", absolute_false_command()));
-    if !pty && !ci_suppressed() {
-        env.push(("CI", "true".to_string()));
-    }
-    env.push(("AGENT", "1".to_string()));
-    for (name, value) in [
+    ];
+    const EDITORS: [&str; 4] = ["GIT_EDITOR", "VISUAL", "EDITOR", "GIT_SEQUENCE_EDITOR"];
+    const PACKAGE_MANAGER_FLAGS: [(&str, &str); 18] = [
         ("npm_config_yes", "true"),
         ("npm_config_update_notifier", "false"),
         ("npm_config_fund", "false"),
@@ -699,31 +681,80 @@ fn non_interactive_env(pty: bool) -> Vec<(&'static str, String)> {
         ("GH_PROMPT_DISABLED", "1"),
         ("COMPOSER_NO_INTERACTION", "1"),
         ("CLOUDSDK_CORE_DISABLE_PROMPTS", "1"),
-    ] {
-        env.push((name, value.to_string()));
+    ];
+    let mut env: Vec<(&'static str, Cow<'static, str>)> = Vec::with_capacity(44);
+    for name in PAGERS {
+        env.push((name, Cow::Borrowed("cat")));
+    }
+    env.push(("AWS_PAGER", Cow::Borrowed("")));
+    env.push(("LESS", Cow::Borrowed("FRX")));
+    env.push(("TERM", Cow::Borrowed(if pty { "xterm-256color" } else { "dumb" })));
+    if !pty {
+        env.push(("NO_COLOR", Cow::Borrowed("1")));
+    }
+    env.push(("PYTHONUNBUFFERED", Cow::Borrowed("1")));
+    for name in EDITORS {
+        env.push((name, Cow::Borrowed("true")));
+    }
+    env.push(("GIT_TERMINAL_PROMPT", Cow::Borrowed("0")));
+    env.push(("GCM_INTERACTIVE", Cow::Borrowed("never")));
+    env.push(("SSH_ASKPASS", absolute_false_command()));
+    if !pty && !ci_suppressed() {
+        env.push(("CI", Cow::Borrowed("true")));
+    }
+    env.push(("AGENT", Cow::Borrowed("1")));
+    for (name, value) in PACKAGE_MANAGER_FLAGS {
+        env.push((name, Cow::Borrowed(value)));
     }
     // Console code-page and locale fixes where the platform shell needs them.
-    env.extend(horon_agent_platform::term::shell_env_overrides());
+    env.extend(
+        horon_agent_platform::term::shell_env_overrides()
+            .into_iter()
+            .map(|(name, value)| (name, Cow::Owned(value))),
+    );
     env
 }
 
 /// The absolute path of the `false` program, so `SSH_ASKPASS` fails closed
 /// instead of falling back to a GUI prompt. A bare `false` is the documented
 /// fallback when nothing on `PATH` provides it.
-fn absolute_false_command() -> String {
+fn absolute_false_command() -> std::borrow::Cow<'static, str> {
+    struct CachedFalsePath {
+        path: std::ffi::OsString,
+        resolved: Option<String>,
+    }
+    static CACHE: LazyLock<Mutex<Option<CachedFalsePath>>> = LazyLock::new(|| Mutex::new(None));
     let Some(path) = std::env::var_os("PATH") else {
-        return "false".to_string();
+        return std::borrow::Cow::Borrowed("false");
     };
+    {
+        let guard = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = guard.as_ref()
+            && entry.path == path
+        {
+            return match &entry.resolved {
+                Some(found) => std::borrow::Cow::Owned(found.clone()),
+                None => std::borrow::Cow::Borrowed("false"),
+            };
+        }
+    }
+    let mut found = None;
     for dir in std::env::split_paths(&path) {
         if dir.as_os_str().is_empty() {
             continue;
         }
         let candidate = dir.join("false");
         if candidate.is_file() {
-            return candidate.to_string_lossy().into_owned();
+            found = Some(candidate.to_string_lossy().into_owned());
+            break;
         }
     }
-    "false".to_string()
+    let out = match &found {
+        Some(resolved) => std::borrow::Cow::Owned(resolved.clone()),
+        None => std::borrow::Cow::Borrowed("false"),
+    };
+    *CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(CachedFalsePath { path, resolved: found });
+    out
 }
 
 /// `HORON_AGENT_BASH_NO_CI=1` lets a caller keep a `CI` value of its own (for a
@@ -805,7 +836,7 @@ fn build_shell_command(cmd_str: &str, pty: bool) -> TokioCommand {
     // Callers add their own variables after this, so those keep the last word.
     if non_interactive_env_enabled() {
         for (name, value) in non_interactive_env(pty) {
-            cmd.env(name, value);
+            cmd.env(name, value.as_ref());
         }
     }
     cmd
@@ -826,7 +857,7 @@ fn build_detached_shell_wrapper(command: &str, cwd_capture: Option<&Path>) -> Op
     let mut cmd = horon_agent_platform::term::detached_shell_command(command, cwd_capture)?;
     if non_interactive_env_enabled() {
         for (name, value) in non_interactive_env(false) {
-            cmd.env(name, value);
+            cmd.env(name, value.as_ref());
         }
     }
     if let Some(dir) = tool_scratch_dir() {
@@ -1197,7 +1228,7 @@ struct BashInput {
     #[serde(default)]
     cwd: Option<String>,
     /// Named long-running service. The call always runs in the background,
-    /// and `bg` plus later calls can address the task by this name. `""` is
+    /// and `wait` plus later calls can address the task by this name. `""` is
     /// read as omitted: a client that fills every field must not turn a
     /// one-shot command into a refused service name.
     #[serde(default, deserialize_with = "super::serde_coerce::opt_string_empty_as_none")]
@@ -1994,8 +2025,8 @@ impl BashTool {
                      Output file: {}\n\
                      Status file: {}\n\n\
                      The command is still running; do not rerun it unless you intentionally want a second copy.\n\
-                     Use `bg` with action=\"wait\" and task_id=\"{}\" to wait for completion or the next progress checkpoint.\n\
-                     Use `bg` with action=\"output\" and task_id=\"{}\" to inspect output.\n\
+                     Use `wait` with action=\"wait\" and task_id=\"{}\" to wait for completion or the next progress checkpoint.\n\
+                     Use `wait` with action=\"output\" and task_id=\"{}\" to inspect output.\n\
                      If you expected it to finish quickly and it did not, the `timeout` parameter is in MILLISECONDS; pass a larger value or omit it.{}{}",
                     timeout_ms as f64 / 1000.0,
                     info.task_id,
@@ -2129,8 +2160,8 @@ impl BashTool {
                      Output file: {}\n\
                      Status file: {}\n\n\
                      The command is still running; do not rerun it unless you intentionally want a second copy.\n\
-                     Use `bg` with action=\"wait\" and task_id=\"{}\" to wait for completion or the next progress checkpoint.\n\
-                     Use `bg` with action=\"output\" and task_id=\"{}\" to inspect output.{}",
+                     Use `wait` with action=\"wait\" and task_id=\"{}\" to wait for completion or the next progress checkpoint.\n\
+                     Use `wait` with action=\"output\" and task_id=\"{}\" to inspect output.{}",
                     timeout_ms as f64 / 1000.0,
                     info.task_id,
                     display_name,
@@ -2171,7 +2202,7 @@ impl BashTool {
                 resource_ticket.detach();
                 spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
                 let output = format!(
-                    "Command continued in background due to reload.\n\nTask ID: {}\nOutput file: {}\nStatus file: {}\n\nUse `bg` with action=\"wait\" and task_id=\"{}\" after reload to wait for completion or the next progress checkpoint.",
+                    "Command continued in background due to reload.\n\nTask ID: {}\nOutput file: {}\nStatus file: {}\n\nUse `wait` with action=\"wait\" and task_id=\"{}\" after reload to wait for completion or the next progress checkpoint.",
                     info.task_id,
                     info.output_file.display(),
                     info.status_file.display(),
@@ -2236,7 +2267,7 @@ impl BashTool {
             && let Some(existing) = running_service(manager, &ctx.session_id, name).await
         {
             return Err(anyhow::anyhow!(
-                "Service '{name}' is already running as task {existing}; cancel it first with bg action=cancel."
+                "Service '{name}' is already running as task {existing}; cancel it first with wait action=cancel."
             ));
         }
 
@@ -2296,7 +2327,7 @@ impl BashTool {
                     let _resource_ticket = child.id().map(|pid| {
                         crate::session_processes::register(&session_id_env, pid, ProcessKind::Background, &command)
                     });
-                    // Record the pid so `bg cancel` can signal the group before
+                    // Record the pid so `wait cancel` can signal the group before
                     // it drops this future; without it a cancelled command's
                     // children keep running orphaned.
                     if let Some(pid) = child.id()
@@ -2444,7 +2475,7 @@ impl BashTool {
         } else if notify {
             "You will be notified when the task completes."
         } else {
-            "Notifications disabled. Use `bg` tool to check status."
+            "Notifications disabled. Use `wait` tool to check status."
         };
         let pattern_note = notify::status_note(params.notify_pattern.as_deref());
 
@@ -2471,9 +2502,9 @@ impl BashTool {
              Output file: {}\n\
              Status file: {}\n\n\
              {notify_msg}{pattern_note}\n\
-             {}To wait for completion/checkpoints: use the `bg` tool with action=\"wait\" and task_id=\"{}\"\n\
-             To check progress immediately: use the `bg` tool with action=\"status\" and task_id=\"{}\"\n\
-             To see output: use the `read` tool on the output file, or `bg` with action=\"output\"\n\n\
+             {}To wait for completion/checkpoints: use the `wait` tool with action=\"wait\" and task_id=\"{}\"\n\
+             To check progress immediately: use the `wait` tool with action=\"status\" and task_id=\"{}\"\n\
+             To see output: use the `read` tool on the output file, or `wait` with action=\"output\"\n\n\
              {}",
             info.task_id,
             display_name,

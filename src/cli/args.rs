@@ -421,10 +421,10 @@ pub(crate) enum Command {
         json: bool,
     },
 
-    /// Run one read-only built-in (read, agentgrep, websearch) without a model or session
+    /// Run one read-only built-in (read, agentgrep, web_search) without a model or session
     Preview {
-        /// Built-in to run
-        #[arg(value_parser = ["read", "agentgrep", "websearch"])]
+        /// Built-in to run (`websearch` is accepted as the old name of `web_search`)
+        #[arg(value_parser = ["read", "agentgrep", "web_search", "websearch"])]
         tool: String,
 
         /// Tool input as a JSON object, e.g. '{"file_path":"README.md","limit":20}'

@@ -84,7 +84,7 @@ ROUTING_HINT_ANSWER = "Use when the bench-skill fixture skill is requested."
 SKILLS_SECTION_HINT = "# Available Skills"
 
 # Tool-name families seen across the measured agents.
-SKILL_TOOL_NAMES = ("skill", "skills.read", "skill_manage", "skill.read", "skills", "skill.list")
+SKILL_TOOL_NAMES = ("skill", "skills.read", "manage_skill", "skill_manage", "skill.read", "skills", "skill.list")
 READ_TOOL_NAMES = ("read", "read_file", "file.read", "cat")
 WRITE_TOOL_NAMES = ("write", "write_file", "file.write")
 SKILL_NAME_PROPS = ("skill", "name", "skill_name")
@@ -589,7 +589,7 @@ def _skill_arguments(tool: dict, value: str) -> dict:
     """Build a skill-tool call from the tool's own schema.
 
     Names, actions and paths differ per agent (`Skill{skill}`, `skill{name}`,
-    `skill_manage{action,name}`, `skills.read{name}`); reading the schema beats a
+    `manage_skill{action,name}`, `skills.read{name}`); reading the schema beats a
     per-agent branch, and a property the schema does not define is never sent.
     """
     props = _tool_schema_props(tool)

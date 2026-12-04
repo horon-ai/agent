@@ -40,6 +40,7 @@ pub(crate) struct Look<'a> {
     pub(crate) width: u16,
     pub(crate) markdown: bool,
     pub(crate) visual_blocks: bool,
+    pub(crate) charts: bool,
 }
 
 impl<'a> Look<'a> {
@@ -51,6 +52,7 @@ impl<'a> Look<'a> {
             width,
             markdown: markdown_enabled(&app.settings),
             visual_blocks: visual_blocks_enabled(&app.settings),
+            charts: charts_enabled(&app.settings),
         }
     }
 }
@@ -71,6 +73,11 @@ pub(crate) fn markdown_enabled(settings: &Settings) -> bool {
 /// has to agree with the height the scrollback measured for it.
 pub(crate) fn visual_blocks_enabled(settings: &Settings) -> bool {
     settings.boolean("transcript.visual_blocks").unwrap_or(true)
+}
+
+/// Whether charts under Markdown tables and in `chart` fences are drawn.
+pub(crate) fn charts_enabled(settings: &Settings) -> bool {
+    settings.boolean("transcript.charts").unwrap_or(true)
 }
 
 /// The lines of one item, in display order.
@@ -124,14 +131,15 @@ fn hidden(call: &crate::transcript::ToolCall, expand: Option<&tool_expand::Frame
 /// Only the figures the turn measured are drawn: one whose calls reported no
 /// usage shows its time alone, and a zero never stands in for a missing count.
 fn turn_usage(metrics: &TurnMetrics, look: &Look<'_>) -> Vec<Indented> {
+    use std::fmt::Write as _;
     let mut text = String::with_capacity(48);
     if let Some((tokens, ms)) = metrics.speed {
         let per_second = tokens as f64 * 1000.0 / ms as f64;
-        text.push_str(&format!("TPS {per_second:.1} tok/s. "));
+        _ = write!(text, "TPS {per_second:.1} tok/s. ");
     }
     if let Some((read, prompt)) = metrics.cache {
         let percent = read as f64 * 100.0 / prompt as f64;
-        text.push_str(&format!("Cache hit {percent:.1}%, "));
+        _ = write!(text, "Cache hit {percent:.1}%, ");
     }
     tool_line::push_elapsed(&mut text, metrics.elapsed_ms);
     let style = Style::default().fg(look.theme.transcript.notice);
@@ -239,11 +247,22 @@ pub(crate) fn note(text: &str, look: &Look<'_>) -> Indented {
     Indented::new(line, NOTE_INDENT)
 }
 
-/// An assistant message, committed or still streaming.
+/// A committed assistant message.
 pub(crate) fn answer(text: &str, look: &Look<'_>) -> Vec<Indented> {
+    answer_with(text, look, false)
+}
+
+/// An assistant message still streaming into the open buffer.
+pub(crate) fn open_answer(text: &str, look: &Look<'_>) -> Vec<Indented> {
+    answer_with(text, look, true)
+}
+
+fn answer_with(text: &str, look: &Look<'_>, streaming: bool) -> Vec<Indented> {
     if look.markdown {
         let options = markdown::Options {
             visual_blocks: look.visual_blocks,
+            charts: look.charts,
+            streaming,
         };
         return markdown::render(text, look.theme, look.symbols, look.width, options);
     }
@@ -260,12 +279,20 @@ pub(crate) fn reasoning(text: &str, look: &Look<'_>) -> Vec<Indented> {
 
 /// Every line of `text` in one style, with `indent` kept on continuation rows.
 fn plain_lines(text: &str, style: Style, indent: usize) -> Vec<Indented> {
+    let pad: std::borrow::Cow<'static, str> = match indent {
+        0 => std::borrow::Cow::Borrowed(""),
+        INDENT => std::borrow::Cow::Borrowed(INDENT_PAD),
+        other => std::borrow::Cow::Owned(" ".repeat(other)),
+    };
     text.lines()
         .map(|line| {
-            let body = if indent == 0 {
+            let body = if pad.is_empty() {
                 line.to_string()
             } else {
-                format!("{}{line}", " ".repeat(indent))
+                let mut buf = String::with_capacity(pad.len() + line.len());
+                buf.push_str(&pad);
+                buf.push_str(line);
+                buf
             };
             Indented::new(Line::from(Span::styled(body, style)), indent)
         })
@@ -293,8 +320,12 @@ fn user_box(text: &str, look: &Look<'_>) -> Vec<Indented> {
     rows.extend(text.lines().map(|line| {
         let line = line.strip_suffix('\r').unwrap_or(line);
         // An empty line still takes a row of the box.
-        let line = if line.is_empty() { " " } else { line };
-        Indented::boxed(Line::from(Span::styled(line.to_string(), style)), 0, sides)
+        let span = if line.is_empty() {
+            Span::styled(" ", style)
+        } else {
+            Span::styled(line.to_string(), style)
+        };
+        Indented::boxed(Line::from(span), 0, sides)
     }));
     rows.push(blank());
     rows

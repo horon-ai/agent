@@ -6,13 +6,13 @@
 //! resolution rules are in `horon_agent_base::agent_defs`.
 
 use super::{CommunicateInput, REQUEST_ID};
-use crate::agent_defs::{AgentDefinition, compose_initial_message, discover, resolve};
+use crate::agent_defs::{AgentDefinition, AgentDefinitionError, compose_initial_message, discover, resolve};
 use crate::protocol::{Request, ServerEvent};
 use crate::tool::{ToolContext, ToolOutput};
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Tools a consult child gets. It answers from the source transcript, so it may
 /// read and search but never write, run a shell, or reach the network.
@@ -54,7 +54,7 @@ impl SpawnBatchTask {
 }
 
 /// The resolved spawn arguments of one child, before request construction.
-struct SpawnSpec {
+struct SpawnSpec<'a> {
     label: String,
     initial_message: Option<String>,
     agent: Option<String>,
@@ -64,7 +64,7 @@ struct SpawnSpec {
     output_schema: Option<Value>,
     /// Shared batch background. It reaches the child's system prompt, or is its
     /// first message when the child has no other.
-    context: Option<String>,
+    context: Option<&'a str>,
     /// Session to fork a read-only consult child from.
     source_session: Option<String>,
 }
@@ -89,13 +89,32 @@ pub(super) fn spawn_request(ctx: &ToolContext, params: &CommunicateInput, label:
             context: None,
             source_session: params.source_session.clone(),
         },
+        None,
     )
 }
 
-fn build_request(ctx: &ToolContext, params: &CommunicateInput, spec: SpawnSpec) -> Result<Request> {
+type DefinitionCache = HashMap<String, std::result::Result<AgentDefinition, AgentDefinitionError>>;
+
+fn build_request(
+    ctx: &ToolContext,
+    params: &CommunicateInput,
+    spec: SpawnSpec<'_>,
+    cache: Option<&mut DefinitionCache>,
+) -> Result<Request> {
     let definition = match spec.agent.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => {
-            Some(resolve(name, ctx.working_dir.as_deref()).map_err(|error| anyhow::anyhow!(error.to_string()))?)
+            let resolved = match cache {
+                Some(cache) => match cache.get(name) {
+                    Some(entry) => entry.clone(),
+                    None => {
+                        let fetched = resolve(name, ctx.working_dir.as_deref());
+                        cache.insert(name.to_owned(), fetched.clone());
+                        fetched
+                    }
+                },
+                None => resolve(name, ctx.working_dir.as_deref()),
+            };
+            Some(resolved.map_err(|error| anyhow::anyhow!(error.to_string()))?)
         }
         None => None,
     };
@@ -108,7 +127,6 @@ fn build_request(ctx: &ToolContext, params: &CommunicateInput, spec: SpawnSpec) 
     // context is the message that starts it.
     let mut shared_context = spec
         .context
-        .as_deref()
         .map(str::trim)
         .filter(|context| !context.is_empty())
         .map(str::to_string);
@@ -196,9 +214,10 @@ pub(super) async fn spawn_many(ctx: &ToolContext, params: &CommunicateInput) -> 
     }
     // Prepare every task before sending any request, so a bad task cannot start
     // a child that a later validation would have refused.
+    let mut def_cache = DefinitionCache::new();
     let mut prepared: Vec<PreparedTask> = Vec::with_capacity(tasks.len());
     for task in tasks {
-        prepared.push(prepare_task(ctx, params, task));
+        prepared.push(prepare_task_cached(ctx, params, task, Some(&mut def_cache)));
     }
     let outcomes = futures::future::join_all(prepared.into_iter().map(|prepared| async move {
         match prepared {
@@ -212,11 +231,24 @@ pub(super) async fn spawn_many(ctx: &ToolContext, params: &CommunicateInput) -> 
 
 /// Resolve one task into a label and a request, or the label and the reason it
 /// could not be prepared.
+#[cfg(test)]
 pub(super) fn prepare_task(ctx: &ToolContext, params: &CommunicateInput, task: &SpawnBatchTask) -> PreparedTask {
-    let label = task.normalized_label().unwrap_or("(unnamed task)").to_string();
-    if task.normalized_label().is_none() {
-        return Err((label, "every spawn_many task needs a non-blank label".to_string()));
-    }
+    prepare_task_cached(ctx, params, task, None)
+}
+
+fn prepare_task_cached(
+    ctx: &ToolContext,
+    params: &CommunicateInput,
+    task: &SpawnBatchTask,
+    cache: Option<&mut DefinitionCache>,
+) -> PreparedTask {
+    let Some(raw_label) = task.normalized_label() else {
+        return Err((
+            "(unnamed task)".to_string(),
+            "every spawn_many task needs a non-blank label".to_string(),
+        ));
+    };
+    let label = raw_label.to_string();
     let spec = SpawnSpec {
         label: label.clone(),
         initial_message: task.initial_message(),
@@ -225,10 +257,10 @@ pub(super) fn prepare_task(ctx: &ToolContext, params: &CommunicateInput, task: &
         effort: task.effort.clone().or_else(|| params.effort.clone()),
         isolation: task.isolation.clone().or_else(|| params.isolation.clone()),
         output_schema: task.output_schema.clone().or_else(|| params.output_schema.clone()),
-        context: params.context.clone(),
+        context: params.context.as_deref(),
         source_session: params.source_session.clone(),
     };
-    match build_request(ctx, params, spec) {
+    match build_request(ctx, params, spec, cache) {
         Ok(request) => Ok((label, request)),
         Err(error) => Err((label, error.to_string())),
     }
@@ -312,6 +344,9 @@ pub(super) fn spawn_schema_properties(props: &mut serde_json::Map<String, Value>
 }
 
 /// Render the discovered agent definitions for the `list_agent_defs` action.
+///
+/// Each entry labels its precedence tier (`project`, `user`, or `bundled`) so
+/// callers can tell custom definitions apart from built-in roles.
 pub(super) fn format_definitions(definitions: &[AgentDefinition]) -> String {
     if definitions.is_empty() {
         return "No agent definitions found. Add Markdown files under .horon/agents/ or ~/.horon/agents/.".to_string();
@@ -319,12 +354,20 @@ pub(super) fn format_definitions(definitions: &[AgentDefinition]) -> String {
     let mut out = format!("{} agent definition(s):\n", definitions.len());
     for definition in definitions {
         let summary = definition.description.as_deref().unwrap_or("(no description)");
-        out.push_str(&format!("- {}: {}", definition.name, summary));
+        out.push_str(&format!(
+            "- {} ({}): {}",
+            definition.name,
+            definition.source.as_str(),
+            summary
+        ));
         if let Some(tools) = definition.tools.as_ref() {
             out.push_str(&format!(" [tools: {}]", tools.join(", ")));
         }
         if let Some(model) = definition.model.as_deref() {
             out.push_str(&format!(" [model: {model}]"));
+        }
+        if let Some(effort) = definition.effort.as_deref() {
+            out.push_str(&format!(" [effort: {effort}]"));
         }
         out.push('\n');
     }

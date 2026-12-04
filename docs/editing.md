@@ -7,10 +7,10 @@
 | Look at a file or a range | `read` (`start_line`/`end_line`, or `offset`/`limit`; selectors such as `path:40-80`, `path:raw`) |
 | List a directory | `ls` |
 | Create or overwrite a whole file | `write` |
+| Replace line ranges in one file (default `edit` form) | `read`, then `edit` with anchored `ops`; also `delete: true` or `move_to` |
 | Replace exact text in one file | `edit` with `old_string`/`new_string`, or an `edits` array (all apply or none) |
 | Same literal or regex replacement in many files | `replace` (all apply or none) |
 | Several files or hunks at once, add/delete/move files | `apply_patch` (Codex `*** Begin Patch` envelope or unified diff) |
-| Replace line ranges named by anchors | `read` with `hashline: true`, then `hashline_edit` |
 | Rewrite by syntax shape | `ast_edit` (ast-grep pattern and template) |
 | Take back the last file change | `undo`; `redo` reapplies it |
 
@@ -41,9 +41,20 @@
 
 Context and removed lines must match exactly where declared; the applier does not search for a nearby match.
 
+## Edit modes
+
+`[tools] edit_mode` picks the form `edit` is shown with; `edit` accepts both forms in either mode and tells them apart by the fields a call fills. A call that mixes them is refused.
+
+| `edit_mode` | `edit` takes | `read` prints |
+| --- | --- | --- |
+| `hashline` (default) | `ops` (`start_anchor`, optional `end_anchor`, `new_text`, `kind`, `block`), or `delete: true`, or `move_to: "<path>"` | `line#tag` anchors unless the call passes `hashline: false` |
+| `replace` | `old_string`/`new_string`, or an `edits` array | plain numbered lines unless the call passes `hashline: true` |
+
+`HORON_AGENT_EDIT_MODE` overrides the setting for one process. A call to the former tool name `hashline_edit` runs `edit`.
+
 ## Hashline edits
 
-`read` with `hashline: true` prints `line#tag` anchors. `hashline_edit` takes `file_path` and `ops` (`start_anchor`, optional `end_anchor`, `new_text`), or `delete: true`, or `move_to: "<path>"`.
+Anchored `ops` name the lines `read` printed as `line#tag`.
 
 | Case | Result |
 | --- | --- |
@@ -66,6 +77,6 @@ Metavariables `$A` (one node) and `$$$ARGS` (many) work in every supported langu
 
 ## Guards on every write
 
-- Paths must stay inside the workspace (and `--add-dir` roots), across `..` and symlinks.
+- Paths outside the workspace are writable by absolute path, `..` or a symlink, the same as from `bash`; `[tools] approval_mode` and `restricted_paths` decide whether the call asks first ([safety.md](safety.md)). A hosted process (`HORON_AGENT_HOSTING_MODE` set) keeps writes inside the workspace and `--add-dir` roots, across `..` and symlinks.
 - Files marked as generated are refused when `[tools] block_auto_generated = true` (the default).
 - Deleting a protected path (the workspace root, home, system folders) is refused ([safety.md](safety.md)).

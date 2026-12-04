@@ -388,7 +388,7 @@ pub enum BusEvent {
         session_id: String,
         status: String,
     },
-    /// Input was queued for a session that is busy, so a `bg action=wait` on the
+    /// Input was queued for a session that is busy, so a `wait action=wait` on the
     /// `messages` source can return instead of sleeping to its deadline.
     SessionInputQueued {
         session_id: String,

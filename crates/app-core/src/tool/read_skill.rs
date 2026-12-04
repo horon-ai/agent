@@ -17,7 +17,6 @@ use crate::skill::{Skill, SkillRegistry};
 use crate::tool::read_selector::Selector;
 use crate::tool::{ToolContext, ToolOutput};
 use anyhow::{Result, anyhow};
-use serde_json::json;
 use std::path::{Path, PathBuf};
 
 pub(super) const SCHEME: &str = "skill://";
@@ -60,7 +59,7 @@ pub(super) async fn read_skill_url(params: &ReadInput, ctx: &ToolContext) -> Res
         }
         Some(relative) => {
             let target = resolve_inside(skill, relative)?;
-            crate::tool::path_policy::enforce("read", &json!({ "file_path": target.to_string_lossy() }), ctx)?;
+            crate::tool::path_policy::enforce_path("read", &target, ctx)?;
             let content = tokio::fs::read_to_string(&target)
                 .await
                 .map_err(|error| anyhow!("skill://{}/{relative}: {error}", skill.name))?;
@@ -74,7 +73,7 @@ pub(super) async fn read_skill_url(params: &ReadInput, ctx: &ToolContext) -> Res
 /// overlay on top.
 async fn effective_registry(ctx: &ToolContext) -> SkillRegistry {
     let global = SkillRegistry::shared_registry();
-    let base = global.read().await.clone();
+    let base = global.read().await;
     SkillRegistry::effective_for_working_dir(&base, ctx.working_dir.as_deref())
 }
 

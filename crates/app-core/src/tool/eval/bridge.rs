@@ -43,7 +43,7 @@ impl Bridge<'_> {
             (false, "Python tool calls require a JSON object of arguments.".into())
         } else if matches!(
             name,
-            "eval" | "toolbox" | "batch" | "codemode" | "mcp" | "swarm" | "bg" | "schedule"
+            "eval" | "toolbox" | "batch" | "codemode" | "mcp" | "swarm" | "wait" | "bg" | "schedule"
         ) {
             (false, format!("Tool '{name}' cannot be called from a Python cell."))
         } else if !toolbox::session_can_reach(&self.registry, &self.context.session_id, name) {

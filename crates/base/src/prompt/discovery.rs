@@ -6,7 +6,7 @@
 
 /// Set to `1` to skip `AGENTS.md` discovery (project and global).
 pub const NO_CONTEXT_FILES_ENV: &str = "HORON_AGENT_NO_CONTEXT_FILES";
-/// Set to `1` to skip imported foreign rules, prompt overlays and preferred-tools guidance.
+/// Set to `1` to skip native markdown rules, imported foreign rules, prompt overlays and preferred-tools guidance.
 pub const NO_RULES_ENV: &str = "HORON_AGENT_NO_RULES";
 
 fn flag(key: &str) -> bool {

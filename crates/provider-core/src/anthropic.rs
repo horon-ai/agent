@@ -387,7 +387,7 @@ pub fn anthropic_map_tool_name_for_oauth(name: &str) -> String {
         "grep" => "Grep",
         "subagent" => "Agent",
         "schedule" => "ScheduleWakeup",
-        "skill_manage" => "Skill",
+        "manage_skill" => "Skill",
         _ => name,
     }
     .to_string()
@@ -403,7 +403,7 @@ pub fn anthropic_map_tool_name_from_oauth(name: &str) -> String {
         "Grep" => "grep",
         "Agent" => "subagent",
         "ScheduleWakeup" => "schedule",
-        "Skill" => "skill_manage",
+        "Skill" => "manage_skill",
         _ => name,
     }
     .to_string()
@@ -464,7 +464,7 @@ mod tests {
             ("read", "Read"),
             ("subagent", "Agent"),
             ("schedule", "ScheduleWakeup"),
-            ("skill_manage", "Skill"),
+            ("manage_skill", "Skill"),
         ] {
             assert_eq!(anthropic_map_tool_name_for_oauth(local), oauth);
             assert_eq!(anthropic_map_tool_name_from_oauth(oauth), local);

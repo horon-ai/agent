@@ -2,14 +2,39 @@ use super::*;
 
 use std::sync::LazyLock;
 
+/// Typed key capturing the instance- and process-specific inputs that feed the
+/// route catalog, avoiding `format!("{:?}", ...)` allocations on every lookup.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) struct RoutesMemoKey {
+    catalog_scope: u64,
+    clock_minute: u64,
+    storage_dir: Option<std::ffi::OsString>,
+    horon_home: Option<std::ffi::OsString>,
+    config_reload_generation: u64,
+    provider_key: &'static str,
+    model: String,
+    credential_mode: &'static str,
+    active_profile: Option<String>,
+    compat_profiles: Vec<String>,
+    openai_runtime: Option<(&'static str, Option<String>)>,
+    explicit_provider_pin: Option<String>,
+}
+
+fn credential_mode_tag(mode: CredentialMode) -> &'static str {
+    match mode {
+        CredentialMode::Auto => "Auto",
+        CredentialMode::OAuth => "OAuth",
+        CredentialMode::ApiKey => "ApiKey",
+    }
+}
+
 /// Memoized route catalog with the inputs that decide its freshness: build
 /// time (short TTL), the auth generation at build time (bumped by
 /// `AuthStatus::invalidate_cache()` on login/logout/credential edits), and the
 /// catalog generation (bumped by prefetch/refresh completions).
-#[derive(Clone)]
 pub(super) struct RoutesMemoEntry {
     pub(super) built_at: std::time::Instant,
-    pub(super) scope_key: String,
+    pub(super) scope_key: RoutesMemoKey,
     pub(super) auth_generation: u64,
     pub(super) catalog_generation: u64,
     pub(super) routes: Vec<ModelRoute>,
@@ -29,7 +54,7 @@ pub(super) struct RoutesMemoEntry {
 /// build. Instance-specific inputs (active provider/model/profile) are folded
 /// into the memo key; anything not captured is bounded by the short TTL and
 /// the auth/catalog generations.
-static GLOBAL_ROUTES_MEMO: LazyLock<Mutex<HashMap<String, RoutesMemoEntry>>> =
+static GLOBAL_ROUTES_MEMO: LazyLock<Mutex<HashMap<RoutesMemoKey, Arc<RoutesMemoEntry>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Backstop only: invalidation is event-driven via auth/catalog generations,
@@ -117,10 +142,9 @@ impl MultiProvider {
     /// OpenRouter model gets priority endpoint-refresh scheduling and detail
     /// annotations in the catalog; the configured-provider bitmap matters
     /// because each configured runtime contributes its own route family.
-    pub(super) fn routes_memo_key(&self) -> String {
+    pub(super) fn routes_memo_key(&self) -> RoutesMemoKey {
         let active = self.active_provider();
-        let credential_mode = self.credential_mode();
-        let profile = self
+        let active_profile = self
             .active_openai_compatible_profile
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -134,49 +158,39 @@ impl MultiProvider {
             .cloned()
             .collect();
         compat_profiles.sort();
-        let configured = [("oa", self.openai_provider().is_some())]
-            .iter()
-            .filter(|(_, present)| *present)
-            .map(|(tag, _)| *tag)
-            .collect::<Vec<_>>()
-            .join(",");
-        static CATALOG_CLOCK: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
-        format!(
-            "{:?}",
+        let openai_runtime = self.openai_provider().map(|runtime| {
             (
-                (
-                    self.catalog_scope,
-                    CATALOG_CLOCK.elapsed().as_secs() / 60,
-                    match crate::storage::horon_agent_dir() {
-                        Ok(path) => Some(path.into_os_string().into_encoded_bytes()),
-                        Err(error) => {
-                            crate::logging::warn(&format!("Cannot resolve route memo storage scope: {error}"));
-                            None
-                        }
-                    },
-                    std::env::var_os("HORON_HOME").map(|value| value.into_encoded_bytes()),
-                    crate::config::config_reload_generation(),
-                ),
-                Self::provider_key(active),
-                self.model(),
-                format!("{credential_mode:?}"),
-                profile,
-                configured,
-                compat_profiles,
-                self.openai_provider().map(|runtime| {
-                    (
-                        format!("{:?}", runtime.credential_mode()),
-                        runtime.oauth_account_label(),
-                    )
-                }),
-                self.explicit_provider_pin_for_current_model(),
+                credential_mode_tag(runtime.credential_mode()),
+                runtime.oauth_account_label(),
             )
-        )
+        });
+        let storage_dir = match crate::storage::horon_agent_dir() {
+            Ok(path) => Some(path.into_os_string()),
+            Err(error) => {
+                crate::logging::warn(&format!("Cannot resolve route memo storage scope: {error}"));
+                None
+            }
+        };
+        static CATALOG_CLOCK: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+        RoutesMemoKey {
+            catalog_scope: self.catalog_scope,
+            clock_minute: CATALOG_CLOCK.elapsed().as_secs() / 60,
+            storage_dir,
+            horon_home: std::env::var_os("HORON_HOME"),
+            config_reload_generation: crate::config::config_reload_generation(),
+            provider_key: Self::provider_key(active),
+            model: self.model(),
+            credential_mode: credential_mode_tag(self.credential_mode()),
+            active_profile,
+            compat_profiles,
+            openai_runtime,
+            explicit_provider_pin: self.explicit_provider_pin_for_current_model(),
+        }
     }
 
     /// The memoized catalog entry for the current state, only if one is already
     /// fresh in this instance or the process-wide memo. Never builds.
-    pub(super) fn peek_fresh_routes_memo_entry(&self) -> Option<RoutesMemoEntry> {
+    pub(super) fn peek_fresh_routes_memo_entry(&self) -> Option<Arc<RoutesMemoEntry>> {
         self.memo_hit(
             &self.routes_memo_key(),
             pricing::auth_pricing_generation(),
@@ -185,10 +199,15 @@ impl MultiProvider {
     }
 
     /// Lookup order: this instance's memo, then the process-wide shared memo
-    /// (so shared-server forks reuse one build), copying a shared hit locally.
-    fn memo_hit(&self, shared_key: &str, auth_generation: u64, catalog_gen: u64) -> Option<RoutesMemoEntry> {
+    /// (so shared-server forks reuse one build), sharing the entry via `Arc`.
+    fn memo_hit(
+        &self,
+        shared_key: &RoutesMemoKey,
+        auth_generation: u64,
+        catalog_gen: u64,
+    ) -> Option<Arc<RoutesMemoEntry>> {
         let fresh = |entry: &RoutesMemoEntry| {
-            entry.scope_key == shared_key
+            entry.scope_key == *shared_key
                 && entry.auth_generation == auth_generation
                 && entry.catalog_generation == catalog_gen
                 && entry.built_at.elapsed() < ROUTES_MEMO_TTL
@@ -197,7 +216,7 @@ impl MultiProvider {
             && let Some(entry) = memo.as_ref()
             && fresh(entry)
         {
-            return Some(entry.clone());
+            return Some(Arc::clone(entry));
         }
         let shared = match GLOBAL_ROUTES_MEMO.lock() {
             Ok(shared) => shared,
@@ -206,10 +225,10 @@ impl MultiProvider {
                 return None;
             }
         };
-        let entry = shared.get(shared_key).filter(|entry| fresh(entry))?.clone();
+        let entry = Arc::clone(shared.get(shared_key).filter(|entry| fresh(entry))?);
         drop(shared);
         if let Ok(mut memo) = self.routes_memo.lock() {
-            *memo = Some(entry.clone());
+            *memo = Some(Arc::clone(&entry));
         }
         Some(entry)
     }
@@ -220,7 +239,7 @@ impl MultiProvider {
     /// Freshness is keyed on a short TTL plus the auth and catalog
     /// generations. A memo hit ([`Self::memo_hit`]) wins; otherwise a
     /// single-flight build that followers wait on instead of duplicating.
-    pub(super) fn fresh_routes_memo_entry(&self) -> RoutesMemoEntry {
+    pub(super) fn fresh_routes_memo_entry(&self) -> Arc<RoutesMemoEntry> {
         // Rendering no longer schedules catalog I/O; the sweeper does.
         catalog_scheduler::ensure_started();
 
@@ -256,16 +275,16 @@ impl MultiProvider {
             {
                 continue;
             }
-            let entry = RoutesMemoEntry {
+            let entry = Arc::new(RoutesMemoEntry {
                 built_at: std::time::Instant::now(),
                 scope_key: shared_key.clone(),
                 auth_generation,
                 catalog_generation: catalog_gen,
                 listable_models: listable_model_names_from_routes(&routes),
                 routes,
-            };
+            });
             if let Ok(mut memo) = self.routes_memo.lock() {
-                *memo = Some(entry.clone());
+                *memo = Some(Arc::clone(&entry));
             }
             if let Ok(mut shared) = GLOBAL_ROUTES_MEMO.lock() {
                 // Tiny keyspace (active provider + model + profile); prune stale
@@ -275,20 +294,20 @@ impl MultiProvider {
                         && existing.catalog_generation == catalog_gen
                         && existing.built_at.elapsed() < ROUTES_MEMO_TTL
                 });
-                shared.insert(shared_key, entry.clone());
+                shared.insert(shared_key, Arc::clone(&entry));
             }
             return entry;
         }
         // Continuous refresh churn must not starve clients or publish a stale
         // shared entry. Return a private best-effort catalog instead.
         let routes = catalog_routes::multiprovider_model_routes(self);
-        RoutesMemoEntry {
+        Arc::new(RoutesMemoEntry {
             built_at: std::time::Instant::now(),
             scope_key: self.routes_memo_key(),
             auth_generation: pricing::auth_pricing_generation(),
             catalog_generation: catalog_generation(),
             listable_models: listable_model_names_from_routes(&routes),
             routes,
-        }
+        })
     }
 }

@@ -76,7 +76,7 @@ pub struct SkillRegistry {
 }
 
 impl SkillRegistry {
-    /// Process-wide shared mutable registry used by both `skill_manage` and
+    /// Process-wide shared mutable registry used by both `manage_skill` and
     /// direct slash invocation paths. Keeping a single registry prevents slash
     /// commands from seeing a stale startup-only skill snapshot after reloads.
     ///
@@ -164,12 +164,12 @@ impl SkillRegistry {
     /// over same-named global skills, mirroring the historical load order
     /// (project dirs loaded last).
     pub fn merge_overlay(&mut self, overlay: Self) {
-        let skills = Arc::make_mut(&mut self.skills);
-        for (name, skill) in overlay.skills.iter() {
-            skills.insert(name.clone(), skill.clone());
+        if !overlay.skills.is_empty() {
+            Arc::make_mut(&mut self.skills).extend(Arc::unwrap_or_clone(overlay.skills));
         }
-        // Both loads' collisions apply to the composed set.
-        self.extend_collision_warnings(&overlay.collision_warnings);
+        if !overlay.collision_warnings.is_empty() {
+            self.extend_collision_warnings(&overlay.collision_warnings);
+        }
     }
 
     /// Compose an effective registry from an already-scanned overlay without

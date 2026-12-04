@@ -94,13 +94,21 @@ impl Palette {
 /// choice travels with the render call instead of being cached in a renderer.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Options {
-    /// Draw the one supported visual block when it is inside its limits.
+    /// Draw supported visual blocks (`diagram` and `chart` fences) when inside limits.
     pub(crate) visual_blocks: bool,
+    /// Draw charts under numeric Markdown tables and inside `chart` fences.
+    pub(crate) charts: bool,
+    /// Whether `text` is an open streaming buffer whose final lines may still grow.
+    pub(crate) streaming: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { visual_blocks: true }
+        Self {
+            visual_blocks: true,
+            charts: true,
+            streaming: false,
+        }
     }
 }
 
@@ -113,6 +121,14 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
     let palette = Palette::new(theme, symbols);
     let mut rows: Vec<Indented> = Vec::new();
     let mut fence: Option<Fence<'_>> = None;
+    let mut table_buf: Vec<(usize, &str)> = Vec::new();
+    let tctx = TableCtx {
+        theme,
+        symbols,
+        palette: &palette,
+        width,
+        options,
+    };
     let mut lines = text.lines().peekable();
     while let Some(raw) = lines.next() {
         // An opening fence that is the last line of a message with no newline
@@ -137,54 +153,89 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
                         fence = Some(Fence::Diagram(diagram));
                     }
                 }
+                Fence::Chart(mut chart) => {
+                    if closes_fence(line, chart.marker) {
+                        rows.extend(chart_rows(chart, theme, symbols, &palette, width, options));
+                    } else {
+                        chart.body.push(line);
+                        fence = Some(Fence::Chart(chart));
+                    }
+                }
             }
             continue;
         }
         let (indent, body) = leading(line);
         if body.is_empty() {
+            flush_table(&mut table_buf, true, &tctx, &mut rows);
             rows.push(Indented::plain(Line::default()));
             continue;
         }
         if let Some((opened, info)) = fence_info(body) {
-            if info.split_whitespace().next() == Some(DIAGRAM_TAG) {
-                // The diagram waits for its closing fence so a half-received
-                // flow is never drawn as a shorter one; until then it is source.
-                fence = Some(Fence::Diagram(Diagram {
-                    marker: opened,
-                    label: complete,
-                    body: Vec::new(),
-                }));
-            } else {
-                fence = Some(Fence::Code(opened));
-                if complete && let Some(label) = info.split_whitespace().next() {
-                    rows.push(fence_label(label, &palette));
+            flush_table(&mut table_buf, true, &tctx, &mut rows);
+            match info.split_whitespace().next() {
+                Some(DIAGRAM_TAG) => {
+                    // The diagram waits for its closing fence so a half-received
+                    // flow is never drawn as a shorter one; until then it is source.
+                    fence = Some(Fence::Diagram(Diagram {
+                        marker: opened,
+                        label: complete,
+                        body: Vec::new(),
+                    }));
+                }
+                Some(CHART_TAG) => {
+                    fence = Some(Fence::Chart(Diagram {
+                        marker: opened,
+                        label: complete,
+                        body: Vec::new(),
+                    }));
+                }
+                tag => {
+                    fence = Some(Fence::Code(opened));
+                    if complete && let Some(label) = tag {
+                        rows.push(fence_label(label, &palette));
+                    }
                 }
             }
             continue;
         }
         if let Some(text) = heading(body) {
+            flush_table(&mut table_buf, true, &tctx, &mut rows);
             rows.push(with_indent(indent, inline(text, palette.heading, &palette, 0)));
             continue;
         }
         if is_rule(body) {
+            flush_table(&mut table_buf, true, &tctx, &mut rows);
             rows.push(rule(&palette, width));
             continue;
         }
         if let Some((depth, text)) = quote(body) {
+            flush_table(&mut table_buf, true, &tctx, &mut rows);
             rows.push(quote_line(depth, text, &palette));
             continue;
         }
         if let Some((marker, text)) = list_marker(body) {
+            flush_table(&mut table_buf, true, &tctx, &mut rows);
             rows.push(list_line(marker, text, indent, width, &palette));
             continue;
         }
+        if body.contains('|') {
+            table_buf.push((indent, body));
+            continue;
+        }
+        flush_table(&mut table_buf, true, &tctx, &mut rows);
         // Syntax the renderer does not claim stays as typed.
         rows.push(with_indent(indent, inline(body, palette.text, &palette, 0)));
     }
-    // A diagram fence that never closed is still growing, so its body is drawn
-    // as the source it was rather than as a flow that could still change.
-    if let Some(Fence::Diagram(diagram)) = fence {
-        rows.extend(diagram_source(diagram, &palette));
+    if !table_buf.is_empty() {
+        let settled = !options.streaming || ends_with_blank_line(text);
+        flush_table(&mut table_buf, settled, &tctx, &mut rows);
+    }
+    // A visual fence that never closed is still growing, so its body is drawn
+    // as the source it was rather than as a block that could still change.
+    match fence {
+        Some(Fence::Diagram(diagram)) => rows.extend(fence_source(DIAGRAM_TAG, diagram, &palette)),
+        Some(Fence::Chart(chart)) => rows.extend(fence_source(CHART_TAG, chart, &palette)),
+        _ => {}
     }
     rows
 }
@@ -192,15 +243,20 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
 /// The info-string word that opens a diagram fence.
 const DIAGRAM_TAG: &str = "diagram";
 
+/// The info-string word that opens a chart fence.
+const CHART_TAG: &str = "chart";
+
 /// One open fence, as the lines after it are collected.
 enum Fence<'a> {
     /// A fenced code block, drawn as typed.
     Code(&'static str),
     /// A diagram fence, held until its closing fence names the whole body.
     Diagram(Diagram<'a>),
+    /// A chart fence, held until its closing fence names the whole body.
+    Chart(Diagram<'a>),
 }
 
-/// One diagram fence's body and how its opening line was drawn.
+/// One visual fence's body and how its opening line was drawn.
 struct Diagram<'a> {
     /// The fence marker that opened it.
     marker: &'static str,
@@ -224,22 +280,83 @@ fn diagram_rows(diagram: Diagram<'_>, palette: &Palette, width: u16, options: Op
     {
         return rows;
     }
-    diagram_source(diagram, palette)
+    fence_source(DIAGRAM_TAG, diagram, palette)
 }
 
-/// The rows of a diagram fence that is not drawn as a flow.
+/// The rows of a chart fence, drawn as a chart or as the source it was.
+fn chart_rows(
+    chart: Diagram<'_>,
+    theme: &Theme,
+    symbols: Symbols,
+    palette: &Palette,
+    width: u16,
+    options: Options,
+) -> Vec<Indented> {
+    if options.visual_blocks
+        && options.charts
+        && let Some(rows) = crate::chart::render_fence_chart(&chart.body, theme, symbols, width)
+    {
+        return rows;
+    }
+    fence_source(CHART_TAG, chart, palette)
+}
+
+/// The rows of a visual fence that falls back to code.
 ///
 /// The label row and the indented body are exactly what a fenced code block
-/// draws, so a malformed or oversized flow loses none of its text.
-fn diagram_source(diagram: Diagram<'_>, palette: &Palette) -> Vec<Indented> {
-    let mut rows = Vec::with_capacity(diagram.body.len() + 1);
-    if diagram.label {
-        rows.push(fence_label(DIAGRAM_TAG, palette));
+/// draws, so a malformed or oversized block loses none of its text.
+fn fence_source(tag: &str, block: Diagram<'_>, palette: &Palette) -> Vec<Indented> {
+    let mut rows = Vec::with_capacity(block.body.len() + 1);
+    if block.label {
+        rows.push(fence_label(tag, palette));
     }
-    for line in diagram.body {
+    for line in block.body {
         rows.push(code_line(line, palette));
     }
     rows
+}
+
+struct TableCtx<'a> {
+    theme: &'a Theme,
+    symbols: Symbols,
+    palette: &'a Palette,
+    width: u16,
+    options: Options,
+}
+
+/// Flush buffered pipe-bearing lines as an aligned GFM table (plus optional chart)
+/// when `settled` and valid, or as ordinary inline paragraphs otherwise.
+fn flush_table(buf: &mut Vec<(usize, &str)>, settled: bool, ctx: &TableCtx<'_>, rows: &mut Vec<Indented>) {
+    if buf.is_empty() {
+        return;
+    }
+    if settled {
+        let raw_lines: Vec<&str> = buf.iter().map(|(_, body)| *body).collect();
+        if let Some(parsed) = crate::chart::parse_table(&raw_lines) {
+            rows.extend(crate::chart::render_table_rows(
+                &parsed,
+                ctx.theme,
+                ctx.symbols,
+                ctx.width,
+            ));
+            if ctx.options.charts
+                && let Some(spec) = crate::chart::plan_table_chart(&parsed)
+                && let Some(chart_out) = crate::chart::render_chart(&spec, ctx.theme, ctx.symbols, ctx.width)
+            {
+                rows.push(Indented::plain(Line::default()));
+                rows.extend(chart_out);
+            }
+            buf.clear();
+            return;
+        }
+    }
+    for (indent, body) in buf.drain(..) {
+        rows.push(with_indent(indent, inline(body, ctx.palette.text, ctx.palette, 0)));
+    }
+}
+
+fn ends_with_blank_line(text: &str) -> bool {
+    text.ends_with("\n\n") || text.ends_with("\r\n\r\n")
 }
 
 /// The indentation of a line in columns, and the line without it.

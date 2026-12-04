@@ -21,14 +21,14 @@ pub const PROVIDER_NATIVE_WEB_SEARCH_TOOL: &str = "web_search";
 
 /// Name of horon-agent's built-in local search tool, which provider-native search
 /// replaces.
-pub const LOCAL_WEBSEARCH_TOOL: &str = "websearch";
+pub const LOCAL_WEBSEARCH_TOOL: &str = "web_search";
 /// Description of horon-agent's built-in local search tool. Provider-native search
-/// only replaces the built-in: an SDK custom tool that reuses the `websearch`
+/// only replaces the built-in: an SDK custom tool that reuses the `web_search`
 /// name (to route search through the app's own callback) keeps its definition
 /// and is never swapped for hosted search.
 pub const LOCAL_WEBSEARCH_DESCRIPTION: &str = "Search the web.";
 
-/// True when `tool` is horon-agent's built-in local `websearch` tool, as opposed to
+/// True when `tool` is horon-agent's built-in local `web_search` tool, as opposed to
 /// an SDK custom tool with the same name.
 pub fn is_builtin_local_websearch(tool: &crate::ToolDefinition) -> bool {
     tool.name == LOCAL_WEBSEARCH_TOOL && tool.description == LOCAL_WEBSEARCH_DESCRIPTION

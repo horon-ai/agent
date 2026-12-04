@@ -11,8 +11,9 @@ use super::{CHECKPOINT_TOOLS, IRC_TOOL};
 /// `request_permission`, `submit_plan`, and the ambient cycle tools. `irc`,
 /// `checkpoint`, and `rewind` join through their own switches; a tool whose
 /// switch is off is never registered, and `[tools] enabled`/`disabled` and
-/// `[tools.load_mode]` still remove any of them. `skill_manage` is the registry
-/// key for the skill tool (`resolve_tool_name` maps `skill` to it); `mcp` is the
+/// `[tools.load_mode]` still remove any of them. `manage_skill` is the registry
+/// key for the skill tool (`resolve_tool_name` maps `skill` and the old name
+/// `skill_manage` to it, and `websearch` to `web_search`); `mcp` is the
 /// wildcard covering every `mcp__server__tool` plus the fixed
 /// `mcp_search`/`mcp_call` surface.
 ///
@@ -29,8 +30,8 @@ pub const CORE_TOOLS: &[&str] = &[
     "agentgrep",
     "ls",
     "webfetch",
-    "websearch",
-    "skill_manage",
+    "web_search",
+    "manage_skill",
     "mcp",
     "monitor",
     "undo",
@@ -45,7 +46,7 @@ pub const CORE_TOOLS: &[&str] = &[
 /// The default surface is open: these join the `core` allow-list beside
 /// [`CORE_TOOLS`] and are listed in the session's system prompt instead of
 /// paying for their schemas in the cached prefix. Each one is still gated by the
-/// switch that registers it (`eval`, `redo`, `hashline_edit`, `ast_tools`,
+/// switch that registers it (`eval`, `redo`, `ast_tools`,
 /// `lsp`, `context_notes`, `checkpoint`, `codemode`, and the model roles
 /// `generate_image` needs), by `[tools] disabled`, and
 /// by `[tools.load_mode]`, so any of them can be removed without touching the
@@ -57,19 +58,18 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "ast_edit",
     "ast_grep",
     "batch",
-    "bg",
     "codemode",
     "context_notes",
     "conversation_search",
     "eval",
     "generate_image",
     "goal",
-    "hashline_edit",
     "horon",
     "lsp",
     "memory",
     "new_context",
     "redo",
+    "wait",
 ];
 
 /// Tools a `core`-listed session keeps eager.
@@ -89,20 +89,14 @@ pub const ESSENTIAL_TOOLS: &[&str] = &[
     "ls",
     "agentgrep",
     "todo",
-    "bg",
-    "websearch",
+    "wait",
+    "web_search",
     "webfetch",
 ];
 
-/// Whether a tool is reachable in the default `core` profile.
-///
-/// The allow-list joins [`CORE_TOOLS`] and [`CORE_DISCOVERABLE_TOOLS`], while
-/// `irc`, `checkpoint`, and `rewind` join at the same tier through their own
-/// switches. One predicate keeps the allow-list and the tier resolver agreeing
-/// about what that profile reaches.
-pub(super) fn is_core_reachable(name: &str) -> bool {
-    CORE_TOOLS.contains(&name)
-        || CORE_DISCOVERABLE_TOOLS.contains(&name)
-        || name == IRC_TOOL
-        || CHECKPOINT_TOOLS.contains(&name)
+/// Whether a tool belongs to the discoverable part of the default `core`
+/// surface: [`CORE_DISCOVERABLE_TOOLS`] plus the switch-joined `irc`,
+/// `checkpoint`, and `rewind` (everything outside [`CORE_TOOLS`]).
+pub(super) fn is_core_discoverable(name: &str) -> bool {
+    CORE_DISCOVERABLE_TOOLS.contains(&name) || name == IRC_TOOL || CHECKPOINT_TOOLS.contains(&name)
 }

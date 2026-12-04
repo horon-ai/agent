@@ -35,6 +35,18 @@ pub(crate) struct DraftLook<'a> {
     pub ghost: Option<&'a str>,
 }
 
+/// Format the prompt marker and trailing space without allocating on known presets.
+pub(crate) fn prompt_marker(marker: &'static str) -> std::borrow::Cow<'static, str> {
+    match marker {
+        "❯" => std::borrow::Cow::Borrowed("❯ "),
+        ">" => std::borrow::Cow::Borrowed("> "),
+        other => std::borrow::Cow::Owned(format!("{other} ")),
+    }
+}
+
+/// Static spaces for indenting continuation draft rows without allocating.
+const LEAD_SPACES: &str = "                                ";
+
 /// One row per visible line of the draft.
 ///
 /// Only the first row carries the prompt marker, and only the draft's first
@@ -42,17 +54,23 @@ pub(crate) struct DraftLook<'a> {
 /// padded past the marker, so the text lines up under itself and not under the
 /// blocks.
 pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>, theme: &Theme) -> Vec<Line<'a>> {
-    let padding = " ".repeat(usize::from(look.lead));
+    let lead_len = usize::from(look.lead);
+    let mut long_padding: Option<String> = None;
     view.rows
         .iter()
         .enumerate()
         .map(|(row, text)| {
             let blocks = view.first_line + row == 0;
-            let mut spans = if row == 0 {
-                vec![Span::styled(look.marker, Style::default().fg(theme.core.accent))]
+            let cap = 2 + if blocks { look.chips.len() } else { 0 } + usize::from(look.ghost.is_some());
+            let mut spans = Vec::with_capacity(cap);
+            if row == 0 {
+                spans.push(Span::styled(look.marker, Style::default().fg(theme.core.accent)));
+            } else if lead_len <= LEAD_SPACES.len() {
+                spans.push(Span::raw(&LEAD_SPACES[..lead_len]));
             } else {
-                vec![Span::raw(padding.clone())]
-            };
+                let pad = long_padding.get_or_insert_with(|| " ".repeat(lead_len));
+                spans.push(Span::raw(pad.clone()));
+            }
             if blocks {
                 spans.extend(look.chips.iter().cloned());
             }
@@ -95,16 +113,14 @@ pub(crate) fn queue_lines(queue: &[Message], rows: usize, theme: &Theme) -> Vec<
         .iter()
         .take(shown)
         .map(|message| {
-            let first = message.display.lines().next().unwrap_or("");
-            let more = if message.display.lines().nth(1).is_some() {
-                " …"
+            let mut iter = message.display.lines();
+            let first = iter.next().unwrap_or("");
+            let body = if iter.next().is_some() {
+                format!("{first} …")
             } else {
-                ""
+                first.to_owned()
             };
-            Line::from(vec![
-                Span::styled("⏳ queued  ", label),
-                Span::styled(format!("{first}{more}"), text),
-            ])
+            Line::from(vec![Span::styled("⏳ queued  ", label), Span::styled(body, text)])
         })
         .collect();
     if queue.len() > shown && rows > 0 {
@@ -116,11 +132,11 @@ pub(crate) fn queue_lines(queue: &[Message], rows: usize, theme: &Theme) -> Vec<
     lines
 }
 
-/// The cells of a scrollbar `rows` tall: `true` where the thumb is.
+/// The `(start, len)` row range of a scrollbar thumb `rows` tall.
 ///
 /// `total` rows of conversation are seen through `rows` of them, `offset` rows
 /// above the end. Nothing is drawn when everything fits.
-pub(crate) fn scrollbar_cells(total: usize, rows: usize, offset: usize) -> Option<Vec<bool>> {
+pub(crate) fn scrollbar_thumb(total: usize, rows: usize, offset: usize) -> Option<(usize, usize)> {
     if rows == 0 || total <= rows {
         return None;
     }
@@ -129,7 +145,7 @@ pub(crate) fn scrollbar_cells(total: usize, rows: usize, offset: usize) -> Optio
     let hidden = total - rows;
     let from_top = hidden - offset.min(hidden);
     let start = from_top * travel / hidden;
-    Some((0..rows).map(|row| row >= start && row < start + thumb).collect())
+    Some((start, thumb))
 }
 
 /// Draw the scrollbar in the rightmost column of `area`, over its first `rows`.
@@ -138,16 +154,17 @@ pub(crate) fn scrollbar_cells(total: usize, rows: usize, offset: usize) -> Optio
 /// follows the end and was never measured has nothing to place a thumb by, so
 /// it is left without one rather than given a guess.
 pub(crate) fn draw_scrollbar(buffer: &mut Buffer, area: Rect, rows: u16, app: &App) {
-    let Some(heights) = app.scroll.heights() else {
+    let Some(total) = app.scroll.total_height() else {
         return;
     };
-    let total = heights.iter().sum::<usize>() + app.scroll.open_heights().iter().sum::<usize>();
-    let Some(cells) = scrollbar_cells(total, usize::from(rows), app.scroll.offset()) else {
+    let rows_usize = usize::from(rows);
+    let Some((start, thumb)) = scrollbar_thumb(total, rows_usize, app.scroll.offset()) else {
         return;
     };
+    let end = start + thumb;
     let x = area.right().saturating_sub(1);
-    for (row, thumb) in cells.into_iter().enumerate() {
-        let (symbol, color) = if thumb {
+    for row in 0..rows_usize {
+        let (symbol, color) = if row >= start && row < end {
             ("┃", app.theme.core.muted)
         } else {
             ("│", app.theme.core.border)
@@ -163,22 +180,12 @@ mod tests {
 
     #[test]
     fn the_thumb_follows_the_view_and_hides_when_everything_fits() {
-        assert_eq!(scrollbar_cells(5, 10, 0), None);
+        assert_eq!(scrollbar_thumb(5, 10, 0), None);
         // At the end the thumb sits at the bottom; at the top, at the top.
-        let end = scrollbar_cells(40, 10, 0).expect("bar");
-        assert_eq!(end.iter().filter(|thumb| **thumb).count(), 2);
-        assert!(end[9] && end[8] && !end[7]);
-        let top = scrollbar_cells(40, 10, 30).expect("bar");
-        assert!(top[0] && top[1] && !top[2]);
+        assert_eq!(scrollbar_thumb(40, 10, 0), Some((8, 2)));
+        assert_eq!(scrollbar_thumb(40, 10, 30), Some((0, 2)));
         // A huge conversation still gets a thumb of one row.
-        assert_eq!(
-            scrollbar_cells(10_000, 10, 0)
-                .expect("bar")
-                .iter()
-                .filter(|thumb| **thumb)
-                .count(),
-            1
-        );
+        assert_eq!(scrollbar_thumb(10_000, 10, 0), Some((9, 1)));
     }
 
     #[test]

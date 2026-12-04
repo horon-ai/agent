@@ -73,8 +73,9 @@ message_timestamps = true
 persist_memory_injections = true
 # Import rule files written for other agent tools (.cursor/rules/*.mdc, .cursorrules,
 # .clinerules, Copilot instructions, Windsurf rules, GEMINI.md) into the system
-# prompt, read-only. AGENTS.md and CLAUDE.md are skipped because they are injected
-# natively.
+# prompt, read-only. AGENTS.md is skipped because it is injected natively, and
+# CLAUDE.md is never read. Native rule files (.horon/rules, .agents/rules) are
+# read without this switch; see [rules].
 foreign_rules = false
 # Recognize per-turn effort keywords in user messages: `ultrathink` raises to
 # the highest supported effort and `chillax` lowers to the lowest for that one
@@ -185,7 +186,7 @@ bing_market = "en-US"
 # Controls which built-in tools are sent to the model.
 # Profiles: "core" (headless default), "full", "acp", "minimal"/"lite", or "none".
 # core is the headless default: bash, read, write, edit, replace, apply_patch,
-# agentgrep, ls, webfetch, websearch, skill_manage, mcp, monitor, undo, and ask.
+# agentgrep, ls, webfetch, web_search, manage_skill, mcp, monitor, undo, and ask.
 # Set "full" to expose every built-in tool.
 # acp keeps the core coding tools plus batch, mcp, todo, and ask for generic
 # ACP clients.
@@ -251,10 +252,14 @@ ask_policy = "recommended"
 # `redo`: expose the tool that re-applies the mutation the last `undo` removed.
 # `undo` is always available; this adds the reverse direction.
 redo = true
-# `hashline_edit`: replaces line spans named by the anchors `read` emits with
-# `hashline: true`. Every anchor is checked against the file before any write, so
-# a stale anchor refuses the whole call.
-hashline_edit = true
+# Grammar of the `edit` tool. "hashline" (default) replaces line spans named by
+# the anchors `read` prints by default in this mode; every anchor is checked
+# against the file before any write, so a stale anchor refuses the whole call.
+# "replace" replaces exact `old_string` text with `new_string`, and `read` prints
+# plain numbered lines unless a call asks for `hashline: true`. `edit` accepts
+# both forms in either mode; this picks the one the model is shown.
+# HORON_AGENT_EDIT_MODE overrides it for one process.
+edit_mode = "hashline"
 # `ast_grep`/`ast_edit`: structural search and rewrite over tree-sitter grammars
 # (rust, typescript, tsx, javascript, python, go). `ast_edit` previews a unified
 # diff unless `expected_replacements` is given, so a preview never touches a
@@ -275,7 +280,7 @@ edit_fuzzy = false
 # gopls for Go, or pyright for Python; it must be on PATH. A server starts on
 # the first call and shuts down after ten idle minutes.
 lsp = true
-# Managed skills: let `skill_manage create`/`update` write skill files into
+# Managed skills: let `manage_skill create`/`update` write skill files into
 # ~/.horon/managed-skills/. An authored skill of the same name always wins, and
 # descriptions are sanitized before they reach the prompt. Set false to stop a
 # managed skill from being authored.
@@ -386,6 +391,18 @@ approval_grant_ttl_days = 7
 claude_user = false
 # ~/.codex/skills.
 codex_user = false
+
+[rules]
+# Markdown rule files read beside AGENTS.md. horon-agent always reads
+# ~/.horon/rules, ~/.agents/rules and ~/.agent/rules, and per workspace
+# .horon/rules, .agents/rules, .agent/rules, .omp/rules and RULES.md in .horon
+# or .omp. A rule with `alwaysApply: true` goes into the system prompt; one
+# with a `description` or `globs` is listed and read with `read rule://<name>`,
+# and its globs attach it to a matching file the session touches.
+#
+# ~/.omp/agent/rules and ~/.omp/agent/RULES.md, written for omp. Off by
+# default, because reading them puts another agent's instructions here.
+omp_user = false
 
 [mcp]
 # MCP server configs beside horon-agent's own that are read too. horon-agent
@@ -562,6 +579,17 @@ swarm_deep_root_effort = "max"
 # `visible`/`headed` from older configs still parse and mean "inline".
 # Env override: HORON_AGENT_SWARM_SPAWN_MODE
 swarm_spawn_mode = "inline"
+#
+# How readily a top-level session hands work to swarm workers on its own.
+#   "auto"  - do small work inline; delegate two or more independent slices,
+#             or a broad unfamiliar area, in one parallel spawn_many (default)
+#   "eager" - delegate every substantial change, test or investigation once
+#             the approach is settled
+#   "off"   - no delegation guidance; swarm runs only when asked
+# Child sessions, SDK sessions without swarm, and /effort swarm or swarm-deep
+# never carry it. Bundled roles: scout, reviewer, security-reviewer.
+# Env override: HORON_AGENT_SWARM_DELEGATION
+swarm_delegation = "auto"
 #
 # Max live swarm worker agents in one swarm. This RAM-safety budget applies to
 # recursive ad hoc spawning and deep-mode run_plan parallelism. Completed/stopped

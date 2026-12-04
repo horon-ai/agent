@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod build_inputs;
+use build_inputs::{BuildSemver, parse_metadata, parse_semver};
 
 // Build metadata generator for the horon-agent workspace.
 //
@@ -17,6 +19,8 @@ mod build_inputs;
 
 fn main() {
     let repo_root = repo_root();
+    let metadata_path = std::env::var_os("HORON_AGENT_BUILD_METADATA_FILE");
+    let metadata = load_metadata(metadata_path.as_deref().map(Path::new));
 
     let pkg_version = root_package_version(&repo_root).unwrap_or_else(|| "0.0.0".to_string());
     let base_version = parse_semver(&pkg_version).unwrap_or(BuildSemver {
@@ -25,89 +29,80 @@ fn main() {
         patch: 0,
         prerelease: None,
     });
-    let build_semver = resolve_build_semver(&base_version);
+    let explicit_semver = parse_semver_from_env();
+    let has_explicit_semver = explicit_semver.is_some();
+    let build_semver = resolve_build_semver(&repo_root, &base_version, explicit_semver);
     let full_semver = build_semver.full();
     let base_semver = base_version.full();
-    let update_semver = if parse_semver_from_env().is_some() {
+    let update_semver = if has_explicit_semver {
         full_semver.clone()
     } else {
         base_semver.clone()
     };
 
-    let git_hash = env_or_metadata_or_git(
-        &repo_root,
-        "HORON_AGENT_BUILD_GIT_HASH",
-        "git_hash",
-        ["rev-parse", "--short", "HEAD"],
-    )
-    .filter(|value| !value.is_empty())
-    .unwrap_or_else(|| "unknown".to_string());
+    // Get recent commit messages with commit timestamps and version tag decorations.
+    // When `changelog_raw` is not supplied externally, one `git log -700` call also
+    // carries HEAD's `%h` short hash and `%ci` commit date on its first line,
+    // avoiding two extra `git` subprocess spawns on dev builds.
+    let (changelog, log_head_hash, log_head_date) =
+        if let Some(raw_log) = env_or_metadata(&metadata, "HORON_AGENT_BUILD_CHANGELOG_RAW", "changelog_raw") {
+            (format_changelog(&raw_log, false), None, None)
+        } else if let Some(raw_log) = git_output(&repo_root, ["log", "-700", "--format=%h|%ci|%ct|%D|%s"]) {
+            let (head_hash, head_date) = raw_log
+                .lines()
+                .next()
+                .and_then(|first| {
+                    let mut parts = first.splitn(3, '|');
+                    let hash = parts.next()?.trim();
+                    let date = parts.next()?.trim();
+                    Some((
+                        (!hash.is_empty()).then(|| hash.to_string()),
+                        (!date.is_empty()).then(|| date.to_string()),
+                    ))
+                })
+                .unwrap_or((None, None));
+            (format_changelog(&raw_log, true), head_hash, head_date)
+        } else {
+            (String::new(), None, None)
+        };
+
+    let git_hash = env_or_metadata(&metadata, "HORON_AGENT_BUILD_GIT_HASH", "git_hash")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or(log_head_hash)
+        .or_else(|| {
+            git_output(&repo_root, ["rev-parse", "--short", "HEAD"])
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| "unknown".to_string());
 
     // Get git commit date (full datetime with timezone for accurate age calculation)
-    let git_date = env_or_metadata_or_git(
-        &repo_root,
-        "HORON_AGENT_BUILD_GIT_DATE",
-        "git_date",
-        ["log", "-1", "--format=%ci"],
-    )
-    .filter(|value| !value.is_empty())
-    .unwrap_or_else(|| "unknown".to_string());
+    let git_date = env_or_metadata(&metadata, "HORON_AGENT_BUILD_GIT_DATE", "git_date")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or(log_head_date)
+        .or_else(|| {
+            git_output(&repo_root, ["log", "-1", "--format=%ci"])
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| "unknown".to_string());
 
     let dirty = match std::env::var("HORON_AGENT_BUILD_GIT_DIRTY") {
-        Ok(value) => matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "dirty"
-        ),
-        Err(_) => metadata_value("git_dirty")
-            .map(|value| {
-                matches!(
-                    value.trim().to_ascii_lowercase().as_str(),
-                    "1" | "true" | "yes" | "dirty"
-                )
-            })
+        Ok(value) => is_truthy_dirty(&value),
+        Err(_) => metadata
+            .get("git_dirty")
+            .map(|value| is_truthy_dirty(value))
             .or_else(|| git_output(&repo_root, ["status", "--porcelain"]).map(|output| !output.is_empty()))
             .unwrap_or(false),
     };
 
     // Get git tag (e.g., "v0.1.2" if HEAD is tagged, or "v0.1.2-3-gabc1234" if ahead)
-    let git_tag = env_or_metadata_or_git(
-        &repo_root,
-        "HORON_AGENT_BUILD_GIT_TAG",
-        "git_tag",
-        ["describe", "--tags", "--always"],
-    )
-    .unwrap_or_default();
-
-    // Get recent commit messages with commit timestamps and version tag decorations.
-    // Format: "hash|timestamp|decorations|subject" per line.
-    // We embed a deeper window so /changelog can cover many more releases.
-    let raw_log = std::env::var("HORON_AGENT_BUILD_CHANGELOG_RAW")
-        .ok()
-        .or_else(|| metadata_value("changelog_raw"))
-        .or_else(|| git_output(&repo_root, ["log", "-700", "--format=%h|%ct|%D|%s"]))
+    let git_tag = env_or_metadata(&metadata, "HORON_AGENT_BUILD_GIT_TAG", "git_tag")
+        .or_else(|| git_output(&repo_root, ["describe", "--tags", "--always"]))
+        .map(|value| value.trim().to_string())
         .unwrap_or_default();
-
-    // Normalize to "hash<RS>tag<RS>timestamp<RS>subject" — extract version tag or
-    // leave empty. We use ASCII record/unit separators so fields can safely
-    // contain punctuation.
-    let changelog = raw_log
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.splitn(4, '|');
-            let hash = parts.next()?;
-            let timestamp = parts.next().unwrap_or("");
-            let decorations = parts.next().unwrap_or("");
-            let subject = parts.next()?;
-            let tag = decorations
-                .split(',')
-                .map(|d| d.trim())
-                .find(|d| d.starts_with("tag: v"))
-                .and_then(|d| d.strip_prefix("tag: "))
-                .unwrap_or("");
-            Some(format!("{}\x1e{}\x1e{}\x1e{}", hash, tag, timestamp, subject))
-        })
-        .collect::<Vec<_>>()
-        .join("\x1f");
 
     // Build version string:
     //   Release:    v0.2.17 (abc1234)
@@ -190,7 +185,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=HORON_AGENT_BUILD_GIT_DATE");
     println!("cargo:rerun-if-env-changed=HORON_AGENT_BUILD_GIT_DIRTY");
     println!("cargo:rerun-if-env-changed=HORON_AGENT_BUILD_GIT_TAG");
-    let metadata_path = std::env::var_os("HORON_AGENT_BUILD_METADATA_FILE");
     for directive in build_inputs::metadata_rerun_inputs(metadata_path.as_deref()) {
         println!("{directive}");
     }
@@ -232,68 +226,6 @@ fn root_package_version(repo_root: &Path) -> Option<String> {
     None
 }
 
-/// A release tag as `MAJOR.MINOR.PATCH` plus an optional prerelease suffix.
-///
-/// The suffix is kept because a release build of `v0.2.0-alpha.1` must report
-/// exactly that: the release workflow, the archive installer and the Windows
-/// installer all compare `--version` against the tag.
-#[derive(Clone)]
-struct BuildSemver {
-    major: u32,
-    minor: u32,
-    patch: u32,
-    prerelease: Option<String>,
-}
-
-impl BuildSemver {
-    /// `MAJOR.MINOR.PATCH`, with `-PRERELEASE` when the tag carries one.
-    fn full(&self) -> String {
-        match &self.prerelease {
-            Some(prerelease) => format!("{}.{}.{}-{}", self.major, self.minor, self.patch, prerelease),
-            None => format!("{}.{}.{}", self.major, self.minor, self.patch),
-        }
-    }
-
-    /// `MAJOR.MINOR.PATCH`, the release line without a prerelease suffix.
-    fn core(&self) -> (u32, u32, u32) {
-        (self.major, self.minor, self.patch)
-    }
-}
-
-/// Parse `[v]MAJOR.MINOR.PATCH[-PRERELEASE]`; build metadata is refused.
-fn parse_semver(value: &str) -> Option<BuildSemver> {
-    let trimmed = value.trim().trim_start_matches('v');
-    let (core, prerelease) = match trimmed.split_once('-') {
-        Some((core, prerelease)) => (core, Some(prerelease)),
-        None => (trimmed, None),
-    };
-    // `+build` has no release identity of its own, so it is not a version here.
-    if core.contains('+') || prerelease.is_some_and(|pre| pre.is_empty() || pre.contains('+')) {
-        return None;
-    }
-    if let Some(prerelease) = prerelease {
-        let valid = prerelease
-            .split('.')
-            .all(|identifier| !identifier.is_empty() && identifier.bytes().all(|byte| byte.is_ascii_alphanumeric()));
-        if !valid {
-            return None;
-        }
-    }
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(BuildSemver {
-        major,
-        minor,
-        patch,
-        prerelease: prerelease.map(str::to_string),
-    })
-}
-
 /// The `HORON_AGENT_BUILD_SEMVER` override CI passes as the release tag.
 ///
 /// Parsed rather than copied so a suffix is kept and a malformed value is not
@@ -305,8 +237,8 @@ fn parse_semver_from_env() -> Option<BuildSemver> {
         .and_then(|value| parse_semver(&value))
 }
 
-fn resolve_build_semver(base_version: &BuildSemver) -> BuildSemver {
-    if let Some(explicit) = parse_semver_from_env() {
+fn resolve_build_semver(repo_root: &Path, base_version: &BuildSemver, explicit: Option<BuildSemver>) -> BuildSemver {
+    if let Some(explicit) = explicit {
         return explicit;
     }
 
@@ -314,15 +246,8 @@ fn resolve_build_semver(base_version: &BuildSemver) -> BuildSemver {
     // state: `base.patch + <commits since the base-version tag>`. This is a pure
     // function of HEAD, so the emitted HORON_AGENT_SEMVER/HORON_AGENT_VERSION only change when
     // an actual commit lands, NOT on every build-script rerun.
-    //
-    // The previous implementation incremented a persistent counter on every
-    // rerun. Because the build script reruns whenever `.git/index`/`.git/HEAD`
-    // change (any `git add`, commit, or concurrent agent git op), that side
-    // effect churned the version string on essentially every build, which in
-    // turn invalidated `horon-agent-build-meta` and force-recompiled the entire crate
-    // graph (base -> app-core -> tui -> cli). Deriving the value deterministically
-    // keeps incremental rebuilds incremental.
-    let offset = commits_since_base_tag(base_version.core()).unwrap_or(0);
+    let offset =
+        commits_since_base_tag(repo_root, (base_version.major, base_version.minor, base_version.patch)).unwrap_or(0);
     BuildSemver {
         major: base_version.major,
         minor: base_version.minor,
@@ -334,25 +259,73 @@ fn resolve_build_semver(base_version: &BuildSemver) -> BuildSemver {
 /// Count commits between the base-version tag (`vMAJOR.MINOR.PATCH`) and HEAD.
 /// Returns `None` when git is unavailable or the tag does not exist yet, in which
 /// case the caller falls back to the base patch (still deterministic).
-fn commits_since_base_tag(base_version: (u32, u32, u32)) -> Option<u32> {
-    let repo_root = repo_root();
+fn commits_since_base_tag(repo_root: &Path, base_version: (u32, u32, u32)) -> Option<u32> {
     let tag = format!("v{}.{}.{}", base_version.0, base_version.1, base_version.2);
     let range = format!("{tag}..HEAD");
-    let out = git_output(&repo_root, ["rev-list", "--count", range.as_str()])?;
+    let out = git_output(repo_root, ["rev-list", "--count", range.as_str()])?;
     out.trim().parse::<u32>().ok()
 }
 
-fn env_or_metadata_or_git<const N: usize>(
-    repo_root: &Path,
-    env_name: &str,
-    metadata_key: &str,
-    git_args: [&str; N],
-) -> Option<String> {
-    std::env::var(env_name)
-        .ok()
-        .or_else(|| metadata_value(metadata_key))
-        .or_else(|| git_output(repo_root, git_args))
-        .map(|value| value.trim().to_string())
+fn is_truthy_dirty(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed == "1"
+        || trimmed.eq_ignore_ascii_case("true")
+        || trimmed.eq_ignore_ascii_case("yes")
+        || trimmed.eq_ignore_ascii_case("dirty")
+}
+
+/// Normalize to `"hash<RS>tag<RS>timestamp<RS>subject"` using ASCII record/unit
+/// separators so fields can safely contain punctuation.
+fn format_changelog(raw_log: &str, includes_iso_date: bool) -> String {
+    raw_log
+        .lines()
+        .filter_map(|line| {
+            let (hash, timestamp, decorations, subject) = if includes_iso_date {
+                let mut parts = line.splitn(5, '|');
+                let hash = parts.next()?;
+                let _iso_date = parts.next()?;
+                (
+                    hash,
+                    parts.next().unwrap_or(""),
+                    parts.next().unwrap_or(""),
+                    parts.next()?,
+                )
+            } else {
+                let mut parts = line.splitn(4, '|');
+                (
+                    parts.next()?,
+                    parts.next().unwrap_or(""),
+                    parts.next().unwrap_or(""),
+                    parts.next()?,
+                )
+            };
+            let tag = decorations
+                .split(',')
+                .map(str::trim)
+                .find(|d| d.starts_with("tag: v"))
+                .and_then(|d| d.strip_prefix("tag: "))
+                .unwrap_or("");
+            Some(format!("{hash}\x1e{tag}\x1e{timestamp}\x1e{subject}"))
+        })
+        .collect::<Vec<_>>()
+        .join("\x1f")
+}
+
+fn load_metadata(path: Option<&Path>) -> HashMap<String, String> {
+    let Some(path) = path else {
+        return HashMap::new();
+    };
+    match fs::read_to_string(path) {
+        Ok(data) => parse_metadata(&data),
+        Err(_) => HashMap::new(),
+    }
+}
+
+fn env_or_metadata(metadata: &HashMap<String, String>, env_name: &str, metadata_key: &str) -> Option<String> {
+    match std::env::var(env_name) {
+        Ok(value) => Some(value),
+        Err(_) => metadata.get(metadata_key).cloned(),
+    }
 }
 
 fn git_output<const N: usize>(repo_root: &Path, args: [&str; N]) -> Option<String> {
@@ -361,35 +334,4 @@ fn git_output<const N: usize>(repo_root: &Path, args: [&str; N]) -> Option<Strin
         return None;
     }
     String::from_utf8(output.stdout).ok()
-}
-
-fn metadata_value(key: &str) -> Option<String> {
-    let path = std::env::var("HORON_AGENT_BUILD_METADATA_FILE").ok()?;
-    let data = fs::read_to_string(path).ok()?;
-    let mut lines = data.lines();
-    while let Some(line) = lines.next() {
-        if let Some((entry_key, marker)) = line.split_once("<<") {
-            if entry_key == key {
-                let mut value = String::new();
-                for value_line in lines.by_ref() {
-                    if value_line == marker {
-                        return Some(value);
-                    }
-                    if !value.is_empty() {
-                        value.push('\n');
-                    }
-                    value.push_str(value_line);
-                }
-                return Some(value);
-            }
-            continue;
-        }
-
-        if let Some((entry_key, entry_value)) = line.split_once('=')
-            && entry_key == key
-        {
-            return Some(entry_value.to_string());
-        }
-    }
-    None
 }

@@ -6,11 +6,13 @@ mod discovery;
 mod git_context;
 mod hardware;
 mod package_source;
+mod rules_section;
 mod static_sources;
 pub mod template;
 
 pub use discovery::{NO_CONTEXT_FILES_ENV, NO_RULES_ENV};
 pub use package_source::{MAX_RULES_SECTION_BYTES, append_package_rules, render_rules};
+pub use rules_section::{ALWAYS_RULES_BUDGET_BYTES, AVAILABLE_RULES_BUDGET_BYTES};
 
 use git_context::get_git_info;
 use hardware::hardware_context;
@@ -110,7 +112,7 @@ pub const SWARM_EFFORT_DIRECTIVE: &str = "# Swarm Effort\n\nSwarm orchestration 
 /// System-prompt directive injected when the active reasoning effort is
 /// [`SWARM_DEEP_EFFORT`]. Instructs the agent to run the comprehensive DAG-first
 /// task-graph workflow.
-pub const SWARM_DEEP_EFFORT_DIRECTIVE: &str = "# Deep Task Graph\n\nThe deep task-graph swarm workflow is enabled. Your root reasoning effort is configured independently from worker effort. Treat the task DAG as the primary object, not ad hoc agent chat. Workflow:\n\n1. Seed a graph with `swarm task_graph` using `mode: \"deep\"`: lay out nodes (kind explore|implement|verify|fix|synthesize) and `depends_on` edges instead of answering directly. (At this effort the server already defaults the plan to deep, but pass `mode: \"deep\"` explicitly anyway.) The engine auto-inserts a plan-wide root gate over your seed: the plan cannot finish until a final adversarial audit passes, and that audit can inject new top-level work.\n2. For any node that is too big, `swarm expand_node` to decompose it into a child sub-DAG (you become its planner/integrator). In deep mode a critique/verify gate is auto-inserted before a composite node can close. The graph is EXPECTED to outgrow its seed, often by several times: growth (expansions and gate-injected gaps) is the system working, not scope creep. plan_status reports seeded-vs-grown counts.\n3. Finish each node with `swarm complete_node` and a typed artifact: `findings`, `evidence` (file:line / commit refs), `validation`, `open_questions`, a required `confidence` (low|medium|high; report low honestly, it routes follow-up work to shore up that scope), and an honest `what_i_did_not_check`. Downstream nodes are hydrated with these artifacts automatically. There is no other way to close a deep node: a turn ending without expand_node/complete_node re-queues the node to a fresh worker and fails it on repeat.\n4. When a critique/verify gate finds gaps or failures, use `swarm inject_gap` to add new nodes; the parent cannot close until they drain. A passing gate artifact must account for EVERY node it audited by id (the server rejects rubber stamps), and cannot pass over a low-confidence sibling without addressing it explicitly, so treat low-confidence siblings as priority probe targets.\n5. Use `swarm run_plan` to drive the graph to completion. It returns immediately and drives the plan as a background task (progress card + wake on completion), so keep working or answer the user while it runs; check `swarm plan_status` or `bg` for progress. Deep mode fans out wide automatically (many workers run in parallel, bounded only by the swarm member cap), so prefer decomposing into MANY independent sibling nodes rather than a few serial ones: keep the ready set wide so run_plan can dispatch lots of agents at once. Only add `depends_on` edges for real data dependencies.\n\nComprehensiveness is structural: prefer decomposition + gates over a single thorough answer, so it is very unlikely any nook or cranny is missed.";
+pub const SWARM_DEEP_EFFORT_DIRECTIVE: &str = "# Deep Task Graph\n\nThe deep task-graph swarm workflow is enabled. Your root reasoning effort is configured independently from worker effort. Treat the task DAG as the primary object, not ad hoc agent chat. Workflow:\n\n1. Seed a graph with `swarm task_graph` using `mode: \"deep\"`: lay out nodes (kind explore|implement|verify|fix|synthesize) and `depends_on` edges instead of answering directly. (At this effort the server already defaults the plan to deep, but pass `mode: \"deep\"` explicitly anyway.) The engine auto-inserts a plan-wide root gate over your seed: the plan cannot finish until a final adversarial audit passes, and that audit can inject new top-level work.\n2. For any node that is too big, `swarm expand_node` to decompose it into a child sub-DAG (you become its planner/integrator). In deep mode a critique/verify gate is auto-inserted before a composite node can close. The graph is EXPECTED to outgrow its seed, often by several times: growth (expansions and gate-injected gaps) is the system working, not scope creep. plan_status reports seeded-vs-grown counts.\n3. Finish each node with `swarm complete_node` and a typed artifact: `findings`, `evidence` (file:line / commit refs), `validation`, `open_questions`, a required `confidence` (low|medium|high; report low honestly, it routes follow-up work to shore up that scope), and an honest `what_i_did_not_check`. Downstream nodes are hydrated with these artifacts automatically. There is no other way to close a deep node: a turn ending without expand_node/complete_node re-queues the node to a fresh worker and fails it on repeat.\n4. When a critique/verify gate finds gaps or failures, use `swarm inject_gap` to add new nodes; the parent cannot close until they drain. A passing gate artifact must account for EVERY node it audited by id (the server rejects rubber stamps), and cannot pass over a low-confidence sibling without addressing it explicitly, so treat low-confidence siblings as priority probe targets.\n5. Use `swarm run_plan` to drive the graph to completion. It returns immediately and drives the plan as a background task (progress card + wake on completion), so keep working or answer the user while it runs; check `swarm plan_status` or `wait` for progress. Deep mode fans out wide automatically (many workers run in parallel, bounded only by the swarm member cap), so prefer decomposing into MANY independent sibling nodes rather than a few serial ones: keep the ready set wide so run_plan can dispatch lots of agents at once. Only add `depends_on` edges for real data dependencies.\n\nComprehensiveness is structural: prefer decomposition + gates over a single thorough answer, so it is very unlikely any nook or cranny is missed.";
 
 /// Returns true when `effort` is either swarm sentinel (light or deep),
 /// case-insensitive. Providers resolve their configured root reasoning level.
@@ -216,13 +218,13 @@ impl SplitSystemPrompt {
     }
 
     pub fn estimated_tokens(&self) -> usize {
-        crate::util::estimate_tokens(&if self.static_part.is_empty() {
-            self.dynamic_part.clone()
+        if self.static_part.is_empty() {
+            crate::util::estimate_tokens(&self.dynamic_part)
         } else if self.dynamic_part.is_empty() {
-            self.static_part.clone()
+            crate::util::estimate_tokens(&self.static_part)
         } else {
-            format!("{}\n\n{}", self.static_part, self.dynamic_part)
-        })
+            crate::util::estimate_tokens(&format!("{}\n\n{}", self.static_part, self.dynamic_part))
+        }
     }
 }
 
@@ -488,6 +490,8 @@ pub struct ContextInfo {
     pub has_global_agents_md: bool,
     /// Global AGENTS.md size (chars)
     pub global_agents_md_chars: usize,
+    /// Native markdown rules section size (chars)
+    pub rules_chars: usize,
     /// Skills section size (chars)
     pub skills_chars: usize,
     /// Memory section size (chars)
@@ -534,6 +538,7 @@ impl ContextInfo {
             + self.project_agents_md_chars
             + self.foreign_rules_chars
             + self.global_agents_md_chars
+            + self.rules_chars
             + self.skills_chars
             + self.memory_chars
             + self.prompt_overlay_chars
@@ -563,6 +568,9 @@ impl ContextInfo {
         }
         if self.has_global_agents_md {
             parts.push(("~agents", self.global_agents_md_chars, "📋"));
+        }
+        if self.rules_chars > 0 {
+            parts.push(("rules", self.rules_chars, "📏"));
         }
         if self.skills_chars > 0 {
             parts.push(("skills", self.skills_chars, "🔧"));
@@ -647,6 +655,13 @@ pub fn build_system_prompt_full_with_capabilities(
     if let Some((foreign_content, foreign_chars)) = foreign_rules_section(capabilities, working_dir) {
         info.foreign_rules_chars = foreign_chars;
         parts.push(foreign_content);
+    }
+
+    // Native markdown rules from project and user rule directories.
+    let (rules_content, rules_chars) = rules_section::load_rules_section(working_dir, false);
+    if let Some(content) = rules_content {
+        info.rules_chars = rules_chars;
+        parts.push(content);
     }
 
     // Add optional prompt overlays from ~/.horon/ and ./.horon/
@@ -748,8 +763,8 @@ pub fn build_system_prompt_split_with_agents_md(
 }
 
 /// Build a split prompt from sources captured earlier: the AGENTS.md snapshot,
-/// the base prompt, overlay and preferred-tools snapshot, and the skills
-/// section already rendered by [`build_available_skills_section`].
+/// the base prompt, native markdown rules, overlay and preferred-tools snapshot,
+/// and the skills section already rendered by [`build_available_skills_section`].
 ///
 /// This is the per-request path of a long-lived agent. It reads no captured
 /// prompt source and copies each captured section once, straight into the
@@ -795,6 +810,7 @@ fn build_system_prompt_split_with_capabilities_and_agents_md(
     let (md_content, md_info) = agents_md;
     let captured_len = [
         md_content.as_deref(),
+        sources.rules.0.as_deref(),
         sources.overlay.0.as_deref(),
         sources.preferred_tools.0.as_deref(),
         skills_section,
@@ -824,6 +840,12 @@ fn build_system_prompt_split_with_capabilities_and_agents_md(
     if let Some((foreign_content, foreign_chars)) = foreign_rules_section(capabilities, working_dir) {
         info.foreign_rules_chars = foreign_chars;
         push_static_section(&mut static_part, &foreign_content);
+    }
+
+    // Native markdown rules captured at the session boundary.
+    if let Some(content) = &sources.rules.0 {
+        info.rules_chars = sources.rules.1;
+        push_static_section(&mut static_part, content);
     }
 
     // Add optional prompt overlays from ~/.horon/ and ./.horon/

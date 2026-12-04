@@ -37,6 +37,7 @@ fn drawn(report: &ContextReport, width: u16) -> Vec<String> {
         width,
         markdown: true,
         visual_blocks: true,
+        charts: true,
     };
     wrap::wrap_rows(crate::context::lines(report, &look), width)
         .iter()
@@ -152,6 +153,7 @@ fn a_report_is_drawn_above_the_rest_of_the_conversation() {
         width: 60,
         markdown: true,
         visual_blocks: true,
+        charts: true,
     };
     assert!(item_lines::lines(&items[1], &look, None).len() > 1);
 }

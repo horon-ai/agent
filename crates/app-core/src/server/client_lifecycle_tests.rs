@@ -2000,12 +2000,12 @@ async fn loading_deferred_setup_core_profile_keeps_skill_and_mcp() {
     // and `ask` are per-session tools built in `Registry::new`, not here, so they
     // are asserted against CORE_TOOLS below instead of against this map.
     for required in [
-        "skill_manage",
+        "manage_skill",
         "monitor",
         "bash",
         "read",
         "webfetch",
-        "websearch",
+        "web_search",
         "edit",
     ] {
         assert!(

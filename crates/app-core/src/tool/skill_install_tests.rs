@@ -1,4 +1,4 @@
-//! `skill_manage` action `install` (issue #79).
+//! `manage_skill` action `install` (issue #79).
 //!
 //! The action exists so an agent that finds an endorsed skill missing can add
 //! it instead of stopping to ask a person. These tests pin the parts that make
@@ -257,7 +257,7 @@ async fn skill_install_is_refused_in_plan_mode_inner() {
 
     let registry = Registry::empty();
     registry
-        .register("skill_manage".to_string(), Arc::new(empty_tool()))
+        .register("manage_skill".to_string(), Arc::new(empty_tool()))
         .await;
 
     let session = "skill-install-plan-mode";
@@ -265,7 +265,7 @@ async fn skill_install_is_refused_in_plan_mode_inner() {
     crate::plan_mode::set_state(session, crate::plan_mode::PlanState::Planning);
     let refusal = registry
         .execute(
-            "skill_manage",
+            "manage_skill",
             json!({"action": "install", "source": repo.display().to_string()}),
             ToolContext {
                 session_id: session.to_string(),
@@ -278,7 +278,7 @@ async fn skill_install_is_refused_in_plan_mode_inner() {
 
     assert_eq!(
         refusal.to_string(),
-        crate::plan_mode::block_message("skill_manage"),
+        crate::plan_mode::block_message("manage_skill"),
         "the refusal must be the plan-mode message, not a tool error"
     );
     assert!(

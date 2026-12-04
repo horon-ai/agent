@@ -103,6 +103,9 @@ impl Agent {
     /// charge it to the run's spend ledger.
     pub(super) fn set_last_usage(&mut self, usage: TokenUsage) {
         self.last_usage = usage;
+        if !crate::spend_cap::is_active() {
+            return;
+        }
         // A direct profile prices under its own `openai-compatible:<id>` route;
         // the display label would map a compatible endpoint to OpenAI's table.
         let source_key = self.compaction_route_from_provider().unwrap_or_else(|| {
@@ -208,16 +211,6 @@ impl Agent {
         self.registry.clone_sharing_compaction()
     }
 
-    /// Widen this session's tool surface by one tool installed after the
-    /// session was built.
-    ///
-    /// A schema-spawned child receives its `yield` tool once the spawn's
-    /// `output_schema` arrives, which is after both the tool allow-list and the
-    /// load tiers were snapshotted. Without this the child would be told to call
-    /// a tool that is filtered out of its advertised list and refused by the
-    /// dispatch gate. The tool is forced eager: it exists to be called at
-    /// completion, and a discoverable tool nobody was told to discover is never
-    /// called.
     /// Send the tools `toolbox` could not run for want of `args` as direct
     /// tools from this request on.
     ///
@@ -242,6 +235,16 @@ impl Agent {
         true
     }
 
+    /// Widen this session's tool surface by one tool installed after the
+    /// session was built.
+    ///
+    /// A schema-spawned child receives its `yield` tool once the spawn's
+    /// `output_schema` arrives, which is after both the tool allow-list and the
+    /// load tiers were snapshotted. Without this the child would be told to call
+    /// a tool that is filtered out of its advertised list and refused by the
+    /// dispatch gate. The tool is forced eager: it exists to be called at
+    /// completion, and a discoverable tool nobody was told to discover is never
+    /// called.
     pub(crate) fn allow_tool(&mut self, name: &str) {
         let name = name.trim();
         if name.is_empty() {
@@ -602,6 +605,25 @@ impl Agent {
 /// entry from its key.
 impl Agent {
     pub(super) fn compaction_route_from_provider(&self) -> Option<String> {
+        if let Some(profile_key) = self.provider.session_provider_key()
+            && let Some(route) = direct_compatible_profile_route(&profile_key)
+        {
+            return Some(route);
+        }
+        if let Some(route) = self.session.route_api_method.as_deref() {
+            if let Some(profile) = route.strip_prefix("openai-compatible:") {
+                if self
+                    .session
+                    .provider_key
+                    .as_deref()
+                    .is_none_or(|key| key.trim() == profile)
+                {
+                    return Some(route.to_owned());
+                }
+            } else if named_profile_route(self.session.provider_key.as_deref()).is_none() {
+                return None;
+            }
+        }
         let model = self.provider.model();
         let from_routes = self
             .provider
@@ -611,6 +633,20 @@ impl Agent {
             .map(|route| route.api_method);
         from_routes.or_else(|| named_profile_route(self.session.provider_key.as_deref()))
     }
+}
+
+fn direct_compatible_profile_route(profile_key: &str) -> Option<String> {
+    let profile = profile_key.trim();
+    if profile.is_empty() {
+        return None;
+    }
+    if profile.starts_with("openai-compatible:") {
+        return Some(profile.to_owned());
+    }
+    if let Some(builtin) = crate::provider_catalog::openai_compatible_profile_by_id(profile) {
+        return Some(format!("openai-compatible:{}", builtin.id));
+    }
+    named_profile_route(Some(profile))
 }
 
 fn named_profile_route(provider_key: Option<&str>) -> Option<String> {

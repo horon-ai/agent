@@ -48,11 +48,11 @@ const LISTED_TOOLS: usize = 20;
 
 /// `names` joined with `separator`, at most [`LISTED_TOOLS`] of them, and the
 /// count of the rest.
-fn listed_names(names: &[String], separator: &str) -> String {
+fn listed_names<S: AsRef<str>>(names: &[S], separator: &str) -> String {
     let mut out = names
         .iter()
         .take(LISTED_TOOLS)
-        .map(String::as_str)
+        .map(AsRef::as_ref)
         .collect::<Vec<_>>()
         .join(separator);
     let rest = names.len().saturating_sub(LISTED_TOOLS);
@@ -73,14 +73,21 @@ const SEARCH_TOKEN_BUDGET: usize = 6_000;
 const MIN_SEARCH_DESCRIPTION_CHARS: usize = 120;
 
 /// Clip `text` to `max` chars on a char boundary, marking the cut.
-fn clip_description(text: &str, max: usize) -> String {
+fn clip_description(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
     let text = text.trim();
-    if text.chars().count() <= max {
-        return text.to_string();
+    match text.char_indices().nth(max) {
+        None => std::borrow::Cow::Borrowed(text),
+        Some((idx, _)) => std::borrow::Cow::Owned(format!("{}…", &text[..idx])),
     }
-    let mut out: String = text.chars().take(max).collect();
-    out.push('…');
-    out
+}
+
+fn contains_ascii_icase(haystack: &str, needle_lower: &str) -> bool {
+    let needle = needle_lower.as_bytes();
+    needle.is_empty()
+        || haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 /// How well a tool matches a search query. Name matches outrank description
@@ -93,18 +100,25 @@ enum MatchRank {
 }
 
 fn match_rank(query_terms: &[String], name: &str, server: &str, tool: &str, description: &str) -> Option<MatchRank> {
-    if query_terms.is_empty() {
+    let in_names = |term: &str| {
+        contains_ascii_icase(name, term) || contains_ascii_icase(server, term) || contains_ascii_icase(tool, term)
+    };
+    if query_terms.iter().all(|term| in_names(term)) {
         return Some(MatchRank::Name);
     }
-    let names = format!("{name} {server} {tool}").to_ascii_lowercase();
-    if query_terms.iter().all(|term| names.contains(term.as_str())) {
-        return Some(MatchRank::Name);
-    }
-    let all = format!("{names} {}", description.to_ascii_lowercase());
     query_terms
         .iter()
-        .all(|term| all.contains(term.as_str()))
+        .all(|term| in_names(term) || contains_ascii_icase(description, term))
         .then_some(MatchRank::Description)
+}
+
+#[derive(Serialize)]
+struct SearchResultView<'a> {
+    name: &'a str,
+    server: &'a str,
+    tool: &'a str,
+    description: std::borrow::Cow<'a, str>,
+    input_schema: &'a Value,
 }
 
 /// Render search matches within `budget` tokens. Tries the loosest settings
@@ -114,18 +128,22 @@ fn match_rank(query_terms: &[String], name: &str, server: &str, tool: &str, desc
 fn fit_search_results(matches: &[McpSearchResult], budget: usize) -> Result<(String, usize)> {
     use horon_agent_core::util::estimate_tokens;
     let render = |detailed: usize, description_chars: Option<usize>| -> Result<String> {
-        let head: Vec<McpSearchResult> = matches[..detailed]
-            .iter()
-            .map(|m| McpSearchResult {
-                name: m.name.clone(),
-                server: m.server.clone(),
-                tool: m.tool.clone(),
-                description: description_chars
-                    .map_or_else(|| m.description.clone(), |max| clip_description(&m.description, max)),
-                input_schema: m.input_schema.clone(),
-            })
-            .collect();
-        let mut out = serde_json::to_string(&head)?;
+        let mut out = match description_chars {
+            None => serde_json::to_string(&matches[..detailed])?,
+            Some(max) => {
+                let head: Vec<SearchResultView<'_>> = matches[..detailed]
+                    .iter()
+                    .map(|m| SearchResultView {
+                        name: &m.name,
+                        server: &m.server,
+                        tool: &m.tool,
+                        description: clip_description(&m.description, max),
+                        input_schema: &m.input_schema,
+                    })
+                    .collect();
+                serde_json::to_string(&head)?
+            }
+        };
         if detailed < matches.len() {
             let rest: Vec<&str> = matches[detailed..].iter().map(|m| m.name.as_str()).collect();
             out.push_str(&format!(
@@ -212,7 +230,7 @@ impl Tool for McpSearchTool {
     }
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        let input_flags = input.clone();
+        let accept_large = super::accepts_large_output(&input);
         let params: McpSearchInput = serde_json::from_value(input)?;
         let server_filter = params.server.as_deref().map(str::trim).filter(|s| !s.is_empty());
         // Tokenize the optional query directly, avoiding a lowercased copy of
@@ -225,11 +243,8 @@ impl Tool for McpSearchTool {
         let catalog = self.manager.read().await.searchable_tools().await;
         // An ACP turn also sees its editor's servers, which shadow configured
         // servers of the same name (`session_mcp`).
-        let overlay = self
-            .registry
-            .as_ref()
-            .and_then(|r| r.upgrade())
-            .and_then(|r| r.session_mcp());
+        let live_registry = self.registry.as_ref().and_then(|r| r.upgrade());
+        let overlay = live_registry.as_ref().and_then(|r| r.session_mcp());
 
         let names = crate::mcp::dispatch_names(&catalog);
         let mut entries: Vec<(String, crate::mcp::McpToolDef, String)> = catalog
@@ -248,7 +263,7 @@ impl Tool for McpSearchTool {
                     return None;
                 }
                 let legacy_name = dispatch_name(&server, &tool.name);
-                let allowed = self.registry.as_ref().and_then(|r| r.upgrade()).map_or_else(
+                let allowed = live_registry.as_ref().map_or_else(
                     || super::session_mcp_alias_is_allowed(&ctx.session_id, &name, &legacy_name, "mcp_search"),
                     |r| r.mcp_dispatch_is_allowed(&ctx.session_id, &server, &tool.name, &name, "mcp_search"),
                 );
@@ -283,11 +298,7 @@ impl Tool for McpSearchTool {
             .map(|(_, result)| result)
             .collect();
         let total = matches.len();
-        let budget = if super::accepts_large_output(&input_flags) {
-            usize::MAX
-        } else {
-            SEARCH_TOKEN_BUDGET
-        };
+        let budget = if accept_large { usize::MAX } else { SEARCH_TOKEN_BUDGET };
         let (output, detailed) = fit_search_results(&matches, budget)?;
 
         // Ask the agent to load the matched definitions natively. With
@@ -360,7 +371,7 @@ impl Tool for McpCallTool {
     }
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        let input_flags = input.clone();
+        let top_accept_large = super::accepts_large_output(&input);
         let mut params: McpCallInput = serde_json::from_value(input)?;
         let dispatched_name = dispatch_name(&params.server, &params.tool);
         // Check the current alias too: a per-alias deny must not be bypassed
@@ -369,12 +380,8 @@ impl Tool for McpCallTool {
         // In an ACP turn an editor server shadows a configured server of the
         // same name: its calls go to the editor's proxy, never to the
         // configured process (`session_mcp`).
-        let editor = match self
-            .registry
-            .as_ref()
-            .and_then(|r| r.upgrade())
-            .and_then(|r| r.session_mcp())
-        {
+        let live_registry = self.registry.as_ref().and_then(|r| r.upgrade());
+        let editor = match live_registry.as_ref().and_then(|r| r.session_mcp()) {
             Some(overlay) if overlay.serves(&params.server) => Some(
                 overlay
                     .find(&params.server, &params.tool)
@@ -392,7 +399,7 @@ impl Tool for McpCallTool {
                 .map(|(_, alias)| alias.as_str())
                 .unwrap_or(&dispatched_name),
         };
-        let allowed = self.registry.as_ref().and_then(|r| r.upgrade()).map_or_else(
+        let allowed = live_registry.as_ref().map_or_else(
             || super::session_mcp_alias_is_allowed(&ctx.session_id, alias, &dispatched_name, "mcp_call"),
             |r| r.mcp_dispatch_is_allowed(&ctx.session_id, &params.server, &params.tool, alias, "mcp_call"),
         );
@@ -403,8 +410,7 @@ impl Tool for McpCallTool {
             params.arguments = Value::Object(serde_json::Map::new());
         }
         // The escape hatch may arrive at either level; never forward it.
-        let accept_large_output =
-            super::accepts_large_output(&input_flags) | crate::mcp::take_accept_large_output(&mut params.arguments);
+        let accept_large_output = top_accept_large | crate::mcp::take_accept_large_output(&mut params.arguments);
 
         // Deferred dispatch must honor the same session-local replacement as
         // eager and batched dispatch. Never fall through to the real MCP server
@@ -417,11 +423,7 @@ impl Tool for McpCallTool {
             None
         };
         if let Some(custom_name) = custom_name {
-            let registry = self
-                .registry
-                .as_ref()
-                .and_then(|r| r.upgrade())
-                .ok_or_else(|| anyhow::anyhow!("SDK MCP override requires a live registry"))?;
+            let registry = live_registry.ok_or_else(|| anyhow::anyhow!("SDK MCP override requires a live registry"))?;
             return registry.execute(custom_name, params.arguments, ctx).await;
         }
 
@@ -442,7 +444,7 @@ impl Tool for McpCallTool {
             .await?;
         drop(manager);
 
-        let mut output_parts = Vec::new();
+        let mut output_parts = Vec::with_capacity(result.content.len());
         for block in result.content {
             match block {
                 ContentBlock::Text { text } => output_parts.push(text),
@@ -469,31 +471,6 @@ impl Tool for McpCallTool {
     }
 }
 
-fn deserialize_optional_args<'de, D>(deserializer: D) -> std::result::Result<Option<Vec<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = Option::<Value>::deserialize(deserializer)?;
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Array(items)) => items
-            .into_iter()
-            .map(|item| match item {
-                Value::String(text) => Ok(text),
-                other => Err(serde::de::Error::custom(format!(
-                    "'args' elements must be strings, got {other}"
-                ))),
-            })
-            .collect::<std::result::Result<Vec<String>, _>>()
-            .map(Some),
-        Some(Value::Object(map)) if map.is_empty() => Ok(None),
-        Some(Value::Object(_)) => Err(serde::de::Error::custom(
-            "'args' must be an array of strings, not a map",
-        )),
-        Some(_) => Err(serde::de::Error::custom("'args' must be an array of strings")),
-    }
-}
-
 #[derive(Debug, Deserialize)]
 struct McpToolInput {
     action: String,
@@ -501,7 +478,7 @@ struct McpToolInput {
     server: Option<String>,
     #[serde(default)]
     command: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_optional_args")]
+    #[serde(default, deserialize_with = "super::serde_coerce::optional_string_array")]
     args: Option<Vec<String>>,
     #[serde(default)]
     env: Option<HashMap<String, String>>,
@@ -1167,13 +1144,12 @@ impl McpManagementTool {
         let names = crate::mcp::dispatch_names(&all_tools);
         for server in &servers {
             output.push_str(&format!("## {}\n", server));
-            let server_tools: Vec<_> = all_tools
+            let server_names: Vec<&str> = all_tools
                 .iter()
                 .zip(&names)
                 .filter(|((owner, _), _)| owner == server)
+                .map(|(_, name)| name.as_str())
                 .collect();
-
-            let server_names: Vec<String> = server_tools.into_iter().map(|(_, name)| name.clone()).collect();
             if !server_names.is_empty() {
                 output.push_str("  - ");
                 output.push_str(&listed_names(&server_names, "\n  - "));

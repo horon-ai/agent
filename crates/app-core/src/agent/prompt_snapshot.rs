@@ -1,11 +1,11 @@
 //! The prompt inputs an agent captures once per session boundary.
 //!
-//! AGENTS.md, the base prompt, the prompt overlay, the preferred-tools guidance
-//! and the skills list all feed the cached static prefix. They are read when a
-//! session starts, is restored or cleared, or moves to another working
-//! directory, and never between two requests of the same session: a request
-//! that changed nothing reads no file, and a file edited mid-session cannot
-//! move the prefix a provider has already cached.
+//! AGENTS.md, the base prompt, native markdown rules, the prompt overlay, the
+//! preferred-tools guidance and the skills list all feed the cached static
+//! prefix. They are read when a session starts, is restored or cleared, or
+//! moves to another working directory, and never between two requests of the
+//! same session: a request that changed nothing reads no file, and a file
+//! edited mid-session cannot move the prefix a provider has already cached.
 
 use super::*;
 
@@ -17,17 +17,25 @@ impl Agent {
         self.refresh_prompt_skills_snapshot();
     }
 
-    /// Re-read the base prompt, the overlay and the preferred-tools guidance
-    /// for the session's current working directory.
+    /// Re-read the base prompt, native markdown rules, the overlay and the
+    /// preferred-tools guidance for the session's current working directory.
     pub(super) fn refresh_static_prompt_sources(&mut self) {
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
-        self.static_prompt_sources = crate::prompt::StaticPromptSources::load(working_dir);
+        let is_subagent = self.session.parent_id.is_some();
+        horon_agent_base::rules::register_session_role(&self.session.id, is_subagent);
+        self.static_prompt_sources = crate::prompt::StaticPromptSources::load_for_session(working_dir, is_subagent);
     }
 
     /// Re-capture the frozen skills list and render its system-prompt section.
     /// Only called at session boundaries (new/restored session, working
     /// directory change), never mid-turn.
     pub(super) fn refresh_prompt_skills_snapshot(&mut self) {
+        let is_subagent = self.session.parent_id.is_some();
+        horon_agent_base::rules::register_session_role(&self.session.id, is_subagent);
+        if is_subagent {
+            let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
+            self.static_prompt_sources.reload_rules(working_dir, true);
+        }
         self.prompt_skills_snapshot = self.current_prompt_skill_infos();
         self.prompt_skills_section = crate::prompt::build_available_skills_section(&self.prompt_skills_snapshot);
         self.announced_skills = self
@@ -65,17 +73,12 @@ impl Agent {
     /// root so per-repo skills are session-scoped, immediately visible, and
     /// never leak across sessions (issue #457).
     pub(super) fn session_skills_snapshot(&self) -> std::sync::Arc<crate::skill::SkillRegistry> {
-        let global = self
-            .registry
-            .skills()
-            .try_read()
-            .map(|skills| std::sync::Arc::new(skills.clone()))
-            .unwrap_or_else(|_| self.skills.clone());
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
-        std::sync::Arc::new(crate::skill::SkillRegistry::effective_for_working_dir(
-            &global,
-            working_dir,
-        ))
+        let effective = match self.registry.skills().try_read() {
+            Ok(skills) => crate::skill::SkillRegistry::effective_for_working_dir(&skills, working_dir),
+            Err(_) => crate::skill::SkillRegistry::effective_for_working_dir(&self.skills, working_dir),
+        };
+        std::sync::Arc::new(effective)
     }
 
     /// The skills this turn may use: the authored ones plus the packages'.
@@ -177,12 +180,22 @@ impl Agent {
     }
 
     /// The index rows, or `None` while the index has not been built.
+    #[cfg(test)]
     pub(super) fn listed_tools_rows(&self) -> Option<Vec<(String, String)>> {
         self.listed_tools_index
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
             .map(|index| index.rows.clone())
+    }
+
+    /// Whether the stored index names `mcp_search`, without cloning its rows.
+    pub(super) fn listed_tools_names_mcp_surface(&self) -> Option<bool> {
+        self.listed_tools_index
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|index| index.names_mcp_surface)
     }
 
     /// The rendered index section, when this session lists any tool.
@@ -202,6 +215,26 @@ impl Agent {
         drop(slot);
         logging::warn("listed tools index not built before prompt");
         None
+    }
+
+    /// Cached hash, byte length, and count of eager tools for a locked
+    /// `Arc<[ToolDefinition]>` snapshot.
+    pub(super) fn eager_tools_signature(&self, tools: &Arc<[ToolDefinition]>) -> EagerToolsSignature {
+        let mut cache = self
+            .eager_tools_signature_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = cache.as_ref()
+            && std::ptr::eq(cached.tools.as_ptr(), Arc::as_ptr(tools))
+        {
+            return cached.signature;
+        }
+        let signature = compute_eager_tools_signature(tools);
+        *cache = Some(EagerToolsSignatureCache {
+            tools: Arc::downgrade(tools),
+            signature,
+        });
+        signature
     }
 
     /// Token estimate of the system prompt for the prefix log line.
@@ -234,16 +267,46 @@ impl Agent {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct EagerToolsSignature {
+    pub(crate) hash: u64,
+    pub(crate) json_chars: usize,
+    pub(crate) count: usize,
+}
+
+pub(crate) struct EagerToolsSignatureCache {
+    tools: std::sync::Weak<[ToolDefinition]>,
+    signature: EagerToolsSignature,
+}
+
+pub(crate) fn compute_eager_tools_signature(tools: &[ToolDefinition]) -> EagerToolsSignature {
+    let eager_tools: Vec<_> = tools.iter().filter(|tool| !tool.defer_loading).collect();
+    let (hash, json_chars) = super::stable_hash::stable_hash_and_json_len(&eager_tools);
+    EagerToolsSignature {
+        hash,
+        json_chars,
+        count: eager_tools.len(),
+    }
+}
+
 /// The listed-tools index of a session: its rows and the prompt section
 /// rendered from them when they were stored.
 pub(crate) struct ListedToolsIndex {
+    #[cfg(test)]
     pub(super) rows: Vec<(String, String)>,
+    pub(super) names_mcp_surface: bool,
     pub(super) section: Option<String>,
 }
 
 impl ListedToolsIndex {
     pub(super) fn new(rows: Vec<(String, String)>) -> Self {
+        let names_mcp_surface = rows.iter().any(|(name, _)| name == "mcp_search");
         let section = crate::prompt::build_additional_tools_section(&rows);
-        Self { rows, section }
+        Self {
+            #[cfg(test)]
+            rows,
+            names_mcp_surface,
+            section,
+        }
     }
 }

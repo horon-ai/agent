@@ -233,7 +233,9 @@ pub(super) async fn execute(
         // Answered from the notes registry rather than the agent, so the server
         // routes this one before taking the agent lock.
         RuntimeCommand::Observations => return crate::server::session_notes::command(agent.session_id(), args),
-        RuntimeCommand::Resources => return super::session_resources::command_resources(agent.session_id(), args),
+        RuntimeCommand::Resources => {
+            return super::session_resources::command_resources(agent.session_id(), args).await;
+        }
         RuntimeCommand::Goal => {
             let [budget, title @ ..] = args else {
                 bail!("Usage: /goal <token-budget> <objective>");
@@ -419,7 +421,7 @@ fn skills_report(data: &Value) -> String {
             report.push_str(&format!("  Install: `{install}`\n"));
         }
     }
-    report.push_str("\nActivate a loaded skill using its slash command. Manage skills with the `skill_manage` tool.\n");
+    report.push_str("\nActivate a loaded skill using its slash command. Manage skills with the `manage_skill` tool.\n");
     report
 }
 

@@ -1,6 +1,6 @@
 use super::{
     ApprovalMode, AskPolicy, BashInterceptorMode, BashPatternApproval, BashPatternRule, BashPtyMode, Config,
-    DisplayConfig, ForeignRulesMode, HookCommands, LoadMode, McpToolsMode, ProviderConfig, SecretsMode,
+    DisplayConfig, EditMode, ForeignRulesMode, HookCommands, LoadMode, McpToolsMode, ProviderConfig, SecretsMode,
     StreamRuleConfig, StreamRuleDelivery, StreamRuleRepeat, SwarmSpawnMode, ToolConfig, TurnRecoveryMode,
     config_env_fingerprint, populate_context_limits_from_config_ref,
 };
@@ -238,7 +238,7 @@ fn new_feature_and_tool_toggles_default_and_parse() {
     assert!(!defaults.features.repeat_guard);
     assert_eq!(defaults.features.turn_recovery, TurnRecoveryMode::Conservative);
     assert!(defaults.tools.redo);
-    assert!(defaults.tools.hashline_edit);
+    assert_eq!(defaults.tools.edit_mode(), EditMode::Hashline);
     assert!(defaults.tools.ast_tools);
     assert!(!defaults.tools.read_summary);
     assert!(!defaults.tools.edit_fuzzy);
@@ -267,7 +267,7 @@ turn_recovery = "aggressive"
 
 [tools]
 redo = true
-hashline_edit = true
+edit_mode = "replace"
 ast_tools = true
 read_summary = true
 edit_fuzzy = true
@@ -294,7 +294,7 @@ browser = "essential"
     assert!(cfg.features.stream_rules);
     assert_eq!(cfg.features.turn_recovery, TurnRecoveryMode::Aggressive);
     assert!(cfg.tools.redo);
-    assert!(cfg.tools.hashline_edit);
+    assert_eq!(cfg.tools.edit_mode(), EditMode::Replace);
     assert!(cfg.tools.ast_tools);
     assert!(cfg.tools.read_summary);
     assert!(cfg.tools.edit_fuzzy);
@@ -315,6 +315,40 @@ browser = "essential"
     assert!(!other.features.stream_rules);
     assert_eq!(other.tools.bash_pty, BashPtyMode::Auto);
     assert!(other.tools.bash_non_interactive_env);
+}
+
+#[test]
+fn edit_mode_honors_the_former_hashline_edit_switch_only_when_unset() {
+    let parse = |text: &str| -> Config { toml::from_str(text).expect("edit mode config should parse") };
+    // A config written when hashline editing was its own tool keeps the form it
+    // had: turning that tool off meant exact replacement.
+    for former_off in [
+        "[tools]\nhashline_edit = false\n",
+        "[tools]\ndisabled = [\"hashline_edit\"]\n",
+        "[tools.load_mode]\nhashline_edit = \"off\"\n",
+    ] {
+        assert_eq!(parse(former_off).tools.edit_mode(), EditMode::Replace, "{former_off}");
+    }
+    assert_eq!(
+        parse("[tools]\nhashline_edit = true\n").tools.edit_mode(),
+        EditMode::Hashline
+    );
+    // An explicit mode wins over the former switch.
+    assert_eq!(
+        parse("[tools]\nhashline_edit = false\nedit_mode = \"hashline\"\n")
+            .tools
+            .edit_mode(),
+        EditMode::Hashline
+    );
+    // Removing the former name never removes `edit` itself.
+    let cfg = parse("[tools]\nprofile = \"core\"\ndisabled = [\"hashline_edit\"]\n");
+    let allowed = cfg
+        .tools
+        .selection_with_ambient(&crate::config::AmbientConfig::default())
+        .allowed_tools
+        .expect("the core profile has an allow-list");
+    assert!(allowed.contains("edit"), "disabling the former name must keep `edit`");
+    assert!(toml::from_str::<Config>("[tools]\nedit_mode = \"sloppy\"\n").is_err());
 }
 
 #[test]
@@ -938,7 +972,7 @@ fn test_generated_default_config_has_expected_user_defaults() {
         "stream_rules = false",
         "turn_recovery = \"conservative\"",
         "redo = true",
-        "hashline_edit = true",
+        "edit_mode = \"hashline\"",
         "ast_tools = true",
         "read_summary = false",
         "edit_fuzzy = false",

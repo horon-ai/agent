@@ -56,41 +56,55 @@ where
     deserializer.deserialize_any(U32OrString)
 }
 
+struct OptU32OrString;
+
+impl<'de> de::Visitor<'de> for OptU32OrString {
+    type Value = Option<u32>;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("null, a u32, or a string representing a u32")
+    }
+
+    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(Self)
+    }
+
+    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+        U32OrString.visit_u64(v).map(Some)
+    }
+
+    fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+        U32OrString.visit_i64(v).map(Some)
+    }
+
+    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+        U32OrString.visit_f64(v).map(Some)
+    }
+
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        if v.trim().is_empty() {
+            Ok(None)
+        } else {
+            U32OrString.visit_str(v).map(Some)
+        }
+    }
+}
+
 /// Deserialize an `Option<u32>` from either a JSON number, a numeric string,
 /// or null/missing. Empty strings deserialize to `None`.
 pub fn opt_u32_from_string_or_number<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    // Accept null, missing, number, or string.
-    let value: Option<serde_json::Value> = Option::deserialize(deserializer)?;
-    match value {
-        None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::String(s)) if s.trim().is_empty() => Ok(None),
-        Some(serde_json::Value::String(s)) => s
-            .trim()
-            .parse::<u32>()
-            .map(Some)
-            .map_err(|_| de::Error::custom(format!("string {:?} is not a valid u32", s.trim()))),
-        Some(serde_json::Value::Number(n)) => {
-            if let Some(u) = n.as_u64() {
-                u32::try_from(u)
-                    .map(Some)
-                    .map_err(|_| de::Error::custom(format!("number {u} out of range for u32")))
-            } else if let Some(f) = n.as_f64() {
-                if f.fract() == 0.0 && f >= 0.0 && f <= f64::from(u32::MAX) {
-                    Ok(Some(f as u32))
-                } else {
-                    Err(de::Error::custom(format!("number {f} is not a valid u32")))
-                }
-            } else {
-                Err(de::Error::custom("number is not a valid u32"))
-            }
-        }
-        Some(other) => Err(de::Error::custom(format!(
-            "expected u32 or numeric string, got {other}"
-        ))),
-    }
+    deserializer.deserialize_option(OptU32OrString)
 }
 
 /// Deserialize an optional string where `""` (or only whitespace) means omitted.
@@ -106,30 +120,137 @@ where
     Ok(value.filter(|text| !text.trim().is_empty()))
 }
 
+struct OneOrManyStrings;
+
+impl<'de> de::Visitor<'de> for OneOrManyStrings {
+    type Value = Vec<String>;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a path string, an array of path strings, or null")
+    }
+
+    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Vec::new())
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Vec::new())
+    }
+
+    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(Self)
+    }
+
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        if v.trim().is_empty() {
+            Ok(Vec::new())
+        } else {
+            Ok(vec![v.to_string()])
+        }
+    }
+
+    fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+        if v.trim().is_empty() {
+            Ok(Vec::new())
+        } else {
+            Ok(vec![v])
+        }
+    }
+
+    fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+        while let Some(item) = seq.next_element::<String>()? {
+            if !item.trim().is_empty() {
+                out.push(item);
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// Deserialize a list of strings from one string or an array of them, with
 /// `""` entries and `null` read as nothing.
 pub fn strings_one_or_many<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let value: Option<serde_json::Value> = Option::deserialize(deserializer)?;
-    let items = match value {
-        None | Some(serde_json::Value::Null) => Vec::new(),
-        Some(serde_json::Value::String(text)) => vec![text],
-        Some(serde_json::Value::Array(items)) => items
-            .into_iter()
-            .map(|item| match item {
-                serde_json::Value::String(text) => Ok(text),
-                other => Err(de::Error::custom(format!("expected a path string, got {other}"))),
-            })
-            .collect::<Result<_, _>>()?,
-        Some(other) => {
-            return Err(de::Error::custom(format!(
-                "expected a path or an array of paths, got {other}"
-            )));
+    deserializer.deserialize_option(OneOrManyStrings)
+}
+
+struct OptionalStringArray;
+
+impl<'de> de::Visitor<'de> for OptionalStringArray {
+    type Value = Option<Vec<String>>;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("an array of strings or null")
+    }
+
+    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(Self)
+    }
+
+    fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+        while let Some(item) = seq.next_element::<serde_json::Value>()? {
+            match item {
+                serde_json::Value::String(text) => out.push(text),
+                other => {
+                    return Err(de::Error::custom(format!(
+                        "'args' elements must be strings, got {other}"
+                    )));
+                }
+            }
         }
-    };
-    Ok(items.into_iter().filter(|text| !text.trim().is_empty()).collect())
+        Ok(Some(out))
+    }
+
+    fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        if map.next_entry::<de::IgnoredAny, de::IgnoredAny>()?.is_none() {
+            Ok(None)
+        } else {
+            Err(de::Error::custom("'args' must be an array of strings, not a map"))
+        }
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Err(E::custom("'args' must be an array of strings"))
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Err(E::custom("'args' must be an array of strings"))
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Err(E::custom("'args' must be an array of strings"))
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Err(E::custom("'args' must be an array of strings"))
+    }
+
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Err(E::custom("'args' must be an array of strings"))
+    }
+}
+
+/// Deserialize an optional string array where `null` and `{}` deserialize to
+/// `None`, preserving MCP `args` validation errors on non-arrays or non-string
+/// elements without materializing an intermediate `serde_json::Value` for valid
+/// arrays or empty maps.
+pub fn optional_string_array<'de, D>(deserializer: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    deserializer.deserialize_option(OptionalStringArray)
 }
 
 struct BoolOrString;

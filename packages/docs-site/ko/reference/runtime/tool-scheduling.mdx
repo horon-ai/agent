@@ -55,13 +55,13 @@ description: "메시지의 도구 호출이 어떻게 실행되는지를 두 가
 | `ls` | `crates/app-core/src/tool/ls.rs:56` `effects` |
 | `agentgrep` | `crates/app-core/src/tool/agentgrep.rs:193` `effects` |
 | `webfetch` | `crates/app-core/src/tool/webfetch.rs:61` `effects` |
-| `websearch` | `crates/app-core/src/tool/websearch.rs:64` `effects` |
+| `web_search` | `crates/app-core/src/tool/websearch.rs:64` `effects` |
 | `bash` | `crates/app-core/src/tool/bash.rs:1480` `effects` |
 | `eval` | `crates/app-core/src/tool/eval.rs:159` `effects` |
 | 패키지 도구(`ext__<id>__<name>`) | `crates/app-core/src/tool/package_tool.rs:92` `effects`(`ToolEffects::process()`) |
 
 나머지는 기본값인 장벽에 남는데, `write`, `edit`, `replace`, `apply_patch`,
-`batch`, `mcp`, `skill_manage`가 그렇다. 레지스트리
+`batch`, `mcp`, `manage_skill`이 그렇다. 레지스트리
 조회는 제공자 별칭을 해석하고, 자기에게 없는 이름에는 `ToolEffects::write()`로 답한다 (`crates/app-core/src/tool/mod.rs:1354` `Registry::effects_for_call`).
 
 ## 그룹당 상한 두 개
@@ -215,7 +215,7 @@ API 요청을 쓰기 때문이다.
 파일을 번갈아 다루는 작업은 경고하지 않는다
 (`loop_guard.rs:500` `every_member_has_a_target`). 이 예외는 들리는 것보다
 좁다. `target_identity`는 `read`, `lsp_diagnostics`, `bash_output`,
-`task_output`, `bg`에만 있고(`loop_guard.rs:576` `target_identity`), 다른 모든
+`task_output`, `wait`에만 있고(`loop_guard.rs:576` `target_identity`), 다른 모든
 도구는 `None`으로 답하므로 `every_member_has_a_target`이 거짓이고 순환은 예외가
 되지 않는다. 그래서 `ls`, `webfetch`, `agentgrep`을 두 대상 사이에서 세 번
 순환시키면 실제로 작동한다. 집합을 좁게 유지하는 것은 의도다. 입력에서
@@ -227,7 +227,7 @@ API 요청을 쓰기 때문이다.
 ### 폴링은 거부 단을 건너뛰고, 대기에는 상한이 있다
 
 한 부류의 호출은 입력이 정당하게 일정하다. 스스로 변하는 자원을 읽는
-경우다. `bg`의 상태, 대기, 출력, 꼬리, 목록 동작과 `bash_output`,
+경우다. `wait`의 상태, 대기, 출력, 꼬리, 목록 동작과 `bash_output`,
 `task_output` 리더, 그리고 `mcp_call`(또는 네이티브 `mcp__<server>__<tool>` 호출)로
 닿는 상태형 원격 도구는 매번 같은 방식으로 묻고 답이 변한다. 그런 호출은
 기록마다 한 번 분류하고(`loop_guard.rs:617` `polling_call`), 같은 실행 사다리는
@@ -276,7 +276,7 @@ SDK의 재시도 정책은 그 사유에서 포기하고
 대기가 고아가 된다. 이것은 의도한 맞바꿈이다. 운영자가 볼 수 있는 유한한
 정지가 아무도 못 보는 무한 루프보다 낫다.
 
-분류는 일부러 좁다. 그래야 예외가 실제 작업의 구멍이 되지 않는다. `bg`는
+분류는 일부러 좁다. 그래야 예외가 실제 작업의 구멍이 되지 않는다. `wait`는
 위에 든 동작만 센다. `cancel`, `cleanup`, `watch`, `delivery`, `subscribe`는
 상태를 바꾸므로 사다리를 그대로 유지한다. 마지막 셋은 모두 도구의 같은 갈래를
 타는데, 그 갈래는 호출마다 `update_delivery`로 작업의 전달 설정을 다시 쓰고

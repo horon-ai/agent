@@ -46,6 +46,11 @@ impl Config {
         {
             self.tools.mcp_tools_token_threshold = parsed;
         }
+        if let Ok(v) = std::env::var("HORON_AGENT_EDIT_MODE")
+            && let Some(parsed) = crate::config::EditMode::parse(&v)
+        {
+            self.tools.edit_mode = Some(parsed);
+        }
         if let Ok(v) = std::env::var("HORON_AGENT_CODEMODE")
             && let Some(parsed) = parse_env_bool(&v)
         {
@@ -196,6 +201,11 @@ impl Config {
         if let Ok(v) = std::env::var("HORON_AGENT_SWARM_SPAWN_MODE") {
             if let Some(parsed) = SwarmSpawnMode::parse(&v) {
                 self.agents.swarm_spawn_mode = parsed;
+            }
+        }
+        if let Ok(v) = std::env::var("HORON_AGENT_SWARM_DELEGATION") {
+            if let Some(parsed) = SwarmDelegationMode::parse(&v) {
+                self.agents.swarm_delegation = parsed;
             }
         }
         if let Ok(v) = std::env::var("HORON_AGENT_SWARM_MAX_CONCURRENT_AGENTS") {
@@ -762,5 +772,68 @@ mod idle_hibernation_env_tests {
         // zero, which would silently disable a feature the operator wanted.
         assert_eq!(load_with(Some("-1")), 1800, "a negative value is ignored");
         assert_eq!(load_with(Some("invalid")), 1800, "junk is ignored");
+    }
+}
+
+#[cfg(test)]
+mod swarm_delegation_env_tests {
+    use super::*;
+
+    /// Loads the config from an isolated home holding `file`, with the
+    /// delegation override set to `env`, and restores both afterwards.
+    fn load(file: &str, env: Option<&str>) -> anyhow::Result<SwarmDelegationMode> {
+        let _lock = crate::storage::lock_test_env();
+        let dir = tempfile::tempdir().expect("temp home");
+        let previous_home = std::env::var_os("HORON_HOME");
+        let previous_env = std::env::var_os("HORON_AGENT_SWARM_DELEGATION");
+        crate::env::set_var("HORON_HOME", dir.path());
+        match env {
+            Some(value) => crate::env::set_var("HORON_AGENT_SWARM_DELEGATION", value),
+            None => crate::env::remove_var("HORON_AGENT_SWARM_DELEGATION"),
+        }
+        std::fs::write(dir.path().join("config.toml"), file).expect("write config");
+        let loaded = Config::load_strict().map(|config| config.agents.swarm_delegation);
+        for (key, value) in [
+            ("HORON_HOME", previous_home),
+            ("HORON_AGENT_SWARM_DELEGATION", previous_env),
+        ] {
+            match value {
+                Some(value) => crate::env::set_var(key, value),
+                None => crate::env::remove_var(key),
+            }
+        }
+        Config::invalidate_cache();
+        loaded
+    }
+
+    #[test]
+    fn swarm_delegation_defaults_to_auto_and_follows_the_file_and_the_environment() {
+        assert_eq!(load("", None).expect("default config"), SwarmDelegationMode::Auto);
+        assert_eq!(
+            load("[agents]\nswarm_delegation = \"off\"\n", None).expect("off config"),
+            SwarmDelegationMode::Off
+        );
+        assert_eq!(
+            load("[agents]\nswarm_delegation = \"off\"\n", Some(" Eager ")).expect("env override"),
+            SwarmDelegationMode::Eager,
+            "the environment wins over the file"
+        );
+        assert_eq!(
+            load("[agents]\nswarm_delegation = \"eager\"\n", Some("sometimes")).expect("invalid env ignored"),
+            SwarmDelegationMode::Eager,
+            "an unknown environment value keeps the file's mode"
+        );
+    }
+
+    #[test]
+    fn swarm_delegation_refuses_an_unknown_mode_in_the_file() {
+        let error = format!(
+            "{:#}",
+            load("[agents]\nswarm_delegation = \"always\"\n", None).expect_err("an unknown mode is refused")
+        );
+        assert!(
+            error.contains("swarm_delegation") || error.contains("always"),
+            "{error}"
+        );
     }
 }

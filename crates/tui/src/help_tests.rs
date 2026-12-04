@@ -346,6 +346,7 @@ fn a_notice_keeps_its_hanging_indent() {
         width: 40,
         markdown: true,
         visual_blocks: true,
+        charts: true,
     };
     let text = "the transcript pane draws the newest rows first and stops when it fills";
     let rows: Vec<String> = wrap::wrap_rows(item_lines::lines(&Item::Notice(text.to_string()), &look, None), 40)
@@ -745,6 +746,7 @@ fn listing_rows(line: &str, width: u16) -> Vec<String> {
         width,
         markdown: false,
         visual_blocks: true,
+        charts: true,
     };
     wrap::wrap_rows(item_lines::lines(&Item::Notice(line.to_string()), &look, None), width)
         .iter()
@@ -895,6 +897,18 @@ fn usage_covers_launch_flags_keys_and_builtin_commands() {
         !help::USAGE.contains("newest cut tool call"),
         "stale Ctrl-O description remained in help::USAGE"
     );
+    let scenes_section = help::USAGE
+        .split_once("Scenes:")
+        .and_then(|(_, rest)| rest.split_once("--motion"))
+        .map(|(section, _)| section)
+        .expect("help::USAGE must include a Scenes: listing under --gallery");
+    for scene in crate::gallery::SCENES {
+        assert!(
+            scenes_section.contains(scene.name),
+            "gallery scene `{}` missing from help::USAGE Scenes listing",
+            scene.name
+        );
+    }
 }
 
 #[test]

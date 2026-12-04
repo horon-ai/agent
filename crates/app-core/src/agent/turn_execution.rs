@@ -597,17 +597,13 @@ impl Agent {
     /// moving `mcp_search`/`mcp_call` between the eager list and the index
     /// mid-session would rewrite the cached prefix.
     fn freeze_mcp_surface(&self) {
-        {
-            let mut slot = self
-                .mcp_surface_eager
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if slot.is_some() {
-                return;
-            }
+        let mut slot = self
+            .mcp_surface_eager
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if slot.is_none() {
             *slot = Some(self.registry.configured_mcp_servers() > 0);
         }
-        self.publish_listed_mcp_surface();
     }
 
     /// Publish the session's listing decision to the tool policy, where
@@ -649,10 +645,7 @@ impl Agent {
         {
             return true;
         }
-        match self.listed_tools_rows() {
-            Some(rows) => rows.iter().any(|(name, _)| name == "mcp_search"),
-            None => true,
-        }
+        self.listed_tools_names_mcp_surface().unwrap_or(true)
     }
 
     /// Tool list for the native deferred MCP path.
@@ -681,12 +674,13 @@ impl Agent {
         };
         self.mcp_late_register_resolved = true;
         // Deferred definitions grow from the live registry, so this path copies.
-        let mut tools = eager.to_vec();
-        let eager_names: HashSet<String> = tools.iter().map(|t| t.name.clone()).collect();
+        let eager_names: HashSet<&str> = eager.iter().map(|t| t.name.as_str()).collect();
+        let mut tools = Vec::with_capacity(eager.len() + current.len());
+        tools.extend_from_slice(&eager);
         tools.extend(
             current
                 .into_iter()
-                .filter(|t| t.defer_loading && !eager_names.contains(&t.name)),
+                .filter(|t| t.defer_loading && !eager_names.contains(t.name.as_str())),
         );
         tools.into()
     }
@@ -925,6 +919,20 @@ impl Agent {
             return;
         }
         self.seed_announced_mcp_tools_from_transcript();
+        let has_unannounced_mcp = self
+            .registry
+            .tool_names()
+            .await
+            .iter()
+            .any(|name| name.starts_with("mcp__") && !self.announced_mcp_tools.contains(name))
+            || crate::tool::sdk::config(&self.session.id).is_some_and(|cfg| {
+                cfg.custom
+                    .iter()
+                    .any(|tool| tool.name.starts_with("mcp__") && !self.announced_mcp_tools.contains(&tool.name))
+            });
+        if !has_unannounced_mcp {
+            return;
+        }
         let current = self.build_filtered_tool_definitions_raw().await;
         let fresh: Vec<ToolDefinition> = current
             .into_iter()

@@ -61,6 +61,7 @@ impl App {
         if crate::item_lines::markdown_enabled(&self.settings) != crate::item_lines::markdown_enabled(settings)
             || crate::item_lines::visual_blocks_enabled(&self.settings)
                 != crate::item_lines::visual_blocks_enabled(settings)
+            || crate::item_lines::charts_enabled(&self.settings) != crate::item_lines::charts_enabled(settings)
         {
             self.scroll.invalidate();
         }
