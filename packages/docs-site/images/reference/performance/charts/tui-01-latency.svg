@@ -19,20 +19,20 @@
 <line x1="798.0" y1="158.0" x2="798.0" y2="308.0" stroke="#eaeef2"/>
 <text x="798.0" y="324.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">2,500</text>
 <text x="163.2" y="177.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">agent first frame</text>
-<rect x="173.2" y="164.0" width="510.2" height="18" rx="3" fill="#d3d9e1"/>
-<text x="691.4" y="177.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">2,041</text>
+<rect x="173.2" y="164.0" width="508.3" height="18" rx="3" fill="#d3d9e1"/>
+<text x="689.6" y="177.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">2,034</text>
 <text x="163.2" y="207.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">tui first frame</text>
-<rect x="173.2" y="194.0" width="510.7" height="18" rx="3" fill="#d3d9e1"/>
-<text x="692.0" y="207.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">2,044</text>
+<rect x="173.2" y="194.0" width="507.5" height="18" rx="3" fill="#d3d9e1"/>
+<text x="688.7" y="207.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">2,031</text>
 <text x="163.2" y="237.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">input echo p95</text>
 <rect x="173.2" y="224.0" width="2.0" height="18" rx="3" fill="#d3d9e1"/>
 <text x="183.2" y="237.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.13</text>
 <text x="163.2" y="267.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">render p50</text>
 <rect x="173.2" y="254.0" width="2.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="183.2" y="267.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.71</text>
+<text x="183.2" y="267.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.70</text>
 <text x="163.2" y="297.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">render p95</text>
 <rect x="173.2" y="284.0" width="2.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="183.2" y="297.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.74</text>
+<text x="183.2" y="297.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.72</text>
 <rect x="32" y="338.0" width="5" height="22" rx="1" fill="#0b84de"/>
 <text x="46.0" y="356.0" font-size="18" fill="#1f2328" text-anchor="start" font-weight="bold">macOS</text>
 <line x1="173.2" y1="378.0" x2="173.2" y2="528.0" stroke="#eaeef2"/>
@@ -48,32 +48,32 @@
 <line x1="798.0" y1="378.0" x2="798.0" y2="528.0" stroke="#eaeef2"/>
 <text x="798.0" y="544.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">2,500</text>
 <text x="163.2" y="397.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">agent first frame</text>
-<rect x="173.2" y="384.0" width="516.8" height="18" rx="3" fill="#d3d9e1"/>
-<text x="698.1" y="397.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">2,068</text>
+<rect x="173.2" y="384.0" width="515.5" height="18" rx="3" fill="#d3d9e1"/>
+<text x="696.7" y="397.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">2,063</text>
 <text x="163.2" y="427.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">tui first frame</text>
-<rect x="173.2" y="414.0" width="512.3" height="18" rx="3" fill="#d3d9e1"/>
-<text x="693.5" y="427.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">2,050</text>
+<rect x="173.2" y="414.0" width="519.2" height="18" rx="3" fill="#d3d9e1"/>
+<text x="700.5" y="427.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">2,078</text>
 <text x="163.2" y="457.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">input echo p95</text>
 <rect x="173.2" y="444.0" width="2.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="183.2" y="457.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.20</text>
+<text x="183.2" y="457.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.41</text>
 <text x="163.2" y="487.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">render p50</text>
 <rect x="173.2" y="474.0" width="2.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="183.2" y="487.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.81</text>
+<text x="183.2" y="487.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.89</text>
 <text x="163.2" y="517.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">render p95</text>
 <rect x="173.2" y="504.0" width="2.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="183.2" y="517.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">1.03</text>
+<text x="183.2" y="517.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">2.21</text>
 <rect x="32" y="558.0" width="5" height="22" rx="1" fill="#0b84de"/>
 <text x="46.0" y="576.0" font-size="18" fill="#1f2328" text-anchor="start" font-weight="bold">Windows</text>
 <line x1="173.2" y1="598.0" x2="173.2" y2="748.0" stroke="#eaeef2"/>
 <text x="173.2" y="764.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">0</text>
 <line x1="329.4" y1="598.0" x2="329.4" y2="748.0" stroke="#eaeef2"/>
-<text x="329.4" y="764.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">1</text>
+<text x="329.4" y="764.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">0.50</text>
 <line x1="485.6" y1="598.0" x2="485.6" y2="748.0" stroke="#eaeef2"/>
-<text x="485.6" y="764.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">2</text>
+<text x="485.6" y="764.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">1</text>
 <line x1="641.8" y1="598.0" x2="641.8" y2="748.0" stroke="#eaeef2"/>
-<text x="641.8" y="764.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">3</text>
+<text x="641.8" y="764.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">1.50</text>
 <line x1="798.0" y1="598.0" x2="798.0" y2="748.0" stroke="#eaeef2"/>
-<text x="798.0" y="764.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">4</text>
+<text x="798.0" y="764.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">2</text>
 <text x="163.2" y="617.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">agent first frame</text>
 <rect x="173.2" y="604.0" width="96" height="18" rx="3" fill="none" stroke="#d3d9e1" stroke-dasharray="4 3"/>
 <text x="221.2" y="617.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">not measured</text>
@@ -84,11 +84,11 @@
 <rect x="173.2" y="664.0" width="96" height="18" rx="3" fill="none" stroke="#d3d9e1" stroke-dasharray="4 3"/>
 <text x="221.2" y="677.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">not measured</text>
 <text x="163.2" y="707.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">render p50</text>
-<rect x="173.2" y="694.0" width="467.5" height="18" rx="3" fill="#d3d9e1"/>
-<text x="648.8" y="707.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">2.99</text>
+<rect x="173.2" y="694.0" width="452.1" height="18" rx="3" fill="#d3d9e1"/>
+<text x="633.4" y="707.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">1.45</text>
 <text x="163.2" y="737.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">render p95</text>
-<rect x="173.2" y="724.0" width="540.5" height="18" rx="3" fill="#d3d9e1"/>
-<text x="721.8" y="737.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">3.46</text>
-<text x="32.0" y="784.0" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">Source: horon-ai/agent 47219c0 · measured 2026-11-30 11:20 UTC · run 46404988169</text>
+<rect x="173.2" y="724.0" width="484.4" height="18" rx="3" fill="#d3d9e1"/>
+<text x="665.7" y="737.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">1.55</text>
+<text x="32.0" y="784.0" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">Source: horon-ai/agent e474704 · measured 2026-12-04 07:02 UTC · run 47283018393</text>
 <text x="32.0" y="802.0" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">Each OS ran on a different GitHub-hosted runner with a mock model: compare tools within one OS, not across OSes.</text>
 </svg>
