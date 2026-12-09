@@ -355,10 +355,12 @@ async fn local_backend_phase1_phase2_learned_cap_and_memory_root_url_guard() {
         &project_dir,
         &db_path,
         &cfg,
-        Some("sess_active_current"),
-        false,
-        true,
-        Some(&provider),
+        local::pipeline::PipelineRunOptions {
+            exclude_session_id: Some("sess_active_current"),
+            force_phase2: false,
+            ignore_idle_filter: true,
+            provider_override: Some(&provider),
+        },
     )
     .await
     .expect("local pipeline runs");

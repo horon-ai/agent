@@ -69,17 +69,28 @@ Respond with ONLY a valid JSON object matching:
 }
 Never include credentials or tokens."#;
 
+#[derive(Clone, Copy, Default)]
+pub struct PipelineRunOptions<'a> {
+    pub exclude_session_id: Option<&'a str>,
+    pub force_phase2: bool,
+    pub ignore_idle_filter: bool,
+    pub provider_override: Option<&'a Arc<dyn Provider>>,
+}
+
 /// Scan persisted Horon sessions matching `identity` and run Phase 1 + Phase 2.
 pub async fn run_pipeline(
     identity: &ProjectIdentity,
     project_dir: &Path,
     db_path: &Path,
     config: &LocalMemoriesConfig,
-    exclude_session_id: Option<&str>,
-    force_phase2: bool,
-    ignore_idle_filter: bool,
-    provider_override: Option<&Arc<dyn Provider>>,
+    opts: PipelineRunOptions<'_>,
 ) -> Result<LocalPipelineOutcome> {
+    let PipelineRunOptions {
+        exclude_session_id,
+        force_phase2,
+        ignore_idle_filter,
+        provider_override,
+    } = opts;
     let mut outcome = LocalPipelineOutcome::default();
     let now = now_unix_secs();
     let max_age_secs = (config.max_rollout_age_days.saturating_mul(86_400)) as i64;
@@ -461,13 +472,12 @@ async fn run_phase2(
             if path.is_dir()
                 && let Some(dir_name) = path.file_name().and_then(|n| n.to_str())
                 && !keep_dirs.contains(dir_name)
+                && let Err(err) = std::fs::remove_dir_all(&path)
             {
-                if let Err(err) = std::fs::remove_dir_all(&path) {
-                    crate::logging::debug(&format!(
-                        "local::phase2: failed removing stale skill dir {}: {err}",
-                        path.display()
-                    ));
-                }
+                crate::logging::debug(&format!(
+                    "local::phase2: failed removing stale skill dir {}: {err}",
+                    path.display()
+                ));
             }
         }
     }

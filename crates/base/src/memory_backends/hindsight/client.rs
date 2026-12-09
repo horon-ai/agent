@@ -105,6 +105,26 @@ pub struct HindsightApi {
     retain_timeout_ms: u64,
 }
 
+pub struct HindsightRecallRequest<'a> {
+    pub bank_id: &'a str,
+    pub query: &'a str,
+    pub types: &'a [String],
+    pub max_tokens: usize,
+    pub budget: HindsightBudget,
+    pub tags: &'a [String],
+    pub tags_match: Option<&'a str>,
+}
+
+pub struct CreateMentalModelRequest<'a> {
+    pub bank_id: &'a str,
+    pub id: &'a str,
+    pub name: &'a str,
+    pub source_query: &'a str,
+    pub tags: &'a [String],
+    pub max_tokens: usize,
+    pub trigger: Option<&'a MentalModelTrigger>,
+}
+
 impl HindsightApi {
     pub fn from_config(config: &HindsightConfig) -> Self {
         Self {
@@ -195,42 +215,33 @@ impl HindsightApi {
         self.send_json(req).await
     }
 
-    pub async fn recall(
-        &self,
-        bank_id: &str,
-        query: &str,
-        types: &[String],
-        max_tokens: usize,
-        budget: HindsightBudget,
-        tags: &[String],
-        tags_match: Option<&str>,
-    ) -> Result<Vec<HindsightRecallResultItem>> {
+    pub async fn recall(&self, req: HindsightRecallRequest<'_>) -> Result<Vec<HindsightRecallResultItem>> {
         let client = self.build_client(self.recall_timeout_ms)?;
-        let url = format!("{}/memories/recall", self.bank_base(bank_id));
+        let url = format!("{}/memories/recall", self.bank_base(req.bank_id));
         let mut body = json!({
-            "query": query,
-            "types": types,
-            "max_tokens": max_tokens,
-            "budget": budget.as_str(),
+            "query": req.query,
+            "types": req.types,
+            "max_tokens": req.max_tokens,
+            "budget": req.budget.as_str(),
         });
-        if !tags.is_empty() {
-            body["tags"] = json!(tags);
-            if let Some(tm) = tags_match {
+        if !req.tags.is_empty() {
+            body["tags"] = json!(req.tags);
+            if let Some(tm) = req.tags_match {
                 body["tags_match"] = Value::String(tm.to_string());
             }
         }
         let val = self.send_json(client.post(url).json(&body)).await?;
-        let arr = val
+        let mut out = Vec::new();
+        if let Some(arr) = val
             .get("results")
             .or_else(|| val.get("memories"))
             .or_else(|| val.get("items"))
             .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_else(Vec::new);
-        let mut out = Vec::new();
-        for item in arr {
-            if let Ok(parsed) = serde_json::from_value::<HindsightRecallResultItem>(item.clone()) {
-                if !parsed.content.trim().is_empty() {
+        {
+            for item in arr {
+                if let Ok(parsed) = serde_json::from_value::<HindsightRecallResultItem>(item.clone())
+                    && !parsed.content.trim().is_empty()
+                {
                     out.push(parsed);
                 }
             }
@@ -288,17 +299,17 @@ impl HindsightApi {
             url_encode_segment(detail)
         );
         let val = self.send_json(client.get(url)).await?;
-        let arr = val
+        let mut out = Vec::new();
+        if let Some(arr) = val
             .get("items")
             .or_else(|| val.get("mental_models"))
             .or_else(|| val.as_array().map(|_| &val))
             .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_else(Vec::new);
-        let mut out = Vec::new();
-        for item in arr {
-            if let Ok(rec) = serde_json::from_value::<MentalModelRecord>(item) {
-                out.push(rec);
+        {
+            for item in arr {
+                if let Ok(rec) = serde_json::from_value::<MentalModelRecord>(item.clone()) {
+                    out.push(rec);
+                }
             }
         }
         Ok(out)
@@ -311,26 +322,17 @@ impl HindsightApi {
         Ok(serde_json::from_value(val)?)
     }
 
-    pub async fn create_mental_model(
-        &self,
-        bank_id: &str,
-        id: &str,
-        name: &str,
-        source_query: &str,
-        tags: &[String],
-        max_tokens: usize,
-        trigger: Option<&MentalModelTrigger>,
-    ) -> Result<Value> {
+    pub async fn create_mental_model(&self, req: CreateMentalModelRequest<'_>) -> Result<Value> {
         let client = self.build_client(self.request_timeout_ms)?;
-        let url = format!("{}/mental-models", self.bank_base(bank_id));
+        let url = format!("{}/mental-models", self.bank_base(req.bank_id));
         let mut body = json!({
-            "id": id,
-            "name": name,
-            "source_query": source_query,
-            "tags": tags,
-            "max_tokens": max_tokens,
+            "id": req.id,
+            "name": req.name,
+            "source_query": req.source_query,
+            "tags": req.tags,
+            "max_tokens": req.max_tokens,
         });
-        if let Some(t) = trigger {
+        if let Some(t) = req.trigger {
             body["trigger"] = serde_json::to_value(t)?;
         }
         self.send_json(client.post(url).json(&body)).await
@@ -360,17 +362,17 @@ impl HindsightApi {
             url_encode_segment(id)
         );
         let val = self.send_json(client.get(url)).await?;
-        let arr = val
+        let mut out = Vec::new();
+        if let Some(arr) = val
             .get("history")
             .or_else(|| val.get("items"))
             .or_else(|| val.as_array().map(|_| &val))
             .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_else(Vec::new);
-        let mut out = Vec::new();
-        for item in arr {
-            if let Ok(entry) = serde_json::from_value::<MentalModelHistoryEntry>(item) {
-                out.push(entry);
+        {
+            for item in arr {
+                if let Ok(entry) = serde_json::from_value::<MentalModelHistoryEntry>(item.clone()) {
+                    out.push(entry);
+                }
             }
         }
         Ok(out)

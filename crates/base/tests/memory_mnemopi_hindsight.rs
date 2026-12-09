@@ -6,8 +6,8 @@ use horon_agent_base::config::{
     Config, HindsightConfig, HindsightScoping, MemoryBackendKind, MnemopiConfig, MnemopiLlmMode, MnemopiScoping,
 };
 use horon_agent_base::memory_backends::{
-    ProjectIdentity, RetainItem, SessionMemoryContext, handle_slash_command, hindsight, mnemopi, prepare_turn_memory,
-    tool_memory_edit,
+    MemoryEditRequest, ProjectIdentity, RetainItem, SessionMemoryContext, handle_slash_command, hindsight, mnemopi,
+    prepare_turn_memory, tool_memory_edit,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -175,12 +175,14 @@ async fn mnemopi_scoping_recall_clipping_frontmatter_edit_and_embedding_fallback
     let edited = tool_memory_edit(
         &sess_ctx,
         &app_cfg,
-        &mem_id,
-        "update",
-        Some("Updated Cargo.lock caching rule v2"),
-        None,
-        None,
-        None,
+        MemoryEditRequest {
+            id: &mem_id,
+            op: "update",
+            content: Some("Updated Cargo.lock caching rule v2"),
+            tags: None,
+            veracity: None,
+            reason: None,
+        },
     )
     .await
     .unwrap();
@@ -202,12 +204,14 @@ async fn mnemopi_scoping_recall_clipping_frontmatter_edit_and_embedding_fallback
     let inv = tool_memory_edit(
         &sess_ctx,
         &app_cfg,
-        &mem_id,
-        "invalidate",
-        None,
-        None,
-        None,
-        Some("superseded"),
+        MemoryEditRequest {
+            id: &mem_id,
+            op: "invalidate",
+            content: None,
+            tags: None,
+            veracity: None,
+            reason: Some("superseded"),
+        },
     )
     .await
     .unwrap();
@@ -232,9 +236,20 @@ async fn mnemopi_scoping_recall_clipping_frontmatter_edit_and_embedding_fallback
         )
         .unwrap();
     }
-    let fact_edit = tool_memory_edit(&sess_ctx, &app_cfg, "fact_readonly1", "forget", None, None, None, None)
-        .await
-        .unwrap();
+    let fact_edit = tool_memory_edit(
+        &sess_ctx,
+        &app_cfg,
+        MemoryEditRequest {
+            id: "fact_readonly1",
+            op: "forget",
+            content: None,
+            tags: None,
+            veracity: None,
+            reason: None,
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(fact_edit.status, "not_editable");
 
     // 4. Failing remote embedder logs once per session and cleanly falls back to FTS5.

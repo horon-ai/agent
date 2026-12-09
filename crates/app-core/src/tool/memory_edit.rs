@@ -66,12 +66,14 @@ impl Tool for MemoryEditTool {
         let outcome = memory_backends::tool_memory_edit(
             &mem_ctx,
             config,
-            parsed.id.trim(),
-            &parsed.op,
-            parsed.content.as_deref(),
-            parsed.tags.as_deref(),
-            parsed.veracity.as_deref(),
-            parsed.reason.as_deref(),
+            memory_backends::MemoryEditRequest {
+                id: parsed.id.trim(),
+                op: &parsed.op,
+                content: parsed.content.as_deref(),
+                tags: parsed.tags.as_deref(),
+                veracity: parsed.veracity.as_deref(),
+                reason: parsed.reason.as_deref(),
+            },
         )
         .await?;
         let meta = serde_json::to_value(&outcome)?;

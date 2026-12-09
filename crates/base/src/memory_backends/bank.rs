@@ -24,15 +24,10 @@ pub struct ProjectIdentity {
 
 impl ProjectIdentity {
     pub fn from_working_dir(working_dir: Option<&str>) -> Self {
-        let raw = working_dir
-            .map(str::trim)
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| match std::env::current_dir() {
-                Ok(dir) => Some(dir),
-                Err(_) => None,
-            })
-            .unwrap_or_else(|| PathBuf::from("."));
+        let raw = match working_dir.map(str::trim).filter(|dir| !dir.is_empty()) {
+            Some(dir) => PathBuf::from(dir),
+            None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        };
         let canonical_raw = std::fs::canonicalize(&raw).unwrap_or_else(|_| normalize_lexical(&raw));
         let primary_root = resolve_primary_git_root(&canonical_raw).unwrap_or_else(|| canonical_raw.clone());
         let label = sanitize_label(primary_root.file_name().and_then(|n| n.to_str()).unwrap_or("default"));
@@ -181,12 +176,8 @@ pub fn truncate_to_token_budget(text: &str, token_limit: usize) -> String {
     if char_limit == 0 {
         return String::new();
     }
-    let mut count = 0usize;
-    for (byte_idx, _) in text.char_indices() {
-        if count == char_limit {
-            return format!("{}\n... [truncated to ~{token_limit} token budget]", &text[..byte_idx]);
-        }
-        count += 1;
+    if let Some((byte_idx, _)) = text.char_indices().nth(char_limit) {
+        return format!("{}\n... [truncated to ~{token_limit} token budget]", &text[..byte_idx]);
     }
     text.to_string()
 }

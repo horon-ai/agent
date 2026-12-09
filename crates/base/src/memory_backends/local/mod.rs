@@ -42,10 +42,12 @@ pub fn spawn_startup_pipeline(identity: ProjectIdentity, config: LocalMemoriesCo
             &project_dir,
             &db_path,
             &config,
-            Some(&exclude_session_id),
-            false,
-            false,
-            None,
+            pipeline::PipelineRunOptions {
+                exclude_session_id: Some(&exclude_session_id),
+                force_phase2: false,
+                ignore_idle_filter: false,
+                provider_override: None,
+            },
         )
         .await
         {
@@ -308,10 +310,12 @@ pub async fn sync_now(
         &project_dir,
         &db_path,
         config,
-        exclude_session_id,
-        true,
-        rebuild,
-        None,
+        pipeline::PipelineRunOptions {
+            exclude_session_id,
+            force_phase2: true,
+            ignore_idle_filter: rebuild,
+            provider_override: None,
+        },
     )
     .await?;
     let msg = format!(

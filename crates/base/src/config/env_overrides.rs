@@ -635,13 +635,12 @@ impl Config {
         }
 
         // Pluggable memory backends (omp.sh/docs/memory compatible)
-        let raw_backend = match std::env::var("HORON_AGENT_MEMORY_BACKEND") {
-            Ok(v) => Some(v),
-            Err(_) => match std::env::var("OMP_MEMORY_BACKEND") {
-                Ok(v) => Some(v),
-                Err(_) => None,
-            },
-        };
+        let mut raw_backend = None;
+        if let Ok(v) = std::env::var("HORON_AGENT_MEMORY_BACKEND") {
+            raw_backend = Some(v);
+        } else if let Ok(v) = std::env::var("OMP_MEMORY_BACKEND") {
+            raw_backend = Some(v);
+        }
         if let Some(raw) = raw_backend
             && let Some(kind) = MemoryBackendKind::parse(&raw)
         {

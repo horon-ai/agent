@@ -191,15 +191,15 @@ pub async fn recall(identity: &ProjectIdentity, config: &HindsightConfig, query:
         return Ok(Vec::new());
     }
     let raw = api
-        .recall(
-            &scope.bank_id,
-            &clipped_query,
-            &config.recall_types,
-            config.recall_max_tokens,
-            config.recall_budget,
-            &scope.recall_tags,
-            scope.recall_tags_match,
-        )
+        .recall(client::HindsightRecallRequest {
+            bank_id: &scope.bank_id,
+            query: &clipped_query,
+            types: &config.recall_types,
+            max_tokens: config.recall_max_tokens,
+            budget: config.recall_budget,
+            tags: &scope.recall_tags,
+            tags_match: scope.recall_tags_match,
+        })
         .await?;
     Ok(raw
         .into_iter()

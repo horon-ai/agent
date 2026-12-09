@@ -145,7 +145,7 @@ pub fn diagnose(identity: &ProjectIdentity, config: &MnemopiConfig, session_id: 
         };
         checks.push(json!({ "bank": name, "path": path, "integrity": status }));
     }
-    let lines = vec![
+    let lines = [
         format!("Mnemopi diagnose (scoping: {}):", banks.scoping.as_str()),
         format!("- embeddings: {embed_model} (session_fallback_warned={embed_warned})"),
         format!("- llm_mode: {}", config.llm_mode.as_str()),

@@ -17,8 +17,8 @@ pub mod types;
 
 pub use bank::ProjectIdentity;
 pub use types::{
-    MNEMOPI_RECALL_PREVIEW_CHARS, MemoryCommandReply, MemoryEditOutcome, RecallHit, RetainItem, SessionMemoryContext,
-    clip_recall_preview,
+    MNEMOPI_RECALL_PREVIEW_CHARS, MemoryCommandReply, MemoryEditOutcome, MemoryEditRequest, RecallHit, RetainItem,
+    SessionMemoryContext, clip_recall_preview,
 };
 
 use crate::config::{Config, MemoryBackendKind};
@@ -590,31 +590,16 @@ pub async fn tool_reflect(
 pub async fn tool_memory_edit(
     ctx: &SessionMemoryContext,
     config: &Config,
-    id: &str,
-    op: &str,
-    content: Option<&str>,
-    tags: Option<&[String]>,
-    veracity: Option<&str>,
-    reason: Option<&str>,
+    req: MemoryEditRequest<'_>,
 ) -> Result<MemoryEditOutcome> {
     let backend = ctx.effective_backend(config);
     if backend != MemoryBackendKind::Mnemopi {
         bail!("`memory_edit` is only available for the 'mnemopi' backend (active: '{backend}').");
     }
+    let id = req.id;
     let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
     let banks = mnemopi::schema::ResolvedMnemopiBanks::resolve(&identity, &config.mnemopi)?;
-    let mut outcome = mnemopi::store::edit_memory(
-        &banks,
-        &config.mnemopi,
-        ctx.effective_session_id(),
-        id,
-        op,
-        content,
-        tags,
-        veracity,
-        reason,
-    )
-    .await?;
+    let mut outcome = mnemopi::store::edit_memory(&banks, &config.mnemopi, ctx.effective_session_id(), req).await?;
 
     if outcome.status == "ok" {
         let key = session_key_for(ctx);

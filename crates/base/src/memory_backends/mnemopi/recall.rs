@@ -104,10 +104,11 @@ pub async fn recall(
         RecallRelevanceMode::On => !all_hits.is_empty(),
         RecallRelevanceMode::Auto => all_hits.len() > 3,
     };
-    if should_judge && crate::provider::active_provider_fork().is_some() {
-        if let Ok(filtered) = filter_hits_with_judge(&query_clipped, &all_hits).await {
-            all_hits = filtered;
-        }
+    if should_judge
+        && crate::provider::active_provider_fork().is_some()
+        && let Ok(filtered) = filter_hits_with_judge(&query_clipped, &all_hits).await
+    {
+        all_hits = filtered;
     }
 
     Ok(all_hits)
@@ -143,26 +144,8 @@ fn recall_one_bank(
 
     // 1. Lexical FTS5 candidates across working, episodic, facts.
     if !fts_expr.is_empty() {
-        collect_fts_table(
-            &conn,
-            &mut map,
-            "working_memory",
-            "fts_working",
-            "working",
-            bank_name,
-            &fts_expr,
-            limit,
-        )?;
-        collect_fts_table(
-            &conn,
-            &mut map,
-            "episodic_memory",
-            "fts_episodes",
-            "episodic",
-            bank_name,
-            &fts_expr,
-            limit,
-        )?;
+        collect_fts_table(&conn, &mut map, "working", bank_name, &fts_expr, limit)?;
+        collect_fts_table(&conn, &mut map, "episodic", bank_name, &fts_expr, limit)?;
         collect_fts_facts(&conn, &mut map, bank_name, &fts_expr, limit)?;
     }
 
@@ -370,14 +353,16 @@ fn score_polyphonic_rrf(candidates: &[RawCandidate]) -> Vec<RecallHit> {
 fn collect_fts_table(
     conn: &Connection,
     map: &mut HashMap<String, RawCandidate>,
-    table: &str,
-    fts: &str,
     kind: &str,
     bank_name: &str,
     fts_expr: &str,
     limit: usize,
 ) -> Result<()> {
-    let tier_col = if kind == "episodic" { "m.tier" } else { "'TIER1'" };
+    let (table, fts, tier_col) = match kind {
+        "working" => ("working_memory", "fts_working", "'TIER1'"),
+        "episodic" => ("episodic_memory", "fts_episodes", "m.tier"),
+        _ => return Ok(()),
+    };
     let sql = format!(
         r#"
         SELECT m.id, m.content, m.tags_json, m.veracity, {tier_col}, m.created_at, bm25({fts})

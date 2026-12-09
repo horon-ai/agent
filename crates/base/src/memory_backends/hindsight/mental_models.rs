@@ -114,15 +114,15 @@ pub async fn ensure_seeded(
         if existing_ids.contains(seed.id.as_str()) || bare_matches {
             continue;
         }
-        api.create_mental_model(
-            &scope.bank_id,
-            &seed.id,
-            &seed.name,
-            &seed.source_query,
-            &seed.tags,
-            seed.max_tokens,
-            Some(&seed.trigger),
-        )
+        api.create_mental_model(super::client::CreateMentalModelRequest {
+            bank_id: &scope.bank_id,
+            id: &seed.id,
+            name: &seed.name,
+            source_query: &seed.source_query,
+            tags: &seed.tags,
+            max_tokens: seed.max_tokens,
+            trigger: Some(&seed.trigger),
+        })
         .await?;
         created += 1;
     }

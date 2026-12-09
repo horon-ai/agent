@@ -18,7 +18,7 @@ impl MemoryRetainTool {
 #[derive(Debug, Deserialize)]
 struct RetainInput {
     #[serde(default)]
-    items: Option<Vec<RetainItem>>,
+    items: Vec<RetainItem>,
     #[serde(default)]
     content: Option<String>,
     #[serde(default)]
@@ -72,7 +72,7 @@ impl Tool for MemoryRetainTool {
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let parsed: RetainInput = serde_json::from_value(input)?;
-        let mut items = parsed.items.unwrap_or_else(Vec::new);
+        let mut items = parsed.items;
         if let Some(content) = parsed.content.filter(|s| !s.trim().is_empty()) {
             items.push(RetainItem {
                 content,

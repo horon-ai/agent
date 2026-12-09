@@ -68,6 +68,17 @@ pub struct RecallHit {
     pub created_at: Option<String>,
 }
 
+/// Input parameters for a `memory_edit` operation.
+#[derive(Debug, Clone, Copy)]
+pub struct MemoryEditRequest<'a> {
+    pub id: &'a str,
+    pub op: &'a str,
+    pub content: Option<&'a str>,
+    pub tags: Option<&'a [String]>,
+    pub veracity: Option<&'a str>,
+    pub reason: Option<&'a str>,
+}
+
 /// Result of a `memory_edit` operation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryEditOutcome {

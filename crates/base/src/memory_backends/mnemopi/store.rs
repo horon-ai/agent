@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-static ENHANCED_QUERY_CACHE: LazyLock<Mutex<HashMap<(PathBuf, String), Vec<RecallHit>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+type EnhancedQueryCacheMap = HashMap<(PathBuf, String), Vec<RecallHit>>;
+
+static ENHANCED_QUERY_CACHE: LazyLock<Mutex<EnhancedQueryCacheMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static EMBED_WARNED_SESSIONS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 pub fn invalidate_query_cache(db_path: &Path) {
@@ -104,7 +105,7 @@ impl MnemopiEmbedder {
         }
         #[cfg(feature = "embeddings")]
         {
-            if crate::embedding::is_available() {
+            if crate::embedding::is_model_available() {
                 return Self::LocalOnnx {
                     model_id: format!("local:minilm-{}", config.embedding_variant.as_str()),
                 };
@@ -246,8 +247,10 @@ pub fn encode_f32_le(vec: &[f32]) -> Vec<u8> {
 
 pub fn decode_f32_le(bytes: &[u8]) -> Vec<f32> {
     bytes
-        .chunks_exact(4)
-        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
         .collect()
 }
 
@@ -364,13 +367,16 @@ pub async fn edit_memory(
     banks: &ResolvedMnemopiBanks,
     config: &MnemopiConfig,
     session_id: &str,
-    id: &str,
-    op: &str,
-    content: Option<&str>,
-    tags: Option<&[String]>,
-    veracity: Option<&str>,
-    reason: Option<&str>,
+    req: crate::memory_backends::types::MemoryEditRequest<'_>,
 ) -> Result<MemoryEditOutcome> {
+    let crate::memory_backends::types::MemoryEditRequest {
+        id,
+        op,
+        content,
+        tags,
+        veracity,
+        reason,
+    } = req;
     let op_norm = op.trim().to_ascii_lowercase();
     if !matches!(op_norm.as_str(), "update" | "forget" | "invalidate") {
         bail!("Unsupported memory_edit op '{op}'. Expected: update, forget, invalidate");
