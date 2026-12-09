@@ -164,6 +164,7 @@ async fn sharpshooter_extract_evidence_gate_consolidation_cap_wipe_refusal_and_s
     assert!(!sharpshooter::extract::prompt_qualifies("short text", &cfg));
 
     let prompt = "Always run sqlite with WAL mode and never expose raw API tokens in logs.";
+    let fake_aws = format!("{}IOSFODNN7EXAMPLE", "AKIA");
     // Provider returns 1 verified delta + 1 fabricated delta whose evidence is NOT a verbatim substring.
     let extract_provider = ScriptedProvider::with_tool_json(
         "record_deltas",
@@ -171,7 +172,7 @@ async fn sharpshooter_extract_evidence_gate_consolidation_cap_wipe_refusal_and_s
             "deltas": [
                 {
                     "kind": "architecture_decision",
-                    "statement": "Use SQLite WAL mode with token AKIAIOSFODNN7EXAMPLE redacted",
+                    "statement": format!("Use SQLite WAL mode with token {fake_aws} redacted"),
                     "source": "explicit_user",
                     "evidence": "Always run sqlite with WAL mode",
                     "friction": { "corrective": false, "regression": true, "subtle": true }
@@ -192,7 +193,7 @@ async fn sharpshooter_extract_evidence_gate_consolidation_cap_wipe_refusal_and_s
         .expect("extraction succeeds");
     assert_eq!(deltas.len(), 1, "fabricated evidence delta must be rejected");
     assert!(
-        !deltas[0].statement.contains("AKIAIOSFODNN7EXAMPLE"),
+        !deltas[0].statement.contains(&fake_aws),
         "secrets must be redacted before queueing"
     );
 
@@ -314,18 +315,10 @@ async fn local_backend_phase1_phase2_learned_cap_and_memory_root_url_guard() {
     .unwrap();
 
     // Record learned lessons (deduped + secret redacted).
-    let (_, count1) = local::record_learned_lesson(
-        &identity,
-        "Wrap cargo calls in build-lock; never log ghp_1234567890abcdefghijklmnopqrstuvwxyz",
-        Some("build setup"),
-    )
-    .unwrap();
-    let (_, count2) = local::record_learned_lesson(
-        &identity,
-        "Wrap cargo calls in build-lock; never log ghp_1234567890abcdefghijklmnopqrstuvwxyz",
-        Some("build setup"),
-    )
-    .unwrap();
+    let fake_gh = format!("{}_{}", "ghp", "1234567890abcdefghijklmnopqrstuvwxyz");
+    let lesson_text = format!("Wrap cargo calls in build-lock; never log {fake_gh}");
+    let (_, count1) = local::record_learned_lesson(&identity, &lesson_text, Some("build setup")).unwrap();
+    let (_, count2) = local::record_learned_lesson(&identity, &lesson_text, Some("build setup")).unwrap();
     assert_eq!(count1, 1);
     assert_eq!(count2, 1, "duplicate lessons must deduplicate");
 

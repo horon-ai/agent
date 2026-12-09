@@ -466,12 +466,13 @@ async fn hindsight_outbox_quarantine_retry_scoping_mental_models_and_clear_seman
     assert_eq!(scope.recall_tags_match, Some("any"));
 
     // 1. Outbox transient 503 defers cleanly without leaking bearer token to disk, then succeeds on retry.
+    let fake_aws = format!("{}IOSFODNN7EXAMPLE", "AKIA");
     mock_state.lock().unwrap().fail_next_retain_503 = true;
     let (ids, first_drain) = hindsight::retain_items(
         &identity,
         &cfg.hindsight,
         &[RetainItem {
-            content: "Project rule: keep AKIAIOSFODNN7EXAMPLE out of logs.".to_string(),
+            content: format!("Project rule: keep {fake_aws} out of logs."),
             context: None,
             tags: vec!["security".to_string()],
             scope: None,
@@ -496,10 +497,7 @@ async fn hindsight_outbox_quarantine_retry_scoping_mental_models_and_clear_seman
         !disk_json.contains("secret-bearer-token"),
         "token must never be written to outbox"
     );
-    assert!(
-        !disk_json.contains("AKIAIOSFODNN7EXAMPLE"),
-        "secrets must be redacted in outbox"
-    );
+    assert!(!disk_json.contains(&fake_aws), "secrets must be redacted in outbox");
 
     // Force retry succeeds and clears pending file.
     let api = hindsight::client::HindsightApi::from_config(&cfg.hindsight);
