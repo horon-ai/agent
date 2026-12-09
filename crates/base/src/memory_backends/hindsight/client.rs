@@ -1,0 +1,389 @@
+//! HTTP client for the remote Hindsight memory server (`/v1/default/banks/{bank_id}...`).
+
+use crate::config::{HindsightBudget, HindsightConfig};
+use anyhow::{Context, Result, anyhow};
+use reqwest::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+#[derive(Debug, Clone)]
+pub struct HindsightHttpError {
+    pub status: StatusCode,
+    pub body: String,
+}
+
+impl std::fmt::Display for HindsightHttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Hindsight HTTP {}: {}", self.status, self.body)
+    }
+}
+
+impl std::error::Error for HindsightHttpError {}
+
+impl HindsightHttpError {
+    /// Permanent client rejection statuses that should move an outbox batch to quarantine.
+    pub fn is_quarantine_status(&self) -> bool {
+        matches!(
+            self.status,
+            StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE | StatusCode::UNPROCESSABLE_ENTITY
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HindsightRetainPayloadItem {
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HindsightRecallResultItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default, alias = "text")]
+    pub content: String,
+    #[serde(default, alias = "type")]
+    pub memory_type: String,
+    #[serde(default)]
+    pub score: f64,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MentalModelTrigger {
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub refresh_after_consolidation: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_refresh_cron: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MentalModelRecord {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub source_query: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MentalModelHistoryEntry {
+    #[serde(default)]
+    pub version: Option<i64>,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HindsightApi {
+    api_url: String,
+    api_token: Option<String>,
+    request_timeout_ms: u64,
+    recall_timeout_ms: u64,
+    reflect_timeout_ms: u64,
+    retain_timeout_ms: u64,
+}
+
+impl HindsightApi {
+    pub fn from_config(config: &HindsightConfig) -> Self {
+        Self {
+            api_url: config.api_url.trim().trim_end_matches('/').to_string(),
+            api_token: config
+                .api_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            request_timeout_ms: config.request_timeout_ms.max(1000),
+            recall_timeout_ms: config.recall_timeout_ms.max(1000),
+            reflect_timeout_ms: config.reflect_timeout_ms.max(1000),
+            retain_timeout_ms: config.retain_timeout_ms.max(1000),
+        }
+    }
+
+    pub fn api_url(&self) -> &str {
+        &self.api_url
+    }
+
+    fn bank_base(&self, bank_id: &str) -> String {
+        format!("{}/v1/default/banks/{}", self.api_url, url_encode_segment(bank_id))
+    }
+
+    fn build_client(&self, timeout_ms: u64) -> Result<reqwest::Client> {
+        Ok(reqwest::Client::builder()
+            .timeout(Duration::from_millis(timeout_ms))
+            .build()?)
+    }
+
+    fn with_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match self.api_token.as_deref() {
+            Some(token) => req.bearer_auth(token),
+            None => req,
+        }
+    }
+
+    async fn send_json(&self, req: reqwest::RequestBuilder) -> Result<Value> {
+        let resp = self
+            .with_auth(req)
+            .send()
+            .await
+            .context("Hindsight HTTP request failed")?;
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_else(|_| String::new());
+        if !status.is_success() {
+            return Err(anyhow!(HindsightHttpError { status, body }));
+        }
+        if body.trim().is_empty() {
+            return Ok(json!({}));
+        }
+        serde_json::from_str(&body).or_else(|_| Ok(json!({ "raw": body })))
+    }
+
+    pub async fn ensure_bank(
+        &self,
+        bank_id: &str,
+        reflect_mission: Option<&str>,
+        retain_mission: Option<&str>,
+    ) -> Result<Value> {
+        let client = self.build_client(self.request_timeout_ms)?;
+        let mut payload = serde_json::Map::new();
+        if let Some(m) = reflect_mission.map(str::trim).filter(|s| !s.is_empty()) {
+            payload.insert("reflect_mission".to_string(), Value::String(m.to_string()));
+        }
+        if let Some(m) = retain_mission.map(str::trim).filter(|s| !s.is_empty()) {
+            payload.insert("retain_mission".to_string(), Value::String(m.to_string()));
+        }
+        let req = client.put(self.bank_base(bank_id)).json(&Value::Object(payload));
+        self.send_json(req).await
+    }
+
+    pub async fn retain_batch(
+        &self,
+        bank_id: &str,
+        items: &[HindsightRetainPayloadItem],
+        document_tags: &[String],
+        async_mode: bool,
+    ) -> Result<Value> {
+        let client = self.build_client(self.retain_timeout_ms)?;
+        let url = format!("{}/memories", self.bank_base(bank_id));
+        let req = client.post(url).json(&json!({
+            "items": items,
+            "document_tags": document_tags,
+            "async": async_mode,
+        }));
+        self.send_json(req).await
+    }
+
+    pub async fn recall(
+        &self,
+        bank_id: &str,
+        query: &str,
+        types: &[String],
+        max_tokens: usize,
+        budget: HindsightBudget,
+        tags: &[String],
+        tags_match: Option<&str>,
+    ) -> Result<Vec<HindsightRecallResultItem>> {
+        let client = self.build_client(self.recall_timeout_ms)?;
+        let url = format!("{}/memories/recall", self.bank_base(bank_id));
+        let mut body = json!({
+            "query": query,
+            "types": types,
+            "max_tokens": max_tokens,
+            "budget": budget.as_str(),
+        });
+        if !tags.is_empty() {
+            body["tags"] = json!(tags);
+            if let Some(tm) = tags_match {
+                body["tags_match"] = Value::String(tm.to_string());
+            }
+        }
+        let val = self.send_json(client.post(url).json(&body)).await?;
+        let arr = val
+            .get("results")
+            .or_else(|| val.get("memories"))
+            .or_else(|| val.get("items"))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_else(Vec::new);
+        let mut out = Vec::new();
+        for item in arr {
+            if let Ok(parsed) = serde_json::from_value::<HindsightRecallResultItem>(item.clone()) {
+                if !parsed.content.trim().is_empty() {
+                    out.push(parsed);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn reflect(
+        &self,
+        bank_id: &str,
+        query: &str,
+        context: Option<&str>,
+        budget: HindsightBudget,
+        tags: &[String],
+        tags_match: Option<&str>,
+    ) -> Result<String> {
+        let client = self.build_client(self.reflect_timeout_ms)?;
+        let url = format!("{}/reflect", self.bank_base(bank_id));
+        let mut body = json!({
+            "query": query,
+            "budget": budget.as_str(),
+        });
+        if let Some(ctx) = context.map(str::trim).filter(|s| !s.is_empty()) {
+            body["context"] = Value::String(ctx.to_string());
+        }
+        if !tags.is_empty() {
+            body["tags"] = json!(tags);
+            if let Some(tm) = tags_match {
+                body["tags_match"] = Value::String(tm.to_string());
+            }
+        }
+        let val = self.send_json(client.post(url).json(&body)).await?;
+        if let Some(text) = val
+            .get("text")
+            .or_else(|| val.get("answer"))
+            .or_else(|| val.get("content"))
+            .and_then(|v| v.as_str())
+        {
+            return Ok(text.to_string());
+        }
+        Ok(serde_json::to_string_pretty(&val)?)
+    }
+
+    pub async fn list_memories(&self, bank_id: &str, limit: usize) -> Result<Value> {
+        let client = self.build_client(self.request_timeout_ms)?;
+        let url = format!("{}/memories/list?limit={limit}", self.bank_base(bank_id));
+        self.send_json(client.get(url)).await
+    }
+
+    pub async fn list_mental_models(&self, bank_id: &str, detail: &str) -> Result<Vec<MentalModelRecord>> {
+        let client = self.build_client(self.request_timeout_ms)?;
+        let url = format!(
+            "{}/mental-models?detail={}&limit=1000&offset=0",
+            self.bank_base(bank_id),
+            url_encode_segment(detail)
+        );
+        let val = self.send_json(client.get(url)).await?;
+        let arr = val
+            .get("items")
+            .or_else(|| val.get("mental_models"))
+            .or_else(|| val.as_array().map(|_| &val))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_else(Vec::new);
+        let mut out = Vec::new();
+        for item in arr {
+            if let Ok(rec) = serde_json::from_value::<MentalModelRecord>(item) {
+                out.push(rec);
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn get_mental_model(&self, bank_id: &str, id: &str) -> Result<MentalModelRecord> {
+        let client = self.build_client(self.request_timeout_ms)?;
+        let url = format!("{}/mental-models/{}", self.bank_base(bank_id), url_encode_segment(id));
+        let val = self.send_json(client.get(url)).await?;
+        Ok(serde_json::from_value(val)?)
+    }
+
+    pub async fn create_mental_model(
+        &self,
+        bank_id: &str,
+        id: &str,
+        name: &str,
+        source_query: &str,
+        tags: &[String],
+        max_tokens: usize,
+        trigger: Option<&MentalModelTrigger>,
+    ) -> Result<Value> {
+        let client = self.build_client(self.request_timeout_ms)?;
+        let url = format!("{}/mental-models", self.bank_base(bank_id));
+        let mut body = json!({
+            "id": id,
+            "name": name,
+            "source_query": source_query,
+            "tags": tags,
+            "max_tokens": max_tokens,
+        });
+        if let Some(t) = trigger {
+            body["trigger"] = serde_json::to_value(t)?;
+        }
+        self.send_json(client.post(url).json(&body)).await
+    }
+
+    pub async fn refresh_mental_model(&self, bank_id: &str, id: &str) -> Result<Value> {
+        let client = self.build_client(self.reflect_timeout_ms)?;
+        let url = format!(
+            "{}/mental-models/{}/refresh",
+            self.bank_base(bank_id),
+            url_encode_segment(id)
+        );
+        self.send_json(client.post(url).json(&json!({}))).await
+    }
+
+    pub async fn delete_mental_model(&self, bank_id: &str, id: &str) -> Result<Value> {
+        let client = self.build_client(self.request_timeout_ms)?;
+        let url = format!("{}/mental-models/{}", self.bank_base(bank_id), url_encode_segment(id));
+        self.send_json(client.delete(url)).await
+    }
+
+    pub async fn get_mental_model_history(&self, bank_id: &str, id: &str) -> Result<Vec<MentalModelHistoryEntry>> {
+        let client = self.build_client(self.request_timeout_ms)?;
+        let url = format!(
+            "{}/mental-models/{}/history",
+            self.bank_base(bank_id),
+            url_encode_segment(id)
+        );
+        let val = self.send_json(client.get(url)).await?;
+        let arr = val
+            .get("history")
+            .or_else(|| val.get("items"))
+            .or_else(|| val.as_array().map(|_| &val))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_else(Vec::new);
+        let mut out = Vec::new();
+        for item in arr {
+            if let Ok(entry) = serde_json::from_value::<MentalModelHistoryEntry>(item) {
+                out.push(entry);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn url_encode_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}

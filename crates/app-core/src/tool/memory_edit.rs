@@ -1,0 +1,83 @@
+//! `memory_edit` tool for `mnemopi` (`update` | `forget` | `invalidate`; facts read-only).
+
+use super::{Tool, ToolContext, ToolOutput};
+use crate::memory_backends;
+use anyhow::{Result, bail};
+use async_trait::async_trait;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+pub struct MemoryEditTool;
+
+impl MemoryEditTool {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct MemoryEditInput {
+    id: String,
+    op: String,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
+    #[serde(default)]
+    veracity: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[async_trait]
+impl Tool for MemoryEditTool {
+    fn name(&self) -> &str {
+        "memory_edit"
+    }
+
+    fn description(&self) -> &str {
+        "Update, forget, or invalidate a mnemopi working/episodic memory entry by ID (`fact` rows are read-only). Read the full entry with `read memory://<id>` before updating."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "intent": super::intent_schema_property(),
+                "id": { "type": "string", "description": "Memory ID (from recall or memory://)." },
+                "op": { "type": "string", "enum": ["update", "forget", "invalidate"] },
+                "content": { "type": "string", "description": "Replacement content when op is `update`." },
+                "tags": { "type": "array", "items": { "type": "string" } },
+                "veracity": { "type": "string", "enum": ["stated", "inferred", "imported", "tool", "unknown"] },
+                "reason": { "type": "string", "description": "Optional reason annotation when op is `invalidate`." }
+            },
+            "required": ["id", "op"]
+        })
+    }
+
+    async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
+        let parsed: MemoryEditInput = serde_json::from_value(input)?;
+        if parsed.id.trim().is_empty() {
+            bail!("memory_edit requires a non-empty `id`");
+        }
+        let wd = ctx.working_dir.as_ref().map(|p| p.to_string_lossy().to_string());
+        let mem_ctx = memory_backends::session_context_for_tool(&ctx.session_id, None, wd.as_deref());
+        let config = crate::config::config();
+        let outcome = memory_backends::tool_memory_edit(
+            &mem_ctx,
+            config,
+            parsed.id.trim(),
+            &parsed.op,
+            parsed.content.as_deref(),
+            parsed.tags.as_deref(),
+            parsed.veracity.as_deref(),
+            parsed.reason.as_deref(),
+        )
+        .await?;
+        let meta = serde_json::to_value(&outcome)?;
+        if outcome.status == "not_editable" {
+            bail!("{}", outcome.message);
+        }
+        Ok(ToolOutput::new(outcome.message).with_metadata(meta))
+    }
+}

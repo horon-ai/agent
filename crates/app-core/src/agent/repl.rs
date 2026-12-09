@@ -57,6 +57,20 @@ pub(super) async fn run_repl_with_io<R: BufRead, W: Write>(
             continue;
         }
 
+        if input == "/memory" || input.starts_with("/memory ") {
+            let args: Vec<String> = input
+                .strip_prefix("/memory")
+                .unwrap_or("")
+                .split_whitespace()
+                .map(ToString::to_string)
+                .collect();
+            match agent.handle_memory_command(&args).await {
+                Ok((_, message)) => println!("{message}"),
+                Err(err) => eprintln!("Memory command error: {err}"),
+            }
+            continue;
+        }
+
         // Check for skill invocation. Resolve against the registry (not
         // the bare tokenizer) so a `SKILL.md` `name:` field containing
         // spaces, e.g. "My Custom Skill", can still be matched: the

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::config::Config;
+use crate::config::{Config, MemoryBackendKind};
 use crate::effective_settings::{EffectiveSource, effective_settings};
 use clap::Subcommand;
 
@@ -18,6 +18,18 @@ pub(crate) enum ConfigCommand {
         /// Emit JSON instead of plain text
         #[arg(long)]
         json: bool,
+    },
+    /// Read one allow-listed effective setting by dotted key (e.g. `memory.backend`)
+    Get {
+        /// Dotted setting key
+        key: String,
+    },
+    /// Persist a supported setting in config.toml (e.g. `memory.backend mnemopi`)
+    Set {
+        /// Dotted setting key
+        key: String,
+        /// New value
+        value: String,
     },
 }
 
@@ -43,6 +55,41 @@ pub(crate) fn run(command: &ConfigCommand) -> Result<()> {
     match command {
         ConfigCommand::Show { json } => show(*json),
         ConfigCommand::Check { json } => check(*json),
+        ConfigCommand::Get { key } => get(key),
+        ConfigCommand::Set { key, value } => set(key, value),
+    }
+}
+
+fn get(key: &str) -> Result<()> {
+    Config::load_strict()?;
+    let needle = key.trim();
+    if let Some(row) = effective_settings().into_iter().find(|row| row.key == needle) {
+        println!("{}", row.value);
+        return Ok(());
+    }
+    anyhow::bail!("Unknown or secret effective setting key: '{needle}'");
+}
+
+fn set(key: &str, value: &str) -> Result<()> {
+    let key = key.trim();
+    let value = value.trim();
+    match key {
+        "memory.backend" => {
+            if value.eq_ignore_ascii_case("default") || value.is_empty() {
+                Config::set_memory_backend(None)?;
+                println!("memory.backend\t(default)");
+            } else {
+                let kind = MemoryBackendKind::parse(value).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Unknown memory backend '{value}'. Expected one of: off, sharpshooter, mnemopi, local, hindsight, wiki"
+                    )
+                })?;
+                Config::set_memory_backend(Some(kind))?;
+                println!("memory.backend\t{}", kind.as_str());
+            }
+            Ok(())
+        }
+        _ => anyhow::bail!("Setting '{key}' is not writable via `config set`; edit config.toml directly."),
     }
 }
 

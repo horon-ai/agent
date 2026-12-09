@@ -35,6 +35,7 @@ mod magic_keywords;
 #[cfg(test)]
 #[path = "agent/magic_keywords_tests.rs"]
 mod magic_keywords_tests;
+mod memory_runtime;
 mod messages;
 #[cfg(test)]
 mod model_usage_tests;
@@ -448,6 +449,10 @@ pub struct Agent {
     announced_skills_scan_index: usize,
     /// Whether memory features are enabled for this session
     memory_enabled: bool,
+    /// Optional per-session memory backend override (`/memory backend <kind>`).
+    memory_backend_override: Option<crate::config::MemoryBackendKind>,
+    /// True when this session runs inside ACP or RPC protocol mode (memory defaults to `off`).
+    is_protocol_mode: bool,
     /// One-step undo snapshot captured before the most recent rewind.
     rewind_undo_snapshot: Option<RewindUndoSnapshot>,
     /// Channel for tools to request stdin input from the user
@@ -575,6 +580,36 @@ impl Agent {
         {
             load_tiers.force_essential(crate::tool::eval::NAME);
         }
+        let memory_cfg = crate::config::config();
+        let is_protocol_mode = std::env::var("HORON_AGENT_PROTOCOL_MODE")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "acp" | "rpc"));
+        let initial_memory_enabled = memory_cfg.features.memory;
+        let initial_backend = memory_cfg.effective_memory_backend(is_protocol_mode, initial_memory_enabled, None);
+        let mut allowed_tools = allowed_tools;
+        let mut disabled_tools = disabled_tools;
+        if initial_backend != crate::config::MemoryBackendKind::Wiki {
+            let wanted = initial_backend.agent_tools(memory_cfg.autolearn.enabled);
+            if let Some(allowed) = allowed_tools.as_mut() {
+                allowed.remove("memory");
+                for name in ["retain", "recall", "reflect", "memory_edit", "learn"] {
+                    if wanted.contains(&name) {
+                        allowed.insert(name.to_string());
+                    } else {
+                        allowed.remove(name);
+                    }
+                }
+            }
+            disabled_tools.insert("memory".to_string());
+            for name in ["retain", "recall", "reflect", "memory_edit", "learn"] {
+                if wanted.contains(&name) {
+                    disabled_tools.remove(name);
+                    load_tiers.force_essential(name);
+                } else {
+                    disabled_tools.insert(name.to_string());
+                }
+            }
+        }
         let working_dir = session.working_dir.as_deref().map(std::path::Path::new);
         let agents_md_snapshot = crate::prompt::load_agents_md_files_from_dir(working_dir);
         let static_prompt_sources = crate::prompt::StaticPromptSources::load(working_dir);
@@ -632,7 +667,9 @@ impl Agent {
             prompt_skills_section: None,
             announced_skills: HashSet::new(),
             announced_skills_scan_index: 0,
-            memory_enabled: crate::config::config().features.memory,
+            memory_enabled: initial_memory_enabled,
+            memory_backend_override: None,
+            is_protocol_mode,
             rewind_undo_snapshot: None,
             stdin_request_tx: None,
             provider_runtime_state: ProviderRuntimeState::observed(initial_provider_model),
@@ -656,6 +693,7 @@ impl Agent {
         };
         agent.restore_failover_budget();
         agent.refresh_prompt_skills_snapshot();
+        agent.sync_memory_context_registration();
         agent
     }
 

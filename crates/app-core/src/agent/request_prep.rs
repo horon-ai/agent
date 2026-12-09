@@ -130,7 +130,7 @@ impl Agent {
             split_prompt = self.build_request_system_prompt(&tools);
         }
 
-        let memory_pending = self.build_memory_prompt_nonblocking_shared(Arc::clone(&messages));
+        let memory_pending = self.prepare_turn_memory_prompt(&messages).await;
         self.log_prompt_prefix_accounting(&split_prompt, &tools);
         self.record_client_cache_request(&messages);
         self.session.release_provider_messages_cache();

@@ -153,6 +153,11 @@
     },
     {
       "package": "horon-agent-app-core",
+      "target": "memory_backends_session",
+      "min_passed": 2
+    },
+    {
+      "package": "horon-agent-app-core",
       "target": "omp_tool_robustness",
       "min_passed": 2
     },
@@ -220,6 +225,16 @@
       "package": "horon-agent-base",
       "target": "mcp_stdio_collision_integration",
       "min_passed": 1
+    },
+    {
+      "package": "horon-agent-base",
+      "target": "memory_mnemopi_hindsight",
+      "min_passed": 2
+    },
+    {
+      "package": "horon-agent-base",
+      "target": "memory_sharpshooter_local",
+      "min_passed": 4
     },
     {
       "package": "horon-agent-base",

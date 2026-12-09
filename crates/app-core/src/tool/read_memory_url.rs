@@ -35,13 +35,21 @@ pub(super) fn read_memory_url(params: &ReadInput, ctx: &ToolContext) -> Result<T
         .trim()
         .trim_end_matches('/');
 
-    let manager = manager_for(ctx);
-    let rendered = if reference.is_empty() {
-        memory_inspect::render_listing(&memory_inspect::list_memories(&manager, MemoryScope::All)?)
+    let wd = ctx.working_dir.as_ref().map(|p| p.to_string_lossy().to_string());
+    let mem_ctx = crate::memory_backends::session_context_for_tool(&ctx.session_id, None, wd.as_deref());
+    let config = crate::config::config();
+    let backend = mem_ctx.effective_backend(config);
+    let rendered = if backend == crate::config::MemoryBackendKind::Wiki {
+        let manager = manager_for(ctx);
+        if reference.is_empty() {
+            memory_inspect::render_listing(&memory_inspect::list_memories(&manager, MemoryScope::All)?)
+        } else {
+            let found: FoundMemory = memory_inspect::find_memory(&manager, reference, MemoryScope::All)?
+                .ok_or_else(|| anyhow!("memory:// record not found: {reference}"))?;
+            memory_inspect::render_record(&found)
+        }
     } else {
-        let found: FoundMemory = memory_inspect::find_memory(&manager, reference, MemoryScope::All)?
-            .ok_or_else(|| anyhow!("memory:// record not found: {reference}"))?;
-        memory_inspect::render_record(&found)
+        crate::memory_backends::read_memory_url(&mem_ctx, config, reference)?
     };
 
     let page = page_text(params, &selector, &rendered)?;

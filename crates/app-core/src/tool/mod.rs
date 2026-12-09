@@ -47,6 +47,11 @@ mod ls;
 mod lsp;
 pub mod mcp;
 mod memory;
+mod memory_edit;
+mod memory_learn;
+mod memory_recall;
+mod memory_reflect;
+mod memory_retain;
 mod minimizer;
 mod monitor;
 mod name_suggestions;
@@ -838,6 +843,29 @@ impl Registry {
         if build_allows("memory") {
             Self::insert_tool_timed(&mut m, &mut timings, "memory", memory::MemoryTool::new);
         }
+        let cfg = crate::config::config();
+        let is_protocol_mode = std::env::var("HORON_AGENT_PROTOCOL_MODE")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "acp" | "rpc"));
+        let active_backend = cfg.effective_memory_backend(is_protocol_mode, cfg.features.memory, None);
+        for tool_name in active_backend.agent_tools(cfg.autolearn.enabled) {
+            match *tool_name {
+                "retain" => {
+                    Self::insert_tool_timed(&mut m, &mut timings, "retain", memory_retain::MemoryRetainTool::new)
+                }
+                "recall" => {
+                    Self::insert_tool_timed(&mut m, &mut timings, "recall", memory_recall::MemoryRecallTool::new)
+                }
+                "reflect" => {
+                    Self::insert_tool_timed(&mut m, &mut timings, "reflect", memory_reflect::MemoryReflectTool::new)
+                }
+                "memory_edit" => {
+                    Self::insert_tool_timed(&mut m, &mut timings, "memory_edit", memory_edit::MemoryEditTool::new)
+                }
+                "learn" => Self::insert_tool_timed(&mut m, &mut timings, "learn", memory_learn::MemoryLearnTool::new),
+                _ => {}
+            }
+        }
         if build_allows("schedule") {
             Self::insert_tool_timed(&mut m, &mut timings, "schedule", ambient::ScheduleTool::new);
         }
@@ -1182,6 +1210,31 @@ impl Registry {
         }
 
         crate::logging::info("Memory test mode enabled - using isolated storage");
+    }
+
+    /// Synchronize pluggable omp memory backend tools (`retain`, `recall`, `reflect`,
+    /// `memory_edit`, `learn`) registered in this registry when a session selects or
+    /// switches backends at runtime.
+    pub async fn sync_memory_backend_tools(&self, backend: crate::config::MemoryBackendKind, autolearn_enabled: bool) {
+        let wanted = backend.agent_tools(autolearn_enabled);
+        let mut tools = self.tools.write().await;
+        for name in ["retain", "recall", "reflect", "memory_edit", "learn"] {
+            if wanted.contains(&name) {
+                if !tools.contains_key(name) {
+                    let tool: Arc<dyn Tool> = match name {
+                        "retain" => Arc::new(memory_retain::MemoryRetainTool::new()),
+                        "recall" => Arc::new(memory_recall::MemoryRecallTool::new()),
+                        "reflect" => Arc::new(memory_reflect::MemoryReflectTool::new()),
+                        "memory_edit" => Arc::new(memory_edit::MemoryEditTool::new()),
+                        "learn" => Arc::new(memory_learn::MemoryLearnTool::new()),
+                        _ => continue,
+                    };
+                    tools.insert(name.to_string(), tool);
+                }
+            } else if let Some(previous) = tools.remove(name) {
+                arg_repair::invalidate_tool(&previous);
+            }
+        }
     }
 
     /// Resolve tool name aliases.

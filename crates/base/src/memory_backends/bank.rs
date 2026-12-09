@@ -1,0 +1,210 @@
+//! Stable project root, worktree-shared bank slug, and directory helpers.
+//!
+//! Git worktrees created from the same repository resolve to the primary git
+//! checkout root so `sharpshooter`, `mnemopi`, `local`, and `hindsight` share
+//! project memory across worktrees without spawning a `git` subprocess.
+
+use sha2::{Digest, Sha256};
+use std::path::{Component, Path, PathBuf};
+
+/// Resolved project identity for memory bank scoping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectIdentity {
+    /// Primary repository root (shared across git worktrees), or canonical cwd.
+    pub primary_root: PathBuf,
+    /// Original working directory before worktree normalization.
+    pub raw_cwd: PathBuf,
+    /// Lowercase sanitized directory basename (e.g. `agent`), fallback `default`.
+    pub label: String,
+    /// Stable filesystem-safe project bank slug (`<label>-<sha256_12>`).
+    pub bank_slug: String,
+    /// Working-directory-only bank slug (for Mnemopi migration discovery).
+    pub cwd_only_slug: String,
+}
+
+impl ProjectIdentity {
+    pub fn from_working_dir(working_dir: Option<&str>) -> Self {
+        let raw = working_dir
+            .map(str::trim)
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| match std::env::current_dir() {
+                Ok(dir) => Some(dir),
+                Err(_) => None,
+            })
+            .unwrap_or_else(|| PathBuf::from("."));
+        let canonical_raw = std::fs::canonicalize(&raw).unwrap_or_else(|_| normalize_lexical(&raw));
+        let primary_root = resolve_primary_git_root(&canonical_raw).unwrap_or_else(|| canonical_raw.clone());
+        let label = sanitize_label(primary_root.file_name().and_then(|n| n.to_str()).unwrap_or("default"));
+        let hash = short_sha256(&primary_root.to_string_lossy(), 12);
+        let cwd_hash = short_sha256(&canonical_raw.to_string_lossy(), 12);
+        let cwd_label = sanitize_label(canonical_raw.file_name().and_then(|n| n.to_str()).unwrap_or("default"));
+        Self {
+            primary_root,
+            raw_cwd: canonical_raw,
+            bank_slug: format!("{label}-{hash}"),
+            cwd_only_slug: format!("{cwd_label}-{cwd_hash}"),
+            label,
+        }
+    }
+}
+
+/// Sanitize a path basename or bank token to lowercase `[a-z0-9_-]`.
+pub fn sanitize_label(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.trim().chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() || lower == '-' || lower == '_' {
+            out.push(lower);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "default".to_string()
+    } else {
+        trimmed
+    }
+}
+
+pub fn short_sha256(input: &str, hex_len: usize) -> String {
+    let digest = Sha256::digest(input.as_bytes());
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    hex.truncate(hex_len.min(hex.len()));
+    hex
+}
+
+/// Resolve the main checkout root when `start` is inside a git repository or linked worktree.
+fn resolve_primary_git_root(start: &Path) -> Option<PathBuf> {
+    let mut cursor = Some(start);
+    while let Some(dir) = cursor {
+        let dot_git = dir.join(".git");
+        if dot_git.is_dir() {
+            return Some(dir.to_path_buf());
+        }
+        if dot_git.is_file() {
+            if let Ok(text) = std::fs::read_to_string(&dot_git)
+                && let Some(raw_gitdir) = text
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix("gitdir:"))
+                    .map(str::trim)
+            {
+                let gitdir = if Path::new(raw_gitdir).is_absolute() {
+                    PathBuf::from(raw_gitdir)
+                } else {
+                    normalize_lexical(&dir.join(raw_gitdir))
+                };
+                // Linked worktree gitdir contains a `commondir` file pointing to main `.git`.
+                let commondir_file = gitdir.join("commondir");
+                if let Ok(common_rel) = std::fs::read_to_string(&commondir_file) {
+                    let common_rel = common_rel.trim();
+                    let common_git = if Path::new(common_rel).is_absolute() {
+                        PathBuf::from(common_rel)
+                    } else {
+                        normalize_lexical(&gitdir.join(common_rel))
+                    };
+                    if let Some(repo_root) = common_git.parent() {
+                        let canonical =
+                            std::fs::canonicalize(repo_root).unwrap_or_else(|_| normalize_lexical(repo_root));
+                        return Some(canonical);
+                    }
+                }
+                // Fallback: `<repo>/.git/worktrees/<name>` -> parent of `.git`.
+                if let Some(worktrees_dir) = gitdir.parent()
+                    && worktrees_dir.file_name().and_then(|n| n.to_str()) == Some("worktrees")
+                    && let Some(dot_git_dir) = worktrees_dir.parent()
+                    && let Some(repo_root) = dot_git_dir.parent()
+                {
+                    let canonical = std::fs::canonicalize(repo_root).unwrap_or_else(|_| normalize_lexical(repo_root));
+                    return Some(canonical);
+                }
+            }
+            return Some(dir.to_path_buf());
+        }
+        cursor = dir.parent();
+    }
+    None
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut stack = Vec::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(stack.last(), Some(Component::RootDir | Component::Prefix(_))) {
+                    stack.pop();
+                }
+            }
+            other => stack.push(other),
+        }
+    }
+    stack.into_iter().collect()
+}
+
+/// Root directory for omp pluggable memory backends (`$HORON_HOME/memories`).
+pub fn memories_root_dir() -> anyhow::Result<PathBuf> {
+    Ok(crate::storage::horon_agent_dir()?.join("memories"))
+}
+
+/// Root directory for durable Hindsight outbox files (`$HORON_HOME/hindsight-outbox`).
+pub fn hindsight_outbox_root_dir() -> anyhow::Result<PathBuf> {
+    Ok(crate::storage::horon_agent_dir()?.join("hindsight-outbox"))
+}
+
+/// Atomically write UTF-8 text to `path` via sibling temp file + rename.
+pub fn write_atomic(path: &Path, contents: &str) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let nonce = uuid::Uuid::new_v4().simple();
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = path.with_file_name(format!(".{file_name}.{nonce}.tmp"));
+    std::fs::write(&tmp, contents.as_bytes())?;
+    if let Err(err) = horon_agent_platform::fs::set_file_permissions_owner_only(&tmp) {
+        crate::logging::debug(&format!(
+            "memory_backends::write_atomic: failed to set 0600 on {}: {err}",
+            tmp.display()
+        ));
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Approximate token truncation (4 chars per token) preserving valid UTF-8 boundaries.
+pub fn truncate_to_token_budget(text: &str, token_limit: usize) -> String {
+    let char_limit = token_limit.saturating_mul(4);
+    if char_limit == 0 {
+        return String::new();
+    }
+    let mut count = 0usize;
+    for (byte_idx, _) in text.char_indices() {
+        if count == char_limit {
+            return format!("{}\n... [truncated to ~{token_limit} token budget]", &text[..byte_idx]);
+        }
+        count += 1;
+    }
+    text.to_string()
+}
+
+/// Current UTC timestamp formatted as RFC 3339 seconds (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn now_rfc3339() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string())
+}
+
+/// Current UTC date formatted as `YYYY-MM-DD`.
+pub fn today_ymd() -> String {
+    let now = time::OffsetDateTime::now_utc();
+    format!("{:04}-{:02}-{:02}", now.year(), u8::from(now.month()), now.day())
+}
+
+/// Current Unix epoch seconds.
+pub fn now_unix_secs() -> i64 {
+    time::OffsetDateTime::now_utc().unix_timestamp()
+}

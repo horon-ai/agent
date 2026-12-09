@@ -66,6 +66,7 @@ pub mod managed_skills;
 pub mod mcp;
 pub mod memory;
 pub mod memory_agent;
+pub mod memory_backends;
 pub mod memory_graph;
 pub mod memory_inspect;
 pub mod memory_jev;

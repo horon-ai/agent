@@ -78,6 +78,17 @@ pub(super) fn subcommands(command: &str) -> Option<&'static [Word]> {
         "memory" => {
             const {
                 &[
+                    word("view", "show the injected memory payload"),
+                    word("stats", "show active memory backend statistics"),
+                    word("diagnose", "run active memory backend diagnostics"),
+                    word("queue", "show pending sharpshooter deltas"),
+                    word("sync", "run backend maintenance and consolidation now"),
+                    word("enqueue", "enqueue backend consolidation"),
+                    word("rebuild", "rebuild backend memory summary"),
+                    word("clear", "clear active backend memory scope"),
+                    word("reset", "reset active backend memory scope"),
+                    taking("mm", "manage Hindsight mental models", "<subcommand>"),
+                    taking("backend", "show or switch memory backend", "[backend]"),
                     word("status", "show the memory status"),
                     word("on", "turn memory on for this session"),
                     word("off", "turn memory off and drop pending notes"),
