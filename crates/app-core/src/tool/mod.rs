@@ -772,6 +772,26 @@ impl Registry {
         // definition (and provider KV cache), while newly created agents see
         // prompt edits immediately.
         Self::insert_tool(&mut tools, "swarm", communicate::CommunicateTool::new());
+        // Pluggable omp memory backend tools depend on live config and protocol
+        // mode, so attach them per registry rather than caching inside `BASE`.
+        let cfg = crate::config::config();
+        let is_protocol_mode = matches!(
+            std::env::var("HORON_AGENT_PROTOCOL_MODE"),
+            Ok(v) if matches!(v.trim().to_ascii_lowercase().as_str(), "acp" | "rpc")
+        );
+        let active_backend = cfg.effective_memory_backend(is_protocol_mode, cfg.features.memory, None);
+        for tool_name in active_backend.agent_tools(cfg.autolearn.enabled) {
+            match *tool_name {
+                "retain" => Self::insert_tool(&mut tools, "retain", memory_retain::MemoryRetainTool::new()),
+                "recall" => Self::insert_tool(&mut tools, "recall", memory_recall::MemoryRecallTool::new()),
+                "reflect" => Self::insert_tool(&mut tools, "reflect", memory_reflect::MemoryReflectTool::new()),
+                "memory_edit" => {
+                    Self::insert_tool(&mut tools, "memory_edit", memory_edit::MemoryEditTool::new());
+                }
+                "learn" => Self::insert_tool(&mut tools, "learn", memory_learn::MemoryLearnTool::new()),
+                _ => {}
+            }
+        }
         tools
     }
 
@@ -842,29 +862,6 @@ impl Registry {
         );
         if build_allows("memory") {
             Self::insert_tool_timed(&mut m, &mut timings, "memory", memory::MemoryTool::new);
-        }
-        let cfg = crate::config::config();
-        let is_protocol_mode = std::env::var("HORON_AGENT_PROTOCOL_MODE")
-            .ok()
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "acp" | "rpc"));
-        let active_backend = cfg.effective_memory_backend(is_protocol_mode, cfg.features.memory, None);
-        for tool_name in active_backend.agent_tools(cfg.autolearn.enabled) {
-            match *tool_name {
-                "retain" => {
-                    Self::insert_tool_timed(&mut m, &mut timings, "retain", memory_retain::MemoryRetainTool::new)
-                }
-                "recall" => {
-                    Self::insert_tool_timed(&mut m, &mut timings, "recall", memory_recall::MemoryRecallTool::new)
-                }
-                "reflect" => {
-                    Self::insert_tool_timed(&mut m, &mut timings, "reflect", memory_reflect::MemoryReflectTool::new)
-                }
-                "memory_edit" => {
-                    Self::insert_tool_timed(&mut m, &mut timings, "memory_edit", memory_edit::MemoryEditTool::new)
-                }
-                "learn" => Self::insert_tool_timed(&mut m, &mut timings, "learn", memory_learn::MemoryLearnTool::new),
-                _ => {}
-            }
         }
         if build_allows("schedule") {
             Self::insert_tool_timed(&mut m, &mut timings, "schedule", ambient::ScheduleTool::new);
