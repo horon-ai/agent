@@ -27,6 +27,7 @@ pub(crate) async fn run_rpc_command(args: &crate::cli::args::Args, session_dir: 
     let provider = args.provider.clone();
     let (model, provider_profile, resume) = (args.model.clone(), args.provider_profile.clone(), args.resume.clone());
     crate::env::set_var("HORON_AGENT_NON_INTERACTIVE", "1");
+    crate::env::set_var("HORON_AGENT_PROTOCOL_MODE", "rpc");
     // The host does not open a terminal for this process, so tool output must
     // never be routed to one.
     if let Some(dir) = session_dir.as_deref().filter(|dir| !dir.trim().is_empty()) {

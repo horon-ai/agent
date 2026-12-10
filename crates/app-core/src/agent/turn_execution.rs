@@ -68,6 +68,9 @@ impl Agent {
         // `horon-agent run` uses this path, so headless turns fire the same
         // lifecycle hooks as streaming turns (packages/docs-site/reference/runtime/hooks.mdx).
         self.fire_turn_end_hook(&result, turn_started_at, start_message_index);
+        if result.is_ok() {
+            self.notify_memory_turn_end().await;
+        }
         result
     }
 
@@ -205,6 +208,9 @@ impl Agent {
         let result = self.run_turn_streaming_mpsc(event_tx).await;
         self.current_turn_system_reminder = None;
         self.fire_turn_end_hook(&result, turn_started_at, start_message_index);
+        if result.is_ok() {
+            self.notify_memory_turn_end().await;
+        }
         let cause = self.stop_cause_for(result.as_ref().err().map(|error| error.to_string()).as_deref());
         if let Some(report) = report.as_ref() {
             report.stopped(cause);
@@ -379,6 +385,7 @@ impl Agent {
         if !enabled {
             crate::memory::clear_pending_memory(&self.session.id);
         }
+        self.sync_memory_context_registration();
     }
 
     /// Mark this session as an inline swarm worker. When enabled, the streaming
@@ -1576,6 +1583,13 @@ impl Agent {
     /// Returns the number of memories extracted, or 0 if none/skipped
     pub async fn extract_session_memories(&self) -> usize {
         if !self.memory_enabled {
+            return 0;
+        }
+        let backend = self.effective_memory_backend();
+        if backend != crate::config::MemoryBackendKind::Wiki {
+            if backend.is_pluggable() {
+                self.notify_memory_compaction_or_end().await;
+            }
             return 0;
         }
 

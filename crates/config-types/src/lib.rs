@@ -7,6 +7,9 @@ mod gateway;
 mod harness_api;
 pub mod hosting;
 mod irc;
+pub mod memory_backends;
+#[cfg(test)]
+mod memory_backends_tests;
 pub mod model_roles;
 mod named_provider;
 mod power;
@@ -24,6 +27,11 @@ pub use {
     harness_api::HarnessApiConfig,
     hosting::{HostingConfigError, HostingMode, HostingPolicy, HostingSection, MAX_TENANT_ID_LEN, TenantId},
     irc::IrcConfig,
+    memory_backends::{
+        AutoLearnConfig, HindsightBudget, HindsightConfig, HindsightRetainMode, HindsightScoping, LocalMemoriesConfig,
+        MemoryBackendKind, MemoryBackendSelectionConfig, MnemopiConfig, MnemopiEmbeddingVariant, MnemopiLlmMode,
+        MnemopiScoping, RecallRelevanceMode, SharpshooterConfig, resolve_memory_backend_kind,
+    },
     named_provider::{NamedProviderAuth, NamedProviderConfig, NamedProviderModelConfig, NamedProviderType},
     power::PowerConfig,
     prewalk::{ModelReference, PrewalkConfig, PrewalkConfigError, parse_model_reference},

@@ -633,6 +633,243 @@ impl Config {
                 self.prewalk.into = Some(trimmed.to_string());
             }
         }
+
+        // Pluggable memory backends (omp.sh/docs/memory compatible)
+        let mut raw_backend = None;
+        if let Ok(v) = std::env::var("HORON_AGENT_MEMORY_BACKEND") {
+            raw_backend = Some(v);
+        } else if let Ok(v) = std::env::var("OMP_MEMORY_BACKEND") {
+            raw_backend = Some(v);
+        }
+        if let Some(raw) = raw_backend
+            && let Some(kind) = MemoryBackendKind::parse(&raw)
+        {
+            self.memory.backend = Some(kind);
+        }
+        if let Ok(v) = std::env::var("HORON_AGENT_MEMORY_PROTOCOL_ENABLED")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.memory.protocol_enabled = parsed;
+        }
+        if let Ok(v) = std::env::var("HORON_AGENT_AUTOLEARN_ENABLED")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.autolearn.enabled = parsed;
+        }
+
+        // Mnemopi environment overrides
+        if let Ok(v) = std::env::var("MNEMOPI_DB_PATH") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                self.mnemopi.db_path = Some(trimmed.to_string());
+            }
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_BANK") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                self.mnemopi.bank = Some(trimmed.to_string());
+            }
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_SCOPING")
+            && let Some(parsed) = MnemopiScoping::parse(&v)
+        {
+            self.mnemopi.scoping = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_AUTO_RECALL")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.mnemopi.auto_recall = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_RECALL_RELEVANCE")
+            && let Some(parsed) = RecallRelevanceMode::parse(&v)
+        {
+            self.mnemopi.recall_relevance = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_AUTO_RETAIN")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.mnemopi.auto_retain = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_POLYPHONIC_RECALL")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.mnemopi.polyphonic_recall = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_ENHANCED_RECALL")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.mnemopi.enhanced_recall = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_PROACTIVE_LINKING")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.mnemopi.proactive_linking = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_RETAIN_EVERY_N_TURNS")
+            && let Ok(parsed) = v.trim().parse::<usize>()
+            && parsed > 0
+        {
+            self.mnemopi.retain_every_n_turns = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_RECALL_LIMIT")
+            && let Ok(parsed) = v.trim().parse::<usize>()
+            && parsed > 0
+        {
+            self.mnemopi.recall_limit = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_RECALL_CONTEXT_TURNS")
+            && let Ok(parsed) = v.trim().parse::<usize>()
+        {
+            self.mnemopi.recall_context_turns = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_RECALL_MAX_QUERY_CHARS")
+            && let Ok(parsed) = v.trim().parse::<usize>()
+            && parsed > 0
+        {
+            self.mnemopi.recall_max_query_chars = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_INJECTION_TOKEN_LIMIT")
+            && let Ok(parsed) = v.trim().parse::<usize>()
+            && parsed > 0
+        {
+            self.mnemopi.injection_token_limit = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_DEBUG")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.mnemopi.debug = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_NO_EMBEDDINGS")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.mnemopi.no_embeddings = parsed;
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_EMBEDDING_VARIANT")
+            && let Some(parsed) = MnemopiEmbeddingVariant::parse(&v)
+        {
+            self.mnemopi.embedding_variant = parsed;
+        }
+        for (env_key, target) in [
+            ("MNEMOPI_EMBEDDING_MODEL", &mut self.mnemopi.embedding_model),
+            ("MNEMOPI_EMBEDDING_API_URL", &mut self.mnemopi.embedding_api_url),
+            ("MNEMOPI_EMBEDDING_API_KEY", &mut self.mnemopi.embedding_api_key),
+            (
+                "MNEMOPI_EMBEDDING_QUERY_PREFIX",
+                &mut self.mnemopi.embedding_query_prefix,
+            ),
+            ("MNEMOPI_EMBEDDING_INPUT_TYPE", &mut self.mnemopi.embedding_input_type),
+            ("MNEMOPI_LLM_BASE_URL", &mut self.mnemopi.llm_base_url),
+            ("MNEMOPI_LLM_API_KEY", &mut self.mnemopi.llm_api_key),
+            ("MNEMOPI_LLM_MODEL", &mut self.mnemopi.llm_model),
+        ] {
+            if let Ok(v) = std::env::var(env_key) {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() {
+                    *target = Some(trimmed.to_string());
+                }
+            }
+        }
+        if let Ok(v) = std::env::var("MNEMOPI_LLM_MODE")
+            && let Some(parsed) = MnemopiLlmMode::parse(&v)
+        {
+            self.mnemopi.llm_mode = parsed;
+        }
+
+        // Hindsight environment overrides
+        if let Ok(v) = std::env::var("HINDSIGHT_API_URL") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                self.hindsight.api_url = trimmed.to_string();
+            }
+        }
+        for (env_key, target) in [
+            ("HINDSIGHT_API_TOKEN", &mut self.hindsight.api_token),
+            ("HINDSIGHT_BANK_ID", &mut self.hindsight.bank_id),
+            ("HINDSIGHT_BANK_ID_PREFIX", &mut self.hindsight.bank_id_prefix),
+            ("HINDSIGHT_BANK_MISSION", &mut self.hindsight.bank_mission),
+            ("HINDSIGHT_RETAIN_MISSION", &mut self.hindsight.retain_mission),
+        ] {
+            if let Ok(v) = std::env::var(env_key) {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() {
+                    *target = Some(trimmed.to_string());
+                }
+            }
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_SCOPING")
+            && let Some(parsed) = HindsightScoping::parse(&v)
+        {
+            self.hindsight.scoping = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_GLOBAL_SCOPE")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.hindsight.global_scope = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_AUTO_RECALL")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.hindsight.auto_recall = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_AUTO_RETAIN")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.hindsight.auto_retain = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_RETAIN_MODE")
+            && let Some(parsed) = HindsightRetainMode::parse(&v)
+        {
+            self.hindsight.retain_mode = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_RETAIN_EVERY_N_TURNS")
+            && let Ok(parsed) = v.trim().parse::<usize>()
+            && parsed > 0
+        {
+            self.hindsight.retain_every_n_turns = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_RETAIN_CONTEXT") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                self.hindsight.retain_context = trimmed.to_string();
+            }
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_RECALL_BUDGET")
+            && let Some(parsed) = HindsightBudget::parse(&v)
+        {
+            self.hindsight.recall_budget = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_RECALL_MAX_TOKENS")
+            && let Ok(parsed) = v.trim().parse::<usize>()
+            && parsed > 0
+        {
+            self.hindsight.recall_max_tokens = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_RECALL_CONTEXT_TURNS")
+            && let Ok(parsed) = v.trim().parse::<usize>()
+        {
+            self.hindsight.recall_context_turns = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_RECALL_MAX_QUERY_CHARS")
+            && let Ok(parsed) = v.trim().parse::<usize>()
+            && parsed > 0
+        {
+            self.hindsight.recall_max_query_chars = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_DEBUG")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.hindsight.debug = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_MENTAL_MODELS_ENABLED")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.hindsight.mental_models_enabled = parsed;
+        }
+        if let Ok(v) = std::env::var("HINDSIGHT_MENTAL_MODEL_AUTO_SEED")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.hindsight.mental_model_auto_seed = parsed;
+        }
     }
 }
 

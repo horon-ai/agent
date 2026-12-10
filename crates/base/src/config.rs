@@ -5,14 +5,17 @@
 
 pub use horon_agent_config_types::model_roles::{ModelRole, ModelRoles, SessionModelPreset, resolve_role_model};
 pub use horon_agent_config_types::{
-    AdvisorConfig, AgentsConfig, AmbientConfig, ApprovalMode, AuthConfig, AutoJudgeConfig, AutoReviewConfig,
-    BashInterceptorMode, BashPatternApproval, BashPatternRule, CompactionConfig, CompactionMode, CompactionStrategy,
-    CrossProviderFailoverMode, CustomWebSearchConfig, CustomWebSearchMethod, DisplayConfig, FeatureConfig,
-    ForeignRulesMode, GatewayConfig, HookCommands, HooksConfig, IrcConfig, ModelReference, NamedProviderAuth,
-    NamedProviderConfig, NamedProviderModelConfig, NamedProviderType, PowerConfig, PrewalkConfig, PrewalkConfigError,
-    ProviderConfig, ReasoningDisplayMode, SafetyConfig, SecretsMode, StorageConfig, StorageSyncMode, StreamRuleConfig,
-    StreamRuleDelivery, StreamRuleRepeat, SwarmDelegationMode, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel,
-    WebSearchConfig, WebSearchEngine, parse_model_reference, rewind_summary,
+    AdvisorConfig, AgentsConfig, AmbientConfig, ApprovalMode, AuthConfig, AutoJudgeConfig, AutoLearnConfig,
+    AutoReviewConfig, BashInterceptorMode, BashPatternApproval, BashPatternRule, CompactionConfig, CompactionMode,
+    CompactionStrategy, CrossProviderFailoverMode, CustomWebSearchConfig, CustomWebSearchMethod, DisplayConfig,
+    FeatureConfig, ForeignRulesMode, GatewayConfig, HindsightBudget, HindsightConfig, HindsightRetainMode,
+    HindsightScoping, HookCommands, HooksConfig, IrcConfig, LocalMemoriesConfig, MemoryBackendKind,
+    MemoryBackendSelectionConfig, MnemopiConfig, MnemopiEmbeddingVariant, MnemopiLlmMode, MnemopiScoping,
+    ModelReference, NamedProviderAuth, NamedProviderConfig, NamedProviderModelConfig, NamedProviderType, PowerConfig,
+    PrewalkConfig, PrewalkConfigError, ProviderConfig, ReasoningDisplayMode, RecallRelevanceMode, SafetyConfig,
+    SecretsMode, SharpshooterConfig, StorageConfig, StorageSyncMode, StreamRuleConfig, StreamRuleDelivery,
+    StreamRuleRepeat, SwarmDelegationMode, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel, WebSearchConfig,
+    WebSearchEngine, parse_model_reference, resolve_memory_backend_kind, rewind_summary,
 };
 pub use horon_agent_tool_types::AskPolicy;
 pub use mcp::McpSourcesConfig;
@@ -39,115 +42,7 @@ const CONFIG_CACHE_CHECK_INTERVAL: Duration = if cfg!(test) {
     Duration::from_millis(500)
 };
 
-// Kept strictly sorted in ASCII lexicographical order for `binary_search` in `config_env_fingerprint`.
-const CONFIG_ENV_KEYS: &[&str] = &[
-    "GOOGLE_CLOUD_PROJECT",
-    "GOOGLE_CLOUD_PROJECT_ID",
-    "HOME",
-    "HORON_AGENT_ACP_PROFILE",
-    "HORON_AGENT_ACP_PROTOCOL_V2",
-    "HORON_AGENT_ACP_TOOL_PROFILE",
-    "HORON_AGENT_AMBIENT_ENABLED",
-    "HORON_AGENT_AMBIENT_MAX_INTERVAL",
-    "HORON_AGENT_AMBIENT_MIN_INTERVAL",
-    "HORON_AGENT_AMBIENT_MODEL",
-    "HORON_AGENT_AMBIENT_PROACTIVE",
-    "HORON_AGENT_AMBIENT_PROVIDER",
-    "HORON_AGENT_ANTHROPIC_REASONING_EFFORT",
-    "HORON_AGENT_AUTOJUDGE_ATTEMPT_TIMEOUT_MS",
-    "HORON_AGENT_AUTOJUDGE_ENABLED",
-    "HORON_AGENT_AUTOJUDGE_MODEL",
-    "HORON_AGENT_AUTOREVIEW_ENABLED",
-    "HORON_AGENT_AUTOREVIEW_MODEL",
-    "HORON_AGENT_AUTO_POKE",
-    "HORON_AGENT_BING_API_KEY",
-    "HORON_AGENT_BING_API_KEY_ENV",
-    "HORON_AGENT_BING_MARKET",
-    "HORON_AGENT_CHECK_UPDATES",
-    "HORON_AGENT_CODEMODE",
-    "HORON_AGENT_COMPACTION_SUMMARY_MODEL",
-    "HORON_AGENT_CROSS_PROVIDER_FAILOVER",
-    "HORON_AGENT_DEBUG_SOCKET",
-    "HORON_AGENT_DEFAULT_REASONING_DISPLAY",
-    "HORON_AGENT_DIFF_LINE_WRAP",
-    "HORON_AGENT_DISABLED_TOOLS",
-    "HORON_AGENT_DISABLE_BASE_TOOLS",
-    "HORON_AGENT_EDIT_MODE",
-    "HORON_AGENT_GATEWAY_BIND_ADDR",
-    "HORON_AGENT_GATEWAY_ENABLED",
-    "HORON_AGENT_GATEWAY_PORT",
-    "HORON_AGENT_GEMINI_FORCE_OAUTH",
-    "HORON_AGENT_HOOK_POST_TOOL",
-    "HORON_AGENT_HOOK_POST_TOOL_FEEDBACK",
-    "HORON_AGENT_HOOK_POST_TOOL_FEEDBACK_TIMEOUT_MS",
-    "HORON_AGENT_HOOK_PRE_REQUEST",
-    "HORON_AGENT_HOOK_PRE_REQUEST_TIMEOUT_MS",
-    "HORON_AGENT_HOOK_PRE_TOOL",
-    "HORON_AGENT_HOOK_PRE_TOOL_TIMEOUT_MS",
-    "HORON_AGENT_HOOK_PRE_TOOL_TRANSFORM",
-    "HORON_AGENT_HOOK_PRE_TOOL_TRANSFORM_TIMEOUT_MS",
-    "HORON_AGENT_HOOK_SESSION_END",
-    "HORON_AGENT_HOOK_SESSION_START",
-    "HORON_AGENT_HOOK_TURN_END",
-    "HORON_AGENT_HOOK_TURN_START",
-    "HORON_AGENT_IDLE_HIBERNATION_SECS",
-    "HORON_AGENT_IRC",
-    "HORON_AGENT_KV_CACHE_MISS_NOTICES",
-    "HORON_AGENT_MAX_RETRIES",
-    "HORON_AGENT_MCP_TOOLS",
-    "HORON_AGENT_MCP_TOOLS_TOKEN_THRESHOLD",
-    "HORON_AGENT_MEMORY_EMBEDDING_BACKEND",
-    "HORON_AGENT_MEMORY_EMBEDDING_BASE_URL",
-    "HORON_AGENT_MEMORY_EMBEDDING_DIM",
-    "HORON_AGENT_MEMORY_EMBEDDING_MODEL",
-    "HORON_AGENT_MEMORY_ENABLED",
-    "HORON_AGENT_MEMORY_JEV_PROVIDER",
-    "HORON_AGENT_MEMORY_MODEL",
-    "HORON_AGENT_MEMORY_SIDECAR_ENABLED",
-    "HORON_AGENT_MESSAGE_TIMESTAMPS",
-    "HORON_AGENT_MODEL",
-    "HORON_AGENT_NESTED_AGENTS_MD",
-    "HORON_AGENT_NO_EMOJI",
-    "HORON_AGENT_NTFY_SERVER",
-    "HORON_AGENT_NTFY_TOPIC",
-    "HORON_AGENT_OPENAI_NATIVE_COMPACTION_MODE",
-    "HORON_AGENT_OPENAI_NATIVE_COMPACTION_THRESHOLD_TOKENS",
-    "HORON_AGENT_OPENAI_REASONING_EFFORT",
-    "HORON_AGENT_OPENAI_SERVICE_TIER",
-    "HORON_AGENT_OPENAI_TRANSPORT",
-    "HORON_AGENT_PERSIST_MEMORY_INJECTIONS",
-    "HORON_AGENT_PRESERVE_REASONING_CONTEXT",
-    "HORON_AGENT_PREVENT_SLEEP_WHILE_STREAMING",
-    "HORON_AGENT_PROVIDER",
-    "HORON_AGENT_READ_DEDUP",
-    "HORON_AGENT_REASONING_DISPLAY",
-    "HORON_AGENT_RETRY_BACKOFF_CAP_SECS",
-    "HORON_AGENT_SAME_PROVIDER_ACCOUNT_FAILOVER",
-    "HORON_AGENT_SEARXNG_URL",
-    "HORON_AGENT_SHOW_THINKING",
-    "HORON_AGENT_STORAGE_SYNC",
-    "HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS",
-    "HORON_AGENT_SWARM_DEEP_ROOT_EFFORT",
-    "HORON_AGENT_SWARM_DELEGATION",
-    "HORON_AGENT_SWARM_EFFORT",
-    "HORON_AGENT_SWARM_ENABLED",
-    "HORON_AGENT_SWARM_MAX_CONCURRENT_AGENTS",
-    "HORON_AGENT_SWARM_MODEL",
-    "HORON_AGENT_SWARM_ROOT_EFFORT",
-    "HORON_AGENT_SWARM_SPAWN_MODE",
-    "HORON_AGENT_SWARM_STALL_AFTER_SECS",
-    "HORON_AGENT_SWARM_STALL_NUDGE",
-    "HORON_AGENT_TOOLS",
-    "HORON_AGENT_TOOL_PROFILE",
-    "HORON_AGENT_TOOL_RESULT_AGING",
-    "HORON_AGENT_TRUSTED_EXTERNAL_AUTH_SOURCES",
-    "HORON_AGENT_UPDATE_CHANNEL",
-    "HORON_AGENT_WAKE_MODE",
-    "HORON_AGENT_WEBSEARCH_ENGINE",
-    "HORON_AGENT_WEBSEARCH_FALLBACK_ENGINES",
-    "HORON_HOME",
-    "XDG_CONFIG_HOME",
-];
+use self::env_keys::CONFIG_ENV_KEYS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConfigCacheFingerprint {
@@ -435,6 +330,24 @@ pub struct Config {
 
     /// `[prewalk]`: a one-shot handoff to an execution model after planning.
     pub prewalk: PrewalkConfig,
+
+    /// `[memory]`: pluggable memory backend selection (`off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki`).
+    pub memory: MemoryBackendSelectionConfig,
+
+    /// `[sharpshooter]`: friction-gated project decision files.
+    pub sharpshooter: SharpshooterConfig,
+
+    /// `[mnemopi]`: local SQLite BEAM searchable memory backend.
+    pub mnemopi: MnemopiConfig,
+
+    /// `[memories]`: `local` background session-rollout summary backend.
+    pub memories: LocalMemoriesConfig,
+
+    /// `[hindsight]`: remote Hindsight memory server backend.
+    pub hindsight: HindsightConfig,
+
+    /// `[autolearn]`: toggle for the `learn` tool across supporting memory backends.
+    pub autolearn: AutoLearnConfig,
 }
 
 /// Warned once per process, so a typo costs one line rather than one per write.
@@ -1210,6 +1123,7 @@ fn normalize_tool_name(name: &str) -> String {
 pub mod change_report;
 mod config_file;
 mod default_file;
+mod env_keys;
 mod env_overrides;
 mod mcp;
 mod messages;

@@ -699,7 +699,13 @@ fn another_spelling_the_server_takes_is_offered_once_something_is_typed() {
     app.input.set_text("/memory ");
     app.sync_slash();
     let bare: Vec<&str> = app.slash.matches().iter().map(|entry| entry.name.as_str()).collect();
-    assert_eq!(bare, ["status", "on", "off", "toggle", "extract"]);
+    assert_eq!(
+        bare,
+        [
+            "view", "stats", "diagnose", "queue", "sync", "enqueue", "rebuild", "clear", "reset", "mm", "backend",
+            "status", "on", "off", "toggle", "extract"
+        ]
+    );
     app.input.set_text("/memory enab");
     app.sync_slash();
     assert_eq!(app.slash.selected_name(), Some("enable"));
