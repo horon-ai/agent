@@ -401,11 +401,8 @@ impl StaticModel {
         while remaining > 0 {
             let want = remaining.min(buffer.len() as u64) as usize;
             tensors.read_exact(&mut buffer[..want])?;
-            vectors.extend(
-                buffer[..want]
-                    .chunks_exact(4)
-                    .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])),
-            );
+            let (words, _) = buffer[..want].as_chunks::<4>();
+            vectors.extend(words.iter().copied().map(f32::from_le_bytes));
             remaining -= want as u64;
         }
 
