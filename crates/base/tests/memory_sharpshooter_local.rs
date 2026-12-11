@@ -661,14 +661,7 @@ async fn sharpshooter_journals_the_prompt_before_extraction_and_removes_it_after
     )]);
     horon_agent_base::provider::set_active_provider(provider.clone());
 
-    sharpshooter::spawn_prompt_extraction(
-        identity.clone(),
-        "sess-journal".to_string(),
-        cfg,
-        prompt.to_string(),
-        None,
-        None,
-    );
+    sharpshooter::spawn_prompt_extraction(identity.clone(), "sess-journal".to_string(), cfg, prompt, None, None);
     wait_for_provider_calls(&provider, 1).await;
     let journals = pending_journals(&bank_dir);
     assert_eq!(
