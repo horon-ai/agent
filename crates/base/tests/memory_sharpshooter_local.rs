@@ -650,7 +650,10 @@ async fn sharpshooter_journals_the_prompt_before_extraction_and_removes_it_after
     let identity = ProjectIdentity::from_working_dir(Some(project.path().to_str().unwrap()));
     let cfg = SharpshooterConfig::default();
     let bank_dir = sharpshooter::bank_dir_for(&identity).unwrap();
-    let prompt = "Decision: keep the ingest queue idempotent after each restart. token = ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij <memories>internal note</memories>";
+    let token = format!("ghp_{}", "0".repeat(36));
+    let prompt = format!(
+        "Decision: keep the ingest queue idempotent after each restart. token = {token} <memories>internal note</memories>"
+    );
 
     let provider = GatedProvider::scripted(vec![recorded_delta_events(
         "Keep the ingest queue idempotent",
