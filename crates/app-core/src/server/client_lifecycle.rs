@@ -624,7 +624,7 @@ pub(super) async fn handle_client(
     let mut provider = provider_template.fork_for_new_session();
     let provider_fork_ms = client_start.elapsed().as_millis();
     let t0 = std::time::Instant::now();
-    let mut registry = Registry::new(provider.clone()).await;
+    let mut registry = Registry::for_session(provider.clone(), Some(&initial_working_dir)).await;
     let registry_ms = t0.elapsed().as_millis();
 
     let mut swarm_enabled = crate::config::config().features.swarm;
@@ -1772,6 +1772,7 @@ pub(super) async fn handle_client(
                 history_message_ids: requested_history_message_ids,
                 a2ui: requested_a2ui,
                 fresh_session,
+                memory_protocol_mode,
             } => {
                 prepared_disconnect = false;
                 if let Err(message) =
@@ -2086,6 +2087,7 @@ pub(super) async fn handle_client(
                     &client_connection_id,
                     client_event_tx.clone(),
                 );
+                super::client_memory_mode::apply_subscribe_memory_mode(&agent, memory_protocol_mode).await;
                 client_subscribed = true;
                 provisional_session = false;
             }

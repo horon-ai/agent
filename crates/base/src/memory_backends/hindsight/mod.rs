@@ -5,7 +5,7 @@ pub mod mental_models;
 pub mod outbox;
 
 use crate::config::{HindsightConfig, HindsightScoping};
-use crate::memory_backends::bank::{ProjectIdentity, sanitize_label};
+use crate::memory_backends::bank::{ProjectIdentity, git_remote_project_key, sanitize_label, short_sha256};
 use crate::memory_backends::redact::{redact_memory_secrets, strip_memory_protocol_tags};
 use crate::memory_backends::types::{MemoryCommandReply, RecallHit, RetainItem};
 use anyhow::{Result, bail};
@@ -23,11 +23,40 @@ You have persistent remote Hindsight memory (`recall`, `retain`, `reflect`).
 #[derive(Debug, Clone)]
 pub struct HindsightBankScope {
     pub scoping: HindsightScoping,
+    /// Resolved project identifier used for the tag or per-project bank suffix.
+    pub project_key: String,
     pub bank_id: String,
     pub project_tag: Option<String>,
     pub retain_tags: Vec<String>,
     pub recall_tags: Vec<String>,
     pub recall_tags_match: Option<&'static str>,
+}
+
+/// Default project identifier: the git `origin` remote when the checkout has one
+/// (the same value on every device that cloned the same repository), otherwise
+/// the path-derived `<label>-<hash>` slug, which never collides with a second
+/// project that shares a folder name.
+pub fn default_project_key(identity: &ProjectIdentity) -> String {
+    git_remote_project_key(&identity.primary_root).unwrap_or_else(|| identity.bank_slug.clone())
+}
+
+/// Canonicalize an explicitly mapped project identifier. Values already in the
+/// safe alphabet are used as-is; anything else gains a hash suffix so two distinct
+/// mappings can never collapse into one tag or bank.
+fn explicit_project_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let safe = !lower.is_empty()
+        && lower
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+        && !lower.starts_with('-')
+        && !lower.starts_with('.');
+    if safe {
+        lower
+    } else {
+        format!("{}-{}", sanitize_label(trimmed), short_sha256(trimmed, 8))
+    }
 }
 
 impl HindsightBankScope {
@@ -47,12 +76,18 @@ impl HindsightBankScope {
             Some(prefix) => format!("{}-{}", sanitize_label(prefix), sanitize_label(base_raw)),
             None => sanitize_label(base_raw),
         };
-        let project_label = sanitize_label(&identity.label);
+        let default_key = default_project_key(identity);
+        let project_key = config
+            .project_ids
+            .get(&default_key)
+            .map(|raw| explicit_project_key(raw))
+            .unwrap_or(default_key);
         match config.scoping {
             HindsightScoping::PerProjectTagged => {
-                let ptag = format!("project:{project_label}");
+                let ptag = format!("project:{project_key}");
                 Self {
                     scoping: config.scoping,
+                    project_key,
                     bank_id: base,
                     project_tag: Some(ptag.clone()),
                     retain_tags: vec![ptag.clone()],
@@ -62,7 +97,8 @@ impl HindsightBankScope {
             }
             HindsightScoping::PerProject => Self {
                 scoping: config.scoping,
-                bank_id: format!("{base}-{project_label}"),
+                bank_id: format!("{base}-{project_key}"),
+                project_key,
                 project_tag: None,
                 retain_tags: Vec::new(),
                 recall_tags: Vec::new(),
@@ -70,6 +106,7 @@ impl HindsightBankScope {
             },
             HindsightScoping::Global => Self {
                 scoping: config.scoping,
+                project_key,
                 bank_id: base,
                 project_tag: None,
                 retain_tags: Vec::new(),
@@ -155,12 +192,16 @@ pub async fn bootstrap_session(identity: &ProjectIdentity, config: &HindsightCon
     }
 }
 
-/// Enqueue items into the durable outbox and immediately attempt a drain.
-pub async fn retain_items(
+/// Persist `items` to the durable outbox without touching the network.
+///
+/// Callers that must not lose input when the server is slow or unreachable (the
+/// automatic transcript retain, for example) advance their cursor once this
+/// returns and schedule [`drain_pending`] separately.
+pub fn enqueue_items(
     identity: &ProjectIdentity,
     config: &HindsightConfig,
     items: &[RetainItem],
-) -> Result<(Vec<String>, outbox::OutboxDrainOutcome)> {
+) -> Result<Vec<String>> {
     let scope = HindsightBankScope::resolve(identity, config);
     let api = HindsightApi::from_config(config);
     let outbox = HindsightOutbox::for_destination(api.api_url(), &scope.bank_id)?;
@@ -175,19 +216,41 @@ pub async fn retain_items(
         let ev = outbox.enqueue(&clean, Some(ctx), tags)?;
         ids.push(ev.id);
     }
-    let drain = outbox.drain(&api, &scope.bank_id, false).await?;
+    Ok(ids)
+}
+
+/// Drain this project's durable outbox. Concurrent drainers (other sessions,
+/// other processes) take turns on the destination lock instead of re-sending the
+/// same events; a contended call reports the remaining events as deferred.
+pub async fn drain_pending(identity: &ProjectIdentity, config: &HindsightConfig) -> Result<outbox::OutboxDrainOutcome> {
+    let scope = HindsightBankScope::resolve(identity, config);
+    let api = HindsightApi::from_config(config);
+    let outbox = HindsightOutbox::for_destination(api.api_url(), &scope.bank_id)?;
+    outbox.drain(&api, &scope.bank_id, false).await
+}
+
+/// Enqueue items into the durable outbox and immediately attempt a drain.
+pub async fn retain_items(
+    identity: &ProjectIdentity,
+    config: &HindsightConfig,
+    items: &[RetainItem],
+) -> Result<(Vec<String>, outbox::OutboxDrainOutcome)> {
+    let ids = enqueue_items(identity, config, items)?;
+    let drain = drain_pending(identity, config).await?;
     Ok((ids, drain))
 }
 
 pub async fn recall(identity: &ProjectIdentity, config: &HindsightConfig, query: &str) -> Result<Vec<RecallHit>> {
     let scope = HindsightBankScope::resolve(identity, config);
     let api = HindsightApi::from_config(config);
-    let clipped_query: String = query
-        .trim()
+    // Auto-recall may send recent conversation turns, so strip injected memory
+    // protocol blocks and redact secrets before the query leaves the process.
+    let sanitized_query = redact_memory_secrets(&strip_memory_protocol_tags(query));
+    let clipped_query: String = sanitized_query
         .chars()
         .take(config.recall_max_query_chars.max(64))
         .collect();
-    if clipped_query.is_empty() {
+    if clipped_query.trim().is_empty() {
         return Ok(Vec::new());
     }
     let raw = api
@@ -239,10 +302,12 @@ pub async fn reflect(
 ) -> Result<String> {
     let scope = HindsightBankScope::resolve(identity, config);
     let api = HindsightApi::from_config(config);
+    let query = redact_memory_secrets(&strip_memory_protocol_tags(query));
+    let context = context.map(|text| redact_memory_secrets(&strip_memory_protocol_tags(text)));
     api.reflect(
         &scope.bank_id,
-        query,
-        context,
+        &query,
+        context.as_deref(),
         config.recall_budget,
         &scope.recall_tags,
         scope.recall_tags_match,
@@ -265,9 +330,10 @@ pub async fn stats(identity: &ProjectIdentity, config: &HindsightConfig) -> Resu
         Err(_) => None,
     };
     let msg = format!(
-        "Hindsight stats (bank: {}, scoping: {}):\n- api_url: {}\n- server reachable: {}\n- remote memories: {}\n- outbox pending: {}, quarantined: {}",
+        "Hindsight stats (bank: {}, scoping: {}, project key: {}):\n- api_url: {}\n- server reachable: {}\n- remote memories: {}\n- outbox pending: {}, quarantined: {}",
         scope.bank_id,
         scope.scoping.as_str(),
+        scope.project_key,
         api.api_url(),
         reachable,
         remote_total
@@ -281,6 +347,7 @@ pub async fn stats(identity: &ProjectIdentity, config: &HindsightConfig) -> Resu
             "backend": "hindsight",
             "bank": scope.bank_id,
             "scoping": scope.scoping.as_str(),
+            "project_key": scope.project_key,
             "api_url": api.api_url(),
             "reachable": reachable,
             "remote_total": remote_total,
@@ -301,11 +368,12 @@ pub async fn diagnose(identity: &ProjectIdentity, config: &HindsightConfig) -> R
         Err(err) => (false, Some(redact_memory_secrets(&err.to_string()))),
     };
     let msg = format!(
-        "Hindsight diagnose (bank: {}):\n- api_url: {}\n- token configured: {}\n- scoping: {}\n- reachable: {}\n- outbox dir: {} (pending={}, quarantined={})\n- error: {}",
+        "Hindsight diagnose (bank: {}):\n- api_url: {}\n- token configured: {}\n- scoping: {}\n- project key: {}\n- reachable: {}\n- outbox dir: {} (pending={}, quarantined={})\n- error: {}",
         scope.bank_id,
         api.api_url(),
         config.api_token.as_deref().is_some_and(|t| !t.trim().is_empty()),
         scope.scoping.as_str(),
+        scope.project_key,
         ok,
         outbox.dir().display(),
         counts.pending,
@@ -316,6 +384,7 @@ pub async fn diagnose(identity: &ProjectIdentity, config: &HindsightConfig) -> R
         json!({
             "backend": "hindsight",
             "bank": scope.bank_id,
+            "project_key": scope.project_key,
             "api_url": api.api_url(),
             "reachable": ok,
             "outbox": counts,

@@ -380,11 +380,20 @@ impl Agent {
     }
 
     /// Enable or disable memory features for this session.
+    ///
+    /// A toggle that changes the resolved backend starts the new backend at the
+    /// current end of the conversation: earlier turns were not reached by it, and
+    /// a backend switched off and on again must not retain them.
     pub fn set_memory_enabled(&mut self, enabled: bool) {
+        let previous = self.effective_memory_backend();
+        let position = self.session.active_history_offset() + self.session.active_context().len();
         self.memory_enabled = enabled;
         if !enabled {
             crate::memory::clear_pending_memory(&self.session.id);
         }
+        let memory_on = self.effective_memory_backend() != crate::config::MemoryBackendKind::Off;
+        self.session.record_memory_epoch(position, memory_on, None);
+        self.reset_memory_if_backend_changed(previous, position);
         self.sync_memory_context_registration();
     }
 
@@ -1382,7 +1391,38 @@ impl Agent {
         self.fire_session_lifecycle_hook("session_end", "close");
         // Restore provider_session_id for Claude CLI session resume
         self.provider_session_id = session.provider_session_id.clone();
+        let replaced_session_id = self.session.id.clone();
         self.install_restored_session(session);
+        // The replacement session may live in a different working directory, so
+        // its trusted `.horon/memory.toml` can pin a different backend: the
+        // memory policy and the registered dispatch gate follow it before the
+        // next turn.
+        self.recompute_memory_tool_policy();
+        // Loaded history was already offered to the backend when it happened, so
+        // a resume starts its cursor after that transcript: turns from while
+        // memory was off must not be written by the first turn of the resumed
+        // process, and a cleanly closed session must not import its own history
+        // again. The previous session id is released at the same time.
+        // The restored session starts a new durable epoch at the end of its
+        // loaded history: while memory is off that span keeps future turns out
+        // of a later summary, and while it is on any open span is closed here.
+        self.record_memory_resume_boundary();
+        let config = crate::config::config();
+        let ctx = self.session_memory_context();
+        // A subagent shares its root parent's cursor; a restore of the child
+        // must not move the parent's boundary.
+        if !ctx.is_subagent() && ctx.effective_backend(config).is_pluggable() {
+            let position = self.session.active_history_offset() + self.session.active_context().len();
+            // The first extraction of the restored session must not cite turns
+            // that were entered while memory was off or under the previous
+            // project's backend.
+            self.suppress_previous_memory_context = true;
+            crate::memory_backends::reset_session_memory(&ctx, config, position);
+        }
+        if replaced_session_id != self.session.id {
+            crate::memory_backends::unregister_session_context(&replaced_session_id);
+        }
+        self.sync_memory_context_registration();
         // The replacement session resolves its own allow-list, tiers, and SDK
         // overlay, so the listed-tools index has to be built again with them.
         self.reset_listed_tools_index();

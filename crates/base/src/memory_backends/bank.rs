@@ -75,11 +75,16 @@ pub fn short_sha256(input: &str, hex_len: usize) -> String {
 
 /// Resolve the main checkout root when `start` is inside a git repository or linked worktree.
 fn resolve_primary_git_root(start: &Path) -> Option<PathBuf> {
+    git_layout(start).map(|(root, _)| root)
+}
+
+/// Resolve the checkout root and its common `.git` directory (shared by worktrees).
+fn git_layout(start: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut cursor = Some(start);
     while let Some(dir) = cursor {
         let dot_git = dir.join(".git");
         if dot_git.is_dir() {
-            return Some(dir.to_path_buf());
+            return Some((dir.to_path_buf(), dot_git));
         }
         if dot_git.is_file() {
             if let Ok(text) = std::fs::read_to_string(&dot_git)
@@ -105,7 +110,7 @@ fn resolve_primary_git_root(start: &Path) -> Option<PathBuf> {
                     if let Some(repo_root) = common_git.parent() {
                         let canonical =
                             std::fs::canonicalize(repo_root).unwrap_or_else(|_| normalize_lexical(repo_root));
-                        return Some(canonical);
+                        return Some((canonical.clone(), canonical.join(".git")));
                     }
                 }
                 // Fallback: `<repo>/.git/worktrees/<name>` -> parent of `.git`.
@@ -115,14 +120,79 @@ fn resolve_primary_git_root(start: &Path) -> Option<PathBuf> {
                     && let Some(repo_root) = dot_git_dir.parent()
                 {
                     let canonical = std::fs::canonicalize(repo_root).unwrap_or_else(|_| normalize_lexical(repo_root));
-                    return Some(canonical);
+                    return Some((canonical.clone(), canonical.join(".git")));
                 }
             }
-            return Some(dir.to_path_buf());
+            return Some((dir.to_path_buf(), dir.join(".git")));
         }
         cursor = dir.parent();
     }
     None
+}
+
+/// Stable project key for a checkout's `origin` remote, identical across machines,
+/// clones and worktrees regardless of the transport used to clone it.
+///
+/// Returns `None` when the checkout has no git directory or no `origin` URL; the
+/// caller then falls back to the path-derived [`ProjectIdentity::bank_slug`].
+pub fn git_remote_project_key(primary_root: &Path) -> Option<String> {
+    let (_, common_git) = git_layout(primary_root)?;
+    let config_path = common_git.join("config");
+    let config = match std::fs::read_to_string(&config_path) {
+        Ok(config) => config,
+        Err(err) => {
+            crate::logging::debug(&format!(
+                "memory_backends::bank: cannot read {}: {err}; using the path-derived project key",
+                config_path.display()
+            ));
+            return None;
+        }
+    };
+    let mut in_origin = false;
+    for line in config.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_origin = trimmed.eq_ignore_ascii_case("[remote \"origin\"]");
+            continue;
+        }
+        if in_origin
+            && let Some((key, value)) = trimmed.split_once('=')
+            && key.trim().eq_ignore_ascii_case("url")
+            && let Some(identity) = normalize_git_remote_url(value.trim())
+        {
+            let repo = sanitize_label(identity.rsplit('/').next().unwrap_or(identity.as_str()));
+            return Some(format!("{repo}-{}", short_sha256(&identity, 12)));
+        }
+    }
+    None
+}
+
+/// Normalize a git remote URL to `host/path` so the same repository cloned over
+/// SSH, HTTPS or `git://` resolves to one identity. Local paths return `None`.
+fn normalize_git_remote_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_suffix = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    let authority_path = match without_suffix.split_once("://") {
+        Some((_, rest)) => rest.to_string(),
+        None => match without_suffix.split_once(':') {
+            Some((left, right)) if !left.contains('/') && !left.contains('\\') => format!("{left}/{right}"),
+            _ => without_suffix.to_string(),
+        },
+    };
+    let no_user = authority_path
+        .rsplit_once('@')
+        .map(|(_, rest)| rest)
+        .unwrap_or(authority_path.as_str());
+    let (host, path) = no_user.split_once('/')?;
+    let host = host.split(':').next().unwrap_or(host).trim().to_ascii_lowercase();
+    let path = path.trim_matches('/').trim_end_matches(".git").to_ascii_lowercase();
+    if host.is_empty() || path.is_empty() || host.starts_with('.') || host.starts_with('~') || path.contains('\\') {
+        return None;
+    }
+    Some(format!("{host}/{path}"))
 }
 
 fn normalize_lexical(path: &Path) -> PathBuf {
@@ -153,20 +223,11 @@ pub fn hindsight_outbox_root_dir() -> anyhow::Result<PathBuf> {
 
 /// Atomically write UTF-8 text to `path` via sibling temp file + rename.
 pub fn write_atomic(path: &Path, contents: &str) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     let nonce = uuid::Uuid::new_v4().simple();
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = path.with_file_name(format!(".{file_name}.{nonce}.tmp"));
-    std::fs::write(&tmp, contents.as_bytes())?;
-    if let Err(err) = horon_agent_platform::fs::set_file_permissions_owner_only(&tmp) {
-        crate::logging::debug(&format!(
-            "memory_backends::write_atomic: failed to set 0600 on {}: {err}",
-            tmp.display()
-        ));
-    }
-    std::fs::rename(&tmp, path)?;
+    horon_agent_platform::fs::write_owner_only(&tmp, contents.as_bytes())?;
+    horon_agent_platform::fs::atomic_replace(&tmp, path)?;
     Ok(())
 }
 

@@ -100,15 +100,14 @@ pub(super) async fn maybe_handle_session_admin_command(
         let removed_agent = super::remove_session_entry(sessions, target_id).await;
         remove_session_interrupt_queue(soft_interrupt_queues, target_id).await;
         remove_background_tool_signal(target_id);
-        if let Some(ref agent_arc) = removed_agent {
+        if let Some(agent_arc) = &removed_agent {
             let mut agent = agent_arc.lock().await;
+            // Only the effective wiki backend schedules the wiki extractor;
+            // an explicit `off` must not hand this transcript to it.
+            let transcript = (agent.effective_memory_backend() == crate::config::MemoryBackendKind::Wiki)
+                .then(|| agent.build_transcript_for_extraction());
+            agent.flush_memory_before_close().await;
             agent.mark_closed();
-            let memory_enabled = agent.memory_enabled();
-            let transcript = if memory_enabled {
-                Some(agent.build_transcript_for_extraction())
-            } else {
-                None
-            };
             let sid = target_id.to_string();
             let working_dir = agent.working_dir().map(|dir| dir.to_string());
             drop(agent);

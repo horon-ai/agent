@@ -3,6 +3,7 @@
 pub mod consolidate;
 pub mod recall;
 pub mod schema;
+pub mod static_embed;
 pub mod store;
 
 use crate::config::{MnemopiConfig, ModelRole};
@@ -16,7 +17,7 @@ const MNEMOPI_INSTRUCTIONS: &str = r#"# Memory (Mnemopi)
 You have persistent local SQLite searchable memory (`recall`, `retain`, `reflect`, `memory_edit`, and `read memory://<id>`).
 - `recall` returns clipped previews (500 chars) with entry IDs. Read full entries with `read memory://<id>` (returns YAML frontmatter + full body) before updating.
 - `retain` saves durable project/user memories.
-- `memory_edit` supports `update`, `forget`, and `invalidate` on working/episodic entries (`fact` rows are derived read-only).
+- `memory_edit` supports `update`, `forget`, and `invalidate` on working, episodic, and `fact` entries. Editing or forgetting a working entry also updates or removes the episodic copies promoted from it and the facts and graph links extracted from them; facts carry no tags.
 - Never store secrets, tokens, or passwords."#;
 
 pub fn developer_instructions() -> &'static str {

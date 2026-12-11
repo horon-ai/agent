@@ -8,7 +8,7 @@
 use super::client::{HindsightApi, HindsightHttpError, HindsightRetainPayloadItem};
 use crate::memory_backends::bank::{hindsight_outbox_root_dir, now_unix_secs, short_sha256, write_atomic};
 use crate::memory_backends::redact::redact_memory_secrets;
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -120,7 +120,31 @@ impl HindsightOutbox {
     }
 
     /// Drain ready events in batches of up to 16 grouped by identical tag sets.
+    ///
+    /// Only one drainer per destination runs at a time: sessions and processes
+    /// share the outbox, so a second drainer reports the remaining events as
+    /// deferred instead of sending and deleting the same files concurrently.
+    /// A lock that cannot be taken for any other reason fails the drain and
+    /// leaves the queue untouched, because sending unserialized could duplicate it.
     pub async fn drain(&self, api: &HindsightApi, bank_id: &str, ignore_backoff: bool) -> Result<OutboxDrainOutcome> {
+        let _drain_lock = match self.acquire_drain_lock() {
+            DrainLock::Acquired(file) => file,
+            DrainLock::Contended => {
+                let pending = list_json_files(&self.dir).len();
+                return Ok(OutboxDrainOutcome {
+                    sent: 0,
+                    quarantined: 0,
+                    deferred: pending,
+                    pending_remaining: pending,
+                });
+            }
+            DrainLock::Unavailable(err) => {
+                return Err(anyhow!(
+                    "hindsight outbox drain lock unavailable for {}: {err}",
+                    self.dir.display()
+                ));
+            }
+        };
         let mut outcome = OutboxDrainOutcome::default();
         let now = now_unix_secs();
         self.enforce_caps_and_ttl(now);
@@ -237,6 +261,33 @@ impl HindsightOutbox {
         Ok(outcome)
     }
 
+    fn acquire_drain_lock(&self) -> DrainLock {
+        let path = self.dir.join(".drain.lock");
+        let file = match std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(err) => return DrainLock::Unavailable(err),
+        };
+        match file.try_lock() {
+            Ok(()) => {
+                if let Err(err) = horon_agent_platform::fs::set_file_permissions_owner_only(&path) {
+                    crate::logging::debug(&format!(
+                        "hindsight::outbox: failed setting 0600 on {}: {err}",
+                        path.display()
+                    ));
+                }
+                DrainLock::Acquired(file)
+            }
+            Err(std::fs::TryLockError::WouldBlock) => DrainLock::Contended,
+            Err(std::fs::TryLockError::Error(err)) => DrainLock::Unavailable(err),
+        }
+    }
+
     fn enforce_caps_and_ttl(&self, now: i64) {
         // Expire quarantine entries older than 30 days.
         for path in list_json_files(&self.quarantine_dir) {
@@ -280,6 +331,12 @@ impl HindsightOutbox {
             }
         }
     }
+}
+
+enum DrainLock {
+    Acquired(std::fs::File),
+    Contended,
+    Unavailable(std::io::Error),
 }
 
 fn ensure_private_dir(path: &Path) -> Result<()> {

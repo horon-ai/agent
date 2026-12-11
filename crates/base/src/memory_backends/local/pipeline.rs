@@ -1,6 +1,7 @@
 //! Phase 1 (per-session rollout extraction) and Phase 2 (project consolidation)
 //! pipeline for the `local` memory backend.
 
+use super::session_source::load_session_source;
 use super::storage::{self, Stage1Output};
 use crate::config::{LocalMemoriesConfig, ModelRole};
 use crate::memory_backends::bank::{
@@ -8,12 +9,16 @@ use crate::memory_backends::bank::{
 };
 use crate::memory_backends::llm;
 use crate::memory_backends::redact::{redact_memory_secrets, strip_memory_protocol_tags};
+use crate::message::{ContentBlock, Role};
 use crate::provider::Provider;
-use anyhow::Result;
+use crate::session::StoredMessage;
+use anyhow::{Result, bail};
+use horon_agent_session_store::{SessionPaths, reader};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Semaphore;
 
 #[derive(Debug, Clone, Default)]
@@ -145,6 +150,10 @@ struct SessionCandidate {
     transcript: String,
 }
 
+fn modified_unix_secs(time: SystemTime) -> i64 {
+    time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
 fn collect_candidate_sessions(
     identity: &ProjectIdentity,
     config: &LocalMemoriesConfig,
@@ -153,91 +162,85 @@ fn collect_candidate_sessions(
     max_age_secs: i64,
     min_idle_secs: i64,
 ) -> Vec<SessionCandidate> {
-    let Ok(sessions_dir) = crate::storage::horon_agent_dir().map(|d| d.join("sessions")) else {
+    let Ok(home) = crate::storage::horon_agent_dir() else {
         return Vec::new();
     };
-    let Ok(entries) = std::fs::read_dir(sessions_dir) else {
+    // The session-source reader refuses a symlinked home (macOS `/tmp` and `/var`
+    // are links); the session store already resolves it, so discovery uses the
+    // same root.
+    let home = home.canonicalize().unwrap_or(home);
+    let paths = SessionPaths::new(home.join("sessions"));
+    let Ok(mut sources) = reader::sources(&paths) else {
         return Vec::new();
     };
-    let mut files: Vec<(i64, std::path::PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        let mtime = match entry.metadata().and_then(|m| m.modified()) {
-            Ok(modified) => match modified.duration_since(std::time::UNIX_EPOCH) {
-                Ok(d) => d.as_secs() as i64,
-                Err(_) => 0,
-            },
-            Err(_) => 0,
-        };
-        files.push((mtime, path));
-    }
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    sources.sort_by(|a, b| b.modified.cmp(&a.modified));
 
+    let scan_limit = config.thread_scan_limit.max(1);
     let mut out = Vec::new();
-    for (mtime, path) in files.into_iter().take(config.thread_scan_limit.max(1)) {
-        if max_age_secs > 0 && now.saturating_sub(mtime) > max_age_secs {
+    let mut loaded = 0usize;
+    for source in sources {
+        let updated_unix = modified_unix_secs(source.modified);
+        if max_age_secs > 0 && now.saturating_sub(updated_unix) > max_age_secs {
             continue;
         }
-        if min_idle_secs > 0 && now.saturating_sub(mtime) < min_idle_secs {
+        if min_idle_secs > 0 && now.saturating_sub(updated_unix) < min_idle_secs {
             continue;
         }
-        let Ok(raw) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-            continue;
-        };
-        let Some(session_id) = val.get("id").and_then(|v| v.as_str()) else {
-            continue;
-        };
+        let session_id = source.session_id.as_str();
         if exclude_session_id.is_some_and(|ex| ex == session_id) {
             continue;
         }
-        if val.get("parent_id").and_then(|v| v.as_str()).is_some() {
+        if loaded >= scan_limit {
+            break;
+        }
+        loaded += 1;
+        let Some((parent_id, working_dir, messages)) = load_session_source(&home, &source) else {
+            continue;
+        };
+        if parent_id.is_some() {
             continue;
         }
-        let working_dir = val.get("working_dir").and_then(|v| v.as_str());
-        let sess_identity = ProjectIdentity::from_working_dir(working_dir);
+        let sess_identity = ProjectIdentity::from_working_dir(working_dir.as_deref());
         if sess_identity.bank_slug != identity.bank_slug {
             continue;
         }
-        let transcript = extract_session_transcript(&val, config.phase1_input_token_limit);
+        let transcript = extract_session_transcript(&messages, stage1_token_budget(config));
         if transcript.len() < 40 {
             continue;
         }
         out.push(SessionCandidate {
             session_id: session_id.to_string(),
-            updated_unix: mtime,
+            updated_unix,
             transcript,
         });
     }
     out
 }
 
-fn extract_session_transcript(session_json: &serde_json::Value, token_limit: usize) -> String {
-    let Some(messages) = session_json.get("messages").and_then(|m| m.as_array()) else {
-        return String::new();
+/// Token budget sent to Phase 1: the configured slice of the rollout payload.
+fn stage1_token_budget(config: &LocalMemoriesConfig) -> usize {
+    let percent = if config.rollout_payload_percent.is_finite() {
+        config.rollout_payload_percent.clamp(0.05, 1.0)
+    } else {
+        1.0
     };
+    ((config.phase1_input_token_limit as f64 * percent).round() as usize).max(512)
+}
+
+fn extract_session_transcript(messages: &[StoredMessage], token_limit: usize) -> String {
     let mut buf = String::new();
     for msg in messages {
-        let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("unknown");
-        if !matches!(role, "user" | "assistant") {
-            continue;
-        }
+        let role = match &msg.role {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        };
         let mut text = String::new();
-        if let Some(s) = msg.get("content").and_then(|c| c.as_str()) {
-            text.push_str(s);
-        } else if let Some(blocks) = msg.get("content").and_then(|c| c.as_array()) {
-            for block in blocks {
-                if let Some(t) = block.get("text").and_then(|t| t.as_str()) {
-                    if !text.is_empty() {
-                        text.push('\n');
-                    }
-                    text.push_str(t);
+        for block in &msg.content {
+            if let ContentBlock::Text { text: block_text, .. } = block {
+                if !text.is_empty() {
+                    text.push('\n');
                 }
+                text.push_str(block_text);
             }
         }
         let clean = strip_memory_protocol_tags(&text);
@@ -272,11 +275,32 @@ async fn run_stage1_one(
         return Ok(false);
     }
 
+    // Keep the claim alive while the model runs so a slow completion cannot expire
+    // the lease and let a second worker summarize the same session.
+    let hb_db = db_path.to_path_buf();
+    let hb_id = cand.session_id.clone();
+    let hb_owner = lease_owner.clone();
+    let hb_lease_secs = config.stage1_lease_seconds.max(15);
+    let hb_interval = (hb_lease_secs / 3).clamp(5, 60);
+    let hb_task = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(hb_interval));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            if let Ok(conn) = storage::open_coordinator_db(&hb_db)
+                && let Err(err) = storage::heartbeat_stage1_lease(&conn, &hb_id, &hb_owner, hb_lease_secs)
+            {
+                crate::logging::debug(&format!("local::stage1 heartbeat failed: {err}"));
+            }
+        }
+    });
+
     let prompt = format!("Session ID: {}\n\nTranscript:\n{}", cand.session_id, cand.transcript);
     let completion = match provider_override {
         Some(provider) => llm::complete_text_with_provider(provider, PHASE1_SYSTEM, &prompt).await,
-        None => llm::complete_text(None, ModelRole::Default, PHASE1_SYSTEM, &prompt).await,
+        None => llm::complete_text(config.model.as_deref(), ModelRole::Default, PHASE1_SYSTEM, &prompt).await,
     };
+    hb_task.abort();
 
     let raw_text = match completion {
         Ok(text) => text,
@@ -398,7 +422,7 @@ async fn run_phase2(
 
     let completion = match provider_override {
         Some(provider) => llm::complete_text_with_provider(provider, PHASE2_SYSTEM, &prompt).await,
-        None => llm::complete_text(None, ModelRole::Aux, PHASE2_SYSTEM, &prompt).await,
+        None => llm::complete_text(config.model.as_deref(), ModelRole::Aux, PHASE2_SYSTEM, &prompt).await,
     };
     hb_task.abort();
 
@@ -439,9 +463,36 @@ async fn run_phase2(
             }
         };
 
-    std::fs::create_dir_all(project_dir)?;
     let memory_md = redact_memory_secrets(parsed.memory_md.trim());
     let summary_md = redact_memory_secrets(parsed.memory_summary.trim());
+    let mut generated_skills: Vec<(String, String)> = Vec::new();
+    for skill in &parsed.skills {
+        let name = sanitize_label(&skill.name);
+        let body = redact_memory_secrets(skill.content.trim());
+        if !name.is_empty() && !body.is_empty() {
+            generated_skills.push((name, body));
+        }
+    }
+
+    // A model response with no durable content would otherwise overwrite consolidated
+    // memory with nothing. Preserve the previous knowledge and surface the failure.
+    if memory_md.is_empty() && summary_md.is_empty() && generated_skills.is_empty() {
+        let reason = "local::phase2: refusing to overwrite local memory with an empty regeneration";
+        if let Ok(conn) = storage::open_coordinator_db(db_path)
+            && let Err(fail_err) = storage::fail_phase2_lease(
+                &conn,
+                &identity.bank_slug,
+                &lease_owner,
+                config.phase2_retry_delay_seconds,
+                reason,
+            )
+        {
+            crate::logging::warn(&format!("local::phase2: fail_phase2_lease error: {fail_err}"));
+        }
+        bail!("{reason}");
+    }
+
+    std::fs::create_dir_all(project_dir)?;
     if !memory_md.is_empty() {
         write_atomic(&project_dir.join("MEMORY.md"), &format!("{memory_md}\n"))?;
     }
@@ -450,21 +501,19 @@ async fn run_phase2(
     }
 
     // Write generated skills and prune stale skill folders while preserving learned.md.
+    // With no generated skills the previous set stays; an empty regeneration must not
+    // erase knowledge the project already holds.
     let skills_root = project_dir.join("skills");
     let mut keep_dirs = HashSet::new();
     let mut skills_written = 0usize;
-    for skill in &parsed.skills {
-        let name = sanitize_label(&skill.name);
-        let body = redact_memory_secrets(skill.content.trim());
-        if name.is_empty() || body.is_empty() {
-            continue;
-        }
+    for (name, body) in &generated_skills {
         keep_dirs.insert(name.clone());
-        let skill_file = skills_root.join(&name).join("SKILL.md");
+        let skill_file = skills_root.join(name).join("SKILL.md");
         write_atomic(&skill_file, &format!("{body}\n"))?;
         skills_written += 1;
     }
-    if skills_root.is_dir()
+    if !generated_skills.is_empty()
+        && skills_root.is_dir()
         && let Ok(entries) = std::fs::read_dir(&skills_root)
     {
         for entry in entries.flatten() {

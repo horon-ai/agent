@@ -131,7 +131,8 @@ fn camel_case_and_snake_case_config_aliases_parse_identically() {
             "globalScope": true,
             "retainMode": "last-turn",
             "recallBudget": "high",
-            "mentalModelMaxTokens": 99999
+            "mentalModelMaxTokens": 99999,
+            "projectIds": { "agent-0123456789ab": "team-agent" }
         }"#,
     )
     .expect("hindsight camelCase parses");
@@ -141,6 +142,10 @@ fn camel_case_and_snake_case_config_aliases_parse_identically() {
     assert_eq!(hs.retain_mode, HindsightRetainMode::LastTurn);
     assert_eq!(hs.recall_budget, HindsightBudget::High);
     assert_eq!(hs.effective_mental_model_max_tokens(), 8192);
+    assert_eq!(
+        hs.project_ids.get("agent-0123456789ab").map(String::as_str),
+        Some("team-agent")
+    );
     assert!(AutoLearnConfig::default().enabled);
 }
 
@@ -149,7 +154,7 @@ fn backend_agent_tools_matrix_matches_omp_contract() {
     assert!(MemoryBackendKind::Off.agent_tools(true).is_empty());
     assert!(MemoryBackendKind::Sharpshooter.agent_tools(true).is_empty());
     assert!(MemoryBackendKind::Wiki.agent_tools(true).is_empty());
-    assert_eq!(MemoryBackendKind::Local.agent_tools(true), &["learn"]);
+    assert!(MemoryBackendKind::Local.agent_tools(true).is_empty());
     assert!(MemoryBackendKind::Local.agent_tools(false).is_empty());
     assert_eq!(
         MemoryBackendKind::Mnemopi.agent_tools(true),

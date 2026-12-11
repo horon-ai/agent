@@ -161,6 +161,17 @@ pub fn complete_stage1_output(conn: &Connection, output: &Stage1Output, lease_ow
     Ok(())
 }
 
+/// Extend a live Stage 1 claim so a long model call keeps ownership.
+pub fn heartbeat_stage1_lease(conn: &Connection, thread_id: &str, lease_owner: &str, lease_seconds: u64) -> Result<()> {
+    let now = now_unix_secs();
+    let expires = now.saturating_add(lease_seconds as i64);
+    conn.execute(
+        "UPDATE threads SET lease_expires_at = ?3 WHERE thread_id = ?1 AND lease_owner = ?2",
+        params![thread_id, lease_owner, expires],
+    )?;
+    Ok(())
+}
+
 pub fn fail_stage1_lease(
     conn: &Connection,
     thread_id: &str,

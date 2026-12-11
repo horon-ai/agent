@@ -7,9 +7,100 @@ use crate::memory_backends::{self, SessionMemoryContext};
 use crate::message::{ContentBlock, Message, Role};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 const PLUGGABLE_MEMORY_TOOLS: [&str; 5] = ["retain", "recall", "reflect", "memory_edit", "learn"];
+const WIKI_MEMORY_TOOL: &str = "memory";
+
+/// The caller's own tool policy before the active memory backend adjusts it.
+///
+/// Every backend switch recomputes only the memory tool names from this
+/// snapshot, so returning to `wiki` restores exactly the caller's list, a
+/// backend can never widen a restricted list, and a caller's `[tools] disabled`
+/// entry always wins over a backend that supports the tool. Tools installed
+/// later in the session (a child's `yield`) are outside these names and stay
+/// untouched.
+#[derive(Debug, Clone, Default)]
+pub(super) struct MemoryToolPolicyBaseline {
+    allowed: Option<HashSet<String>>,
+    disabled: HashSet<String>,
+    /// The untouched default `core` surface. Its backend tools join the open
+    /// surface the way `irc` and `checkpoint` do; an explicit allow-list, an
+    /// editor/SDK profile, and a narrowed child list are intersected instead
+    /// and stay exactly as written.
+    join_default_surface: bool,
+}
+
+impl MemoryToolPolicyBaseline {
+    pub(super) fn new(
+        allowed: &Option<HashSet<String>>,
+        disabled: &HashSet<String>,
+        join_default_surface: bool,
+    ) -> Self {
+        Self {
+            allowed: allowed.clone(),
+            disabled: disabled.clone(),
+            join_default_surface,
+        }
+    }
+
+    /// Write the active backend's memory surface over the live policy.
+    pub(super) fn apply(
+        &self,
+        backend: MemoryBackendKind,
+        autolearn_enabled: bool,
+        allowed: &mut Option<HashSet<String>>,
+        disabled: &mut HashSet<String>,
+        load_tiers: &mut crate::config::ToolLoadTiers,
+    ) {
+        let supported = backend.agent_tools(autolearn_enabled);
+        self.apply_name(
+            WIKI_MEMORY_TOOL,
+            backend == MemoryBackendKind::Wiki,
+            false,
+            allowed,
+            disabled,
+        );
+        for name in PLUGGABLE_MEMORY_TOOLS {
+            self.apply_name(name, supported.contains(&name), true, allowed, disabled);
+        }
+        for &name in supported {
+            if tool_is_callable(name, allowed, disabled) {
+                load_tiers.force_essential(name);
+            }
+        }
+    }
+
+    fn apply_name(
+        &self,
+        name: &str,
+        supported: bool,
+        joins_default_surface: bool,
+        allowed: &mut Option<HashSet<String>>,
+        disabled: &mut HashSet<String>,
+    ) {
+        let caller_denies = self.disabled.contains(name);
+        let caller_allows = self.allowed.as_ref().is_none_or(|set| set.contains(name));
+        let permitted =
+            supported && !caller_denies && (caller_allows || (joins_default_surface && self.join_default_surface));
+        if permitted {
+            if let Some(set) = allowed.as_mut() {
+                set.insert(name.to_string());
+            }
+            disabled.remove(name);
+        } else {
+            if let Some(set) = allowed.as_mut() {
+                set.remove(name);
+            }
+            disabled.insert(name.to_string());
+        }
+    }
+}
+
+fn tool_is_callable(name: &str, allowed: &Option<HashSet<String>>, disabled: &HashSet<String>) -> bool {
+    !disabled.contains(name) && allowed.as_ref().is_none_or(|set| set.contains(name))
+}
 
 impl Agent {
     /// Build this session's current [`SessionMemoryContext`].
@@ -26,7 +117,11 @@ impl Agent {
             is_protocol_mode,
             memory_enabled: self.memory_enabled,
             backend_override: self.memory_backend_override,
-            ephemeral: self.session.is_debug || self.closes_after_run,
+            // A one-shot `run` is an ordinary persisted session: it recalls,
+            // retains, and flushes at close like any other. A debug session and
+            // a `--no-session` (memory-only) run keep no transcript at all, so
+            // they stay excluded.
+            ephemeral: self.session.is_debug || self.session.is_memory_only(),
         }
     }
 
@@ -44,9 +139,199 @@ impl Agent {
 
     /// Override the memory backend for this session at runtime.
     pub async fn set_memory_backend_override(&mut self, backend: Option<MemoryBackendKind>) {
+        let previous = self.effective_memory_backend();
+        let position = self.session.active_history_offset() + self.session.active_context().len();
         self.memory_backend_override = backend;
+        self.reset_memory_if_backend_changed(previous, position);
         self.sync_memory_context_registration();
         self.sync_memory_backend_tools().await;
+    }
+
+    /// Apply the protocol memory policy an attaching ACP or RPC client states.
+    ///
+    /// The daemon's own process may have been started interactively, so its
+    /// environment does not carry the protocol default. Taking the mode from the
+    /// subscription makes this session resolve memory as the connecting client
+    /// asked, and recomputes the tool surface when the policy actually changes.
+    pub async fn apply_protocol_memory_mode(&mut self, is_protocol_mode: bool) {
+        if self.is_protocol_mode == is_protocol_mode {
+            return;
+        }
+        let previous = self.effective_memory_backend();
+        let position = self.session.active_history_offset() + self.session.active_context().len();
+        self.set_protocol_mode(is_protocol_mode);
+        self.reset_memory_if_backend_changed(previous, position);
+        self.sync_memory_backend_tools().await;
+    }
+
+    /// Adopt a client-reported working directory and move this session's memory
+    /// surface to the project that directory names.
+    ///
+    /// A resubscribe can point one session at another project. Turns not yet
+    /// written are flushed to the old project first, then its sharpshooter
+    /// session and per-session state end. The new project's retention cursor
+    /// starts at the end of the current transcript and its tool policy and
+    /// registry follow the new directory's trusted `.horon/memory.toml`, so the
+    /// earlier conversation stays in the old project.
+    pub async fn apply_working_dir_change(&mut self, dir: &str) {
+        if self.session.working_dir.as_deref() == Some(dir) {
+            return;
+        }
+        let config = crate::config::config();
+        let position = self.session.active_history_offset() + self.session.active_context().len();
+        // The still-registered context names the old project, so this flush and
+        // the release below settle the old project before the switch.
+        self.flush_memory_before_close().await;
+        memory_backends::unregister_session_context(&self.session.id);
+        self.set_working_dir(dir);
+        self.refresh_static_prompt_sources();
+        let ctx = self.session_memory_context();
+        // The move starts the new project's epoch here; turns after it belong to
+        // the new directory and the old project keeps the earlier history.
+        let memory_on = ctx.effective_backend(config) != MemoryBackendKind::Off;
+        self.session.record_memory_epoch(position, memory_on, Some(dir));
+        // The new project's first extraction must not cite the old project.
+        self.suppress_previous_memory_context = true;
+        memory_backends::reset_session_memory(&ctx, config, position);
+        crate::memory::clear_pending_memory(&self.session.id);
+        self.sync_memory_context_registration();
+        self.sync_memory_backend_tools().await;
+    }
+
+    /// Switch this session's backend and enable flag as one transition, so the
+    /// previous backend's state is dropped exactly once when it changes.
+    ///
+    /// Selecting `off` stops memory without forgetting the last backend: an
+    /// explicit enable restores it instead of staying off.
+    async fn apply_memory_backend_selection(&mut self, kind: MemoryBackendKind) {
+        let previous = self.effective_memory_backend();
+        let position = self.session.active_history_offset() + self.session.active_context().len();
+        self.memory_enabled = kind != MemoryBackendKind::Off;
+        if kind == MemoryBackendKind::Off {
+            crate::memory::clear_pending_memory(&self.session.id);
+        } else {
+            self.memory_backend_override = Some(kind);
+        }
+        let memory_on = self.effective_memory_backend() != MemoryBackendKind::Off;
+        self.session.record_memory_epoch(position, memory_on, None);
+        self.reset_memory_if_backend_changed(previous, position);
+        self.sync_memory_context_registration();
+        self.sync_memory_backend_tools().await;
+    }
+
+    /// Turn this session's memory on, restoring a backend that is actually on.
+    ///
+    /// An explicit enable is the user's choice, so it must not leave the session
+    /// at `enabled = true` while the resolved backend stays `off`. A fresh home,
+    /// an explicit `[memory] backend = "off"`, a protocol opt-in rule, and a
+    /// disabled feature switch all resolve to `off`; the last selected backend
+    /// is restored first, then the configured backend and the Local opt-in, and
+    /// with no selection or setting the session uses `wiki`. The fallback is
+    /// pinned as this session's override so the next resolution cannot slip back
+    /// to `off`.
+    pub async fn enable_memory(&mut self) -> MemoryBackendKind {
+        let previous = self.effective_memory_backend();
+        self.memory_enabled = true;
+        let resolved = self.effective_memory_backend();
+        let config = crate::config::config();
+        let position = self.session.active_history_offset() + self.session.active_context().len();
+        // Enabling ends any open off span at this boundary; turns after it are
+        // part of the selected store.
+        self.session.record_memory_epoch(position, true, None);
+        if previous == MemoryBackendKind::Off && resolved != MemoryBackendKind::Off {
+            // Turns while memory was off are not part of the selected store.
+            self.suppress_previous_memory_context = true;
+            memory_backends::reset_session_memory(&self.session_memory_context(), config, position);
+        }
+        if resolved != MemoryBackendKind::Off {
+            self.sync_memory_context_registration();
+            self.sync_memory_backend_tools().await;
+            return resolved;
+        }
+        let fallback = self
+            .memory_backend_override
+            .filter(|kind| *kind != MemoryBackendKind::Off)
+            .or_else(|| config.memory.backend.filter(|kind| *kind != MemoryBackendKind::Off))
+            .or_else(|| (config.memories.enabled == Some(true)).then_some(MemoryBackendKind::Local))
+            .unwrap_or(MemoryBackendKind::Wiki);
+        self.memory_backend_override = Some(fallback);
+        self.reset_memory_if_backend_changed(resolved, position);
+        self.sync_memory_context_registration();
+        self.sync_memory_backend_tools().await;
+        fallback
+    }
+
+    /// Record the memory switch state and the project epoch at the boundary
+    /// between a stored transcript and the turns this process runs.
+    ///
+    /// Called on a restore and on a headless recovery. A session saved before
+    /// epochs existed keeps its empty `working_dir_epochs` so Local's raw-metadata
+    /// fallback still sees the whole session; its memory switch state is still
+    /// recorded. A subagent is not summarized by Local and shares its root's
+    /// cursor, so it records nothing.
+    pub(crate) fn record_memory_resume_boundary(&mut self) {
+        let ctx = self.session_memory_context();
+        if ctx.is_subagent() {
+            return;
+        }
+        let position = self.session.history_end_position();
+        let memory_on = ctx.effective_backend(crate::config::config()) != MemoryBackendKind::Off;
+        self.session.record_memory_epoch(position, memory_on, None);
+        if !self.session.working_dir_epochs().is_empty() {
+            let dir = self.session.working_dir.clone();
+            if let Some(dir) = dir.as_deref() {
+                self.session.record_working_dir_epoch(position, dir);
+            }
+        }
+    }
+
+    /// Mark the end of the stored transcript as a memory restart boundary.
+    ///
+    /// A runtime that rebuilds an Agent around an already-stored session (a
+    /// headless recovery) starts with no resident cursor. Without this, the
+    /// first auto-retain would import the stored history again and the first
+    /// extraction would cite turns from before the restart. A subagent shares
+    /// its root parent's cursor and must not move it.
+    pub(crate) fn mark_memory_restart_boundary(&mut self) {
+        self.record_memory_resume_boundary();
+        let config = crate::config::config();
+        let ctx = self.session_memory_context();
+        if ctx.is_subagent() || !ctx.effective_backend(config).is_pluggable() {
+            return;
+        }
+        let position = self.session.active_history_offset() + self.session.active_context().len();
+        self.suppress_previous_memory_context = true;
+        memory_backends::reset_session_memory(&ctx, config, position);
+    }
+
+    /// Drop the previous backend's per-session state when a switch moves the
+    /// session to a different backend, so the next turn starts a fresh recall
+    /// and only turns after the switch are retained.
+    pub(super) fn reset_memory_if_backend_changed(&mut self, previous: MemoryBackendKind, position: usize) {
+        let config = crate::config::config();
+        let ctx = self.session_memory_context();
+        if ctx.effective_backend(config) == previous {
+            return;
+        }
+        // The first extraction after the change must not reference turns from
+        // the previous backend, store, or project.
+        self.suppress_previous_memory_context = true;
+        memory_backends::reset_session_memory(&ctx, config, position);
+    }
+
+    /// Flush unretained turns to the active backend and release this session's
+    /// registered memory context at a real close (not a reconnect grace).
+    ///
+    /// The flush future is built (and therefore captures the current cursor)
+    /// before the context is unregistered, so the background write still
+    /// acknowledges this close instead of starting from an empty cursor.
+    pub(crate) fn finish_memory_session(&self) {
+        let config = crate::config::config();
+        let ctx = self.session_memory_context();
+        if ctx.effective_backend(config).is_pluggable() {
+            self.spawn_memory_compaction_flush();
+        }
+        memory_backends::unregister_session_context(&ctx.session_id);
     }
 
     /// Register this session's memory context so tool invocations and `read memory://`
@@ -58,45 +343,48 @@ impl Agent {
         memory_backends::start_session(&ctx, config);
     }
 
-    /// Synchronize the registry and session tool allow-list with the active memory backend.
+    /// Synchronize the registry, the session allow-list, and the registered
+    /// dispatch policy with the active memory backend.
     ///
-    /// Leaves the default `Wiki` surface completely untouched so `CORE_TOOLS` and
-    /// `CORE_DISCOVERABLE_TOOLS` invariants stay unchanged.
+    /// The memory names are recomputed from the caller's own policy, so the
+    /// default `core` surface gains the backend's tools while a restricted
+    /// list, an editor/SDK profile, and a child's narrowed list keep only the
+    /// intersection, and switching back to `wiki` restores `memory`.
     pub async fn sync_memory_backend_tools(&mut self) {
+        let backend = self.recompute_memory_tool_policy();
+        let autolearn = crate::config::config().autolearn.enabled;
+        self.registry.sync_memory_backend_tools(backend, autolearn).await;
+    }
+
+    /// Recompute the memory tool policy and register it for dispatch.
+    ///
+    /// Resolves the backend through the session context, so the working
+    /// directory's trusted `.horon/memory.toml` is honored. Split from the
+    /// registry sync for callers that cannot await (a session restore) and
+    /// still need the advertised surface and the dispatch policy to agree.
+    ///
+    /// The returned registration owns the policy entry: binding it replaces
+    /// this Agent's earlier entry, and dropping it on the spot would delete the
+    /// policy the dispatcher reads for this session.
+    pub(crate) fn recompute_memory_tool_policy(&mut self) -> MemoryBackendKind {
         let config = crate::config::config();
         let backend = self.effective_memory_backend();
-        let autolearn = config.autolearn.enabled;
-        self.registry.sync_memory_backend_tools(backend, autolearn).await;
-        if backend == MemoryBackendKind::Wiki {
-            return;
-        }
-        let wanted = backend.agent_tools(autolearn);
-        if let Some(allowed) = self.allowed_tools.as_mut() {
-            allowed.remove("memory");
-            for name in PLUGGABLE_MEMORY_TOOLS {
-                if wanted.contains(&name) {
-                    allowed.insert(name.to_string());
-                } else {
-                    allowed.remove(name);
-                }
-            }
-        }
-        self.disabled_tools.insert("memory".to_string());
-        for name in PLUGGABLE_MEMORY_TOOLS {
-            if wanted.contains(&name) {
-                self.disabled_tools.remove(name);
-                self.load_tiers.force_essential(name);
-            } else {
-                self.disabled_tools.insert(name.to_string());
-            }
-        }
-        crate::tool::register_session_tool_policy(
+        let baseline = self.memory_tool_policy.clone();
+        baseline.apply(
+            backend,
+            config.autolearn.enabled,
+            &mut self.allowed_tools,
+            &mut self.disabled_tools,
+            &mut self.load_tiers,
+        );
+        self._tool_policy_registration = crate::tool::register_session_tool_policy(
             &self.session.id,
             self.allowed_tools.clone(),
             self.disabled_tools.clone(),
         );
         crate::tool::register_session_load_tiers(&self.session.id, self.load_tiers.clone());
         self.locked_tools = None;
+        backend
     }
 
     /// Prepare this turn's memory guidance payload.
@@ -127,7 +415,11 @@ impl Agent {
                 let mut recalled_ids = Vec::new();
                 let mut recalled_count = 1usize;
                 if fresh_user_turn {
-                    let (current_user, prev_user, prev_assistant) = extract_recent_turn_texts(messages);
+                    let (current_user, mut prev_user, mut prev_assistant) = extract_recent_turn_texts(messages);
+                    if current_user.is_some() && std::mem::take(&mut self.suppress_previous_memory_context) {
+                        prev_user = None;
+                        prev_assistant = None;
+                    }
                     if let Some(prompt) = current_user.as_deref() {
                         memory_backends::on_user_prompt(
                             &ctx,
@@ -136,7 +428,11 @@ impl Agent {
                             prev_user.as_deref(),
                             prev_assistant.as_deref(),
                         );
-                        let (recalled, reminder) = memory_backends::prepare_turn_memory(&ctx, config, prompt).await;
+                        let (recalled, reminder) =
+                            memory_backends::prepare_turn_memory_with_context(&ctx, config, prompt, |turns| {
+                                recent_recall_query(messages, turns)
+                            })
+                            .await;
                         if let Some((_, count, ids)) = recalled {
                             recalled_count = count.max(1);
                             recalled_ids = ids;
@@ -192,8 +488,31 @@ impl Agent {
         memory_backends::on_session_end_or_compaction(&ctx, config, &pairs).await;
     }
 
+    /// Await the pending flush for the active pluggable backend.
+    ///
+    /// A real close uses this so the last turns are durable before the session
+    /// entry and its registration disappear; a compaction keeps using the
+    /// background form. `horon-agent run` awaits it before its own close, since
+    /// a process that exits after the turn would otherwise drop the flush.
+    pub async fn flush_memory_before_close(&self) {
+        let config = crate::config::config();
+        let ctx = self.session_memory_context();
+        if !ctx.effective_backend(config).is_pluggable() {
+            return;
+        }
+        let pairs = self.collect_plain_transcript_pairs();
+        if pairs.is_empty() {
+            return;
+        }
+        memory_backends::pending_session_flush(ctx, config, pairs).await;
+    }
+
     /// Snapshot the current transcript and flush it to the active pluggable backend in the
     /// background before compaction drops earlier messages from the active window.
+    ///
+    /// The flush future is built before the task is spawned, so it captures this
+    /// turn's cursor synchronously: a task that starts late after the session was
+    /// unregistered still writes the snapshot it took, never a fresh empty cursor.
     pub(super) fn spawn_memory_compaction_flush(&self) {
         let config = crate::config::config();
         let ctx = self.session_memory_context();
@@ -205,16 +524,14 @@ impl Agent {
             return;
         }
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let config = config.clone();
-            handle.spawn(async move {
-                memory_backends::on_session_end_or_compaction(&ctx, &config, &pairs).await;
-            });
+            let flush = memory_backends::pending_session_flush(ctx, config, pairs);
+            handle.spawn(flush);
         }
     }
 
-    fn collect_plain_transcript_pairs(&self) -> Vec<(String, String)> {
+    pub(super) fn collect_plain_transcript_pairs(&self) -> Vec<memory_backends::RetentionEntry> {
         let mut out = Vec::new();
-        for msg in self.session.active_context() {
+        for (index, msg) in self.session.active_context().iter().enumerate() {
             let role = match msg.role {
                 Role::User => "user",
                 Role::Assistant => "assistant",
@@ -232,7 +549,11 @@ impl Agent {
                 }
             }
             if !text.trim().is_empty() {
-                out.push((role.to_string(), text));
+                out.push(memory_backends::RetentionEntry {
+                    position: self.session.active_history_offset() + index,
+                    role,
+                    text,
+                });
             }
         }
         out
@@ -260,9 +581,7 @@ impl Agent {
                 return Ok((data, msg));
             }
             Some("on") | Some("enable") => {
-                self.set_memory_enabled(true);
-                self.sync_memory_backend_tools().await;
-                let backend = self.effective_memory_backend();
+                let backend = self.enable_memory().await;
                 return Ok((
                     json!({
                         "enabled": true,
@@ -288,9 +607,13 @@ impl Agent {
             }
             Some("toggle") => {
                 let next = !self.memory_enabled();
-                self.set_memory_enabled(next);
-                self.sync_memory_backend_tools().await;
-                let backend = self.effective_memory_backend();
+                let backend = if next {
+                    self.enable_memory().await
+                } else {
+                    self.set_memory_enabled(false);
+                    self.sync_memory_backend_tools().await;
+                    MemoryBackendKind::Off
+                };
                 return Ok((
                     json!({
                         "enabled": next,
@@ -306,6 +629,13 @@ impl Agent {
                 ));
             }
             Some("extract") => {
+                let backend = self.effective_memory_backend();
+                if backend != MemoryBackendKind::Wiki {
+                    bail!(
+                        "`/memory extract` is only available for the wiki backend (active: '{}'); no wiki sidecar receives this conversation.",
+                        backend.as_str()
+                    );
+                }
                 if !self.memory_enabled() {
                     bail!("Memory is disabled for this session");
                 }
@@ -352,8 +682,7 @@ impl Agent {
                 if persist {
                     crate::config::Config::set_memory_backend(Some(kind))?;
                 }
-                self.memory_enabled = kind != MemoryBackendKind::Off;
-                self.set_memory_backend_override(Some(kind)).await;
+                self.apply_memory_backend_selection(kind).await;
                 return Ok((
                     json!({
                         "backend": kind.as_str(),
@@ -408,6 +737,33 @@ impl Agent {
         }
         Ok((reply.data, reply.message))
     }
+}
+
+fn recent_recall_query(messages: &[Message], turns: usize) -> Option<String> {
+    let mut users = 0;
+    let mut text = Vec::new();
+    // Both backends clip the query from the end. Give the active prompt first.
+    for message in messages.iter().rev() {
+        let prior_len = text.len();
+        for block in &message.content {
+            if let ContentBlock::Text { text: body, .. } = block {
+                let body = body.trim();
+                if !body.is_empty() && !body.starts_with("<system-reminder>") {
+                    text.push(body);
+                }
+            }
+        }
+        if message.role == Role::User && text.len() > prior_len {
+            users += 1;
+            if users == turns {
+                break;
+            }
+        }
+    }
+    if users < 2 {
+        return None;
+    }
+    Some(text.join("\n"))
 }
 
 fn extract_recent_turn_texts(messages: &[Message]) -> (Option<String>, Option<String>, Option<String>) {

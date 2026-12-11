@@ -6,6 +6,7 @@
 //! from `omp.sh/docs/memory` pass `Config::check_strict()` without edits.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Selectable memory backend identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -54,14 +55,7 @@ impl MemoryBackendKind {
     /// is selected, and dynamically exposes only the active backend's tools.
     pub fn agent_tools(self, autolearn_enabled: bool) -> &'static [&'static str] {
         match self {
-            Self::Off | Self::Sharpshooter | Self::Wiki => &[],
-            Self::Local => {
-                if autolearn_enabled {
-                    &["learn"]
-                } else {
-                    &[]
-                }
-            }
+            Self::Off | Self::Sharpshooter | Self::Local | Self::Wiki => &[],
             Self::Mnemopi => {
                 if autolearn_enabled {
                     &["recall", "retain", "reflect", "memory_edit", "learn"]
@@ -356,6 +350,10 @@ pub struct LocalMemoriesConfig {
     /// Earlier opt-in flag (`[memories] enabled = true` resolves to `memory.backend = "local"` when unset).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Optional model override (`"aux"`, `"smol"`, `"default"`, or `<model>`).
+    /// Unset uses `ModelRole::Default` for Phase 1 and `ModelRole::Aux` for Phase 2.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(alias = "maxRolloutAgeDays")]
     pub max_rollout_age_days: u64,
     #[serde(alias = "minRolloutIdleHours")]
@@ -392,6 +390,7 @@ impl Default for LocalMemoriesConfig {
     fn default() -> Self {
         Self {
             enabled: None,
+            model: None,
             max_rollout_age_days: 30,
             min_rollout_idle_hours: 12,
             max_rollouts_per_startup: 64,
@@ -511,6 +510,12 @@ pub struct HindsightConfig {
     pub bank_id: Option<String>,
     #[serde(alias = "bankIdPrefix", skip_serializing_if = "Option::is_none")]
     pub bank_id_prefix: Option<String>,
+    /// Explicit project identifier keyed by the project's resolved default key
+    /// (shown by `/memory stats`). An entry replaces the default tag/bank suffix
+    /// for that one project, which is how a team shares one bank across devices
+    /// or reconnects memories written under an older folder-name scope.
+    #[serde(default, alias = "projectIds", skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_ids: BTreeMap<String, String>,
     pub scoping: HindsightScoping,
     #[serde(alias = "globalScope")]
     pub global_scope: bool,
@@ -568,6 +573,7 @@ impl Default for HindsightConfig {
             api_token: None,
             bank_id: None,
             bank_id_prefix: None,
+            project_ids: BTreeMap::new(),
             scoping: HindsightScoping::PerProjectTagged,
             global_scope: false,
             bank_mission: None,

@@ -554,6 +554,36 @@ pub const REGISTRY: &[SettingSpec] = &[
     },
 ];
 
+/// The tab whose values the daemon owns.
+///
+/// These rows are not read from `tui.toml` and a confirmed value is not written
+/// there: the client asks the daemon to change them, and the daemon reports the
+/// value back on its settings request. They are listed apart from [`REGISTRY`]
+/// so the loader never resolves them from a client file and a client file can
+/// never pin a value the daemon did not apply.
+pub const MEMORY_TAB: &str = "Memory";
+
+const MEMORY_BACKENDS: &[&str] = &["off", "sharpshooter", "mnemopi", "local", "hindsight", "wiki"];
+
+/// Settings the daemon owns and this client may change through it.
+pub const DAEMON_EDITABLE: &[SettingSpec] = &[SettingSpec {
+    id: "memory.backend",
+    kind: SettingKind::Enum(MEMORY_BACKENDS),
+    env: "HORON_AGENT_MEMORY_BACKEND",
+    default: DefaultValue::Text("off"),
+    ui: UiMeta {
+        tab: MEMORY_TAB,
+        group: "Backend",
+        label: "Memory backend",
+        description: "Where this machine keeps memory: chooses one store for new and running sessions and saves it in the daemon configuration.",
+    },
+}];
+
+/// The daemon-owned spec for `id`, or `None` when the client cannot change it.
+pub fn daemon_editable(id: &str) -> Option<&'static SettingSpec> {
+    DAEMON_EDITABLE.iter().find(|setting| setting.id == id)
+}
+
 /// The spec for `id`, or `None` when the key is not declared.
 pub fn spec(id: &str) -> Option<&'static SettingSpec> {
     REGISTRY.iter().find(|setting| setting.id == id)

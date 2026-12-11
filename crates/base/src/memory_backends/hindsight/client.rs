@@ -3,7 +3,7 @@
 use crate::config::{HindsightBudget, HindsightConfig};
 use anyhow::{Context, Result, anyhow};
 use reqwest::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -44,25 +44,49 @@ pub struct HindsightRetainPayloadItem {
     pub tags: Vec<String>,
 }
 
+/// Deserialize a field that the Hindsight API may send as an explicit `null`
+/// (`tags`, `type`, `source_query`, ...) into its type default instead of
+/// failing and dropping the whole result.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    match Option::<T>::deserialize(deserializer)? {
+        Some(value) => Ok(value),
+        None => Ok(T::default()),
+    }
+}
+
+/// Ranking scores returned by current Hindsight servers; `final` is the
+/// combined score older servers exposed as the top-level `score`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HindsightRecallScores {
+    #[serde(default, rename = "final", deserialize_with = "null_as_default")]
+    pub final_score: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HindsightRecallResultItem {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub id: String,
-    #[serde(default, alias = "text")]
+    #[serde(default, alias = "text", deserialize_with = "null_as_default")]
     pub content: String,
-    #[serde(default, alias = "type")]
+    #[serde(default, alias = "type", deserialize_with = "null_as_default")]
     pub memory_type: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub score: f64,
     #[serde(default)]
+    pub scores: Option<HindsightRecallScores>,
+    #[serde(default, deserialize_with = "null_as_default")]
     pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MentalModelTrigger {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub mode: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub refresh_after_consolidation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_refresh_cron: Option<String>,
@@ -70,14 +94,15 @@ pub struct MentalModelTrigger {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MentalModelRecord {
+    #[serde(default, deserialize_with = "null_as_default")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub source_query: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub content: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<usize>,
@@ -89,7 +114,7 @@ pub struct MentalModelRecord {
 pub struct MentalModelHistoryEntry {
     #[serde(default)]
     pub version: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub content: String,
     #[serde(default)]
     pub created_at: Option<String>,
@@ -239,10 +264,13 @@ impl HindsightApi {
             .and_then(|v| v.as_array())
         {
             for item in arr {
-                if let Ok(parsed) = serde_json::from_value::<HindsightRecallResultItem>(item.clone())
-                    && !parsed.content.trim().is_empty()
-                {
-                    out.push(parsed);
+                if let Ok(mut parsed) = serde_json::from_value::<HindsightRecallResultItem>(item.clone()) {
+                    if let Some(scores) = parsed.scores.take() {
+                        parsed.score = scores.final_score;
+                    }
+                    if !parsed.content.trim().is_empty() {
+                        out.push(parsed);
+                    }
                 }
             }
         }

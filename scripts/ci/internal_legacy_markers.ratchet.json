@@ -25,6 +25,22 @@
       {
         "path": "crates/session-store",
         "reason": "Stored-session compatibility: legacy_* modules are the offline, non-destructive migration and replay readers for sessions written by v0.1.x, and the reader/schema layer keeps the preserved legacy layout readable for rollback."
+      },
+      {
+        "path": "crates/base/tests/memory_local/storage_compat.rs",
+        "reason": "Stored-session compatibility verification only: reads and migrates session originals in both the preserved v0.1.x snapshot layout and the canonical event-log layout for the Local backend, and names both formats. No product path lives in this file."
+      },
+      {
+        "path": "crates/base/tests/memory_mnemopi_hindsight/hindsight_cases/storage_compat.rs",
+        "reason": "Hindsight user-data compatibility verification only: existing remote bank tags and durable outbox writes made before the project-key change must stay reachable through project_ids. No product path lives in this file."
+      },
+      {
+        "path": "crates/base/tests/memory_mnemopi_hindsight/mnemopi_cases/storage_compat.rs",
+        "reason": "Mnemopi user-data compatibility verification only: a database written before provenance columns existed must migrate links non-destructively and only when unambiguous. No product path lives in this file."
+      },
+      {
+        "path": "crates/base/src/memory_backends/local/session_source.rs",
+        "reason": "Stored-session compatibility read adapter: reads the canonical event log and the preserved pre-0.2 snapshot through the session store's own readers, read-only, so Local summarization keeps working on sessions written by older builds. No migration or new storage path lives here."
       }
     ]
   },

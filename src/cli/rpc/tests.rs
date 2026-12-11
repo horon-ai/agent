@@ -5,6 +5,7 @@
 //! events in, stdout frames out.
 
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 use tokio::sync::mpsc;
@@ -74,6 +75,35 @@ fn start_host_with_plan(connector: link::Connector, plan_mode: bool) -> Host {
             resume: None,
             plan_mode,
             connector: Some(connector),
+            out: Box::new(output_writer),
+            input,
+        })
+        .await
+    });
+    Host {
+        input: Some(input_writer),
+        output: BufReader::new(output_reader).lines(),
+        serve,
+    }
+}
+
+/// The same host, but the adapter dials the real daemon socket instead of a
+/// scripted in-process peer.
+fn start_host_with_real_daemon() -> Host {
+    let (output_writer, output_reader) = tokio::io::duplex(1 << 20);
+    let (input_writer, input_reader) = tokio::io::duplex(1 << 20);
+    let input: Input = Box::new(BufReader::new(input_reader));
+    let serve = tokio::spawn(async move {
+        let provider = ProviderChoice::Auto;
+        let cwd = std::env::current_dir().ok();
+        adapter::run(adapter::Start {
+            provider: &provider,
+            model: None,
+            provider_profile: None,
+            cwd: cwd.as_deref(),
+            resume: None,
+            plan_mode: false,
+            connector: None,
             out: Box::new(output_writer),
             input,
         })
@@ -771,4 +801,131 @@ async fn abort_after_abort_and_prompt_discards_replacement_and_completed_race_ig
         "completed"
     );
     host.close().await;
+}
+
+#[test]
+fn subscribe_states_the_rpc_protocol_memory_policy() {
+    let request = link::subscribe_request_with_a2ui(1, None, None, None).expect("subscribe request");
+    let crate::protocol::Request::Subscribe {
+        client_instance_id,
+        memory_protocol_mode,
+        ..
+    } = request
+    else {
+        panic!("expected Subscribe");
+    };
+    assert_eq!(client_instance_id.as_deref(), Some("rpc"));
+    assert_eq!(
+        memory_protocol_mode,
+        Some(true),
+        "an RPC transport must tell an already-running daemon that the session uses protocol memory defaults"
+    );
+}
+
+struct IdleProvider;
+
+#[async_trait::async_trait]
+impl crate::provider::Provider for IdleProvider {
+    async fn complete(
+        &self,
+        _messages: &[crate::message::Message],
+        _tools: &[crate::message::ToolDefinition],
+        _system: &str,
+        _resume: Option<&str>,
+    ) -> anyhow::Result<crate::provider::EventStream> {
+        anyhow::bail!("no model turn is expected in this test")
+    }
+
+    fn name(&self) -> &str {
+        "idle-test"
+    }
+
+    fn fork(&self) -> Arc<dyn crate::provider::Provider> {
+        Arc::new(Self)
+    }
+}
+
+/// The adapter itself talks to a real daemon here. The daemon process is
+/// non-protocol and would resolve memory to `mnemopi`, so only the subscription
+/// field can move this session to the protocol default.
+#[tokio::test]
+async fn real_daemon_applies_the_rpc_protocol_memory_policy() {
+    let _env_lock = crate::storage::lock_test_env();
+    let _restore = EnvRestore::capture(&[
+        "HORON_HOME",
+        "HORON_AGENT_RUNTIME_DIR",
+        "HORON_AGENT_MEMORY_BACKEND",
+        "OMP_MEMORY_BACKEND",
+        "HORON_AGENT_PROTOCOL_MODE",
+        "MNEMOPI_NO_EMBEDDINGS",
+        "HORON_AGENT_SOCKET",
+    ]);
+    let home = tempfile::tempdir().unwrap();
+    let runtime = home.path().join("runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    crate::env::set_var("HORON_HOME", home.path());
+    crate::env::set_var("HORON_AGENT_RUNTIME_DIR", &runtime);
+    crate::env::remove_var("HORON_AGENT_MEMORY_BACKEND");
+    crate::env::remove_var("OMP_MEMORY_BACKEND");
+    crate::env::remove_var("HORON_AGENT_PROTOCOL_MODE");
+    crate::env::remove_var("HORON_AGENT_SOCKET");
+    crate::env::set_var("MNEMOPI_NO_EMBEDDINGS", "1");
+    std::fs::write(home.path().join("config.toml"), "[memory]\nbackend = \"mnemopi\"\n").unwrap();
+    crate::config::invalidate_config_cache();
+
+    let socket = crate::server::socket_path();
+    let provider: Arc<dyn crate::provider::Provider> = Arc::new(IdleProvider);
+    let server = crate::server::Server::new_with_paths(provider, socket.clone(), runtime.join("debug.sock"))
+        .with_idle_reconnect_grace(Duration::from_millis(0));
+    let server_handle = tokio::spawn(async move { server.run().await });
+    let started = std::time::Instant::now();
+    while crate::server::connect_socket(&socket).await.is_err() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "daemon did not open its socket"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let mut host = start_host_with_real_daemon();
+    // The real daemon may add session events the scripted peer never sends, so
+    // read up to the start's last frame instead of asserting the exact three.
+    loop {
+        let frame = host.recv().await;
+        if frame["type"] == "available_commands_update" {
+            break;
+        }
+    }
+    host.send(json!({"id": "s1", "type": "get_state"})).await;
+    let (_, state) = host.response(json!("s1")).await;
+    assert_eq!(state["success"], true, "{state}");
+    let session_id = state["data"]["sessionId"].as_str().expect("session id").to_string();
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !crate::memory_backends::session_context_for_tool(&session_id, None, None).is_protocol_mode {
+        assert!(
+            deadline.elapsed() < Duration::from_secs(10),
+            "the RPC subscription never set protocol mode"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let ctx = crate::memory_backends::session_context_for_tool(&session_id, None, None);
+    assert_eq!(
+        ctx.effective_backend(crate::config::config()),
+        crate::config::MemoryBackendKind::Off
+    );
+
+    // Closing the adapter is a real close: the registration must be released.
+    host.close().await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while crate::memory_backends::session_context_for_tool(&session_id, None, None).is_protocol_mode {
+        assert!(
+            deadline.elapsed() < Duration::from_secs(10),
+            "closed session kept its memory registration"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    server_handle.abort();
+    let _ = server_handle.await;
 }

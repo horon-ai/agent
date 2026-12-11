@@ -9,19 +9,24 @@
 //! through [`crate::settings::Reloader::save_global`]. The overlay never writes
 //! a file itself, which keeps the write and the re-apply in one place.
 //!
-//! One tab is not built from the registry: `Daemon` lists the values the
-//! daemon reports through `get_effective_settings`, which this client can only
-//! read. Its rows carry no widget, `Enter` does nothing there, and `r` asks for
-//! a fresh read, so a screen that is mostly editable stays honest about the
-//! part that is not.
+//! Two tabs are not built from the registry. `Memory` lists the daemon-owned
+//! settings this client may change (`DAEMON_EDITABLE`); a confirmed value leaves
+//! as a runtime command, and the row keeps the choice until the daemon reports
+//! it back. `Daemon` lists the values the daemon reports through
+//! `get_effective_settings`, which this client can only read: its rows carry no
+//! widget, `Enter` does nothing there, and `r` asks for a fresh read, so a
+//! screen that is mostly editable stays honest about the part that is not.
 //!
 //! `/` opens a search line that narrows the rows to the ones whose label, key
 //! or description contains what was typed, across every tab: the header moves
 //! to the tab of the row the selection lands on. The query is screen state
 //! only, so typing one never writes a settings file, and `esc` clears it before
-//! it closes the screen. A query in force covers the registry's rows and takes
+//! it closes the screen. A query in force covers the declared rows and takes
 //! the screen off the daemon tab, whose rows the client does not name.
 
+mod daemon;
+
+use self::daemon::{daemon_lines, draw_daemon_footer};
 use std::borrow::Cow;
 use std::path::PathBuf;
 
@@ -40,13 +45,6 @@ const THEME_ID: &str = "theme";
 
 /// The tab listing the daemon's own values, which this client only reads.
 pub const DAEMON_TAB: &str = "Daemon";
-
-/// Width of the label column on the daemon tab.
-///
-/// The separator after it is printed whatever the label's length: a label
-/// wider than the column must not run into the value, or a row would read as
-/// one word ("Stream idle timeout (seconds)240").
-const DAEMON_LABEL_WIDTH: usize = 28;
 
 /// A confirmed change the event loop must write and re-apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +110,8 @@ pub enum Outcome {
     Closed,
     /// A widget was confirmed; write and re-apply this value.
     Change(SettingChange),
+    /// A daemon-owned value was confirmed; ask the daemon to change it.
+    DaemonChange(SettingChange),
     /// `r` on the daemon tab: ask the harness for the values again.
     Reload,
 }
@@ -144,6 +144,9 @@ pub struct SettingsOverlay {
     daemon: DaemonSettings,
     /// The selected row of the daemon tab, which is not a registry row.
     daemon_row: usize,
+    /// Daemon-owned keys the user confirmed, kept on screen until a fresh report
+    /// replaces them. The daemon's own report can lag the save it just accepted.
+    confirmed_daemon: Vec<&'static str>,
     themes_dir: PathBuf,
     theme_choices: Vec<String>,
 }
@@ -167,6 +170,7 @@ impl SettingsOverlay {
             query: String::new(),
             daemon: DaemonSettings::default(),
             daemon_row: 0,
+            confirmed_daemon: Vec::new(),
             themes_dir,
             theme_choices: Vec::new(),
         };
@@ -179,6 +183,14 @@ impl SettingsOverlay {
     /// The selection and an open editor survive, so a reload while the overlay
     /// is open does not move the row the user is looking at.
     pub fn refresh(&mut self, settings: &Settings) {
+        // A confirmed daemon value outlives a client settings reload, which
+        // rebuilds this list but has no newer report to compare against.
+        let confirmed: Vec<(&'static str, SettingValue)> = self
+            .rows
+            .iter()
+            .filter(|row| self.confirmed_daemon.contains(&row.id))
+            .map(|row| (row.id, row.value.clone()))
+            .collect();
         self.rows.clear();
         self.rows.extend(settings::registry::REGISTRY.iter().map(|spec| Row {
             id: spec.id,
@@ -189,6 +201,17 @@ impl SettingsOverlay {
             },
             provenance: settings.provenance(spec.id).cloned().unwrap_or(Provenance::Default),
         }));
+        let daemon_rows: Vec<Row> = settings::registry::DAEMON_EDITABLE
+            .iter()
+            .map(|spec| {
+                let mut row = daemon_row(&self.daemon, spec);
+                if let Some((_, value)) = confirmed.iter().find(|(id, _)| *id == row.id) {
+                    row.value = value.clone();
+                }
+                row
+            })
+            .collect();
+        self.rows.extend(daemon_rows);
         self.theme_choices = theme_choices(&self.themes_dir);
         self.rebuild_tab();
     }
@@ -197,12 +220,36 @@ impl SettingsOverlay {
     pub fn set_daemon(&mut self, daemon: DaemonSettings) {
         self.daemon = daemon;
         self.daemon_row = 0;
+        self.confirmed_daemon.clear();
+        let daemon = &self.daemon;
+        for row in &mut self.rows {
+            if settings::registry::daemon_editable(row.id).is_some() {
+                (row.value, row.provenance) = daemon_value(daemon, row.id);
+            }
+        }
         if self.on_daemon_tab() && self.query.is_empty() {
             self.rebuild_tab();
         }
     }
 
-    /// The tabs: the registry's own, then the read-only daemon tab.
+    /// Show the value a daemon change selected before the next report lands.
+    ///
+    /// The daemon saves the choice and the reply follows, but its own settings
+    /// report can lag the save, so the row keeps what the user picked until a
+    /// fresh report says otherwise.
+    pub fn note_daemon_change(&mut self, id: &str, value: &SettingValue) {
+        if let Some(row) = self.rows.iter_mut().find(|row| row.id == id)
+            && settings::registry::daemon_editable(row.id).is_some()
+        {
+            row.value = value.clone();
+            row.provenance = Provenance::Daemon;
+            if !self.confirmed_daemon.contains(&row.id) {
+                self.confirmed_daemon.push(row.id);
+            }
+        }
+    }
+
+    /// The tabs: the registry's own, the editable daemon tab, then the read-only one.
     pub fn tabs(&self) -> &[&'static str] {
         &self.tabs
     }
@@ -658,7 +705,33 @@ impl SettingsOverlay {
             return Outcome::Handled;
         }
         self.mode = Mode::Browse;
-        Outcome::Change(SettingChange { id, value })
+        let change = SettingChange { id, value };
+        if settings::registry::daemon_editable(id).is_some() {
+            Outcome::DaemonChange(change)
+        } else {
+            Outcome::Change(change)
+        }
+    }
+}
+
+/// One daemon-owned row, valued from the last report.
+fn daemon_row(daemon: &DaemonSettings, spec: &'static SettingSpec) -> Row {
+    let (value, provenance) = daemon_value(daemon, spec.id);
+    Row {
+        id: spec.id,
+        spec,
+        value,
+        provenance,
+    }
+}
+
+/// The reported value of a daemon-owned key, or the state that says none arrived.
+fn daemon_value(daemon: &DaemonSettings, id: &str) -> (SettingValue, Provenance) {
+    match daemon.rows().iter().find(|row| row.key == id) {
+        Some(row) => (SettingValue::Str(row.value.clone()), Provenance::Daemon),
+        // A daemon older than the request cannot name a value; the row says so
+        // rather than presenting one backend as the one in force.
+        None => (SettingValue::Str("(not reported)".to_string()), Provenance::Daemon),
     }
 }
 
@@ -720,6 +793,11 @@ fn tab_names() -> Vec<&'static str> {
         if !tabs.contains(&spec.ui.tab) {
             tabs.push(spec.ui.tab);
         }
+    }
+    // The daemon-owned tab sits beside the read-only daemon report it is checked
+    // against, and before it so the editable rows stay left of the table.
+    if !settings::registry::DAEMON_EDITABLE.is_empty() && !tabs.contains(&settings::registry::MEMORY_TAB) {
+        tabs.push(settings::registry::MEMORY_TAB);
     }
     tabs.push(DAEMON_TAB);
     tabs
@@ -817,77 +895,6 @@ pub fn panel(area: Rect) -> Rect {
         width,
         height,
     }
-}
-
-/// The daemon tab's rows, in the order the server reported them.
-///
-/// A row prints the label the server sent, its value, and where the value came
-/// from. None of the three is computed here: the client draws what it was told,
-/// which is what keeps this tab honest about values it cannot set.
-fn daemon_lines(overlay: &SettingsOverlay, theme: &Theme) -> Vec<Line<'static>> {
-    if overlay.daemon().rows().is_empty() {
-        // Every state without rows says which one it is: "not read yet",
-        // "this daemon cannot say", and "it said nothing" read differently,
-        // and a blank table would look like the third when it may be the first.
-        return vec![Line::from(Span::styled(
-            format!(" {}", overlay.daemon().notice()),
-            Style::default().fg(theme.core.muted),
-        ))];
-    }
-    overlay
-        .daemon()
-        .rows()
-        .iter()
-        .enumerate()
-        .map(|(position, row)| {
-            let chosen = position == overlay.daemon_row;
-            let base = if chosen {
-                Style::default()
-                    .fg(theme.core.text)
-                    .bg(theme.prompt.selected_bg)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(theme.core.text)
-            };
-            let origin = if chosen {
-                Style::default()
-                    .fg(theme.core.text)
-                    .bg(theme.prompt.selected_bg)
-                    .add_modifier(Modifier::ITALIC)
-            } else {
-                Style::default().fg(theme.core.muted)
-            };
-            Line::from(vec![
-                Span::styled(format!("  {:<width$} ", row.label, width = DAEMON_LABEL_WIDTH), base),
-                Span::styled(row.value.clone(), base),
-                Span::styled(format!("  {}", row.source_label()), origin),
-            ])
-        })
-        .collect()
-}
-
-/// The daemon tab's footer: what the row is, and the two keys it answers to.
-fn draw_daemon_footer(frame: &mut Frame<'_>, area: Rect, overlay: &SettingsOverlay, theme: &Theme) {
-    let description = match overlay.daemon() {
-        DaemonSettings::Unavailable(reason) | DaemonSettings::Failed(reason) => reason.clone(),
-        DaemonSettings::Unknown | DaemonSettings::Loaded(_) => overlay
-            .selected_daemon()
-            .map(|row| format!("{} — read-only, from the daemon", row.key))
-            .unwrap_or_else(|| overlay.daemon().notice().to_string()),
-    };
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::from(Span::styled(
-                format!(" {description}"),
-                Style::default().fg(theme.core.text),
-            )),
-            Line::from(Span::styled(
-                " r reload  up/down move  tab switch  esc close",
-                Style::default().fg(theme.core.muted),
-            )),
-        ]),
-        area,
-    );
 }
 
 /// Draw the overlay over `area`, returning where an open editor wants the

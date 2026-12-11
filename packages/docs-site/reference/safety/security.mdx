@@ -7,33 +7,37 @@ Workspace trust gates, hosted MCP and extension isolation, local crash bundles, 
 
 ## Workspace trust
 
-A project repository can name MCP servers for the agent to run. So horon agent does not read a workspace's project-local configuration without consent for its contents. This document explains the gate's scope, the digest rules, the fail-closed behavior when no client is attached, and the overrides in the current tree.
+A project repository can name MCP servers for the agent to run, and it may pin a memory backend that decides where conversation text is sent. So horon agent does not read a workspace's project-local configuration without consent for its contents. This document explains the gate's scope, the digest rules, the fail-closed behavior when no client is attached, and the overrides in the current tree.
 
 ### What is gated
 
-Three files in the workspace are gated (`crates/base/src/workspace_trust.rs:22` `PROJECT_CONFIG_SURFACES`).
+Three MCP files in the workspace are gated (`crates/base/src/workspace_trust.rs:33` `PROJECT_CONFIG_SURFACES`).
 
 - `.horon/mcp.json`
 - `.mcp.json`
 - `.claude/mcp.json`
 
+One more file shares the store but not the MCP gate: `.horon/memory.toml` (`workspace_trust.rs:26` `PROJECT_MEMORY_SURFACE`). It may carry only `[memory] backend`; a Hindsight address, a token, or any other key is refused, so a repository can choose a backend but cannot redirect the text to its own server. A repository that carries only this file has no MCP config to gate, so `authorize_project_config` reports `Absent`; the memory reader asks the same store directly through `trusted_project_file` (`workspace_trust.rs:316`).
+
 User-level configuration is not gated. `~/.horon/mcp.json`, `~/.claude.json`, and `~/.claude/mcp.json` are the user's own configuration, not something a repository decides. Those Claude Code files are read only when `[mcp] claude_user` is on, `~/.codex/config.toml` only when `[mcp] codex_user` is on, and the per-project entries in `~/.claude.json` are matched to the session's project directory, so one repository's entry never reaches another (`crates/base/src/mcp/sources.rs:1-14`).
 
-There is a single enforcement point. When `McpConfig` reads project-local configuration, `load_authorized_project_locals` calls `authorize_project_config` and parses only the bytes of the authorized snapshot (`crates/base/src/mcp/protocol.rs:706`, `workspace_trust.rs:267`). If all three files are absent there is nothing to gate, so the result is `Absent`; if the decision is denial, it logs one warning line and does not load project configuration.
+There is a single enforcement point. When `McpConfig` reads project-local configuration, `load_authorized_project_locals` calls `authorize_project_config` and parses only the bytes of the authorized snapshot (`crates/base/src/mcp/protocol.rs:706`, `workspace_trust.rs:350`). If all three MCP files are absent there is nothing to gate, so the result is `Absent`; if the decision is denial, it logs one warning line and does not load project configuration.
 
 ### Digest rules
 
-The snapshot reads the three surfaces in a fixed order and computes SHA-256 (`workspace_trust.rs:162` `snapshot`).
+The snapshot reads the three MCP surfaces in a fixed order and computes SHA-256 (`workspace_trust.rs:173` `snapshot`).
 
 1. It starts with the domain separator `horon-agent/workspace-trust/v1`.
 2. For each surface it adds the path, the state, and a content fingerprint.
 3. The state is one of `absent`, `present`, `unreadable`. `present` includes the byte length together with that file's SHA-256.
 
-Consent is recorded as the pair of the normalized workspace path and this digest. The record file is `workspace-trust.json` in the agent directory (`workspace_trust.rs:439` `trust_file_path`), and nothing is written into the workspace. An entry carries version 1, the digest, the decision, the recording time, and the per-surface SHA-256 and length.
+The memory surface joins the hash only when it is present, appended after the three MCP surfaces. A workspace that never carried one keeps the digest recorded before the surface existed, so upgrading does not revoke an existing approval; adding or editing `.horon/memory.toml` does ask for trust again.
 
-- If any of the three files changes even one byte, the digest differs and that workspace is asked for trust again. Creating or deleting a file has the same effect.
-- The denial reason names the changed surface as precisely as it can (`workspace_trust.rs:313` `untrusted_reason`).
-- The record is read and rewritten as a whole file, so if two processes write at the same moment one decision can be lost. What is lost is one decision; an allowance that did not exist never appears (`workspace_trust.rs:231` `record`).
+Consent is recorded as the pair of the normalized workspace path and this digest. The record file is `workspace-trust.json` in the agent directory (`workspace_trust.rs:570` `trust_file_path`), and nothing is written into the workspace. An entry carries version 1, the digest, the decision, the recording time, and the per-surface SHA-256 and length.
+
+- If any gated file changes even one byte, the digest differs and that workspace is asked for trust again. Creating or deleting a file has the same effect.
+- The denial reason names the changed surface as precisely as it can (`workspace_trust.rs:415` `untrusted_reason`).
+- The record is read and rewritten as a whole file, so if two processes write at the same moment one decision can be lost. What is lost is one decision; an allowance that did not exist never appears (`workspace_trust.rs:278` `record`).
 - The digest is not a mechanism that makes a repository trustworthy. It binds consent to the contents the user saw.
 
 ### Fail closed without a client
@@ -42,9 +46,9 @@ When no client is attached there is nobody to ask. So an unknown state is denial
 
 - With no record for the current digest the result is `Skipped`. It logs a warning, does not load project-local configuration, and records no decision. The next run asks again.
 - With a record but a different digest the result is `Skipped`. The warning names the changed surface.
-- If a surface cannot be read as a regular file, the result is `Skipped` regardless of overrides (`workspace_trust.rs:267`).
+- If an MCP surface cannot be read as a regular file, the result is `Skipped` regardless of overrides (`workspace_trust.rs:350`). An unreadable `.horon/memory.toml` does not block MCP config: it has no value to apply and is ignored.
 - If the recorded decision is denial, the result is `Skipped`.
-- If all three files are absent the result is `Absent` and the gate does not engage.
+- If all three MCP files are absent the result is `Absent` and the MCP gate does not engage. A trusted memory file still applies to memory resolution.
 
 Denial is closure, not failure. The session keeps running and only the MCP servers the project named are dropped.
 
@@ -59,7 +63,9 @@ When `[tools] bash_direnv` is enabled, local shells also require an explicit Hor
 | `HORON_AGENT_WORKSPACE_TRUST=deny` | This process | Records nothing, and denies even when a stored trust exists. |
 | Explicit commands such as `mcp test` and `mcp list` | That command | Records nothing. The command itself is the consent. |
 
-The environment variable is case-insensitive and recognizes only `trust` and `deny`. Any other value is ignored and the stored decision applies (`workspace_trust.rs:372` `env_decision`). An environment denial is applied before `--trust-workspace`, so if you pass both, the denial wins.
+The environment variable is case-insensitive and recognizes only `trust` and `deny`. Any other value is ignored and the stored decision applies (`workspace_trust.rs:485` `env_decision`). An environment denial is applied before `--trust-workspace`, so if you pass both, the denial wins.
+
+A workspace whose only gated file is `.horon/memory.toml` records the `--trust-workspace` decision the first time memory resolution runs, so the approval survives without an MCP load.
 
 ## Hosted MCP and extension isolation
 

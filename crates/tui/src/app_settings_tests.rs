@@ -24,7 +24,8 @@ use ratatui::backend::TestBackend;
 use ratatui::style::Color;
 
 use crate::app::App;
-use crate::settings::{Settings, Sources, layers::LayerSet};
+use crate::overlays::settings::SettingsOverlay;
+use crate::settings::{DaemonSettings, Settings, Sources, layers::LayerSet};
 use crate::theme::ThemeLoader;
 use crate::tool_line::DEFAULT_OUTPUT_LINES;
 
@@ -248,6 +249,48 @@ fn a_repeated_shortlist_entry_warns_once_per_file_edit() {
         .filter(|item| matches!(item, crate::transcript::Item::Warning(text) if text.contains("twice")))
         .count();
     assert_eq!(warnings, 1, "the same file warned again");
+}
+
+#[test]
+fn choosing_a_memory_backend_asks_the_daemon_to_save_it() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let mut app = app();
+    let themes = dir.path().join("themes");
+    let mut overlay = SettingsOverlay::with_settings(themes, &Settings::defaults());
+    overlay.set_daemon(DaemonSettings::from(vec![horon_agent_sdk::api::EffectiveSetting {
+        key: "memory.backend".to_string(),
+        label: "Memory backend".to_string(),
+        value: "mnemopi".to_string(),
+        source: horon_agent_sdk::api::SettingSource::Default,
+        origin: None,
+    }]));
+    assert!(overlay.select_tab("Memory"));
+    assert!(overlay.select_id("memory.backend"));
+    app.overlay = Some(overlay);
+
+    // Enter opens the pick list on the reported value; Down moves to `local`;
+    // Enter confirms it. The client never writes a client settings file here:
+    // the daemon owns the key, so the change leaves as its own command.
+    let key = |code| crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
+    assert_eq!(app.on_key(key(crossterm::event::KeyCode::Enter)), None);
+    assert_eq!(app.on_key(key(crossterm::event::KeyCode::Down)), None);
+    let action = app
+        .on_key(key(crossterm::event::KeyCode::Enter))
+        .expect("the choice produced an action");
+    match action {
+        crate::app::Action::Runtime {
+            command: horon_agent_sdk::RuntimeCommand::Memory,
+            arguments,
+        } => assert_eq!(
+            arguments,
+            vec!["backend".to_string(), "global".to_string(), "local".to_string()]
+        ),
+        other => panic!("expected the daemon memory command, got {other:?}"),
+    }
+    assert!(
+        app.take_setting_change().is_none(),
+        "a daemon-owned key was written as a client setting"
+    );
 }
 
 #[test]

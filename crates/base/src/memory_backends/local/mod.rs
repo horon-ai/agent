@@ -1,28 +1,91 @@
 //! Local background session-summary memory backend (`[memory] backend = "local"`).
 //!
-//! Produces `MEMORY.md`, `memory_summary.md`, `skills/<name>/SKILL.md`, and manual
-//! `learned.md` lessons under `$HORON_HOME/memories/local/<project-bank>/`, exposed
-//! via `memory://root` and `# Memory Guidance`.
+//! Produces `MEMORY.md`, `memory_summary.md`, and `skills/<name>/SKILL.md` under
+//! `$HORON_HOME/memories/local/<project-bank>/`, while preserving a user-owned
+//! `learned.md` beside them. Everything is exposed via `memory://root` and
+//! `# Memory Guidance`.
 
 pub mod pipeline;
+mod session_source;
 pub mod storage;
 
 use crate::config::LocalMemoriesConfig;
 use crate::memory_backends::bank::{
-    ProjectIdentity, memories_root_dir, today_ymd, truncate_to_token_budget, write_atomic,
+    ProjectIdentity, memories_root_dir, now_unix_secs, truncate_to_token_budget, write_atomic,
 };
-use crate::memory_backends::redact::redact_memory_secrets;
 use crate::memory_backends::types::MemoryCommandReply;
+use crate::provider::Provider;
 use anyhow::{Result, bail};
 use serde_json::json;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
-pub const LEARNED_MAX_ENTRIES: usize = 100;
-pub const LEARNED_MAX_BODY_CHARS: usize = 2000;
-pub const LEARNED_MAX_CONTEXT_CHARS: usize = 400;
+/// Marker written by `/memory sync`; the next session start consumes it once.
+pub const SYNC_REQUEST_FILE: &str = "sync.requested";
 
 pub fn project_dir_for(identity: &ProjectIdentity) -> Result<PathBuf> {
     Ok(memories_root_dir()?.join("local").join(&identity.bank_slug))
+}
+
+fn sync_request_path(identity: &ProjectIdentity) -> Option<PathBuf> {
+    match project_dir_for(identity) {
+        Ok(dir) => Some(dir.join(SYNC_REQUEST_FILE)),
+        Err(err) => {
+            crate::logging::debug(&format!("local::sync_request_path failed: {err}"));
+            None
+        }
+    }
+}
+
+fn sync_requested(identity: &ProjectIdentity) -> bool {
+    sync_request_path(identity).is_some_and(|path| path.is_file())
+}
+
+fn clear_sync_request(identity: &ProjectIdentity) {
+    let Some(path) = sync_request_path(identity) else {
+        return;
+    };
+    if let Err(err) = std::fs::remove_file(&path)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        crate::logging::warn(&format!(
+            "local::clear_sync_request: failed removing {}: {err}",
+            path.display()
+        ));
+    }
+}
+
+/// Run the Phase 1 + Phase 2 pipeline for a main session.
+///
+/// A pending `/memory sync` marker makes this run the full consolidation now,
+/// including sessions inside the idle window, and is consumed only after the
+/// run succeeds.
+pub async fn run_startup_pipeline(
+    identity: &ProjectIdentity,
+    config: &LocalMemoriesConfig,
+    exclude_session_id: &str,
+    provider_override: Option<&Arc<dyn Provider>>,
+) -> Result<pipeline::LocalPipelineOutcome> {
+    let project_dir = project_dir_for(identity)?;
+    let db_path = storage::coordinator_db_path()?;
+    let scheduled = sync_requested(identity);
+    let outcome = pipeline::run_pipeline(
+        identity,
+        &project_dir,
+        &db_path,
+        config,
+        pipeline::PipelineRunOptions {
+            exclude_session_id: Some(exclude_session_id),
+            force_phase2: scheduled,
+            ignore_idle_filter: scheduled,
+            provider_override,
+        },
+    )
+    .await?;
+    if scheduled {
+        clear_sync_request(identity);
+    }
+    Ok(outcome)
 }
 
 /// Start the asynchronous Phase 1 + Phase 2 background pipeline for a main session.
@@ -31,101 +94,10 @@ pub fn spawn_startup_pipeline(identity: ProjectIdentity, config: LocalMemoriesCo
         return;
     };
     handle.spawn(async move {
-        let Ok(project_dir) = project_dir_for(&identity) else {
-            return;
-        };
-        let Ok(db_path) = storage::coordinator_db_path() else {
-            return;
-        };
-        if let Err(err) = pipeline::run_pipeline(
-            &identity,
-            &project_dir,
-            &db_path,
-            &config,
-            pipeline::PipelineRunOptions {
-                exclude_session_id: Some(&exclude_session_id),
-                force_phase2: false,
-                ignore_idle_filter: false,
-                provider_override: None,
-            },
-        )
-        .await
-        {
+        if let Err(err) = run_startup_pipeline(&identity, &config, &exclude_session_id, None).await {
             crate::logging::debug(&format!("local::spawn_startup_pipeline failed: {err}"));
         }
     });
-}
-
-/// Append a durable lesson into `learned.md` (newest-first, deduplicated, capped at 100 entries).
-///
-/// Intentionally does not mutate the live session's cached prompt snapshot; the entry
-/// becomes visible on the next session or after `/memory sync`.
-pub fn record_learned_lesson(
-    identity: &ProjectIdentity,
-    lesson: &str,
-    context: Option<&str>,
-) -> Result<(PathBuf, usize)> {
-    let body = redact_memory_secrets(lesson.trim());
-    if body.is_empty() {
-        bail!("Lesson content cannot be empty");
-    }
-    let body = clip_chars(&body, LEARNED_MAX_BODY_CHARS);
-    let ctx = context
-        .map(str::trim)
-        .filter(|c| !c.is_empty())
-        .map(|c| clip_chars(&redact_memory_secrets(c), LEARNED_MAX_CONTEXT_CHARS));
-    let single_line_body = body.replace('\n', " ");
-    let entry_line = match ctx {
-        Some(ctx) => format!(
-            "- [{}] {} (context: {})",
-            today_ymd(),
-            single_line_body,
-            ctx.replace('\n', " ")
-        ),
-        None => format!("- [{}] {}", today_ymd(), single_line_body),
-    };
-
-    let project_dir = project_dir_for(identity)?;
-    let path = project_dir.join("learned.md");
-    let existing = std::fs::read_to_string(&path).unwrap_or_else(|_| String::new());
-    let mut entries: Vec<String> = existing
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with("- "))
-        .map(ToString::to_string)
-        .collect();
-
-    let normalized_new = normalize_lesson_key(&entry_line);
-    entries.retain(|existing_line| normalize_lesson_key(existing_line) != normalized_new);
-    entries.insert(0, entry_line);
-    entries.truncate(LEARNED_MAX_ENTRIES);
-
-    let mut content = String::from("# Learned Lessons\n\n");
-    for line in &entries {
-        content.push_str(line);
-        content.push('\n');
-    }
-    write_atomic(&path, &content)?;
-    Ok((path, entries.len()))
-}
-
-fn normalize_lesson_key(line: &str) -> String {
-    let trimmed = line.trim().strip_prefix("- ").unwrap_or(line.trim());
-    let without_date = if trimmed.starts_with('[')
-        && let Some((_, rest)) = trimmed.split_once(']')
-    {
-        rest.trim()
-    } else {
-        trimmed
-    };
-    without_date.to_ascii_lowercase()
-}
-
-fn clip_chars(text: &str, max: usize) -> String {
-    match text.char_indices().nth(max) {
-        Some((idx, _)) => text[..idx].to_string(),
-        None => text.to_string(),
-    }
 }
 
 /// Build the `# Memory Guidance` developer prompt block for `local` sessions.
@@ -141,6 +113,7 @@ pub fn build_developer_instructions(identity: &ProjectIdentity, config: &LocalMe
     let mut sections = vec![
         "# Memory Guidance".to_string(),
         "Root: memory://root (read `memory://root`, `memory://root/MEMORY.md`, `memory://root/learned.md`, or `memory://root/skills/<name>/SKILL.md`).".to_string(),
+        "Memory is background context. The current user instruction and the code in this repository take precedence over anything here when they conflict.".to_string(),
     ];
     if !summary.trim().is_empty() {
         sections.push(summary.trim().to_string());
@@ -303,6 +276,14 @@ pub async fn sync_now(
     exclude_session_id: Option<&str>,
     rebuild: bool,
 ) -> Result<MemoryCommandReply> {
+    if !rebuild {
+        let project_dir = project_dir_for(identity)?;
+        write_atomic(&project_dir.join(SYNC_REQUEST_FILE), &format!("{}\n", now_unix_secs()))?;
+        return Ok(MemoryCommandReply::ok(
+            json!({ "backend": "local", "scheduled": true, "runs_at": "next_session_start" }),
+            "Local memory sync scheduled; it runs at the next session start.",
+        ));
+    }
     let project_dir = project_dir_for(identity)?;
     let db_path = storage::coordinator_db_path()?;
     let outcome = pipeline::run_pipeline(

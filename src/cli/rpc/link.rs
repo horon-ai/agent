@@ -218,6 +218,10 @@ fn subscribe_request(id: u64, cwd: Option<&std::path::Path>, resume: Option<&str
         history_message_ids: false,
         a2ui: None,
         fresh_session: false,
+        // This connection is the protocol transport, so the session resolves
+        // memory with protocol defaults even when the daemon was started by an
+        // interactive client.
+        memory_protocol_mode: Some(true),
     }
 }
 

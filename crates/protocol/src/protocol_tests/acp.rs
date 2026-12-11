@@ -17,6 +17,7 @@ fn plain_subscribe(id: u64) -> Request {
         history_message_ids: false,
         a2ui: None,
         fresh_session: false,
+        memory_protocol_mode: None,
     }
 }
 
@@ -57,6 +58,7 @@ fn acp_subscribe(id: u64, acp: AcpSubscribeOptions) -> Request {
         history_message_ids: false,
         a2ui: None,
         fresh_session: false,
+        memory_protocol_mode: None,
     }
 }
 
