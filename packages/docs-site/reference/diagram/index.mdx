@@ -60,7 +60,7 @@ Source: `packages/docs-site/reference/protocol/session-store.mdx`, `packages/doc
 
 ![Tool loading](/images/reference/diagram/07-tool-loading.svg)
 
-One load tier per tool, resolved once at session start. The default `core` profile sends eleven tool schemas plus `toolbox` (and `eval` when a Python interpreter is on `PATH`) and names every other reachable tool in the prompt; every other profile sends everything it allows and has no index at all. It also shows the three conditions that must all hold before a session becomes a listing session, and the switches that change the answer: `[tools.load_mode]`, `toolbox = "off"`, and the IRC switch. Use it when a tool is missing from a session, or when you are counting how many schemas a session actually pays for.
+One load tier per tool, resolved once at session start. The default `core` profile sends twelve tool schemas plus `toolbox` (and `eval` when a Python interpreter is on `PATH`) and names every other reachable tool in the prompt; every other profile sends everything it allows and has no index at all. It also shows the three conditions that must all hold before a session becomes a listing session, and the switches that change the answer: `[tools.load_mode]`, `toolbox = "off"`, and the IRC switch. Use it when a tool is missing from a session, or when you are counting how many schemas a session actually pays for.
 
 Source: `packages/docs-site/reference/runtime/tools.mdx`, `crates/base/src/config.rs`, `crates/app-core/src/tool/`
 

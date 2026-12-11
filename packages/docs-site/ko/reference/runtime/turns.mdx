@@ -375,8 +375,7 @@ Rust 이벤트는 `RuntimeCommandResult { session_id, command, data, message }`
   바쁜/완료/새 세션은 건드리지 않는다.
 - `review`, `judge`, `subagent`: 세션/전역 모델 정책을 쓰는 실제 독립 swarm 워커 실행.
   구조화된 생성 세션 메타데이터를 돌려준다.
-  `--model`과 `--type`을 지원한다. 폐기된 직접 subagent 도구는
-  등록되지 않은 채로 남는다. `--continue`는 여기서 쓸 수 없고 명시적 오류를 보고한다.
+  `--model`과 `--type`을 지원한다. 별도의 `task` 도구는 이 명령을 호출하지 않는다. `--continue`는 여기서 쓸 수 없고 명시적 오류를 보고한다.
 - `overnight`: 네이티브 감독 하위 실행과 세션 범위 status/log/review/
   cancel 제어. `productivity`: 런타임 호스트의 실제 보고서와 이미지 페이로드.
   `initiatives`: 정직한 폐기 설명. 다시 켜지지 않는다.

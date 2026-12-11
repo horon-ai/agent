@@ -375,7 +375,7 @@ session's runtime host, including SSH and managed remote runtimes.
   completed, and new sessions are untouched.
 - `review`, `judge`, `subagent`: real independent swarm worker runs using the session or
   global model policy. Returns structured spawned-session metadata. Supports `--model` and
-  `--type`. The removed direct subagent tool stays unregistered. `--continue` is not
+  `--type`. The separate `task` tool does not call these commands. `--continue` is not
   available here and reports an explicit error.
 - `overnight`: native supervised child runs plus session-scoped status/log/review/cancel
   control. `productivity`: real reports and image payloads from the runtime host.
