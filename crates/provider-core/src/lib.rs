@@ -62,9 +62,7 @@ pub use selection::{
 use anyhow::Result;
 use async_trait::async_trait;
 use futures::Stream;
-use horon_agent_message_types::{
-    ContentBlock, Message, Role, StreamEvent, ToolDefinition, messages_with_dynamic_system_context,
-};
+use horon_agent_message_types::{Message, StreamEvent, ToolDefinition, messages_with_dynamic_system_context};
 use serde::{Deserialize, Serialize};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -600,6 +598,15 @@ pub trait Provider: Send + Sync {
     async fn complete_simple_with_usage(&self, prompt: &str, system: &str) -> Result<(String, SimpleCompletionUsage)> {
         collect_simple_completion(self, prompt, system).await
     }
+
+    async fn complete_summary(
+        &self,
+        prompt: &str,
+        system: &str,
+        _limit: usize,
+    ) -> Result<(String, SimpleCompletionUsage)> {
+        self.complete_simple_with_usage(prompt, system).await
+    }
 }
 
 /// Drive `Provider::complete` for a single user prompt and collect the text and
@@ -609,19 +616,28 @@ pub async fn collect_simple_completion<P: Provider + ?Sized>(
     prompt: &str,
     system: &str,
 ) -> Result<(String, SimpleCompletionUsage)> {
+    let response = provider.complete(&[Message::user(prompt)], &[], system, None).await?;
+    collect_simple_response(response).await
+}
+
+pub async fn collect_bounded_completion<P: Provider + ?Sized>(
+    provider: &P,
+    prompt: &str,
+    system: &str,
+    limit: usize,
+) -> Result<(String, SimpleCompletionUsage)> {
+    let context = ProviderRequestContext {
+        max_output_tokens: Some(limit.max(1)),
+        ..Default::default()
+    };
+    let response = provider
+        .complete_with_context(&[Message::user(prompt)], &[], system, None, &context)
+        .await?;
+    collect_simple_response(response).await
+}
+
+async fn collect_simple_response(response: EventStream) -> Result<(String, SimpleCompletionUsage)> {
     use futures::StreamExt;
-
-    let messages = vec![Message {
-        role: Role::User,
-        content: vec![ContentBlock::Text {
-            text: prompt.to_string(),
-            cache_control: None,
-        }],
-        timestamp: None,
-        tool_duration_ms: None,
-    }];
-
-    let response = provider.complete(&messages, &[], system, None).await?;
     let mut result = String::new();
     let mut usage = SimpleCompletionUsage::default();
     tokio::pin!(response);

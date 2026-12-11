@@ -108,6 +108,26 @@ fn nothing_is_read_or_drawn_while_the_setting_is_off() {
 }
 
 #[test]
+fn task_child_progress_is_not_a_work_note() {
+    let mut notes = WorkNotes::default();
+    notes.set_enabled(true);
+    let event = ApiEvent::BackgroundProgress {
+        session_id: "session_a".to_string(),
+        task_id: "t1".to_string(),
+        label: "task: Scout".to_string(),
+        percent: None,
+        summary: "tool: read".to_string(),
+        done: false,
+    };
+    assert_eq!(notes.observe(&event), None);
+    assert_eq!(
+        notes.observe(&turn_done("session_a")),
+        None,
+        "a task child is not a background job"
+    );
+}
+
+#[test]
 fn a_repeated_progress_tick_does_not_take_another_line() {
     let mut notes = WorkNotes::default();
     notes.set_enabled(true);

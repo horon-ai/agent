@@ -146,6 +146,26 @@ fn empty_reply(wire: WireProtocol) -> Reply {
 }
 
 #[tokio::test]
+async fn summary_output_limit_is_request_local_on_each_wire() -> anyhow::Result<()> {
+    tokio::time::timeout(DEADLINE, async {
+        for wire in ALL_WIRES {
+            let server = MockServer::start(text_reply(wire));
+            let provider = wire_provider(&server.url, wire, "test-model");
+            provider.complete_summary("compact", "", 750).await?;
+            provider.complete_simple("ordinary", "").await?;
+            let field = match wire {
+                WireProtocol::ChatCompletions | WireProtocol::AnthropicMessages => "/max_tokens",
+                WireProtocol::Responses => "/max_output_tokens",
+                WireProtocol::GeminiGenerateContent => "/generationConfig/maxOutputTokens",
+            };
+            assert_eq!(recorded_body(&server, 0).pointer(field), Some(&json!(750)));
+            assert_ne!(recorded_body(&server, 1).pointer(field), Some(&json!(750)));
+        }
+        Ok(())
+    })
+    .await?
+}
+#[tokio::test]
 async fn service_tier_is_sent_on_both_openai_wires() -> anyhow::Result<()> {
     tokio::time::timeout(DEADLINE, async {
         for wire in [WireProtocol::ChatCompletions, WireProtocol::Responses] {

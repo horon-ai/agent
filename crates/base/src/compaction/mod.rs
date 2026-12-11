@@ -32,21 +32,22 @@ use tokio::task::JoinHandle;
 pub use horon_agent_compaction_core::pruning;
 pub use horon_agent_compaction_core::{
     CHARS_PER_TOKEN_UPPER_BOUND, CRITICAL_THRESHOLD, CompactionAction, CompactionEvent, CompactionStats, ContextBudget,
-    ContextBudgetError, DEFAULT_RECENT_TOKENS, DEFAULT_RESERVE_TOKENS, DEFAULT_TOKEN_BUDGET, EMBED_MAX_CHARS_PER_MSG,
-    EMBEDDING_HISTORY_WINDOW, EMERGENCY_IMAGE_MAX_CHARS, EMERGENCY_TOOL_RESULT_MAX_CHARS, MANUAL_COMPACT_MIN_THRESHOLD,
-    MIN_TURNS_TO_KEEP, PAYLOAD_IMAGE_CHAR_BUDGET, SEMANTIC_EMBED_CACHE_CAPACITY, SUMMARY_PROMPT,
-    SYSTEM_OVERHEAD_TOKENS, Summary, TOKEN_HISTORY_WINDOW, base_context_ratio, build_compaction_prompt,
+    ContextBudgetError, ContextBudgetSettings, DEFAULT_RECENT_TOKENS, DEFAULT_RESERVE_TOKENS, DEFAULT_TOKEN_BUDGET,
+    EMBED_MAX_CHARS_PER_MSG, EMBEDDING_HISTORY_WINDOW, EMERGENCY_IMAGE_MAX_CHARS, EMERGENCY_TOOL_RESULT_MAX_CHARS,
+    MANUAL_COMPACT_MIN_THRESHOLD, MIN_TURNS_TO_KEEP, PAYLOAD_IMAGE_CHAR_BUDGET, SEMANTIC_EMBED_CACHE_CAPACITY,
+    SUMMARY_PROMPT, SYSTEM_OVERHEAD_TOKENS, Summary, TOKEN_HISTORY_WINDOW, build_compaction_prompt,
     build_emergency_summary_text, compacted_summary_text_block, compute_context_budget, conservative_context_tokens,
     content_char_count, content_token_count, effective_context_tokens_from_usage,
     effective_context_tokens_from_usage_with, emergency_strip_large_images, emergency_truncate_large_payloads,
     estimate_compaction_tokens_from_text, is_image_rejection_error, is_request_payload_too_large_error, mean_embedding,
-    message_char_count, message_token_count, recent_cutoff_for_token_budget, recent_tokens_for_window,
-    safe_compaction_cutoff, semantic_cache_key, semantic_goal_text, semantic_message_text,
-    strip_large_images_in_contents, summary_payload_char_count,
+    message_char_count, message_token_count, observed_context_tokens, recent_cutoff_for_token_budget,
+    resolve_budget_reserve_tokens, safe_compaction_cutoff, semantic_cache_key, semantic_goal_text,
+    semantic_message_text, strip_large_images_in_contents, summary_payload_char_count,
 };
 use horon_agent_config_types::CompactionStrategy;
 
 mod active_char_estimate;
+mod budget;
 pub mod handoff;
 mod handoff_provider;
 pub mod jobs;
@@ -217,6 +218,11 @@ pub struct CompactionManager {
     /// Used to trigger compaction with real token counts instead of only heuristics.
     observed_input_tokens: Option<u64>,
 
+    /// Local estimate of the request whose usage became
+    /// `observed_input_tokens`. The difference to the current estimate is the
+    /// tail appended after that report.
+    observed_estimate_tokens: Option<u64>,
+
     /// Local estimate of the request most recently sent, consumed by the next
     /// provider usage report to produce one calibration sample.
     request_estimate_tokens: Option<u64>,
@@ -282,10 +288,6 @@ pub struct CompactionManager {
     /// set, no compaction plan can be made and no provider call is issued.
     context_budget_error: Option<ContextBudgetError>,
 
-    /// Saving ratio (`tokens_saved / pre_tokens`) of the last compaction, used
-    /// to adapt the trigger ratio up or down.
-    prior_saving_ratio: Option<f64>,
-
     // ── Proactive mode state ───────────────────────────────────────────────
     /// Rolling window of observed token counts, one entry per turn snapshot.
     /// Used to compute EWMA growth rate for proactive compaction.
@@ -336,6 +338,7 @@ impl CompactionManager {
             token_budget: Self::capped_budget(&cfg, DEFAULT_TOKEN_BUDGET),
             model_token_budget: DEFAULT_TOKEN_BUDGET,
             observed_input_tokens: None,
+            observed_estimate_tokens: None,
             request_estimate_tokens: None,
             calibration_ratio: None,
             projection_truncated: false,
@@ -352,7 +355,6 @@ impl CompactionManager {
             configured_strategy: strategy,
             context_budget: None,
             context_budget_error: None,
-            prior_saving_ratio: None,
             token_history: VecDeque::with_capacity(TOKEN_HISTORY_WINDOW + 1),
             turns_since_last_compact: 0,
             embedding_history: VecDeque::new(),
@@ -447,9 +449,7 @@ impl CompactionManager {
         text.push('|');
         text.push_str(&self.token_budget.to_string());
         text.push('|');
-        text.push_str(&self.compaction_config.reserve_tokens.to_string());
-        text.push('|');
-        text.push_str(&self.compaction_config.recent_tokens.to_string());
+        text.push_str(&self.compaction_config.budget_digest());
         text.push('|');
         text.push_str(&self.compaction_config.max_context_tokens.to_string());
         text.push('|');
@@ -482,6 +482,8 @@ impl CompactionManager {
                 self.invalidate_generation(jobs::CancelReason::ModelChange);
                 self.calibration_ratio = None;
                 self.request_estimate_tokens = None;
+                self.observed_input_tokens = None;
+                self.observed_estimate_tokens = None;
                 true
             }
             None => {
@@ -548,6 +550,7 @@ impl CompactionManager {
         self.compacted_count = 0;
         self.active_chars.reset_pending(true);
         self.observed_input_tokens = None;
+        self.observed_estimate_tokens = None;
         self.generation = self.generation.wrapping_add(1);
         true
     }
@@ -604,91 +607,6 @@ impl CompactionManager {
         }
     }
 
-    fn refresh_context_cap(&mut self) {
-        self.compaction_config.max_context_tokens = crate::config::config().compaction.max_context_tokens;
-        self.compaction_config.reserve_tokens = crate::config::config().compaction.reserve_tokens;
-        self.compaction_config.recent_tokens = crate::config::config().compaction.recent_tokens;
-        self.background_enabled = crate::config::config().compaction.background;
-        self.compaction_config.method_order = crate::config::config().compaction.method_order.clone();
-        self.strategy = self
-            .compaction_config
-            .resolved_strategy(&crate::config::config().provider);
-        self.token_budget = Self::capped_budget(&self.compaction_config, self.model_token_budget);
-
-        let budget = compute_context_budget(
-            self.token_budget,
-            self.compaction_config.reserve_tokens,
-            self.compaction_config.recent_tokens,
-            self.prior_saving_ratio,
-        );
-        match budget {
-            Ok(budget) => {
-                self.context_budget = Some(budget);
-                self.context_budget_error = None;
-            }
-            Err(error) => {
-                self.context_budget = None;
-                self.context_budget_error = Some(error);
-            }
-        }
-    }
-
-    /// Apply `[compaction] max_context_tokens` so a large-window model cannot
-    /// push per-turn context past the operator's chosen ceiling.
-    fn capped_budget(cfg: &crate::config::CompactionConfig, budget: usize) -> usize {
-        if cfg.max_context_tokens > 0 {
-            budget.min(cfg.max_context_tokens)
-        } else {
-            budget
-        }
-    }
-
-    /// Get current token budget
-    pub fn token_budget(&self) -> usize {
-        self.token_budget
-    }
-
-    /// The resolved context budget for the current window.
-    pub fn context_budget(&self) -> Option<ContextBudget> {
-        self.context_budget
-    }
-
-    /// Why the current window cannot hold a compaction budget, if it cannot.
-    pub fn context_budget_error(&self) -> Option<ContextBudgetError> {
-        self.context_budget_error
-    }
-
-    /// Token count at which compaction triggers. 0 when the window cannot hold
-    /// a budget (see [`Self::context_budget_error`]).
-    pub fn compaction_threshold_tokens(&self) -> usize {
-        self.context_budget.map(|budget| budget.threshold_tokens).unwrap_or(0)
-    }
-
-    /// Token allowance for the verbatim recent tail.
-    fn recent_token_allowance(&self) -> usize {
-        self.context_budget
-            .map(|budget| budget.recent_tokens)
-            .unwrap_or(self.compaction_config.recent_tokens)
-    }
-
-    /// Index of the first message kept verbatim in `all_messages`.
-    ///
-    /// Retention is measured in tokens, not messages: the newest messages that
-    /// fit the recent-tail allowance stay verbatim. At least
-    /// [`MIN_TURNS_TO_KEEP`] messages are kept and the newest user message is
-    /// never summarized away.
-    pub fn recent_cutoff(&self, all_messages: &[Message]) -> usize {
-        self.recent_cutoff_from(self.active_messages(all_messages))
-    }
-
-    fn recent_cutoff_from(&self, active: &[Message]) -> usize {
-        let allowance = self.recent_token_allowance();
-        let cutoff = recent_cutoff_for_token_budget(active, allowance, MIN_TURNS_TO_KEEP);
-        // Keep the retained tail opening on a user instruction when the slack
-        // costs less than half the tail allowance.
-        horon_agent_compaction_core::align_cutoff_to_turn_start(active, cutoff, allowance / 2).0
-    }
-
     /// Strategy that owns compaction for this manager.
     pub fn strategy(&self) -> CompactionStrategy {
         self.strategy
@@ -721,18 +639,6 @@ impl CompactionManager {
         true
     }
 
-    /// Feed the last compaction's saving ratio into the next budget so the
-    /// trigger adapts: a cheap summary lets compaction wait longer, an
-    /// expensive one makes it start earlier.
-    fn record_compaction_saving(&mut self, pre_tokens: u64, post_tokens: u64) {
-        if pre_tokens == 0 {
-            return;
-        }
-        let saved = pre_tokens.saturating_sub(post_tokens) as f64 / pre_tokens as f64;
-        self.prior_saving_ratio = Some(saved);
-        self.refresh_context_cap();
-    }
-
     /// Notify the manager that a message was added.
     ///
     /// Legacy callers that do not provide the message content keep turn counts
@@ -750,6 +656,7 @@ impl CompactionManager {
     pub fn note_history_condensed(&mut self) {
         self.active_chars.invalidate();
         self.observed_input_tokens = None;
+        self.observed_estimate_tokens = None;
         self.request_estimate_tokens = None;
     }
 
@@ -813,6 +720,7 @@ impl CompactionManager {
         self.cancel_pending(jobs::CancelReason::ImportDivergence);
         self.generation = self.generation.wrapping_add(1);
         self.observed_input_tokens = None;
+        self.observed_estimate_tokens = None;
         self.last_compaction = None;
         self.token_history.clear();
         self.turns_since_last_compact = 0;
@@ -1066,7 +974,7 @@ impl CompactionManager {
         }
 
         let prior = self.active_summary.as_ref().map(|summary| summary.text.as_str());
-        let budget = self.recent_token_allowance();
+        let budget = self.recent_token_allowance(active);
         let window = self.context_budget.map(|budget| budget.window).unwrap_or(0);
         let plan = match recovery::plan_lossy_fallback(active, prior, failure, budget, window) {
             Ok(plan) => plan,
@@ -1111,6 +1019,7 @@ impl CompactionManager {
         self.active_handoff = false;
         self.recovery_blocked = None;
         self.observed_input_tokens = None;
+        self.observed_estimate_tokens = None;
         self.generation = self.generation.wrapping_add(1);
         self.turns_since_last_compact = 0;
 
@@ -1126,7 +1035,6 @@ impl CompactionManager {
             summary_chars: self.active_summary.as_ref().map(|summary| summary.text.len()),
             active_messages: Some(self.active_messages_count()),
         });
-        self.record_compaction_saving(pre_tokens, post_tokens);
 
         let report = recovery::LossyEmergencyReport {
             covered_messages: plan.keep_from,
@@ -1183,6 +1091,7 @@ impl CompactionManager {
                 summary.text.push_str(&fallback);
             }
             self.observed_input_tokens = None;
+            self.observed_estimate_tokens = None;
             return true;
         };
         if openai_encrypted_content_is_sendable(encrypted_content) && !window_is_unreplayable {
@@ -1204,6 +1113,7 @@ impl CompactionManager {
             summary.text.push_str(&fallback);
         }
         self.observed_input_tokens = None;
+        self.observed_estimate_tokens = None;
         true
     }
 
@@ -1575,7 +1485,9 @@ impl CompactionManager {
     /// dominates them and would skew the ratio.
     pub fn update_observed_input_tokens(&mut self, tokens: u64) {
         self.observed_input_tokens = Some(tokens);
-        if let Some(estimate) = self.request_estimate_tokens.take()
+        let estimate = self.request_estimate_tokens.take();
+        self.observed_estimate_tokens = estimate;
+        if let Some(estimate) = estimate
             && estimate >= CALIBRATION_MIN_ESTIMATE_TOKENS
         {
             let sample = (tokens as f64 / estimate as f64).clamp(CALIBRATION_MIN_SAMPLE, CALIBRATION_MAX_SAMPLE);
@@ -1610,14 +1522,17 @@ impl CompactionManager {
     /// Best-effort current token count using the caller's messages.
     ///
     /// Context accounting is conservative: the larger of the calibrated local
-    /// estimate (message text plus system/tool overhead) and the
-    /// provider-reported usage wins. Cache-hit tokens are part of the prompt and
-    /// are never subtracted.
+    /// estimate (message text plus system/tool overhead) and the provider report
+    /// plus every message appended after it wins. Cache-hit tokens are part of
+    /// the prompt and are never subtracted.
     pub fn effective_token_count_with(&self, all_messages: &[Message]) -> usize {
-        conservative_context_tokens(
-            self.calibrated_estimate(self.token_estimate_with(all_messages)),
-            self.observed_input_tokens,
-        )
+        let estimate = self.token_estimate_with(all_messages);
+        let local = self.calibrated_estimate(estimate).max(estimate);
+        let observed = self
+            .observed_input_tokens
+            .map(|tokens| observed_context_tokens(tokens, self.observed_estimate_tokens, estimate))
+            .unwrap_or(0);
+        local.max(observed)
     }
 
     /// Best-effort token count without message data (uses only observed tokens)
@@ -1654,20 +1569,21 @@ impl CompactionManager {
             return false;
         }
         let active = self.active_messages(all_messages);
-        if active.len() <= MIN_TURNS_TO_KEEP || self.recent_cutoff_from(active) == 0 {
+        if active.len() <= MIN_TURNS_TO_KEEP {
             return false;
         }
         if self.recovery_refusal_active(all_messages) {
             return false;
         }
-        match self.mode {
+        let triggered = match self.mode {
             CompactionMode::Reactive => {
                 self.pending_task.is_none()
-                    && self.effective_token_count_with(all_messages) >= self.compaction_threshold_tokens()
+                    && self.effective_token_count_with(all_messages) > self.compaction_threshold_tokens()
             }
             CompactionMode::Proactive => self.should_compact_proactively(all_messages),
             CompactionMode::Semantic => self.should_compact_semantic(all_messages),
-        }
+        };
+        triggered && self.recent_cutoff_from(active) != 0
     }
 
     /// Start background compaction if needed
@@ -1705,8 +1621,7 @@ impl CompactionManager {
         let msg_count = cutoff;
         let existing_summary = self.active_summary.clone();
         let mode_label = self.mode_trigger_label().to_string();
-        let reserve = self.context_budget.map(|budget| budget.reserve).unwrap_or(4_000);
-        let limits = SummaryLimits::for_window_with_reserve(provider.context_window(), reserve);
+        let limits = self.summary_limits(provider.context_window());
         let estimated_tokens = self.effective_token_count_with(all_messages);
         crate::logging::info(&format!(
             "[TIMING] compaction_start: trigger={}, active_messages={}, cutoff={}, estimated_tokens={}, has_existing_summary={}",
@@ -1859,8 +1774,7 @@ impl CompactionManager {
         if cutoff == 0 {
             return false;
         }
-        let reserve = self.context_budget.map(|budget| budget.reserve).unwrap_or(4_000);
-        let limits = SummaryLimits::for_window_with_reserve(provider.context_window(), reserve);
+        let limits = self.summary_limits(provider.context_window());
         let existing_summary = self.active_summary.clone();
         match self.start_job(
             all_messages,
@@ -2086,8 +2000,7 @@ impl CompactionManager {
 
         let msg_count = cutoff;
         let existing_summary = self.active_summary.clone();
-        let reserve = self.context_budget.map(|budget| budget.reserve).unwrap_or(4_000);
-        let limits = SummaryLimits::for_window_with_reserve(provider.context_window(), reserve);
+        let limits = self.summary_limits(provider.context_window());
 
         self.start_job(
             all_messages,
@@ -2315,6 +2228,7 @@ impl CompactionManager {
         self.recovery_blocked = None;
         self.discard_oversized_openai_native_compaction();
         self.observed_input_tokens = None;
+        self.observed_estimate_tokens = None;
         let post_tokens = self.effective_token_count_with(all_messages) as u64;
         self.last_compaction = Some(CompactionEvent {
             trigger: trigger.clone(),
@@ -2327,7 +2241,6 @@ impl CompactionManager {
             summary_chars: self.active_summary.as_ref().map(|summary| summary.text.len()),
             active_messages: Some(self.active_messages_count()),
         });
-        self.record_compaction_saving(pre_tokens, post_tokens);
         crate::logging::info(&format!(
             "[TIMING] compaction_complete: trigger={}, duration={}ms, pre_tokens={}, post_tokens={}, tokens_saved={}, messages_compacted={}, summary_chars={}, active_messages={}",
             self.last_compaction
@@ -2589,43 +2502,29 @@ impl CompactionManager {
 
         let pre_tokens = self.effective_token_count_with(all_messages) as u64;
         self.log_compaction_state("hard_compact_start", "hard_compact", all_messages);
-        let active_char_counts: Vec<usize> = active.iter().map(message_char_count).collect();
-        let mut remaining_suffix_chars = vec![0usize; active_char_counts.len() + 1];
-        for idx in (0..active_char_counts.len()).rev() {
-            remaining_suffix_chars[idx] = remaining_suffix_chars[idx + 1].saturating_add(active_char_counts[idx]);
-        }
-        // The budget is in tokens, so the suffix has to be summed in tokens too:
-        // a Korean message costs about one token per syllable, not one per four
-        // bytes, and dividing the character sum would drop it too late.
-        let active_token_estimates: Vec<usize> = active.iter().map(message_token_count).collect();
-        let mut remaining_suffix_tokens = vec![0usize; active_token_estimates.len() + 1];
-        for idx in (0..active_token_estimates.len()).rev() {
-            remaining_suffix_tokens[idx] = remaining_suffix_tokens[idx + 1].saturating_add(active_token_estimates[idx]);
-        }
-
+        let min_kept = active
+            .len()
+            .saturating_sub(
+                active
+                    .iter()
+                    .rposition(horon_agent_compaction_core::is_user_intent)
+                    .unwrap_or(active.len()),
+            )
+            .max(MIN_TURNS_TO_KEEP);
         let mut turns_to_keep = active
             .len()
             .saturating_sub(self.recent_cutoff_from(active))
-            .min(active.len().saturating_sub(1));
-        let mut cutoff;
-        loop {
-            cutoff = active.len().saturating_sub(turns_to_keep);
-            cutoff = safe_compaction_cutoff(active, cutoff);
-
-            if cutoff > 0 {
-                let remaining_tokens = remaining_suffix_tokens[cutoff];
-                if remaining_tokens <= self.token_budget {
-                    break;
-                }
+            .min(active.len() - 1)
+            .max(min_kept);
+        let cutoff = loop {
+            let cutoff = safe_compaction_cutoff(active, active.len().saturating_sub(turns_to_keep));
+            if turns_to_keep == min_kept
+                || (cutoff > 0 && active[cutoff..].iter().map(message_token_count).sum::<usize>() <= self.token_budget)
+            {
+                break cutoff;
             }
-
-            if turns_to_keep <= MIN_TURNS_TO_KEEP {
-                cutoff = active.len().saturating_sub(MIN_TURNS_TO_KEEP);
-                cutoff = safe_compaction_cutoff(active, cutoff);
-                break;
-            }
-            turns_to_keep = (turns_to_keep / 2).max(MIN_TURNS_TO_KEEP);
-        }
+            turns_to_keep = (turns_to_keep / 2).max(min_kept);
+        };
 
         if cutoff == 0 {
             return Err("Cannot compact — would split tool call/result pairs".to_string());
@@ -2668,12 +2567,14 @@ impl CompactionManager {
         };
 
         self.compacted_count = self.compacted_count.saturating_add(cutoff).min(all_messages.len());
-        self.active_chars.set_exact(remaining_suffix_chars[cutoff]);
+        self.active_chars
+            .set_exact(active[cutoff..].iter().map(message_char_count).sum());
         self.active_summary = Some(summary);
         self.active_summary_usage = (None, None);
         self.active_lossy = true;
         self.active_handoff = false;
         self.observed_input_tokens = None;
+        self.observed_estimate_tokens = None;
         let post_tokens = self.effective_token_count_with(all_messages) as u64;
         self.last_compaction = Some(CompactionEvent {
             trigger: "hard_compact".to_string(),
@@ -2686,7 +2587,6 @@ impl CompactionManager {
             summary_chars: self.active_summary.as_ref().map(|summary| summary.text.len()),
             active_messages: Some(self.active_messages_count()),
         });
-        self.record_compaction_saving(pre_tokens, post_tokens);
         self.log_compaction_outcome(CompactionOutcomeLog {
             trigger: "hard_compact",
             pre_tokens,
@@ -2715,6 +2615,7 @@ impl CompactionManager {
 
         if truncated > 0 {
             self.observed_input_tokens = None;
+            self.observed_estimate_tokens = None;
             self.active_chars.invalidate();
         }
         truncated
@@ -3113,3 +3014,7 @@ mod handoff_strategy_tests;
 #[cfg(test)]
 #[path = "method_order_tests.rs"]
 mod method_order_tests;
+
+#[cfg(test)]
+#[path = "budget_policy_tests.rs"]
+mod budget_policy_tests;

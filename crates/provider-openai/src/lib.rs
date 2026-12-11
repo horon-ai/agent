@@ -19,7 +19,10 @@ pub use chat::request::{
 };
 pub use chat::stream::{ChatCompletionsStream, ChatStreamState, parse_chat_chunk};
 pub use chat::transport::{ChatAuth, HttpErrorKind, redact_secret};
-pub use chat::{OpenAiCompatibleProvider, PROVIDER_NAME};
+pub use chat::{
+    OpenAiCompatibleProvider, PROVIDER_NAME, PromptCacheMode, PromptCacheOptions, PromptCacheOptionsResolver,
+    PromptCacheRetentionResolver,
+};
 pub use request::{
     OPENAI_ENCRYPTED_CONTENT_PROVIDER_MAX_CHARS, OPENAI_ENCRYPTED_CONTENT_SAFE_MAX_CHARS, OpenAiRequestLogLevel,
     build_responses_input, build_responses_input_with_logger, build_tool, build_tools, downgrade_web_search_calls,
@@ -27,3 +30,4 @@ pub use request::{
     openai_encrypted_content_is_sendable,
 };
 pub use wire::WireProtocol;
+pub use wire::anthropic::{AnthropicCachePolicy, AnthropicCacheRetention};

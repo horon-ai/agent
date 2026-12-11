@@ -69,6 +69,7 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "memory",
     "new_context",
     "redo",
+    "task",
     "wait",
 ];
 
@@ -89,6 +90,7 @@ pub const ESSENTIAL_TOOLS: &[&str] = &[
     "ls",
     "agentgrep",
     "todo",
+    "task",
     "wait",
     "web_search",
     "webfetch",

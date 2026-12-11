@@ -195,6 +195,8 @@ pub struct App {
     /// whether the terminal keeps a title worth adding to.
     pub title_state: bool,
     pub(crate) work_notes: crate::work_notes::WorkNotes,
+    /// Child tasks the current session is running, per `BackgroundProgress`.
+    pub(crate) subagents: crate::subagent::Subagents,
     /// What the client is attached to, for the status line.
     pub description: String,
     /// Events from the bridge thread.
@@ -492,6 +494,7 @@ impl App {
             // session is what every setup saw before the key existed.
             title_state: false,
             work_notes: crate::work_notes::WorkNotes::default(),
+            subagents: crate::subagent::Subagents::default(),
             description,
             events,
             model: None,
@@ -709,6 +712,18 @@ impl App {
             // already in the transcript; a call that starts execution without
             // a start event still gets a line when it finishes.
             ApiEvent::ToolExec { .. } => {}
+            ApiEvent::BackgroundProgress {
+                session_id,
+                task_id,
+                label,
+                summary,
+                done,
+                ..
+            } => {
+                if self.replay.is_none() {
+                    self.subagents.observe(session_id, task_id, label, summary, *done);
+                }
+            }
             ApiEvent::ToolDone {
                 call_id,
                 name,

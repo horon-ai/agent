@@ -786,7 +786,7 @@ fn tool_config_acp_profile_allows_core_coding_plus_batch() {
     assert!(allowed.contains("ask"));
     assert!(allowed.contains("todo"));
     assert!(!allowed.contains("swarm"));
-    assert!(!allowed.contains("subagent"));
+    assert!(!allowed.contains("task"));
 }
 
 /// The editor's surface is exactly this list: a tool that silently joins it

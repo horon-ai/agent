@@ -9,16 +9,25 @@
 
 use super::summary::SummaryError;
 use crate::message::{ContentBlock, Message, Role};
-use horon_agent_compaction_core::{message_token_count, safe_compaction_cutoff, truncate_str_boundary};
+use horon_agent_compaction_core::{estimate_tokens, message_token_count, safe_cutoff_by, truncate_str_boundary};
 
 /// Per-message floor for rendered content.
 const MIN_MESSAGE_CHARS: usize = 160;
 
+/// Per-message token floor for the summary-input renderer.
+const MIN_MESSAGE_TOKENS: usize = 40;
+
 /// Width reserved for the fixed-size omission marker inside one tool result.
 const OMISSION_MARKER_CHARS: usize = 40;
 
+/// Tokens reserved for the omission marker in the token budget path.
+const OMISSION_MARKER_TOKENS: usize = 16;
+
 /// Cap on the preserved error line.
 const MAX_ERROR_LINE_CHARS: usize = 400;
+
+/// Cap on the preserved error line in the token budget path.
+const MAX_ERROR_LINE_TOKENS: usize = 100;
 
 const ERROR_MARKERS: &[&str] = &[
     "error",
@@ -115,8 +124,8 @@ impl SourceProjection {
         self.messages.get(index)
     }
 
-    fn raw_messages(&self) -> Vec<Message> {
-        self.messages.iter().map(|source| source.message.clone()).collect()
+    fn paired_cutoff(&self, end: usize) -> usize {
+        safe_cutoff_by(&self.messages, end, |source| &source.message)
     }
 
     /// Index of the newest user instruction.
@@ -127,7 +136,7 @@ impl SourceProjection {
     pub fn newest_user_index(&self) -> Option<usize> {
         self.messages
             .iter()
-            .rposition(|source| source.message.role == Role::User)
+            .rposition(|source| horon_agent_compaction_core::is_user_intent(&source.message))
     }
 
     /// Event ids of the covered messages in original order, or `None` when any
@@ -211,8 +220,7 @@ pub fn plan_covered_range(
     {
         end = newest_user;
     }
-    let messages = projection.raw_messages();
-    let end = safe_compaction_cutoff(&messages, end);
+    let end = projection.paired_cutoff(end);
     if end == 0 {
         return Err(SummaryError::NothingToSummarize);
     }
@@ -232,8 +240,7 @@ pub fn halve_covered_range(
         return None;
     }
     let candidate = range.start + range.len() / 2;
-    let messages = projection.raw_messages();
-    let mut end = safe_compaction_cutoff(&messages, candidate).min(range.end);
+    let mut end = projection.paired_cutoff(candidate).min(range.end);
     if keep_newest_user
         && let Some(newest_user) = projection.newest_user_index()
         && end > newest_user
@@ -268,7 +275,7 @@ pub fn render_source_range(projection: &SourceProjection, range: CoveredRange, b
         rendered.push_str(&event_label(source));
         rendered.push_str(role_label(&source.message.role));
         rendered.push_str(": ");
-        render_message(&source.message, per_message, &mut rendered);
+        render_message(&source.message, per_message, &mut rendered, false);
         rendered.push('\n');
     }
     rendered
@@ -288,21 +295,41 @@ fn role_label(role: &Role) -> &'static str {
     }
 }
 
-fn render_message(message: &Message, allowance: usize, out: &mut String) {
+fn render_message(message: &Message, allowance: usize, out: &mut String, tokens: bool) {
     for block in &message.content {
         match block {
             ContentBlock::Text { text, .. } => {
-                out.push_str(&render_bounded_text(text, allowance));
+                if tokens && estimate_tokens(text) > allowance {
+                    out.push_str(&render_head_tail_tokens(text, allowance, None));
+                } else if !tokens && text.len() > allowance {
+                    out.push_str(&render_bounded_text(text, allowance));
+                } else {
+                    out.push_str(text);
+                }
                 out.push(' ');
             }
             ContentBlock::ToolUse { name, input, .. } => {
                 let input_text = input.to_string();
-                let rendered_input = truncate_str_boundary(&input_text, allowance / 2);
+                let rendered_input = if tokens {
+                    truncate_to_tokens(&input_text, allowance / 2)
+                } else {
+                    truncate_str_boundary(&input_text, allowance / 2)
+                };
                 out.push_str(&format!("[tool {name} {rendered_input}] "));
             }
             ContentBlock::ToolResult { content, .. } => {
                 out.push_str("[result] ");
-                out.push_str(&render_tool_result(content, allowance));
+                if tokens && estimate_tokens(content) > allowance {
+                    out.push_str(&render_head_tail_tokens(
+                        content,
+                        allowance,
+                        first_error_line(content).as_deref(),
+                    ));
+                } else if !tokens && content.len() > allowance {
+                    out.push_str(&render_tool_result(content, allowance));
+                } else {
+                    out.push_str(content);
+                }
                 out.push(' ');
             }
             ContentBlock::Image { .. } => {
@@ -338,6 +365,102 @@ pub fn render_bounded_text(text: &str, allowance: usize) -> String {
         return text.to_string();
     }
     render_head_tail(text, allowance, None)
+}
+/// Render the covered range for the provider inside `budget_tokens`.
+///
+/// The token budget prices the script mix the same way the compaction trigger
+/// and the recent-tail cutoff do, so a Korean conversation cannot spend four
+/// bytes per token. Preserve every source label so the caller can reduce coverage safely.
+pub fn render_source_range_tokens(projection: &SourceProjection, range: CoveredRange, budget_tokens: usize) -> String {
+    let covered = match projection.messages.get(range.start..range.end) {
+        Some(covered) if !covered.is_empty() => covered,
+        _ => return String::new(),
+    };
+
+    let label_tokens: usize = covered
+        .iter()
+        .map(|source| {
+            estimate_tokens(&event_label(source))
+                + estimate_tokens(role_label(&source.message.role))
+                + estimate_tokens(": ")
+        })
+        .sum();
+    let content_budget = budget_tokens.saturating_sub(label_tokens);
+    let per_message = (content_budget / covered.len()).max(MIN_MESSAGE_TOKENS);
+
+    let mut rendered = String::new();
+    for source in covered {
+        rendered.push_str(&event_label(source));
+        rendered.push_str(role_label(&source.message.role));
+        rendered.push_str(": ");
+        render_message(&source.message, per_message, &mut rendered, true);
+        rendered.push('\n');
+    }
+
+    rendered
+}
+
+fn render_head_tail_tokens(value: &str, allowance: usize, error_line: Option<&str>) -> String {
+    let error_marker = error_line.map(|line| {
+        let line = truncate_to_tokens(line, MAX_ERROR_LINE_TOKENS.min(allowance / 3));
+        format!("[error] {line}\n")
+    });
+    let error_tokens = error_marker.as_deref().map_or(0, estimate_tokens);
+    let reserve = error_tokens + OMISSION_MARKER_TOKENS;
+    let body_allowance = allowance.saturating_sub(reserve);
+    if body_allowance == 0 {
+        return String::new();
+    }
+
+    let head_allowance = body_allowance * 3 / 5;
+    let tail_allowance = body_allowance - head_allowance;
+    let head = truncate_to_tokens(value, head_allowance);
+    let tail = suffix_to_tokens(value, tail_allowance);
+    let omitted = value.len().saturating_sub(head.len()).saturating_sub(tail.len());
+    let marker = format!("\n[... {omitted} bytes omitted ...]\n");
+
+    let mut out = String::with_capacity(head.len() + tail.len() + marker.len() + error_tokens);
+    out.push_str(head);
+    if let Some(error_marker) = error_marker {
+        out.push('\n');
+        out.push_str(&error_marker);
+    }
+    out.push_str(&marker);
+    out.push_str(tail);
+    out
+}
+
+/// Largest prefix whose estimated tokens fit `max_tokens`.
+fn truncate_to_tokens(value: &str, max_tokens: usize) -> &str {
+    fit_tokens(value, max_tokens, false)
+}
+
+fn suffix_to_tokens(value: &str, max_tokens: usize) -> &str {
+    fit_tokens(value, max_tokens, true)
+}
+
+fn fit_tokens(value: &str, max_tokens: usize, suffix: bool) -> &str {
+    if max_tokens == 0 {
+        return "";
+    }
+    let slice = |bytes: usize| {
+        if suffix {
+            &value[value.ceil_char_boundary(value.len() - bytes)..]
+        } else {
+            &value[..value.floor_char_boundary(bytes)]
+        }
+    };
+    let mut low = 0;
+    let mut high = value.len();
+    while low < high {
+        let middle = low + (high - low).div_ceil(2);
+        if estimate_tokens(slice(middle)) <= max_tokens {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    slice(low)
 }
 
 /// Render a tool result within `allowance`, keeping the head, the first error

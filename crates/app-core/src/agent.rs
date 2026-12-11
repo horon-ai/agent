@@ -615,6 +615,7 @@ impl Agent {
         let static_prompt_sources = crate::prompt::StaticPromptSources::load(working_dir);
         let initial_provider_model = provider.model();
         let registration = consult::register(&session, &allowed_tools, &disabled_tools);
+        crate::tool::bind_task_parent(&session, &provider, false);
         let secret_vault_registration = crate::secrets::register_session_vault(&session.id);
         // Dispatch reads the same frozen tier snapshot as the tool list.
         crate::tool::register_session_load_tiers(&session.id, load_tiers.clone());
@@ -1578,6 +1579,7 @@ impl Agent {
             parent_session_id: self.session.parent_id.clone(),
             cache_root_id: self.session.cache_root_id.clone(),
             reasoning_effort: self.turn_effort_override.clone(),
+            max_output_tokens: None,
         }
     }
 
