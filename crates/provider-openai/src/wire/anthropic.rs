@@ -32,6 +32,252 @@ const MEDIUM_BUDGET_TOKENS: u32 = 10_000;
 /// Output budget `high`, `xhigh` and `max` ask manual thinking for.
 const HIGH_BUDGET_TOKENS: u32 = 32_000;
 
+/// Longest cache-breakpoint budget the Messages API accepts on one request.
+pub const ANTHROPIC_MAX_CACHE_BREAKPOINTS: usize = 4;
+
+/// Conversational user turns between two tail cache checkpoints.
+const CACHE_BREAKPOINT_DECIMATION: usize = 15;
+
+/// `anthropic-beta` value that permits a one-hour prompt-cache TTL.
+pub const EXTENDED_CACHE_TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
+
+/// Prompt-cache retention a request may ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AnthropicCacheRetention {
+    /// Standard ephemeral breakpoints, which the API keeps for five minutes.
+    #[default]
+    Short,
+    /// One-hour breakpoints on models that support the extended TTL.
+    Long,
+    /// Send no `cache_control` at all.
+    Off,
+}
+
+/// Resolved breakpoint policy for one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AnthropicCachePolicy {
+    /// Emit `cache_control` markers.
+    pub enabled: bool,
+    /// TTL to place beside `type = "ephemeral"`, when the model takes one.
+    pub ttl: Option<&'static str>,
+}
+
+/// Whether `model` accepts the one-hour prompt-cache TTL.
+pub fn supports_long_cache_retention(model: &str) -> bool {
+    let model = model.trim().to_ascii_lowercase();
+    [
+        "claude-3-5-",
+        "claude-3-7-",
+        "claude-3-opus",
+        "claude-3-sonnet",
+        "claude-3-haiku",
+        "claude-4",
+        "claude-opus-4",
+        "claude-sonnet-4",
+        "claude-haiku-4",
+    ]
+    .iter()
+    .any(|prefix| model.starts_with(prefix))
+}
+
+/// Place the request's prompt-cache breakpoints on a complete Messages body.
+///
+/// The caller inserts the normalized tool catalog first, so the budget covers
+/// the stable head (last tool, system block) and the rolling tail (newest
+/// message, every fifteenth conversational user turn, then the second-newest
+/// message) exactly as the API counts them. A body that already carries a
+/// breakpoint on a chosen block keeps it: history markers are never moved.
+pub fn apply_cache_breakpoints(body: &mut Value, policy: AnthropicCachePolicy) {
+    let mut budget = if policy.enabled {
+        ANTHROPIC_MAX_CACHE_BREAKPOINTS
+    } else {
+        0
+    };
+    let reserve_marker = |block: &mut Value, budget: &mut usize| {
+        if let Some(marker) = block.get_mut("cache_control") {
+            if *budget == 0 {
+                if let Some(map) = block.as_object_mut() {
+                    map.remove("cache_control");
+                }
+            } else {
+                *budget -= 1;
+                if policy.ttl.is_none()
+                    && let Some(fields) = marker.as_object_mut()
+                {
+                    fields.remove("ttl");
+                    fields.remove("scope");
+                }
+            }
+        }
+    };
+    for field in ["tools", "system"] {
+        if let Some(blocks) = body.get_mut(field).and_then(Value::as_array_mut) {
+            for block in blocks {
+                reserve_marker(block, &mut budget);
+            }
+        }
+    }
+    let mut stable_end = None;
+    let mut user_turns = 0usize;
+    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        for (index, message) in messages.iter_mut().enumerate() {
+            if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
+                for block in blocks {
+                    reserve_marker(block, &mut budget);
+                }
+            }
+            if stable_end.is_none() {
+                if message["clear_at"] == "next_user_message"
+                    || message["content"].as_array().is_some_and(|blocks| {
+                        blocks.iter().any(|block| {
+                            block["text"]
+                                .as_str()
+                                .is_some_and(|text| text.starts_with("<system-reminder>"))
+                        })
+                    })
+                {
+                    stable_end = Some(index);
+                } else if is_conversational_user(message) {
+                    user_turns += 1;
+                }
+            }
+        }
+    }
+    if budget == 0 {
+        return;
+    }
+    let mut control = json!({"type":"ephemeral"});
+    if let Some(ttl) = policy.ttl {
+        control["ttl"] = json!(ttl);
+    }
+    if let Some(blocks) = body.get_mut("system").and_then(Value::as_array_mut)
+        && !blocks.is_empty()
+        && !blocks.iter().any(|block| block.get("cache_control").is_some())
+    {
+        let anchor = blocks
+            .iter()
+            .position(|block| {
+                block["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("<memories>") || text.starts_with("<project-context>"))
+            })
+            .and_then(|index| index.checked_sub(1))
+            .unwrap_or(blocks.len() - 1);
+        if attach_cache_control(&mut blocks[anchor], &control) {
+            budget -= 1;
+        }
+    }
+    if budget > 0
+        && let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut)
+        && !tools.iter().any(|tool| tool.get("cache_control").is_some())
+        && let Some(tool) = tools.iter_mut().rev().find(|tool| tool["defer_loading"] != true)
+        && attach_cache_control(tool, &control)
+    {
+        budget -= 1;
+    }
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(newest) = messages.len().checked_sub(1) else {
+        return;
+    };
+    if budget > 0 && attach_to_message(&mut messages[newest], &control) {
+        budget -= 1;
+    }
+    if user_turns >= CACHE_BREAKPOINT_DECIMATION {
+        let end = stable_end.unwrap_or(messages.len());
+        for message in messages[..end].iter_mut().rev() {
+            if budget == 0 {
+                return;
+            }
+            if is_conversational_user(message) {
+                if user_turns.is_multiple_of(CACHE_BREAKPOINT_DECIMATION) && attach_to_message(message, &control) {
+                    budget -= 1;
+                }
+                user_turns -= 1;
+            }
+        }
+    }
+    if budget > 0
+        && let Some(end) = stable_end.and_then(|end: usize| end.checked_sub(1))
+        && attach_to_message(&mut messages[end], &control)
+    {
+        budget -= 1;
+    }
+    if budget > 0 && newest > 0 {
+        attach_to_message(&mut messages[newest - 1], &control);
+    }
+}
+
+/// Attach `cache_control` to one block or tool object unless it has one.
+fn attach_cache_control(block: &mut Value, control: &Value) -> bool {
+    let Some(object) = block.as_object_mut() else {
+        return false;
+    };
+    if object.contains_key("cache_control") {
+        return false;
+    }
+    object.insert("cache_control".to_string(), control.clone());
+    true
+}
+
+/// Attach `cache_control` to a message's last cacheable content block.
+fn attach_to_message(message: &mut Value, control: &Value) -> bool {
+    let Some(object) = message.as_object_mut() else {
+        return false;
+    };
+    if let Some(Value::String(text)) = object.get_mut("content") {
+        if text.is_empty() {
+            return false;
+        }
+        let text = std::mem::take(text);
+        object.insert(
+            "content".to_string(),
+            json!([{
+                "type": "text",
+                "text": text,
+                "cache_control": control.clone(),
+            }]),
+        );
+        return true;
+    }
+    let Some(Value::Array(blocks)) = object.get_mut("content") else {
+        return false;
+    };
+    for block in blocks.iter_mut().rev() {
+        if let Some("thinking" | "redacted_thinking" | "fallback" | "tool_addition" | "tool_removal") =
+            block.get("type").and_then(Value::as_str)
+        {
+            continue;
+        }
+        if block.get("cache_control").is_some() {
+            return false;
+        }
+        if let Some(object) = block.as_object_mut() {
+            object.insert("cache_control".to_string(), control.clone());
+            return true;
+        }
+    }
+    false
+}
+
+/// A user turn the person actually sent, not a tool-result carrier.
+fn is_conversational_user(message: &Value) -> bool {
+    if message.get("role").and_then(Value::as_str) != Some("user") {
+        return false;
+    }
+    match message.get("content") {
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(blocks)) => blocks.iter().any(|block| {
+            matches!(
+                block.get("type").and_then(Value::as_str),
+                Some("text" | "image" | "document")
+            )
+        }),
+        _ => false,
+    }
+}
+
 /// Build a streaming Messages request body.
 ///
 /// `native_tag` is the endpoint identity stored on the
@@ -59,12 +305,11 @@ pub fn build_messages_request(
         "messages": messages_body(messages, native_tag),
     });
     if !system.is_empty() {
-        // The system prompt is a cached block so the whole prefix is billable as
-        // a cache read on the next turn instead of as fresh input.
+        // The cache breakpoint is applied once the tool catalog is in the body,
+        // so the request spends one shared budget across the stable head.
         body["system"] = json!([{
             "type": "text",
             "text": system,
-            "cache_control": { "type": "ephemeral" },
         }]);
     }
     let tool_bodies = build_tools(tools, sink);

@@ -4,7 +4,9 @@
 //! the markdown its own UI renders (`format_background_task_progress_markdown`
 //! and `format_background_task_notification_markdown` in `horon-agent-base`). This
 //! module reads the two facts an API client actually needs out of that prose:
-//! which task, and how far along.
+//! which task, and how far along. A task child's completion also carries what
+//! it produced, so a client can keep the result after the row finishes;
+//! ordinary work keeps its header-only summary.
 //!
 //! Kept as a hand-written scanner rather than a dependency on the app core:
 //! the bridge is a thin translation layer, and pulling the whole application
@@ -86,7 +88,8 @@ pub fn parse_background_notification(message: &str) -> Option<BackgroundProgress
         let (task_id, rest) = split_backticked(rest)?;
         let label = header_label(rest);
         // The completion header is `label · status · 1.2s · exit 0`; the status
-        // and duration are the whole story for a finished task.
+        // and duration are the whole story for a finished task, and a task
+        // child's body adds the result its row keeps.
         let summary = rest
             .split(" · ")
             .skip(1)
@@ -94,7 +97,10 @@ pub fn parse_background_notification(message: &str) -> Option<BackgroundProgress
             .join(" · ")
             .trim()
             .to_string();
-        let summary = if summary.is_empty() {
+        let summary = if is_task_label(&label) {
+            let body = lines.map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>();
+            task_completion_summary(&summary, &body)
+        } else if summary.is_empty() {
             "finished".to_string()
         } else {
             summary
@@ -123,6 +129,73 @@ fn split_backticked(rest: &str) -> Option<(String, &str)> {
         id.trim().to_string(),
         tail.trim_start().trim_start_matches('·').trim_start(),
     ))
+}
+
+/// The prefix the agent's `task` tool gives every child's display name.
+const TASK_LABEL_PREFIX: &str = "task: ";
+
+/// Whether a display name belongs to a task child rather than ordinary work.
+fn is_task_label(label: &str) -> bool {
+    label
+        .strip_prefix(TASK_LABEL_PREFIX)
+        .is_some_and(|name| !name.trim().is_empty())
+}
+
+/// Fold a task child's completion body into the one-line summary its row reads.
+///
+/// Ordinary background work keeps its header-only summary; a task child also
+/// carries what it produced, so the result stays readable after the row is
+/// done. The body is the daemon's completion markdown: an optional failure
+/// line, a fenced preview, and a full-output pointer.
+fn task_completion_summary(status: &str, body: &[&str]) -> String {
+    let failure = body.iter().find_map(|line| {
+        line.strip_prefix("_Failure:_ ")
+            .or_else(|| line.strip_prefix("_Failure:_"))
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+    });
+    let preview = fenced_preview(body).or_else(|| loose_preview(body));
+    let status = status.to_ascii_lowercase();
+    if status.contains("failed") {
+        let reason = failure.or(preview.as_deref()).unwrap_or("task failed");
+        format!("failed: {}", one_line(reason))
+    } else if status.contains("superseded") || status.contains("cancelled") {
+        "cancelled".to_string()
+    } else if let Some(preview) = preview {
+        format!("result: {}", one_line(&preview))
+    } else {
+        "completed".to_string()
+    }
+}
+
+/// The text in the completion's fenced preview block, when it has one.
+fn fenced_preview(body: &[&str]) -> Option<String> {
+    let start = body.iter().position(|line| line.starts_with("```"))?;
+    let mut lines = Vec::new();
+    for line in body.iter().skip(start + 1) {
+        if line.starts_with("```") {
+            break;
+        }
+        lines.push(*line);
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Completion body text outside the failure line and the full-output pointer.
+fn loose_preview(body: &[&str]) -> Option<String> {
+    let lines: Vec<&str> = body
+        .iter()
+        .copied()
+        .filter(|line| {
+            !line.starts_with("_Failure:_") && !line.starts_with("_Full output:_") && *line != "_No output captured._"
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// One line for a summary: previews carry newlines, the event does not.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The task's human label: the display name when the header carries one

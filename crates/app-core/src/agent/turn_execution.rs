@@ -1433,6 +1433,7 @@ impl Agent {
             self.disabled_tools.clone(),
         );
         super::consult::register_runtime_options(&self.session, &self.load_tiers);
+        crate::tool::bind_task_parent(&self.session, &self.provider, self.persistent_runtime);
         // A restored session resolves its MCP fixed surface from the registry and
         // configuration it is attached to now, so the previous decision does not
         // carry over. A conversation reset keeps it: the session and its tool

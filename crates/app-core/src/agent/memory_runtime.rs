@@ -369,20 +369,17 @@ impl Agent {
     pub(crate) fn recompute_memory_tool_policy(&mut self) -> MemoryBackendKind {
         let config = crate::config::config();
         let backend = self.effective_memory_backend();
-        let baseline = self.memory_tool_policy.clone();
-        baseline.apply(
+        self.memory_tool_policy.apply(
             backend,
             config.autolearn.enabled,
             &mut self.allowed_tools,
             &mut self.disabled_tools,
             &mut self.load_tiers,
         );
-        self._tool_policy_registration = crate::tool::register_session_tool_policy(
-            &self.session.id,
-            self.allowed_tools.clone(),
-            self.disabled_tools.clone(),
-        );
-        crate::tool::register_session_load_tiers(&self.session.id, self.load_tiers.clone());
+        self._tool_policy_registration =
+            super::consult::register(&self.session, &self.allowed_tools, &self.disabled_tools);
+        super::consult::register_runtime_options(&self.session, &self.load_tiers);
+        crate::tool::bind_task_parent(&self.session, &self.provider, self.persistent_runtime);
         self.locked_tools = None;
         backend
     }

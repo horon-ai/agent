@@ -1,0 +1,292 @@
+use super::{
+    Registry, Tool, ToolContext, ToolEffects, ToolOutput, WeakRegistry, session_policy, session_tool_policy_shared,
+    yield_result,
+};
+use crate::agent_defs::{self, AgentDefinition};
+use crate::background;
+use crate::provider::Provider;
+use crate::session::Session;
+use anyhow::{Context, Result, ensure};
+use async_trait::async_trait;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::{Arc, Weak};
+use tokio::sync::{Semaphore, oneshot};
+
+mod worker;
+use worker::Child;
+
+#[derive(Clone, Debug)]
+pub(super) struct Parent {
+    provider: Weak<dyn Provider>,
+    persistent: bool,
+    model: Option<String>,
+    cache_root: Option<String>,
+}
+
+pub(crate) fn bind_task_parent(session: &Session, provider: &Arc<dyn Provider>, persistent: bool) {
+    let mut policies = session_policy::SESSION_TOOL_POLICIES
+        .write()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(policy) = policies.get_mut(&session.id) {
+        Arc::make_mut(policy).task_parent = session.parent_id.is_none().then(|| Parent {
+            provider: Arc::downgrade(provider),
+            persistent,
+            model: session.subagent_model.clone(),
+            cache_root: session.cache_root_id.clone(),
+        });
+    }
+}
+
+#[derive(Deserialize)]
+struct Input {
+    context: Option<String>,
+    tasks: Vec<Assignment>,
+    blocking: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct Assignment {
+    agent: Option<String>,
+    name: Option<String>,
+    task: String,
+    tools: Option<Vec<String>>,
+}
+
+struct Prepared {
+    label: String,
+    prompt: String,
+    role: Option<AgentDefinition>,
+    allowed: Vec<String>,
+}
+
+const CHILD_TOOLS: &[&str] = &[
+    "read",
+    "ls",
+    "agentgrep",
+    "ast_grep",
+    "lsp",
+    "web_search",
+    "webfetch",
+    "horon",
+    "write",
+    "edit",
+    "replace",
+    "apply_patch",
+    "ast_edit",
+    "bash",
+    "undo",
+    "redo",
+    "context_notes",
+    "manage_skill",
+];
+
+fn grants(tools: Option<&[String]>, name: &str) -> bool {
+    tools.is_none_or(|tools| {
+        tools
+            .iter()
+            .any(|tool| Registry::resolve_tool_name(tool.trim()) == name)
+    })
+}
+
+impl Assignment {
+    fn prepare(self, index: usize, ctx: &ToolContext, permitted: &[&str]) -> Result<Prepared> {
+        ensure!(!self.task.trim().is_empty(), "Task {} is empty", index + 1);
+        let agent = self.agent.as_deref().map(str::trim).unwrap_or("task");
+        ensure!(
+            !agent.is_empty() && agent.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_')),
+            "Invalid agent name"
+        );
+        let role = if agent == "task" {
+            None
+        } else {
+            Some(agent_defs::resolve(agent, ctx.working_dir.as_deref())?)
+        };
+        if let Some(schema) = role.as_ref().and_then(|role| role.output_schema.as_ref()) {
+            yield_result::validate_schema(schema)?;
+        }
+        let name = self.name.as_deref().map(str::trim).filter(|name| !name.is_empty());
+        let name = name
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{agent}-{}", index + 1));
+        ensure!(
+            name.chars().count() <= 64
+                && !name.contains('`')
+                && !name.chars().any(char::is_control)
+                && !name.contains(" · "),
+            "Invalid task label"
+        );
+        let role_tools = role.as_ref().and_then(|role| role.tools.as_deref());
+        let allowed = permitted
+            .iter()
+            .copied()
+            .filter(|name| grants(role_tools, name) && grants(self.tools.as_deref(), name))
+            .map(str::to_owned)
+            .collect();
+        Ok(Prepared {
+            label: format!("task: {name}"),
+            prompt: self.task,
+            role,
+            allowed,
+        })
+    }
+}
+
+pub(super) struct TaskTool {
+    registry: WeakRegistry,
+    slots: Option<Arc<Semaphore>>,
+}
+
+impl TaskTool {
+    pub(super) fn new(registry: WeakRegistry) -> Self {
+        let limit = crate::config::config().agents.task_max_concurrency;
+        Self {
+            registry,
+            slots: (limit != 0).then(|| Arc::new(Semaphore::new(limit.min(Semaphore::MAX_PERMITS)))),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for TaskTool {
+    fn name(&self) -> &str {
+        "task"
+    }
+
+    fn description(&self) -> &str {
+        "Delegate independent tasks in parallel. Results arrive automatically."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type":"object", "required":["tasks"], "properties":{
+                "context":{"type":"string","description":"Shared instructions."},
+                "blocking":{"type":"boolean","description":"Return answers instead of job IDs."},
+                "tasks":{"type":"array", "items": {"type":"object", "required":["task"], "properties":{
+                    "name":{"type":"string"}, "task":{"type":"string"},
+                    "agent":{"type":"string","description":"Optional: scout, reviewer, security-reviewer or named role."},
+                    "tools":{"type":"array", "items":{"type":"string"}}
+                }}}
+            }
+        })
+    }
+
+    fn effects(&self) -> ToolEffects {
+        ToolEffects::process()
+    }
+
+    async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
+        let input: Input = serde_json::from_value(input)?;
+        ensure!(!input.tasks.is_empty(), "Provide at least one task");
+        let registry = self.registry.upgrade().context("The parent registry has closed")?;
+        let policy = session_tool_policy_shared(&ctx.session_id).context("Task needs a live parent session")?;
+        let parent = policy
+            .task_parent
+            .as_ref()
+            .context("Only a root session may launch tasks")?;
+        ensure!(
+            !policy.consult && !crate::plan_mode::state_for(&ctx.session_id).is_read_only(),
+            "Cannot launch tasks in read-only mode"
+        );
+        let settings = crate::config::config();
+        let shared = crate::spawn_context::validate(input.context.as_deref(), settings.tools.secrets_mode)?
+            .map(Arc::<str>::from);
+        let permitted: Vec<_> = CHILD_TOOLS
+            .iter()
+            .copied()
+            .filter(|name| {
+                policy
+                    .allowed_tools
+                    .as_ref()
+                    .is_none_or(|allowed| registry.tool_is_allowed(allowed, name))
+                    && !registry.tool_is_disabled(&policy.disabled_tools, name)
+                    && policy
+                        .load_tiers
+                        .as_ref()
+                        .is_none_or(|tiers| tiers.tier(name) != crate::config::LoadMode::Off)
+                    && !super::sdk::custom(&ctx.session_id, name)
+            })
+            .collect();
+        let prepared = input
+            .tasks
+            .into_iter()
+            .enumerate()
+            .map(|(index, task)| task.prepare(index, &ctx, &permitted))
+            .collect::<Result<Vec<_>>>()?;
+        let approval = super::run_approval::stricter(
+            &ctx.session_id,
+            super::approval_override::get(&ctx.session_id).unwrap_or(settings.tools.approval_mode),
+        );
+        let detached = !policy.memory_only
+            && !input.blocking.unwrap_or(false)
+            && parent.persistent
+            && super::session_can_reach(&registry, &ctx.session_id, "wait");
+        let provider = parent.provider.upgrade().context("The parent provider has closed")?;
+        let launch = Arc::new(worker::Launch {
+            parent: ctx.session_id.clone(),
+            provider,
+            registry,
+            model: parent.model.clone(),
+            cache_root: parent.cache_root.clone(),
+            directory: ctx.working_dir.as_ref().map(|dir| dir.to_string_lossy().into_owned()),
+            approval,
+            context: shared,
+            slots: self.slots.clone(),
+            memory_only: policy.memory_only,
+        });
+        let children = prepared.into_iter().map(|plan| Child::new(plan, Arc::clone(&launch)));
+        let rows = if detached {
+            let mut rows = Vec::with_capacity(children.len());
+            for child in children {
+                let label = child.label().to_owned();
+                let session_id = child.session_id().to_owned();
+                let (start, ready) = oneshot::channel::<String>();
+                let job = background::global()
+                    .spawn_with_notify_for_tool_call(
+                        "task",
+                        Some(label.clone()),
+                        &ctx.session_id,
+                        true,
+                        true,
+                        &ctx.tool_call_id,
+                        None,
+                        ctx.working_dir.as_deref(),
+                        move |output| async move {
+                            let task_id = ready.await.context("Task launch interrupted")?;
+                            let result = child.run(task_id, Some(&output)).await;
+                            Ok(match result {
+                                Ok(_) => background::TaskResult::completed(Some(0)),
+                                Err(error) => background::TaskResult::failed(None, error.to_string()),
+                            })
+                        },
+                    )
+                    .await;
+                match job {
+                    Ok(job) => {
+                        if start.send(job.task_id.clone()).is_err() {
+                            rows.push(json!({"name":label, "task_id":job.task_id, "status":"cancelled"}));
+                            continue;
+                        }
+                        rows.push(
+                            json!({"name":label, "task_id":job.task_id, "session_id":session_id, "status":"started"}),
+                        );
+                    }
+                    Err(error) => rows.push(json!({"name":label,"status":"failed","error":error.to_string()})),
+                }
+            }
+            rows
+        } else {
+            let runs = children.into_iter().map(|child| async move {
+                let label = child.label().to_owned();
+                let id = child.session_id().to_owned();
+                match child.run(id.clone(), None).await {
+                    Ok(text) => json!({"name":label, "session_id":id, "status":"completed", "result":text}),
+                    Err(error) => json!({"name":label, "session_id":id, "status":"failed", "error":error.to_string()}),
+                }
+            });
+            futures::future::join_all(runs).await
+        };
+        let output = json!({"tasks":rows});
+        Ok(ToolOutput::new(output.to_string()).with_metadata(output))
+    }
+}

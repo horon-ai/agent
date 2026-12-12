@@ -1,6 +1,9 @@
 use super::*;
 use crate::config::{CORE_TOOL_PROFILE, CORE_TOOLS, ESSENTIAL_TOOLS, LoadMode, TOOLBOX_TOOL};
 
+#[path = "task.rs"]
+mod task;
+
 pub(super) struct ProfileEnv {
     _home: tempfile::TempDir,
     previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
@@ -132,6 +135,7 @@ const CORE_OPEN_SURFACE: &[&str] = &[
     "rewind",
     "session_search",
     "swarm",
+    "task",
     "todo",
     "toolbox",
     "undo",

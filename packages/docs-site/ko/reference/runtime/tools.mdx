@@ -7,7 +7,7 @@ description: "도구 로딩 단계, 효과와 승인 등급, 편집 안전 장�
 
 ## 도구 발견과 지연 로딩
 
-`full` 프로필은 내장 도구를 모두 노출하지만 코어 밖 도구의 스키마를 요청의 캐시 접두사에 넣지 않는다. 기본 `core` 프로필도 내장 도구에 모두 닿는다. 자주 쓰는 열한 도구와 `toolbox`는 스키마와 함께 보내고, 나머지는 시스템 프롬프트의 색인에 이름만 적는다. `LoadMode` 세 단계가 각 도구를 즉시 보낼지, 지연할지, 뺄지 정하고 `toolbox`가 지연되거나 색인에만 있는 도구에 닿는 창구다. 이 문서는 현재 트리의 동작을 설명한다. 목록 모드 `core` 세션의 즉시 스키마와 정적 프롬프트는 구조 게이트의 `prefix`와 `prompt` 행이 잰다([`../performance/BENCHMARK.ko.md`](/ko/reference/performance/benchmark)).
+`full` 프로필은 내장 도구를 모두 노출하지만 코어 밖 도구의 스키마를 요청의 캐시 접두사에 넣지 않는다. 기본 `core` 프로필도 내장 도구에 모두 닿는다. 자주 쓰는 열두 도구와 `toolbox`는 스키마와 함께 보내고, 나머지는 시스템 프롬프트의 색인에 이름만 적는다. `LoadMode` 세 단계가 각 도구를 즉시 보낼지, 지연할지, 뺄지 정하고 `toolbox`가 지연되거나 색인에만 있는 도구에 닿는 창구다. 이 문서는 현재 트리의 동작을 설명한다. 목록 모드 `core` 세션의 즉시 스키마와 정적 프롬프트는 구조 게이트의 `prefix`와 `prompt` 행이 잰다([`../performance/BENCHMARK.ko.md`](/ko/reference/performance/benchmark)).
 
 ### 세 단계
 
@@ -31,9 +31,9 @@ memory = "essential"
 
 ### 기본 배치
 
-- `ESSENTIAL_TOOLS`의 열한 도구(`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `wait`, `web_search`, `webfetch`)는 어떤 프로필에서도 `essential`이다 (`config.rs` `ESSENTIAL_TOOLS`). 거의 모든 코딩 턴이 쓰는 도구라 스키마가 캐시 접두사에 남는다.
+- `ESSENTIAL_TOOLS`의 열두 도구(`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `task`, `wait`, `web_search`, `webfetch`)는 어떤 프로필에서도 `essential`이다 (`config.rs` `ESSENTIAL_TOOLS`). 거의 모든 코딩 턴이 쓰는 도구라 스키마가 캐시 접두사에 남는다.
 - 기본 표면은 열려 있다. `CORE_TOOLS`는 예전부터 닿던 열여덟 도구이고, `CORE_DISCOVERABLE_TOOLS`가 이 빌드가 만드는 나머지 내장 도구를 모두 더한다 (`config.rs` `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`). `core` 허용 목록은 이 두 목록과 `toolbox`이고, `irc`, `checkpoint`, `rewind`는 각자의 스위치로 합류한다. 도구마다 등록 스위치, `[tools] disabled`, `[tools.load_mode]`가 그대로 적용되므로 어느 하나만 따로 뺄 수 있다.
-- `core` 세션이 목록 모드가 되는 조건은 셋이다. 프로필이 손대지 않은 기본 `core`이고, 허용 목록이 명시되지 않았고, `toolbox`가 닿을 수 있어야 한다 (`crates/app-core/src/agent.rs` `build_base`, `config.rs` `ToolConfig::toolbox_reachable`). 이 세션은 열한 도구와 `toolbox`만 스키마와 함께 보낸다. 닿을 수 있는 나머지 도구는 모두 `discoverable`이 되어 색인에 이름만 올리며, 스위치가 켜진 `irc`, `checkpoint`, `rewind`도 여기에 든다 (`config.rs` `ToolLoadTiers::tier`).
+- `core` 세션이 목록 모드가 되는 조건은 셋이다. 프로필이 손대지 않은 기본 `core`이고, 허용 목록이 명시되지 않았고, `toolbox`가 닿을 수 있어야 한다 (`crates/app-core/src/agent.rs` `build_base`, `config.rs` `ToolConfig::toolbox_reachable`). 이 세션은 열두 도구와 `toolbox`만 스키마와 함께 보낸다. 닿을 수 있는 나머지 도구는 모두 `discoverable`이 되어 색인에 이름만 올리며, 스위치가 켜진 `irc`, `checkpoint`, `rewind`도 여기에 든다 (`config.rs` `ToolLoadTiers::tier`).
 - `eval`은 조건부로 즉시 보내는 유일한 도구다. 목록 모드 `core` 세션은 절대 경로인 `PATH` 항목에 Python 인터프리터가 있을 때만 스키마를 보낸다 (`crates/app-core/src/agent.rs` `build_base`, `crates/app-core/src/tool/eval.rs` `interpreter_on_path`). `PATH` 검사는 메타데이터만 읽고 프로세스를 띄우지 않으며 프로세스가 살아 있는 동안 한 번만 한다. 인터프리터가 없으면 `eval`은 색인에 남고, 실행한 셀은 Python 3.10 이상이 없다고 알린다.
 - 목록 모드가 아닌 세션은 허용된 도구를 모두 `essential`로 보낸다. `acp`, `minimal`/`lite`, `none`, 명시적 `enabled` 목록, SDK `enabled` 목록, `new_with_session`에 넘긴 허용 목록이 여기에 든다. 이 세션들의 도구 목록은 바뀌지 않았고 색인도 없다. 목록 모드의 `core` 세션에 SDK `enabled`가 붙으면 클라이언트가 도구를 정확히 지정한 것이므로 목록 모드가 꺼지고 지정한 도구가 모두 즉시 실린다 (`crates/app-core/src/agent/turn_execution.rs` `apply_builtin_load_tiers`).
 - `mcp_search`와 `mcp_call`은 기본적으로 즉시 보낸다 (`config.rs:736` `ALWAYS_EAGER_TOOLS`). 이 둘이 MCP 스키마를 발견하는 통로라서 네이티브 지연 경로에서는 그대로 즉시 보낸다. 네이티브 지연 로딩이 없는 프로바이더에서는 목록 모드 `core` 세션이 첫 도구 목록을 확정할 때 활성 MCP 서버가 하나도 설정되어 있지 않으면, 두 도구는 즉시 보내지 않고 색인에 올라 `toolbox`로 부른다. 서버가 하나라도 있으면 지금처럼 즉시 보낸다. 이 판단도 세션 중에 바뀌지 않는다. 네이티브 프로바이더로 확정된 세션은 동결된 색인에 두 도구가 없으므로, 나중에 네이티브가 아닌 프로바이더로 바꿔도 두 도구는 즉시 실린 채로 남는다(색인에 없는 이름을 안내하지 않기 위해서다). `mcp list`와 연결 결과 문구, 새 MCP 도구 공지가 32개를 넘겨 나머지를 줄여 알리는 끝 문장은 두 도구가 색인에 오른 세션에서만 `toolbox`를 가리키고, 그 밖에는 직접 호출을 안내한다 (`turn_execution.rs:598` `freeze_mcp_surface`, `turn_execution.rs:631` `mcp_surface_listed`). `mcp_tools = "eager"`이면 서버별 정의가 실리므로 이 규칙은 적용되지 않는다.
@@ -93,7 +93,9 @@ memory = "essential"
 
 ### 기본 표면이 열려 있는 이유
 
-`core`는 이 빌드가 만드는 내장 도구에 모두 닿는다. 허용 목록은 `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`, `toolbox`이고 `irc`, `checkpoint`, `rewind`는 스위치로 합류하므로, 트리에 있으면서 닿지 않는 도구가 없다. 목록 모드가 정하는 것은 도달 범위가 아니라 전달 방식이다. 열한 도구와 `toolbox`는 스키마와 함께 오고, 나머지는 시스템 프롬프트에 이름이 적혀 `toolbox describe`와 `toolbox run` 한 번씩이면 닿는다.
+`core`는 이 빌드가 만드는 내장 도구에 모두 닿는다. 허용 목록은 `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`, `toolbox`이고 `irc`, `checkpoint`, `rewind`는 스위치로 합류하므로, 트리에 있으면서 닿지 않는 도구가 없다. 목록 모드가 정하는 것은 도달 범위가 아니라 전달 방식이다. 열두 도구와 `toolbox`는 스키마와 함께 오고, 나머지는 시스템 프롬프트에 이름이 적혀 `toolbox describe`와 `toolbox run` 한 번씩이면 닿는다.
+
+`task`는 `swarm`과 독립된 도구다. 모델은 `tasks` 배열에 항목별 `task` 지시와 선택 사항인 `agent`, `name`, `tools`를 넣고 공통 지시는 `context`에 넣는다. 부모가 허용한 도구 중 역할과 요청이 모두 허용한 것만 남긴다. 자식은 다시 위임하지 않는다. 연결된 세션은 작업 ID를 바로 받고 완료 시 결과를 받는다. `blocking: true`를 지정하거나 연결된 클라이언트가 없으면 호출 순서대로 결과를 돌려준다. `[agents] task_max_concurrency` 기본값은 32이고 `task_max_runtime_secs`는 대기 시간을 제외한다. 두 설정 모두 0이면 제한을 두지 않는다.
 
 나누는 기준은 안전성이 아니라 호출 빈도다. 거의 모든 턴이 쓰는 도구는 캐시 접두사에 스키마를 둘 만하고, 한 세션에서 한 번 쓰는 도구의 스키마를 매 요청 싣는 것은 손해다. 이 구분이 쓸모 있도록 세 가지 성질을 지킨다.
 

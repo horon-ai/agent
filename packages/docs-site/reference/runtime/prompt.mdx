@@ -381,20 +381,18 @@ Two roles, two constants. The estimator produces the estimate, and `TOKEN_ESTIMA
 
 ### Recovery band and emergency truncation
 
-When the context right after compaction crosses the trigger again, compaction repeats every turn. So the kept tail plus the summary share is held below 80% of the trigger. `COMPACTION_RECOVERY_BAND` is 0.8 (`crates/compaction-core/src/lib.rs`), and `compute_context_budget` lowers the tail allowance after it sets the base tokens.
+The default trigger is the smaller of 690,000 tokens and the window minus the larger of 15% and 16,384 tokens. An impractical default reserve falls back to 15%. A positive `threshold_tokens` below the window takes priority over `threshold_percent` (1–99%). A fixed limit at or beyond the window falls back to the available prompt budget. Automatic reactive compaction uses a strict greater-than comparison.
 
-`recent = min(window-based tail, max(1,024, floor(threshold × 0.8) - summary share))`
+The recovery band is 80% of the trigger. The recent tail gets the band minus the smaller of the effective reserve and the configured floor, or half the band when that floor fills it. `recent_tokens` caps this at 20,000 by default. A larger provider observation reduces the allowance in proportion. Tool calls and their results stay together.
 
-The summary share is `min(4,096, threshold / 4)`, since a small window cannot spend 4,096 tokens on a summary. Results per window:
+| Window | Trigger | Tail allowance |
+|---|---|---|
+| 24k, default | 7,616 | 3,046 |
+| 16k, reserve 1,024 | 13,600 | 9,856 |
+| 32k, reserve 1,024 | 27,200 | 20,000 |
+| 200k, default | 170,000 | 20,000 |
 
-| Window | Trigger | Tail |
-| --- | --- | --- |
-| 24k, reserve 16,384 | 6,592 | 3,625 |
-| 16k, reserve 1,024 | 7,200 | 3,960 |
-| 32k, reserve 1,024 | 16,000 | 8,800 |
-| 200k, reserve 16,384 | 140,000 | 20,000 |
-
-A large window such as 200k already keeps its tail inside the band, so its value does not change. `recent_tokens_for_window` remains a function that decides the tail from the window alone, and the band is a second step that cuts its result.
+A summary may use up to 80% of the reserve for output, capped at 16,384 tokens unless `summary_max_tokens` is set. Input gets 80% of the summarizer window less the output allowance.
 
 Emergency truncation keeps only the head and tail of a tool result when the context exceeds budget (`emergency_truncated_tool_result`). The head keeps half the budget and the tail a quarter, and from the omitted middle it carries over lines containing `error`, `warning`, `failed`, `failure`, `panic`, `exception`, `traceback`, or `fatal`, at most 8 lines, 200 bytes per line, and 600 bytes total. Words match case-insensitively in ASCII and only as whole words. When the tool result's `is_error` is true, the result starts with `"[tool error] "`, so a failed tool's truncated output cannot look successful. The omission marker keeps the phrase `chars truncated for context recovery`, and the whole result, signal lines and header included, stays inside a 4,000-byte budget. Cuts always land on UTF-8 character boundaries.
 
@@ -427,6 +425,6 @@ Estimator error is calibrated separately per path by the compaction manager (`cr
 
 - A request whose estimate is under 4,096 tokens is not used as a sample, because fixed overhead dominates the ratio.
 - Each sample is clamped to 0.6–1.8 and mixed with the existing ratio as `0.7 × existing + 0.3 × sample`.
-- Context computation (`effective_token_count_with`) multiplies the estimate by this ratio but never drops it below 0.75, and uses the larger of that value and the last measurement.
+- `effective_token_count_with` counts the last provider measurement plus the positive increase since that request. Neither that observation nor calibration can lower the estimate below the stored conversation.
 - The ratio is discarded when the provider, the model, or the auth path changes, since the tokenizer may differ.
 - The current ratio is visible as `calibration_ratio` in the `[compaction/state]` log.

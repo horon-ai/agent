@@ -29,6 +29,7 @@ The developer reference (internal design, CI, benchmarks, crate layout) lives on
 | [memory.md](memory.md) | Saving and recalling facts across sessions |
 | [sessions.md](sessions.md) | Resuming, forking, exporting, archiving, deleting sessions |
 | [turns.md](turns.md) | What a turn does: recovery, interrupts, compaction, effort, goals, spend caps, the loop guard |
+| [oh-my-pi-parity.md](oh-my-pi-parity.md) | How context budgets, prompt caching and independent child tasks work |
 | [tui.md](tui.md) | The terminal client: keys, slash commands, scrolling, selection, status line |
 | [safety.md](safety.md) | Approvals, plan mode, destructive commands, secrets, workspace trust |
 | [swarm.md](swarm.md) | Delegating work to sub-agents and task graphs |

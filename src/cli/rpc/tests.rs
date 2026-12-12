@@ -845,13 +845,8 @@ impl crate::provider::Provider for IdleProvider {
     }
 }
 
-/// The adapter itself talks to a real daemon here. The daemon process is
-/// non-protocol and would resolve memory to `mnemopi`, so only the subscription
-/// field can move this session to the protocol default.
-#[tokio::test]
-async fn real_daemon_applies_the_rpc_protocol_memory_policy() {
-    let _env_lock = crate::storage::lock_test_env();
-    let _restore = EnvRestore::capture(&[
+async fn start_memory_daemon(home: &std::path::Path) -> (EnvRestore, JoinHandle<anyhow::Result<()>>) {
+    let restore = EnvRestore::capture(&[
         "HORON_HOME",
         "HORON_AGENT_RUNTIME_DIR",
         "HORON_AGENT_MEMORY_BACKEND",
@@ -859,18 +854,21 @@ async fn real_daemon_applies_the_rpc_protocol_memory_policy() {
         "HORON_AGENT_PROTOCOL_MODE",
         "MNEMOPI_NO_EMBEDDINGS",
         "HORON_AGENT_SOCKET",
+        "HORON_AGENT_TEST_SESSION",
+        "HORON_AGENT_DEBUG_CONTROL",
     ]);
-    let home = tempfile::tempdir().unwrap();
-    let runtime = home.path().join("runtime");
+    let runtime = home.join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
-    crate::env::set_var("HORON_HOME", home.path());
+    crate::env::set_var("HORON_HOME", home);
+    crate::env::set_var("HORON_AGENT_TEST_SESSION", "1");
+    crate::env::set_var("HORON_AGENT_DEBUG_CONTROL", "1");
     crate::env::set_var("HORON_AGENT_RUNTIME_DIR", &runtime);
     crate::env::remove_var("HORON_AGENT_MEMORY_BACKEND");
     crate::env::remove_var("OMP_MEMORY_BACKEND");
     crate::env::remove_var("HORON_AGENT_PROTOCOL_MODE");
     crate::env::remove_var("HORON_AGENT_SOCKET");
     crate::env::set_var("MNEMOPI_NO_EMBEDDINGS", "1");
-    std::fs::write(home.path().join("config.toml"), "[memory]\nbackend = \"mnemopi\"\n").unwrap();
+    std::fs::write(home.join("config.toml"), "[memory]\nbackend = \"mnemopi\"\n").unwrap();
     crate::config::invalidate_config_cache();
 
     let socket = crate::server::socket_path();
@@ -887,6 +885,69 @@ async fn real_daemon_applies_the_rpc_protocol_memory_policy() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
+    (restore, server_handle)
+}
+
+async fn assert_protocol_memory(session_id: &str, connected: bool) {
+    within("the daemon to update the session memory policy", async {
+        loop {
+            let context = crate::memory_backends::session_context_for_tool(session_id, None, None);
+            if context.is_protocol_mode == connected {
+                if connected {
+                    assert_eq!(
+                        context.effective_backend(crate::config::config()),
+                        crate::config::MemoryBackendKind::Off
+                    );
+                }
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rpc_subscribe_carries_protocol_memory_policy_to_a_running_daemon_and_close_releases_it() {
+    let _env_lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let (_restore, server_handle) = start_memory_daemon(home.path()).await;
+    let project = tempfile::tempdir().unwrap();
+    let connection = crate::server::connect_socket(&crate::server::socket_path())
+        .await
+        .unwrap();
+    let (reader, mut writer) = connection.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    let request = json!({"type": "subscribe", "id": 1, "working_dir": project.path(), "memory_protocol_mode": true});
+    writer.write_all(format!("{request}\n").as_bytes()).await.unwrap();
+    let session_id = within("the subscription to settle", async {
+        use crate::protocol::ServerEvent;
+
+        let mut session_id = None;
+        loop {
+            let line = lines.next_line().await.unwrap().expect("daemon frame");
+            match serde_json::from_str::<ServerEvent>(&line).unwrap() {
+                ServerEvent::SessionId { session_id: id } => session_id = Some(id),
+                ServerEvent::Done { id: 1 } => break session_id.expect("session id"),
+                ServerEvent::Error { message, .. } => panic!("subscribe refused: {message}"),
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert_protocol_memory(&session_id, true).await;
+    drop(writer);
+    drop(lines);
+    assert_protocol_memory(&session_id, false).await;
+    server_handle.abort();
+    let _ = server_handle.await;
+}
+
+#[tokio::test]
+async fn real_daemon_applies_the_rpc_protocol_memory_policy() {
+    let _env_lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let (_restore, server_handle) = start_memory_daemon(home.path()).await;
     let mut host = start_host_with_real_daemon();
     // The real daemon may add session events the scripted peer never sends, so
     // read up to the start's last frame instead of asserting the exact three.
@@ -901,31 +962,9 @@ async fn real_daemon_applies_the_rpc_protocol_memory_policy() {
     assert_eq!(state["success"], true, "{state}");
     let session_id = state["data"]["sessionId"].as_str().expect("session id").to_string();
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !crate::memory_backends::session_context_for_tool(&session_id, None, None).is_protocol_mode {
-        assert!(
-            deadline.elapsed() < Duration::from_secs(10),
-            "the RPC subscription never set protocol mode"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let ctx = crate::memory_backends::session_context_for_tool(&session_id, None, None);
-    assert_eq!(
-        ctx.effective_backend(crate::config::config()),
-        crate::config::MemoryBackendKind::Off
-    );
-
-    // Closing the adapter is a real close: the registration must be released.
+    assert_protocol_memory(&session_id, true).await;
     host.close().await;
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while crate::memory_backends::session_context_for_tool(&session_id, None, None).is_protocol_mode {
-        assert!(
-            deadline.elapsed() < Duration::from_secs(10),
-            "closed session kept its memory registration"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
+    assert_protocol_memory(&session_id, false).await;
     server_handle.abort();
     let _ = server_handle.await;
 }

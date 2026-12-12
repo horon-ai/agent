@@ -93,6 +93,8 @@ mod session_search;
 pub(crate) mod session_search_index;
 mod skill;
 mod submit_plan;
+mod task;
+pub(crate) use task::bind_task_parent;
 mod todo;
 pub use todo::todo_call_plan;
 mod tool_names;
@@ -909,6 +911,7 @@ impl Registry {
         // Per-session tools that need provider/registry references
         let session_tools_start = std::time::Instant::now();
         Self::insert_tool(&mut tools_map, "batch", batch::BatchTool::new(registry.downgrade()));
+        Self::insert_tool(&mut tools_map, "task", task::TaskTool::new(registry.downgrade()));
         Self::insert_tool(
             &mut tools_map,
             "conversation_search",

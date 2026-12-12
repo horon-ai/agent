@@ -293,11 +293,13 @@ The overrides are process-scoped. They set `HORON_AGENT_MODEL_ROLE_DEFAULT`, `HO
 
 ## Prompt cache key
 
-A request that sends `prompt_cache_key` always uses the same key for the same session lineage (the root of a forked lineage, or the session id when there is none), the same system prompt, and the same tool list. The key is 28 characters, `pck_` followed by the first 12 bytes of sha256 in hex, and it stays the same even when conversation turns or compaction results change. So after compaction the leading prompt remains in the same cache slot, and a different lineage uses a different slot.
+`prompt_cache_key` uses the root of the session lineage, or the session ID if there is no root. An identity over 64 UTF-16 units becomes `pc_` and the first 16 SHA-256 bytes in hex. Retrying, changing tools, or compacting history does not change that identity. Reuse still depends on a matching prefix and the provider.
 
 Calls without a session id send no key. `prompt_cache_key = true` sends it regardless of host, but use `false` for an endpoint that rejects unknown fields. The field is a Chat Completions and Responses API feature, so the two OpenAI wires send it and the Anthropic and Gemini wires do not.
 
-The `api.openai.com` host also carries `prompt_cache_retention`. Its value is `HORON_AGENT_OPENAI_PROMPT_CACHE_RETENTION` (`in_memory` or `24h`) when that is set, and otherwise `24h` only when the model supports extended retention. Models that use the default 30-minute retention get no field. Other hosts do not get this field. `extra_body` is merged after both fields, so a profile can override the values.
+On `api.openai.com`, GPT-5.6 and later use `prompt_cache_options` with explicit breakpoints and a 30-minute lifetime. The last leading instruction, each user message, and the last eligible item of each tool-output run carry markers. Older models use `prompt_cache_retention` when `HORON_AGENT_OPENAI_PROMPT_CACHE_RETENTION` is `in_memory` or `24h`, or default to `24h` where supported. `extra_body` overrides generated values.
+
+Anthropic Messages uses up to four `cache_control` markers across the stable system block, non-deferred tools, newest message, every fifteenth user turn, and the preceding message. `HORON_AGENT_ANTHROPIC_PROMPT_CACHE_RETENTION` selects five minutes by default, `long` or `1h` for supported models, or `off` or `none` for no markers. If the server rejects the cache field with HTTP 400, the provider drops the one-hour option first if present, then the markers. Forks share the rejection state.
 
 ## API keys and file locations
 

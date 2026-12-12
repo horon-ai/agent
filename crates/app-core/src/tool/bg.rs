@@ -373,7 +373,10 @@ async fn filtered_tasks(
     let mut tasks = manager.list().await;
     let session_only = params.session_only.unwrap_or(default_session_only);
     let filter = parse_status_filter(params.status_filter.as_ref());
-    tasks.retain(|task| (!session_only || task.session_id == ctx.session_id) && task_matches_filter(task, &filter));
+    tasks.retain(|task| {
+        ((!session_only && task.tool_name != "task") || task.session_id == ctx.session_id)
+            && task_matches_filter(task, &filter)
+    });
     tasks
 }
 
@@ -387,10 +390,14 @@ async fn resolve_task_reference(
     manager: &background::BackgroundTaskManager,
     ctx: &ToolContext,
     reference: &str,
-) -> String {
+) -> Result<String> {
     let tasks = manager.list().await;
-    if tasks.iter().any(|task| task.task_id == reference) {
-        return reference.to_string();
+    if let Some(task) = tasks.iter().find(|task| task.task_id == reference) {
+        anyhow::ensure!(
+            task.tool_name != "task" || task.session_id == ctx.session_id,
+            "Task not found: {reference}"
+        );
+        return Ok(reference.to_string());
     }
     let named: Vec<&background::TaskStatusFile> = tasks
         .iter()
@@ -400,15 +407,15 @@ async fn resolve_task_reference(
         .iter()
         .find(|task| task.status == BackgroundTaskStatus::Running && manager.task_owner_is_live(task))
     {
-        return task.task_id.clone();
+        return Ok(task.task_id.clone());
     }
     if let Some(task) = named.iter().find(|task| task.status == BackgroundTaskStatus::Running) {
-        return task.task_id.clone();
+        return Ok(task.task_id.clone());
     }
-    named
+    Ok(named
         .first()
         .map(|task| task.task_id.clone())
-        .unwrap_or_else(|| reference.to_string())
+        .unwrap_or_else(|| reference.to_string()))
 }
 
 async fn resolve_task_ids(
@@ -429,12 +436,12 @@ async fn resolve_task_ids(
         }
         let mut resolved = Vec::with_capacity(task_ids.len());
         for reference in task_ids {
-            resolved.push(resolve_task_reference(manager, ctx, reference).await);
+            resolved.push(resolve_task_reference(manager, ctx, reference).await?);
         }
         return Ok(resolved);
     }
     if let Some(task_id) = params.task_id.clone() {
-        return Ok(vec![resolve_task_reference(manager, ctx, &task_id).await]);
+        return Ok(vec![resolve_task_reference(manager, ctx, &task_id).await?]);
     }
 
     let mut tasks = filtered_tasks(manager, ctx, params, true).await;
@@ -537,33 +544,33 @@ impl Tool for BgTool {
                 "action": {
                     "type": "string",
                     "enum": ["list", "status", "output", "tail", "cancel", "cleanup", "retention", "watch", "delivery", "subscribe", "wait"],
-                    "description": "Action. Prefer wait over polling; watch is an alias for delivery."
+                    "description": "Prefer wait to polling. watch = delivery."
                 },
-                "task_id": { "type": "string", "description": "Task ID, or the name given to a named `bash` service." },
-                "task_ids": { "type": "array", "items": {"type":"string"}, "description": "Task IDs or service names for multi-task wait/status." },
-                "latest": { "type": "boolean", "description": "Use latest matching task when task_id is omitted." },
-                "session_only": { "type": "boolean", "description": "Restrict list/implicit selection to current session." },
+                "task_id": { "type": "string", "description": "Job ID or service name." },
+                "task_ids": { "type": "array", "items": {"type":"string"} },
+                "latest": { "type": "boolean" },
+                "session_only": { "type": "boolean" },
                 "status_filter": {
                     "anyOf": [
                         { "type": "string" },
                         { "type": "array", "items": { "type": "string" } }
                     ],
-                    "description": "Status filter string or array: running, completed, failed, superseded, terminal, all."
+                    "description": "running, completed, failed, superseded, terminal or all."
                 },
-                "max_age_hours": { "type": "integer", "description": "Cleanup age in hours." },
-                "dry_run": { "type": "boolean", "description": "For cleanup, report what would be removed without deleting." },
-                "notify": { "type": "boolean", "description": "When using delivery/watch/subscribe, whether to notify on completion. Defaults to true." },
-                "wake": { "type": "boolean", "description": "When using delivery/watch/subscribe, whether to wake on completion. Defaults to true." },
-                "stall_wake_seconds": { "type": "integer", "description": "For delivery/watch: also wake after N seconds without output/progress (min 30). For jobs that may hang." },
-                "max_wait_seconds": { "type": "integer", "description": "For wait: max seconds to block. Default 60, cap 3600, 0 = immediate check." },
-                "return_on_progress": { "type": "boolean", "description": "For wait: return on the first progress/checkpoint event too. Defaults to true." },
-                "wait_mode": { "type": "string", "enum": ["any", "all", "first_failure"], "description": "For multi-task wait, return on any completion, all completions, or first failure. Defaults to any." },
-                "children": { "type": "boolean", "description": "For wait: also wake when a child agent finishes (each reported once)." },
-                "messages": { "type": "boolean", "description": "For wait: also wake on a peer message (IRC must be on)." },
-                "tail_lines": { "type": "integer", "description": "Return only the last N output lines for output/tail/wait preview." },
-                "lines": { "type": "integer", "description": "Alias for tail_lines." },
-                "include_output_preview": { "type": "boolean", "description": "When wait returns, include a recent output preview. Failed tasks include a preview by default." },
-                "graceful_timeout_ms": { "type": "integer", "description": "For cancel, grace period for detached process termination before force kill." }
+                "max_age_hours": { "type": "integer" },
+                "dry_run": { "type": "boolean" },
+                "notify": { "type": "boolean", "description": "Notify on completion (default true)." },
+                "wake": { "type": "boolean", "description": "Wake on completion (default true)." },
+                "stall_wake_seconds": { "type": "integer", "description": "Wake after inactivity (min 30s)." },
+                "max_wait_seconds": { "type": "integer", "description": "Default 60, max 3600, zero checks now." },
+                "return_on_progress": { "type": "boolean", "description": "Wake on progress (default true)." },
+                "wait_mode": { "type": "string", "enum": ["any", "all", "first_failure"] },
+                "children": { "type": "boolean" },
+                "messages": { "type": "boolean" },
+                "tail_lines": { "type": "integer", "description": "Preview last N lines." },
+                "lines": { "type": "integer" },
+                "include_output_preview": { "type": "boolean", "description": "Default on for failures." },
+                "graceful_timeout_ms": { "type": "integer" }
             }
         })
     }
@@ -903,7 +910,8 @@ impl Tool for BgTool {
                         }
 
                         let include_preview = params.include_output_preview.unwrap_or({
-                            matches!(task.status, BackgroundTaskStatus::Failed)
+                            task.tool_name == "task"
+                                || matches!(task.status, BackgroundTaskStatus::Failed)
                                 || matches!(reason, background::BackgroundTaskWaitReason::Finished)
                         });
                         let mut preview_meta = Value::Null;

@@ -5,7 +5,9 @@
 //! `OpenAiCompatibleProfile`. There is no registry and no second runtime path.
 
 use super::Provider;
-use horon_agent_provider_openai::{ChatAuth, OpenAiCompatibleProvider, WireProtocol};
+use horon_agent_provider_openai::{
+    AnthropicCacheRetention, ChatAuth, OpenAiCompatibleProvider, PromptCacheOptionsResolver, WireProtocol,
+};
 use std::collections::HashMap;
 use std::num::NonZeroU16;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
@@ -47,6 +49,10 @@ pub struct DirectOpenAiCompatibleSpec {
     /// Configured legacy `prompt_cache_retention` override. The model-support
     /// policy is applied per request, so a model switch re-evaluates it.
     pub prompt_cache_retention: Option<String>,
+    /// Resolves the GPT-5.6+ `prompt_cache_options` policy for the active model.
+    pub prompt_cache_options: Option<PromptCacheOptionsResolver>,
+    /// Anthropic breakpoint retention this profile asks for.
+    pub anthropic_cache_retention: AnthropicCacheRetention,
     /// Reasoning effort each model declares in `[[providers.<name>.models]]
     /// reasoning_effort`. The runtime applies the active model's level as soon
     /// as it is selected, so a configured effort reaches the first request
@@ -64,6 +70,8 @@ pub fn build_direct_openai_compatible_runtime(spec: DirectOpenAiCompatibleSpec) 
 
 fn build_direct_runtime(spec: DirectOpenAiCompatibleSpec) -> anyhow::Result<OpenAiCompatibleProvider> {
     let configured_retention = spec.prompt_cache_retention;
+    let prompt_cache_options = spec.prompt_cache_options;
+    let anthropic_cache_retention = spec.anthropic_cache_retention;
     let model_reasoning_efforts = spec.model_reasoning_efforts;
     let mut provider =
         OpenAiCompatibleProvider::new(spec.base_url, spec.auth, spec.api_key, spec.default_model, spec.models)?
@@ -72,6 +80,8 @@ fn build_direct_runtime(spec: DirectOpenAiCompatibleSpec) -> anyhow::Result<Open
             .with_display_name(spec.display_name)
             .with_profile_id(spec.profile_id)
             .with_prompt_cache_key_policy(spec.prompt_cache_key)
+            .with_prompt_cache_options_resolver(prompt_cache_options)
+            .with_anthropic_cache_retention(anthropic_cache_retention)
             .with_stream_timeouts(spec.stream_first_event_timeout, spec.stream_idle_timeout)
             .with_request_slots(spec.request_slots)
             .with_prompt_cache_retention_resolver(Arc::new(move |model: &str| {
@@ -161,6 +171,8 @@ pub fn build_openai_compatible_profile_runtime(
         prompt_cache_key: None,
         session_header: None,
         prompt_cache_retention: super::openai::prompt_cache_retention_from_env(),
+        prompt_cache_options: Some(Arc::new(|model: &str| super::openai::prompt_cache_options_for(model))),
+        anthropic_cache_retention: super::openai::anthropic_prompt_cache_retention_from_env(),
         // A built-in catalog profile names no per-model effort.
         model_reasoning_efforts: std::collections::BTreeMap::new(),
         stream_first_event_timeout: None,
@@ -313,6 +325,8 @@ fn build_named_runtime(
         prompt_cache_key: profile.prompt_cache_key,
         session_header: profile.session_header.clone(),
         prompt_cache_retention: super::openai::prompt_cache_retention_from_env(),
+        prompt_cache_options: Some(Arc::new(|model: &str| super::openai::prompt_cache_options_for(model))),
+        anthropic_cache_retention: super::openai::anthropic_prompt_cache_retention_from_env(),
         model_reasoning_efforts: profile
             .models
             .iter()

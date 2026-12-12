@@ -14,11 +14,13 @@
 //! are recomputed for the reduced range.
 
 use super::source_projection::{
-    CoveredRange, PriorBoundary, SourceProjection, halve_covered_range, plan_covered_range, render_source_range,
+    CoveredRange, PriorBoundary, SourceProjection, halve_covered_range, plan_covered_range, render_source_range_tokens,
 };
 use crate::message::ContentBlock;
 use crate::provider::Provider;
-use horon_agent_compaction_core::CHARS_PER_TOKEN_UPPER_BOUND;
+use horon_agent_compaction_core::{
+    estimate_tokens, resolve_budget_reserve_tokens, summary_input_budget_tokens, summary_output_budget_tokens,
+};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -36,6 +38,10 @@ question or request into \"pending_request\".";
 /// Appended to the compaction prompt when the kept tail begins mid-turn.
 const SPLIT_TURN_NOTE: &str = "The retained recent messages start in the middle of a turn. Fill \"split_turn_context\" \
 with the user's original request for that turn and the key decisions made before the cut.\n\n";
+
+const UPDATE_SUMMARY_PREFIX: &str = "Update the resumption summary below with the newer conversation. \
+Preserve every earlier fact that is still true, move finished work from \"incomplete\" to \"done\", \
+replace a pending request the newer messages answer, and refresh \"next_action\".\n\n";
 
 const SUMMARY_SCHEMA_HEADER: &str = r#"Compact the conversation below so another agent can resume the work without re-reading it.
 
@@ -399,9 +405,12 @@ pub struct PriorSummary {
 /// Bounds for one summary request.
 #[derive(Clone, Copy, Debug)]
 pub struct SummaryLimits {
-    pub max_prompt_chars: usize,
+    /// Tokens the whole summary prompt may occupy.
+    pub max_prompt_tokens: usize,
     /// Tokens the kept tail may occupy before the window cannot hold it.
     pub tail_budget_tokens: usize,
+    /// Tokens reserved for the summary the model writes.
+    pub max_output_tokens: usize,
     pub keep_newest_user: bool,
     pub max_shrink_attempts: u32,
     pub shrink_deadline: Duration,
@@ -413,16 +422,23 @@ pub struct SummaryLimits {
 
 impl SummaryLimits {
     pub fn for_window(context_window: usize) -> Self {
-        Self::for_window_with_reserve(context_window, 4_000)
+        let reserve = resolve_budget_reserve_tokens(None, context_window);
+        Self::for_window_with_budget(context_window, reserve, None)
     }
 
-    /// `reserve` is the headroom kept free below the trigger point, so the kept
-    /// tail may use everything above it.
+    /// `reserve` is the headroom kept free below the trigger point. A
+    /// `summary_max_tokens` of `Some(value)` replaces the default output budget
+    /// of `min(0.8 * reserve, 16,384)`.
     pub fn for_window_with_reserve(context_window: usize, reserve: usize) -> Self {
-        let usable = context_window.saturating_sub(reserve);
+        Self::for_window_with_budget(context_window, reserve, None)
+    }
+
+    pub fn for_window_with_budget(context_window: usize, reserve: usize, summary_max_tokens: Option<usize>) -> Self {
+        let max_output_tokens = summary_output_budget_tokens(reserve, summary_max_tokens);
         Self {
-            max_prompt_chars: usable * CHARS_PER_TOKEN_UPPER_BOUND,
-            tail_budget_tokens: usable,
+            max_prompt_tokens: summary_input_budget_tokens(context_window, max_output_tokens),
+            tail_budget_tokens: context_window.saturating_sub(reserve),
+            max_output_tokens,
             keep_newest_user: true,
             max_shrink_attempts: 3,
             shrink_deadline: Duration::from_secs(240),
@@ -471,8 +487,8 @@ pub async fn generate_structured_summary(
             });
         }
 
-        let prompt = build_structured_prompt(projection, range, prior, limits.max_prompt_chars, limits.split_turn);
-        if prompt.len() > limits.max_prompt_chars {
+        let prompt = build_structured_prompt(projection, range, prior, limits.max_prompt_tokens, limits.split_turn);
+        if estimate_tokens(&prompt) > limits.max_prompt_tokens {
             let next = shrink_or_fail(projection, range, limits, shrink_attempts, started)?;
             candidate_end = next.end();
             shrink_attempts += 1;
@@ -480,7 +496,7 @@ pub async fn generate_structured_summary(
         }
 
         let (text, usage) = match provider
-            .complete_simple_with_usage(&prompt, SUMMARY_SYSTEM_PROMPT)
+            .complete_summary(&prompt, SUMMARY_SYSTEM_PROMPT, limits.max_output_tokens)
             .await
         {
             Ok(answer) => answer,
@@ -636,7 +652,7 @@ pub fn build_structured_prompt(
     projection: &SourceProjection,
     range: CoveredRange,
     prior: Option<&PriorSummary>,
-    max_prompt_chars: usize,
+    max_prompt_tokens: usize,
     split_turn: bool,
 ) -> String {
     let prior_section = prior
@@ -648,11 +664,18 @@ pub fn build_structured_prompt(
         })
         .unwrap_or_default();
     let split_note = if split_turn { SPLIT_TURN_NOTE } else { "" };
-    let fixed =
-        SUMMARY_SCHEMA_HEADER.len() + prior_section.len() + split_note.len() + "## Conversation to summarize\n\n".len();
-    let content_budget = max_prompt_chars.saturating_sub(fixed);
-    let rendered = render_source_range(projection, range, content_budget);
-    format!("{SUMMARY_SCHEMA_HEADER}{prior_section}{split_note}## Conversation to summarize\n\n{rendered}")
+    let header = if prior.is_some() {
+        format!("{UPDATE_SUMMARY_PREFIX}{SUMMARY_SCHEMA_HEADER}")
+    } else {
+        SUMMARY_SCHEMA_HEADER.to_string()
+    };
+    let fixed = estimate_tokens(&header)
+        + estimate_tokens(&prior_section)
+        + estimate_tokens(split_note)
+        + estimate_tokens("## Conversation to summarize\n\n");
+    let content_budget = max_prompt_tokens.saturating_sub(fixed);
+    let rendered = render_source_range_tokens(projection, range, content_budget);
+    format!("{header}{prior_section}{split_note}## Conversation to summarize\n\n{rendered}")
 }
 
 /// Collect at most [`MAX_RESTORATION_ENTRIES`] file or skill references touched
@@ -735,36 +758,39 @@ fn restoration_reference(input: &serde_json::Value) -> Option<(String, String)> 
 mod summary_limit_tests {
     use super::*;
 
-    /// `max_prompt_chars` has to be derived from the constant, not from a
-    /// hardcoded number.
-    ///
-    /// F4's R1: this multiply site had no test deriving an expectation from
-    /// `CHARS_PER_TOKEN_UPPER_BOUND`, so changing the multiplier passed every
-    /// suite. The window and reserve are chosen so a /3 or /5 divisor gives a
-    /// different answer (10_000 - 4_000 = 6_000 usable: x4 = 24_000, x3 = 18_000,
-    /// x5 = 30_000).
+    /// The input budget leaves room for the summary the model writes: 80% of
+    /// the window minus the output allowance.
     #[test]
-    fn the_prompt_char_budget_is_the_token_budget_times_the_upper_bound() {
+    fn the_prompt_budget_is_eighty_percent_of_the_window_less_the_output() {
         let limits = SummaryLimits::for_window_with_reserve(10_000, 4_000);
         assert_eq!(limits.tail_budget_tokens, 6_000);
-        assert_eq!(
-            limits.max_prompt_chars,
-            6_000 * horon_agent_compaction_core::CHARS_PER_TOKEN_UPPER_BOUND,
-            "the character budget must come from the token budget and the constant"
-        );
-        assert_eq!(limits.max_prompt_chars, 24_000);
+        assert_eq!(limits.max_output_tokens, 3_200);
+        assert_eq!(limits.max_prompt_tokens, 4_800);
     }
 
-    /// The reserve is subtracted before the multiply, so a reserve change moves
-    /// the character budget too.
+    /// A reserve change moves the tail and the input budget together, because
+    /// the output allowance is derived from the reserve.
     #[test]
-    fn the_reserve_is_subtracted_before_the_multiply() {
+    fn the_reserve_moves_the_tail_and_the_input_budget() {
         let generous = SummaryLimits::for_window_with_reserve(10_000, 4_000);
         let tight = SummaryLimits::for_window_with_reserve(10_000, 1_000);
-        assert_eq!(tight.tail_budget_tokens - generous.tail_budget_tokens, 3_000);
-        assert_eq!(
-            tight.max_prompt_chars - generous.max_prompt_chars,
-            3_000 * horon_agent_compaction_core::CHARS_PER_TOKEN_UPPER_BOUND
-        );
+        assert_eq!(tight.tail_budget_tokens, 9_000);
+        assert_eq!(generous.tail_budget_tokens, 6_000);
+        assert_eq!(tight.max_output_tokens, 800);
+        assert_eq!(generous.max_output_tokens, 3_200);
+        assert_eq!(tight.max_prompt_tokens, 7_200);
+        assert_eq!(generous.max_prompt_tokens, 4_800);
+    }
+
+    /// A configured output budget replaces the reserve-derived one, and the
+    /// input budget pays for it.
+    #[test]
+    fn a_configured_output_budget_replaces_the_default() {
+        let default = SummaryLimits::for_window_with_budget(200_000, 30_000, None);
+        assert_eq!(default.max_output_tokens, 16_384);
+        assert_eq!(default.max_prompt_tokens, 143_616);
+        let configured = SummaryLimits::for_window_with_budget(200_000, 30_000, Some(4_000));
+        assert_eq!(configured.max_output_tokens, 4_000);
+        assert_eq!(configured.max_prompt_tokens, 156_000);
     }
 }

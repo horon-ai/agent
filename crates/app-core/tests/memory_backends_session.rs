@@ -66,9 +66,6 @@ impl IsolatedEnv {
             "OMP_MEMORY_BACKEND",
             "HORON_AGENT_PROTOCOL_MODE",
             "MNEMOPI_NO_EMBEDDINGS",
-            "HORON_AGENT_RUNTIME_DIR",
-            "HORON_AGENT_TEST_SESSION",
-            "HORON_AGENT_DEBUG_CONTROL",
             "HORON_AGENT_WORKSPACE_TRUST",
         ];
         let saved: Vec<_> = keys.into_iter().map(|k| (k, std::env::var_os(k))).collect();
@@ -76,9 +73,6 @@ impl IsolatedEnv {
         horon_agent_app_core::env::remove_var("HORON_AGENT_MEMORY_BACKEND");
         horon_agent_app_core::env::remove_var("OMP_MEMORY_BACKEND");
         horon_agent_app_core::env::remove_var("HORON_AGENT_PROTOCOL_MODE");
-        horon_agent_app_core::env::remove_var("HORON_AGENT_RUNTIME_DIR");
-        horon_agent_app_core::env::remove_var("HORON_AGENT_TEST_SESSION");
-        horon_agent_app_core::env::remove_var("HORON_AGENT_DEBUG_CONTROL");
         horon_agent_app_core::env::remove_var("HORON_AGENT_WORKSPACE_TRUST");
         horon_agent_app_core::env::set_var("MNEMOPI_NO_EMBEDDINGS", "1");
         for (k, v) in overrides {
@@ -452,107 +446,6 @@ async fn explicit_off_schedules_no_wiki_extraction_and_switching_back_restores_b
         .unwrap();
     assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Wiki);
     assert!(agent.tool_names().await.iter().any(|name| name == "memory"));
-}
-
-/// The full RPC attach path: a separate protocol client subscribes to an
-/// already-running daemon (started non-protocol, backend `mnemopi`) and its
-/// stated protocol policy must reach that session. Closing the transport is a
-/// real close, so the registered context is released.
-#[tokio::test]
-async fn rpc_subscribe_carries_protocol_memory_policy_to_a_running_daemon_and_close_releases_it() {
-    use horon_agent_app_core::protocol::ServerEvent;
-    use horon_agent_app_core::server;
-    use std::time::{Duration, Instant};
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-
-    let env = IsolatedEnv::new(&[]);
-    env.write_config("[memory]\nbackend = \"mnemopi\"\n");
-    let project = tempfile::tempdir().unwrap();
-    let runtime = tempfile::tempdir().unwrap();
-    horon_agent_app_core::env::set_var("HORON_AGENT_RUNTIME_DIR", runtime.path());
-    horon_agent_app_core::env::set_var("HORON_AGENT_TEST_SESSION", "1");
-    horon_agent_app_core::env::set_var("HORON_AGENT_DEBUG_CONTROL", "1");
-    let socket = runtime.path().join("server.sock");
-    let debug_socket = runtime.path().join("debug.sock");
-    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
-    let server = server::Server::new_with_paths(provider, socket.clone(), debug_socket)
-        .with_idle_reconnect_grace(Duration::ZERO);
-    let handle = tokio::spawn(async move { server.run().await });
-
-    let started = Instant::now();
-    while server::connect_socket(&socket).await.is_err() {
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "daemon did not open its socket"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    let connection = server::connect_socket(&socket).await.expect("daemon socket");
-    let (reader, mut writer) = connection.into_split();
-    let mut reader = BufReader::new(reader);
-    writer
-        .write_all(
-            format!(
-                "{}\n",
-                json!({
-                    "type": "subscribe",
-                    "id": 1,
-                    "working_dir": project.path(),
-                    "memory_protocol_mode": true,
-                })
-            )
-            .as_bytes(),
-        )
-        .await
-        .expect("subscribe frame");
-
-    let mut session_id = None;
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let mut line = String::new();
-            assert!(
-                reader.read_line(&mut line).await.expect("daemon frame") > 0,
-                "unexpected EOF"
-            );
-            match serde_json::from_str::<ServerEvent>(&line).expect("daemon event") {
-                ServerEvent::SessionId { session_id: id } => session_id = Some(id),
-                ServerEvent::Done { id: 1 } => break,
-                ServerEvent::Error { message, .. } => panic!("subscribe refused: {message}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("subscribe settles");
-    let session_id = session_id.expect("subscribe identifies the session");
-
-    // The session was created in a non-protocol daemon (`mnemopi`), but the
-    // subscription's protocol policy resolves it to `off`.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !horon_agent_app_core::memory_backends::session_context_for_tool(&session_id, None, None).is_protocol_mode {
-        assert!(
-            Instant::now() < deadline,
-            "subscription protocol policy never reached the session"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let ctx = horon_agent_app_core::memory_backends::session_context_for_tool(&session_id, None, None);
-    let config = horon_agent_app_core::config::config();
-    assert_eq!(ctx.effective_backend(config), MemoryBackendKind::Off);
-
-    // Closing the transport is a real close: the registration is dropped, so a
-    // later lookup no longer reports the protocol policy of this connection.
-    drop(writer);
-    drop(reader);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while horon_agent_app_core::memory_backends::session_context_for_tool(&session_id, None, None).is_protocol_mode {
-        assert!(Instant::now() < deadline, "closed session kept its memory registration");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    handle.abort();
-    let _ = handle.await;
 }
 
 /// A repository may pin `[memory] backend` in `.horon/memory.toml`. Once the

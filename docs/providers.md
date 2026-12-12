@@ -50,6 +50,8 @@ A `base_url` that already ends with the wire path is used as is. `open-router` i
 | `session_header` | Header that carries the session id, for gateways that keep one upstream conversation per session |
 | `prompt_cache_key` | `true` always, `false` never, empty only for api.openai.com and openrouter.ai |
 
+The Chat and Responses cache key follows the session lineage, not a copy of the changing prompt. Anthropic Messages uses up to four breakpoints. `HORON_AGENT_ANTHROPIC_PROMPT_CACHE_RETENTION` accepts `long` for one hour on supported models or `off` to send none. A cache key or breakpoint does not confirm a cache hit.
+
 A gateway that lists its own models (`/models`) needs no `models` entries: `horon model list --refresh --profile <name>` shows what it serves, including route ids such as `group/<name>`.
 
 ## Choosing a model

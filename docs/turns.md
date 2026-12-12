@@ -41,6 +41,8 @@ Change the arguments (another file, another query) or the approach instead of re
 
 Old large tool results are shortened in batches once the prompt cache has gone cold, so the cache is not broken every turn.
 
+Automatic structured compaction starts above the prompt budget, not at equality. The default reserves the larger of 16,384 tokens and 15% of the window and caps the trigger at 690,000. Small windows fall back to 15% when the default would leave too little room. Set `[compaction] threshold_tokens` for a fixed trigger or `threshold_percent` for a percentage. The recent tail defaults to 20,000 tokens and shrinks to leave space for the summary. `summary_max_tokens` sets its output budget. See [oh-my-pi-parity.md](oh-my-pi-parity.md).
+
 ## Effort and model switching
 
 - `shift+tab` or `/effort` sets the session's reasoning effort. Prompt words like "think hard" raise it for one turn (`[features] effort_keywords`).
