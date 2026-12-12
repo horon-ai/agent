@@ -238,9 +238,10 @@ fn overlays_rows_are_generated_from_the_registry() {
             "Status line",
             "Editor",
             "Transcript",
+            crate::settings::registry::MEMORY_TAB,
             super::settings::DAEMON_TAB
         ],
-        "tabs follow the order the registry declares, then the daemon's own"
+        "tabs follow the order the declarations name, then the read-only daemon tab"
     );
     for tab in tabs {
         let overlay = app.overlay.as_mut().expect("the settings screen is open");
@@ -254,7 +255,9 @@ fn overlays_rows_are_generated_from_the_registry() {
             listed.push(row.id);
         }
     }
-    let mut expected: Vec<&'static str> = crate::settings::registry::ids().collect();
+    let mut expected: Vec<&'static str> = crate::settings::registry::ids()
+        .chain(crate::settings::registry::DAEMON_EDITABLE.iter().map(|spec| spec.id))
+        .collect();
     listed.sort_unstable();
     expected.sort_unstable();
     assert_eq!(listed, expected, "every declared setting appears exactly once");
@@ -650,6 +653,37 @@ fn daemon_tab_listing() -> crate::settings::DaemonSettings {
             origin: None,
         },
     ])
+}
+
+#[test]
+fn the_memory_tab_shows_the_backend_the_daemon_reported() {
+    let fixture = Fixture::new();
+    let reloader = fixture.reloader();
+    let (mut app, _themes) = fixture.app(&reloader);
+    open(&mut app);
+    app.show_daemon_settings(settings::DaemonSettings::from(vec![
+        horon_agent_sdk::api::EffectiveSetting {
+            key: "memory.backend".into(),
+            label: "Memory backend".into(),
+            value: "mnemopi".into(),
+            source: horon_agent_sdk::api::SettingSource::File,
+            origin: Some("/home/u/config.toml".into()),
+        },
+    ]));
+    let overlay = app.overlay.as_mut().expect("the settings screen is open");
+    assert!(overlay.select_tab(settings::registry::MEMORY_TAB));
+    assert!(overlay.select_id("memory.backend"));
+    let row = overlay.selected().expect("the memory backend row");
+    assert_eq!(row.text(), "mnemopi");
+    assert_eq!(row.source().trim(), "daemon");
+
+    // The screen itself draws the row: label, value and the daemon layer.
+    let buffer = draw_screen(&mut app, 100, 30);
+    let text = buffer_text(&buffer);
+    assert!(text.contains("Memory"), "the Memory tab is in the header: {text}");
+    assert!(text.contains("Memory backend"), "the row label is drawn: {text}");
+    assert!(text.contains("mnemopi"), "the reported value is drawn: {text}");
+    assert!(text.contains("daemon"), "the row says the daemon supplied it: {text}");
 }
 
 #[test]

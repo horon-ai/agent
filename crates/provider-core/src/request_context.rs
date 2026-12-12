@@ -16,6 +16,7 @@ pub struct ProviderRequestContext {
     /// Per-call reasoning effort override for this request only; `None` keeps the
     /// configured effort and the provider must not store it.
     pub reasoning_effort: Option<String>,
+    pub max_output_tokens: Option<usize>,
 }
 
 impl ProviderRequestContext {

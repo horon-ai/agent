@@ -34,6 +34,8 @@ mod rpc;
 mod session_configuration;
 mod session_list;
 #[cfg(test)]
+mod subscribe_memory_tests;
+#[cfg(test)]
 mod system_prompt_tests;
 #[cfg(test)]
 mod tests;
@@ -307,6 +309,7 @@ pub(crate) async fn run_acp_command(
     explicit_tool_profile: bool,
 ) -> Result<()> {
     crate::env::set_var("HORON_AGENT_NON_INTERACTIVE", "1");
+    crate::env::set_var("HORON_AGENT_PROTOCOL_MODE", "acp");
     let acp_config = crate::config::config().acp.clone();
     if !explicit_tool_profile {
         crate::env::set_var("HORON_AGENT_TOOL_PROFILE", acp_config.tool_profile.trim());

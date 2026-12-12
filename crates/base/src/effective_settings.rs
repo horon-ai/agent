@@ -17,7 +17,9 @@
 
 use std::sync::Mutex;
 
-use crate::config::{ApprovalMode, Config, McpToolsMode, SecretsMode};
+use crate::config::{
+    ApprovalMode, Config, HindsightScoping, McpToolsMode, MemoryBackendKind, MnemopiScoping, SecretsMode,
+};
 
 /// Where one reported value came from.
 ///
@@ -163,6 +165,41 @@ const SPECS: &[Spec] = &[
         env: None,
         file_value: text,
         value: |config| config.messages.interrupt_mode.as_str().to_string(),
+    },
+    Spec {
+        key: "memory.backend",
+        label: "Memory backend",
+        env: Some(("HORON_AGENT_MEMORY_BACKEND", valid_memory_backend)),
+        file_value: memory_backend,
+        value: |config| config.effective_memory_backend(false, true, None).as_str().to_string(),
+    },
+    Spec {
+        key: "sharpshooter.interval_minutes",
+        label: "Sharpshooter interval (min)",
+        env: None,
+        file_value: uint64,
+        value: |config| config.sharpshooter.effective_interval_minutes().to_string(),
+    },
+    Spec {
+        key: "mnemopi.scoping",
+        label: "Mnemopi scoping",
+        env: Some(("MNEMOPI_SCOPING", valid_mnemopi_scoping)),
+        file_value: mnemopi_scoping,
+        value: |config| config.mnemopi.scoping.as_str().to_string(),
+    },
+    Spec {
+        key: "hindsight.scoping",
+        label: "Hindsight scoping",
+        env: Some(("HINDSIGHT_SCOPING", valid_hindsight_scoping)),
+        file_value: hindsight_scoping,
+        value: |config| config.hindsight.scoping.as_str().to_string(),
+    },
+    Spec {
+        key: "autolearn.enabled",
+        label: "Autolearn enabled",
+        env: Some(("HORON_AGENT_AUTOLEARN_ENABLED", valid_bool_env)),
+        file_value: boolean,
+        value: |config| config.autolearn.enabled.to_string(),
     },
 ];
 
@@ -423,6 +460,41 @@ fn positive_u32(raw: &str) -> bool {
 /// An environment value the daemon would accept as an MCP exposure mode.
 fn valid_mcp_mode(raw: &str) -> bool {
     McpToolsMode::parse(raw).is_some()
+}
+
+fn boolean(raw: &toml::Value) -> bool {
+    raw.as_bool().is_some()
+}
+
+fn memory_backend(raw: &toml::Value) -> bool {
+    raw.as_str().and_then(MemoryBackendKind::parse).is_some()
+}
+
+fn mnemopi_scoping(raw: &toml::Value) -> bool {
+    raw.as_str().and_then(MnemopiScoping::parse).is_some()
+}
+
+fn hindsight_scoping(raw: &toml::Value) -> bool {
+    raw.as_str().and_then(HindsightScoping::parse).is_some()
+}
+
+fn valid_memory_backend(raw: &str) -> bool {
+    MemoryBackendKind::parse(raw).is_some()
+}
+
+fn valid_mnemopi_scoping(raw: &str) -> bool {
+    MnemopiScoping::parse(raw).is_some()
+}
+
+fn valid_hindsight_scoping(raw: &str) -> bool {
+    HindsightScoping::parse(raw).is_some()
+}
+
+fn valid_bool_env(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on" | "0" | "false" | "no" | "off"
+    )
 }
 
 #[cfg(test)]

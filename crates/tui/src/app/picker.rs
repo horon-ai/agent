@@ -636,6 +636,7 @@ impl App {
         // left; the next Tab reads the directory this session reported.
         self.path_cycle = None;
         self.work_notes.reset();
+        self.subagents.reset();
         self.transcript.clear();
         fn strip_leading_system_reminders(text: String) -> Option<String> {
             let has_reminder = {

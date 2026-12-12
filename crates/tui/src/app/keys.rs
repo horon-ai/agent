@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use super::{Action, App};
 use crate::keys::{self, Key};
 use crate::overlays::picker::Kind;
-use crate::overlays::settings::Outcome;
+use crate::overlays::settings::{Outcome, SettingChange};
 use crate::prompts::{Prompt, Response};
 use crate::scroll;
 use crate::transcript::Decision;
@@ -118,6 +118,15 @@ impl App {
                 Outcome::Change(change) => {
                     self.pending_change = Some(change);
                     self.overlay = Some(overlay);
+                }
+                // A daemon-owned value is not written by this client: it asks the
+                // daemon to change it, and the row shows the choice until a
+                // fresh report confirms it.
+                Outcome::DaemonChange(change) => {
+                    overlay.note_daemon_change(change.id, &change.value);
+                    self.overlay = Some(overlay);
+                    self.pending_change = None;
+                    return daemon_change_action(change);
                 }
                 // The daemon tab asked for its values again. The screen stays
                 // open, showing what it already has until the answer lands.
@@ -742,4 +751,22 @@ fn ask_answer_line(answers: usize) -> String {
         format!("{answers} answers")
     };
     format!("you answered the ask tool ({counted}): the call resumes")
+}
+
+/// The daemon command a confirmed daemon-owned row sends.
+///
+/// The client holds no config path of its own for these values, so the daemon
+/// writes them: `/memory backend global <kind>` saves the choice and switches
+/// the running session in one step.
+fn daemon_change_action(change: SettingChange) -> Option<Action> {
+    let crate::settings::SettingValue::Str(value) = change.value else {
+        return None;
+    };
+    match change.id {
+        "memory.backend" => Some(Action::Runtime {
+            command: horon_agent_sdk::RuntimeCommand::Memory,
+            arguments: vec!["backend".to_string(), "global".to_string(), value],
+        }),
+        _ => None,
+    }
 }

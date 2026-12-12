@@ -41,6 +41,7 @@ const KEEP: &[&str] = &[
     "rewind",
     "session_search",
     "swarm",
+    "task",
     "todo",
     "toolbox",
     "undo",

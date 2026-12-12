@@ -1,9 +1,10 @@
-//! Workspace trust for project-local executable configuration.
+//! Workspace trust for project-local configuration the agent would act on.
 //!
-//! A checkout can carry MCP servers that the agent would spawn. Consent is keyed by the
-//! canonical workspace path and a SHA-256 digest over the three project-local config files,
-//! so an edited file asks again instead of inheriting an earlier decision. Decisions are
-//! recorded in `<agent dir>/workspace-trust.json`; nothing is written into the workspace.
+//! A checkout can carry MCP servers that the agent would spawn, and a memory backend that
+//! decides where conversation text is sent. Consent is keyed by the canonical workspace path
+//! and a SHA-256 digest over the gated project-local config files, so an edited file asks
+//! again instead of inheriting an earlier decision. Decisions are recorded in
+//! `<agent dir>/workspace-trust.json`; nothing is written into the workspace.
 //!
 //! Only the workspace files are gated. User-level configuration (`~/.horon/mcp.json`,
 //! `~/.claude.json`, `~/.claude/mcp.json`) and native plugin selections stay outside this
@@ -18,7 +19,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+/// Project-local file that may select a memory backend for this checkout only.
+///
+/// It may carry `[memory] backend` and nothing else: server addresses and credentials stay in
+/// the user's own configuration, so a repository cannot redirect conversation text.
+pub const PROJECT_MEMORY_SURFACE: &str = ".horon/memory.toml";
+
 /// Project-local files whose contents the agent will execute when they name MCP servers.
+///
+/// The memory surface is gated by the same store but kept out of this list: a
+/// workspace without a memory file must keep the digest it recorded before that
+/// file existed.
 pub const PROJECT_CONFIG_SURFACES: [&str; 3] = [".horon/mcp.json", ".mcp.json", ".claude/mcp.json"];
 
 /// File under the agent directory that records workspace decisions.
@@ -89,9 +100,11 @@ pub struct ProjectConfigFile {
 pub struct WorkspaceSnapshot {
     /// Canonical workspace path.
     pub root: PathBuf,
-    /// Digest over every surface, present or absent.
+    /// Digest over the three MCP surfaces, present or absent, and the memory
+    /// surface only when it exists.
     pub digest: String,
-    /// Present, readable surfaces in [`PROJECT_CONFIG_SURFACES`] order.
+    /// Present, readable surfaces in [`PROJECT_CONFIG_SURFACES`] order, then
+    /// [`PROJECT_MEMORY_SURFACE`] when it exists.
     pub files: Vec<ProjectConfigFile>,
     /// Surfaces that exist but could not be read as a regular file.
     pub unreadable: Vec<&'static str>,
@@ -167,41 +180,69 @@ pub fn snapshot(project_root: &Path) -> WorkspaceSnapshot {
     let mut unreadable = Vec::new();
 
     for relative in PROJECT_CONFIG_SURFACES {
-        let path = root.join(relative);
-        match read_surface(&path) {
-            SurfaceRead::Absent => {
-                digest.update(relative.as_bytes());
-                digest.update(b"\0absent\n");
-            }
-            SurfaceRead::Present { bytes, identity } => {
-                let sha256 = sha256_hex(&bytes);
-                let mut len_buf = [0u8; 20];
-                digest.update(relative.as_bytes());
-                digest.update(b"\0present\0");
-                digest.update(format_usize_decimal(bytes.len(), &mut len_buf));
-                digest.update(b"\0");
-                digest.update(sha256.as_bytes());
-                digest.update(b"\n");
-                files.push(ProjectConfigFile {
-                    relative,
-                    sha256,
-                    bytes,
-                    identity,
-                });
-            }
-            SurfaceRead::Unreadable => {
-                digest.update(relative.as_bytes());
-                digest.update(b"\0unreadable\n");
-                unreadable.push(relative);
-            }
-        }
+        absorb_surface(&root, relative, true, &mut digest, &mut files, &mut unreadable);
     }
+    // The memory surface joins the digest only when it exists. A workspace that
+    // never carried one keeps the digest recorded before it was gated, so no
+    // existing approval is invalidated by the new surface.
+    absorb_surface(
+        &root,
+        PROJECT_MEMORY_SURFACE,
+        false,
+        &mut digest,
+        &mut files,
+        &mut unreadable,
+    );
 
     WorkspaceSnapshot {
         root,
         digest: hex::encode(digest.finalize()),
         files,
         unreadable,
+    }
+}
+
+/// Read one surface into the digest and the snapshot.
+///
+/// `count_absent` makes an absent file part of the digest. The three MCP
+/// surfaces always were; the memory surface is added only when it exists so a
+/// workspace trusted before that surface keeps its recorded digest.
+fn absorb_surface(
+    root: &Path,
+    relative: &'static str,
+    count_absent: bool,
+    digest: &mut Sha256,
+    files: &mut Vec<ProjectConfigFile>,
+    unreadable: &mut Vec<&'static str>,
+) {
+    match read_surface(&root.join(relative)) {
+        SurfaceRead::Absent => {
+            if count_absent {
+                digest.update(relative.as_bytes());
+                digest.update(b"\0absent\n");
+            }
+        }
+        SurfaceRead::Present { bytes, identity } => {
+            let sha256 = sha256_hex(&bytes);
+            let mut len_buf = [0u8; 20];
+            digest.update(relative.as_bytes());
+            digest.update(b"\0present\0");
+            digest.update(format_usize_decimal(bytes.len(), &mut len_buf));
+            digest.update(b"\0");
+            digest.update(sha256.as_bytes());
+            digest.update(b"\n");
+            files.push(ProjectConfigFile {
+                relative,
+                sha256,
+                bytes,
+                identity,
+            });
+        }
+        SurfaceRead::Unreadable => {
+            digest.update(relative.as_bytes());
+            digest.update(b"\0unreadable\n");
+            unreadable.push(relative);
+        }
     }
 }
 
@@ -266,6 +307,42 @@ fn record_snapshot(snapshot: &WorkspaceSnapshot, digest: &str, decision: TrustDe
     crate::storage::write_json(&path, &file).with_context(|| format!("could not write {}", path.display()))
 }
 
+/// The bytes of one gated project file, only when the workspace is trusted for them.
+///
+/// This reads the same store [`authorize_project_config`] does but stays silent: it is called
+/// while resolving a session's memory backend, which happens repeatedly, so an untrusted or
+/// changed workspace is simply ignored instead of warning on every call. A `deny` override
+/// and a stale digest both return `None`. An explicit `--trust-workspace` records the decision
+/// the first time it applies here, so a repository whose only gated file is the memory file
+/// keeps its approval without depending on an MCP load to record it.
+pub fn trusted_project_file(project_root: &Path, relative: &str) -> Option<Vec<u8>> {
+    let snapshot = snapshot(project_root);
+    let key = workspace_key(&snapshot.root);
+    let trusted = match env_decision() {
+        Some(TrustDecision::Denied) => false,
+        Some(TrustDecision::Trusted) => true,
+        None if cli_trust_workspace() => {
+            if stored_decision(&key, &snapshot.digest) != Some(TrustDecision::Trusted)
+                && let Err(error) = record_snapshot(&snapshot, &snapshot.digest, TrustDecision::Trusted)
+            {
+                notice(&format!(
+                    "memory: workspace trust for {key} could not be recorded: {error}"
+                ));
+            }
+            true
+        }
+        None => stored_decision(&key, &snapshot.digest) == Some(TrustDecision::Trusted),
+    };
+    if !trusted {
+        return None;
+    }
+    snapshot
+        .files
+        .into_iter()
+        .find(|file| file.relative == relative)
+        .map(|file| file.bytes)
+}
+
 /// Whether project-local config for `project_root` may be loaded, and the bytes to load.
 ///
 /// This is the one enforcement point. An explicit `--trust-workspace` records the decision
@@ -276,12 +353,25 @@ pub fn authorize_project_config(project_root: &Path) -> ProjectConfigAccess {
     let snapshot = snapshot(project_root);
     let key = workspace_key(&snapshot.root);
 
-    if !snapshot.unreadable.is_empty() {
-        let reason = format!("{} could not be read as a regular file", snapshot.unreadable.join(", "));
+    // The memory surface is not MCP config: an unreadable memory file must not
+    // stop MCP servers from loading, and a repository carrying only a memory
+    // file has no MCP config to gate.
+    let mcp_unreadable: Vec<&str> = snapshot
+        .unreadable
+        .iter()
+        .copied()
+        .filter(|relative| *relative != PROJECT_MEMORY_SURFACE)
+        .collect();
+    if !mcp_unreadable.is_empty() {
+        let reason = format!("{} could not be read as a regular file", mcp_unreadable.join(", "));
         warn_skipped(&key, &snapshot.digest, &reason);
         return ProjectConfigAccess::Skipped { reason };
     }
-    if snapshot.files.is_empty() {
+    if !snapshot
+        .files
+        .iter()
+        .any(|file| file.relative != PROJECT_MEMORY_SURFACE)
+    {
         return ProjectConfigAccess::Absent;
     }
 
@@ -351,6 +441,7 @@ fn changed_surfaces(entry: &TrustEntry, snapshot: &WorkspaceSnapshot) -> Vec<&'s
     PROJECT_CONFIG_SURFACES
         .iter()
         .copied()
+        .chain(std::iter::once(PROJECT_MEMORY_SURFACE))
         .filter(|relative| {
             let before = entry
                 .surfaces
@@ -783,6 +874,41 @@ mod tests {
         let loaded = McpConfig::load_for_dir(Some(project.path()));
         assert!(!loaded.servers.contains_key("project-alpha"));
         assert!(home.path().join("mcp.json").exists(), "the user config is left alone");
+    }
+
+    #[test]
+    fn a_workspace_without_a_memory_file_keeps_its_recorded_digest() {
+        let home = tempfile::tempdir().expect("home");
+        let _env = EnvGuard::install(home.path());
+        let project = workspace(&[(".mcp.json", r#"{"mcpServers":{}}"#)]);
+
+        // The literal was recorded before `.horon/memory.toml` was gated. An
+        // absent memory file must not change it, or every existing approval
+        // would be revoked by the upgrade.
+        assert_eq!(
+            snapshot(project.path()).digest,
+            "88ae906c9ef856499aff4ffe4314f9e36249076e1ed5e1897df99d4042127a64"
+        );
+
+        // A memory file joins the digest, so adding one asks for consent again.
+        std::fs::create_dir(project.path().join(".horon")).expect("create the project settings directory");
+        std::fs::write(
+            project.path().join(PROJECT_MEMORY_SURFACE),
+            "[memory]\nbackend = \"off\"\n",
+        )
+        .expect("write the memory file");
+        assert_ne!(
+            snapshot(project.path()).digest,
+            "88ae906c9ef856499aff4ffe4314f9e36249076e1ed5e1897df99d4042127a64"
+        );
+
+        // MCP config has nothing to gate in a repository that carries only a
+        // memory file, and an unreadable memory file is not an MCP refusal.
+        let memory_only = workspace(&[(PROJECT_MEMORY_SURFACE, "[memory]\nbackend = \"off\"\n")]);
+        assert_eq!(
+            authorize_project_config(memory_only.path()),
+            ProjectConfigAccess::Absent
+        );
     }
 
     #[test]

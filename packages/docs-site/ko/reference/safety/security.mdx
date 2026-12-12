@@ -7,33 +7,37 @@ description: "워크스페이스 신뢰 게이트, 호스팅 모드의 MCP·확�
 
 ## 워크스페이스 신뢰
 
-프로젝트 저장소는 에이전트가 실행할 MCP 서버를 지정할 수 있다. 그래서 horon agent는 워크스페이스의 프로젝트 로컬 설정을 그 내용에 대한 동의 없이는 읽지 않는다. 이 문서는 현재 트리의 게이트 범위, 다이제스트 규칙, 클라이언트가 없으면 거부하는 규칙, 재정의를 설명한다.
+프로젝트 저장소는 에이전트가 실행할 MCP 서버를 지정할 수 있고, 대화 본문이 어디로 가는지 정하는 메모리 백엔드를 고정할 수도 있다. 그래서 horon agent는 워크스페이스의 프로젝트 로컬 설정을 그 내용에 대한 동의 없이는 읽지 않는다. 이 문서는 현재 트리의 게이트 범위, 다이제스트 규칙, 클라이언트가 없으면 거부하는 규칙, 재정의를 설명한다.
 
 ### 무엇을 게이트하는가
 
-게이트 대상은 워크스페이스에 있는 세 파일이다(`crates/base/src/workspace_trust.rs:22` `PROJECT_CONFIG_SURFACES`).
+게이트 대상은 워크스페이스에 있는 MCP 파일 세 개다(`crates/base/src/workspace_trust.rs:33` `PROJECT_CONFIG_SURFACES`).
 
 - `.horon/mcp.json`
 - `.mcp.json`
 - `.claude/mcp.json`
 
+저장소는 같은 기록을 쓰지만 MCP 게이트에는 들지 않는 파일이 하나 더 있다. `.horon/memory.toml`이다(`workspace_trust.rs:26` `PROJECT_MEMORY_SURFACE`). 이 파일은 `[memory] backend`만 담을 수 있고, Hindsight 주소·토큰·그 밖의 키는 거부된다. 저장소는 백엔드를 고를 수 있지만 대화 본문을 자기 서버로 돌릴 수는 없다. 이 파일만 있는 저장소에는 게이트할 MCP 설정이 없으므로 `authorize_project_config`는 `Absent`를 돌려주고, 메모리 쪽은 같은 기록을 `trusted_project_file`로 직접 확인한다(`workspace_trust.rs:316`).
+
 사용자 수준 설정은 게이트하지 않는다. `~/.horon/mcp.json`, `~/.claude.json`, `~/.claude/mcp.json`은 사용자 자신의 설정이지 저장소가 정한 것이 아니다. 이 가운데 Claude Code 파일은 `[mcp] claude_user`가 켜져 있을 때만 읽고, `~/.codex/config.toml`은 `[mcp] codex_user`가 켜져 있을 때만 읽는다. `~/.claude.json`의 프로젝트별 항목은 세션의 프로젝트 디렉터리와 맞춰 고르므로 한 저장소의 항목이 다른 저장소로 새지 않는다(`crates/base/src/mcp/sources.rs:1-14`).
 
-강제 지점은 하나다. `McpConfig`가 프로젝트 로컬 설정을 읽을 때 `load_authorized_project_locals`가 `authorize_project_config`를 부르고, 허용된 스냅샷의 바이트만 파싱한다(`crates/base/src/mcp/protocol.rs:706`, `workspace_trust.rs:267`). 세 파일이 모두 없으면 게이트할 것이 없으므로 `Absent`이고, 거부되면 경고 한 줄을 남기고 프로젝트 설정을 싣지 않는다.
+강제 지점은 하나다. `McpConfig`가 프로젝트 로컬 설정을 읽을 때 `load_authorized_project_locals`가 `authorize_project_config`를 부르고, 허용된 스냅샷의 바이트만 파싱한다(`crates/base/src/mcp/protocol.rs:706`, `workspace_trust.rs:350`). MCP 파일 세 개가 모두 없으면 게이트할 것이 없으므로 `Absent`이고, 거부되면 경고 한 줄을 남기고 프로젝트 설정을 싣지 않는다.
 
 ### 다이제스트 규칙
 
-스냅샷은 고정 순서로 세 표면을 읽고 SHA-256을 계산한다(`workspace_trust.rs:162` `snapshot`).
+스냅샷은 고정 순서로 MCP 표면 세 개를 읽고 SHA-256을 계산한다(`workspace_trust.rs:173` `snapshot`).
 
 1. 도메인 구분자 `horon-agent/workspace-trust/v1`로 시작한다.
 2. 표면마다 `경로`, 상태, 내용 지문을 넣는다.
 3. 상태는 `absent`, `present`, `unreadable` 셋이다. `present`는 바이트 길이와 그 파일의 SHA-256을 함께 넣는다.
 
-동의는 정규화한 워크스페이스 경로와 이 다이제스트의 쌍으로 기록한다. 기록 파일은 에이전트 디렉터리의 `workspace-trust.json`이고(`workspace_trust.rs:439` `trust_file_path`), 워크스페이스에는 아무것도 쓰지 않는다. 항목은 버전 1, 다이제스트, 결정, 기록 시각, 표면별 SHA-256과 길이를 담는다.
+메모리 표면은 그 파일이 있을 때만 해시에 들어가고, MCP 표면 세 개 뒤에 붙는다. 그 파일이 없던 워크스페이스는 표면이 생기기 전에 기록한 다이제스트를 그대로 유지하므로 업그레이드가 기존 승인을 취소하지 않는다. 반대로 `.horon/memory.toml`을 새로 만들거나 고치면 다시 신뢰를 묻는다.
 
-- 세 파일 중 하나라도 바이트가 바뀌면 다이제스트가 달라지고 그 워크스페이스는 다시 신뢰를 묻는다. 파일을 새로 만들거나 지워도 마찬가지다.
-- 거부 이유는 바뀐 표면의 이름을 최대한 짚어 준다(`workspace_trust.rs:313` `untrusted_reason`).
-- 기록은 파일 전체를 읽고 고쳐 쓰는 방식이라 두 프로세스가 같은 순간에 쓰면 한쪽 결정이 사라질 수 있다. 잃는 것은 결정 하나이고, 없던 허용이 생기지는 않는다(`workspace_trust.rs:231` `record`).
+동의는 정규화한 워크스페이스 경로와 이 다이제스트의 쌍으로 기록한다. 기록 파일은 에이전트 디렉터리의 `workspace-trust.json`이고(`workspace_trust.rs:570` `trust_file_path`), 워크스페이스에는 아무것도 쓰지 않는다. 항목은 버전 1, 다이제스트, 결정, 기록 시각, 표면별 SHA-256과 길이를 담는다.
+
+- 게이트 대상 파일 중 하나라도 바이트가 바뀌면 다이제스트가 달라지고 그 워크스페이스는 다시 신뢰를 묻는다. 파일을 새로 만들거나 지워도 마찬가지다.
+- 거부 이유는 바뀐 표면의 이름을 최대한 짚어 준다(`workspace_trust.rs:415` `untrusted_reason`).
+- 기록은 파일 전체를 읽고 고쳐 쓰는 방식이라 두 프로세스가 같은 순간에 쓰면 한쪽 결정이 사라질 수 있다. 잃는 것은 결정 하나이고, 없던 허용이 생기지는 않는다(`workspace_trust.rs:278` `record`).
 - 다이제스트는 저장소를 신뢰할 수 있게 만드는 장치가 아니다. 사용자가 본 내용에 동의를 묶는 장치다.
 
 ### 클라이언트가 없으면 거부
@@ -42,9 +46,9 @@ description: "워크스페이스 신뢰 게이트, 호스팅 모드의 MCP·확�
 
 - 현재 다이제스트에 대한 기록이 없으면 `Skipped`다. 경고를 남기고 프로젝트 로컬 설정을 싣지 않으며, 아무 결정도 기록하지 않는다. 다음 실행에서 다시 묻는다.
 - 기록은 있지만 다이제스트가 다르면 `Skipped`다. 바뀐 표면을 경고에 적는다.
-- 표면이 일반 파일로 읽히지 않으면 재정의와 무관하게 `Skipped`다(`workspace_trust.rs:267`).
+- MCP 표면이 일반 파일로 읽히지 않으면 재정의와 무관하게 `Skipped`다(`workspace_trust.rs:350`). `.horon/memory.toml`을 읽지 못하는 것은 MCP 설정을 막지 않는다. 적용할 값이 없으므로 무시된다.
 - 기록된 결정이 거부이면 `Skipped`다.
-- 세 파일이 모두 없으면 `Absent`이고 게이트가 작동하지 않는다.
+- MCP 파일 세 개가 모두 없으면 `Absent`이고 MCP 게이트가 작동하지 않는다. 신뢰한 메모리 파일은 메모리 해석에는 계속 적용된다.
 
 거부는 실패가 아니라 폐쇄다. 세션은 계속 돌고, 프로젝트가 지정한 MCP 서버만 빠진다.
 
@@ -59,7 +63,9 @@ description: "워크스페이스 신뢰 게이트, 호스팅 모드의 MCP·확�
 | `HORON_AGENT_WORKSPACE_TRUST=deny` | 이 프로세스 | 기록하지 않고, 저장된 신뢰가 있어도 거부한다. |
 | `mcp test`, `mcp list` 같은 명시적 명령 | 그 명령 | 기록하지 않는다. 명령 자체가 동의다. |
 
-환경 변수는 대소문자를 가리지 않고 `trust`와 `deny`만 알아본다. 다른 값은 무시되고 저장된 결정으로 돌아간다(`workspace_trust.rs:372` `env_decision`). 환경 변수의 거부는 `--trust-workspace`보다 먼저 적용되므로, 둘을 함께 주면 거부가 이긴다.
+환경 변수는 대소문자를 가리지 않고 `trust`와 `deny`만 알아본다. 다른 값은 무시되고 저장된 결정으로 돌아간다(`workspace_trust.rs:485` `env_decision`). 환경 변수의 거부는 `--trust-workspace`보다 먼저 적용되므로, 둘을 함께 주면 거부가 이긴다.
+
+게이트 대상이 `.horon/memory.toml` 하나뿐인 워크스페이스는 메모리 해석이 처음 실행될 때 `--trust-workspace` 결정을 기록하므로, MCP를 싣지 않아도 승인이 남는다.
 
 ## 호스팅 모드의 MCP·확장 격리
 

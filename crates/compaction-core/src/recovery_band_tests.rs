@@ -20,27 +20,23 @@ fn middle_with_error_line(pad: usize) -> String {
 
 #[test]
 fn recovery_band_clamps_the_24k_tail() {
-    let budget = compute_context_budget(24_000, DEFAULT_RESERVE_TOKENS, DEFAULT_RECENT_TOKENS, None)
-        .expect("24k window fits a budget");
-    let summary_allowance = (budget.threshold_tokens / 4).min(SUMMARY_TOKEN_ALLOWANCE_CAP);
+    let budget = compute_context_budget(24_000, ContextBudgetSettings::default()).expect("24k window fits a budget");
     println!(
-        "24k budget: threshold={} recent={} summary_allowance={}",
-        budget.threshold_tokens, budget.recent_tokens, summary_allowance
+        "24k budget: threshold={} recent={}",
+        budget.threshold_tokens, budget.recent_tokens
     );
-    assert_eq!(budget.threshold_tokens, 6_592);
-    assert_eq!(budget.recent_tokens, 3_625);
+    assert_eq!(budget.threshold_tokens, 7_616);
+    assert_eq!(budget.recent_tokens, 3_046);
     assert!(
-        budget.recent_tokens + summary_allowance <= ((budget.threshold_tokens as f64) * 0.8) as usize,
-        "recent tail plus summary must fit the recovery band"
+        budget.recent_tokens <= ((budget.threshold_tokens as f64) * COMPACTION_RECOVERY_BAND) as usize,
+        "the recent tail must stay inside the recovery band"
     );
 }
 
 #[test]
-fn recovery_band_never_starves_the_tail_floor() {
-    // A window whose band has no room still keeps the 1,024-token floor.
-    let budget = compute_context_budget(18_000, DEFAULT_RESERVE_TOKENS, DEFAULT_RECENT_TOKENS, None)
-        .expect("18k window fits a budget");
-    assert!(budget.recent_tokens >= MIN_RECENT_TOKENS);
+fn recovery_band_keeps_half_when_the_reserve_fills_it() {
+    let budget = compute_context_budget(18_000, ContextBudgetSettings::default()).expect("18k window fits a budget");
+    assert_eq!(budget.recent_tokens, 9_540);
 }
 
 #[test]

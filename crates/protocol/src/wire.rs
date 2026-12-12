@@ -346,6 +346,16 @@ pub enum Request {
         /// already subscribed to an earlier session (used by harness `create_session`).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         fresh_session: bool,
+        /// Protocol-mode memory policy stated by the connecting ACP or RPC
+        /// client.
+        ///
+        /// `Some(true)` resolves this session's memory with protocol defaults
+        /// (`off` unless `[memory] protocol_enabled`), even when the daemon was
+        /// started by an interactive client whose process is not in protocol
+        /// mode. Absent keeps the daemon's own policy, so every other client's
+        /// wire bytes and behaviour are unchanged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory_protocol_mode: Option<bool>,
     },
 
     /// Declare that this client is intentionally detaching before its transport

@@ -646,6 +646,15 @@ impl Default for MultiProvider {
 
 #[async_trait]
 impl Provider for MultiProvider {
+    async fn complete_summary(
+        &self,
+        prompt: &str,
+        system: &str,
+        limit: usize,
+    ) -> Result<(String, horon_agent_provider_core::SimpleCompletionUsage)> {
+        horon_agent_provider_core::collect_bounded_completion(self, prompt, system, limit).await
+    }
+
     fn catalog_sharing_identity(&self) -> Option<String> {
         Some(format!(
             "{:?}",

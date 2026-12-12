@@ -34,6 +34,7 @@ mod event_wire;
 mod journal;
 mod load_telemetry;
 mod maintenance;
+mod memory_epochs;
 mod memory_profile;
 mod model;
 mod persistence;
@@ -52,6 +53,7 @@ pub use crash::{
     CrashedSessionsInfo, detect_crashed_sessions, find_recent_crashed_sessions, find_session_by_name_or_id,
     recover_crashed_sessions, recover_crashed_sessions_by_ids,
 };
+pub use horon_agent_session_store::{MemoryOffRange, WorkingDirEpoch};
 pub use horon_agent_session_types::{
     EnvSnapshot, GitState, SessionImproveMode, SessionStatus, StoredCompactionState, StoredDisplayRole,
     StoredMemoryInjection, StoredMessage, StoredNativeRoute, StoredRecoveryBlocked, StoredRestorationEntry,
@@ -246,6 +248,15 @@ pub struct Session {
     /// Working directory (for self-dev detection)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_dir: Option<String>,
+    /// History spans excluded from every memory backend because memory was off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memory_off_ranges: Vec<horon_agent_session_store::MemoryOffRange>,
+    /// The working directories this session's history ran in, oldest first.
+    ///
+    /// Empty on sessions recorded before the field existed; readers fall back
+    /// to `working_dir` there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub working_dir_epochs: Vec<horon_agent_session_store::WorkingDirEpoch>,
     /// Reminder waiting for the next prompt, set when the client's additional
     /// directories changed after the session context was captured. Host-local:
     /// a reload re-derives it from the list the client sends with the new
@@ -511,6 +522,8 @@ impl Session {
             autoreview_enabled: self.autoreview_enabled,
             autojudge_enabled: self.autojudge_enabled,
             working_dir: self.working_dir.clone(),
+            memory_off_ranges: self.memory_off_ranges.clone(),
+            working_dir_epochs: self.working_dir_epochs.clone(),
             short_name: self.short_name.clone(),
             status: self.status.clone(),
             last_pid: self.last_pid,
@@ -717,6 +730,8 @@ impl Session {
             saved: false,
             save_label: None,
             env_snapshots: Vec::new(),
+            memory_off_ranges: Vec::new(),
+            working_dir_epochs: Vec::new(),
             memory_injections: Vec::new(),
             replay_events: Vec::new(),
             pruned_tool_results: BTreeMap::new(),
@@ -788,6 +803,8 @@ impl Session {
             saved: false,
             save_label: None,
             env_snapshots: Vec::new(),
+            memory_off_ranges: Vec::new(),
+            working_dir_epochs: Vec::new(),
             memory_injections: Vec::new(),
             replay_events: Vec::new(),
             pruned_tool_results: BTreeMap::new(),

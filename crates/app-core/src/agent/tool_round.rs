@@ -222,6 +222,16 @@ pub(crate) struct GroupOutcome {
     pub stopped: Option<GroupStop>,
 }
 
+pub(super) struct AbortOnDrop(pub(super) Option<tokio::task::AbortHandle>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(handle) = &self.0 {
+            handle.abort();
+        }
+    }
+}
+
 /// Per-member slot before the outcome is assembled.
 enum MemberSlot {
     Finished(Result<ToolOutput>),
@@ -288,8 +298,10 @@ pub(crate) async fn run_group(
         let handle = tokio::spawn(async move { registry.execute(&name, input, ctx).await });
         let abort = handle.abort_handle();
         aborts.push(abort.clone());
+        let guard = AbortOnDrop(Some(abort));
         in_flight.push(async move {
             let _cancel_guard = cancel_guard;
+            let mut guard = guard;
             let slot = tokio::select! {
                 biased;
                 result = handle => match result {
@@ -301,11 +313,11 @@ pub(crate) async fn run_group(
                 },
                 // The user cancelled this member only: abort its work and keep
                 // the rest of the group running.
-                _ = cancel.notified() => {
-                    abort.abort();
-                    MemberSlot::Cancelled
-                }
+                _ = cancel.notified() => MemberSlot::Cancelled,
             };
+            if !matches!(slot, MemberSlot::Cancelled) {
+                guard.0 = None;
+            }
             (index, slot)
         });
     }

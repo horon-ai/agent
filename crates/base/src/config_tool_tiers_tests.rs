@@ -40,7 +40,7 @@ fn core_profile_without_listing_keeps_every_allowed_tool_essential() {
     assert!(!tiers.core_listed(), "the flag is stored as the caller resolved it");
     assert_eq!(
         allowed.len(),
-        18 + 15 + 3 + 1,
+        18 + 16 + 3 + 1,
         "core is the open set plus irc, the checkpoint pair, and the dispatcher"
     );
     for name in &allowed {
@@ -55,7 +55,7 @@ fn core_profile_lists_the_tools_it_does_not_send_eagerly() {
     let allowed = cfg.allowed_tools().expect("core is an allow-list");
     let tiers = cfg.load_tiers(Some(&allowed), true);
 
-    assert_eq!(ESSENTIAL_TOOLS.len(), 11, "the eager core set is eleven tools");
+    assert_eq!(tiers.tier("task"), LoadMode::Essential);
     assert!(tiers.core_listed());
     assert_eq!(tiers.default_tier(), LoadMode::Essential);
     for name in ESSENTIAL_TOOLS {
@@ -417,6 +417,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
         "ast_edit",
         "ast_grep",
         "batch",
+        "task",
         "wait",
         "checkpoint",
         "codemode",
@@ -446,7 +447,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
     // constant lists, the switch-joined irc and checkpoint pair, the dispatcher.
     assert_eq!(
         allowed.len(),
-        18 + 15 + 3 + 1,
+        18 + 16 + 3 + 1,
         "core profile is the two tool lists plus irc, checkpoint/rewind, and the dispatcher"
     );
 }

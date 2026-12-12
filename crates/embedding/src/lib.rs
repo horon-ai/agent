@@ -385,7 +385,12 @@ pub fn find_similar(query: &[f32], candidates: &[EmbeddingVec], threshold: f32, 
 }
 
 pub fn is_model_available(model_dir: &Path) -> bool {
-    model_dir.join("model.onnx").exists() && model_dir.join("tokenizer.json").exists()
+    // A download lands through a `.part` file and a rename, so an existing file
+    // is complete. The size check still rejects a zero-byte file left by an
+    // older interrupted download, which would otherwise fail to load forever.
+    ["model.onnx", "tokenizer.json"]
+        .iter()
+        .all(|name| model_dir.join(name).metadata().is_ok_and(|meta| meta.len() > 0))
 }
 
 fn download_model(model_dir: &Path) -> Result<()> {
@@ -409,6 +414,9 @@ fn download_model_blocking(model_dir: &Path) -> Result<()> {
     let client = reqwest::blocking::Client::builder()
         .use_preconfigured_tls(horon_agent_platform::tls_client_config().as_ref().clone())
         .user_agent(concat!("horon-agent-embedding/", env!("CARGO_PKG_VERSION")))
+        // A blackholed network fails the connect instead of holding the first
+        // recall for the full transfer budget; a slow download still fits.
+        .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(300))
         .build()?;
 
@@ -416,26 +424,34 @@ fn download_model_blocking(model_dir: &Path) -> Result<()> {
 
     let model_path = model_dir.join("model.onnx");
     if !model_path.exists() {
-        let response = client.get(MODEL_URL).send()?;
-        if !response.status().is_success() {
-            anyhow::bail!("Failed to download model: {}", response.status());
-        }
-        let bytes = response.bytes()?;
-        let mut file = std::fs::File::create(&model_path)?;
-        file.write_all(&bytes)?;
+        fetch_to(&client, MODEL_URL, &model_path).map_err(|err| anyhow::anyhow!("Failed to download model: {err}"))?;
     }
 
     let tokenizer_path = model_dir.join("tokenizer.json");
     if !tokenizer_path.exists() {
-        let response = client.get(TOKENIZER_URL).send()?;
-        if !response.status().is_success() {
-            anyhow::bail!("Failed to download tokenizer: {}", response.status());
-        }
-        let bytes = response.bytes()?;
-        let mut file = std::fs::File::create(&tokenizer_path)?;
-        file.write_all(&bytes)?;
+        fetch_to(&client, TOKENIZER_URL, &tokenizer_path)
+            .map_err(|err| anyhow::anyhow!("Failed to download tokenizer: {err}"))?;
     }
 
+    Ok(())
+}
+
+/// Fetch `url` into `path` through a sibling `.part` file, so a process that
+/// dies mid-download leaves no file that `is_model_available` mistakes for a
+/// complete one.
+fn fetch_to(client: &reqwest::blocking::Client, url: &str, path: &Path) -> Result<()> {
+    let response = client.get(url).send()?;
+    if !response.status().is_success() {
+        anyhow::bail!("{}", response.status());
+    }
+    let bytes = response.bytes()?;
+    let part = path.with_extension("part");
+    {
+        let mut file = std::fs::File::create(&part)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&part, path)?;
     Ok(())
 }
 

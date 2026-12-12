@@ -126,6 +126,8 @@ The settings of one process are the registry defaults, then the global file, the
 
 The table follows the settings registry (`crates/tui/src/settings/registry.rs`), which also supplies the settings screen. The opt-in `usage` and `cost` segments are chosen with `statusline.left` and `statusline.right` rather than by a key of their own, so the registry gains no key for them.
 
+Two tabs on `/settings` are not `tui.toml` keys. `Memory` lists the daemon-owned `memory.backend`: `off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, or `wiki`. Choosing a value sends `/memory backend global <kind>` to the daemon, which saves it in the daemon's `config.toml` and switches the running session; the client never writes this key to a `tui.toml` and a `tui.toml` that names it is rejected as an unknown key. The row shows the backend the daemon last reported, keeps the confirmed choice until a fresh report replaces it, and says `(not reported)` when the daemon cannot answer. A trusted project's `.horon/memory.toml` can still override the global choice for that repository. `Daemon` shows the daemon's read-only effective settings; `r` there asks for a fresh report.
+
 `statusline.path_max` is the longest directory the `path` segment shows before it is shortened; `0` keeps it whole. A shortened path keeps whole segments from its end and starts with `…/`, so the marker stands for the directories left out; a path with no separator at all is cut inside its only name and marked with the ellipsis alone. `statusline.context_window` is a manual override of the token count the `context_pct` segment divides by. Left at `0` the segment divides by the window the runtime reported for the route in force, so switching models refreshes the denominator without a restart; a value above zero wins over the report, for a user who knows their route better than the daemon's catalog does. Neither known hides the segment.
 
 `statusline.separator` can keep the glyph preset, draw a middle dot (`·`), or draw a bar (`|`). Set `statusline.background = "terminal"` to use the terminal's own background beneath the status line.
@@ -513,6 +515,8 @@ A package command answers as `/id:command`, where `id` is the package id and `co
 | `/fork` | Start a separate saved session from a recorded history boundary |
 | `/help [command]` | List the commands, where each one comes from, and the keys in force, or describe one command |
 | `/jobs` | Inspect the current session's background work and cancel a selected terminal job |
+
+The child-task panel shows up to three `task` children. A row shows the name and current or recent tool, then a result preview, failure reason or cancellation. Changing sessions clears the panel.
 | `/keys` | List the keys in force and what each does |
 | `/links` | List links from recent assistant answers and open the selected URL |
 | `/live` | Drive an opt-in external real-time voice session adapter with text fallback |

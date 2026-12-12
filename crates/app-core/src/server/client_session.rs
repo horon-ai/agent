@@ -409,11 +409,11 @@ fn log_ignored_subscribe_working_dir(session_id: &str, current: &str, reported: 
     ));
 }
 
-fn apply_or_defer_subscribe_working_dir(agent: &Arc<Mutex<Agent>>, working_dir: &str, session_id: &str) {
+async fn apply_or_defer_subscribe_working_dir(agent: &Arc<Mutex<Agent>>, working_dir: &str, session_id: &str) {
     let home = dirs::home_dir();
     if let Ok(mut agent_guard) = agent.try_lock() {
         match subscribe_working_dir_replacement(agent_guard.working_dir(), working_dir, home.as_deref()) {
-            Some(accepted) => agent_guard.set_working_dir(&accepted),
+            Some(accepted) => agent_guard.apply_working_dir_change(&accepted).await,
             None => {
                 if let Some(current) = agent_guard.working_dir()
                     && current != working_dir
@@ -432,7 +432,7 @@ fn apply_or_defer_subscribe_working_dir(agent: &Arc<Mutex<Agent>>, working_dir: 
         let mut agent_guard = agent.lock().await;
         match subscribe_working_dir_replacement(agent_guard.working_dir(), &working_dir, home.as_deref()) {
             Some(accepted) => {
-                agent_guard.set_working_dir(&accepted);
+                agent_guard.apply_working_dir_change(&accepted).await;
                 crate::logging::info(&format!(
                     "Applied deferred subscribe working directory for session {}",
                     session_id
@@ -518,8 +518,8 @@ pub(super) async fn handle_subscribe(
     )
     .await;
 
-    if let Some(ref dir) = subscribe_working_dir {
-        apply_or_defer_subscribe_working_dir(agent, dir, client_session_id);
+    if let Some(dir) = &subscribe_working_dir {
+        apply_or_defer_subscribe_working_dir(agent, dir.as_str(), client_session_id).await;
 
         // Swarm grouping must use the *bound* directory, not the raw report, or
         // a home-dir subscribe would still re-key the session's swarm even
@@ -529,7 +529,7 @@ pub(super) async fn handle_subscribe(
                 .try_lock()
                 .ok()
                 .and_then(|guard| guard.working_dir().map(str::to_string));
-            effective_subscribe_working_dir(current.as_deref(), dir, dirs::home_dir().as_deref())
+            effective_subscribe_working_dir(current.as_deref(), dir.as_str(), dirs::home_dir().as_deref())
         };
         let new_path = PathBuf::from(&bound_dir);
         let mut old_swarm_id: Option<String> = None;
@@ -1116,6 +1116,9 @@ pub(super) async fn cleanup_detached_source_session_if_unused(
 
     {
         let mut agent_guard = detached.source.lock().await;
+        // The detached source is a real release: write its unretained turns
+        // before the session entry and its memory registration disappear.
+        agent_guard.flush_memory_before_close().await;
         blocking_session_io(|| agent_guard.mark_closed());
     }
 
@@ -1649,6 +1652,10 @@ pub(super) async fn handle_resume_session(
         // no live owner exists. The claim is released as soon as this connection
         // has republished the session below; later attaches then take the live path.
         let mut agent_guard = restore_agent.lock().await;
+        // The binding is about to be replaced. Flush the outgoing conversation to
+        // its memory backend first; a fresh provisional agent has nothing to
+        // write, so this is a no-op on a cold restore.
+        agent_guard.flush_memory_before_close().await;
         // Loading reads on this thread; hand the worker core to the blocking pool
         // so other sessions keep being served while it runs. The resumed state is
         // committed below, after the saved transcript has been delivered.

@@ -68,6 +68,9 @@ impl Agent {
         // `horon-agent run` uses this path, so headless turns fire the same
         // lifecycle hooks as streaming turns (packages/docs-site/reference/runtime/hooks.mdx).
         self.fire_turn_end_hook(&result, turn_started_at, start_message_index);
+        if result.is_ok() {
+            self.notify_memory_turn_end().await;
+        }
         result
     }
 
@@ -205,6 +208,9 @@ impl Agent {
         let result = self.run_turn_streaming_mpsc(event_tx).await;
         self.current_turn_system_reminder = None;
         self.fire_turn_end_hook(&result, turn_started_at, start_message_index);
+        if result.is_ok() {
+            self.notify_memory_turn_end().await;
+        }
         let cause = self.stop_cause_for(result.as_ref().err().map(|error| error.to_string()).as_deref());
         if let Some(report) = report.as_ref() {
             report.stopped(cause);
@@ -374,11 +380,21 @@ impl Agent {
     }
 
     /// Enable or disable memory features for this session.
+    ///
+    /// A toggle that changes the resolved backend starts the new backend at the
+    /// current end of the conversation: earlier turns were not reached by it, and
+    /// a backend switched off and on again must not retain them.
     pub fn set_memory_enabled(&mut self, enabled: bool) {
+        let previous = self.effective_memory_backend();
+        let position = self.session.active_history_offset() + self.session.active_context().len();
         self.memory_enabled = enabled;
         if !enabled {
             crate::memory::clear_pending_memory(&self.session.id);
         }
+        let memory_on = self.effective_memory_backend() != crate::config::MemoryBackendKind::Off;
+        self.session.record_memory_epoch(position, memory_on, None);
+        self.reset_memory_if_backend_changed(previous, position);
+        self.sync_memory_context_registration();
     }
 
     /// Mark this session as an inline swarm worker. When enabled, the streaming
@@ -1375,7 +1391,38 @@ impl Agent {
         self.fire_session_lifecycle_hook("session_end", "close");
         // Restore provider_session_id for Claude CLI session resume
         self.provider_session_id = session.provider_session_id.clone();
+        let replaced_session_id = self.session.id.clone();
         self.install_restored_session(session);
+        // The replacement session may live in a different working directory, so
+        // its trusted `.horon/memory.toml` can pin a different backend: the
+        // memory policy and the registered dispatch gate follow it before the
+        // next turn.
+        self.recompute_memory_tool_policy();
+        // Loaded history was already offered to the backend when it happened, so
+        // a resume starts its cursor after that transcript: turns from while
+        // memory was off must not be written by the first turn of the resumed
+        // process, and a cleanly closed session must not import its own history
+        // again. The previous session id is released at the same time.
+        // The restored session starts a new durable epoch at the end of its
+        // loaded history: while memory is off that span keeps future turns out
+        // of a later summary, and while it is on any open span is closed here.
+        self.record_memory_resume_boundary();
+        let config = crate::config::config();
+        let ctx = self.session_memory_context();
+        // A subagent shares its root parent's cursor; a restore of the child
+        // must not move the parent's boundary.
+        if !ctx.is_subagent() && ctx.effective_backend(config).is_pluggable() {
+            let position = self.session.active_history_offset() + self.session.active_context().len();
+            // The first extraction of the restored session must not cite turns
+            // that were entered while memory was off or under the previous
+            // project's backend.
+            self.suppress_previous_memory_context = true;
+            crate::memory_backends::reset_session_memory(&ctx, config, position);
+        }
+        if replaced_session_id != self.session.id {
+            crate::memory_backends::unregister_session_context(&replaced_session_id);
+        }
+        self.sync_memory_context_registration();
         // The replacement session resolves its own allow-list, tiers, and SDK
         // overlay, so the listed-tools index has to be built again with them.
         self.reset_listed_tools_index();
@@ -1386,6 +1433,7 @@ impl Agent {
             self.disabled_tools.clone(),
         );
         super::consult::register_runtime_options(&self.session, &self.load_tiers);
+        crate::tool::bind_task_parent(&self.session, &self.provider, self.persistent_runtime);
         // A restored session resolves its MCP fixed surface from the registry and
         // configuration it is attached to now, so the previous decision does not
         // carry over. A conversation reset keeps it: the session and its tool
@@ -1576,6 +1624,13 @@ impl Agent {
     /// Returns the number of memories extracted, or 0 if none/skipped
     pub async fn extract_session_memories(&self) -> usize {
         if !self.memory_enabled {
+            return 0;
+        }
+        let backend = self.effective_memory_backend();
+        if backend != crate::config::MemoryBackendKind::Wiki {
+            if backend.is_pluggable() {
+                self.notify_memory_compaction_or_end().await;
+            }
             return 0;
         }
 

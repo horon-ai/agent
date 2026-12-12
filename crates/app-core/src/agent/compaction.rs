@@ -87,6 +87,7 @@ impl Agent {
             logging::warn("[compaction/rollover] deferred: compaction manager lock busy");
             return;
         };
+        self.spawn_memory_compaction_flush();
         manager.set_budget(self.provider.context_window());
         manager.restore_persisted_stored_state_with(&state, self.session.active_context());
         // Persisting the state rewrites the stored boundary and refreshes the
@@ -108,6 +109,7 @@ impl Agent {
     /// Only such agents run idle background compaction.
     pub fn set_persistent_runtime(&mut self, persistent: bool) {
         self.persistent_runtime = persistent;
+        crate::tool::bind_task_parent(&self.session, &self.provider, self.persistent_runtime);
     }
 
     pub fn persistent_runtime(&self) -> bool {
@@ -183,6 +185,9 @@ impl Agent {
         let provider = self.provider.fork();
         let provider_messages = self.session.messages_for_provider_ref();
         let started = manager.maybe_start_idle_compaction_with(provider_messages, provider, persistent);
+        if started {
+            self.spawn_memory_compaction_flush();
+        }
         self.session.set_compaction_generation(manager.generation());
         started
     }
@@ -255,14 +260,17 @@ impl Agent {
                 );
 
                 match manager.force_compact_with(messages, provider) {
-                    Ok(()) => (
-                        format!(
-                            "{}\n\n📦 **Compacting context** (manual) — summarizing older messages in the background to stay within the context window.\n\
-                            The summary will be applied automatically when ready.",
-                            status_msg
-                        ),
-                        true,
-                    ),
+                    Ok(()) => {
+                        self.spawn_memory_compaction_flush();
+                        (
+                            format!(
+                                "{}\n\n📦 **Compacting context** (manual) — summarizing older messages in the background to stay within the context window.\n\
+                                The summary will be applied automatically when ready.",
+                                status_msg
+                            ),
+                            true,
+                        )
+                    }
                     Err(reason) => (format!("{status_msg}\n\n⚠ **Cannot compact:** {reason}"), false),
                 }
             }
@@ -319,15 +327,19 @@ impl Agent {
 
         let (dropped, usage_pct, lossy) = match compaction.try_write() {
             Ok(mut manager) => {
+                let usage_pct = {
+                    let all_messages = self.session.provider_messages();
+                    manager.update_observed_input_tokens(context_limit);
+                    if manager.recovery_refusal_active(all_messages) {
+                        logging::warn(
+                            "Context-limit auto-recovery refused: this source, model and settings were already blocked; automatic repetition stays off until the transcript or route changes",
+                        );
+                        return false;
+                    }
+                    manager.context_usage_with(all_messages) * 100.0
+                };
+                self.spawn_memory_compaction_flush();
                 let all_messages = self.session.provider_messages();
-                manager.update_observed_input_tokens(context_limit);
-                if manager.recovery_refusal_active(all_messages) {
-                    logging::warn(
-                        "Context-limit auto-recovery refused: this source, model and settings were already blocked; automatic repetition stays off until the transcript or route changes",
-                    );
-                    return false;
-                }
-                let usage_pct = manager.context_usage_with(all_messages) * 100.0;
                 let recovered = match manager.hard_compact_with(all_messages) {
                     Ok(dropped) => Some((dropped, true)),
                     Err(reason) => {
@@ -553,7 +565,7 @@ impl Agent {
     ) {
         // The prompt cache was written or refreshed by this response.
         self.last_provider_response_at = Some(std::time::Instant::now());
-        if !self.provider.uses_horon_agent_compaction() || input_tokens == 0 {
+        if !self.provider.uses_horon_agent_compaction() {
             return;
         }
         let observed = self.effective_context_tokens_from_usage(
@@ -561,6 +573,9 @@ impl Agent {
             cache_read_input_tokens,
             cache_creation_input_tokens,
         );
+        if observed == 0 {
+            return;
+        }
         let compaction = self.registry.compaction();
         if let Ok(mut manager) = compaction.try_write() {
             manager.update_observed_input_tokens(observed);

@@ -83,6 +83,8 @@ pub(crate) fn metadata(meta: &Map<String, Value>) -> Result<SessionMetadata, Sto
         "autoreview_enabled",
         "autojudge_enabled",
         "working_dir",
+        "memory_off_ranges",
+        "working_dir_epochs",
         "short_name",
         "saved",
         "save_label",

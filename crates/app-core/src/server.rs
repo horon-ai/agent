@@ -19,6 +19,7 @@ pub(crate) use self::client_lifecycle_tool_move::move_tool_to_background;
 mod client_lifecycle_logging;
 mod client_lifecycle_tool_move;
 mod client_lightweight_control;
+mod client_memory_mode;
 mod client_session;
 mod client_session_delete;
 mod client_state;
@@ -320,6 +321,7 @@ async fn reap_idle_spawned_workers(
             remove_session_interrupt_queue(soft_interrupt_queues, &session_id).await;
             remove_background_tool_signal(&session_id);
             if let Ok(mut agent) = agent_arc.try_lock() {
+                agent.flush_memory_before_close().await;
                 agent.mark_closed();
             }
         }
@@ -966,7 +968,7 @@ impl Server {
 
             let previous_status = session.status.clone();
             let provider = self.provider.fork();
-            let registry = crate::tool::Registry::new(provider.clone()).await;
+            let registry = crate::tool::Registry::for_session(provider.clone(), session.working_dir.as_deref()).await;
             registry
                 .register_mcp_tools_for_dir(
                     None,
@@ -976,7 +978,8 @@ impl Server {
                 )
                 .await;
 
-            let agent = Agent::new_with_session(provider, registry, session, None);
+            let mut agent = Agent::new_with_session(provider, registry, session, None);
+            agent.mark_memory_restart_boundary();
             let agent = Arc::new(Mutex::new(agent));
             if let Ok(mut guard) = agent.try_lock() {
                 guard.set_persistent_runtime(true);
@@ -1439,8 +1442,17 @@ impl Server {
         // "N streaming" and toggles a best-effort OS power inhibitor accordingly.
         Self::spawn_power_inhibitor(Arc::clone(&self.swarm_state.members));
 
-        // Initialize the memory agent early so it's ready for all sessions
-        if crate::config::config().features.memory {
+        // Initialize the wiki memory sidecar early only when this process resolves
+        // to it: `off` and the pluggable backends must not start a wiki sidecar
+        // that would then be fed the conversation. A later switch to wiki
+        // initializes it on demand.
+        let protocol_mode = matches!(
+            std::env::var("HORON_AGENT_PROTOCOL_MODE"),
+            Ok(value) if matches!(value.trim().to_ascii_lowercase().as_str(), "acp" | "rpc")
+        );
+        if crate::config::config().effective_memory_backend(protocol_mode, true, None)
+            == crate::config::MemoryBackendKind::Wiki
+        {
             tokio::spawn(async {
                 let _ = crate::memory_agent::init().await;
             });

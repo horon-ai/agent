@@ -217,9 +217,9 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
 - Core tool profile, the default when a launch selects none: every built-in tool
   this build registers is reachable. The allow-list is `CORE_TOOLS` plus
   `CORE_DISCOVERABLE_TOOLS` plus `toolbox`, and `irc`, `checkpoint`, and `rewind`
-  join through their own switches. A `core` session sends eleven of them eagerly
+  join through their own switches. A `core` session sends twelve of them eagerly
   (`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`,
-  `wait`, `web_search`, `webfetch`) plus `toolbox`, and `eval` when a Python
+  `task`, `wait`, `web_search`, `webfetch`) plus `toolbox`, and `eval` when a Python
   interpreter is on PATH. It names the rest in the system prompt, and the model
   reaches them through `toolbox` (`packages/docs-site/reference/runtime/tools.mdx`). `manage_skill` and
   `mcp` stay registered. An SDK-driven session keeps `session_search` and
@@ -307,12 +307,7 @@ what is released and what stays.
 `0` disables the sweep, and the daemon checks every ten seconds, so
 the release lands up to one tick after the threshold passes.
 
-Memory is stored in the per-user markdown wiki under `$HORON_HOME/memory` — one
-markdown page per memory plus a SQLite index rebuilt from those pages — and the
-pre-wiki `memory/*.json` files are a migration source only
-(`packages/docs-site/reference/runtime/memory.mdx`). Project memory is keyed by the canonical project
-directory, not by the caller's path spelling, and every `memory` action and the
-prompt-injection path read and write that store.
+Memory starts off in a fresh home. An existing Wiki home or an explicit `wiki` selection uses one Markdown page per memory under `$HORON_HOME/memory` and a rebuildable SQLite index. Legacy `memory/*.json` files remain Wiki migration inputs. The `sharpshooter`, `local`, `mnemopi` and `hindsight` selections use their own stores and tool surfaces (`packages/docs-site/reference/runtime/memory.mdx`).
 
 Every built-in tool is reachable by default; a switch set to `false`,
 `[tools] disabled`, or `[tools.load_mode] <name> = "off"` removes one.

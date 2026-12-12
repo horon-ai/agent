@@ -210,8 +210,12 @@ impl Store {
         self.tombstones.push_back(oldest_id);
     }
 
-    fn state_of(&self, child_id: &str) -> Result<&ResultState, AgentUrlError> {
-        if let Some(entry) = self.entries.get(child_id) {
+    fn state_of(&self, child_id: &str, parent: &str) -> Result<&ResultState, AgentUrlError> {
+        if let Some(entry) = self
+            .entries
+            .get(child_id)
+            .filter(|entry| entry.parent_session_id == parent)
+        {
             return Ok(&entry.state);
         }
         if self.tombstones.iter().any(|id| id == child_id) {
@@ -543,7 +547,7 @@ fn render(rest: &str, parent_session_id: &str) -> Result<String, AgentUrlError> 
     }
     let components = raw_components.map(decode_component).collect::<Result<Vec<_>, _>>()?;
 
-    let cached = lock().state_of(&child_id).cloned();
+    let cached = lock().state_of(&child_id, parent_session_id).cloned();
     let state = match cached {
         Ok(state) => state,
         // The durable copy outlives this process and the cache bound, so a miss

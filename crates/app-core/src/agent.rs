@@ -35,6 +35,7 @@ mod magic_keywords;
 #[cfg(test)]
 #[path = "agent/magic_keywords_tests.rs"]
 mod magic_keywords_tests;
+mod memory_runtime;
 mod messages;
 #[cfg(test)]
 mod model_usage_tests;
@@ -312,6 +313,15 @@ pub struct Agent {
     active_skill: Option<String>,
     allowed_tools: Option<HashSet<String>>,
     disabled_tools: HashSet<String>,
+    /// The caller's own tool policy, before the active memory backend adjusted
+    /// the memory tool names. Every backend switch recomputes from this, so a
+    /// restricted list is never widened and switching back to `wiki` restores
+    /// the `memory` tool.
+    memory_tool_policy: memory_runtime::MemoryToolPolicyBaseline,
+    /// The first fresh user turn after a backend or project change carries no
+    /// previous-turn reference into the backend, so an extraction prompt or its
+    /// replay journal cannot cite the old store's conversation.
+    suppress_previous_memory_context: bool,
     /// Generation-scoped ownership of this Agent's global tool-policy entry.
     _tool_policy_registration: crate::tool::SessionToolPolicyRegistration,
     /// Generation-scoped ownership of this Agent's in-memory credential vault, so a
@@ -448,6 +458,10 @@ pub struct Agent {
     announced_skills_scan_index: usize,
     /// Whether memory features are enabled for this session
     memory_enabled: bool,
+    /// Optional per-session memory backend override (`/memory backend <kind>`).
+    memory_backend_override: Option<crate::config::MemoryBackendKind>,
+    /// True when this session runs inside ACP or RPC protocol mode (memory defaults to `off`).
+    is_protocol_mode: bool,
     /// One-step undo snapshot captured before the most recent rewind.
     rewind_undo_snapshot: Option<RewindUndoSnapshot>,
     /// Channel for tools to request stdin input from the user
@@ -548,7 +562,7 @@ impl Agent {
     fn build_base(
         provider: Arc<dyn Provider>,
         registry: Registry,
-        session: Session,
+        mut session: Session,
         allowed_tools: Option<HashSet<String>>,
         disabled_tools: HashSet<String>,
         default_core_profile: bool,
@@ -575,11 +589,60 @@ impl Agent {
         {
             load_tiers.force_essential(crate::tool::eval::NAME);
         }
+        let memory_cfg = crate::config::config();
+        let is_protocol_mode = std::env::var("HORON_AGENT_PROTOCOL_MODE")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "acp" | "rpc"));
+        let initial_memory_enabled = memory_cfg.features.memory;
+        // Resolve through the session context, not the config alone: a trusted
+        // `.horon/memory.toml` pins the backend for this checkout, and the tool
+        // policy, registry, and first turn must all agree on it before the
+        // session runs a turn. The context also applies the fresh-home default
+        // and the protocol opt-in rule.
+        let initial_memory_context = crate::memory_backends::SessionMemoryContext {
+            session_id: session.id.clone(),
+            parent_session_id: session.parent_id.clone(),
+            working_dir: session.working_dir.clone(),
+            is_protocol_mode,
+            memory_enabled: initial_memory_enabled,
+            backend_override: None,
+            // `closes_after_run` is Agent state and is still `false` here, so a
+            // build-time context is ephemeral exactly when the session is debug.
+            ephemeral: session.is_debug,
+        };
+        let initial_backend = initial_memory_context.effective_backend(memory_cfg);
+        // A session created here starts its durable memory epoch at the first
+        // message: the project it runs in and whether memory is effectively on.
+        // A recovered session keeps its stored lists and records the boundary in
+        // `record_memory_resume_boundary`.
+        if session.history_end_position() == 0 {
+            let dir = session.working_dir.clone();
+            session.record_memory_epoch(
+                0,
+                initial_backend != crate::config::MemoryBackendKind::Off,
+                dir.as_deref(),
+            );
+        }
+        let mut allowed_tools = allowed_tools;
+        let mut disabled_tools = disabled_tools;
+        // The caller's list is captured before the backend adjusts it: the
+        // backend's tools join only the untouched default `core` surface, and a
+        // later switch recomputes from this snapshot instead of widening it.
+        let memory_tool_policy =
+            memory_runtime::MemoryToolPolicyBaseline::new(&allowed_tools, &disabled_tools, default_core_profile);
+        memory_tool_policy.apply(
+            initial_backend,
+            memory_cfg.autolearn.enabled,
+            &mut allowed_tools,
+            &mut disabled_tools,
+            &mut load_tiers,
+        );
         let working_dir = session.working_dir.as_deref().map(std::path::Path::new);
         let agents_md_snapshot = crate::prompt::load_agents_md_files_from_dir(working_dir);
         let static_prompt_sources = crate::prompt::StaticPromptSources::load(working_dir);
         let initial_provider_model = provider.model();
         let registration = consult::register(&session, &allowed_tools, &disabled_tools);
+        crate::tool::bind_task_parent(&session, &provider, false);
         let secret_vault_registration = crate::secrets::register_session_vault(&session.id);
         // Dispatch reads the same frozen tier snapshot as the tool list.
         crate::tool::register_session_load_tiers(&session.id, load_tiers.clone());
@@ -632,7 +695,11 @@ impl Agent {
             prompt_skills_section: None,
             announced_skills: HashSet::new(),
             announced_skills_scan_index: 0,
-            memory_enabled: crate::config::config().features.memory,
+            memory_enabled: initial_memory_enabled,
+            memory_backend_override: None,
+            memory_tool_policy,
+            suppress_previous_memory_context: false,
+            is_protocol_mode,
             rewind_undo_snapshot: None,
             stdin_request_tx: None,
             provider_runtime_state: ProviderRuntimeState::observed(initial_provider_model),
@@ -656,6 +723,7 @@ impl Agent {
         };
         agent.restore_failover_budget();
         agent.refresh_prompt_skills_snapshot();
+        agent.sync_memory_context_registration();
         agent
     }
 
@@ -1540,6 +1608,7 @@ impl Agent {
             parent_session_id: self.session.parent_id.clone(),
             cache_root_id: self.session.cache_root_id.clone(),
             reasoning_effort: self.turn_effort_override.clone(),
+            max_output_tokens: None,
         }
     }
 
@@ -1554,6 +1623,9 @@ impl Agent {
 
     /// Mark this agent session as closed and persist it.
     pub fn mark_closed(&mut self) {
+        // A real close flushes the memory backend before the session entry and
+        // its registration disappear. A reconnect grace never reaches here.
+        self.finish_memory_session();
         // Closing releases ownership and persists the whole session; it is
         // never the resume commit, so it must not announce `session_start`.
         let persisted = !self.session.active_context().is_empty();
@@ -1577,6 +1649,7 @@ impl Agent {
     }
 
     pub fn mark_crashed(&mut self, message: Option<String>) {
+        self.finish_memory_session();
         self.clear_pending_resume();
         self.persist_soft_interrupt_snapshot();
         self.session.mark_crashed(message);

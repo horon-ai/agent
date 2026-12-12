@@ -22,6 +22,7 @@ pub(in crate::tool) struct SessionToolPolicy {
     pub(super) memory_only: bool,
     /// Additional explicitly granted workspace directories (`--add-dir`).
     pub(super) additional_dirs: Vec<std::path::PathBuf>,
+    pub(super) task_parent: Option<super::task::Parent>,
     owner: Option<u64>,
 }
 

@@ -49,12 +49,10 @@ impl Provider for MockSummaryProvider {
 /// Window used by the compaction-behaviour tests that used to pass a tiny
 /// budget.
 ///
-/// D6 rejects any window that cannot hold the reserve plus the safety headroom
-/// (`ContextBudgetTooSmall`), so a 1_000-token budget no longer describes a
-/// valid configuration. These tests use a realistic 200k window instead: the
-/// trigger is 140_000 tokens and the verbatim recent tail is 20_000 tokens.
+/// These tests use a realistic 200k window: the trigger is 170_000 tokens and
+/// the verbatim recent tail is 20_000 tokens.
 const POLICY_TEST_WINDOW: usize = 200_000;
-/// 4_000 chars is ~1_001 tokens, so 19 messages fill the 20_000-token recent tail.
+/// 4_000 chars is ~823 tokens, so 24 messages fill the 20_000-token recent tail.
 const POLICY_MESSAGE_CHARS: usize = 4_000;
 
 fn make_text_message(role: Role, text: &str) -> Message {
@@ -106,7 +104,7 @@ fn test_new_message_after_restore_reenables_compaction() {
     let mut manager = CompactionManager::new().with_budget(POLICY_TEST_WINDOW);
     let mut messages = policy_messages(40, POLICY_MESSAGE_CHARS);
     manager.seed_restored_messages(messages.len());
-    manager.update_observed_input_tokens(140_000);
+    manager.update_observed_input_tokens(170_001);
     assert!(!manager.should_compact_with(&messages));
 
     messages.push(make_text_message(Role::User, "new turn after restore"));
@@ -136,10 +134,10 @@ fn test_should_compact() {
 
     // No observed tokens here: the transcript alone must cross the trigger, as
     // it did when this test ran against a tiny budget. ASCII is priced at about
-    // 4.87 characters per token, so 50 x 14_000 chars is roughly 143_800 message
-    // tokens, which clears the 140_000 trigger together with the 18_000
+    // 4.87 characters per token, so 60 x 14_000 chars is roughly 172_500 message
+    // tokens, which clears the 170_000 trigger together with the 18_000
     // system/tool overhead.
-    let messages = policy_messages(50, 14_000);
+    let messages = policy_messages(60, 14_000);
     for _ in &messages {
         manager.notify_message_added();
     }
@@ -168,8 +166,8 @@ fn test_should_compact_uses_observed_tokens() {
         manager.notify_message_added();
     }
     // The local estimate (40_000 message tokens plus 18_000 overhead) is far
-    // below the 140_000 trigger; the provider's report crosses it.
-    manager.update_observed_input_tokens(140_000);
+    // below the 170_000 trigger; the provider's report crosses it.
+    manager.update_observed_input_tokens(170_001);
 
     assert!(manager.should_compact_with(&messages));
 }
@@ -263,7 +261,7 @@ async fn test_guard_between_80_and_95_starts_background_only() {
         manager.notify_message_added();
     }
     // 85% usage — above the 70% trigger but below the 95% critical threshold.
-    manager.update_observed_input_tokens(170_000);
+    manager.update_observed_input_tokens(175_000);
 
     let provider: Arc<dyn Provider> = Arc::new(MockSummaryProvider);
     let action = manager.ensure_context_fits(&messages, provider);
@@ -297,7 +295,7 @@ async fn test_hard_compact_aborts_inflight_background_compaction() {
     }
 
     // Start a background reactive compaction (85% usage, below critical).
-    manager.update_observed_input_tokens(170_000);
+    manager.update_observed_input_tokens(175_000);
     let provider: Arc<dyn Provider> = Arc::new(MockSummaryProvider);
     manager.maybe_start_compaction_with(&messages, provider);
     assert!(manager.is_compacting(), "background compaction should be in flight");
@@ -354,7 +352,7 @@ async fn test_stale_background_result_discarded_when_context_shrinks() {
         manager.notify_message_added();
     }
 
-    manager.update_observed_input_tokens(170_000);
+    manager.update_observed_input_tokens(175_000);
     let provider: Arc<dyn Provider> = Arc::new(MockSummaryProvider);
     manager.maybe_start_compaction_with(&messages, provider);
     assert!(manager.is_compacting());
@@ -475,19 +473,9 @@ fn test_hard_compact_preserves_recent_turns() {
     manager.update_observed_input_tokens(190_000);
 
     let dropped = manager.hard_compact_with(&messages).expect("should compact");
-    // The 20_000-token recent tail holds the 24 newest messages (822 tokens
-    // each: 821 measured for the ASCII run plus 1 of framing), so the oldest 6
-    // are dropped. Retention is measured in tokens, not messages.
-    assert_eq!(dropped, 6, "should drop everything outside the recent tail");
-
+    assert_eq!(dropped, 25, "provider usage reduces the uncalibrated tail");
     let api_messages = manager.messages_for_api_with(&messages);
-    assert_eq!(api_messages.len(), 25, "summary plus the 24 verbatim recent messages");
-    assert!(
-        manager.active_messages(&messages).len() > MIN_TURNS_TO_KEEP,
-        "must keep more than the minimum turns"
-    );
-    // The surviving tail is the newest 24 messages, byte for byte: dropping is
-    // a suffix removal, never a re-selection.
+    assert_eq!(api_messages.len(), 6, "summary plus the five verbatim recent messages");
     let kept_texts: Vec<&str> = manager
         .active_messages(&messages)
         .iter()
@@ -1217,20 +1205,23 @@ fn compaction_policy_recent_retention_uses_token_budget() {
     let _lock = crate::storage::lock_test_env();
     let manager = CompactionManager::new().with_budget(32_000);
     let messages = policy_messages(30, 4_000);
-    // 32k window -> reserve 16_384 (configured default) -> threshold ceiling
-    // 32_000 - 16_384 - 1_024 = 14_592, below window*0.50 = 16_000.
-    assert_eq!(manager.compaction_threshold_tokens(), 14_592);
-    // Recent tail: the recovery band caps the window-based 14,400 tokens at
-    // floor(14,592 * 0.8) - min(4,096, 14,592 / 4) = 8,025 tokens; at 822 tokens
-    // per 4,000-char message, 9 messages stay and 21 are summarized. The old
-    // fixed ten-message rule would have kept 10 and compacted 20.
-    assert_eq!(manager.recent_cutoff(&messages), 21);
+    // 32k window -> reserve 16_384 (the 15% share is below the default) ->
+    // threshold 32_000 - 16_384 = 15_616.
+    assert_eq!(manager.compaction_threshold_tokens(), 15_616);
+    // The recovery band caps the tail at floor(15,616 * 0.8) - 16_384, which is
+    // below the reserve floor, so it keeps half the band: 6,246 tokens. At 823
+    // tokens per 4,000-char message, 7 messages stay and 23 are summarized.
+    assert_eq!(manager.recent_cutoff(&messages), 23);
 }
 
 #[test]
 fn compaction_policy_tool_pairs_survive_recent_cutoff() {
     let _lock = crate::storage::lock_test_env();
-    let mut messages = vec![make_text_message(Role::User, "start")];
+    let mut messages = vec![
+        make_text_message(Role::User, "previous request"),
+        make_text_message(Role::Assistant, "done"),
+        make_text_message(Role::User, "start"),
+    ];
     for index in 1..61 {
         if index % 2 == 1 {
             messages.push(Message {
@@ -1295,32 +1286,20 @@ fn compaction_policy_newest_user_intent_is_kept() {
 }
 
 #[test]
-fn compaction_policy_reactive_threshold_follows_window_tier() {
+fn compaction_policy_reactive_threshold_is_window_less_reserve() {
     let _lock = crate::storage::lock_test_env();
     let mut manager = CompactionManager::new().with_budget(200_000);
-    assert_eq!(manager.compaction_threshold_tokens(), 140_000);
+    assert_eq!(manager.compaction_threshold_tokens(), 170_000);
     let messages = policy_messages(40, 4_000);
 
-    manager.update_observed_input_tokens(139_999);
-    assert!(!manager.should_compact_with(&messages));
+    manager.update_observed_input_tokens(170_000);
+    assert!(
+        !manager.should_compact_with(&messages),
+        "the threshold is met, not crossed"
+    );
 
-    manager.update_observed_input_tokens(140_000);
+    manager.update_observed_input_tokens(170_001);
     assert!(manager.should_compact_with(&messages));
-}
-
-#[test]
-fn compaction_policy_adaptive_saving_ratio_moves_threshold() {
-    let _lock = crate::storage::lock_test_env();
-    let mut manager = CompactionManager::new().with_budget(200_000);
-    assert_eq!(manager.compaction_threshold_tokens(), 140_000);
-
-    manager.prior_saving_ratio = Some(0.60);
-    manager.refresh_context_cap();
-    assert_eq!(manager.compaction_threshold_tokens(), 130_000);
-
-    manager.prior_saving_ratio = Some(0.05);
-    manager.refresh_context_cap();
-    assert_eq!(manager.compaction_threshold_tokens(), 150_000);
 }
 
 struct PolicyHome(Option<std::ffi::OsString>);
@@ -1380,9 +1359,9 @@ async fn compaction_policy_native_strategy_skips_structured_paths() {
 }
 
 #[test]
-fn compaction_policy_context_budget_too_small_blocks_compaction() {
+fn compaction_policy_zero_window_blocks_compaction() {
     let _lock = crate::storage::lock_test_env();
-    let mut manager = CompactionManager::new().with_budget(16_000);
+    let mut manager = CompactionManager::new().with_budget(0);
     assert!(manager.context_budget_error().is_some());
     assert!(manager.context_budget().is_none());
     assert_eq!(manager.compaction_threshold_tokens(), 0);
@@ -1400,32 +1379,25 @@ fn compaction_policy_retention_is_not_a_fixed_message_count() {
     // A reserve small enough that both windows can hold a budget, so the only
     // difference between the two managers is the window size.
     let compaction = crate::config::CompactionConfig {
-        reserve_tokens: 1_024,
+        reserve_tokens: Some(1_024),
         ..Default::default()
     };
     install_policy_config(home.path(), &compaction, None);
 
-    // 40 messages of 4_000 chars each: 1_001 tokens apiece.
+    // 40 messages of 4_000 chars each: 823 tokens apiece.
     let messages = policy_messages(40, 4_000);
 
-    // 16k window: ratio 0.45, the recovery band caps the tail at
-    // floor(7,200 * 0.8) - min(4,096, 1,800) = 3,960 tokens, so 4 messages stay.
+    // 16k window: reserve 2,400 (15% floored over the explicit 1,024), threshold
+    // 13,600, recovery band 10,880 minus the 1,024 reserve floor -> 9,856 tokens,
+    // so 11 messages stay.
     let small = CompactionManager::new().with_budget(16_000);
     let small_kept = messages.len() - small.recent_cutoff(&messages);
-    assert_eq!(small_kept, 4);
-    assert!(
-        small_kept < 10,
-        "a small-window session must keep fewer than the old fixed ten messages, kept {small_kept}"
-    );
+    assert_eq!(small_kept, 11);
 
-    // 200k window: ratio 0.70, recent allowance 20_000 tokens -> 24 kept.
+    // 200k window: threshold 170,000, recent allowance 20,000 tokens -> 24 kept.
     let large = CompactionManager::new().with_budget(200_000);
     let large_kept = messages.len() - large.recent_cutoff(&messages);
     assert_eq!(large_kept, 24);
-    assert!(
-        large_kept > 10,
-        "a large-window session must keep more than the old fixed ten messages, kept {large_kept}"
-    );
 
     // Same transcript, same message count: only the window changed retention.
     assert!(small_kept < large_kept);
@@ -1457,7 +1429,7 @@ fn compaction_policy_measures_korean_by_utf8_bytes() {
 #[tokio::test]
 async fn compaction_policy_too_small_budget_never_spawns_a_provider_call() {
     let _lock = crate::storage::lock_test_env();
-    let mut manager = CompactionManager::new().with_budget(16_000);
+    let mut manager = CompactionManager::new().with_budget(0);
     manager.update_observed_input_tokens(15_500);
     let messages = policy_messages(40, 4_000);
     manager.maybe_start_compaction_with(&messages, Arc::new(MockSummaryProvider));

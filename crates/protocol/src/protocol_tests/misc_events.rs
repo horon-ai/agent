@@ -99,6 +99,7 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
         history_message_ids: false,
         a2ui: None,
         fresh_session: false,
+        memory_protocol_mode: None,
     };
     let json = serde_json::to_string(&req)?;
     assert!(json.contains("\"type\":\"subscribe\""));
@@ -121,6 +122,7 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
         history_message_ids: _,
         a2ui: _,
         fresh_session: _,
+        memory_protocol_mode: _,
     } = decoded
     else {
         return Err(anyhow!("expected Subscribe"));
@@ -164,6 +166,7 @@ fn test_subscribe_request_defaults_optional_flags() -> Result<()> {
         history_message_ids: _,
         a2ui: _,
         fresh_session: _,
+        memory_protocol_mode: _,
     } = decoded
     else {
         return Err(anyhow!("expected Subscribe"));

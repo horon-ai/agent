@@ -1088,9 +1088,12 @@ fn effort_keywords_context_override_wins_and_leaves_stored_effort() {
         reasoning_effort: Some("high".to_string()),
         ..Default::default()
     };
-    let body: Value =
-        serde_json::from_slice(&provider.build_body(&[Message::user("ultrathink")], &[], "system", Some(&context)))
-            .expect("body is JSON");
+    let body: Value = serde_json::from_slice(
+        &provider
+            .build_body(&[Message::user("ultrathink")], &[], "system", Some(&context))
+            .0,
+    )
+    .expect("body is JSON");
 
     assert_eq!(
         body.get("reasoning_effort").and_then(Value::as_str),
@@ -1114,9 +1117,12 @@ fn effort_keywords_absent_context_override_uses_stored_effort() {
         reasoning_effort: None,
         ..Default::default()
     };
-    let body: Value =
-        serde_json::from_slice(&provider.build_body(&[Message::user("hello")], &[], "system", Some(&context)))
-            .expect("body is JSON");
+    let body: Value = serde_json::from_slice(
+        &provider
+            .build_body(&[Message::user("hello")], &[], "system", Some(&context))
+            .0,
+    )
+    .expect("body is JSON");
 
     assert_eq!(body.get("reasoning_effort").and_then(Value::as_str), Some("low"));
 }

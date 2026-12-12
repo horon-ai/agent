@@ -1,6 +1,9 @@
 //! The Messages request body and the block-indexed stream it answers with.
 
-use super::{AnthropicParser, build_messages_request};
+use super::{
+    ANTHROPIC_MAX_CACHE_BREAKPOINTS, AnthropicCachePolicy, AnthropicParser, apply_cache_breakpoints,
+    build_messages_request, supports_long_cache_retention,
+};
 use crate::chat::transport::REDACTED;
 use crate::test_support::{DEADLINE, TEST_KEY};
 use crate::wire::sse::{WireParser, WireSseStream};
@@ -15,6 +18,16 @@ use std::collections::VecDeque;
 
 /// The endpoint identity a parser stamps on native blocks and a builder replays.
 const TAG: &str = "anthropic-compatible:test/model";
+
+fn count_cache_controls(value: &Value) -> usize {
+    match value {
+        Value::Object(object) => {
+            usize::from(object.contains_key("cache_control")) + object.values().map(count_cache_controls).sum::<usize>()
+        }
+        Value::Array(items) => items.iter().map(count_cache_controls).sum(),
+        _ => 0,
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Builders
@@ -156,10 +169,7 @@ fn a_basic_request_opens_one_user_turn_and_no_reasoning_fields() {
     assert_eq!(request["model"], json!("claude-opus-4-7"));
     assert_eq!(request["max_tokens"], json!(128_000));
     assert_eq!(request["stream"], json!(true));
-    assert_eq!(
-        request["system"],
-        json!([{ "type": "text", "text": "system prompt", "cache_control": { "type": "ephemeral" } }])
-    );
+    assert_eq!(request["system"], json!([{ "type": "text", "text": "system prompt" }]));
     assert_eq!(
         request["messages"],
         json!([{ "role": "user", "content": [{ "type": "text", "text": "hello" }] }])
@@ -167,6 +177,145 @@ fn a_basic_request_opens_one_user_turn_and_no_reasoning_fields() {
     for absent in ["tools", "thinking", "output_config", "tool_choice"] {
         assert!(request.get(absent).is_none(), "{absent} must be absent: {request}");
     }
+}
+
+#[test]
+fn cache_breakpoints_use_the_head_and_the_four_block_budget() {
+    let mut request = body(
+        &[
+            user(vec![text("one")]),
+            assistant(vec![text("two")]),
+            user(vec![text("three")]),
+        ],
+        &[tool("read", json!({ "type": "object" }))],
+        "claude-sonnet-4-5",
+    );
+    apply_cache_breakpoints(
+        &mut request,
+        AnthropicCachePolicy {
+            enabled: true,
+            ttl: None,
+        },
+    );
+
+    assert_eq!(request["system"][0]["cache_control"], json!({ "type": "ephemeral" }));
+    assert_eq!(request["tools"][0]["cache_control"], json!({ "type": "ephemeral" }));
+    assert_eq!(count_cache_controls(&request), ANTHROPIC_MAX_CACHE_BREAKPOINTS);
+}
+
+#[test]
+fn cache_markers_never_rewrite_tool_arguments_or_exceed_the_request_limit() {
+    let mut request = json!({"tools":[{"name":"real","input_schema":{"properties":{"cache_control":{"type":"string"}}}}, {"name":"deferred", "defer_loading": true}], "messages":[{"role":"assistant","content":[{"type":"tool_use", "input":{"cache_control":"data"}}]}]});
+    apply_cache_breakpoints(&mut request, AnthropicCachePolicy::default());
+    assert_eq!(
+        request["tools"][0]["input_schema"]["properties"]["cache_control"]["type"],
+        "string"
+    );
+    assert_eq!(request["messages"][0]["content"][0]["input"]["cache_control"], "data");
+    let cached = || ContentBlock::Text {
+        text: "prior".into(),
+        cache_control: Some(CacheControl::ephemeral(None)),
+    };
+    let mut request = body(
+        &[
+            user((0..6).map(|_| cached()).collect()),
+            assistant(vec![text("answer")]),
+        ],
+        &[],
+        "claude-opus-4-7",
+    );
+    apply_cache_breakpoints(
+        &mut request,
+        AnthropicCachePolicy {
+            enabled: true,
+            ttl: None,
+        },
+    );
+    assert_eq!(count_cache_controls(&request), 4);
+}
+
+#[test]
+fn cache_preserves_the_stable_prefix_before_dynamic_reminders() {
+    let mut request = json!({"system":[{"text":"instructions"},{"text":"<memories>session"}], "tools":[{"name":"read"},{"name":"lazy","defer_loading":true}], "messages":[
+        {"role":"user","content":"question"},
+        {"role":"assistant","content":"response"},
+        {"role":"user","content":[{"type":"text","text":"<system-reminder>volatile</system-reminder>"}]},
+        {"role":"assistant","content":"later"},
+        {"role":"user","content":"now"}
+    ]});
+    apply_cache_breakpoints(
+        &mut request,
+        AnthropicCachePolicy {
+            enabled: true,
+            ttl: None,
+        },
+    );
+    assert_eq!(request["system"][0]["cache_control"]["type"], "ephemeral");
+    assert_eq!(request["tools"][0]["cache_control"]["type"], "ephemeral");
+    assert_eq!(
+        request["messages"][1]["content"][0]["cache_control"]["type"],
+        "ephemeral"
+    );
+    assert_eq!(
+        request["messages"][4]["content"][0]["cache_control"]["type"],
+        "ephemeral"
+    );
+    assert_eq!(count_cache_controls(&request), 4);
+}
+
+#[test]
+fn cache_breakpoints_land_on_every_fifteenth_user_turn() {
+    let mut messages = Vec::new();
+    for turn in 0..31 {
+        messages.push(user(vec![text(&format!("user {turn}"))]));
+        messages.push(assistant(vec![text(&format!("assistant {turn}"))]));
+    }
+    let mut request = body(&messages, &[], "claude-sonnet-4-5");
+    apply_cache_breakpoints(
+        &mut request,
+        AnthropicCachePolicy {
+            enabled: true,
+            ttl: None,
+        },
+    );
+
+    let messages = request["messages"].as_array().expect("messages");
+    assert_eq!(
+        messages[58]["content"][0]["cache_control"],
+        json!({ "type": "ephemeral" }),
+        "the decimation window keeps its newest checkpoint"
+    );
+    assert!(count_cache_controls(&request) <= ANTHROPIC_MAX_CACHE_BREAKPOINTS);
+}
+
+#[test]
+fn cache_ttl_is_sent_only_for_a_long_policy_and_a_supporting_model() {
+    assert!(supports_long_cache_retention("claude-sonnet-4-5"));
+    assert!(!supports_long_cache_retention("gpt-x"));
+
+    let mut request = body(&[user(vec![text("hi")])], &[], "claude-sonnet-4-5");
+    apply_cache_breakpoints(
+        &mut request,
+        AnthropicCachePolicy {
+            enabled: true,
+            ttl: Some("1h"),
+        },
+    );
+    assert_eq!(
+        request["system"][0]["cache_control"],
+        json!({ "type": "ephemeral", "ttl": "1h" })
+    );
+}
+
+#[test]
+fn cache_breakpoints_are_absent_when_disabled() {
+    let stored = ContentBlock::Text {
+        text: "hi".to_string(),
+        cache_control: Some(CacheControl::ephemeral(None)),
+    };
+    let mut request = body(&[user(vec![stored])], &[], "claude-sonnet-4-5");
+    apply_cache_breakpoints(&mut request, AnthropicCachePolicy::default());
+    assert_eq!(count_cache_controls(&request), 0, "{request}");
 }
 
 #[test]

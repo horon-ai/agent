@@ -635,7 +635,7 @@ async fn apply_subscribe_working_dir_keeps_project_when_client_reports_home() {
     );
 
     // A client whose inherited cwd is home must not re-pin the session.
-    apply_or_defer_subscribe_working_dir(&agent, &home_str, "session_test_481");
+    apply_or_defer_subscribe_working_dir(&agent, &home_str, "session_test_481").await;
     assert_eq!(
         agent.lock().await.working_dir(),
         Some(project_str.as_str()),
@@ -645,7 +645,7 @@ async fn apply_subscribe_working_dir_keeps_project_when_client_reports_home() {
     // A genuine project-to-project move still applies.
     let other = home.join("horon-agent-481-other");
     let other_str = other.to_string_lossy().to_string();
-    apply_or_defer_subscribe_working_dir(&agent, &other_str, "session_test_481");
+    apply_or_defer_subscribe_working_dir(&agent, &other_str, "session_test_481").await;
     assert_eq!(
         agent.lock().await.working_dir(),
         Some(other_str.as_str()),

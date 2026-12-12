@@ -7,6 +7,9 @@ mod gateway;
 mod harness_api;
 pub mod hosting;
 mod irc;
+pub mod memory_backends;
+#[cfg(test)]
+mod memory_backends_tests;
 pub mod model_roles;
 mod named_provider;
 mod power;
@@ -24,6 +27,11 @@ pub use {
     harness_api::HarnessApiConfig,
     hosting::{HostingConfigError, HostingMode, HostingPolicy, HostingSection, MAX_TENANT_ID_LEN, TenantId},
     irc::IrcConfig,
+    memory_backends::{
+        AutoLearnConfig, HindsightBudget, HindsightConfig, HindsightRetainMode, HindsightScoping, LocalMemoriesConfig,
+        MemoryBackendKind, MemoryBackendSelectionConfig, MnemopiConfig, MnemopiEmbeddingVariant, MnemopiLlmMode,
+        MnemopiScoping, RecallRelevanceMode, SharpshooterConfig, resolve_memory_backend_kind,
+    },
     named_provider::{NamedProviderAuth, NamedProviderConfig, NamedProviderModelConfig, NamedProviderType},
     power::PowerConfig,
     prewalk::{ModelReference, PrewalkConfig, PrewalkConfigError, parse_model_reference},
@@ -292,13 +300,26 @@ pub struct CompactionConfig {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub method_order: Vec<String>,
 
-    /// Headroom kept free below the compaction trigger. Raised to
-    /// `min(window * 0.04, 49152)` when the window needs more room.
-    pub reserve_tokens: usize,
+    /// Headroom kept free below the compaction trigger. Unset means the
+    /// default 16,384 raised to 15% of the window; a default that cannot fit a
+    /// small window falls back to the 15% share, while an explicit value always
+    /// wins.
+    pub reserve_tokens: Option<usize>,
 
-    /// Token allowance for the verbatim recent tail. Lowered when the window
-    /// cannot spare it (`window * (1 - ratio - 0.05)`, floor 1024).
+    /// Fixed trigger in tokens. Takes priority over `threshold_percent` and the
+    /// default `window - reserve`, and is checked against the real window.
+    pub threshold_tokens: Option<usize>,
+
+    /// Trigger as a percentage of the window, clamped into `1..=99`.
+    pub threshold_percent: Option<f32>,
+
+    /// Token allowance for the verbatim recent tail. Lowered when the recovery
+    /// band cannot spare it.
     pub recent_tokens: usize,
+
+    /// Output budget for one summary. Unset uses
+    /// `min(0.8 * reserve, 16,384)`.
+    pub summary_max_tokens: Option<usize>,
 
     /// Run proactive and idle compaction jobs in the background. Turning this
     /// off leaves threshold (reactive) compaction and manual `/compact`
@@ -338,6 +359,22 @@ impl CompactionConfig {
             _ => CompactionStrategy::Structured,
         }
     }
+
+    /// Stable digest of the budget knobs a compaction job was planned under.
+    pub fn budget_digest(&self) -> String {
+        fn opt(value: Option<usize>) -> String {
+            value.map_or_else(|| "default".to_string(), |value| value.to_string())
+        }
+        format!(
+            "{}|{}|{}|{}|{}",
+            opt(self.reserve_tokens),
+            opt(self.threshold_tokens),
+            self.threshold_percent
+                .map_or_else(|| "default".to_string(), |value| value.to_string()),
+            self.recent_tokens,
+            opt(self.summary_max_tokens),
+        )
+    }
 }
 
 impl Default for CompactionConfig {
@@ -356,8 +393,11 @@ impl Default for CompactionConfig {
             max_context_tokens: 0,
             strategy: None,
             method_order: Vec::new(),
-            reserve_tokens: 16_384,
+            reserve_tokens: None,
+            threshold_tokens: None,
+            threshold_percent: None,
             recent_tokens: 20_000,
+            summary_max_tokens: None,
             background: true,
             summary_model: None,
             prune_tool_results: false,
@@ -559,6 +599,8 @@ pub struct AuthConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentsConfig {
+    pub task_max_concurrency: usize,
+    pub task_max_runtime_secs: u64,
     /// Optional default model override for spawned swarm/subagent sessions.
     ///
     /// Leave unset (or use `"inherit"` / `"coordinator"`) to have spawned swarm
@@ -696,6 +738,8 @@ fn default_memory_rerank_min_agree() -> usize {
 impl Default for AgentsConfig {
     fn default() -> Self {
         Self {
+            task_max_concurrency: 32,
+            task_max_runtime_secs: 0,
             swarm_model: None,
             swarm_effort: None,
             swarm_child_runtime_secs: 0,
@@ -1522,8 +1566,19 @@ mod compaction_strategy_tests {
         assert_eq!(provider.openai_native_compaction_threshold_tokens, 200_000);
 
         let compaction = CompactionConfig::default();
-        assert_eq!(compaction.reserve_tokens, 16_384);
+        assert_eq!(compaction.reserve_tokens, None);
+        assert_eq!(compaction.threshold_tokens, None);
+        assert_eq!(compaction.threshold_percent, None);
         assert_eq!(compaction.recent_tokens, 20_000);
+        assert_eq!(compaction.summary_max_tokens, None);
+    }
+
+    #[test]
+    fn an_explicit_reserve_is_distinct_from_the_default() {
+        let parsed: CompactionConfig = toml::from_str("reserve_tokens = 16384\n").expect("config");
+        assert_eq!(parsed.reserve_tokens, Some(16_384));
+        let absent: CompactionConfig = toml::from_str("recent_tokens = 20000\n").expect("config");
+        assert_eq!(absent.reserve_tokens, None);
     }
 }
 

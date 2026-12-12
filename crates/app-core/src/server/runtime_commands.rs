@@ -123,31 +123,7 @@ pub(super) async fn execute(
                 "service_tier": agent.provider_handle().service_tier()})
         }
         RuntimeCommand::Memory => {
-            if args == ["extract"] {
-                if !agent.memory_enabled() {
-                    bail!("Memory is disabled for this session");
-                }
-                let transcript = agent.build_transcript_for_extraction();
-                if transcript.len() < 200 {
-                    bail!("Not enough transcript for memory extraction");
-                }
-                crate::memory_agent::trigger_final_extraction_with_dir(
-                    transcript,
-                    agent.session_id().into(),
-                    agent.working_dir().map(str::to_string),
-                );
-                return Ok((
-                    json!({"scheduled": true}),
-                    "Memory extraction scheduled, not yet completed.".into(),
-                ));
-            }
-            if let Some(enabled) = boolean_action(args, agent.memory_enabled(), true)? {
-                agent.set_memory_enabled(enabled);
-                if !enabled {
-                    crate::memory::clear_pending_memory(agent.session_id());
-                }
-            }
-            json!({"enabled": agent.memory_enabled(), "activity": agent.debug_memory_profile(), "pipeline_active": crate::memory_agent::is_active()})
+            return agent.handle_memory_command(args).await;
         }
         RuntimeCommand::Swarm => {
             status_only(args)?;

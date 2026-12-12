@@ -98,9 +98,6 @@ horon-agent-schema-dialect = { path = "../schema-dialect" }
 horon-agent-lsp = { path = "../lsp" }
 horon-agent-update-core = { path = "../update-core" }
 
-# Streaming
-tokio-stream = "0.1"
-
 # NOTE: no ratatui/crossterm here. Terminal rendering and prompts belong to the
 # CLI, so the shared runtime never touches a terminal.
 
@@ -168,6 +165,7 @@ rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 tokio = { version = "1", features = ["test-util"] }
 # Used by async streaming tests (ambient/runner_tests, server/client_actions_tests).
 async-stream = "0.3"
+tokio-stream = "0.1"
 # Enables horon-agent-base's test-support helpers (storage::lock_test_env,
 # auth::test_sandbox, bus::reset_models_updated_publish_state_for_tests) for
 # *this* crate's own test target. Feature unification applies this only to

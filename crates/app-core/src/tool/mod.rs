@@ -47,6 +47,11 @@ mod ls;
 mod lsp;
 pub mod mcp;
 mod memory;
+mod memory_edit;
+mod memory_learn;
+mod memory_recall;
+mod memory_reflect;
+mod memory_retain;
 mod minimizer;
 mod monitor;
 mod name_suggestions;
@@ -88,6 +93,8 @@ mod session_search;
 pub(crate) mod session_search_index;
 mod skill;
 mod submit_plan;
+mod task;
+pub(crate) use task::bind_task_parent;
 mod todo;
 pub use todo::todo_call_plan;
 mod tool_names;
@@ -767,6 +774,26 @@ impl Registry {
         // definition (and provider KV cache), while newly created agents see
         // prompt edits immediately.
         Self::insert_tool(&mut tools, "swarm", communicate::CommunicateTool::new());
+        // Pluggable omp memory backend tools depend on live config and protocol
+        // mode, so attach them per registry rather than caching inside `BASE`.
+        let cfg = crate::config::config();
+        let is_protocol_mode = matches!(
+            std::env::var("HORON_AGENT_PROTOCOL_MODE"),
+            Ok(v) if matches!(v.trim().to_ascii_lowercase().as_str(), "acp" | "rpc")
+        );
+        let active_backend = cfg.effective_memory_backend(is_protocol_mode, cfg.features.memory, None);
+        for tool_name in active_backend.agent_tools(cfg.autolearn.enabled) {
+            match *tool_name {
+                "retain" => Self::insert_tool(&mut tools, "retain", memory_retain::MemoryRetainTool::new()),
+                "recall" => Self::insert_tool(&mut tools, "recall", memory_recall::MemoryRecallTool::new()),
+                "reflect" => Self::insert_tool(&mut tools, "reflect", memory_reflect::MemoryReflectTool::new()),
+                "memory_edit" => {
+                    Self::insert_tool(&mut tools, "memory_edit", memory_edit::MemoryEditTool::new());
+                }
+                "learn" => Self::insert_tool(&mut tools, "learn", memory_learn::MemoryLearnTool::new()),
+                _ => {}
+            }
+        }
         tools
     }
 
@@ -884,6 +911,7 @@ impl Registry {
         // Per-session tools that need provider/registry references
         let session_tools_start = std::time::Instant::now();
         Self::insert_tool(&mut tools_map, "batch", batch::BatchTool::new(registry.downgrade()));
+        Self::insert_tool(&mut tools_map, "task", task::TaskTool::new(registry.downgrade()));
         Self::insert_tool(
             &mut tools_map,
             "conversation_search",
@@ -967,6 +995,42 @@ impl Registry {
         registry.register_generate_image_tool_if_enabled().await;
         registry.register_plan_tool_if_enabled().await;
         registry
+    }
+
+    /// Build a registry for a session rooted at `working_dir`.
+    ///
+    /// A trusted `.horon/memory.toml` may pin the memory backend for this
+    /// checkout, so the backend's tools are added here with the same
+    /// directory-aware resolution the session uses. [`Self::new`] has no
+    /// directory and keeps the process configuration alone; the session's
+    /// registered policy still decides which of these tools is reachable.
+    pub async fn new_with_working_dir(provider: Arc<dyn Provider>, working_dir: Option<&std::path::Path>) -> Self {
+        let registry = Self::new(provider).await;
+        let config = crate::config::config();
+        let is_protocol_mode = matches!(
+            std::env::var("HORON_AGENT_PROTOCOL_MODE"),
+            Ok(value) if matches!(value.trim().to_ascii_lowercase().as_str(), "acp" | "rpc")
+        );
+        let memory_context = crate::memory_backends::SessionMemoryContext {
+            session_id: String::new(),
+            parent_session_id: None,
+            working_dir: working_dir.map(|dir| dir.to_string_lossy().into_owned()),
+            is_protocol_mode,
+            memory_enabled: config.features.memory,
+            backend_override: None,
+            ephemeral: false,
+        };
+        registry
+            .sync_memory_backend_tools(memory_context.effective_backend(config), config.autolearn.enabled)
+            .await;
+        registry
+    }
+
+    /// Build a registry for a session whose stored working directory is
+    /// `working_dir`; a trusted `.horon/memory.toml` there may pin the memory
+    /// backend before the first turn.
+    pub async fn for_session(provider: Arc<dyn Provider>, working_dir: Option<&str>) -> Self {
+        Self::new_with_working_dir(provider, working_dir.map(std::path::Path::new)).await
     }
 
     /// Get all tool definitions for the API
@@ -1182,6 +1246,33 @@ impl Registry {
         }
 
         crate::logging::info("Memory test mode enabled - using isolated storage");
+    }
+
+    /// Make the pluggable omp memory backend tools (`retain`, `recall`,
+    /// `reflect`, `memory_edit`, `learn`) this backend supports available to a
+    /// session that selects or switches to it at runtime.
+    ///
+    /// Only inserts. The session's registered allow/deny policy is what gates
+    /// exposure and dispatch, so a tool left here after a switch is unreachable
+    /// for that session, while removing it would also strip the tool from
+    /// another session that shares this registry.
+    pub async fn sync_memory_backend_tools(&self, backend: crate::config::MemoryBackendKind, autolearn_enabled: bool) {
+        let wanted = backend.agent_tools(autolearn_enabled);
+        let mut tools = self.tools.write().await;
+        for name in wanted {
+            if tools.contains_key(*name) {
+                continue;
+            }
+            let tool: Arc<dyn Tool> = match *name {
+                "retain" => Arc::new(memory_retain::MemoryRetainTool::new()),
+                "recall" => Arc::new(memory_recall::MemoryRecallTool::new()),
+                "reflect" => Arc::new(memory_reflect::MemoryReflectTool::new()),
+                "memory_edit" => Arc::new(memory_edit::MemoryEditTool::new()),
+                "learn" => Arc::new(memory_learn::MemoryLearnTool::new()),
+                _ => continue,
+            };
+            tools.insert((*name).to_string(), tool);
+        }
     }
 
     /// Resolve tool name aliases.

@@ -1,7 +1,5 @@
 use horon_agent_message_types::{ContentBlock, Message, Role};
-use horon_agent_token_estimate::{
-    TokenFamily, estimate_tokens as estimate_tokens_by_script, estimate_tokens_for_family,
-};
+pub use horon_agent_token_estimate::{TokenFamily, estimate_tokens, estimate_tokens_for_family};
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
@@ -83,201 +81,191 @@ pub const SYSTEM_OVERHEAD_TOKENS: usize = 18_000;
 // One owner decides when compaction runs and how much of the window stays
 // verbatim. The budget is derived from the model window in three steps: a
 // reserve (headroom for the response and provider-side overhead), a trigger
-// ratio for the window tier, and a recent-tail token allowance. The trigger is
-// always clamped by the reserve so compaction can never target a point that
-// leaves no room to answer.
+// point, and a recent-tail token allowance. The trigger is always clamped by
+// the reserve so compaction can never target a point that leaves no room to
+// answer.
 
 /// Default headroom kept free below the trigger point.
 pub const DEFAULT_RESERVE_TOKENS: usize = 16_384;
 
-/// Fraction of the window that scales the reserve on large windows.
-pub const RESERVE_WINDOW_FRACTION: f64 = 0.04;
-
-/// Ceiling on the window-scaled reserve.
-pub const RESERVE_WINDOW_CAP: usize = 49_152;
+/// Fraction of the window that scales the reserve. A larger configured reserve
+/// is never lowered below it.
+pub const RESERVE_WINDOW_FRACTION: f64 = 0.15;
 
 /// Default token allowance for the verbatim recent tail.
 pub const DEFAULT_RECENT_TOKENS: usize = 20_000;
 
-/// Floor on the recent-tail allowance, so a tiny window still keeps a usable
-/// amount of conversation verbatim.
-pub const MIN_RECENT_TOKENS: usize = 1_024;
+/// Ceiling on the default trigger. Every request re-reads the whole transcript,
+/// so a 1M-class window compacts here instead of waiting for 85% of the window.
+pub const DEFAULT_THRESHOLD_CEILING_TOKENS: usize = 690_000;
 
 /// Fraction of the trigger point the kept tail may reach after compaction.
-///
-/// The tail plus the summary allowance must stay below this band, otherwise a
-/// small window compacts and immediately crosses the trigger again.
-pub const COMPACTION_RECOVERY_BAND: f32 = 0.8;
+pub const COMPACTION_RECOVERY_BAND: f64 = 0.8;
 
-/// Ceiling on the token allowance reserved for the summary itself when the
-/// recovery band is applied.
-pub const SUMMARY_TOKEN_ALLOWANCE_CAP: usize = 4_096;
+/// Hard ceiling on a generated summary, shared by the default output budget.
+pub const MAX_SUMMARY_TOKENS: usize = DEFAULT_RESERVE_TOKENS;
 
-/// Slack kept between the trigger point and the reserve boundary. The trigger
-/// may never come closer than this to `window - reserve`.
-pub const THRESHOLD_SAFETY_HEADROOM_TOKENS: usize = 1_024;
+/// Budget settings resolved from `[compaction]`. `None` marks a value the user
+/// never chose, which the small-window reserve exception has to distinguish
+/// from an explicit value that happens to equal the default.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContextBudgetSettings {
+    pub reserve_tokens: Option<usize>,
+    pub recent_tokens: usize,
+    pub threshold_tokens: Option<usize>,
+    pub threshold_percent: Option<f64>,
+}
 
-/// Adaptive ratio step applied from the previous compaction's saving ratio.
-pub const ADAPTIVE_RATIO_STEP: f64 = 0.05;
-
-/// Lower bound of the adaptive ratio band.
-pub const ADAPTIVE_RATIO_MIN: f64 = 0.40;
-
-/// Upper bound of the adaptive ratio band.
-pub const ADAPTIVE_RATIO_MAX: f64 = 0.85;
-
-/// Reserve below which the recent tail must not eat into the remaining window.
-pub const RECENT_TAIL_RATIO_SLACK: f64 = 0.05;
-
-/// Window tier → trigger ratio.
-///
-/// Larger windows can afford to run further from full because a single turn
-/// re-sends the whole transcript: at 512k the request cost of one more turn is
-/// already large, so compaction starts at 70% instead of 80%.
-pub fn base_context_ratio(window: usize) -> f64 {
-    if window <= 16_000 {
-        0.45
-    } else if window <= 32_000 {
-        0.50
-    } else if window <= 64_000 {
-        0.55
-    } else if window <= 128_000 {
-        0.60
-    } else if window <= 512_000 {
-        0.70
-    } else {
-        0.80
+impl Default for ContextBudgetSettings {
+    fn default() -> Self {
+        Self {
+            reserve_tokens: None,
+            recent_tokens: DEFAULT_RECENT_TOKENS,
+            threshold_tokens: None,
+            threshold_percent: None,
+        }
     }
 }
 
-/// Apply the previous compaction's saving ratio to the window-tier ratio.
+/// Effective reserve: the configured value, raised to at least 15% of the
+/// window. A larger configured reserve is never lowered.
+pub fn effective_reserve_tokens(configured: Option<usize>, window: usize) -> usize {
+    let proportional = (window as f64 * RESERVE_WINDOW_FRACTION) as usize;
+    configured.unwrap_or(DEFAULT_RESERVE_TOKENS).max(proportional)
+}
+
+/// Reserve used to decide how much prompt the window can hold.
 ///
-/// Saving more than half the context means the summary was cheap, so compaction
-/// can wait longer (lower ratio). Saving almost nothing means compaction barely
-/// helped, so it should start earlier (higher ratio). The result is clamped to
-/// the policy band.
-pub fn adaptive_context_ratio(base_ratio: f64, prior_saving_ratio: Option<f64>) -> f64 {
-    let adjusted = match prior_saving_ratio {
-        Some(saved) if saved > 0.5 => base_ratio - ADAPTIVE_RATIO_STEP,
-        Some(saved) if saved < 0.1 => base_ratio + ADAPTIVE_RATIO_STEP,
-        _ => base_ratio,
+/// The default absolute reserve predates small windows and can leave no
+/// practical budget. A defaulted reserve that cannot fit recovers to the 15%
+/// proportional reserve; an explicit reserve, even one equal to the default,
+/// still wins.
+pub fn resolve_budget_reserve_tokens(configured: Option<usize>, window: usize) -> usize {
+    let reserve = effective_reserve_tokens(configured, window);
+    let proportional = ((window as f64 * RESERVE_WINDOW_FRACTION) as usize).max(1);
+    let defaulted_impossible = configured.is_none() && reserve >= window.saturating_sub(proportional);
+    if defaulted_impossible || reserve >= window {
+        proportional
+    } else {
+        reserve
+    }
+}
+
+/// Reserve kept below the trigger when the recovery band sizes the tail.
+///
+/// This is the explicit reserve when the user chose one, and the smaller of
+/// the resolved reserve and the default otherwise.
+pub fn reserve_floor_tokens(configured: Option<usize>, window: usize) -> usize {
+    let resolved = resolve_budget_reserve_tokens(configured, window);
+    configured.map_or(resolved.min(DEFAULT_RESERVE_TOKENS), |tokens| tokens.min(resolved))
+}
+
+/// Prompt budget below `window`: the window less its reserve, capped at
+/// `window - 1` so it never reaches the whole window.
+pub fn prompt_budget_tokens(window: usize, reserve: usize) -> usize {
+    window.saturating_sub(reserve).min(window.saturating_sub(1))
+}
+
+/// Trigger point for one window. A fixed token count wins over a percentage,
+/// and both win over the default prompt budget; the default is capped at
+/// [`DEFAULT_THRESHOLD_CEILING_TOKENS`].
+pub fn resolve_threshold_tokens(window: usize, reserve: usize, settings: ContextBudgetSettings) -> usize {
+    if let Some(fixed) = settings.threshold_tokens.filter(|tokens| *tokens > 0) {
+        if fixed >= window {
+            return prompt_budget_tokens(window, reserve);
+        }
+        return fixed.min(window.saturating_sub(1)).max(1);
+    }
+    if let Some(percent) = settings
+        .threshold_percent
+        .filter(|percent| percent.is_finite() && *percent > 0.0)
+    {
+        let percent = percent.clamp(1.0, 99.0);
+        return ((window as f64) * (percent / 100.0)) as usize;
+    }
+    prompt_budget_tokens(window, reserve).min(DEFAULT_THRESHOLD_CEILING_TOKENS)
+}
+
+/// Token allowance for the verbatim recent tail after compaction.
+///
+/// The band is 80% of the trigger; the tail gets what the band leaves above
+/// the reserve floor, or half the band when the floor alone fills it.
+pub fn recent_tokens_for_window(
+    window: usize,
+    threshold_tokens: usize,
+    configured_reserve: Option<usize>,
+    configured_recent: usize,
+) -> usize {
+    let band = (threshold_tokens as f64 * COMPACTION_RECOVERY_BAND) as usize;
+    let reserve_floor = reserve_floor_tokens(configured_reserve, window);
+    let tail_budget = if band > reserve_floor {
+        band - reserve_floor
+    } else {
+        band / 2
     };
-    adjusted.clamp(ADAPTIVE_RATIO_MIN, ADAPTIVE_RATIO_MAX)
+    configured_recent.min(tail_budget.max(1))
 }
 
-/// Effective reserve: the configured value, raised to at least the window-scaled
-/// minimum (`window * 0.04`, capped at 48 KiB). A larger configured reserve is
-/// never lowered.
-pub fn effective_reserve_tokens(configured: usize, window: usize) -> usize {
-    let scaled = ((window as f64 * RESERVE_WINDOW_FRACTION) as usize).min(RESERVE_WINDOW_CAP);
-    configured.max(scaled)
+/// Output budget for one summary: `min(0.8 * reserve, 16,384)` by default.
+pub fn summary_output_budget_tokens(reserve: usize, configured: Option<usize>) -> usize {
+    configured
+        .filter(|tokens| *tokens > 0)
+        .unwrap_or_else(|| ((reserve as f64 * 0.8) as usize).min(MAX_SUMMARY_TOKENS))
 }
 
-/// Recent-tail token allowance: the configured value, lowered when the window
-/// cannot spare it. `window * (1 - ratio - 0.05)` is what remains after the
-/// trigger point plus slack, with a 1024-token floor.
-pub fn recent_tokens_for_window(window: usize, ratio: f64, configured: usize) -> usize {
-    let remaining = (window as f64 * (1.0 - ratio - RECENT_TAIL_RATIO_SLACK))
-        .round()
-        .max(0.0) as usize;
-    configured.min(remaining.max(MIN_RECENT_TOKENS))
+/// Input budget for one summary: 80% of the window less the output it must
+/// leave room for.
+pub fn summary_input_budget_tokens(window: usize, max_output_tokens: usize) -> usize {
+    ((window as f64 * 0.8) as usize)
+        .saturating_sub(max_output_tokens)
+        .max(1)
 }
 
 /// Resolved budget for one context window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContextBudget {
-    /// Model context window the budget was derived from.
     pub window: usize,
-    /// Headroom kept free below the trigger point.
     pub reserve: usize,
-    /// Trigger ratio after the adaptive adjustment.
-    pub ratio: f64,
-    /// Token count at which compaction triggers.
     pub threshold_tokens: usize,
-    /// Token allowance for the verbatim recent tail.
     pub recent_tokens: usize,
 }
 
-/// The configured window cannot hold a usable budget: the reserve alone (plus
-/// the safety headroom) exhausts it. Compaction cannot be planned at all, so
-/// this must be reported before any provider call is made.
+/// A zero window cannot hold any budget; compaction cannot be planned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextBudgetError {
-    ContextBudgetTooSmall {
-        window: usize,
-        reserve: usize,
-        headroom_tokens: usize,
-    },
+    ZeroContextWindow,
 }
 
 impl std::fmt::Display for ContextBudgetError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::ContextBudgetTooSmall {
-                window,
-                reserve,
-                headroom_tokens,
-            } => write!(
-                f,
-                "context budget too small: window={window} tokens, reserve={reserve}, headroom={headroom_tokens}"
-            ),
-        }
+        f.write_str("context window is zero; no compaction budget can be derived")
     }
 }
 
 impl std::error::Error for ContextBudgetError {}
 
 /// Derive the context budget for `window`.
-///
-/// `threshold = min(window * ratio, window - reserve - 1024)`. When the ceiling
-/// term is zero the window cannot hold a budget and
-/// [`ContextBudgetError::ContextBudgetTooSmall`] is returned.
 pub fn compute_context_budget(
     window: usize,
-    configured_reserve: usize,
-    configured_recent: usize,
-    prior_saving_ratio: Option<f64>,
+    settings: ContextBudgetSettings,
 ) -> Result<ContextBudget, ContextBudgetError> {
-    let reserve = effective_reserve_tokens(configured_reserve, window);
-    let ratio = adaptive_context_ratio(base_context_ratio(window), prior_saving_ratio);
-
-    let ceiling = window.saturating_sub(reserve + THRESHOLD_SAFETY_HEADROOM_TOKENS);
-    if ceiling == 0 {
-        return Err(ContextBudgetError::ContextBudgetTooSmall {
-            window,
-            reserve,
-            headroom_tokens: THRESHOLD_SAFETY_HEADROOM_TOKENS,
-        });
+    if window == 0 {
+        return Err(ContextBudgetError::ZeroContextWindow);
     }
-
-    let threshold_tokens = ((window as f64) * ratio).round() as usize;
-    let threshold_tokens = threshold_tokens.min(ceiling);
-    let recent_tokens = recent_tokens_for_window(window, ratio, configured_recent);
-    let recent_tokens = clamp_recent_to_recovery_band(threshold_tokens, recent_tokens);
-
+    let reserve = resolve_budget_reserve_tokens(settings.reserve_tokens, window);
+    let threshold_tokens = resolve_threshold_tokens(window, reserve, settings);
+    let recent_tokens = recent_tokens_for_window(
+        window,
+        threshold_tokens,
+        settings.reserve_tokens,
+        settings.recent_tokens,
+    );
     Ok(ContextBudget {
         window,
         reserve,
-        ratio,
         threshold_tokens,
         recent_tokens,
     })
-}
-
-/// Cap the recent-tail allowance so the kept tail plus the summary allowance
-/// stays inside [`COMPACTION_RECOVERY_BAND`] of the trigger point.
-///
-/// A tail sized only by the remaining window can already sit close to the
-/// trigger: on a 24k window the old 10,800-token tail plus a summary crossed the
-/// 6,592-token trigger immediately, so compaction repeated every turn. The
-/// summary allowance shrinks with the window (a quarter of the trigger, capped
-/// at [`SUMMARY_TOKEN_ALLOWANCE_CAP`]) because a small window cannot spend the
-/// full 4,096 tokens on a summary.
-fn clamp_recent_to_recovery_band(threshold_tokens: usize, recent_tokens: usize) -> usize {
-    let summary_allowance = (threshold_tokens / 4).min(SUMMARY_TOKEN_ALLOWANCE_CAP);
-    let band_ceiling = (threshold_tokens as f64 * f64::from(COMPACTION_RECOVERY_BAND)) as usize;
-    let band_recent = band_ceiling.saturating_sub(summary_allowance).max(MIN_RECENT_TOKENS);
-    recent_tokens.min(band_recent)
 }
 
 /// Context size to measure: the conservative (larger) of the local estimate and
@@ -291,6 +279,24 @@ pub fn conservative_context_tokens(estimate_tokens: usize, observed_input_tokens
     estimate_tokens.max(observed)
 }
 
+/// Provider-reported context plus the tokens appended after that report.
+///
+/// The report covers the prompt that was sent, so the messages added since are
+/// unaccounted for. `estimate_at_report` is the local measurement of that same
+/// request; the difference to `current_estimate` is the tail. Without an anchor,
+/// only the report is trustworthy.
+pub fn observed_context_tokens(
+    observed_input_tokens: u64,
+    estimate_at_report: Option<u64>,
+    current_estimate: usize,
+) -> usize {
+    let observed = usize::try_from(observed_input_tokens).unwrap_or(usize::MAX);
+    let tail = estimate_at_report.map_or(0, |anchor| {
+        current_estimate.saturating_sub(usize::try_from(anchor).unwrap_or(usize::MAX))
+    });
+    observed.saturating_add(tail)
+}
+
 /// Index of the first message kept verbatim when the recent tail is limited to
 /// `recent_tokens` tokens.
 ///
@@ -300,29 +306,47 @@ pub fn conservative_context_tokens(estimate_tokens: usize, observed_input_tokens
 /// inside the kept tail so the current request is never summarized away. Tool
 /// call/result pairing is enforced by the caller with [`safe_compaction_cutoff`].
 pub fn recent_cutoff_for_token_budget(messages: &[Message], recent_tokens: usize, min_turns: usize) -> usize {
-    if messages.is_empty() {
-        return 0;
-    }
-
-    let mut kept = 0usize;
-    let mut tokens = 0usize;
-    for message in messages.iter().rev() {
-        let message_tokens = message_token_count(message);
-        if kept > 0 && tokens + message_tokens > recent_tokens {
+    let mut retained = 0usize;
+    let mut cutoff = None;
+    let floor = messages.len().saturating_sub(min_turns);
+    for (index, message) in messages.iter().enumerate().rev() {
+        retained = retained.saturating_add(message_token_count(message));
+        if message_has_tool_result(message) {
+            continue;
+        }
+        if retained > recent_tokens && cutoff.is_some_and(|start| start <= floor) {
             break;
         }
-        tokens = tokens.saturating_add(message_tokens);
-        kept += 1;
+        cutoff = Some(index);
     }
+    let cutoff = cutoff.unwrap_or(0);
+    messages
+        .iter()
+        .rposition(is_user_intent)
+        .map_or(cutoff, |index| cutoff.min(index))
+}
 
-    let floor = min_turns.min(messages.len());
-    let cutoff = messages.len().saturating_sub(kept.max(floor));
-
-    // Never summarize the newest user request: keep it and everything after it.
-    match messages.iter().rposition(|message| message.role == Role::User) {
-        Some(newest_user) => cutoff.min(newest_user),
-        None => cutoff,
+pub fn is_user_intent(message: &Message) -> bool {
+    if message.role != Role::User || message_has_tool_result(message) {
+        return false;
     }
+    message.content.iter().any(|block| match block {
+        ContentBlock::Text { text, .. } => {
+            let text = text.trim_start();
+            !text.is_empty()
+                && !text.starts_with("<system-reminder>")
+                && !text.starts_with("[Attached image associated with the preceding tool result:")
+        }
+        ContentBlock::Image { .. } | ContentBlock::Audio { .. } => true,
+        _ => false,
+    })
+}
+
+fn message_has_tool_result(message: &Message) -> bool {
+    message
+        .content
+        .iter()
+        .any(|block| matches!(block, ContentBlock::ToolResult { .. }))
 }
 
 /// Move a recent-tail cutoff back to the start of the turn it lands inside.
@@ -592,53 +616,27 @@ pub fn mean_embedding(embeddings: &[&Vec<f32>], dim: usize) -> Vec<f32> {
 /// Find a safe compaction cutoff that does not leave kept tool results without
 /// their corresponding tool calls.
 pub fn safe_compaction_cutoff(messages: &[Message], initial_cutoff: usize) -> usize {
-    let mut cutoff = initial_cutoff.min(messages.len());
+    safe_cutoff_by(messages, initial_cutoff, |message| message)
+}
 
-    // Track tool call/result ids in the kept portion.
-    let mut available_tool_ids = HashSet::new();
-    let mut missing_tool_ids = HashSet::new();
-
-    for msg in &messages[cutoff..] {
-        for block in &msg.content {
+pub fn safe_cutoff_by<T>(items: &[T], initial_cutoff: usize, message: impl Fn(&T) -> &Message) -> usize {
+    let mut missing = HashSet::new();
+    for (index, item) in items.iter().enumerate().rev() {
+        if index < initial_cutoff && missing.is_empty() {
+            return index + 1;
+        }
+        for block in message(item).content.iter().rev() {
             match block {
-                ContentBlock::ToolUse { id, .. } => {
-                    available_tool_ids.insert(id.clone());
-                    missing_tool_ids.remove(id);
+                ContentBlock::ToolResult { tool_use_id, .. } => {
+                    missing.insert(tool_use_id.as_str());
                 }
-                ContentBlock::ToolResult { tool_use_id, .. } if !available_tool_ids.contains(tool_use_id) => {
-                    missing_tool_ids.insert(tool_use_id.clone());
+                ContentBlock::ToolUse { id, .. } => {
+                    missing.remove(id.as_str());
                 }
                 _ => {}
             }
         }
     }
-
-    if missing_tool_ids.is_empty() {
-        return cutoff;
-    }
-
-    // Walk backward once, progressively growing the kept suffix until every
-    // kept tool result has its matching tool use in the same suffix.
-    for (idx, msg) in messages[..cutoff].iter().enumerate().rev() {
-        for block in &msg.content {
-            match block {
-                ContentBlock::ToolUse { id, .. } => {
-                    available_tool_ids.insert(id.clone());
-                    missing_tool_ids.remove(id);
-                }
-                ContentBlock::ToolResult { tool_use_id, .. } if !available_tool_ids.contains(tool_use_id) => {
-                    missing_tool_ids.insert(tool_use_id.clone());
-                }
-                _ => {}
-            }
-        }
-        if missing_tool_ids.is_empty() {
-            cutoff = idx;
-            return cutoff;
-        }
-    }
-
-    // If we couldn't find every matching tool call, don't compact at all.
     0
 }
 
@@ -790,7 +788,7 @@ fn json_len(value: &serde_json::Value) -> usize {
 /// being assembled, a prompt fragment — use this instead of dividing a byte
 /// count by four.
 pub fn estimate_text_tokens(text: &str) -> usize {
-    estimate_tokens_by_script(text)
+    estimate_tokens(text)
 }
 
 /// Tokens the summary occupies when it is replayed into the request.
@@ -1927,112 +1925,6 @@ mod tests {
 #[cfg(test)]
 mod compaction_policy_tests {
     use super::*;
-
-    fn budget(window: usize, reserve: usize, recent: usize) -> ContextBudget {
-        compute_context_budget(window, reserve, recent, None).expect("budget must fit")
-    }
-
-    #[test]
-    fn compaction_policy_ratio_tier_boundaries() {
-        assert_eq!(base_context_ratio(16_000), 0.45);
-        assert_eq!(base_context_ratio(16_001), 0.50);
-        assert_eq!(base_context_ratio(32_000), 0.50);
-        assert_eq!(base_context_ratio(32_001), 0.55);
-        assert_eq!(base_context_ratio(64_000), 0.55);
-        assert_eq!(base_context_ratio(64_001), 0.60);
-        assert_eq!(base_context_ratio(128_000), 0.60);
-        assert_eq!(base_context_ratio(128_001), 0.70);
-        assert_eq!(base_context_ratio(512_000), 0.70);
-        assert_eq!(base_context_ratio(512_001), 0.80);
-    }
-
-    #[test]
-    fn compaction_policy_reserve_scales_with_window_and_caps() {
-        assert_eq!(effective_reserve_tokens(16_384, 200_000), 16_384);
-        assert_eq!(effective_reserve_tokens(1024, 32_000), 1_280);
-        assert_eq!(effective_reserve_tokens(16_384, 1_000_000), 40_000);
-        assert_eq!(effective_reserve_tokens(16_384, 2_000_000), 49_152);
-    }
-
-    #[test]
-    fn compaction_policy_threshold_and_recent_per_window_tier() {
-        let b = budget(16_000, 1024, DEFAULT_RECENT_TOKENS);
-        assert_eq!((b.reserve, b.threshold_tokens, b.recent_tokens), (1024, 7_200, 3_960));
-        let b = budget(32_000, 1024, DEFAULT_RECENT_TOKENS);
-        assert_eq!((b.reserve, b.threshold_tokens, b.recent_tokens), (1_280, 16_000, 8_800));
-        let b = budget(64_000, 1024, DEFAULT_RECENT_TOKENS);
-        assert_eq!(
-            (b.reserve, b.threshold_tokens, b.recent_tokens),
-            (2_560, 35_200, 20_000)
-        );
-        let b = budget(128_000, 1024, DEFAULT_RECENT_TOKENS);
-        assert_eq!(
-            (b.reserve, b.threshold_tokens, b.recent_tokens),
-            (5_120, 76_800, 20_000)
-        );
-        let b = budget(512_000, 1024, DEFAULT_RECENT_TOKENS);
-        assert_eq!(
-            (b.reserve, b.threshold_tokens, b.recent_tokens),
-            (20_480, 358_400, 20_000)
-        );
-        let b = budget(200_000, DEFAULT_RESERVE_TOKENS, DEFAULT_RECENT_TOKENS);
-        assert_eq!(
-            (b.reserve, b.threshold_tokens, b.recent_tokens),
-            (16_384, 140_000, 20_000)
-        );
-    }
-
-    #[test]
-    fn compaction_policy_threshold_is_clamped_by_reserve_ceiling() {
-        let b = budget(32_000, 20_000, DEFAULT_RECENT_TOKENS);
-        assert_eq!(b.threshold_tokens, 10_976);
-    }
-
-    #[test]
-    fn compaction_policy_context_budget_too_small() {
-        assert_eq!(
-            compute_context_budget(16_000, DEFAULT_RESERVE_TOKENS, DEFAULT_RECENT_TOKENS, None),
-            Err(ContextBudgetError::ContextBudgetTooSmall {
-                window: 16_000,
-                reserve: 16_384,
-                headroom_tokens: 1_024,
-            })
-        );
-        // Exactly reserve + headroom still cannot hold a threshold.
-        assert!(compute_context_budget(17_408, 16_384, DEFAULT_RECENT_TOKENS, None).is_err());
-        assert!(compute_context_budget(17_409, 16_384, DEFAULT_RECENT_TOKENS, None).is_ok());
-    }
-
-    #[test]
-    fn compaction_policy_adaptive_moves_ratio_both_directions() {
-        assert!((adaptive_context_ratio(0.70, Some(0.60)) - 0.65).abs() < 1e-6);
-        assert!((adaptive_context_ratio(0.70, Some(0.05)) - 0.75).abs() < 1e-6);
-        assert!((adaptive_context_ratio(0.70, None) - 0.70).abs() < 1e-6);
-        // Exactly 0.5 is neither "more than half saved" nor "less than 10%".
-        assert!((adaptive_context_ratio(0.70, Some(0.50)) - 0.70).abs() < 1e-6);
-        // Clamped to the policy band.
-        assert!((adaptive_context_ratio(0.45, Some(0.60)) - 0.40).abs() < 1e-6);
-        assert!((adaptive_context_ratio(0.82, Some(0.05)) - 0.85).abs() < 1e-6);
-    }
-
-    #[test]
-    fn compaction_policy_adaptive_budget_numbers() {
-        let b = compute_context_budget(200_000, 16_384, 20_000, Some(0.60)).unwrap();
-        assert!((b.ratio - 0.65).abs() < 1e-6);
-        assert_eq!(b.threshold_tokens, 130_000);
-        let b = compute_context_budget(200_000, 16_384, 20_000, Some(0.05)).unwrap();
-        assert!((b.ratio - 0.75).abs() < 1e-6);
-        assert_eq!(b.threshold_tokens, 150_000);
-    }
-
-    #[test]
-    fn compaction_policy_recent_tokens_are_dynamic() {
-        assert_eq!(recent_tokens_for_window(200_000, 0.70, DEFAULT_RECENT_TOKENS), 20_000);
-        assert_eq!(recent_tokens_for_window(32_000, 0.50, DEFAULT_RECENT_TOKENS), 14_400);
-        assert_eq!(recent_tokens_for_window(16_000, 0.45, DEFAULT_RECENT_TOKENS), 8_000);
-        assert_eq!(recent_tokens_for_window(200_000, 0.70, 4_000), 4_000);
-        assert_eq!(recent_tokens_for_window(2_000, 0.80, DEFAULT_RECENT_TOKENS), 1_024);
-    }
 
     #[test]
     fn compaction_policy_recent_cutoff_tracks_token_budget() {
