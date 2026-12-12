@@ -60,7 +60,7 @@ Source: `packages/docs-site/reference/protocol/session-store.mdx`, `packages/doc
 
 ![도구 로딩](/images/reference/diagram/07-tool-loading.ko.svg)
 
-도구마다 로딩 등급을 세션 시작 때 한 번 정한다. 기본 `core` 프로파일은 도구 스키마 열한 개와 `toolbox`(`PATH`에 Python이 있으면 `eval`도)를 보내고 닿을 수 있는 나머지 도구는 프롬프트에 이름만 올린다. 다른 프로파일은 허용한 것을 모두 보내고 색인이 아예 없다. 세션이 목록 세션이 되기 위해 모두 만족해야 하는 세 조건과, 답을 바꾸는 스위치(`[tools.load_mode]`, `toolbox = "off"`, IRC 스위치)도 함께 담았다. 세션에서 도구가 빠졌거나 세션이 실제로 몇 개의 스키마 값을 치르는지 셀 때 쓴다.
+도구마다 로딩 등급을 세션 시작 때 한 번 정한다. 기본 `core` 프로파일은 도구 스키마 열두 개와 `toolbox`(`PATH`에 Python이 있으면 `eval`도)를 보내고 닿을 수 있는 나머지 도구는 프롬프트에 이름만 올린다. 다른 프로파일은 허용한 것을 모두 보내고 색인이 아예 없다. 세션이 목록 세션이 되기 위해 모두 만족해야 하는 세 조건과, 답을 바꾸는 스위치(`[tools.load_mode]`, `toolbox = "off"`, IRC 스위치)도 함께 담았다. 세션에서 도구가 빠졌거나 세션이 실제로 몇 개의 스키마 값을 치르는지 셀 때 쓴다.
 
 Source: `packages/docs-site/reference/runtime/tools.mdx`, `crates/base/src/config.rs`, `crates/app-core/src/tool/`
 

@@ -49,6 +49,7 @@ mod session_pins;
 pub mod settings;
 mod shell_highlight;
 pub mod statusline;
+mod subagent;
 mod suggestions;
 mod terminal;
 pub mod theme;
@@ -938,24 +939,28 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             .min(frame.area().height.saturating_sub(fixed)),
         None => 0,
     };
-    let todo_rows = app.todos.height(
-        frame
-            .area()
-            .height
-            .saturating_sub(fixed.saturating_add(popup_rows).saturating_add(1)),
-    );
-    let reserved = base_reserved.saturating_add(popup_rows).saturating_add(todo_rows);
+    let available = frame
+        .area()
+        .height
+        .saturating_sub(fixed.saturating_add(popup_rows).saturating_add(1));
+    let subagent_rows = app.subagents.height(available);
+    let todo_rows = app.todos.height(available.saturating_sub(subagent_rows));
+    let reserved = base_reserved
+        .saturating_add(popup_rows)
+        .saturating_add(subagent_rows)
+        .saturating_add(todo_rows);
     let input_rows = frame
         .area()
         .height
         .saturating_sub(reserved.saturating_add(MIN_TRANSCRIPT_ROWS))
         .clamp(1, MAX_INPUT_ROWS);
     let view = app.input.view(text_width, input_rows, first_lead);
-    let mut constraints = [Constraint::Length(0); 10];
+    let mut constraints = [Constraint::Length(0); 11];
     let mut len = 0usize;
     for (present, constraint) in [
         (app.banner.is_some(), Constraint::Length(1)),
         (true, Constraint::Min(MIN_TRANSCRIPT_ROWS)),
+        (subagent_rows > 0, Constraint::Length(subagent_rows)),
         (todo_rows > 0, Constraint::Length(todo_rows)),
         (!prompt_rows.is_empty(), Constraint::Length(prompt_rows.len() as u16)),
         (panel_rows > 0, Constraint::Length(panel_rows)),
@@ -1009,6 +1014,10 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         frame.render_widget(Paragraph::new(indicator), indicator_area);
     }
     index += 1;
+
+    if app.subagents.draw(frame, areas[index], subagent_rows, theme, symbols) {
+        index += 1;
+    }
 
     if todo_rows > 0 {
         let lines: Vec<_> = app.todos.lines(todo_rows, theme).collect();

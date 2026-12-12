@@ -90,11 +90,12 @@ impl Agent {
                 self.disabled_tools.insert(name.to_string());
             }
         }
-        crate::tool::register_session_tool_policy(
+        self._tool_policy_registration = crate::tool::register_session_tool_policy(
             &self.session.id,
             self.allowed_tools.clone(),
             self.disabled_tools.clone(),
         );
+        crate::tool::bind_task_parent(&self.session, &self.provider, self.persistent_runtime);
         crate::tool::register_session_load_tiers(&self.session.id, self.load_tiers.clone());
         self.locked_tools = None;
     }

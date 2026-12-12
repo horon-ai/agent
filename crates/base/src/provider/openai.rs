@@ -9,6 +9,7 @@
 //! and the cache-retention/TTL helpers below.
 
 pub use horon_agent_provider_core::CredentialMode as OpenAICredentialMode;
+use horon_agent_provider_openai::{AnthropicCacheRetention, PromptCacheMode, PromptCacheOptions};
 
 /// Whether `model_id` supports the legacy `prompt_cache_retention: "24h"`.
 ///
@@ -96,6 +97,29 @@ pub fn effective_prompt_cache_retention<'a>(model_id: &str, configured: Option<&
         .or_else(|| supports_extended_prompt_cache_retention(model_id).then_some("24h"))
 }
 
+pub fn prompt_cache_options_for(model_id: &str) -> Option<PromptCacheOptions> {
+    uses_prompt_cache_options(model_id).then_some(PromptCacheOptions {
+        mode: PromptCacheMode::Explicit,
+        ttl: "30m",
+    })
+}
+
+/// Anthropic breakpoint retention requested for this process.
+///
+/// Unset and unknown values keep the standard five-minute breakpoints; only an
+/// explicit `long`/`1h` opts into the beta one-hour TTL, and `off`/`none`
+/// suppresses breakpoints for endpoints that reject them.
+pub fn anthropic_prompt_cache_retention_from_env() -> AnthropicCacheRetention {
+    let Ok(raw) = std::env::var("HORON_AGENT_ANTHROPIC_PROMPT_CACHE_RETENTION") else {
+        return AnthropicCacheRetention::Short;
+    };
+    match raw.trim() {
+        "off" | "none" => AnthropicCacheRetention::Off,
+        "long" | "1h" => AnthropicCacheRetention::Long,
+        _ => AnthropicCacheRetention::Short,
+    }
+}
+
 /// API cache retention estimate, not a guaranteed cache hit or expiry time.
 /// Legacy extended retention is typically 30m (24h is only its upper bound),
 /// in-memory is typically 5-10m, and 30m is the minimum lifetime for GPT-5.6+.
@@ -147,6 +171,20 @@ mod cache_tests {
             "unknown",
         ] {
             assert!(!supports_extended_prompt_cache_retention(model), "{model}");
+        }
+    }
+
+    #[test]
+    fn prompt_cache_options_select_gpt_5_6_and_later() {
+        let explicit = Some(PromptCacheOptions {
+            mode: PromptCacheMode::Explicit,
+            ttl: "30m",
+        });
+        for model in ["gpt-5.6", "gpt-5.6-sol", " GPT-6 ", "gpt-7-preview"] {
+            assert_eq!(prompt_cache_options_for(model), explicit, "{model}");
+        }
+        for model in ["gpt-5.5", "gpt-5.1", "gpt-4.1", "unknown"] {
+            assert_eq!(prompt_cache_options_for(model), None, "{model}");
         }
     }
 

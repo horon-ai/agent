@@ -230,6 +230,7 @@ async fn agent_url_lists_only_this_sessions_children() {
     let listing = agent_result_cache::read("", PARENT).unwrap();
     assert!(listing.contains("agent://child-a"));
     assert!(!listing.contains("child-b"), "another parent's child leaked: {listing}");
+    assert!(agent_result_cache::read("child-b", PARENT).is_err());
 }
 
 #[tokio::test]

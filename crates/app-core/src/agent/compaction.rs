@@ -109,6 +109,7 @@ impl Agent {
     /// Only such agents run idle background compaction.
     pub fn set_persistent_runtime(&mut self, persistent: bool) {
         self.persistent_runtime = persistent;
+        crate::tool::bind_task_parent(&self.session, &self.provider, self.persistent_runtime);
     }
 
     pub fn persistent_runtime(&self) -> bool {
@@ -564,7 +565,7 @@ impl Agent {
     ) {
         // The prompt cache was written or refreshed by this response.
         self.last_provider_response_at = Some(std::time::Instant::now());
-        if !self.provider.uses_horon_agent_compaction() || input_tokens == 0 {
+        if !self.provider.uses_horon_agent_compaction() {
             return;
         }
         let observed = self.effective_context_tokens_from_usage(
@@ -572,6 +573,9 @@ impl Agent {
             cache_read_input_tokens,
             cache_creation_input_tokens,
         );
+        if observed == 0 {
+            return;
+        }
         let compaction = self.registry.compaction();
         if let Ok(mut manager) = compaction.try_write() {
             manager.update_observed_input_tokens(observed);

@@ -58,7 +58,8 @@ pub(super) async fn wait_for_tool(
     cancel: &InterruptSignal,
     allow_reload_handoff: bool,
 ) -> ToolWait {
-    tokio::select! {
+    let mut guard = super::super::tool_round::AbortOnDrop(Some(handle.abort_handle()));
+    let outcome = tokio::select! {
         biased;
         res = &mut *handle => ToolWait::Finished(unwrap_tool_join(res)),
         _ = cancel.notified() => {
@@ -84,7 +85,9 @@ pub(super) async fn wait_for_tool(
                 ToolWait::Background
             }
         }
-    }
+    };
+    guard.0 = None;
+    outcome
 }
 
 /// A panicking tool is that call's error, never a lost turn.

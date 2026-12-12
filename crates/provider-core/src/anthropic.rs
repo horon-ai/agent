@@ -385,7 +385,7 @@ pub fn anthropic_map_tool_name_for_oauth(name: &str) -> String {
         "edit" => "Edit",
         "glob" => "Glob",
         "grep" => "Grep",
-        "subagent" => "Agent",
+        "task" => "Agent",
         "schedule" => "ScheduleWakeup",
         "manage_skill" => "Skill",
         _ => name,
@@ -401,7 +401,7 @@ pub fn anthropic_map_tool_name_from_oauth(name: &str) -> String {
         "Edit" => "edit",
         "Glob" => "glob",
         "Grep" => "grep",
-        "Agent" => "subagent",
+        "Agent" => "task",
         "ScheduleWakeup" => "schedule",
         "Skill" => "manage_skill",
         _ => name,
@@ -462,7 +462,7 @@ mod tests {
         for (local, oauth) in [
             ("bash", "Bash"),
             ("read", "Read"),
-            ("subagent", "Agent"),
+            ("task", "Agent"),
             ("schedule", "ScheduleWakeup"),
             ("manage_skill", "Skill"),
         ] {

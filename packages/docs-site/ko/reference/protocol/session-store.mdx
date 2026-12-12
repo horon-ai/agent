@@ -244,9 +244,7 @@ fsync는 중복이었다. 가져오기(`legacy_publish.rs`)가 만드는 표식�
 프로바이더 네이티브 전략은 이 값을 무시한다(`packages/docs-site/ko/reference/runtime/turns.mdx`,
 `crates/base/src/compaction/method_order.rs`). `[provider] openai_native_compaction_mode`를 `auto`/`explicit`로 명시해
 둔 경우 `strategy`가 설정되지 않았을 때만 존중한다. 없음, 빈 값, `off`는 모두 `structured`로
-해석한다. 같은 절의 예산 기본값은 `recent_tokens` 20,000, `reserve_tokens` 16,384를
-`min(window * 0.04, 49,152)`까지 올린 값, 그리고 16k에서 0.45부터 512k 초과에서 0.80까지 가는 윈도
-등급 트리거 비율이다(`crates/compaction-core/src/lib.rs`).
+해석한다. 기본 `recent_tokens`는 20,000이고 `reserve_tokens`는 기본 16,384와 창의 15% 중 큰 값이다. 기본값으로 입력 공간이 부족하면 15%를 적용한다. 기본 압축 기준은 나머지 공간이며 상한은 690,000이다(`crates/compaction-core/src/lib.rs`).
 
 구조화 요약을 만드는 모델은 같은 절의 `summary_model`로 바꿀 수 있다(환경변수
 `HORON_AGENT_COMPACTION_SUMMARY_MODEL`). 비우거나 세션 모델과 같으면 세션 모델을 쓴다. 값이 있으면

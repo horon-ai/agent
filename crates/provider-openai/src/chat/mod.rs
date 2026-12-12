@@ -7,12 +7,12 @@
 //! narrow transport adds the credential and error classification ([`transport`]).
 
 mod model_list;
+mod prompt_cache;
 pub mod request;
 pub mod schema_recovery;
 pub mod stream;
 pub mod transport;
 
-mod prompt_cache_memo;
 mod session_uuid;
 mod stream_timeout;
 
@@ -32,7 +32,6 @@ mod degradation_tests;
 #[path = "schema_recovery_tests.rs"]
 mod schema_recovery_tests;
 
-use crate::chat::prompt_cache_memo::PromptCacheKeyMemo;
 use crate::chat::request::build_chat_completions_request_reporting;
 use crate::chat::stream::ChatCompletionsStream;
 use crate::chat::transport::{
@@ -40,7 +39,10 @@ use crate::chat::transport::{
     transport_error_message_labeled,
 };
 use crate::wire::WireProtocol;
-use crate::wire::anthropic::{AnthropicParser, build_messages_request};
+use crate::wire::anthropic::{
+    AnthropicCachePolicy, AnthropicCacheRetention, AnthropicParser, EXTENDED_CACHE_TTL_BETA, apply_cache_breakpoints,
+    build_messages_request, supports_long_cache_retention,
+};
 use crate::wire::gemini::{GeminiParser, build_generate_content_request};
 use crate::wire::responses::{ResponsesParser, build_responses_request};
 use crate::wire::sse::WireSseStream;
@@ -56,7 +58,7 @@ use horon_agent_provider_core::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -70,6 +72,12 @@ const PROMPT_CACHE_KEY_FIELD: &str = "prompt_cache_key";
 
 /// Reserved per-request field selecting an extended prompt cache retention.
 const PROMPT_CACHE_RETENTION_FIELD: &str = "prompt_cache_retention";
+
+/// Reserved per-request field selecting the GPT-5.6+ cache policy and TTL.
+const PROMPT_CACHE_OPTIONS_FIELD: &str = "prompt_cache_options";
+
+/// Longest `prompt_cache_key` the wire accepts before the lineage is hashed.
+const PROMPT_CACHE_KEY_MAX_CHARS: usize = 64;
 
 /// The official OpenAI endpoint, the only host that receives the retention field.
 const OFFICIAL_OPENAI_HOST: &str = "api.openai.com";
@@ -86,6 +94,17 @@ const GEMINI_SELECTABLE_EFFORTS: &[&str] = &["minimal", "low", "medium", "high",
 /// instead of storing a value: a model switch must not keep a retention the new
 /// model refuses.
 pub type PromptCacheRetentionResolver = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+pub use prompt_cache::{PromptCacheMode, PromptCacheOptions, PromptCacheOptionsResolver};
+
+/// What this endpoint learned to withhold after a prompt-cache rejection.
+#[derive(Debug, Default)]
+struct AnthropicCacheState {
+    /// The endpoint refused a `ttl`; keep breakpoints but drop the option.
+    drop_options: AtomicBool,
+    /// The endpoint refused `cache_control`; send no breakpoints.
+    drop_breakpoints: AtomicBool,
+}
 
 /// A provider that talks Chat Completions to any OpenAI-compatible endpoint.
 pub struct OpenAiCompatibleProvider {
@@ -108,13 +127,16 @@ pub struct OpenAiCompatibleProvider {
     /// Resolves the retention to send for the active model. Only consulted for
     /// [`OFFICIAL_OPENAI_HOST`].
     prompt_cache_retention: Option<PromptCacheRetentionResolver>,
+    /// Resolves the GPT-5.6+ cache policy for the active model.
+    prompt_cache_options: Option<PromptCacheOptionsResolver>,
+    /// Anthropic breakpoint retention the profile asked for.
+    anthropic_cache_retention: AnthropicCacheRetention,
+    /// Rejections shared by a profile's forks, so one refused request is not
+    /// replayed by every later turn.
+    anthropic_cache_state: Arc<AnthropicCacheState>,
+
     profile_id: Option<String>,
     display_name: String,
-    /// The most recent `prompt_cache_key` derivation and the inputs it covers.
-    /// Requests in one lineage repeat those inputs on every turn, so the memo
-    /// turns a full SHA-256 pass over the system prompt and tool catalog into a
-    /// string comparison.
-    prompt_cache_memo: Mutex<Option<PromptCacheKeyMemo>>,
     /// Memoized normalized wire tool catalog and degradation receipts for the
     /// active wire and dialect quirk state.
     wire_tools_memo: Mutex<Option<WireToolsMemo>>,
@@ -178,9 +200,12 @@ impl OpenAiCompatibleProvider {
             prompt_cache_key: None,
             session_header: None,
             prompt_cache_retention: None,
+            prompt_cache_options: None,
+            anthropic_cache_retention: AnthropicCacheRetention::Short,
+            anthropic_cache_state: Arc::default(),
+
             profile_id: None,
             display_name,
-            prompt_cache_memo: Mutex::new(None),
             wire_tools_memo: Mutex::new(None),
             schema_recovery_epoch: AtomicU64::new(0),
             model: Mutex::new(default_model),
@@ -269,6 +294,18 @@ impl OpenAiCompatibleProvider {
     /// Set the resolver for `prompt_cache_retention`.
     pub fn with_prompt_cache_retention_resolver(mut self, resolver: PromptCacheRetentionResolver) -> Self {
         self.prompt_cache_retention = Some(resolver);
+        self
+    }
+
+    /// Set the resolver for the GPT-5.6+ `prompt_cache_options` policy.
+    pub fn with_prompt_cache_options_resolver(mut self, resolver: Option<PromptCacheOptionsResolver>) -> Self {
+        self.prompt_cache_options = resolver;
+        self
+    }
+
+    /// Select the Anthropic breakpoint retention this profile asks for.
+    pub fn with_anthropic_cache_retention(mut self, retention: AnthropicCacheRetention) -> Self {
+        self.anthropic_cache_retention = retention;
         self
     }
 
@@ -430,7 +467,7 @@ impl OpenAiCompatibleProvider {
         tools: &[ToolDefinition],
         system: &str,
         context: Option<&ProviderRequestContext>,
-    ) -> Vec<u8> {
+    ) -> (bytes::Bytes, AnthropicCachePolicy) {
         let configured = self
             .reasoning_effort
             .lock()
@@ -487,7 +524,12 @@ impl OpenAiCompatibleProvider {
         if let Some(session_id) = session_id {
             horon_agent_provider_core::degradation::record(session_id, &receipts);
         }
-        self.apply_prompt_cache(&mut body, context);
+        let mut policy = AnthropicCachePolicy::default();
+        if self.wire == WireProtocol::AnthropicMessages {
+            policy = self.anthropic_cache_policy(&model);
+            apply_cache_breakpoints(&mut body, policy);
+        }
+        self.apply_prompt_cache(&mut body, context, &model);
         if let Some(extra) = &self.extra_body
             && let (Some(target), Some(source)) = (body.as_object_mut(), extra.as_object())
         {
@@ -504,7 +546,29 @@ impl OpenAiCompatibleProvider {
                 body.insert("service_tier".to_string(), Value::from(tier));
             }
         }
-        serde_json::to_vec(&body).expect("a JSON object always serializes")
+        if let Some(limit) = context.and_then(|context| context.max_output_tokens) {
+            let field = match self.wire {
+                WireProtocol::ChatCompletions
+                    if body.get("max_tokens").is_none()
+                        && base_url_host(&self.base_url).as_deref() == Some(OFFICIAL_OPENAI_HOST) =>
+                {
+                    &mut body["max_completion_tokens"]
+                }
+                WireProtocol::ChatCompletions if body.get("max_completion_tokens").is_some() => {
+                    &mut body["max_completion_tokens"]
+                }
+                WireProtocol::ChatCompletions | WireProtocol::AnthropicMessages => &mut body["max_tokens"],
+                WireProtocol::Responses => &mut body["max_output_tokens"],
+                WireProtocol::GeminiGenerateContent => &mut body["generationConfig"]["maxOutputTokens"],
+            };
+            *field = Value::from(field.as_u64().unwrap_or(u64::MAX).min(limit as u64));
+        }
+        (
+            serde_json::to_vec(&body)
+                .expect("a JSON object always serializes")
+                .into(),
+            policy,
+        )
     }
 
     fn service_tier_override(&self) -> Option<&'static str> {
@@ -522,80 +586,6 @@ impl OpenAiCompatibleProvider {
         let host = base_url_host(&self.base_url);
         let identity = self.profile_id.as_deref().or(host.as_deref()).unwrap_or("");
         format!("{ANTHROPIC_NATIVE_PREFIX}:{identity}/{model}")
-    }
-
-    /// Add the prompt-cache fields this endpoint accepts.
-    ///
-    /// The key is derived from the already-built body, so a request pays no
-    /// second build: the cacheable prefix is the system text plus the tool
-    /// catalog, both read straight out of the body about to be sent. The
-    /// profile's `extra_body` is merged afterwards, so it still wins on either
-    /// field.
-    ///
-    /// Only the two OpenAI wires carry these fields: the Anthropic and Gemini
-    /// endpoints answer an unknown top-level field with a rejection, so a
-    /// request that pinned a cache slot would fail instead of running.
-    fn apply_prompt_cache(&self, body: &mut Value, context: Option<&ProviderRequestContext>) {
-        if !matches!(self.wire, WireProtocol::ChatCompletions | WireProtocol::Responses) {
-            return;
-        }
-        let host = base_url_host(&self.base_url);
-        let key_enabled = self
-            .prompt_cache_key
-            .unwrap_or_else(|| host.as_deref().is_some_and(host_accepts_prompt_cache_key));
-        if key_enabled && let Some(scope) = context.and_then(cache_scope) {
-            let key = self.prompt_cache_key_for(scope, body);
-            if let Some(object) = body.as_object_mut() {
-                object.insert(PROMPT_CACHE_KEY_FIELD.to_string(), Value::String(key));
-            }
-        }
-        if host.as_deref() == Some(OFFICIAL_OPENAI_HOST)
-            && let Some(retention) = self
-                .prompt_cache_retention
-                .as_ref()
-                .and_then(|resolve| resolve(&self.model()))
-            && let Some(object) = body.as_object_mut()
-        {
-            object.insert(PROMPT_CACHE_RETENTION_FIELD.to_string(), Value::String(retention));
-        }
-    }
-
-    /// The key for this request's cacheable prefix.
-    ///
-    /// The memo holds scope, system text and tool catalog beside the key, so a
-    /// steady-state turn only compares those three and skips both the
-    /// serialization of the tool catalog and the SHA-256 pass. The lock never
-    /// spans an await: this runs inside the synchronous body build.
-    fn prompt_cache_key_for(&self, scope: &str, body: &Value) -> String {
-        let (system, tools) = prompt_cache_key_field_values(self.wire, body);
-        let mut memo = self
-            .prompt_cache_memo
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match memo.as_mut() {
-            Some(existing) if existing.matches(scope, system, tools) => existing.key().to_string(),
-            Some(existing) => {
-                existing.refresh(scope, system, tools);
-                existing.key().to_string()
-            }
-            None => {
-                let derived = PromptCacheKeyMemo::derive(scope, system, tools);
-                let key = derived.key().to_string();
-                *memo = Some(derived);
-                key
-            }
-        }
-    }
-
-    /// Keys this provider derived so far; a steady-state turn must not grow it.
-    #[cfg(test)]
-    fn prompt_cache_key_derivations(&self) -> u64 {
-        self.prompt_cache_memo
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
-            .map(PromptCacheKeyMemo::derivations)
-            .unwrap_or(0)
     }
 
     fn sanitize(&self, message: String) -> String {
@@ -628,13 +618,15 @@ impl OpenAiCompatibleProvider {
         let endpoint = self.endpoint();
         let label = self.wire.label();
         let mut attempts = 0u8;
+        let mut cache_attempts = 0u8;
         loop {
             // `Bytes` so the failed-request bytes stay available to the
             // classifier without copying what was just serialized.
-            let body: bytes::Bytes = self.build_body(messages, tools, system, context).into();
+            let (body, policy) = self.build_body(messages, tools, system, context);
             let first_deadline = self.stream_first_event_timeout.map(|budget| Instant::now() + budget);
             let session_id = context.and_then(|context| context.session_id.as_deref());
-            let post = self.post_stream(&endpoint, body.clone(), session_id);
+            let extended_ttl = policy.ttl.is_some();
+            let post = self.post_stream(&endpoint, body.clone(), session_id, extended_ttl);
             let response = match first_deadline {
                 Some(deadline) => timeout_at(deadline, post)
                     .await
@@ -661,6 +653,29 @@ impl OpenAiCompatibleProvider {
             }
 
             let error_body = horon_agent_provider_core::http_error_body(response, self.wire.error_context()).await;
+            if policy.enabled
+                && status.as_u16() == 400
+                && cache_attempts < 2
+                && error_body.to_ascii_lowercase().contains("cache_control")
+            {
+                let state = &self.anthropic_cache_state;
+                if extended_ttl {
+                    state.drop_options.store(true, Ordering::Release);
+                    cache_attempts += 1;
+                    horon_agent_logging::warn(&self.sanitize(format!(
+                        "{label} provider at {endpoint} rejected the prompt-cache ttl; retrying with breakpoints only"
+                    )));
+                    continue;
+                }
+                {
+                    state.drop_breakpoints.store(true, Ordering::Release);
+                    cache_attempts += 1;
+                    horon_agent_logging::warn(&self.sanitize(format!(
+                        "{label} provider at {endpoint} rejected cache_control; retrying without prompt-cache breakpoints"
+                    )));
+                    continue;
+                }
+            }
             let hint = match schema_recovery::classify_for(status.as_u16(), &error_body, &body, self.wire.dialect()) {
                 schema_recovery::SchemaRecovery::Retry { description }
                     if attempts < schema_recovery::MAX_SCHEMA_RECOVERY_ATTEMPTS =>
@@ -722,6 +737,7 @@ impl OpenAiCompatibleProvider {
         endpoint: &str,
         body: bytes::Bytes,
         session_id: Option<&str>,
+        extended_ttl: bool,
     ) -> Result<reqwest::Response> {
         let mut request = self
             .client
@@ -730,8 +746,25 @@ impl OpenAiCompatibleProvider {
             .header(reqwest::header::ACCEPT, "text/event-stream")
             .body(body);
         request = apply_auth(request, &self.auth, self.api_key.as_deref())?;
+
         for (name, value) in &self.headers {
+            if extended_ttl && name.eq_ignore_ascii_case("anthropic-beta") {
+                continue;
+            }
             request = request.header(name, value);
+        }
+        if extended_ttl {
+            let configured = self
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("anthropic-beta"))
+                .map(|(_, value)| value.as_str());
+            let beta = match configured {
+                Some(value) if value.contains(EXTENDED_CACHE_TTL_BETA) => value.to_string(),
+                Some(value) => format!("{value},{EXTENDED_CACHE_TTL_BETA}"),
+                None => EXTENDED_CACHE_TTL_BETA.to_string(),
+            };
+            request = request.header("anthropic-beta", beta);
         }
         // The header names the session the way session-aware gateways and the
         // agents they serve do: as a UUID derived from the session id.
@@ -817,43 +850,17 @@ fn anthropic_efforts(model: &str) -> Vec<&'static str> {
     efforts
 }
 
-/// Whether a host is documented to understand `prompt_cache_key`.
-fn host_accepts_prompt_cache_key(host: &str) -> bool {
-    matches!(host, OFFICIAL_OPENAI_HOST | "openrouter.ai")
-}
-
-/// The cache scope a request shares with the rest of its lineage.
-fn cache_scope(context: &ProviderRequestContext) -> Option<&str> {
-    context
-        .cache_root_id
-        .as_deref()
-        .or(context.session_id.as_deref())
-        .map(str::trim)
-        .filter(|scope| !scope.is_empty())
-}
-
-/// The cacheable prefix read out of a request body about to be sent: the static
-/// system text and the tool catalog. Conversation turns are deliberately absent
-/// so a compaction that rewrites them leaves the key alone.
-///
-/// Chat Completions carries the system text as the first `messages` entry and
-/// Responses carries it as `instructions`; a body of either shape yields the
-/// same key material.
-fn prompt_cache_key_field_values(wire: WireProtocol, body: &Value) -> (&str, Option<&Value>) {
-    let system = match wire {
-        WireProtocol::Responses => body["instructions"].as_str().unwrap_or(""),
-        _ => body["messages"]
-            .as_array()
-            .and_then(|messages| messages.first())
-            .filter(|first| first["role"].as_str() == Some("system"))
-            .and_then(|first| first["content"].as_str())
-            .unwrap_or(""),
-    };
-    (system, body.get("tools"))
-}
-
 #[async_trait]
 impl Provider for OpenAiCompatibleProvider {
+    async fn complete_summary(
+        &self,
+        prompt: &str,
+        system: &str,
+        limit: usize,
+    ) -> Result<(String, horon_agent_provider_core::SimpleCompletionUsage)> {
+        horon_agent_provider_core::collect_bounded_completion(self, prompt, system, limit).await
+    }
+
     async fn complete(
         &self,
         messages: &[Message],
@@ -1088,12 +1095,14 @@ impl OpenAiCompatibleProvider {
             prompt_cache_key: self.prompt_cache_key,
             session_header: self.session_header.clone(),
             prompt_cache_retention: self.prompt_cache_retention.clone(),
+            prompt_cache_options: self.prompt_cache_options.clone(),
+            anthropic_cache_retention: self.anthropic_cache_retention,
+            // A rejection is a fact about the endpoint, not this adapter, so a
+            // fork inherits what the parent already learned.
+            anthropic_cache_state: Arc::clone(&self.anthropic_cache_state),
+
             profile_id: self.profile_id.clone(),
             display_name: self.display_name.clone(),
-            // A fork repeats the same prefix, but it is a separate lineage
-            // object: starting empty keeps a parent's memo from being reused
-            // with a scope it never derived.
-            prompt_cache_memo: Mutex::new(None),
             wire_tools_memo: Mutex::new(None),
             schema_recovery_epoch: AtomicU64::new(0),
             model: Mutex::new(self.model()),
@@ -1132,7 +1141,7 @@ mod wire_tools_memo_tests {
         )
         .expect("provider");
         let build = |tools: &[ToolDefinition], ctx: Option<&ProviderRequestContext>| -> Value {
-            serde_json::from_slice(&provider.build_body(&[Message::user("hi")], tools, "", ctx)).expect("json")
+            serde_json::from_slice(&provider.build_body(&[Message::user("hi")], tools, "", ctx).0).expect("json")
         };
         let tools_a = vec![ToolDefinition::new(
             "search",

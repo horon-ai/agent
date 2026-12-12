@@ -53,6 +53,112 @@ fn a_percent_over_a_hundred_is_clamped() {
     assert_eq!(progress.percent, Some(100.0));
 }
 
+fn task_progress(message: &str) -> BackgroundProgress {
+    let event = horon_agent_base::bus::BackgroundTaskProgressEvent {
+        session_id: "s1".into(),
+        task_id: "t1".into(),
+        tool_name: "task".into(),
+        display_name: Some("task: Scout".into()),
+        progress: horon_agent_background_types::BackgroundTaskProgress {
+            percent: None,
+            current: None,
+            total: None,
+            unit: None,
+            message: Some(message.into()),
+            eta_seconds: None,
+            kind: horon_agent_background_types::BackgroundTaskProgressKind::Indeterminate,
+            source: horon_agent_background_types::BackgroundTaskProgressSource::Reported,
+            updated_at: "2026-12-12T00:00:00Z".into(),
+        },
+    };
+    let rendered = horon_agent_base::message::format_background_task_progress_markdown(&event);
+    parse(&rendered)
+}
+
+fn task_completed(status: horon_agent_background_types::BackgroundTaskStatus, preview: &str) -> BackgroundProgress {
+    let rendered = horon_agent_base::message::format_background_task_notification_markdown(
+        &horon_agent_base::bus::BackgroundTaskCompleted {
+            session_id: "s1".into(),
+            task_id: "t1".into(),
+            tool_name: "task".into(),
+            display_name: Some("task: Scout".into()),
+            status,
+            exit_code: Some(0),
+            duration_secs: 1.2,
+            output_preview: preview.into(),
+            output_file: std::path::PathBuf::from("/tmp/t1.output"),
+            wake: false,
+            notify: false,
+        },
+    );
+    parse(&rendered)
+}
+
+#[test]
+fn a_task_progress_tick_keeps_its_child_label() {
+    let progress = task_progress("tool: read");
+    assert_eq!(progress.label, "task: Scout");
+    assert_eq!(progress.summary, "tool: read");
+    assert!(!progress.done);
+}
+
+#[test]
+fn a_task_completion_carries_the_result_preview() {
+    let progress = task_completed(
+        horon_agent_background_types::BackgroundTaskStatus::Completed,
+        "found two issues",
+    );
+    assert!(progress.done);
+    assert_eq!(progress.label, "task: Scout");
+    assert_eq!(progress.summary, "result: found two issues");
+}
+
+#[test]
+fn a_task_completion_carries_the_failure_reason() {
+    let progress = task_completed(
+        horon_agent_background_types::BackgroundTaskStatus::Failed,
+        "error: could not compile",
+    );
+    assert_eq!(progress.summary, "failed: error: could not compile");
+}
+
+#[test]
+fn a_task_completion_without_output_reports_completion() {
+    let progress = task_completed(horon_agent_background_types::BackgroundTaskStatus::Completed, "");
+    assert_eq!(progress.summary, "completed");
+}
+
+#[test]
+fn a_superseded_task_completion_reads_as_cancelled() {
+    let progress = task_completed(
+        horon_agent_background_types::BackgroundTaskStatus::Superseded,
+        "the source changed",
+    );
+    assert_eq!(progress.summary, "cancelled");
+}
+
+#[test]
+fn an_ordinary_completion_ignores_its_body() {
+    let rendered = horon_agent_base::message::format_background_task_notification_markdown(
+        &horon_agent_base::bus::BackgroundTaskCompleted {
+            session_id: "s1".into(),
+            task_id: "t1".into(),
+            tool_name: "bash".into(),
+            display_name: Some("workspace tests".into()),
+            status: horon_agent_background_types::BackgroundTaskStatus::Completed,
+            exit_code: Some(0),
+            duration_secs: 1.2,
+            output_preview: "found two issues".into(),
+            output_file: std::path::PathBuf::from("/tmp/t1.output"),
+            wake: false,
+            notify: false,
+        },
+    );
+    let progress = parse(&rendered);
+    assert!(progress.summary.starts_with("✓ completed"));
+    assert!(!progress.summary.contains("result:"));
+}
+
 /// The contract test: this parser reads prose the daemon writes, so it is
 /// checked against the daemon's own formatter rather than against a copy of its
 /// output. Without this, a wording change upstream would silently turn every

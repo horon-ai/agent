@@ -474,6 +474,25 @@ async fn empty_or_same_summary_model_uses_the_session_provider() {
 }
 
 #[test]
+fn structured_summary_keeps_unicode_and_error_context_without_discarding_later_events() {
+    let text = format!(
+        "FIRST{}\nerror: failed check\n{}LAST",
+        "자료".repeat(2000),
+        "기록".repeat(2000)
+    );
+    let projection = SourceProjection::from_source_messages(vec![
+        sourced("e1", tool_result("read", &text)),
+        sourced("e2", text_message(Role::User, "What remains?")),
+    ]);
+    let rendered = super::source_projection::render_source_range_tokens(&projection, CoveredRange::new(0, 2), 400);
+    assert!(rendered.contains("FIRST"));
+    assert!(rendered.contains("LAST"));
+    assert!(rendered.contains("error: failed check"));
+    assert!(rendered.contains("[event e2] user: What remains?"));
+    assert!(horon_agent_compaction_core::estimate_tokens(&rendered) <= 400);
+}
+
+#[test]
 fn structured_summary_long_tool_result_keeps_head_error_and_tail() {
     let mut content = String::from("HEAD-MARK start of output\n");
     content.push_str(&"a".repeat(20_000));

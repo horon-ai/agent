@@ -94,6 +94,7 @@ impl WorkNotes {
                 }
                 None
             }
+            ApiEvent::BackgroundProgress { label, .. } if crate::subagent::Subagents::is_task_label(label) => None,
             ApiEvent::BackgroundProgress {
                 session_id,
                 task_id,
