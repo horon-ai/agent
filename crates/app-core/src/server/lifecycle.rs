@@ -76,6 +76,23 @@ pub(crate) fn spawn_termination_signal_handler(
                 agent.cancel_background_compaction(crate::compaction::jobs::CancelReason::Shutdown);
             }
         }
+        // Memory backends keep durable cursors of their own, separate from the
+        // session store. Flush what the resident context still holds before the
+        // runtime is torn down, bounded like the save drain so a dead backend
+        // cannot hold the process open. A busy agent is skipped; its turn's own
+        // hook already owns that snapshot.
+        if tokio::time::timeout(Duration::from_secs(5), async {
+            for agent in sessions.read().await.values() {
+                if let Ok(agent) = agent.try_lock() {
+                    agent.flush_memory_before_close().await;
+                }
+            }
+        })
+        .await
+        .is_err()
+        {
+            crate::logging::warn("Shutdown: a memory backend flush was still running after 5s; exiting anyway");
+        }
         drain_session_saves_before_exit(signal_name).await;
         if let Err(error) = crate::registry::unregister_server(&server_name).await {
             crate::logging::warn(&format!("Shutdown: failed to unregister server {server_name}: {error}"));

@@ -23,6 +23,7 @@ fn subscribe_omits_a2ui_when_absent_and_roundtrips_capabilities() -> Result<()> 
         history_message_ids: false,
         a2ui: None,
         fresh_session: false,
+        memory_protocol_mode: None,
     };
     let encoded_plain: Value = serde_json::from_str(&serde_json::to_string(&plain)?)?;
     assert!(
@@ -52,6 +53,7 @@ fn subscribe_omits_a2ui_when_absent_and_roundtrips_capabilities() -> Result<()> 
             accepts_inline_catalogs: false,
         }),
         fresh_session: false,
+        memory_protocol_mode: None,
     };
     let raw = serde_json::to_string(&with_a2ui)?;
     let Request::Subscribe { a2ui, .. } = decode_request(&raw)? else {

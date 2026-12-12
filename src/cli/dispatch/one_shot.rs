@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use super::{Args, commands, provider_init, register_on_demand_server_spawner_for_run};
 use crate::agent::Agent;
@@ -101,7 +101,10 @@ async fn run_inner(
     crate::server::hosted_tenant::enforce_at_startup()?;
     register_on_demand_server_spawner_for_run(args.provider.clone(), args.model.clone(), args.provider_profile.clone());
     let provider = provider_init::init_provider_for_run(&args.provider, args.model.as_deref()).await?;
-    let registry = crate::tool::Registry::new(provider.clone()).await;
+    // `run` executes in the shell's project. Resolve memory from that directory
+    // so a trusted `.horon/memory.toml` pin reaches a new session's surface.
+    let working_dir = Some(std::env::current_dir().context("cannot resolve the working directory")?);
+    let registry = crate::tool::Registry::new_with_working_dir(provider.clone(), working_dir.as_deref()).await;
     if no_pty {
         registry.disable_bash_pty().await;
     }
@@ -151,6 +154,18 @@ async fn run_inner(
     if let Err(error) = setup {
         agent.mark_closed();
         return Err(error);
+    }
+    // A new one-shot session was built before any directory was known; adopt the
+    // shell's project now. A restored session keeps its stored directory, but its
+    // memory surface still has to follow that directory rather than the registry's
+    // launch-time guess.
+    if agent.working_dir().is_none()
+        && let Some(dir) = working_dir.as_deref()
+    {
+        agent.apply_working_dir_change(&dir.to_string_lossy()).await;
+    } else {
+        agent.sync_memory_context_registration();
+        agent.sync_memory_backend_tools().await;
     }
     if let Err(error) = agent.verify_spend_cap_route(max_cost) {
         agent.mark_closed();

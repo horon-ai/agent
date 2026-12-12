@@ -36,6 +36,10 @@ pub(super) struct SessionJournalMeta {
     pub(super) autoreview_enabled: Option<bool>,
     pub(super) autojudge_enabled: Option<bool>,
     pub(super) working_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) memory_off_ranges: Vec<horon_agent_session_store::MemoryOffRange>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) working_dir_epochs: Vec<horon_agent_session_store::WorkingDirEpoch>,
     pub(super) short_name: Option<String>,
     pub(super) status: SessionStatus,
     pub(super) last_pid: Option<u32>,

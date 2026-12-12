@@ -280,7 +280,7 @@ fn prepare_with(case: &Case, mask: bool) -> Prepared {
     if case.memory {
         // A consolidation threshold of one makes the durable summary available
         // without storing twenty memories first.
-        config.push_str("[agents]\nmemory_consolidation_min_new = 1\n");
+        config.push_str("[memory]\nbackend = \"wiki\"\n[agents]\nmemory_consolidation_min_new = 1\n");
     }
     write_config(&config);
     let env = EnvRestore::apply(&[(

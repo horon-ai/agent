@@ -1089,3 +1089,99 @@ async fn daemon_saved_flag_survives_later_session_writes() {
         crate::env::remove_var("HORON_HOME");
     }
 }
+
+/// Isolated home for the memory feature toggle, restoring every variable the
+/// resolution reads and the config cache that caches them.
+struct MemoryToggleHome {
+    _directory: tempfile::TempDir,
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+}
+
+impl MemoryToggleHome {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().expect("memory toggle home");
+        let keys = [
+            "HORON_HOME",
+            "HORON_AGENT_MEMORY_BACKEND",
+            "OMP_MEMORY_BACKEND",
+            "HORON_AGENT_WORKSPACE_TRUST",
+            "MNEMOPI_NO_EMBEDDINGS",
+        ];
+        let saved: Vec<_> = keys.into_iter().map(|key| (key, std::env::var_os(key))).collect();
+        crate::env::set_var("HORON_HOME", directory.path());
+        crate::env::remove_var("HORON_AGENT_MEMORY_BACKEND");
+        crate::env::remove_var("OMP_MEMORY_BACKEND");
+        crate::env::remove_var("HORON_AGENT_WORKSPACE_TRUST");
+        crate::env::set_var("MNEMOPI_NO_EMBEDDINGS", "1");
+        crate::config::Config::invalidate_cache();
+        Self {
+            _directory: directory,
+            saved,
+        }
+    }
+}
+
+impl Drop for MemoryToggleHome {
+    fn drop(&mut self) {
+        for (key, value) in self.saved.drain(..) {
+            match value {
+                Some(value) => crate::env::set_var(key, value),
+                None => crate::env::remove_var(key),
+            }
+        }
+        crate::config::Config::invalidate_cache();
+    }
+}
+
+/// The client feature toggle must turn memory on for real: a fresh home resolves
+/// to `off`, so the enable selects a backend the session can use.
+#[tokio::test]
+async fn memory_feature_toggle_selects_a_real_backend_on_a_fresh_home() {
+    let _guard = crate::storage::lock_test_env();
+    let _home = MemoryToggleHome::new();
+    let project = tempfile::tempdir().expect("project");
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider);
+    let registry = Registry::for_session(provider.clone(), project.path().to_str()).await;
+    let agent = Arc::new(Mutex::new(Agent::new_with_initial_working_dir(
+        provider,
+        registry,
+        project.path().to_str(),
+    )));
+    let session_id = agent.lock().await.session_id().to_string();
+    let mut swarm_enabled = false;
+    let swarm_members = Arc::new(RwLock::new(HashMap::new()));
+    let swarms_by_id = Arc::new(RwLock::new(HashMap::new()));
+    let swarm_coordinators = Arc::new(RwLock::new(HashMap::new()));
+    let swarm_plans = Arc::new(RwLock::new(HashMap::new()));
+    let (client_event_tx, mut client_event_rx) = mpsc::unbounded_channel();
+
+    handle_set_feature(
+        7,
+        FeatureToggle::Memory,
+        true,
+        &agent,
+        &session_id,
+        &None,
+        &mut swarm_enabled,
+        &swarm_members,
+        &swarms_by_id,
+        &swarm_coordinators,
+        &swarm_plans,
+        &client_event_tx,
+    )
+    .await;
+
+    let guard = agent.lock().await;
+    assert!(guard.memory_enabled());
+    assert_eq!(
+        guard.effective_memory_backend(),
+        crate::config::MemoryBackendKind::Wiki,
+        "enabling memory on a fresh home must select a real backend"
+    );
+    drop(guard);
+    let events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok()).collect();
+    assert!(
+        events.iter().any(|event| matches!(event, ServerEvent::Done { id: 7 })),
+        "{events:?}"
+    );
+}

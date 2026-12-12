@@ -70,6 +70,8 @@ pub enum Provenance {
     Env { name: &'static str },
     /// A `--flag` on the command line, which outranks every file.
     Flag,
+    /// A value the daemon owns, which the client reads from its settings report.
+    Daemon,
 }
 
 impl Provenance {
@@ -80,6 +82,7 @@ impl Provenance {
             Self::File { layer, path } => format!("{} {}", layer.label(), path.display()),
             Self::Env { name } => format!("env {name}"),
             Self::Flag => "command line".to_string(),
+            Self::Daemon => "daemon".to_string(),
         }
     }
 }

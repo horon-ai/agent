@@ -1125,6 +1125,7 @@ mod config_file;
 mod default_file;
 mod env_keys;
 mod env_overrides;
+pub(crate) use env_keys::memory_backend_env_selected;
 mod mcp;
 mod messages;
 mod rules;

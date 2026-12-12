@@ -1420,6 +1420,7 @@ impl RawClient {
             history_message_ids: false,
             a2ui: None,
             fresh_session: false,
+            memory_protocol_mode: None,
         })
         .await?;
         self.read_until(

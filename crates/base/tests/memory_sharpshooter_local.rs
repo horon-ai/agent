@@ -1,17 +1,19 @@
-//! Behavioral integration tests for `sharpshooter`, `local`, redaction,
-//! and git-worktree shared project bank resolution.
+//! Behavioral integration tests for `sharpshooter`, redaction, and
+//! git-worktree shared project bank resolution.
 
 use async_trait::async_trait;
 use futures::stream;
-use horon_agent_base::config::{Config, LocalMemoriesConfig, MemoryBackendKind, SharpshooterConfig};
+use horon_agent_base::config::{Config, MemoryBackendKind, SharpshooterConfig};
 use horon_agent_base::memory_backends::{
-    ProjectIdentity, SessionMemoryContext, handle_slash_command, local, redact, sharpshooter,
+    ProjectIdentity, SessionMemoryContext, handle_slash_command, redact, sharpshooter,
 };
 use horon_agent_base::message::{Message, StreamEvent, ToolDefinition};
 use horon_agent_base::provider::{EventStream, Provider};
 use serde_json::json;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -33,10 +35,6 @@ impl EnvHomeGuard {
             _dir: dir,
             prev_home,
         }
-    }
-
-    fn path(&self) -> &std::path::Path {
-        self._dir.path()
     }
 }
 
@@ -65,19 +63,155 @@ impl ScriptedProvider {
             StreamEvent::ToolInputDelta(payload.to_string()),
             StreamEvent::ToolUseEnd,
         ];
+        Self::scripted(VecDeque::from([events]))
+    }
+
+    fn scripted(responses: VecDeque<Vec<StreamEvent>>) -> Arc<dyn Provider> {
         Arc::new(Self {
-            responses: Arc::new(Mutex::new(VecDeque::from([events]))),
+            responses: Arc::new(Mutex::new(responses)),
+        })
+    }
+}
+
+/// Scripted provider that holds every completion until the test releases a permit, so a test
+/// can submit more prompts while one extraction is still in flight.
+struct GatedProvider {
+    responses: Arc<Mutex<VecDeque<Vec<StreamEvent>>>>,
+    permits: Arc<tokio::sync::Semaphore>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl GatedProvider {
+    fn scripted(responses: Vec<Vec<StreamEvent>>) -> Arc<Self> {
+        Arc::new(Self {
+            responses: Arc::new(Mutex::new(responses.into())),
+            permits: Arc::new(tokio::sync::Semaphore::new(0)),
+            calls: Arc::new(AtomicUsize::new(0)),
         })
     }
 
-    fn with_texts(texts: Vec<String>) -> Arc<dyn Provider> {
-        let queue: VecDeque<Vec<StreamEvent>> = texts
-            .into_iter()
-            .map(|t| vec![StreamEvent::TextDelta(t), StreamEvent::TextDone])
-            .collect();
+    fn release(&self) {
+        self.permits.add_permits(1);
+    }
+}
+
+#[async_trait]
+impl Provider for GatedProvider {
+    async fn complete(
+        &self,
+        _messages: &[Message],
+        _tools: &[ToolDefinition],
+        _system: &str,
+        _resume_session_id: Option<&str>,
+    ) -> anyhow::Result<EventStream> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let next = self.responses.lock().unwrap().pop_front().unwrap_or_default();
+        let _permit = self.permits.acquire().await.expect("gate semaphore is never closed");
+        Ok(Box::pin(stream::iter(next.into_iter().map(Ok))))
+    }
+
+    fn name(&self) -> &'static str {
+        "gated"
+    }
+
+    fn model(&self) -> String {
+        "scripted-model".to_string()
+    }
+
+    fn fork(&self) -> Arc<dyn Provider> {
         Arc::new(Self {
-            responses: Arc::new(Mutex::new(queue)),
+            responses: Arc::clone(&self.responses),
+            permits: Arc::clone(&self.permits),
+            calls: Arc::clone(&self.calls),
         })
+    }
+}
+
+fn recorded_delta_events(statement: &str, evidence: &str) -> Vec<StreamEvent> {
+    vec![
+        StreamEvent::ToolUseStart {
+            id: "call_1".to_string(),
+            name: "record_deltas".to_string(),
+        },
+        StreamEvent::ToolInputDelta(
+            json!({
+                "deltas": [{
+                    "kind": "architecture_decision",
+                    "statement": statement,
+                    "source": "explicit_user",
+                    "evidence": evidence,
+                    "friction": { "corrective": false, "regression": false, "subtle": true }
+                }]
+            })
+            .to_string(),
+        ),
+        StreamEvent::ToolUseEnd,
+    ]
+}
+
+async fn wait_for_provider_calls(provider: &GatedProvider, want: usize) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while provider.calls.load(Ordering::SeqCst) < want {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {want} provider call(s)"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn pending_journals(bank_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    if let Ok(sessions) = std::fs::read_dir(bank_dir.join("pending")) {
+        for session in sessions.flatten() {
+            let Ok(entries) = std::fs::read_dir(session.path()) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+async fn wait_for_file_contains(path: &std::path::Path, needle: &str) -> String {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(body) = std::fs::read_to_string(path)
+            && body.contains(needle)
+        {
+            return body;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {needle:?} in {}",
+            path.display()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn wait_for_queued_deltas(
+    bank_dir: &std::path::Path,
+    want: usize,
+) -> Vec<sharpshooter::extract::SharpshooterDelta> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let queued = sharpshooter::consolidate::list_queued_files(bank_dir);
+        if queued.len() >= want {
+            return queued.into_iter().map(|(_, _, delta)| delta).collect();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {want} queued delta(s), got {}",
+            queued.len()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -108,6 +242,12 @@ impl Provider for ScriptedProvider {
         })
     }
 }
+
+/// Fixture decision shared by the Sharpshooter journal and replay tests: the prompt carries the
+/// evidence phrase verbatim, and the mock response quotes it back as the statement.
+const DECISION_STATEMENT: &str = "Keep the old table until the migration finishes";
+const DECISION_EVIDENCE: &str = "keep the old table until the migration finishes";
+const DECISION_PROMPT_BODY: &str = "wait for the migration to finish before removing the old table";
 
 #[test]
 fn redaction_strips_known_tokens_jwts_and_assignments() {
@@ -281,109 +421,432 @@ async fn sharpshooter_extract_evidence_gate_consolidation_cap_wipe_refusal_and_s
 }
 
 #[tokio::test]
-async fn local_backend_phase1_phase2_learned_cap_and_memory_root_url_guard() {
-    let home = EnvHomeGuard::new();
+async fn sharpshooter_keeps_every_prompt_queued_during_extraction_in_order() {
+    let _home = EnvHomeGuard::new();
     let project = tempfile::tempdir().unwrap();
     let identity = ProjectIdentity::from_working_dir(Some(project.path().to_str().unwrap()));
-    let project_dir = local::project_dir_for(&identity).unwrap();
-    let db_path = local::storage::coordinator_db_path().unwrap();
+    let cfg = SharpshooterConfig::default();
+    let bank_dir = sharpshooter::bank_dir_for(&identity).unwrap();
 
-    // Seed a completed persisted session under HORON_HOME/sessions/ matching this project.
-    let sessions_dir = home.path().join("sessions");
-    std::fs::create_dir_all(&sessions_dir).unwrap();
-    let session_file = sessions_dir.join("sess_past_1.json");
-    std::fs::write(
-        &session_file,
-        serde_json::to_string_pretty(&json!({
-            "id": "sess_past_1",
-            "working_dir": project.path().to_string_lossy(),
-            "messages": [
-                { "role": "user", "content": "Please configure the build lock so parallel cargo runs do not fight over target/." },
-                { "role": "assistant", "content": "Always wrap cargo commands with ~/.local/bin/build-lock to serialize target directory writes." }
-            ]
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-
-    // Pre-create a stale generated skill folder to verify Phase 2 prunes stale skills while keeping learned.md.
-    std::fs::create_dir_all(project_dir.join("skills").join("obsolete-skill")).unwrap();
-    std::fs::write(
-        project_dir.join("skills").join("obsolete-skill").join("SKILL.md"),
-        "old",
-    )
-    .unwrap();
-
-    // Record learned lessons (deduped + secret redacted).
-    let fake_gh = format!("{}_{}", "ghp", "1234567890abcdefghijklmnopqrstuvwxyz");
-    let lesson_text = format!("Wrap cargo calls in build-lock; never log {fake_gh}");
-    let (_, count1) = local::record_learned_lesson(&identity, &lesson_text, Some("build setup")).unwrap();
-    let (_, count2) = local::record_learned_lesson(&identity, &lesson_text, Some("build setup")).unwrap();
-    assert_eq!(count1, 1);
-    assert_eq!(count2, 1, "duplicate lessons must deduplicate");
-
-    let provider = ScriptedProvider::with_texts(vec![
-        json!({
-            "rollout_slug": "build-lock-setup",
-            "rollout_summary": "Established build-lock wrapper for cargo commands.",
-            "raw_memory": "- Wrap cargo commands with ~/.local/bin/build-lock."
+    // More prompts than any internal bound: every one must survive and keep its arrival order.
+    let prompts: Vec<(String, String, String)> = (0..20)
+        .map(|i| {
+            (
+                format!("Decision {i}: keep setting number {i} stable across releases."),
+                format!("Keep setting {i}"),
+                format!("keep setting number {i} stable across releases"),
+            )
         })
-        .to_string(),
-        json!({
-            "memory_md": "# Project Memory\n- Wrap cargo commands with build-lock.",
-            "memory_summary": "- Always wrap cargo with build-lock.",
-            "skills": [
-                { "name": "cargo-build-lock", "content": "---\nname: cargo-build-lock\n---\nUse build-lock." }
-            ]
-        })
-        .to_string(),
-    ]);
-
-    let cfg = LocalMemoriesConfig {
-        min_rollout_idle_hours: 0,
-        ..Default::default()
-    };
-    let outcome = local::pipeline::run_pipeline(
-        &identity,
-        &project_dir,
-        &db_path,
-        &cfg,
-        local::pipeline::PipelineRunOptions {
-            exclude_session_id: Some("sess_active_current"),
-            force_phase2: false,
-            ignore_idle_filter: true,
-            provider_override: Some(&provider),
-        },
-    )
-    .await
-    .expect("local pipeline runs");
-    assert_eq!(outcome.stage1_processed, 1);
-    assert!(outcome.phase2_ran);
-    assert_eq!(outcome.skills_written, 1);
-
-    assert!(!project_dir.join("skills").join("obsolete-skill").exists());
-    assert!(
-        project_dir
-            .join("skills")
-            .join("cargo-build-lock")
-            .join("SKILL.md")
-            .is_file()
+        .collect();
+    let provider = GatedProvider::scripted(
+        prompts
+            .iter()
+            .map(|(_, statement, evidence)| recorded_delta_events(statement, evidence))
+            .collect(),
     );
-    assert!(project_dir.join("learned.md").is_file());
+    horon_agent_base::provider::set_active_provider(provider.clone());
 
-    let guidance = local::build_developer_instructions(&identity, &cfg).expect("guidance rendered");
-    assert!(guidance.contains("# Memory Guidance"));
-    assert!(guidance.contains("memory://root"));
-    assert!(guidance.contains("build-lock"));
-    assert!(!guidance.contains("ghp_1234567890"));
+    // A prompt below the minimum length never reaches the model.
+    sharpshooter::spawn_prompt_extraction(
+        identity.clone(),
+        "sess-burst".to_string(),
+        cfg.clone(),
+        "too short".to_string(),
+        None,
+        None,
+    );
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 
-    // memory://root listing, reading, and path traversal refusal.
-    let listing = local::read_memory_url(&identity, "root").unwrap();
-    assert!(listing.contains("memory://root/MEMORY.md"));
-    assert!(listing.contains("memory://root/skills/cargo-build-lock/SKILL.md"));
-    let skill_doc = local::read_memory_url(&identity, "root/skills/cargo-build-lock/SKILL.md").unwrap();
-    assert!(skill_doc.contains("Use build-lock."));
-    let traversal =
-        local::read_memory_url(&identity, "root/../../etc/passwd").expect_err("path traversal must be refused");
-    assert!(traversal.to_string().contains("Refused path traversal"), "{traversal}");
+    // Every later prompt arrives while the first extraction is still running.
+    for (prompt, _, _) in &prompts {
+        sharpshooter::spawn_prompt_extraction(
+            identity.clone(),
+            "sess-burst".to_string(),
+            cfg.clone(),
+            prompt.clone(),
+            None,
+            None,
+        );
+    }
+    wait_for_provider_calls(&provider, 1).await;
+    assert!(
+        sharpshooter::consolidate::list_queued_files(&bank_dir).is_empty(),
+        "later prompts must wait while the first extraction runs"
+    );
+
+    for _ in 0..prompts.len() {
+        provider.release();
+    }
+    let deltas = wait_for_queued_deltas(&bank_dir, prompts.len()).await;
+    assert_eq!(deltas.len(), prompts.len(), "no prompt may be dropped");
+    for (i, delta) in deltas.iter().enumerate() {
+        assert_eq!(
+            delta.statement,
+            format!("Keep setting {i}"),
+            "queued deltas keep arrival order so the newest instruction is applied last"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sharpshooter_extraction_failure_does_not_block_later_prompts() {
+    let _home = EnvHomeGuard::new();
+    let project = tempfile::tempdir().unwrap();
+    let identity = ProjectIdentity::from_working_dir(Some(project.path().to_str().unwrap()));
+    let cfg = SharpshooterConfig::default();
+    let bank_dir = sharpshooter::bank_dir_for(&identity).unwrap();
+
+    let failing = "Decision: the old table stays until the migration finishes.";
+    let second = "Constraint: never log request payloads in production.";
+    let third = "Rule: new endpoints keep the current auth header.";
+    let provider = GatedProvider::scripted(vec![
+        Vec::new(),
+        recorded_delta_events("Never log request payloads", "never log request payloads in production"),
+        recorded_delta_events(
+            "Keep the current auth header",
+            "new endpoints keep the current auth header",
+        ),
+    ]);
+    horon_agent_base::provider::set_active_provider(provider.clone());
+
+    sharpshooter::spawn_prompt_extraction(
+        identity.clone(),
+        "sess-retry".to_string(),
+        cfg.clone(),
+        failing.to_string(),
+        None,
+        None,
+    );
+    sharpshooter::spawn_prompt_extraction(
+        identity.clone(),
+        "sess-retry".to_string(),
+        cfg.clone(),
+        second.to_string(),
+        None,
+        None,
+    );
+    provider.release();
+    provider.release();
+
+    let deltas = wait_for_queued_deltas(&bank_dir, 1).await;
+    assert_eq!(deltas.len(), 1);
+    assert_eq!(deltas[0].statement, "Never log request payloads");
+
+    // The worker released its queue after the failed extraction, so a later prompt is processed.
+    sharpshooter::spawn_prompt_extraction(
+        identity.clone(),
+        "sess-retry".to_string(),
+        cfg.clone(),
+        third.to_string(),
+        None,
+        None,
+    );
+    provider.release();
+    let deltas = wait_for_queued_deltas(&bank_dir, 2).await;
+    assert_eq!(deltas[1].statement, "Keep the current auth header");
+}
+
+#[tokio::test]
+async fn sharpshooter_clear_discards_in_flight_extraction() {
+    let _home = EnvHomeGuard::new();
+    let project = tempfile::tempdir().unwrap();
+    let identity = ProjectIdentity::from_working_dir(Some(project.path().to_str().unwrap()));
+    let cfg = SharpshooterConfig::default();
+    let bank_dir = sharpshooter::bank_dir_for(&identity).unwrap();
+
+    let prompt = format!("Decision: {DECISION_PROMPT_BODY}.");
+    let provider = GatedProvider::scripted(vec![recorded_delta_events(
+        "Wait for the migration",
+        DECISION_PROMPT_BODY,
+    )]);
+    horon_agent_base::provider::set_active_provider(provider.clone());
+
+    sharpshooter::spawn_prompt_extraction(
+        identity.clone(),
+        "sess-clear".to_string(),
+        cfg.clone(),
+        prompt.to_string(),
+        None,
+        None,
+    );
+    wait_for_provider_calls(&provider, 1).await;
+
+    let cleared = sharpshooter::clear(&identity).unwrap();
+    assert!(cleared.message.contains("Cleared"));
+    assert!(!bank_dir.exists());
+    provider.release();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert!(
+        !bank_dir.exists(),
+        "deltas extracted before /memory clear must not recreate the bank"
+    );
+    assert!(sharpshooter::consolidate::list_queued_files(&bank_dir).is_empty());
+}
+
+#[tokio::test]
+async fn sharpshooter_clear_during_consolidation_does_not_restore_memory() {
+    let _home = EnvHomeGuard::new();
+    let project = tempfile::tempdir().unwrap();
+    let identity = ProjectIdentity::from_working_dir(Some(project.path().to_str().unwrap()));
+    let cfg = SharpshooterConfig::default();
+    let bank_dir = sharpshooter::bank_dir_for(&identity).unwrap();
+
+    let delta: sharpshooter::extract::SharpshooterDelta = serde_json::from_value(json!({
+        "kind": "architecture_decision",
+        "statement": DECISION_STATEMENT,
+        "source": "explicit_user",
+        "evidence": DECISION_EVIDENCE,
+        "friction": {}
+    }))
+    .unwrap();
+    sharpshooter::enqueue_deltas(&bank_dir, "sess-cons", &[delta]).unwrap();
+    std::fs::write(bank_dir.join("architecture.md"), "- old decision\n").unwrap();
+
+    let consolidate_events = vec![
+        StreamEvent::ToolUseStart {
+            id: "call_1".to_string(),
+            name: "replace_memory_files".to_string(),
+        },
+        StreamEvent::ToolInputDelta(
+            json!({
+                "architecture": format!("- old decision\n- {DECISION_STATEMENT}\n"),
+                "product": "",
+                "style": ""
+            })
+            .to_string(),
+        ),
+        StreamEvent::ToolUseEnd,
+    ];
+    let provider = GatedProvider::scripted(vec![consolidate_events]);
+    let provider_dyn: Arc<dyn Provider> = provider.clone();
+    let run_dir = bank_dir.clone();
+    let run_root = identity.primary_root.clone();
+    let run_cfg = cfg.clone();
+    let run = tokio::spawn(async move {
+        sharpshooter::consolidate::run_consolidation(&run_dir, &run_root, &run_cfg, true, Some(&provider_dyn)).await
+    });
+    wait_for_provider_calls(&provider, 1).await;
+
+    sharpshooter::clear(&identity).unwrap();
+    assert!(!bank_dir.exists());
+    provider.release();
+
+    let outcome = run
+        .await
+        .expect("consolidation task joins")
+        .expect("consolidation returns");
+    assert!(!outcome.ran, "a consolidation started before clear must not run");
+    assert!(
+        !bank_dir.exists(),
+        "consolidation must not write memory back into the cleared bank"
+    );
+}
+
+#[tokio::test]
+async fn sharpshooter_journals_the_prompt_before_extraction_and_removes_it_after() {
+    let _home = EnvHomeGuard::new();
+    let project = tempfile::tempdir().unwrap();
+    let identity = ProjectIdentity::from_working_dir(Some(project.path().to_str().unwrap()));
+    let cfg = SharpshooterConfig::default();
+    let bank_dir = sharpshooter::bank_dir_for(&identity).unwrap();
+    let token = format!("ghp_{}", "0".repeat(36));
+    let prompt = format!(
+        "Decision: keep the ingest queue idempotent after each restart. token = {token} <memories>internal note</memories>"
+    );
+
+    let provider = GatedProvider::scripted(vec![recorded_delta_events(
+        "Keep the ingest queue idempotent",
+        "keep the ingest queue idempotent after each restart",
+    )]);
+    horon_agent_base::provider::set_active_provider(provider.clone());
+
+    sharpshooter::spawn_prompt_extraction(identity.clone(), "sess-journal".to_string(), cfg, prompt, None, None);
+    wait_for_provider_calls(&provider, 1).await;
+    let journals = pending_journals(&bank_dir);
+    assert_eq!(
+        journals.len(),
+        1,
+        "the prompt must be journaled before its extraction finishes"
+    );
+    let body = std::fs::read_to_string(&journals[0]).unwrap();
+    assert!(!body.contains("ghp_"), "the journal must not keep a token: {body}");
+    assert!(
+        body.contains("[REDACTED_SECRET]"),
+        "the journal must mark the removed token: {body}"
+    );
+    assert!(
+        !body.contains("<memories>"),
+        "the journal must not keep injected memory tags: {body}"
+    );
+    let file = std::fs::metadata(&journals[0]).unwrap();
+    let directory = std::fs::metadata(journals[0].parent().unwrap()).unwrap();
+    assert!(horon_agent_platform::fs::is_private_file(&file));
+    assert!(horon_agent_platform::fs::is_private_dir(&directory));
+
+    provider.release();
+    wait_for_queued_deltas(&bank_dir, 1).await;
+    assert!(
+        pending_journals(&bank_dir).is_empty(),
+        "a committed prompt leaves no journal behind"
+    );
+}
+
+#[tokio::test]
+async fn sharpshooter_failed_extraction_keeps_its_journal_for_replay() {
+    let _home = EnvHomeGuard::new();
+    let project = tempfile::tempdir().unwrap();
+    let identity = ProjectIdentity::from_working_dir(Some(project.path().to_str().unwrap()));
+    let cfg = SharpshooterConfig::default();
+    let bank_dir = sharpshooter::bank_dir_for(&identity).unwrap();
+    let failing = format!("Decision: {DECISION_EVIDENCE}.");
+    let succeeding = "Constraint: log the retry budget in the README.";
+
+    let provider = GatedProvider::scripted(vec![
+        vec![],
+        recorded_delta_events("Log the retry budget", "log the retry budget in the README"),
+    ]);
+    horon_agent_base::provider::set_active_provider(provider.clone());
+
+    sharpshooter::spawn_prompt_extraction(
+        identity.clone(),
+        "sess-retry".to_string(),
+        cfg.clone(),
+        failing,
+        None,
+        None,
+    );
+    sharpshooter::spawn_prompt_extraction(
+        identity.clone(),
+        "sess-retry".to_string(),
+        cfg,
+        succeeding.to_string(),
+        None,
+        None,
+    );
+    provider.release();
+    provider.release();
+    wait_for_queued_deltas(&bank_dir, 1).await;
+
+    let journals = pending_journals(&bank_dir);
+    assert_eq!(
+        journals.len(),
+        1,
+        "the failed prompt keeps its journal while the committed one is removed"
+    );
+    let body = std::fs::read_to_string(&journals[0]).unwrap();
+    assert!(
+        body.contains(DECISION_EVIDENCE),
+        "the surviving journal must be the failed prompt: {body}"
+    );
+}
+
+#[tokio::test]
+async fn sharpshooter_replays_a_journal_left_by_a_stopped_process() {
+    let _home = EnvHomeGuard::new();
+    let project = tempfile::tempdir().unwrap();
+    let identity = ProjectIdentity::from_working_dir(Some(project.path().to_str().unwrap()));
+    let cfg = SharpshooterConfig::default();
+    let bank_dir = sharpshooter::bank_dir_for(&identity).unwrap();
+    let prompt = format!("Decision: {DECISION_EVIDENCE}.");
+
+    // The artifact a process killed between journaling and extraction leaves behind.
+    let journal_dir = bank_dir.join("pending").join("sess-stopped");
+    std::fs::create_dir_all(&journal_dir).unwrap();
+    std::fs::write(
+        journal_dir.join("000001-0000000007-deadbeefcafe.json"),
+        json!({
+            "session_id": "sess-stopped",
+            "prompt": prompt,
+            "previous_user": null,
+            "previous_assistant": null,
+            "ts36": "000001",
+            "seq": 7,
+            "id": "deadbeefcafe",
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let provider = GatedProvider::scripted(vec![
+        recorded_delta_events(DECISION_STATEMENT, DECISION_EVIDENCE),
+        vec![
+            StreamEvent::ToolUseStart {
+                id: "call_cons".to_string(),
+                name: "replace_memory_files".to_string(),
+            },
+            StreamEvent::ToolInputDelta(
+                json!({
+                    "architecture": format!("- {DECISION_STATEMENT}\n"),
+                    "product": "",
+                    "style": ""
+                })
+                .to_string(),
+            ),
+            StreamEvent::ToolUseEnd,
+        ],
+    ]);
+    horon_agent_base::provider::set_active_provider(provider.clone());
+    provider.release();
+    provider.release();
+
+    sharpshooter::ensure_scheduler_started(&identity, &cfg);
+    let architecture = wait_for_file_contains(&bank_dir.join("architecture.md"), DECISION_STATEMENT).await;
+    assert!(architecture.contains(DECISION_STATEMENT));
+    assert!(
+        pending_journals(&bank_dir).is_empty(),
+        "a replayed journal is removed after its deltas are committed"
+    );
+    assert!(
+        sharpshooter::consolidate::list_queued_files(&bank_dir).is_empty(),
+        "the startup attempt merges the replayed delta without /memory sync"
+    );
+}
+
+#[tokio::test]
+async fn sharpshooter_closed_session_does_not_block_later_prompts() {
+    let _home = EnvHomeGuard::new();
+    let project = tempfile::tempdir().unwrap();
+    let identity = ProjectIdentity::from_working_dir(Some(project.path().to_str().unwrap()));
+    let cfg = SharpshooterConfig::default();
+    let bank_dir = sharpshooter::bank_dir_for(&identity).unwrap();
+
+    let first = "Decision: keep the queue file format stable across releases.";
+    let second = "Decision: document the retry budget in the README.";
+    let provider = GatedProvider::scripted(vec![
+        recorded_delta_events(
+            "Keep the queue file format stable",
+            "keep the queue file format stable across releases",
+        ),
+        recorded_delta_events("Document the retry budget", "document the retry budget in the README"),
+    ]);
+    horon_agent_base::provider::set_active_provider(provider.clone());
+
+    sharpshooter::spawn_prompt_extraction(
+        identity.clone(),
+        "sess-reuse".to_string(),
+        cfg.clone(),
+        first.to_string(),
+        None,
+        None,
+    );
+    wait_for_provider_calls(&provider, 1).await;
+    sharpshooter::end_session(&identity, "sess-reuse");
+    sharpshooter::spawn_prompt_extraction(
+        identity.clone(),
+        "sess-reuse".to_string(),
+        cfg.clone(),
+        second.to_string(),
+        None,
+        None,
+    );
+
+    // The prompt accepted before the close is still extracted, and the one submitted after it
+    // is processed next instead of being blocked by a stale in-flight marker.
+    provider.release();
+    let deltas = wait_for_queued_deltas(&bank_dir, 1).await;
+    assert_eq!(deltas[0].statement, "Keep the queue file format stable");
+    provider.release();
+    let deltas = wait_for_queued_deltas(&bank_dir, 2).await;
+    assert_eq!(deltas[1].statement, "Document the retry budget");
 }

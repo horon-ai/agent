@@ -11,14 +11,27 @@ pub(super) struct ProfileEnv {
 
 impl ProfileEnv {
     pub(super) fn new(profile: &str, config_toml: Option<&str>) -> Self {
-        let previous = ["HORON_HOME", "HORON_AGENT_TOOL_PROFILE", "HORON_AGENT_TOOLS"]
-            .into_iter()
-            .map(|key| (key, std::env::var_os(key)))
-            .collect();
+        let previous = [
+            "HORON_HOME",
+            "HORON_AGENT_TOOL_PROFILE",
+            "HORON_AGENT_TOOLS",
+            "HORON_AGENT_MEMORY_BACKEND",
+            "OMP_MEMORY_BACKEND",
+            "HORON_AGENT_MEMORY_ENABLED",
+        ]
+        .into_iter()
+        .map(|key| (key, std::env::var_os(key)))
+        .collect();
         let home = tempfile::tempdir().expect("temp home");
         crate::env::set_var("HORON_HOME", home.path());
         crate::env::set_var("HORON_AGENT_TOOL_PROFILE", profile);
         crate::env::remove_var("HORON_AGENT_TOOLS");
+        // These cases test the tool tiers of the wiki backend's `memory` tool.
+        // A fresh home now defaults memory to `off`, so the surface is selected
+        // explicitly here instead of relying on that default.
+        crate::env::set_var("HORON_AGENT_MEMORY_BACKEND", "wiki");
+        crate::env::remove_var("OMP_MEMORY_BACKEND");
+        crate::env::set_var("HORON_AGENT_MEMORY_ENABLED", "true");
         if let Some(config) = config_toml {
             std::fs::write(home.path().join("config.toml"), config).expect("write config.toml");
         }

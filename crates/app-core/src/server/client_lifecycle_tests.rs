@@ -1087,6 +1087,7 @@ fn subscribe_request(working_dir: Option<&str>) -> Request {
         history_message_ids: false,
         a2ui: None,
         fresh_session: false,
+        memory_protocol_mode: None,
     }
 }
 

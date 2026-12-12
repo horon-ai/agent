@@ -52,6 +52,7 @@ mod legacy_parse;
 mod legacy_publish;
 mod legacy_replay;
 mod legacy_runtime;
+mod memory_epochs;
 mod paths;
 pub mod projection;
 mod projection_boundary;
@@ -87,6 +88,7 @@ pub use horon_agent_platform::SyncMode;
 /// Re-exported because it is part of this crate's public signatures: a caller
 /// that builds or reads a record names the same type without a second import.
 pub use horon_agent_time::Timestamp;
+pub use memory_epochs::{MemoryOffRange, WorkingDirEpoch};
 pub use paths::SessionPaths;
 pub use projection::{ProjectedMessage, Projection};
 pub use projection_operations::{EventStamp, ForkRequest, LocalHead, RewindPoint};

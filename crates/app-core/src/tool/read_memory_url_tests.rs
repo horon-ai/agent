@@ -31,6 +31,7 @@ impl IsolatedHome {
     fn new() -> Self {
         let lock = crate::storage::lock_test_env();
         let home = tempfile::tempdir().expect("home");
+        std::fs::write(home.path().join("config.toml"), "[memory]\nbackend = \"wiki\"\n").expect("select Wiki");
         let previous = std::env::var_os("HORON_HOME");
         crate::env::set_var("HORON_HOME", home.path());
         crate::config::invalidate_config_cache();

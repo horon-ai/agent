@@ -5,6 +5,7 @@
 //! events in, stdout frames out.
 
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 use tokio::sync::mpsc;
@@ -74,6 +75,35 @@ fn start_host_with_plan(connector: link::Connector, plan_mode: bool) -> Host {
             resume: None,
             plan_mode,
             connector: Some(connector),
+            out: Box::new(output_writer),
+            input,
+        })
+        .await
+    });
+    Host {
+        input: Some(input_writer),
+        output: BufReader::new(output_reader).lines(),
+        serve,
+    }
+}
+
+/// The same host, but the adapter dials the real daemon socket instead of a
+/// scripted in-process peer.
+fn start_host_with_real_daemon() -> Host {
+    let (output_writer, output_reader) = tokio::io::duplex(1 << 20);
+    let (input_writer, input_reader) = tokio::io::duplex(1 << 20);
+    let input: Input = Box::new(BufReader::new(input_reader));
+    let serve = tokio::spawn(async move {
+        let provider = ProviderChoice::Auto;
+        let cwd = std::env::current_dir().ok();
+        adapter::run(adapter::Start {
+            provider: &provider,
+            model: None,
+            provider_profile: None,
+            cwd: cwd.as_deref(),
+            resume: None,
+            plan_mode: false,
+            connector: None,
             out: Box::new(output_writer),
             input,
         })
@@ -771,4 +801,170 @@ async fn abort_after_abort_and_prompt_discards_replacement_and_completed_race_ig
         "completed"
     );
     host.close().await;
+}
+
+#[test]
+fn subscribe_states_the_rpc_protocol_memory_policy() {
+    let request = link::subscribe_request_with_a2ui(1, None, None, None).expect("subscribe request");
+    let crate::protocol::Request::Subscribe {
+        client_instance_id,
+        memory_protocol_mode,
+        ..
+    } = request
+    else {
+        panic!("expected Subscribe");
+    };
+    assert_eq!(client_instance_id.as_deref(), Some("rpc"));
+    assert_eq!(
+        memory_protocol_mode,
+        Some(true),
+        "an RPC transport must tell an already-running daemon that the session uses protocol memory defaults"
+    );
+}
+
+struct IdleProvider;
+
+#[async_trait::async_trait]
+impl crate::provider::Provider for IdleProvider {
+    async fn complete(
+        &self,
+        _messages: &[crate::message::Message],
+        _tools: &[crate::message::ToolDefinition],
+        _system: &str,
+        _resume: Option<&str>,
+    ) -> anyhow::Result<crate::provider::EventStream> {
+        anyhow::bail!("no model turn is expected in this test")
+    }
+
+    fn name(&self) -> &str {
+        "idle-test"
+    }
+
+    fn fork(&self) -> Arc<dyn crate::provider::Provider> {
+        Arc::new(Self)
+    }
+}
+
+async fn start_memory_daemon(home: &std::path::Path) -> (EnvRestore, JoinHandle<anyhow::Result<()>>) {
+    let restore = EnvRestore::capture(&[
+        "HORON_HOME",
+        "HORON_AGENT_RUNTIME_DIR",
+        "HORON_AGENT_MEMORY_BACKEND",
+        "OMP_MEMORY_BACKEND",
+        "HORON_AGENT_PROTOCOL_MODE",
+        "MNEMOPI_NO_EMBEDDINGS",
+        "HORON_AGENT_SOCKET",
+        "HORON_AGENT_TEST_SESSION",
+        "HORON_AGENT_DEBUG_CONTROL",
+    ]);
+    let runtime = home.join("runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    crate::env::set_var("HORON_HOME", home);
+    crate::env::set_var("HORON_AGENT_TEST_SESSION", "1");
+    crate::env::set_var("HORON_AGENT_DEBUG_CONTROL", "1");
+    crate::env::set_var("HORON_AGENT_RUNTIME_DIR", &runtime);
+    crate::env::remove_var("HORON_AGENT_MEMORY_BACKEND");
+    crate::env::remove_var("OMP_MEMORY_BACKEND");
+    crate::env::remove_var("HORON_AGENT_PROTOCOL_MODE");
+    crate::env::remove_var("HORON_AGENT_SOCKET");
+    crate::env::set_var("MNEMOPI_NO_EMBEDDINGS", "1");
+    std::fs::write(home.join("config.toml"), "[memory]\nbackend = \"mnemopi\"\n").unwrap();
+    crate::config::invalidate_config_cache();
+
+    let socket = crate::server::socket_path();
+    let provider: Arc<dyn crate::provider::Provider> = Arc::new(IdleProvider);
+    let server = crate::server::Server::new_with_paths(provider, socket.clone(), runtime.join("debug.sock"))
+        .with_idle_reconnect_grace(Duration::from_millis(0));
+    let server_handle = tokio::spawn(async move { server.run().await });
+    let started = std::time::Instant::now();
+    while crate::server::connect_socket(&socket).await.is_err() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "daemon did not open its socket"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    (restore, server_handle)
+}
+
+async fn assert_protocol_memory(session_id: &str, connected: bool) {
+    within("the daemon to update the session memory policy", async {
+        loop {
+            let context = crate::memory_backends::session_context_for_tool(session_id, None, None);
+            if context.is_protocol_mode == connected {
+                if connected {
+                    assert_eq!(
+                        context.effective_backend(crate::config::config()),
+                        crate::config::MemoryBackendKind::Off
+                    );
+                }
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rpc_subscribe_carries_protocol_memory_policy_to_a_running_daemon_and_close_releases_it() {
+    let _env_lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let (_restore, server_handle) = start_memory_daemon(home.path()).await;
+    let project = tempfile::tempdir().unwrap();
+    let connection = crate::server::connect_socket(&crate::server::socket_path())
+        .await
+        .unwrap();
+    let (reader, mut writer) = connection.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    let request = json!({"type": "subscribe", "id": 1, "working_dir": project.path(), "memory_protocol_mode": true});
+    writer.write_all(format!("{request}\n").as_bytes()).await.unwrap();
+    let session_id = within("the subscription to settle", async {
+        use crate::protocol::ServerEvent;
+
+        let mut session_id = None;
+        loop {
+            let line = lines.next_line().await.unwrap().expect("daemon frame");
+            match serde_json::from_str::<ServerEvent>(&line).unwrap() {
+                ServerEvent::SessionId { session_id: id } => session_id = Some(id),
+                ServerEvent::Done { id: 1 } => break session_id.expect("session id"),
+                ServerEvent::Error { message, .. } => panic!("subscribe refused: {message}"),
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert_protocol_memory(&session_id, true).await;
+    drop(writer);
+    drop(lines);
+    assert_protocol_memory(&session_id, false).await;
+    server_handle.abort();
+    let _ = server_handle.await;
+}
+
+#[tokio::test]
+async fn real_daemon_applies_the_rpc_protocol_memory_policy() {
+    let _env_lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let (_restore, server_handle) = start_memory_daemon(home.path()).await;
+    let mut host = start_host_with_real_daemon();
+    // The real daemon may add session events the scripted peer never sends, so
+    // read up to the start's last frame instead of asserting the exact three.
+    loop {
+        let frame = host.recv().await;
+        if frame["type"] == "available_commands_update" {
+            break;
+        }
+    }
+    host.send(json!({"id": "s1", "type": "get_state"})).await;
+    let (_, state) = host.response(json!("s1")).await;
+    assert_eq!(state["success"], true, "{state}");
+    let session_id = state["data"]["sessionId"].as_str().expect("session id").to_string();
+
+    assert_protocol_memory(&session_id, true).await;
+    host.close().await;
+    assert_protocol_memory(&session_id, false).await;
+    server_handle.abort();
+    let _ = server_handle.await;
 }

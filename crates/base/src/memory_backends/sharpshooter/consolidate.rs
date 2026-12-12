@@ -74,6 +74,7 @@ const CONSOLIDATE_SYSTEM_PROMPT: &str = r#"You maintain three concise project de
 Rules:
 - Each file has a strict maximum of 120 lines.
 - Apply the friction law: admit a delta ONLY if it prevents a regression, captures a subtle non-obvious constraint, or repeats across turns/sessions.
+- Later deltas supersede earlier ones. When two deltas conflict, the newest user decision wins and the older statement is dropped, not kept alongside.
 - Deduplicate against project documentation (`AGENTS.md` / `CLAUDE.md`) and merge superseded decisions cleanly rather than appending duplicates.
 - Never store secrets, tokens, or temporary debugging notes.
 - Return the complete updated contents of all three files in a single `replace_memory_files` tool call."#;
@@ -232,6 +233,7 @@ pub async fn run_consolidation(
     force: bool,
     provider_override: Option<&Arc<dyn Provider>>,
 ) -> Result<ConsolidationOutcome> {
+    let bank_generation = super::bank_generation(bank_dir);
     let queued = list_queued_files(bank_dir);
     if queued.is_empty() {
         return Ok(ConsolidationOutcome {
@@ -350,53 +352,67 @@ pub async fn run_consolidation(
     }
 
     let mut written = 0usize;
-    for (name, body) in [
-        ("architecture.md", arch_out),
-        ("product.md", prod_out),
-        ("style.md", style_out),
-    ] {
-        let path = bank_dir.join(name);
-        if body.is_empty() {
-            if path.exists()
-                && let Err(err) = std::fs::remove_file(&path)
-            {
+    let consumed = queued.len();
+    let write_lock = super::bank_write_lock(bank_dir);
+    {
+        let _guard = write_lock.lock().unwrap_or_else(|p| p.into_inner());
+        // `/memory clear` bumps the bank generation under this same lock; a consolidation
+        // that started before the clear must not write the old decisions back.
+        if super::bank_generation(bank_dir) != bank_generation {
+            return Ok(ConsolidationOutcome {
+                ran: false,
+                skipped_reason: Some("bank was cleared during consolidation".to_string()),
+                ..Default::default()
+            });
+        }
+
+        for (name, body) in [
+            ("architecture.md", arch_out),
+            ("product.md", prod_out),
+            ("style.md", style_out),
+        ] {
+            let path = bank_dir.join(name);
+            if body.is_empty() {
+                if path.exists()
+                    && let Err(err) = std::fs::remove_file(&path)
+                {
+                    crate::logging::debug(&format!(
+                        "sharpshooter::consolidate: failed removing empty file {}: {err}",
+                        path.display()
+                    ));
+                }
+            } else {
+                write_atomic(&path, &body)?;
+                written += 1;
+            }
+        }
+
+        for (_, path, _) in queued {
+            if let Err(err) = std::fs::remove_file(&path) {
                 crate::logging::debug(&format!(
-                    "sharpshooter::consolidate: failed removing empty file {}: {err}",
+                    "sharpshooter::consolidate: failed removing queued file {}: {err}",
                     path.display()
                 ));
             }
-        } else {
-            write_atomic(&path, &body)?;
-            written += 1;
+            if let Some(parent) = path.parent()
+                && std::fs::read_dir(parent).is_ok_and(|mut it| it.next().is_none())
+                && let Err(err) = std::fs::remove_dir(parent)
+            {
+                crate::logging::debug(&format!(
+                    "sharpshooter::consolidate: failed removing empty queue dir {}: {err}",
+                    parent.display()
+                ));
+            }
         }
-    }
 
-    let consumed = queued.len();
-    for (_, path, _) in queued {
-        if let Err(err) = std::fs::remove_file(&path) {
-            crate::logging::debug(&format!(
-                "sharpshooter::consolidate: failed removing queued file {}: {err}",
-                path.display()
-            ));
-        }
-        if let Some(parent) = path.parent()
-            && std::fs::read_dir(parent).is_ok_and(|mut it| it.next().is_none())
-            && let Err(err) = std::fs::remove_dir(parent)
-        {
-            crate::logging::debug(&format!(
-                "sharpshooter::consolidate: failed removing empty queue dir {}: {err}",
-                parent.display()
-            ));
-        }
+        state.last_consolidated_at = Some(now_rfc3339());
+        state.last_consolidated_unix = Some(now_unix_secs());
+        state.last_result = Some(format!("consolidated {consumed} delta(s) into {written} file(s)"));
+        state.last_error = None;
+        state.consecutive_failures = 0;
+        state.next_retry_unix = None;
+        save_state(bank_dir, &state)?;
     }
-
-    state.last_consolidated_at = Some(now_rfc3339());
-    state.last_consolidated_unix = Some(now_unix_secs());
-    state.last_result = Some(format!("consolidated {consumed} delta(s) into {written} file(s)"));
-    state.last_error = None;
-    state.consecutive_failures = 0;
-    state.next_retry_unix = None;
-    save_state(bank_dir, &state)?;
 
     Ok(ConsolidationOutcome {
         ran: true,

@@ -54,7 +54,7 @@ impl AmbientRunnerHandle {
     ) -> anyhow::Result<()> {
         let session = Session::load(session_id)?;
         let cycle_provider = provider.fork();
-        let registry = tool::Registry::new(cycle_provider.clone()).await;
+        let registry = tool::Registry::for_session(cycle_provider.clone(), session.working_dir.as_deref()).await;
 
         let mut agent = Agent::new(cycle_provider, registry);
         agent.set_debug(session.is_debug);

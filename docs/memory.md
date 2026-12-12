@@ -1,6 +1,6 @@
 # Memory
 
-Memory keeps facts, preferences and lessons across sessions. Each memory is one markdown page under `<home>/memory/wiki/` (the source of truth) with a SQLite index beside it that can always be rebuilt. No embeddings, no network.
+Memory is off in a new installation. Choose a backend with `horon config set memory.backend <kind>`. In the `wiki` backend each memory is one markdown page under `<home>/memory/wiki/` (the source of truth) with a SQLite index beside it that can always be rebuilt. No embeddings, no network.
 
 ## Scopes
 
@@ -45,18 +45,32 @@ Read one in full with `read memory://<id>`, or list with `read memory://` ([read
 
 ## Pluggable memory backends
 
-Besides the default `wiki` store, Horon supports omp-compatible pluggable memory backends selected by `[memory] backend` in `config.toml`, `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND`, `horon config set memory.backend <kind>`, or `/memory backend [global] <kind>` inside a session.
+Choose a memory backend with `[memory] backend` in `config.toml`, `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND`, `horon config set memory.backend <kind>`, or `/memory backend [global] <kind>` inside a session. Select the backend in the Memory tab of `/settings` or pin it for a trusted repository with `[memory] backend` in `.horon/memory.toml`. Changing the project file requires a new `--trust-workspace` approval. Existing Wiki data remains available when upgrading.
+
+For this session only, `/memory off` stops memory tools, recall and automatic extraction. `/memory on` restores the previous selection or uses Wiki when there is no configured backend. These commands preserve existing memories and the normal session history.
 
 | Backend | Storage and behavior | Agent tools |
 | --- | --- | --- |
-| `wiki` (default when `[features] memory = true`) | Markdown pages + SQLite FTS5 index under `<home>/memory/wiki/` | `memory` |
-| `off` | Disables memory prompt injection, extraction, and tools | none |
-| `sharpshooter` | Rolling project notes (`architecture.md`, `product.md`, `style.md`, 120-line cap) under `<home>/agent/memories/sharpshooter/<bank>/` with evidence-verified prompt extraction queue and periodic consolidation | none (prompt-injected) |
-| `local` | Two-phase SQLite pipeline producing `MEMORY.md`, `memory_summary.md`, `skills/<name>/SKILL.md`, and `learned.md` under `<home>/memories/` | `learn` (when `[autolearn] enabled = true`) |
-| `mnemopi` | Local SQLite BEAM store (`working`, `episodic`, `fact` tiers) under `<home>/agent/memories/mnemopi/` with hybrid/polyphonic recall, sleep consolidation, and optional embeddings | `retain`, `recall`, `reflect`, `memory_edit`, `learn` |
+| `wiki` | Markdown pages + SQLite FTS5 index under `<home>/memory/wiki/` | `memory` |
+| `off` (fresh installation) | Disables memory prompt injection, extraction, and tools | none |
+| `sharpshooter` | Rolling project notes (`architecture.md`, `product.md`, `style.md`, 120-line cap) under `<home>/memories/sharpshooter/<bank>/` with evidence-verified prompt extraction queue and periodic consolidation | none (prompt-injected) |
+| `local` | Two-phase SQLite pipeline producing `MEMORY.md`, `memory_summary.md`, `skills/<name>/SKILL.md`, under `<home>/memories/`; earlier `learned.md` notes remain readable | none (project summary injected at startup) |
+| `mnemopi` | Local SQLite BEAM store (`working`, `episodic`, `fact` tiers) under `<home>/memories/mnemopi/` with hybrid/polyphonic recall, sleep consolidation, and optional embeddings | `retain`, `recall`, `reflect`, `memory_edit`, `learn` |
 | `hindsight` | Remote Hindsight HTTP bank client with durable local outbox (`0700`/`0600`, quarantine on 400/413/422 or 7-day expiry) and seeded/custom `<mental_models>` | `retain`, `recall`, `reflect`, `learn` |
 
 ACP and RPC protocol sessions default memory to `off` unless `[memory] protocol_enabled = true` or `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND` is set. Subagents inherit their parent session's memory bank and tools without triggering background extraction or consolidation.
+
+Mnemopi links promoted memories and extracted facts to their source. Editing the source updates its promoted copy and removes facts extracted from the old text. Forgetting the source removes those linked entries from recall. For older entries, Horon restores links only when the source can be identified unambiguously. Local reads both current session event logs and legacy snapshots. `/memory sync`, `/memory enqueue` and `/memory rebuild` all schedule summarization at the next Local session start.
+
+Local skips messages written while memory was off. If a session changed projects, only the part belonging to its final project contributes to that project’s summary. When an older session lacks position metadata and shows a project change, Local skips it.
+
+On first use, the default Mnemopi local embedder downloads the `minishlab/potion-base-2M` model and tokenizer (8.24 MB combined), verifies their SHA-256 hashes and caches them under `$HORON_HOME/models/potion-base-2M/`. Search uses words while the model is unavailable. Once it is ready, semantic queries also index earlier memories. Set `no_embeddings = true` to turn off vector search.
+
+For semantic search in Korean and other languages, set `[mnemopi] embedding_variant = "multilingual"`. First use downloads the two files for `minishlab/blink-multilingual-64M` (267.65 MB combined). Set `llm_mode = "none"` to skip the language model call for fact extraction.
+
+Hindsight uses the normalized Git origin to identify a repository, or the primary checkout path when there is no origin. To share a project across machines, map the default key from `/memory stats` on each machine to the same value in `[hindsight.project_ids]`.
+
+To reconnect an older Hindsight store, keep the original `api_url`, base bank and `scoping`. For `per-project-tagged`, set the mapping value to the text after `project:` in the old tag. For `per-project`, use the old identifier after `<base>-` in the bank name. This selects the original bank and its local outbox. Run `/memory sync` to send queued writes. If two repositories once shared that identifier, inspect the bank before reconnecting it. Set `HINDSIGHT_API_TOKEN` when the server requires a token.
 
 ### `read memory://` by backend
 
@@ -74,7 +88,7 @@ ACP and RPC protocol sessions default memory to `off` unless `[memory] protocol_
 | `/memory backend [global] <kind>` | Switch session backend (`global` also saves `[memory] backend` to `config.toml`) |
 | `/memory stats` | Show backend counts, tier stats, or outbox status |
 | `/memory diagnose` | Check backend storage, configuration, and reachability |
-| `/memory queue` | Show pending Sharpshooter extraction queue or Hindsight outbox items |
-| `/memory sync` / `enqueue` / `rebuild` | Consolidate/flush pending work, enqueue the current transcript, or rebuild Local memory |
-| `/memory clear` / `reset` | Clear backend state (Hindsight flushes the local outbox while preserving the remote bank) |
+| `/memory queue` | Show Sharpshooter notes waiting to be merged |
+| `/memory sync` / `enqueue` / `rebuild` | Merge Sharpshooter notes, save Mnemopi turns, flush Hindsight, or schedule a Local summary for the next session |
+| `/memory clear` / `reset` | Clear backend state (Hindsight clears only this session’s cached recall and mental models) |
 | `/memory mm list\|show\|refresh\|history\|seed\|delete\|reload` | Manage Hindsight mental models (interactive sessions only) |

@@ -126,7 +126,7 @@ pub(super) async fn create_headless_session(
     };
 
     let provider = provider_template.fork();
-    let registry = Registry::new(provider.clone()).await;
+    let registry = Registry::new_with_working_dir(provider.clone(), working_dir.as_deref()).await;
 
     if memory_scope == HeadlessMemoryScope::IsolatedTest {
         registry.enable_memory_test_mode().await;

@@ -146,6 +146,7 @@ async fn task_session_returns_job_ids_and_owned_results_before_parent_continues(
     let registry = Registry::new(provider.clone()).await;
     let mut agent = Agent::new(provider, registry);
     agent.set_persistent_runtime(true);
+    agent.handle_memory_command(&["off".into()]).await.unwrap();
     let result = agent
         .execute_tool(
             "task",

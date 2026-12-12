@@ -338,19 +338,19 @@ behind one trait so the control plane can replace the transport.
 
 ## Pluggable memory backends
 
-In addition to the default `wiki` store above, Horon supports omp-compatible pluggable memory backends implemented in `crates/config-types/src/memory_backends.rs`, `crates/base/src/memory_backends/`, and `crates/app-core/src/agent/memory_runtime.rs`.
+In addition to the `wiki` store above, Horon supports omp-compatible pluggable memory backends implemented in `crates/config-types/src/memory_backends.rs`, `crates/base/src/memory_backends/`, and `crates/app-core/src/agent/memory_runtime.rs`.
 
 ### Backend resolution order
 
-For each session, `Config::effective_memory_backend` resolves the active backend in this order:
+The session resolves memory in this order:
 
-1. Process environment override: `HORON_AGENT_MEMORY_BACKEND`, then `OMP_MEMORY_BACKEND`.
-2. Session runtime override set by `/memory backend <kind>`.
-3. Session memory toggle off (`memory_enabled = false`) resolves to `off`.
-4. ACP or RPC protocol mode (`HORON_AGENT_PROTOCOL_MODE=acp|rpc`) resolves to `off` unless `[memory] protocol_enabled = true` (or `HORON_AGENT_MEMORY_PROTOCOL_ENABLED=1`) or an explicit env/session override is set.
-5. Configured `[memory] backend` (`off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki`).
-6. Legacy `[memories] enabled = true` selects `local`.
-7. Otherwise `[features] memory = true` keeps `wiki` (and `false` resolves to `off`).
+1. `/memory off` disables the session's memory.
+2. An explicit session selection from `/memory backend <kind>` takes precedence.
+3. Check `HORON_AGENT_MEMORY_BACKEND`, then `OMP_MEMORY_BACKEND`.
+4. Without an explicit selection, ACP and RPC sessions use the remaining settings only if `[memory] protocol_enabled = true`.
+5. Use `[memory] backend` from the project's `.horon/memory.toml` after `--trust-workspace` has approved its current contents. Keep endpoints and credentials in the user config.
+6. Apply `[memory] backend` from the user config. The legacy `[memories] enabled = true` selects `local`.
+7. With the memory feature enabled, an existing Wiki home keeps `wiki`. A fresh home starts with `off`.
 
 ### Configuration tables and storage layout
 
@@ -359,17 +359,29 @@ Six TOML tables configure pluggable memory backends; every field accepts both `s
 | Table | Key settings | Storage root |
 | --- | --- | --- |
 | `[memory]` | `backend`, `protocol_enabled` | — |
-| `[sharpshooter]` | `interval_minutes`, `max_lines_per_file`, `max_prompt_chars`, `consolidation_model` | `$HORON_HOME/agent/memories/sharpshooter/<project-bank>/` (`architecture.md`, `product.md`, `style.md`, `queue/`) |
-| `[mnemopi]` | `scoping` (`per-project-shared`, `per-project`, `global`), `auto_recall`, `auto_retain`, `retain_every_n_turns`, `injection_token_limit`, `embeddings_enabled`, `llm_mode` (`smol`, `remote`, `none`) | `$HORON_HOME/agent/memories/mnemopi/<bank>.sqlite` |
-| `[memories]` | `enabled`, `max_raw_memories_for_global`, `max_rollout_age_days`, `min_rollout_idle_hours` | `$HORON_HOME/memories/` (`state.sqlite`, `MEMORY.md`, `memory_summary.md`, `skills/<name>/SKILL.md`, `learned.md`) |
-| `[hindsight]` | `base_url`, `api_key_env`, `scoping` (`per-project-tagged`, `per-project`, `global`), `auto_recall`, `auto_retain`, `retain_every_n_turns`, `mental_models_enabled`, `mental_model_token_budget` | Remote bank `/v1/default/banks/{bank_id}` + local outbox `$HORON_HOME/agent/memories/hindsight/outbox/` (`0700`/`0600`, no auth tokens stored) |
-| `[autolearn]` | `enabled` | Shared `learn` tool target (routes to `local` `learned.md` or active backend) |
+| `[sharpshooter]` | `interval_minutes`, `min_prompt_length`, `model`, `injection_token_limit` | `$HORON_HOME/memories/sharpshooter/<project-bank>/` (`architecture.md`, `product.md`, `style.md`, `queue/`, `pending/`) |
+| `[mnemopi]` | `scoping` (`per-project-tagged`, `per-project`, `global`), `auto_recall`, `auto_retain`, `retain_every_n_turns`, `injection_token_limit`, `no_embeddings`, `llm_mode` (`smol`, `remote`, `none`) | `$HORON_HOME/memories/mnemopi/banks/<bank>/mnemopi.db` |
+| `[memories]` | `enabled`, `max_raw_memories_for_global`, `max_rollout_age_days`, `min_rollout_idle_hours` | `$HORON_HOME/memories/` (`local/coordinator.sqlite`, `MEMORY.md`, `memory_summary.md`, `skills/<name>/SKILL.md`, `learned.md`) |
+| `[hindsight]` | `api_url`, `api_token`, `scoping` (`per-project-tagged`, `per-project`, `global`), `project_ids`, `auto_recall`, `auto_retain`, `retain_every_n_turns`, `mental_models_enabled`, `mental_model_max_tokens` | Remote bank `/v1/default/banks/{bank_id}` + local outbox `$HORON_HOME/hindsight-outbox/` (`0700`/`0600`, no auth tokens stored) |
+| `[autolearn]` | `enabled` | Enable `learn` for Mnemopi or Hindsight |
 
-Project bank identifiers derive from the git primary worktree root (`ProjectIdentity` in `crates/base/src/memory_backends/bank.rs`) so linked worktrees of the same repository share project memory. Secret patterns (AWS, GitHub, npm, Slack, Google, OpenAI `sk-`, JWT, keyword credentials) and internal protocol XML tags are stripped before writing to disk or enqueuing outbound HTTP payloads (`crates/base/src/memory_backends/redact.rs`).
+Local project bank identifiers derive from the git primary worktree root (`ProjectIdentity` in `crates/base/src/memory_backends/bank.rs`) so linked worktrees of the same repository share project memory. Secret patterns (AWS, GitHub, npm, Slack, Google, OpenAI `sk-`, JWT, keyword credentials) and internal protocol XML tags are stripped before writing to disk or enqueuing outbound HTTP payloads (`crates/base/src/memory_backends/redact.rs`).
+
+Mnemopi links promoted memories and extracted facts to their source. Editing the source updates its promoted copy and removes facts extracted from the old text. Forgetting the source removes those linked entries from recall. For older entries, Horon restores links only when the source can be identified unambiguously. Local reads both current session event logs and legacy snapshots. `/memory sync`, `/memory enqueue` and `/memory rebuild` all schedule summarization at the next Local session start.
+
+Local skips messages written while memory was off. If a session changed projects, only the part belonging to its final project contributes to that project’s summary. When an older session lacks position metadata and shows a project change, Local skips it.
+
+On first use, the default Mnemopi local embedder downloads the `minishlab/potion-base-2M` model and tokenizer (8.24 MB combined), verifies their SHA-256 hashes and caches them under `$HORON_HOME/models/potion-base-2M/`. Search uses words while the model is unavailable. Once it is ready, semantic queries also index earlier memories. Set `no_embeddings = true` to turn off vector search.
+
+For semantic search in Korean and other languages, set `[mnemopi] embedding_variant = "multilingual"`. First use downloads the two files for `minishlab/blink-multilingual-64M` (267.65 MB combined). Set `llm_mode = "none"` to skip the language model call for fact extraction.
+
+Hindsight uses the normalized Git origin to identify a repository, or the primary checkout path when there is no origin. To share a project across machines, map the default key from `/memory stats` on each machine to the same value in `[hindsight.project_ids]`.
+
+To reconnect an older Hindsight store, keep the original `api_url`, base bank and `scoping`. For `per-project-tagged`, set the mapping value to the text after `project:` in the old tag. For `per-project`, use the old identifier after `<base>-` in the bank name. This selects the original bank and its local outbox. Run `/memory sync` to send queued writes. If two repositories once shared that identifier, inspect the bank before reconnecting it. Set `HINDSIGHT_API_TOKEN` when the server requires a token.
 
 ### Dynamic tool surface, `read memory://`, and lifecycle hooks
 
-- **Core profile protection.** `CORE_TOOLS` and `CORE_DISCOVERABLE_TOOLS` in `crates/base/src/config/tool_surface.rs` stay unchanged. When the active backend is `wiki`, only the built-in `memory` tool is exposed. When a session selects `mnemopi`, `hindsight`, or `local`, `Registry::sync_memory_backend_tools` and `Agent::sync_memory_backend_tools` dynamically expose only that backend's tools (`retain`, `recall`, `reflect`, `memory_edit`, `learn`) and disable the wiki `memory` tool.
+- **Tool permissions.** The session uses the intersection of its tool policy and the selected backend. Local and Sharpshooter run without a memory-write tool. Switching back to Wiki restores `memory` only if the original session policy permits it.
 - **`read memory://` dispatch.** `crates/app-core/src/tool/read_memory_url.rs` routes `wiki` to the wiki page reader, `mnemopi` to YAML-frontmatter entry lookup by id, `local` to path-checked files under `memory://root/...`, and `hindsight` to an explicit `HINDSIGHT_UNADDRESSABLE` error guiding callers to `recall` or `reflect`.
 - **Prompt cache and lifecycle hooks.** First-turn auto-recall for `mnemopi` and `hindsight` pins its recalled block for the session; mid-session `memory_edit` changes emit a `<memory-recall-changes>` system reminder on the next turn. User prompts trigger Sharpshooter evidence-gated extraction, completed assistant turns drive periodic `auto_retain`, and pre-compaction / session-end hooks flush unretained transcript slices (`crates/app-core/src/agent/compaction.rs`, `turn_execution.rs`, `memory_runtime.rs`).
 - **Subagents and `/memory` commands.** Subagents (`parent_id = Some(...)`) share the parent session's memory context and bank while skipping background extraction, auto-recall, and consolidation. `/memory` supports `view`, `status`, `on`, `off`, `toggle`, `backend [global] <kind>`, `stats`, `diagnose`, `queue`, `sync`, `enqueue`, `rebuild`, `clear`, `reset`, and `mm list|show|refresh|history|seed|delete|reload`, alongside `horon config get|set <key> [value]` on the CLI.

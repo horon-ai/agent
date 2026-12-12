@@ -147,8 +147,12 @@ pub(super) async fn close_evicted(
         drop(guard);
         return None;
     };
+    let deleted_session_id = owned.session_id().to_string();
     let detached_writer = owned.detach_writer_for_delete();
     drop(owned);
+    // A deleted session has no memory left to write, but its registration must
+    // not outlive it: a later session with the same id would inherit the id.
+    crate::memory_backends::unregister_session_context(&deleted_session_id);
     // Dropping the detached writer (and the last Agent reference if held here)
     // joins the writer thread, so that join runs off the runtime worker.
     super::client_disconnect_cleanup::blocking_session_io(move || {

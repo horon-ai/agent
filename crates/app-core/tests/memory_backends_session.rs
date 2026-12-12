@@ -14,6 +14,7 @@ use horon_agent_app_core::provider::{EventStream, Provider};
 use horon_agent_app_core::session::Session;
 use horon_agent_app_core::tool::{Registry, ToolContext};
 use serde_json::json;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -65,12 +66,14 @@ impl IsolatedEnv {
             "OMP_MEMORY_BACKEND",
             "HORON_AGENT_PROTOCOL_MODE",
             "MNEMOPI_NO_EMBEDDINGS",
+            "HORON_AGENT_WORKSPACE_TRUST",
         ];
         let saved: Vec<_> = keys.into_iter().map(|k| (k, std::env::var_os(k))).collect();
         horon_agent_app_core::env::set_var("HORON_HOME", dir.path());
         horon_agent_app_core::env::remove_var("HORON_AGENT_MEMORY_BACKEND");
         horon_agent_app_core::env::remove_var("OMP_MEMORY_BACKEND");
         horon_agent_app_core::env::remove_var("HORON_AGENT_PROTOCOL_MODE");
+        horon_agent_app_core::env::remove_var("HORON_AGENT_WORKSPACE_TRUST");
         horon_agent_app_core::env::set_var("MNEMOPI_NO_EMBEDDINGS", "1");
         for (k, v) in overrides {
             match v {
@@ -85,6 +88,22 @@ impl IsolatedEnv {
             saved,
         }
     }
+}
+
+impl IsolatedEnv {
+    fn write_config(&self, body: &str) {
+        std::fs::write(self._dir.path().join("config.toml"), body).expect("write test config.toml");
+        Config::invalidate_cache();
+    }
+}
+
+fn write_project_memory_pin(project: &std::path::Path, backend: &str) {
+    std::fs::create_dir_all(project.join(".horon")).expect("project memory root");
+    std::fs::write(
+        project.join(".horon").join("memory.toml"),
+        format!("[memory]\nbackend = \"{backend}\"\n"),
+    )
+    .expect("project memory pin");
 }
 
 impl Drop for IsolatedEnv {
@@ -243,4 +262,531 @@ async fn protocol_mode_defaults_memory_off_and_runtime_backend_switch_updates_to
         .await
         .unwrap();
     assert!(mm_proto.contains("not supported in ACP/RPC"), "{mm_proto}");
+}
+
+#[tokio::test]
+async fn explicit_allow_list_is_not_widened_by_the_active_backend() {
+    let _env = IsolatedEnv::new(&[("HORON_AGENT_MEMORY_BACKEND", Some("mnemopi"))]);
+    let project = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let mut session = Session::create(None, None);
+    session.working_dir = Some(project.path().to_string_lossy().to_string());
+    let allowed: HashSet<String> = ["read", "bash"].into_iter().map(str::to_string).collect();
+    let mut agent = Agent::new_with_session(provider, registry.clone(), session, Some(allowed));
+
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Mnemopi);
+    let names = agent.tool_names().await;
+    assert!(names.iter().any(|name| name == "read"), "{names:?}");
+    for hidden in ["retain", "recall", "reflect", "memory_edit", "learn", "memory"] {
+        assert!(
+            !names.iter().any(|name| name == hidden),
+            "{hidden} must stay outside the caller's allow-list, got {names:?}"
+        );
+    }
+
+    // A backend switch re-registers the policy rather than dropping it: dispatch
+    // must still refuse a tool the caller never allowed.
+    agent
+        .handle_memory_command(&["backend".into(), "hindsight".into()])
+        .await
+        .unwrap();
+    let ctx = tool_ctx(agent.session_id(), project.path().to_path_buf());
+    let err = registry
+        .execute("retain", json!({ "content": "must not be stored" }), ctx)
+        .await
+        .expect_err("retain is outside the caller's allow-list");
+    let message = err.to_string();
+    assert!(
+        message.contains("not allowed") || message.contains("disabled"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn switching_back_to_wiki_restores_the_memory_tool() {
+    let _env = IsolatedEnv::new(&[("HORON_AGENT_MEMORY_BACKEND", Some("mnemopi"))]);
+    let project = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = new_agent(provider, registry, project.path(), None);
+
+    let before = agent.tool_names().await;
+    assert!(before.iter().any(|name| name == "recall"), "{before:?}");
+    assert!(!before.iter().any(|name| name == "memory"), "{before:?}");
+
+    let (_, reply) = agent
+        .handle_memory_command(&["backend".into(), "wiki".into()])
+        .await
+        .unwrap();
+    assert!(reply.contains("wiki"), "{reply}");
+    let wiki = agent.tool_names().await;
+    assert!(wiki.iter().any(|name| name == "memory"), "{wiki:?}");
+    for hidden in ["retain", "recall", "reflect", "memory_edit", "learn"] {
+        assert!(
+            !wiki.iter().any(|name| name == hidden),
+            "{hidden} must leave the surface with the wiki backend, got {wiki:?}"
+        );
+    }
+
+    agent
+        .handle_memory_command(&["backend".into(), "mnemopi".into()])
+        .await
+        .unwrap();
+    let back = agent.tool_names().await;
+    assert!(back.iter().any(|name| name == "recall"), "{back:?}");
+    assert!(!back.iter().any(|name| name == "memory"), "{back:?}");
+}
+
+#[tokio::test]
+async fn default_core_profile_joins_the_backend_tools() {
+    let env = IsolatedEnv::new(&[("HORON_AGENT_MEMORY_BACKEND", Some("mnemopi"))]);
+    env.write_config("[tools]\nprofile = \"core\"\n");
+    let project = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let agent = new_agent(provider, registry, project.path(), None);
+
+    let names = agent.tool_names().await;
+    for expected in ["recall", "retain", "reflect", "memory_edit"] {
+        assert!(
+            names.iter().any(|name| name == expected),
+            "{expected} must join the open default surface, got {names:?}"
+        );
+    }
+    assert!(!names.iter().any(|name| name == "memory"), "{names:?}");
+}
+
+#[tokio::test]
+async fn caller_disabled_tool_stays_off_when_the_backend_supports_it() {
+    let env = IsolatedEnv::new(&[("HORON_AGENT_MEMORY_BACKEND", Some("mnemopi"))]);
+    env.write_config("[tools]\nprofile = \"core\"\ndisabled = [\"retain\"]\n");
+    let project = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let agent = new_agent(provider, registry, project.path(), None);
+
+    let names = agent.tool_names().await;
+    assert!(
+        names.iter().any(|name| name == "recall"),
+        "a supported tool the caller did not disable stays reachable, got {names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name == "retain"),
+        "the caller's disabled entry must win, got {names:?}"
+    );
+}
+
+#[tokio::test]
+async fn fresh_home_defaults_memory_off_and_existing_wiki_home_keeps_wiki() {
+    let env = IsolatedEnv::new(&[]);
+    let project = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let agent = new_agent(provider.clone(), registry, project.path(), None);
+
+    assert_eq!(
+        agent.effective_memory_backend(),
+        MemoryBackendKind::Off,
+        "a home with no memory data is a fresh install and defaults to off"
+    );
+    let names = agent.tool_names().await;
+    assert!(!names.iter().any(|name| name == "memory"), "{names:?}");
+    drop(agent);
+
+    let page = env
+        ._dir
+        .path()
+        .join("memory")
+        .join("wiki")
+        .join("facts")
+        .join("mem_1.md");
+    std::fs::create_dir_all(page.parent().expect("page parent")).expect("wiki roots");
+    std::fs::write(&page, "---\nid: mem_1\n---\nremembered before the update\n").expect("wiki page");
+    Config::invalidate_cache();
+
+    let registry = Registry::new(provider.clone()).await;
+    let agent = new_agent(provider, registry, project.path(), None);
+    assert_eq!(
+        agent.effective_memory_backend(),
+        MemoryBackendKind::Wiki,
+        "an existing wiki store keeps the wiki backend"
+    );
+    let names = agent.tool_names().await;
+    assert!(names.iter().any(|name| name == "memory"), "{names:?}");
+}
+
+#[tokio::test]
+async fn explicit_off_schedules_no_wiki_extraction_and_switching_back_restores_backend() {
+    let env = IsolatedEnv::new(&[]);
+    env.write_config("[memory]\nbackend = \"off\"\n");
+    let project = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = new_agent(provider, registry, project.path(), None);
+
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Off);
+    let err = agent
+        .handle_memory_command(&["extract".into()])
+        .await
+        .expect_err("`/memory extract` must not reach the wiki extractor while memory is off");
+    assert!(err.to_string().contains("wiki backend"), "{err}");
+
+    // A round trip through a working backend and back recomputes the surface
+    // each time; the resolved backend is not sticky.
+    agent
+        .handle_memory_command(&["backend".into(), "mnemopi".into()])
+        .await
+        .unwrap();
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Mnemopi);
+    assert!(agent.tool_names().await.iter().any(|name| name == "recall"));
+    agent
+        .handle_memory_command(&["backend".into(), "wiki".into()])
+        .await
+        .unwrap();
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Wiki);
+    assert!(agent.tool_names().await.iter().any(|name| name == "memory"));
+}
+
+/// A repository may pin `[memory] backend` in `.horon/memory.toml`. Once the
+/// workspace is trusted, the very first session must resolve that backend, hold
+/// its tools, and register a dispatch policy that matches — before any turn has
+/// run and before anything recomputes the surface.
+#[tokio::test]
+async fn trusted_project_memory_pin_reaches_the_first_turn_tools() {
+    let _env = IsolatedEnv::new(&[("HORON_AGENT_WORKSPACE_TRUST", Some("trust"))]);
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(project.path().join(".horon")).unwrap();
+    std::fs::write(
+        project.path().join(".horon").join("memory.toml"),
+        "[memory]\nbackend = \"mnemopi\"\n",
+    )
+    .unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new_with_working_dir(provider.clone(), Some(project.path())).await;
+    let agent = new_agent(provider, registry.clone(), project.path(), None);
+
+    assert_eq!(
+        agent.effective_memory_backend(),
+        MemoryBackendKind::Mnemopi,
+        "the trusted project pin decides the first session's backend"
+    );
+    let names = agent.tool_names().await;
+    assert!(names.iter().any(|name| name == "recall"), "{names:?}");
+    assert!(!names.iter().any(|name| name == "memory"), "{names:?}");
+
+    // The registered policy, not only the advertised list, agrees: the wiki
+    // tool is refused and the pinned backend's tool is admitted.
+    let ctx = tool_ctx(agent.session_id(), project.path().to_path_buf());
+    let err = registry
+        .execute("memory", json!({ "query": "anything" }), ctx.clone())
+        .await
+        .expect_err("the wiki tool is denied while the project pins mnemopi");
+    let message = err.to_string();
+    assert!(
+        message.contains("not allowed") || message.contains("disabled"),
+        "{message}"
+    );
+    registry
+        .execute("recall", json!({ "query": "anything" }), ctx)
+        .await
+        .expect("the registered policy admits the pinned backend's recall tool");
+}
+
+/// The same file is inert while the workspace is untrusted: a checkout must not
+/// choose where a session's conversation text goes without consent.
+#[tokio::test]
+async fn untrusted_project_memory_pin_is_ignored_before_the_first_turn() {
+    let _env = IsolatedEnv::new(&[]);
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(project.path().join(".horon")).unwrap();
+    std::fs::write(
+        project.path().join(".horon").join("memory.toml"),
+        "[memory]\nbackend = \"mnemopi\"\n",
+    )
+    .unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new_with_working_dir(provider.clone(), Some(project.path())).await;
+    let agent = new_agent(provider, registry.clone(), project.path(), None);
+
+    assert_eq!(
+        agent.effective_memory_backend(),
+        MemoryBackendKind::Off,
+        "an untrusted project pin changes nothing"
+    );
+    let names = agent.tool_names().await;
+    assert!(!names.iter().any(|name| name == "recall"), "{names:?}");
+
+    let ctx = tool_ctx(agent.session_id(), project.path().to_path_buf());
+    let err = registry
+        .execute("recall", json!({ "query": "anything" }), ctx)
+        .await
+        .expect_err("an untrusted project pin must not reach the backend");
+    let message = err.to_string();
+    assert!(
+        message.contains("not allowed") || message.contains("disabled"),
+        "{message}"
+    );
+}
+
+/// A resubscribe can point one session at another project. Before the next
+/// turn, the backend, advertised tools, registered policy, and the project that
+/// tool calls resolve must all follow the new directory.
+#[tokio::test]
+async fn resubscribe_working_dir_change_moves_the_memory_surface() {
+    let _env = IsolatedEnv::new(&[("HORON_AGENT_WORKSPACE_TRUST", Some("trust"))]);
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    write_project_memory_pin(first.path(), "wiki");
+    write_project_memory_pin(second.path(), "mnemopi");
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new_with_working_dir(provider.clone(), Some(first.path())).await;
+    let mut agent = new_agent(provider, registry.clone(), first.path(), None);
+
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Wiki);
+    assert!(agent.tool_names().await.iter().any(|name| name == "memory"));
+
+    agent
+        .apply_working_dir_change(second.path().to_str().expect("utf-8 project path"))
+        .await;
+
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Mnemopi);
+    let names = agent.tool_names().await;
+    assert!(names.iter().any(|name| name == "recall"), "{names:?}");
+    assert!(!names.iter().any(|name| name == "memory"), "{names:?}");
+    let routed = horon_agent_app_core::memory_backends::session_context_for_tool(agent.session_id(), None, None);
+    assert_eq!(
+        routed.working_dir.as_deref(),
+        second.path().to_str(),
+        "tool calls must resolve the new project"
+    );
+
+    let ctx = tool_ctx(agent.session_id(), second.path().to_path_buf());
+    let err = registry
+        .execute("memory", json!({ "query": "anything" }), ctx.clone())
+        .await
+        .expect_err("the wiki tool is denied in the new project");
+    let message = err.to_string();
+    assert!(
+        message.contains("not allowed") || message.contains("disabled"),
+        "{message}"
+    );
+    registry
+        .execute("recall", json!({ "query": "anything" }), ctx)
+        .await
+        .expect("the new project's pin admits recall");
+}
+
+/// `horon-agent run` builds its session before it knows the project directory.
+/// After setup the command adopts the shell's directory; that adoption alone
+/// must bring in the trusted pin before the first turn.
+#[tokio::test]
+async fn one_shot_session_adopts_the_shell_project_pin_before_the_turn() {
+    let _env = IsolatedEnv::new(&[("HORON_AGENT_WORKSPACE_TRUST", Some("trust"))]);
+    let project = tempfile::tempdir().unwrap();
+    write_project_memory_pin(project.path(), "mnemopi");
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new_with_working_dir(provider.clone(), Some(project.path())).await;
+    let mut agent = Agent::new(provider, registry.clone());
+    assert_eq!(
+        agent.effective_memory_backend(),
+        MemoryBackendKind::Off,
+        "a session built without a directory has not seen the project yet"
+    );
+
+    // The one-shot command's post-setup step.
+    agent
+        .apply_working_dir_change(project.path().to_str().expect("utf-8 project path"))
+        .await;
+
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Mnemopi);
+    let names = agent.tool_names().await;
+    assert!(names.iter().any(|name| name == "recall"), "{names:?}");
+    assert!(!names.iter().any(|name| name == "memory"), "{names:?}");
+    let ctx = tool_ctx(agent.session_id(), project.path().to_path_buf());
+    registry
+        .execute("recall", json!({ "query": "anything" }), ctx)
+        .await
+        .expect("the adopted project's pin admits recall");
+}
+
+/// `/memory on` on a fresh home must choose a backend that is actually on.
+#[tokio::test]
+async fn memory_on_selects_a_real_backend_on_a_fresh_home() {
+    let _env = IsolatedEnv::new(&[]);
+    let project = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new_with_working_dir(provider.clone(), Some(project.path())).await;
+    let mut agent = new_agent(provider, registry, project.path(), None);
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Off);
+
+    let (data, message) = agent.handle_memory_command(&["on".into()]).await.unwrap();
+    assert_eq!(data["enabled"], true, "{data}");
+    assert_eq!(data["backend"], "wiki", "{data}");
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Wiki);
+    assert!(message.contains("backend: wiki"), "{message}");
+    let names = agent.tool_names().await;
+    assert!(names.iter().any(|name| name == "memory"), "{names:?}");
+}
+
+/// An explicit backend off is not a forgotten selection: enabling restores it.
+#[tokio::test]
+async fn explicit_backend_off_then_on_restores_the_selection() {
+    let _env = IsolatedEnv::new(&[]);
+    let project = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new_with_working_dir(provider.clone(), Some(project.path())).await;
+    let mut agent = new_agent(provider, registry, project.path(), None);
+
+    agent
+        .handle_memory_command(&["backend".into(), "mnemopi".into()])
+        .await
+        .unwrap();
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Mnemopi);
+    agent
+        .handle_memory_command(&["backend".into(), "off".into()])
+        .await
+        .unwrap();
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Off);
+
+    let (data, _) = agent.handle_memory_command(&["on".into()]).await.unwrap();
+    assert_eq!(data["backend"], "mnemopi", "{data}");
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Mnemopi);
+    let names = agent.tool_names().await;
+    assert!(names.iter().any(|name| name == "recall"), "{names:?}");
+}
+
+/// A config that names off explicitly still yields a real backend when the
+/// operator enables memory: the fallback policy is wiki. Toggle-on covers the
+/// same path the client feature toggle uses.
+#[tokio::test]
+async fn config_memory_off_then_toggle_on_selects_the_policy_fallback() {
+    let env = IsolatedEnv::new(&[]);
+    env.write_config("[memory]\nbackend = \"off\"\n");
+    let project = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new_with_working_dir(provider.clone(), Some(project.path())).await;
+    let mut agent = new_agent(provider, registry, project.path(), None);
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Off);
+
+    agent.handle_memory_command(&["off".into()]).await.unwrap();
+    let (data, _) = agent.handle_memory_command(&["toggle".into()]).await.unwrap();
+    assert_eq!(data["enabled"], true, "{data}");
+    assert_eq!(data["backend"], "wiki", "{data}");
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Wiki);
+}
+
+/// Moving to another project flushes the unwritten turns to the old project's
+/// bank; the new project must not recall that conversation.
+#[tokio::test]
+async fn working_dir_change_flushes_the_old_project_and_keeps_it_out_of_the_new_one() {
+    let env = IsolatedEnv::new(&[]);
+    // Local-only mnemopi: the close flush consolidates, so keep it off the LLM
+    // and the embedding model.
+    env.write_config("[memory]\nbackend = \"mnemopi\"\n\n[mnemopi]\nllm_mode = \"none\"\nno_embeddings = true\n");
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join("old-project");
+    let new = root.path().join("new-project");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::create_dir_all(&new).unwrap();
+
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new_with_working_dir(provider.clone(), Some(&old)).await;
+    let mut agent = new_agent(provider, registry.clone(), &old, None);
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Mnemopi);
+    agent
+        .run_once("Remember the deployment marker KOALA-7731 for this project.")
+        .await
+        .expect("the stub provider completes the turn");
+
+    agent
+        .apply_working_dir_change(new.to_str().expect("utf-8 project path"))
+        .await;
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Mnemopi);
+
+    // The old project's bank received the turn during the switch.
+    let old_provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let old_registry = Registry::new_with_working_dir(old_provider.clone(), Some(&old)).await;
+    let old_agent = new_agent(old_provider, old_registry.clone(), &old, None);
+    let old_hits = old_registry
+        .execute(
+            "recall",
+            json!({ "query": "KOALA-7731 deployment marker" }),
+            tool_ctx(old_agent.session_id(), old.clone()),
+        )
+        .await
+        .expect("old project recall");
+    assert!(old_hits.output.contains("KOALA-7731"), "{}", old_hits.output);
+
+    // The new project never received the earlier conversation.
+    let new_hits = registry
+        .execute(
+            "recall",
+            json!({ "query": "KOALA-7731 deployment marker" }),
+            tool_ctx(agent.session_id(), new.clone()),
+        )
+        .await
+        .expect("new project recall");
+    assert!(!new_hits.output.contains("KOALA-7731"), "{}", new_hits.output);
+}
+
+/// Memory off/on spans and project moves land on the session at the same
+/// history positions the retention cursors use, so a summarizer can drop the
+/// off span and keep each project's turns apart.
+#[tokio::test]
+async fn memory_off_on_and_project_moves_are_recorded_as_session_epochs() {
+    let _env = IsolatedEnv::new(&[("HORON_AGENT_MEMORY_BACKEND", Some("wiki"))]);
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first-project");
+    let second = root.path().join("second-project");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new_with_working_dir(provider.clone(), Some(&first)).await;
+    let mut agent = new_agent(provider, registry, &first, None);
+    let session_id = agent.session_id().to_string();
+    agent.run_once("first turn before memory is turned off").await.unwrap();
+    agent.handle_memory_command(&["off".into()]).await.unwrap();
+    agent.run_once("turn while memory is off").await.unwrap();
+    agent.handle_memory_command(&["on".into()]).await.unwrap();
+    agent
+        .apply_working_dir_change(second.to_str().expect("utf-8 second project"))
+        .await;
+    agent.run_once("turn in the second project").await.unwrap();
+    agent.mark_closed();
+
+    let session = Session::load(&session_id).expect("load saved session");
+    let epochs = session.working_dir_epochs();
+    assert_eq!(epochs.len(), 2, "{epochs:?}");
+    assert_eq!(epochs[0].dir.as_str(), first.to_str().unwrap());
+    assert_eq!(epochs[0].start_position, 0);
+    assert_eq!(epochs[1].dir.as_str(), second.to_str().unwrap());
+    assert!(epochs[1].start_position > epochs[0].start_position, "{epochs:?}");
+    assert_eq!(session.working_dir_at(0), Some(first.to_str().unwrap()));
+    assert_eq!(
+        session.working_dir_at(epochs[1].start_position),
+        Some(second.to_str().unwrap())
+    );
+
+    let ranges = session.memory_off_ranges();
+    assert_eq!(ranges.len(), 1, "{ranges:?}");
+    let off = &ranges[0];
+    let on_at = off.end_position.expect("the on transition closes the off span");
+    assert!(off.start_position < on_at, "{ranges:?}");
+    assert!(!session.memory_on_at(off.start_position), "{ranges:?}");
+    assert!(!session.memory_on_at(on_at - 1), "{ranges:?}");
+    assert!(session.memory_on_at(on_at), "{ranges:?}");
+
+    // Recovering through the public restore path records the restart boundary
+    // without inventing a new epoch or span, so save -> load keeps the same
+    // contract a restart sees.
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new_with_working_dir(provider.clone(), Some(&second)).await;
+    let mut resumed = Agent::new(provider, registry);
+    resumed.restore_session(&session_id).expect("restore saved session");
+    resumed.mark_closed();
+    let resumed_session = Session::load(&session_id).expect("reload restored session");
+    assert_eq!(resumed_session.working_dir_epochs().len(), 2, "{resumed_session:?}");
+    assert_eq!(resumed_session.memory_off_ranges().len(), 1, "{resumed_session:?}");
 }

@@ -1084,3 +1084,48 @@ fn store_error_wire_detail_is_stable_and_omits_empty_details() {
     assert_eq!(io.category, StoreErrorCategory::Internal);
     assert!(!plain.to_string().contains("ok"));
 }
+
+#[test]
+fn memory_epoch_metadata_is_optional_omitted_when_empty_and_round_trips() {
+    // A record written before the fields existed reads with empty lists.
+    let mut old = serde_json::to_value(metadata()).expect("metadata json");
+    let object = old.as_object_mut().expect("metadata object");
+    object.remove("memory_off_ranges");
+    object.remove("working_dir_epochs");
+    let decoded: SessionMetadata = serde_json::from_value(old).expect("old metadata decodes");
+    assert!(decoded.memory_off_ranges.is_empty());
+    assert!(decoded.working_dir_epochs.is_empty());
+
+    // Empty lists are omitted, so an untouched session writes the same bytes as
+    // before the fields existed.
+    let encoded = serde_json::to_value(metadata()).expect("metadata json");
+    let object = encoded.as_object().expect("metadata object");
+    assert!(!object.contains_key("memory_off_ranges"));
+    assert!(!object.contains_key("working_dir_epochs"));
+
+    // Recorded epochs survive a write and read.
+    let mut recorded = metadata();
+    recorded.memory_off_ranges.push(MemoryOffRange {
+        start_position: 2,
+        end_position: Some(5),
+    });
+    recorded.memory_off_ranges.push(MemoryOffRange {
+        start_position: 9,
+        end_position: None,
+    });
+    recorded.working_dir_epochs.push(WorkingDirEpoch {
+        dir: "/one".to_string(),
+        start_position: 0,
+    });
+    recorded.working_dir_epochs.push(WorkingDirEpoch {
+        dir: "/two".to_string(),
+        start_position: 6,
+    });
+    let encoded = serde_json::to_value(&recorded).expect("metadata json");
+    let decoded: SessionMetadata = serde_json::from_value(encoded).expect("metadata decodes");
+    assert_eq!(decoded, recorded);
+    assert!(decoded.memory_off_ranges[0].contains(4));
+    assert!(!decoded.memory_off_ranges[0].contains(5));
+    assert!(decoded.memory_off_ranges[1].is_open());
+    assert_eq!(decoded.working_dir_epochs[1].dir, "/two");
+}

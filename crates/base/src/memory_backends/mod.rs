@@ -28,24 +28,26 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default)]
 struct SessionMemoryState {
     started: bool,
+    pending_flush: Option<tokio::sync::oneshot::Receiver<()>>,
     first_turn_recall_done: bool,
+    selected_mid_session: bool,
     first_turn_recall_block: Option<String>,
     recalled_ids: HashSet<String>,
     pending_recall_changes: Vec<String>,
-    user_turns_since_retain: usize,
-    last_retained_message_count: usize,
+    retention: std::sync::Arc<tokio::sync::Mutex<retention::Cursor>>,
     cached_mental_models: Vec<hindsight::client::MentalModelRecord>,
     mental_models_loaded: bool,
-    last_injected_payload: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct SessionKey {
     horon_home: PathBuf,
     session_id: String,
+    backend: MemoryBackendKind,
+    working_dir: Option<String>,
 }
 
 static SESSION_STATES: LazyLock<Mutex<HashMap<SessionKey, SessionMemoryState>>> =
@@ -67,8 +69,38 @@ pub fn register_session_context(ctx: SessionMemoryContext) {
 
 /// Remove a closed session's registered memory context.
 pub fn unregister_session_context(session_id: &str) {
-    if let Ok(mut map) = SESSION_CONTEXTS.lock() {
-        map.remove(session_id);
+    let ctx = SESSION_CONTEXTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(session_id);
+    if let Some(ctx) = ctx
+        && ctx.effective_backend(crate::config::config()) == MemoryBackendKind::Sharpshooter
+    {
+        sharpshooter::end_session(
+            &ProjectIdentity::from_working_dir(ctx.working_dir.as_deref()),
+            session_id,
+        );
+    }
+    if let Ok(mut aliases) = SUBAGENT_ALIASES.lock() {
+        aliases.retain(|child, parent| child != session_id && parent != session_id);
+    }
+    let home = crate::storage::horon_agent_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if let Ok(mut states) = SESSION_STATES.lock() {
+        states.retain(|key, _| key.session_id != session_id || key.horon_home != home);
+    }
+}
+
+/// Begin a new backend selection at the current end of the conversation. Earlier
+/// turns may have been entered while memory was off or while using another store.
+pub fn reset_session_memory(ctx: &SessionMemoryContext, config: &Config, position: usize) {
+    let backend = ctx.effective_backend(config);
+    let key = session_key_for(ctx, backend);
+    let mut states = SESSION_STATES.lock().unwrap_or_else(|p| p.into_inner());
+    states.retain(|k, _| k.session_id != key.session_id || k.horon_home != key.horon_home);
+    if backend.is_pluggable() {
+        let state = states.entry(key).or_default();
+        state.selected_mid_session = true;
+        state.retention = std::sync::Arc::new(tokio::sync::Mutex::new(retention::Cursor::after(position)));
     }
 }
 
@@ -108,12 +140,14 @@ pub fn session_context_for_tool(
     }
 }
 
-fn session_key_for(ctx: &SessionMemoryContext) -> SessionKey {
+fn session_key_for(ctx: &SessionMemoryContext, backend: MemoryBackendKind) -> SessionKey {
     let horon_home = crate::storage::horon_agent_dir().unwrap_or_else(|_| PathBuf::from("."));
     let effective = resolve_root_session_id(ctx.effective_session_id());
     SessionKey {
         horon_home,
         session_id: effective,
+        backend,
+        working_dir: ctx.working_dir.clone(),
     }
 }
 
@@ -149,7 +183,10 @@ pub fn start_session(ctx: &SessionMemoryContext, config: &Config) {
         return;
     }
     let backend = ctx.effective_backend(config);
-    let key = session_key_for(ctx);
+    let key = session_key_for(ctx, backend);
+    if !backend.is_pluggable() || ctx.ephemeral {
+        return;
+    }
     let already_started = {
         let mut map = SESSION_STATES.lock().unwrap_or_else(|p| p.into_inner());
         let state = map.entry(key.clone()).or_default();
@@ -160,7 +197,7 @@ pub fn start_session(ctx: &SessionMemoryContext, config: &Config) {
             false
         }
     };
-    if already_started || ctx.ephemeral {
+    if already_started {
         return;
     }
     let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
@@ -189,8 +226,8 @@ pub fn start_session(ctx: &SessionMemoryContext, config: &Config) {
                 handle.spawn(async move {
                     if let Ok(models) = hindsight::bootstrap_session(&identity, &cfg).await
                         && let Ok(mut map) = SESSION_STATES.lock()
+                        && let Some(state) = map.get_mut(&key)
                     {
-                        let state = map.entry(key).or_default();
                         state.cached_mental_models = models;
                         state.mental_models_loaded = true;
                     }
@@ -207,8 +244,8 @@ pub fn start_session(ctx: &SessionMemoryContext, config: &Config) {
 pub fn build_developer_instructions(ctx: &SessionMemoryContext, config: &Config) -> Option<String> {
     let backend = ctx.effective_backend(config);
     let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
-    let key = session_key_for(ctx);
-    let payload = match backend {
+    let key = session_key_for(ctx, backend);
+    match backend {
         MemoryBackendKind::Off | MemoryBackendKind::Wiki => None,
         MemoryBackendKind::Sharpshooter => sharpshooter::build_developer_instructions(&identity, &config.sharpshooter),
         MemoryBackendKind::Local => local::build_developer_instructions(&identity, &config.memories),
@@ -238,11 +275,7 @@ pub fn build_developer_instructions(ctx: &SessionMemoryContext, config: &Config)
             }
             Some(out)
         }
-    };
-    if let Ok(mut map) = SESSION_STATES.lock() {
-        map.entry(key).or_default().last_injected_payload = payload.clone();
     }
-    payload
 }
 
 /// Execute first-turn auto-recall (pinned for prompt cache stability) and drain any
@@ -254,13 +287,29 @@ pub async fn prepare_turn_memory(
     config: &Config,
     user_query: &str,
 ) -> (Option<(String, usize, Vec<String>)>, Option<String>) {
-    let backend = ctx.effective_backend(config);
-    let key = session_key_for(ctx);
+    prepare_turn_memory_with_context(ctx, config, user_query, |_| None).await
+}
 
-    let pending_reminder = {
+/// Build optional history only for the first recall, after checking backend and session policy.
+pub async fn prepare_turn_memory_with_context(
+    ctx: &SessionMemoryContext,
+    config: &Config,
+    user_query: &str,
+    recent_context: impl FnOnce(usize) -> Option<String>,
+) -> (Option<(String, usize, Vec<String>)>, Option<String>) {
+    let backend = ctx.effective_backend(config);
+    let key = session_key_for(ctx, backend);
+
+    if ctx.is_subagent()
+        || ctx.ephemeral
+        || !matches!(backend, MemoryBackendKind::Mnemopi | MemoryBackendKind::Hindsight)
+    {
+        return (None, None);
+    }
+    let (pending_reminder, done, switched) = {
         let mut map = SESSION_STATES.lock().unwrap_or_else(|p| p.into_inner());
         let state = map.entry(key.clone()).or_default();
-        if state.pending_recall_changes.is_empty() {
+        let reminder = if state.pending_recall_changes.is_empty() {
             None
         } else {
             let notices = std::mem::take(&mut state.pending_recall_changes);
@@ -268,22 +317,26 @@ pub async fn prepare_turn_memory(
                 "<memory-recall-changes>\nPreviously recalled memories were modified during this session:\n{}\n</memory-recall-changes>",
                 notices.join("\n")
             ))
-        }
+        };
+        (reminder, state.first_turn_recall_done, state.selected_mid_session)
     };
-
-    if ctx.is_subagent() {
+    if done {
         return (None, pending_reminder);
     }
-
-    let already_recalled = match SESSION_STATES.lock() {
-        Ok(map) => map.get(&key).map(|s| s.first_turn_recall_done).unwrap_or(false),
-        Err(_) => false,
+    let context_turns = match backend {
+        MemoryBackendKind::Mnemopi if config.mnemopi.auto_recall => config.mnemopi.recall_context_turns,
+        MemoryBackendKind::Hindsight if config.hindsight.auto_recall => config.hindsight.recall_context_turns,
+        _ => return (None, pending_reminder),
     };
-    if already_recalled {
-        return (None, pending_reminder);
-    }
+    let history = if !switched && context_turns > 1 {
+        recent_context(context_turns)
+    } else {
+        None
+    };
+    let user_query = history.as_deref().unwrap_or(user_query);
 
     let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
+    let mut recall_succeeded = false;
     let recalled = match backend {
         MemoryBackendKind::Mnemopi if config.mnemopi.auto_recall => {
             if let Ok(banks) = mnemopi::schema::ResolvedMnemopiBanks::resolve(&identity, &config.mnemopi) {
@@ -292,6 +345,7 @@ pub async fn prepare_turn_memory(
                     mnemopi::recall::recall(&banks, &config.mnemopi, ctx.effective_session_id(), user_query, None),
                 )
                 .await;
+                recall_succeeded = matches!(&res, Ok(Ok(_)));
                 if let Ok(Ok(hits)) = res
                     && let Some(block) =
                         mnemopi::format_recalled_memories_block(&hits, config.mnemopi.injection_token_limit)
@@ -329,6 +383,7 @@ pub async fn prepare_turn_memory(
                 hindsight::recall(&identity, &config.hindsight, user_query),
             )
             .await;
+            recall_succeeded = matches!(&res, Ok(Ok(_)));
             if let Ok(Ok(hits)) = res
                 && let Some(block) = hindsight::format_recalled_memories_block(&hits)
             {
@@ -341,9 +396,10 @@ pub async fn prepare_turn_memory(
         _ => None,
     };
 
-    if matches!(backend, MemoryBackendKind::Mnemopi | MemoryBackendKind::Hindsight) {
-        let mut map = SESSION_STATES.lock().unwrap_or_else(|p| p.into_inner());
-        let state = map.entry(key).or_default();
+    if recall_succeeded
+        && let Ok(mut map) = SESSION_STATES.lock()
+        && let Some(state) = map.get_mut(&key)
+    {
         state.first_turn_recall_done = true;
         if let Some((ref block, _, ref ids)) = recalled {
             state.first_turn_recall_block = Some(block.clone());
@@ -357,7 +413,8 @@ pub async fn prepare_turn_memory(
 /// Restore a persisted first-turn recall block (e.g. when resuming a saved session) so
 /// auto-recall does not fire a second time and invalidate the provider prompt cache.
 pub fn seed_persisted_recall(ctx: &SessionMemoryContext, block: String, ids: Vec<String>) {
-    let key = session_key_for(ctx);
+    let backend = ctx.effective_backend(crate::config::config());
+    let key = session_key_for(ctx, backend);
     let mut map = SESSION_STATES.lock().unwrap_or_else(|p| p.into_inner());
     let state = map.entry(key).or_default();
     state.first_turn_recall_done = true;
@@ -373,7 +430,7 @@ pub fn on_user_prompt(
     previous_user: Option<&str>,
     previous_assistant: Option<&str>,
 ) {
-    if ctx.is_subagent() {
+    if ctx.is_subagent() || ctx.ephemeral {
         return;
     }
     if ctx.effective_backend(config) == MemoryBackendKind::Sharpshooter {
@@ -390,126 +447,8 @@ pub fn on_user_prompt(
     }
 }
 
-/// Hook called after each completed assistant turn (drives periodic `auto_retain`).
-pub async fn on_turn_end(ctx: &SessionMemoryContext, config: &Config, transcript_messages: &[(String, String)]) {
-    if ctx.is_subagent() || ctx.ephemeral {
-        return;
-    }
-    let backend = ctx.effective_backend(config);
-    let key = session_key_for(ctx);
-    let (should_retain, since_idx) = {
-        let mut map = SESSION_STATES.lock().unwrap_or_else(|p| p.into_inner());
-        let state = map.entry(key.clone()).or_default();
-        state.user_turns_since_retain = state.user_turns_since_retain.saturating_add(1);
-        let cadence = match backend {
-            MemoryBackendKind::Mnemopi if config.mnemopi.auto_retain => config.mnemopi.retain_every_n_turns.max(1),
-            MemoryBackendKind::Hindsight if config.hindsight.auto_retain => {
-                config.hindsight.retain_every_n_turns.max(1)
-            }
-            _ => return,
-        };
-        if state.user_turns_since_retain >= cadence {
-            state.user_turns_since_retain = 0;
-            let start = state.last_retained_message_count.min(transcript_messages.len());
-            state.last_retained_message_count = transcript_messages.len();
-            (true, start)
-        } else {
-            (false, 0)
-        }
-    };
-    if !should_retain {
-        return;
-    }
-    retain_transcript_slice(ctx, config, &transcript_messages[since_idx..]).await;
-}
-
-/// Hook called before compaction or at session end to flush any unretained turns.
-pub async fn on_session_end_or_compaction(
-    ctx: &SessionMemoryContext,
-    config: &Config,
-    transcript_messages: &[(String, String)],
-) {
-    if ctx.is_subagent() || ctx.ephemeral {
-        return;
-    }
-    let backend = ctx.effective_backend(config);
-    let key = session_key_for(ctx);
-    let slice_start = {
-        let mut map = SESSION_STATES.lock().unwrap_or_else(|p| p.into_inner());
-        let state = map.entry(key).or_default();
-        let start = state.last_retained_message_count.min(transcript_messages.len());
-        state.last_retained_message_count = transcript_messages.len();
-        state.user_turns_since_retain = 0;
-        start
-    };
-    match backend {
-        MemoryBackendKind::Mnemopi if config.mnemopi.auto_retain => {
-            retain_transcript_slice(ctx, config, &transcript_messages[slice_start..]).await;
-            let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
-            if let Ok(banks) = mnemopi::schema::ResolvedMnemopiBanks::resolve(&identity, &config.mnemopi)
-                && let Err(err) = mnemopi::consolidate::run_sleep_consolidation(&banks, &config.mnemopi).await
-            {
-                crate::logging::debug(&format!("mnemopi::session_end consolidation failed: {err}"));
-            }
-        }
-        MemoryBackendKind::Hindsight if config.hindsight.auto_retain => {
-            retain_transcript_slice(ctx, config, &transcript_messages[slice_start..]).await;
-            let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
-            if let Err(err) = hindsight::flush_for_clear(&identity, &config.hindsight).await {
-                crate::logging::debug(&format!("hindsight::session_end flush failed: {err}"));
-            }
-        }
-        _ => {}
-    }
-}
-
-async fn retain_transcript_slice(ctx: &SessionMemoryContext, config: &Config, slice: &[(String, String)]) {
-    if slice.is_empty() {
-        return;
-    }
-    let mut text = String::new();
-    for (role, body) in slice {
-        let clean = redact::strip_memory_protocol_tags(body);
-        if !clean.is_empty() {
-            text.push_str(&format!("{role}: {clean}\n\n"));
-        }
-    }
-    if text.trim().is_empty() {
-        return;
-    }
-    let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
-    match ctx.effective_backend(config) {
-        MemoryBackendKind::Mnemopi => {
-            if let Ok(banks) = mnemopi::schema::ResolvedMnemopiBanks::resolve(&identity, &config.mnemopi) {
-                let item = RetainItem {
-                    content: text,
-                    context: Some("auto_retain".to_string()),
-                    tags: vec!["conversation".to_string()],
-                    scope: None,
-                    veracity: Some("stated".to_string()),
-                };
-                if let Err(err) =
-                    mnemopi::store::retain_items(&banks, &config.mnemopi, ctx.effective_session_id(), &[item], 0).await
-                {
-                    crate::logging::debug(&format!("mnemopi::auto_retain failed: {err}"));
-                }
-            }
-        }
-        MemoryBackendKind::Hindsight => {
-            let item = RetainItem {
-                content: text,
-                context: Some(config.hindsight.retain_context.clone()),
-                tags: config.hindsight.conversation_tags.clone(),
-                scope: None,
-                veracity: None,
-            };
-            if let Err(err) = hindsight::retain_items(&identity, &config.hindsight, &[item]).await {
-                crate::logging::debug(&format!("hindsight::auto_retain failed: {err}"));
-            }
-        }
-        _ => {}
-    }
-}
+mod retention;
+pub use retention::{RetentionEntry, on_session_end_or_compaction, on_turn_end, pending_session_flush};
 
 /// Tool dispatch: `retain`.
 pub async fn tool_retain(
@@ -602,7 +541,7 @@ pub async fn tool_memory_edit(
     let mut outcome = mnemopi::store::edit_memory(&banks, &config.mnemopi, ctx.effective_session_id(), req).await?;
 
     if outcome.status == "ok" {
-        let key = session_key_for(ctx);
+        let key = session_key_for(ctx, backend);
         if let Ok(mut map) = SESSION_STATES.lock()
             && let Some(state) = map.get_mut(&key)
             && state.recalled_ids.contains(id)
@@ -616,7 +555,7 @@ pub async fn tool_memory_edit(
     Ok(outcome)
 }
 
-/// Tool dispatch: `learn` lesson persistence for `local`, `mnemopi`, and `hindsight`.
+/// Store a lesson in the active searchable memory backend.
 pub async fn tool_learn_lesson(
     ctx: &SessionMemoryContext,
     config: &Config,
@@ -625,16 +564,7 @@ pub async fn tool_learn_lesson(
     scope: Option<&str>,
 ) -> Result<serde_json::Value> {
     let backend = ctx.effective_backend(config);
-    let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
     match backend {
-        MemoryBackendKind::Local => {
-            let (path, count) = local::record_learned_lesson(&identity, lesson, context)?;
-            Ok(json!({
-                "backend": "local",
-                "path": path,
-                "learned_entries": count,
-            }))
-        }
         MemoryBackendKind::Mnemopi => {
             let item = RetainItem {
                 content: lesson.to_string(),
@@ -690,7 +620,7 @@ pub async fn handle_slash_command(
 ) -> Result<MemoryCommandReply> {
     let backend = ctx.effective_backend(config);
     let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
-    let key = session_key_for(ctx);
+    let key = session_key_for(ctx, backend);
     let cmd = args
         .first()
         .map(|s| s.trim().to_ascii_lowercase())
@@ -698,10 +628,7 @@ pub async fn handle_slash_command(
 
     match cmd.as_str() {
         "view" => {
-            let payload = build_developer_instructions(ctx, config).or_else(|| match SESSION_STATES.lock() {
-                Ok(m) => m.get(&key).and_then(|s| s.last_injected_payload.clone()),
-                Err(_) => None,
-            });
+            let payload = build_developer_instructions(ctx, config);
             match payload.filter(|p| !p.trim().is_empty()) {
                 Some(text) => Ok(MemoryCommandReply::ok(
                     json!({ "backend": backend.as_str(), "payload": text }),
@@ -752,15 +679,16 @@ pub async fn handle_slash_command(
             )),
         },
         "sync" | "enqueue" | "rebuild" => {
-            let is_rebuild = cmd == "rebuild";
             match backend {
                 MemoryBackendKind::Off => Ok(MemoryCommandReply::ok(
                     json!({ "backend": "off" }),
                     "Memory backend is off — there is nothing to sync.",
                 )),
                 MemoryBackendKind::Sharpshooter => sharpshooter::sync_now(&identity, &config.sharpshooter).await,
+                // Every public Local command schedules the next start; only the
+                // internal verification path runs the pipeline immediately.
                 MemoryBackendKind::Local => {
-                    local::sync_now(&identity, &config.memories, Some(&ctx.session_id), is_rebuild).await
+                    local::sync_now(&identity, &config.memories, Some(&ctx.session_id), false).await
                 }
                 MemoryBackendKind::Mnemopi => {
                     mnemopi::sync_now(
@@ -788,25 +716,11 @@ pub async fn handle_slash_command(
                 MemoryBackendKind::Sharpshooter => sharpshooter::clear(&identity)?,
                 MemoryBackendKind::Local => local::clear(&identity)?,
                 MemoryBackendKind::Mnemopi => mnemopi::clear(&identity, &config.mnemopi)?,
-                MemoryBackendKind::Hindsight => {
-                    let drain_sent = match hindsight::flush_for_clear(&identity, &config.hindsight).await {
-                        Ok(d) => d.sent,
-                        Err(err) => {
-                            crate::logging::warn(&format!("hindsight::clear outbox flush failed: {err}"));
-                            0
-                        }
-                    };
-                    MemoryCommandReply::ok(
-                        json!({
-                            "backend": "hindsight",
-                            "local_cache_cleared": true,
-                            "remote_bank_preserved": true,
-                            "outbox_flushed": drain_sent,
-                        }),
-                        "Flushed pending Hindsight outbox and cleared local session memory cache (remote bank preserved).",
-                    )
-                    .with_refresh()
-                }
+                MemoryBackendKind::Hindsight => MemoryCommandReply::ok(
+                    json!({ "backend": "hindsight", "local_cache_cleared": true, "remote_bank_preserved": true }),
+                    "Cleared this session's Hindsight cache. The remote bank and pending writes are preserved.",
+                )
+                .with_refresh(),
                 MemoryBackendKind::Wiki => {
                     crate::memory::clear_pending_memory(&ctx.session_id);
                     crate::memory::clear_injected_memories(&ctx.session_id);
@@ -817,8 +731,14 @@ pub async fn handle_slash_command(
                     .with_refresh()
                 }
             };
-            if let Ok(mut map) = SESSION_STATES.lock() {
-                map.remove(&key);
+            if let Ok(mut map) = SESSION_STATES.lock()
+                && let Some(state) = map.get_mut(&key)
+            {
+                state.first_turn_recall_block = None;
+                state.first_turn_recall_done = true;
+                state.recalled_ids.clear();
+                state.pending_recall_changes.clear();
+                state.cached_mental_models.clear();
             }
             Ok(reply)
         }

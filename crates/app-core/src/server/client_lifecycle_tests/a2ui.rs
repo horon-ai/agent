@@ -268,6 +268,7 @@ async fn socket_subscribe_a2ui_round_trip_and_invalid_event_rejection() {
             history_message_ids: false,
             a2ui: Some(A2uiSessionCapabilities::default()),
             fresh_session: false,
+            memory_protocol_mode: None,
         })
         .unwrap(),
     )

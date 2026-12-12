@@ -59,6 +59,7 @@ fn subscribe(target: &str) -> Request {
         history_message_ids: false,
         a2ui: None,
         fresh_session: false,
+        memory_protocol_mode: None,
     }
 }
 

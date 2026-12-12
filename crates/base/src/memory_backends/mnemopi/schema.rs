@@ -127,6 +127,7 @@ pub fn open_beam_db(path: &Path) -> Result<Connection> {
             tier TEXT NOT NULL DEFAULT 'TIER1',
             access_count INTEGER NOT NULL DEFAULT 0,
             invalidated_at TEXT,
+            source_working_id TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
@@ -140,6 +141,7 @@ pub fn open_beam_db(path: &Path) -> Result<Connection> {
             content TEXT NOT NULL,
             veracity TEXT NOT NULL DEFAULT 'inferred',
             source_episode_id TEXT,
+            invalidated_at TEXT,
             created_at TEXT NOT NULL
         );
 
@@ -255,5 +257,100 @@ pub fn open_beam_db(path: &Path) -> Result<Connection> {
         );
         "#,
     )?;
+    migrate_provenance(&conn)?;
     Ok(conn)
+}
+
+/// Provenance schema version stored in `PRAGMA user_version`.
+const PROVENANCE_VERSION: i64 = 1;
+
+fn migrate_provenance(conn: &Connection) -> Result<()> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version >= PROVENANCE_VERSION {
+        return Ok(());
+    }
+    ensure_column(
+        conn,
+        "episodic_memory",
+        "source_working_id",
+        "ALTER TABLE episodic_memory ADD COLUMN source_working_id TEXT",
+    )?;
+    ensure_column(
+        conn,
+        "facts",
+        "invalidated_at",
+        "ALTER TABLE facts ADD COLUMN invalidated_at TEXT",
+    )?;
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_episodic_source_working ON episodic_memory(source_working_id);",
+    )?;
+    // Rows written before this column carry no source link. Recover one only when the mapping is
+    // unambiguous: exactly one promoted working row and one episode share the
+    // same bank and content. A guessed link would let one project's edit or
+    // delete reach another project's memory.
+    conn.execute_batch(
+        r#"
+        UPDATE episodic_memory AS e
+        SET source_working_id = (
+            SELECT w.id FROM working_memory AS w
+            WHERE w.bank = e.bank
+              AND w.content = e.content
+              AND w.promoted_at IS NOT NULL
+            LIMIT 1
+        )
+        WHERE e.source_working_id IS NULL
+          AND (
+            SELECT COUNT(*) FROM working_memory AS w
+            WHERE w.bank = e.bank AND w.content = e.content AND w.promoted_at IS NOT NULL
+          ) = 1
+          AND (
+            SELECT COUNT(*) FROM episodic_memory AS e2
+            WHERE e2.bank = e.bank AND e2.content = e.content
+          ) = 1;
+
+        -- Pre-provenance extraction pinned every fact to the batch's first
+        -- episode, so an existing link is trusted only when the cited episode
+        -- actually states the fact's subject, predicate and object.
+        UPDATE facts SET source_episode_id = NULL
+        WHERE source_episode_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM episodic_memory AS ep
+            WHERE ep.id = facts.source_episode_id
+              AND instr(lower(ep.content), lower(facts.subject)) > 0
+              AND instr(lower(ep.content), lower(facts.predicate)) > 0
+              AND instr(lower(ep.content), lower(facts.object)) > 0
+          );
+        "#,
+    )?;
+    conn.pragma_update(None, "user_version", PROVENANCE_VERSION)?;
+    Ok(())
+}
+
+/// Add a column to a table created before it existed. Another process may add
+/// it between the check and the `ALTER`, which is not an error.
+fn ensure_column(conn: &Connection, table: &str, column: &str, ddl: &str) -> Result<()> {
+    if column_exists(conn, table, column)? {
+        return Ok(());
+    }
+    match conn.execute(ddl, []) {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            if !column_exists(conn, table, column)? {
+                return Err(err.into());
+            }
+            Ok(())
+        }
+    }
+}
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name.eq_ignore_ascii_case(column) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

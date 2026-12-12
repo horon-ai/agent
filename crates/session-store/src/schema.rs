@@ -15,6 +15,7 @@
 //! ever mutated afterwards. Hydrating a blob produces a separate HydratedEvent
 //! view while the stored canonical bytes and hash stay untouched.
 
+use crate::memory_epochs::{MemoryOffRange, WorkingDirEpoch};
 use std::collections::BTreeMap;
 use std::io::Read;
 
@@ -741,6 +742,12 @@ pub struct SessionMetadata {
     pub autojudge_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_dir: Option<String>,
+    /// History spans excluded because memory was off (empty on older sessions).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memory_off_ranges: Vec<MemoryOffRange>,
+    /// Directories this session's history ran in, oldest first (empty on older sessions).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub working_dir_epochs: Vec<WorkingDirEpoch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub short_name: Option<String>,
     #[serde(default)]

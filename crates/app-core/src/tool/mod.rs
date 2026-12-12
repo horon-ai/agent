@@ -997,6 +997,42 @@ impl Registry {
         registry
     }
 
+    /// Build a registry for a session rooted at `working_dir`.
+    ///
+    /// A trusted `.horon/memory.toml` may pin the memory backend for this
+    /// checkout, so the backend's tools are added here with the same
+    /// directory-aware resolution the session uses. [`Self::new`] has no
+    /// directory and keeps the process configuration alone; the session's
+    /// registered policy still decides which of these tools is reachable.
+    pub async fn new_with_working_dir(provider: Arc<dyn Provider>, working_dir: Option<&std::path::Path>) -> Self {
+        let registry = Self::new(provider).await;
+        let config = crate::config::config();
+        let is_protocol_mode = matches!(
+            std::env::var("HORON_AGENT_PROTOCOL_MODE"),
+            Ok(value) if matches!(value.trim().to_ascii_lowercase().as_str(), "acp" | "rpc")
+        );
+        let memory_context = crate::memory_backends::SessionMemoryContext {
+            session_id: String::new(),
+            parent_session_id: None,
+            working_dir: working_dir.map(|dir| dir.to_string_lossy().into_owned()),
+            is_protocol_mode,
+            memory_enabled: config.features.memory,
+            backend_override: None,
+            ephemeral: false,
+        };
+        registry
+            .sync_memory_backend_tools(memory_context.effective_backend(config), config.autolearn.enabled)
+            .await;
+        registry
+    }
+
+    /// Build a registry for a session whose stored working directory is
+    /// `working_dir`; a trusted `.horon/memory.toml` there may pin the memory
+    /// backend before the first turn.
+    pub async fn for_session(provider: Arc<dyn Provider>, working_dir: Option<&str>) -> Self {
+        Self::new_with_working_dir(provider, working_dir.map(std::path::Path::new)).await
+    }
+
     /// Get all tool definitions for the API
     ///
     /// A tool registered inactive is absent here until its activator turns it
@@ -1212,28 +1248,30 @@ impl Registry {
         crate::logging::info("Memory test mode enabled - using isolated storage");
     }
 
-    /// Synchronize pluggable omp memory backend tools (`retain`, `recall`, `reflect`,
-    /// `memory_edit`, `learn`) registered in this registry when a session selects or
-    /// switches backends at runtime.
+    /// Make the pluggable omp memory backend tools (`retain`, `recall`,
+    /// `reflect`, `memory_edit`, `learn`) this backend supports available to a
+    /// session that selects or switches to it at runtime.
+    ///
+    /// Only inserts. The session's registered allow/deny policy is what gates
+    /// exposure and dispatch, so a tool left here after a switch is unreachable
+    /// for that session, while removing it would also strip the tool from
+    /// another session that shares this registry.
     pub async fn sync_memory_backend_tools(&self, backend: crate::config::MemoryBackendKind, autolearn_enabled: bool) {
         let wanted = backend.agent_tools(autolearn_enabled);
         let mut tools = self.tools.write().await;
-        for name in ["retain", "recall", "reflect", "memory_edit", "learn"] {
-            if wanted.contains(&name) {
-                if !tools.contains_key(name) {
-                    let tool: Arc<dyn Tool> = match name {
-                        "retain" => Arc::new(memory_retain::MemoryRetainTool::new()),
-                        "recall" => Arc::new(memory_recall::MemoryRecallTool::new()),
-                        "reflect" => Arc::new(memory_reflect::MemoryReflectTool::new()),
-                        "memory_edit" => Arc::new(memory_edit::MemoryEditTool::new()),
-                        "learn" => Arc::new(memory_learn::MemoryLearnTool::new()),
-                        _ => continue,
-                    };
-                    tools.insert(name.to_string(), tool);
-                }
-            } else if let Some(previous) = tools.remove(name) {
-                arg_repair::invalidate_tool(&previous);
+        for name in wanted {
+            if tools.contains_key(*name) {
+                continue;
             }
+            let tool: Arc<dyn Tool> = match *name {
+                "retain" => Arc::new(memory_retain::MemoryRetainTool::new()),
+                "recall" => Arc::new(memory_recall::MemoryRecallTool::new()),
+                "reflect" => Arc::new(memory_reflect::MemoryReflectTool::new()),
+                "memory_edit" => Arc::new(memory_edit::MemoryEditTool::new()),
+                "learn" => Arc::new(memory_learn::MemoryLearnTool::new()),
+                _ => continue,
+            };
+            tools.insert((*name).to_string(), tool);
         }
     }
 

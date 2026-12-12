@@ -12,7 +12,7 @@ use super::{
     truncate_detail, update_member_status, update_member_status_with_report,
 };
 use crate::agent::Agent;
-use crate::config::SwarmSpawnMode;
+use crate::config::{MemoryBackendKind, SwarmSpawnMode};
 use crate::protocol::{NotificationType, ServerEvent};
 use crate::provider::Provider;
 use crate::session::Session;
@@ -877,13 +877,13 @@ pub(super) async fn handle_comm_stop(
         remove_session_interrupt_queue(soft_interrupt_queues, &target_session).await;
         remove_background_tool_signal(&target_session);
         if let Ok(mut agent) = agent_arc.try_lock() {
+            // A coordinator stop is a real close: only the effective wiki
+            // backend schedules the wiki extractor, and a pluggable backend's
+            // last unretained turns are written before the entry disappears.
+            let transcript = (agent.effective_memory_backend() == MemoryBackendKind::Wiki)
+                .then(|| agent.build_transcript_for_extraction());
+            agent.flush_memory_before_close().await;
             agent.mark_closed();
-            let memory_enabled = agent.memory_enabled();
-            let transcript = if memory_enabled {
-                Some(agent.build_transcript_for_extraction())
-            } else {
-                None
-            };
             let sid = target_session.clone();
             let working_dir = agent.working_dir().map(|dir| dir.to_string());
             drop(agent);

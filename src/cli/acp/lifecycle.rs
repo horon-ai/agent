@@ -354,6 +354,9 @@ pub(super) fn subscribe_request(
         history_message_ids: false,
         a2ui: None,
         fresh_session: false,
+        // ACP is a protocol transport: the session must resolve memory with
+        // protocol defaults even when this daemon was started interactively.
+        memory_protocol_mode: Some(true),
     }
 }
 

@@ -67,6 +67,18 @@ pub async fn recall(
         if !db_path.exists() {
             continue;
         }
+        // Rows retained while the local model was still preparing have no
+        // vector yet. Now that a query embedding succeeded, index them (bounded,
+        // once per bank) before the search so the same query can find them.
+        if matches!(&embedder, MnemopiEmbedder::LocalStatic { .. })
+            && let Some((model_id, _)) = query_vec.as_ref()
+            && let Err(err) = store::backfill_missing_embeddings(db_path, &embedder, model_id, session_id).await
+        {
+            crate::logging::debug(&format!(
+                "mnemopi::recall: embedding backfill failed for {}: {err}",
+                db_path.display()
+            ));
+        }
         let cache_key = format!("q={query_clipped}|l={max_hits}|p={}", config.polyphonic_recall);
         let bank_hits = if config.enhanced_recall
             && let Some(cached) = store::get_cached_recall(db_path, &cache_key)
@@ -421,7 +433,10 @@ fn collect_fts_facts(
         SELECT m.id, m.content, m.veracity, m.created_at, bm25(fts_facts)
         FROM fts_facts f
         JOIN facts m ON m.id = f.id
+        LEFT JOIN episodic_memory ep ON ep.id = m.source_episode_id
         WHERE fts_facts MATCH ?1
+          AND m.invalidated_at IS NULL
+          AND (m.source_episode_id IS NULL OR ep.invalidated_at IS NULL)
         ORDER BY bm25(fts_facts) ASC
         LIMIT ?2
         "#,

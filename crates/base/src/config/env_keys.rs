@@ -161,6 +161,85 @@ pub(super) const CONFIG_ENV_KEYS: &[&str] = &[
     "XDG_CONFIG_HOME",
 ];
 
+/// Whether one of the documented variables selects a memory backend for this process.
+///
+/// An environment selection outranks every file layer, including a trusted project file, so
+/// the project resolver has to ask the same question the config resolver does.
+pub(crate) fn memory_backend_env_selected() -> bool {
+    ["HORON_AGENT_MEMORY_BACKEND", "OMP_MEMORY_BACKEND"]
+        .into_iter()
+        .find_map(|key| match std::env::var(key) {
+            Ok(value) => MemoryBackendKind::parse(&value),
+            Err(_) => None,
+        })
+        .is_some()
+}
+
+/// Whether this Horon home already holds memory written by an earlier release.
+///
+/// One scan per config generation: the answer only changes when the home or the
+/// config is reloaded, and it is read from `effective_memory_backend` on the
+/// turn path.
+fn existing_wiki_memory_present() -> bool {
+    static SCANS: std::sync::LazyLock<std::sync::Mutex<(u64, std::collections::HashMap<std::path::PathBuf, bool>)>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new((u64::MAX, std::collections::HashMap::new())));
+    let Ok(home) = crate::storage::horon_agent_dir() else {
+        return false;
+    };
+    let generation = super::config_reload_generation();
+    let mut scans = SCANS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if scans.0 != generation {
+        scans.0 = generation;
+        scans.1.clear();
+    }
+    if let Some(present) = scans.1.get(&home) {
+        return *present;
+    }
+    let present = wiki_store_present(&home);
+    scans.1.insert(home, present);
+    present
+}
+
+fn wiki_store_present(home: &std::path::Path) -> bool {
+    let root = home.join("memory");
+    if !root.is_dir() {
+        return false;
+    }
+    // Derived and migration records prove the store was used even if its page
+    // files were removed by hand afterwards.
+    for name in ["index.sqlite", "migration.json", "global.json"] {
+        if root.join(name).is_file() {
+            return true;
+        }
+    }
+    ["wiki", "projects", "notes", "test"]
+        .into_iter()
+        .any(|name| dir_holds_memory_files(&root.join(name)))
+}
+
+fn dir_holds_memory_files(root: &std::path::Path) -> bool {
+    let mut pending = vec![root.to_path_buf()];
+    let mut examined = 0usize;
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            examined += 1;
+            if examined > 8192 {
+                return false;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if matches!(path.extension().and_then(|ext| ext.to_str()), Some("md" | "json")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 impl Config {
     /// Resolve the active memory backend for a session.
     pub fn effective_memory_backend(
@@ -169,14 +248,8 @@ impl Config {
         session_memory_enabled: bool,
         session_override: Option<MemoryBackendKind>,
     ) -> MemoryBackendKind {
-        let explicit_env = ["HORON_AGENT_MEMORY_BACKEND", "OMP_MEMORY_BACKEND"]
-            .into_iter()
-            .find_map(|key| match std::env::var(key) {
-                Ok(value) => MemoryBackendKind::parse(&value),
-                Err(_) => None,
-            })
-            .is_some();
-        resolve_memory_backend_kind(
+        let explicit_env = memory_backend_env_selected();
+        let resolved = resolve_memory_backend_kind(
             &self.memory,
             &self.memories,
             self.features.memory,
@@ -184,7 +257,22 @@ impl Config {
             explicit_env,
             session_memory_enabled,
             session_override,
-        )
+        );
+        // A fresh install defaults to `off`, matching omp. An existing home that
+        // already holds wiki memory (pages, the pre-wiki JSON store, or the
+        // store's own record) keeps `wiki`, so an update never silently switches
+        // an operator's memory off. An explicit `[memory] backend`, an explicit
+        // environment backend and a session override always win over this
+        // default.
+        if resolved == MemoryBackendKind::Wiki
+            && self.memory.backend.is_none()
+            && session_override.is_none()
+            && !explicit_env
+            && !existing_wiki_memory_present()
+        {
+            return MemoryBackendKind::Off;
+        }
+        resolved
     }
 
     /// Persist `[memory] backend = "<kind>"` in `config.toml`, preserving other sections.

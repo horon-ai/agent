@@ -48,7 +48,7 @@ pub(super) async fn switch_to_fresh_session(ctx: FreshSessionContext<'_>) -> boo
         .await;
     let working_dir_for_agent = ctx.subscribe_working_dir.unwrap_or(ctx.initial_working_dir);
     let new_provider = ctx.provider_template.fork_for_new_session();
-    let new_registry = Registry::new(new_provider.clone()).await;
+    let new_registry = Registry::for_session(new_provider.clone(), Some(working_dir_for_agent)).await;
     let mut new_agent = crate::hooks::with_client_terminal_env(ctx.terminal_env.to_vec(), async {
         Agent::new_provisional_with_initial_working_dir(
             Arc::clone(&new_provider),

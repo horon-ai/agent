@@ -126,7 +126,7 @@
 
 `[server] idle_hibernation_secs`는 데몬이 세션의 파생 캐시와 선택적 Python 커널을 해제하기 전 유휴 시간이다. 공급자 투영과 도구 출력 색인은 메모리에 상주한 상태로 디스크 읽기 없이 다시 만든다. 다음 Python 셀은 새 상태에서 시작한다. 해제 대상과 유지 대상은 `packages/docs-site/ko/reference/performance/memory.mdx`에 나열돼 있다. `0`이면 정리를 끄고, 데몬이 10초마다 확인하므로 임계값을 넘긴 뒤 최대 한 틱 안에 해제가 일어난다.
 
-메모리는 `$HORON_HOME/memory` 아래 사용자별 마크다운 위키(메모리당 마크다운 페이지 하나 + 그 페이지에서 재구축하는 SQLite 색인)에 저장하며, 위키 이전 `memory/*.json` 파일은 마이그레이션 원본으로만 쓴다(`packages/docs-site/ko/reference/runtime/memory.mdx`). 프로젝트 메모리는 호출자가 적은 경로 표기가 아니라 정규화된 프로젝트 디렉터리로 키를 매기며, 모든 `memory` 동작과 프롬프트 주입 경로가 이 저장소를 읽고 쓴다.
+새 사용자 홈은 메모리를 끈 상태로 시작한다. 기존 Wiki 기록이 있는 홈이나 `wiki`를 선택한 세션에서는 `$HORON_HOME/memory`의 마크다운 페이지와 재생성 가능한 SQLite 색인을 쓴다. 이전 `memory/*.json` 파일은 Wiki 마이그레이션 원본이다. `sharpshooter`, `local`, `mnemopi`, `hindsight`는 선택한 백엔드의 저장소와 도구를 사용한다(`packages/docs-site/ko/reference/runtime/memory.mdx`).
 
 내장 도구는 기본으로 모두 닿고, 스위치를 `false`로 두거나 `[tools] disabled`, `[tools.load_mode] <이름> = "off"`로 하나씩 뺀다. `irc`는 한 데몬 안의 에이전트 간 메시징이며, 기본값인 `[tools] irc = true`이면 `core` 목록에 추가되고(다른 목록은 이름을 적어야 닿는다) 스위치가 꺼져 있으면 `full`에서도 실행을 거부한다(`packages/docs-site/ko/reference/runtime/irc.mdx`). `full` 아래에서 선택 도구는 `toolbox` 뒤의 지연 정의로 로드된다(`packages/docs-site/ko/reference/runtime/tools.mdx`). `[tools.load_mode]`는 도구 하나의 단계(`essential`, `discoverable`, `off`)를 덮어쓴다. `ask = "essential"`은 목록에 있던 도구를 다시 즉시 전송하고, `toolbox = "off"`는 목록화를 꺼서 닿는 도구를 모두 즉시 보낸다. `acp`, `minimal`, `none` 세션, 명시적 `enabled` 목록을 가진 세션, 그리고 SDK `enabled` 목록을 가진 `core` 세션은 허용하는 모든 도구를 즉시 보내며 색인을 쓰지 않는다. `full`에서 SDK 목록은 비핵심 도구를 계속 지연 로드한다.
 

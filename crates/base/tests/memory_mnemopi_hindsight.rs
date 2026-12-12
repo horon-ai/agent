@@ -2,18 +2,12 @@
 //! preview clipping + `memory_edit` + embedding fallback) and `hindsight`
 //! (loopback HTTP server + durable outbox + quarantine + mental models + LCS diff).
 
-use horon_agent_base::config::{
-    Config, HindsightConfig, HindsightScoping, MemoryBackendKind, MnemopiConfig, MnemopiLlmMode, MnemopiScoping,
-};
+use horon_agent_base::config::{Config, MemoryBackendKind, MnemopiConfig, MnemopiLlmMode, MnemopiScoping};
 use horon_agent_base::memory_backends::{
-    MemoryEditRequest, ProjectIdentity, RetainItem, SessionMemoryContext, handle_slash_command, hindsight, mnemopi,
-    prepare_turn_memory, tool_memory_edit,
+    MemoryEditRequest, ProjectIdentity, RetainItem, SessionMemoryContext, mnemopi, prepare_turn_memory,
+    tool_memory_edit,
 };
-use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use std::sync::Mutex;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -46,6 +40,73 @@ impl Drop for EnvHomeGuard {
         }
         Config::invalidate_cache();
     }
+}
+
+#[tokio::test]
+async fn mnemopi_retries_unwritten_turns_without_importing_preselection_history() {
+    use horon_agent_base::memory_backends::{
+        on_turn_end, pending_session_flush, reset_session_memory, unregister_session_context,
+    };
+    let home = EnvHomeGuard::new();
+    let project = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.mnemopi.no_embeddings = true;
+    config.mnemopi.llm_mode = MnemopiLlmMode::None;
+    config.mnemopi.retain_every_n_turns = 1;
+    let ctx = SessionMemoryContext {
+        session_id: "retention-retry".into(),
+        parent_session_id: None,
+        working_dir: Some(project.path().to_string_lossy().into_owned()),
+        is_protocol_mode: false,
+        memory_enabled: true,
+        backend_override: Some(MemoryBackendKind::Mnemopi),
+        ephemeral: false,
+    };
+    let entry = |position, role, text: &str| horon_agent_base::memory_backends::RetentionEntry {
+        position,
+        role,
+        text: text.into(),
+    };
+    let mut entries = vec![entry(0, "user", "Before enabling memory: secret phrase cedar.")];
+    reset_session_memory(&ctx, &config, 2);
+    let storage = home._dir.path().join("memories");
+    std::fs::write(&storage, b"not a directory").unwrap();
+    // Compaction removed position 1, the final pre-selection message.
+    entries.push(entry(2, "user", "Keep the amber release policy."));
+    on_turn_end(&ctx, &config, &entries).await;
+    std::fs::remove_file(storage).unwrap();
+    entries.clear(); // The original active window was compacted after the failed write.
+    entries.push(entry(3, "assistant", "Use a violet approval label."));
+    on_turn_end(&ctx, &config, &entries).await;
+    on_turn_end(&ctx, &config, &entries).await;
+    let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
+    let banks = mnemopi::schema::ResolvedMnemopiBanks::resolve(&identity, &config.mnemopi).unwrap();
+    let hits = mnemopi::recall::recall(&banks, &config.mnemopi, "next-session", "amber", None)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].content.contains("amber release policy"));
+    assert!(hits[0].content.contains("violet approval label"));
+    assert!(!hits[0].content.contains("cedar"));
+    let earlier = pending_session_flush(
+        ctx.clone(),
+        &config,
+        vec![entry(4, "user", "Remember the garnet workflow.")],
+    );
+    let later = pending_session_flush(
+        ctx.clone(),
+        &config,
+        vec![entry(5, "user", "Remember the emerald workflow.")],
+    );
+    // Poll the close first: it no longer sees the pre-compaction snapshot.
+    tokio::join!(biased; later, earlier);
+    for query in ["garnet", "emerald"] {
+        let hits = mnemopi::recall::recall(&banks, &config.mnemopi, "next-session", query, None)
+            .await
+            .unwrap();
+        assert!(hits.iter().any(|hit| hit.content.contains(query)));
+    }
+    unregister_session_context(&ctx.session_id);
 }
 
 #[tokio::test]
@@ -153,7 +214,7 @@ async fn mnemopi_scoping_recall_clipping_frontmatter_edit_and_embedding_fallback
     assert!(cross_hits[0].content.contains("concise Korean"));
 
     // 3. `memory_edit`: update triggers `<memory-recall-changes>` on recalled ID, invalidate hides from recall,
-    // and `fact` rows return `not_editable`.
+    // and `fact` rows are editable in place.
     let mut app_cfg = Config::default();
     app_cfg.memory.backend = Some(MemoryBackendKind::Mnemopi);
     app_cfg.mnemopi = cfg.clone();
@@ -227,7 +288,7 @@ async fn mnemopi_scoping_recall_clipping_frontmatter_edit_and_embedding_fallback
     .unwrap();
     assert!(after_inv.iter().all(|h| h.id != mem_id));
 
-    // Insert a derived `fact` row and confirm `memory_edit` refuses it as `not_editable`.
+    // Insert a derived `fact` row and confirm `memory_edit` can forget it directly.
     {
         let conn = mnemopi::schema::open_beam_db(&banks_a_tagged.project_db_path).unwrap();
         conn.execute(
@@ -250,7 +311,16 @@ async fn mnemopi_scoping_recall_clipping_frontmatter_edit_and_embedding_fallback
     )
     .await
     .unwrap();
-    assert_eq!(fact_edit.status, "not_editable");
+    assert_eq!(fact_edit.status, "ok");
+    assert!(
+        mnemopi::schema::open_beam_db(&banks_a_tagged.project_db_path)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM facts WHERE id = 'fact_readonly1'", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap()
+            == 0,
+        "forgetting a fact must delete the row"
+    );
 
     // 4. Failing remote embedder logs once per session and cleanly falls back to FTS5.
     let mut bad_embed_cfg = cfg.clone();
@@ -270,357 +340,9 @@ async fn mnemopi_scoping_recall_clipping_frontmatter_edit_and_embedding_fallback
     assert!(mnemopi::store::session_had_embedding_warning("sess-embed-fallback"));
 }
 
-#[derive(Default)]
-struct MockHindsightState {
-    banks_created: Vec<String>,
-    retained_batches: Vec<(String, Value)>,
-    mental_models: HashMap<String, Value>,
-    refreshed_ids: Vec<String>,
-    reject_next_retain_422: bool,
-    fail_next_retain_503: bool,
-}
-
-async fn start_mock_hindsight_server() -> (String, Arc<Mutex<MockHindsightState>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let state = Arc::new(Mutex::new(MockHindsightState::default()));
-    let state_clone = Arc::clone(&state);
-
-    tokio::spawn(async move {
-        loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                break;
-            };
-            let st = Arc::clone(&state_clone);
-            tokio::spawn(async move {
-                let mut buf = Vec::new();
-                let mut tmp = [0u8; 4096];
-                let mut header_end = None;
-                let mut content_len = 0usize;
-                loop {
-                    let Ok(n) = socket.read(&mut tmp).await else {
-                        return;
-                    };
-                    if n == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&tmp[..n]);
-                    if header_end.is_none()
-                        && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
-                    {
-                        header_end = Some(pos + 4);
-                        let headers = String::from_utf8_lossy(&buf[..pos]);
-                        for line in headers.lines() {
-                            if let Some((k, v)) = line.split_once(':')
-                                && k.trim().eq_ignore_ascii_case("content-length")
-                            {
-                                content_len = v.trim().parse().unwrap_or(0);
-                            }
-                        }
-                    }
-                    if let Some(hend) = header_end
-                        && buf.len() >= hend + content_len
-                    {
-                        break;
-                    }
-                }
-                let Some(hend) = header_end else {
-                    return;
-                };
-                let head = String::from_utf8_lossy(&buf[..hend]);
-                let first_line = head.lines().next().unwrap_or("");
-                let mut parts = first_line.split_whitespace();
-                let method = parts.next().unwrap_or("GET");
-                let path = parts.next().unwrap_or("/");
-                let body_str = String::from_utf8_lossy(&buf[hend..hend + content_len]);
-                let body_json: Value = serde_json::from_str(&body_str).unwrap_or_else(|_| json!({}));
-
-                let (status, resp_json) = handle_mock_hindsight_route(&st, method, path, body_json);
-                let resp_body = resp_json.to_string();
-                let http = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    resp_body.len(),
-                    resp_body
-                );
-                let _ = socket.write_all(http.as_bytes()).await;
-            });
-        }
-    });
-
-    (format!("http://{addr}"), state)
-}
-
-fn handle_mock_hindsight_route(
-    state: &Arc<Mutex<MockHindsightState>>,
-    method: &str,
-    path: &str,
-    body: Value,
-) -> (&'static str, Value) {
-    let mut st = state.lock().unwrap();
-    let path_only = path.split('?').next().unwrap_or(path);
-    let segments: Vec<&str> = path_only.trim_start_matches('/').split('/').collect();
-    // /v1/default/banks/{bank_id}/...
-    if segments.len() < 4 || segments[0] != "v1" || segments[2] != "banks" {
-        return ("404 Not Found", json!({ "error": "not found" }));
-    }
-    let bank_id = segments[3].to_string();
-    let tail = &segments[4..];
-
-    match (method, tail) {
-        ("PUT", []) => {
-            st.banks_created.push(bank_id);
-            ("200 OK", json!({ "ok": true }))
-        }
-        ("POST", ["memories"]) => {
-            if st.reject_next_retain_422 {
-                st.reject_next_retain_422 = false;
-                return ("422 Unprocessable Entity", json!({ "error": "payload rejected" }));
-            }
-            if st.fail_next_retain_503 {
-                st.fail_next_retain_503 = false;
-                return ("503 Service Unavailable", json!({ "error": "busy" }));
-            }
-            st.retained_batches.push((bank_id, body));
-            ("200 OK", json!({ "accepted": true }))
-        }
-        ("POST", ["memories", "recall"]) => {
-            let query = body["query"].as_str().unwrap_or("");
-            let tags_match = body["tags_match"].as_str().unwrap_or("");
-            (
-                "200 OK",
-                json!({
-                    "results": [
-                        {
-                            "id": "hs-doc-1",
-                            "content": format!("Recalled for '{query}' (tags_match={tags_match})"),
-                            "type": "world",
-                            "score": 0.92,
-                            "tags": body["tags"].clone()
-                        }
-                    ]
-                }),
-            )
-        }
-        ("POST", ["reflect"]) => {
-            let query = body["query"].as_str().unwrap_or("");
-            ("200 OK", json!({ "text": format!("Reflection answer for: {query}") }))
-        }
-        ("GET", ["memories", "list"]) => ("200 OK", json!({ "total": st.retained_batches.len(), "items": [] })),
-        ("GET", ["mental-models"]) => {
-            let items: Vec<Value> = st.mental_models.values().cloned().collect();
-            ("200 OK", json!({ "items": items }))
-        }
-        ("POST", ["mental-models"]) => {
-            let id = body["id"].as_str().unwrap_or("unknown").to_string();
-            let mut rec = body.clone();
-            rec["content"] = Value::String(format!("Mental model content for {id}"));
-            st.mental_models.insert(id, rec.clone());
-            ("201 Created", rec)
-        }
-        ("GET", ["mental-models", id]) => match st.mental_models.get(*id) {
-            Some(rec) => ("200 OK", rec.clone()),
-            None => ("404 Not Found", json!({ "error": "missing" })),
-        },
-        ("POST", ["mental-models", id, "refresh"]) => {
-            st.refreshed_ids.push((*id).to_string());
-            ("200 OK", json!({ "refreshed": id }))
-        }
-        ("GET", ["mental-models", _id, "history"]) => (
-            "200 OK",
-            json!({
-                "history": [
-                    { "version": 1, "content": "line a\nline b", "created_at": "2026-12-01T00:00:00Z" },
-                    { "version": 2, "content": "line a\nline c", "created_at": "2026-12-10T00:00:00Z" }
-                ]
-            }),
-        ),
-        ("DELETE", ["mental-models", id]) => {
-            st.mental_models.remove(*id);
-            ("200 OK", json!({ "deleted": id }))
-        }
-        _ => ("404 Not Found", json!({ "error": "unhandled route" })),
-    }
-}
-
-#[tokio::test]
-async fn hindsight_outbox_quarantine_retry_scoping_mental_models_and_clear_semantics() {
-    let _home = EnvHomeGuard::new();
-    let project = tempfile::tempdir().unwrap();
-    let (base_url, mock_state) = start_mock_hindsight_server().await;
-
-    let mut cfg = Config::default();
-    cfg.memory.backend = Some(MemoryBackendKind::Hindsight);
-    cfg.hindsight = HindsightConfig {
-        api_url: base_url.clone(),
-        api_token: Some("secret-bearer-token-do-not-write-to-disk".to_string()),
-        scoping: HindsightScoping::PerProjectTagged,
-        global_scope: true,
-        mental_models_enabled: true,
-        mental_model_auto_seed: true,
-        ..Default::default()
-    };
-
-    let identity = ProjectIdentity::from_working_dir(Some(project.path().to_str().unwrap()));
-    let scope = hindsight::HindsightBankScope::resolve(&identity, &cfg.hindsight);
-    assert_eq!(scope.bank_id, "omp");
-    assert_eq!(scope.recall_tags_match, Some("any"));
-
-    // 1. Outbox transient 503 defers cleanly without leaking bearer token to disk, then succeeds on retry.
-    let fake_aws = format!("{}IOSFODNN7EXAMPLE", "AKIA");
-    mock_state.lock().unwrap().fail_next_retain_503 = true;
-    let (ids, first_drain) = hindsight::retain_items(
-        &identity,
-        &cfg.hindsight,
-        &[RetainItem {
-            content: format!("Project rule: keep {fake_aws} out of logs."),
-            context: None,
-            tags: vec!["security".to_string()],
-            scope: None,
-            veracity: None,
-        }],
-    )
-    .await
-    .unwrap();
-    assert_eq!(ids.len(), 1);
-    assert_eq!(first_drain.sent, 0);
-    assert_eq!(first_drain.deferred, 1);
-
-    let outbox = hindsight::outbox::HindsightOutbox::for_destination(&base_url, &scope.bank_id).unwrap();
-    let pending_file = std::fs::read_dir(outbox.dir())
-        .unwrap()
-        .flatten()
-        .find(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
-        .expect("pending outbox file must exist on disk")
-        .path();
-    let disk_json = std::fs::read_to_string(&pending_file).unwrap();
-    assert!(
-        !disk_json.contains("secret-bearer-token"),
-        "token must never be written to outbox"
-    );
-    assert!(!disk_json.contains(&fake_aws), "secrets must be redacted in outbox");
-
-    // Force retry succeeds and clears pending file.
-    let api = hindsight::client::HindsightApi::from_config(&cfg.hindsight);
-    let second_drain = outbox.drain(&api, &scope.bank_id, true).await.unwrap();
-    assert_eq!(second_drain.sent, 1);
-    assert_eq!(second_drain.pending_remaining, 0);
-
-    // 2. HTTP 422 permanently moves rejected item into `quarantine/`.
-    mock_state.lock().unwrap().reject_next_retain_422 = true;
-    let (_, q_drain) = hindsight::retain_items(
-        &identity,
-        &cfg.hindsight,
-        &[RetainItem {
-            content: "Rejected batch payload".to_string(),
-            context: None,
-            tags: vec![],
-            scope: Some("global".to_string()),
-            veracity: None,
-        }],
-    )
-    .await
-    .unwrap();
-    assert_eq!(q_drain.quarantined, 1);
-    assert_eq!(outbox.counts().quarantined, 1);
-
-    // 3. Recall and Reflect hit loopback server with `tags_match = "any"`.
-    let hits = hindsight::recall(&identity, &cfg.hindsight, "security policy")
-        .await
-        .unwrap();
-    assert_eq!(hits.len(), 1);
-    assert!(hits[0].content.contains("tags_match=any"), "{}", hits[0].content);
-    let refl = hindsight::reflect(&identity, &cfg.hindsight, "summarize security", None)
-        .await
-        .unwrap();
-    assert!(refl.contains("summarize security"));
-
-    // 4. Mental model auto-seed + all `/memory mm` subcommands + LCS diff + `/memory clear` preserving remote bank.
-    let ctx = SessionMemoryContext {
-        session_id: "sess-hs".to_string(),
-        parent_session_id: None,
-        working_dir: Some(project.path().to_string_lossy().to_string()),
-        is_protocol_mode: false,
-        memory_enabled: true,
-        backend_override: None,
-        ephemeral: false,
-    };
-    let seeded = handle_slash_command(&ctx, &cfg, &["mm".into(), "seed".into()], None)
-        .await
-        .unwrap();
-    assert!(seeded.message.contains("Seeded 3 missing"), "{}", seeded.message);
-
-    // Second seed is create-only (0 newly created).
-    let seeded_again = handle_slash_command(&ctx, &cfg, &["mm".into(), "seed".into()], None)
-        .await
-        .unwrap();
-    assert!(
-        seeded_again.message.contains("Seeded 0 missing"),
-        "{}",
-        seeded_again.message
-    );
-
-    let listed = handle_slash_command(&ctx, &cfg, &["mm".into(), "list".into()], None)
-        .await
-        .unwrap();
-    assert!(listed.message.contains("user-preferences"));
-    assert!(listed.message.contains("project-conventions-"));
-
-    let shown = handle_slash_command(
-        &ctx,
-        &cfg,
-        &["mm".into(), "show".into(), "user-preferences".into()],
-        None,
-    )
-    .await
-    .unwrap();
-    assert!(shown.message.contains("Mental model content for user-preferences"));
-
-    let refreshed = handle_slash_command(
-        &ctx,
-        &cfg,
-        &["mm".into(), "refresh".into(), "user-preferences".into()],
-        None,
-    )
-    .await
-    .unwrap();
-    assert!(refreshed.message.contains("Refreshed mental model 'user-preferences'"));
-
-    let hist = handle_slash_command(
-        &ctx,
-        &cfg,
-        &["mm".into(), "history".into(), "user-preferences".into()],
-        None,
-    )
-    .await
-    .unwrap();
-    assert!(
-        hist.message.contains("- line b"),
-        "LCS diff missing removal: {}",
-        hist.message
-    );
-    assert!(
-        hist.message.contains("+ line c"),
-        "LCS diff missing addition: {}",
-        hist.message
-    );
-
-    let reloaded = handle_slash_command(&ctx, &cfg, &["mm".into(), "reload".into()], None)
-        .await
-        .unwrap();
-    assert!(reloaded.refresh_prompt);
-
-    let deleted = handle_slash_command(
-        &ctx,
-        &cfg,
-        &["mm".into(), "delete".into(), "user-preferences".into()],
-        None,
-    )
-    .await
-    .unwrap();
-    assert!(deleted.message.contains("Deleted mental model 'user-preferences'"));
-
-    // `/memory clear` flushes outbox and clears local cache while preserving remote Hindsight bank.
-    let cleared = handle_slash_command(&ctx, &cfg, &["clear".into()], None).await.unwrap();
-    assert!(cleared.message.contains("remote bank preserved"), "{}", cleared.message);
-    assert_eq!(mock_state.lock().unwrap().retained_batches.len(), 1);
-}
+#[path = "memory_mnemopi_hindsight/hindsight_cases.rs"]
+mod hindsight_cases;
+#[path = "memory_mnemopi_hindsight/live.rs"]
+mod live;
+#[path = "memory_mnemopi_hindsight/mnemopi_cases.rs"]
+mod mnemopi_cases;

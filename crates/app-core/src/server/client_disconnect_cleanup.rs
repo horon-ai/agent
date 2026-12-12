@@ -494,6 +494,16 @@ pub(super) async fn cleanup_client_connection(
 
             match lock_result {
                 Ok(mut agent) => {
+                    // Only the effective wiki backend hands this conversation to
+                    // the wiki extractor: an explicit `off` (or any pluggable
+                    // backend) must not schedule one, however the general memory
+                    // feature flag is set.
+                    let transcript = (agent.effective_memory_backend() == crate::config::MemoryBackendKind::Wiki)
+                        .then(|| agent.build_transcript_for_extraction());
+                    // Durability before the session entry and its registration
+                    // go away: a pluggable backend's last unretained turns are
+                    // written here, not left to a background task after close.
+                    agent.flush_memory_before_close().await;
                     // Terminal state persistence writes and fsyncs on the
                     // calling thread; hand the worker core to the blocking pool
                     // instead of stalling the attach path of other sessions.
@@ -509,12 +519,6 @@ pub(super) async fn cleanup_client_connection(
                         }
                     });
 
-                    let memory_enabled = agent.memory_enabled();
-                    let transcript = if memory_enabled {
-                        Some(agent.build_transcript_for_extraction())
-                    } else {
-                        None
-                    };
                     let sid = client_session_id.to_string();
                     let working_dir = agent.working_dir().map(|dir| dir.to_string());
                     drop(agent);

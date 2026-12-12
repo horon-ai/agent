@@ -1,4 +1,4 @@
-//! `memory_edit` tool for `mnemopi` (`update` | `forget` | `invalidate`; facts read-only).
+//! Correct, forget or invalidate a stored Mnemopi memory by ID.
 
 use super::{Tool, ToolContext, ToolOutput};
 use crate::memory_backends;
@@ -36,7 +36,7 @@ impl Tool for MemoryEditTool {
     }
 
     fn description(&self) -> &str {
-        "Update, forget, or invalidate a mnemopi working/episodic memory entry by ID (`fact` rows are read-only). Read the full entry with `read memory://<id>` before updating."
+        "Update, forget, or invalidate a Mnemopi memory or fact by ID. Read the full entry with `read memory://<id>` before updating. Changing the source also affects linked memories and derived facts."
     }
 
     fn parameters_schema(&self) -> Value {

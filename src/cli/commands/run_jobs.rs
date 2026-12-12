@@ -177,7 +177,9 @@ pub(in crate::cli) async fn run_single_message_with_agent(
     // path to close the session. Finalize after output has been emitted, while
     // returning the original command result unchanged. This prevents a normal
     // one-shot exit from looking like a stale-PID crash on the next startup
-    // (issue #988).
+    // (issue #988). The process exits right after, so the memory flush is
+    // awaited here instead of racing a background task.
+    agent.flush_memory_before_close().await;
     agent.mark_closed();
     if let Some(error) = result
         .as_ref()

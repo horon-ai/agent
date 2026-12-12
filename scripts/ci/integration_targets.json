@@ -233,6 +233,16 @@
     },
     {
       "package": "horon-agent-base",
+      "target": "memory_mnemopi_embeddings",
+      "min_passed": 4
+    },
+    {
+      "package": "horon-agent-base",
+      "target": "memory_local",
+      "min_passed": 12
+    },
+    {
+      "package": "horon-agent-base",
       "target": "memory_sharpshooter_local",
       "min_passed": 4
     },
