@@ -125,9 +125,6 @@ hex = "0.4"
 # Tool output arrives base64-encoded over the daemon socket
 base64 = "0.22"
 
-# Streaming
-tokio-stream = "0.1"
-
 # Markdown & syntax highlighting
 
 # PDF parsing (behind feature flag)
@@ -355,6 +352,7 @@ codegen-units = 256
 
 [dev-dependencies]
 async-stream = "0.3"
+tokio-stream = "0.1"
 horon-agent-harness-api = { path = "crates/harness-api" }
 # Used by tests/context_window_matrix.rs to assert the shared context-window
 # resolution invariants directly, without going through a live provider.
