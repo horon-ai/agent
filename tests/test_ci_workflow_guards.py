@@ -209,8 +209,12 @@ class WorkflowGuardTests(unittest.TestCase):
                   'benchmark-os.yml', 'benchmark-docs.yml', 'release-recovery.yml',
                   'soak.yml', 'package-compat.yml')
         use = re.compile(r'^\s*(?:- )?uses: (\S+)@(\S+)(?: # (\S+))?\s*$')
+        maintained = {'actions/checkout': 7, 'actions/upload-artifact': 7,
+                      'actions/setup-node': 7, 'astral-sh/setup-uv': 10, 'actions/cache': 6}
+        revisions = {}
         for name in pinned:
             text = (ROOT / f'.github/workflows/{name}').read_text()
+            seen = set()
             for number, line in enumerate(text.splitlines(), 1):
                 match = use.match(line)
                 if not match or match.group(1).startswith('./'):
@@ -218,20 +222,18 @@ class WorkflowGuardTests(unittest.TestCase):
                 with self.subTest(workflow=name, line=number):
                     # A moving tag can change what a job executes; a commit
                     # cannot. The comment keeps the human-readable version.
-                    self.assertRegex(match.group(2), r'^[0-9a-f]{40}$', line)
-                    self.assertTrue(match.group(3), f'missing version comment: {line}')
-        for name in ('ci.yml', 'structural-perf.yml'):
-            text = (ROOT / f'.github/workflows/{name}').read_text()
-            with self.subTest(workflow=name):
-                self.assertNotIn('actions/checkout@v4', text)
-                self.assertIn('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7', text)
+                    action, revision, version = match.groups()
+                    self.assertRegex(revision, r'^[0-9a-f]{40}$', line)
+                    self.assertTrue(version, f'missing version comment: {line}')
+                    if action in maintained:
+                        self.assertRegex(version, rf'^v{maintained[action]}(?:\.\d+)*$', line)
+                        self.assertEqual(revision, revisions.setdefault(action, revision), line)
+                        seen.add(action)
+            if name == 'ci.yml':
+                self.assertEqual(seen, set(maintained), name)
+            elif name == 'structural-perf.yml':
+                self.assertIn('actions/checkout', seen, name)
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        for action in ('actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7',
-                       'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7',
-                       'astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0',
-                       'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6'):
-            with self.subTest(action=action):
-                self.assertIn(action, workflow)
         self.assertNotIn('mozilla-actions/sccache-action', workflow)
         self.assertNotIn('CARGO_INCREMENTAL=0', workflow)
         self.assertNotIn('SCCACHE_CACHE_SIZE', workflow)
