@@ -27,8 +27,8 @@
 <rect x="202.2" y="202.0" width="2.0" height="18" rx="3" fill="#d3d9e1"/>
 <text x="212.2" y="215.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0 (0.00×)</text>
 <text x="192.2" y="245.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">Codex CLI</text>
-<rect x="202.2" y="232.0" width="143.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="353.2" y="245.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">6 (0.40×)</text>
+<rect x="202.2" y="232.0" width="190.6" height="18" rx="3" fill="#d3d9e1"/>
+<text x="400.9" y="245.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">8 (0.53×)</text>
 <text x="192.2" y="275.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">OpenCode</text>
 <rect x="202.2" y="262.0" width="95.3" height="18" rx="3" fill="#d3d9e1"/>
 <text x="305.6" y="275.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">4 (0.27×)</text>
@@ -47,6 +47,6 @@
 <rect x="32" y="474.0" width="5" height="22" rx="1" fill="#0b84de"/>
 <text x="46.0" y="492.0" font-size="18" fill="#1f2328" text-anchor="start" font-weight="bold">Windows</text>
 <text x="32.0" y="522.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="normal">Windows 에서는 이 항목의 값이 있는 도구가 없습니다. (이 러너에는 strace 가 없습니다.)</text>
-<text x="32.0" y="548.0" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">출처: horon-ai/agent e474704 · 측정 2026-12-04 07:00 UTC · 실행 47283018393</text>
+<text x="32.0" y="548.0" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">출처: horon-ai/agent 5a57ad9 · 측정 2026-12-12 09:19 UTC · 실행 48955527779</text>
 <text x="32.0" y="566.0" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">OS마다 다른 GitHub 호스티드 러너와 모의 모델로 쟀습니다. 같은 OS 안에서만 비교하고 OS끼리는 비교하지 않습니다.</text>
 </svg>
