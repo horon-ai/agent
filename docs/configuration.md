@@ -34,8 +34,8 @@
 | `[tools] ask_policy` | `recommended` (an unanswered question takes the recommended option) | `error` (refuse; the model decides alone) |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
 | `[memory] backend` | `off` in a fresh home (`wiki` when an existing wiki home is detected) | `wiki`, `sharpshooter`, `mnemopi`, `local`, `hindsight`; `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND` overrides per process; `[memory] protocol_enabled = false` keeps ACP/RPC sessions off unless opted in |
-| `[provider] stream_idle_timeout_secs` | `180` (scaled `2x` on `high`, `3x` on `xhigh`, `4x` on `max`/`swarm`) | `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS` overrides the base; a profile's `stream_idle_timeout_secs` overrides without scaling |
-| `[provider] max_retries` | `8` total attempts (including the initial request) on 429 with retry hint | `0` or `1` disables retries; `HORON_AGENT_MAX_RETRIES` overrides per process |
+| `[provider] stream_idle_timeout_secs` | `180` (scaled `2x` on `high`, `3x` on `xhigh`, `4x` on `max`/`swarm`) | `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS` overrides per process |
+| `[provider] max_retries` | `8` | `0` disables retries; `HORON_AGENT_MAX_RETRIES` overrides per process |
 | `[features] crash_bundles` | `true` | `false` |
 | `[features] turn_recovery` | `conservative` | `aggressive`, `off` |
 | `[features] effort_keywords` | `true` | `false` |

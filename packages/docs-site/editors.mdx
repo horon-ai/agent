@@ -58,12 +58,10 @@ is in range but selects nothing, so it answers `-32022 Unsupported protocol
 version` with the supported list. Preparing for v2 takes an `info` object with a
 string `name` and `version`.
 
-Client file-write responses to `fs/write_text_file` accept both `{}` and `null`
-acknowledgements (such as Neovim CodeCompanion). Clients advertising `_meta.a2ui`
-in `initialize` negotiate A2UI v1.0 (`EmbeddedResource` streaming). Protocol
-sessions (`acp` and `rpc`) default memory to `off` unless `[memory]
-protocol_enabled = true` or `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND`
-is set.
+Clients advertising `_meta.a2ui` in `initialize` negotiate A2UI v1.0
+(`EmbeddedResource` streaming). Protocol sessions (`acp` and `rpc`) default
+memory to `off` unless `[memory] protocol_enabled = true` or
+`HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND` is set.
 
 ## Version 2
 

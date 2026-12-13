@@ -46,12 +46,12 @@ input = ["text", "image"]
 | `env_file` | Key file kept in the config directory, one `NAME=value` per line. |
 | `auth` | `bearer`, `header` (name from `auth_header`, defaulting to `api-key`, `x-api-key`, or `x-goog-api-key` by type), or `none`. Leaving it out applies the type default: `bearer` for the two OpenAI kinds and the wire's own header for Anthropic and Gemini. |
 | `default_model` | The profile's default model id. |
-| `models` | Optional array; `id` is required and `context_window` (when positive, takes precedence over built-in model limits), `input`, `reasoning`, `reasoning_effort` may accompany it. |
+| `models` | Optional array; `id` is required and `context_window`, `input`, `reasoning`, `reasoning_effort` may accompany it. |
 | `headers` | Extra HTTP headers on every request. |
 | `extra_body` | Top-level JSON object merged into the request body, for backend-only fields. |
 | `requires_api_key` | Set `false` where there is no key, as with a local endpoint. |
 | `stream_first_event_timeout_secs` | Seconds to wait for the first meaningful stream event, independent of the idle limit. |
-| `stream_idle_timeout_secs` | Seconds between meaningful stream events. Overrides the global `[provider] stream_idle_timeout_secs` (`180`) as written without effort scaling. |
+| `stream_idle_timeout_secs` | Optional positive seconds without meaningful progress once the stream starts; each meaningful event restarts the idle timer. |
 | `prompt_cache_key` | `true` always sends a lineage-stable key, `false` never; empty sends it only for `api.openai.com` and `openrouter.ai` hosts. |
 | `session_header` | HTTP header, such as `x-session-affinity`, that carries the session id on every request, for a gateway that keeps one upstream conversation per session; empty sends none. |
 
@@ -114,8 +114,8 @@ image = "my-image-model"
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC` overrides it per process |
 | `[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency` | `100`, `65536`, `300`, `16` | any value >= 1 |
 | `[memory] backend` | `off` in a fresh home (`wiki` on an existing wiki home) | `wiki`, `sharpshooter`, `mnemopi`, `local`, `hindsight`; `[memory] protocol_enabled = false` keeps ACP/RPC sessions off unless opted in |
-| `[provider] stream_idle_timeout_secs` | `180` (scales `2x` on `high`, `3x` on `xhigh`, `4x` on `max`/`swarm`) | `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS`; a profile's `stream_idle_timeout_secs` overrides without effort scaling |
-| `[provider] max_retries` | `8` (counts the initial attempt on rate limits with retry hints) | `0` or `1` disables retries; `HORON_AGENT_MAX_RETRIES` |
+| `[provider] stream_idle_timeout_secs` | `180` (scales `2x` on `high`, `3x` on `xhigh`, `4x` on `max`/`swarm`) | `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS` overrides per process |
+| `[provider] max_retries` | `8` | `0` disables retries; `HORON_AGENT_MAX_RETRIES` overrides per process |
 | `[features] crash_bundles` | `true` | `false` |
 | `[features] turn_recovery` | `conservative` | `aggressive`, `off` |
 | `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |
