@@ -9,14 +9,15 @@ The default `core` profile reaches every built-in tool. Its allow-list is the
 eighteen `CORE_TOOLS` (`bash`, `read`, `write`, `edit`, `replace`,
 `apply_patch`, `agentgrep`, `ls`, `webfetch`, `web_search`, `manage_skill`,
 `mcp`, `monitor`, `undo`, `ask`, `todo`, `session_search`, `swarm`) plus
-`CORE_DISCOVERABLE_TOOLS` (`eval`, `wait`, `batch`, `memory`, `goal`, `lsp`,
-`ast_grep`, `ast_edit`, `redo`, `context_notes`, `codemode`
-and the rest) plus `toolbox`; `irc`, `checkpoint` and `rewind` join through
+`CORE_DISCOVERABLE_TOOLS` (`eval`, `wait`, `task`, `batch`, `memory`, `goal`, `lsp`,
+`ast_grep`, `ast_edit`, `redo`, `context_notes`, `codemode`, `horon`,
+`generate_image`, `conversation_search`, `new_context`, and the rest) plus `toolbox`; `irc`, `checkpoint` and `rewind` join through
 their switches. A switch set to `false` removes its tool.
 
-Eleven of them are sent eagerly with schemas in every session (`read`, `write`,
-`edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `wait`, `web_search`,
-`webfetch`), and `eval` joins them when a Python interpreter is on `PATH`,
+Twelve of them are sent eagerly with schemas in every session (`read`, `write`,
+`edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `task`, `wait`,
+`web_search`, `webfetch`), plus `toolbox` (always eager in `core` and `full`),
+and `eval` joins them when a Python 3.10+ interpreter is on `PATH`,
 because sessions call them often. Every other tool is named in a system-prompt
 index and reached through `toolbox`, which keeps the first request small and
 leaves the prompt cache stable when a tool is added or removed.
@@ -46,10 +47,12 @@ off and puts every reachable tool back on the eager surface. An explicit
 `discoverable` entry for `toolbox` is promoted to `essential`, because listing
 would otherwise create a tool with no way to reach it.
 
-Sessions that are not listing sessions send every core tool eagerly and get no
-index: `acp`, `minimal`/`lite`, `none`, an explicit allow-list, and an SDK
-`enabled` list. A session fixes its tiers once at start; reloading configuration
-never moves a tool between tiers mid-session.
+Sessions that are not listing sessions send every allowed tool eagerly and get
+no index: `acp`, `minimal`/`lite`, `none`, an explicit `[tools] enabled`
+allow-list, and a `core` session with an SDK `enabled` list (under `full`, an
+SDK `enabled` list keeps deferring non-core tools). A session fixes its tiers
+once at start; reloading configuration never moves a tool between tiers
+mid-session.
 
 ## The listing index
 
@@ -79,7 +82,22 @@ restore rebuilds it.
 - Tool output over the condense threshold is summarized rather than dropped, and
   `read` deduplicates content it has already returned in the session.
 
-## MCP and skills
+## Delegating child work: `task` and `swarm`
+
+- `task` is eager in `core` (root sessions only) and runs independent parallel
+  assignments in-process without starting a daemon. Callers pass an `agent`
+  role (`scout`, `reviewer`, `security-reviewer`, or a custom
+  `.horon/agents/*.md` definition) and receive background job IDs for `wait` /
+  `read agent://<session_id>`, or inline answers with `blocking: true`.
+  Concurrency and per-child runtime are bounded by `[agents]
+  task_max_concurrency` (`32` by default) and `[agents] task_max_runtime_secs`
+  (`0`, no deadline).
+- `swarm` runs unattended daemon-hosted workers with `none`, `worktree`, or
+  `clone` isolation, inter-agent `irc` messaging, and task DAG plans. Use
+  `swarm` when parallel children need git worktree/clone isolation, persistent
+  daemon ownership, or a dependency graph.
+
+## MCP, skills, rules and memory
 
 `horon mcp` lists configured MCP servers and manages remote-server OAuth
 credentials (under `HORON_AGENT_HOSTING_MODE=shared-worker`, `horon mcp list`
@@ -89,6 +107,20 @@ skipped until its digest is trusted (`--trust-workspace` records the decision).
 Skills are read through `skill://` and managed with `manage_skill`; the workspace
 convention is `.horon/skills/<name>/SKILL.md`. A skill read returns the whole
 `SKILL.md` without line numbers in one call.
+
+Native Markdown rules load from `~/.horon/rules`, `~/.agents/rules`,
+`.horon/rules`, `.agents/rules`, `.omp/rules`, and sticky `RULES.md` files (plus
+`~/.omp/agent/rules` when `[rules] omp_user = true`). Always-applied rules enter
+the system prompt; conditional rules are listed under `# Available Rules`, read
+on demand via `read rule://<name>`, and attached automatically as
+`<project-rule>` blocks when `read`, `edit`, `write`, or `apply_patch` touches a
+matching glob.
+
+Memory tools depend on `[memory] backend`: `wiki` exposes `memory`; `mnemopi`
+exposes `retain`, `recall`, `reflect`, `memory_edit`, and `learn`; `hindsight`
+exposes `retain`, `recall`, `reflect`, and `learn`; `sharpshooter` and `local`
+inject prompt context without adding a memory tool; and `off` (default in a
+fresh home) registers none.
 
 ## Built-in documentation
 

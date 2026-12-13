@@ -50,8 +50,10 @@ asyncio.run(main())
 ## Two ways to use it
 
 `HoronAgentClient.launch()` starts a **private instance**: its own state
-directory, sessions and socket. Use it when your application embeds the agent as
-an engine; `close()` stops the daemon and removes the temporary state directory.
+directory, sessions and socket, placing the spawned runtime and API bridge in
+their own process session (`setsid`). Use it when your application embeds the
+agent as an engine; `close()` stops the daemon and removes the temporary state
+directory.
 
 `HoronAgentClient.connect()` attaches to the daemon **already running** on the
 machine. Use it for an editor plugin, a dashboard, or a hotkey tool that automates
@@ -60,8 +62,25 @@ the user's own sessions; anything done there is visible in their terminal.
 ```python
 client = await HoronAgentClient.launch()
 session = await client.create_session()  # working_dir=None -> runtime default
-await client.send_message(session["session_id"], "hello")
+turn = await client.run(session["session_id"], "hello")
+print(turn.text)
 ```
+
+When streaming raw frames directly with `send_message`, subscribe via
+`events = client.events()` *before* calling `await client.create_session()` so
+initial session frames are not missed.
+
+## Capabilities (protocol v1.32)
+
+The Python SDK shares protocol v1.32 parity with the Rust and TypeScript SDKs
+across all fifteen advertised capabilities: `durable_runtime_v1`, `monitor_v1`,
+`snapshot_marker_v1`, `ask_receipts_v1`, `cancellable_work_v1`,
+`background_output_v1`, `live_todo_v1`, `effective_settings_v1`,
+`package_control_v1`, `package_commands_v1`, `session_fork_at_v1`,
+`todo_edit_v1`, `turn_retry_v1`, `consult_fork_v1`, and `a2ui_v1`. For remote
+clients, `horon api-bridge --api-bind <IP:PORT>` exposes a bearer-authenticated
+TCP listener backed by `horon api-credentials issue` (with
+`--api-insecure-behind-proxy` behind a TLS-terminating proxy).
 
 ## Full system prompt override
 

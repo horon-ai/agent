@@ -7,7 +7,9 @@ The configuration file is `~/.horon/config.toml` (`<home>/config.toml` when
 `HORON_HOME` is set). Run `horon config check [--json]` to validate it before
 launch: it applies a one-time migration from legacy `swarm_spawn_mode` values
 and exits `1` on malformed TOML, unknown TOML keys, or an unknown `[provider]
-default_provider`.
+default_provider`. Use `horon config show [--json]` to inspect the effective
+configuration, `horon config get <key>` to read one allow-listed effective key,
+and `horon config set memory.backend <kind>` to persist the memory backend.
 
 ## Provider profiles
 
@@ -44,10 +46,12 @@ input = ["text", "image"]
 | `env_file` | Key file kept in the config directory, one `NAME=value` per line. |
 | `auth` | `bearer`, `header` (name from `auth_header`, defaulting to `api-key`, `x-api-key`, or `x-goog-api-key` by type), or `none`. Leaving it out applies the type default: `bearer` for the two OpenAI kinds and the wire's own header for Anthropic and Gemini. |
 | `default_model` | The profile's default model id. |
-| `models` | Optional array; `id` is required and `context_window`, `input`, `reasoning`, `reasoning_effort` may accompany it. |
+| `models` | Optional array; `id` is required and `context_window` (when positive, takes precedence over built-in model limits), `input`, `reasoning`, `reasoning_effort` may accompany it. |
 | `headers` | Extra HTTP headers on every request. |
 | `extra_body` | Top-level JSON object merged into the request body, for backend-only fields. |
 | `requires_api_key` | Set `false` where there is no key, as with a local endpoint. |
+| `stream_first_event_timeout_secs` | Seconds to wait for the first meaningful stream event, independent of the idle limit. |
+| `stream_idle_timeout_secs` | Seconds between meaningful stream events. Overrides the global `[provider] stream_idle_timeout_secs` (`180`) as written without effort scaling. |
 | `prompt_cache_key` | `true` always sends a lineage-stable key, `false` never; empty sends it only for `api.openai.com` and `openrouter.ai` hosts. |
 | `session_header` | HTTP header, such as `x-session-affinity`, that carries the session id on every request, for a gateway that keeps one upstream conversation per session; empty sends none. |
 
@@ -103,20 +107,28 @@ image = "my-image-model"
 | --- | --- | --- |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | `[acp] profile` | `standard` | `extended`, `full` |
-| `[tools] redo` | `true` | `false` |
+| `[tools] redo`, `ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`, `checkpoint`, `eval`, `generate_image` | `true` (`eval` needs Python 3.10+ on `PATH`; `generate_image` registers only when `roles.image` is set) | `false` removes the tool |
 | `[tools] edit_mode` | `hashline` | `replace`; `HORON_AGENT_EDIT_MODE` overrides it for one process |
 | `[tools] ask_policy` | `recommended` | `error` |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC` overrides it per process |
+| `[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency` | `100`, `65536`, `300`, `16` | any value >= 1 |
+| `[memory] backend` | `off` in a fresh home (`wiki` on an existing wiki home) | `wiki`, `sharpshooter`, `mnemopi`, `local`, `hindsight`; `[memory] protocol_enabled = false` keeps ACP/RPC sessions off unless opted in |
+| `[provider] stream_idle_timeout_secs` | `180` (scales `2x` on `high`, `3x` on `xhigh`, `4x` on `max`/`swarm`) | `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS`; a profile's `stream_idle_timeout_secs` overrides without effort scaling |
+| `[provider] max_retries` | `8` (counts the initial attempt on rate limits with retry hints) | `0` or `1` disables retries; `HORON_AGENT_MAX_RETRIES` |
 | `[features] crash_bundles` | `true` | `false` |
 | `[features] turn_recovery` | `conservative` | `aggressive`, `off` |
-| `[features] foreign_rules`, `stream_rules` | `false` | `true` |
+| `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |
 | `[features] effort_keywords` | `true` | `false` |
+| `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[agents] swarm_delegation` | `auto` | `eager`, `off`; `HORON_AGENT_SWARM_DELEGATION` overrides it per process |
+| `[agents] task_max_concurrency`, `task_max_runtime_secs` | `32`, `0` (no deadline) | `0` removes concurrency limit; positive seconds sets per-child timeout |
 | `[prewalk] enabled` | `false` | `true`, which then requires `into` |
 | `[storage] sync` | `full` | `fast` |
 | `[features] pricing_refresh` | `false` | `true` |
-| `[server] idle_hibernation_secs` | `1800` | `0` disables the sweep |
+| `[server] idle_hibernation_secs` | `1800` | `0` disables the sweep; `HORON_AGENT_IDLE_HIBERNATION_SECS` |
+| `[hosting] allow_shared_children`, `allowed_mcp_servers` | per hosting mode / unset (all reachable) | `false` or exact server name list narrows policy only (`[hosting] mode` is ignored with a warning) |
+| `[harness_api] bind`, `insecure_behind_proxy` | unset (local socket only) / `false` | `IP:PORT` and `true` (only behind a TLS-terminating proxy with issued credentials) |
 | Update check on `serve` | not run | `--no-update` skips it everywhere |
 
 `[storage] sync` names a durability level, not a syscall: `full` is power-loss
@@ -124,9 +136,10 @@ durable (`F_FULLFSYNC` on macOS) and `fast` is the cheapest crash-durable flush.
 Originals are confirmed with it; derived caches are rebuilt instead.
 
 `[server] idle_hibernation_secs` is the idle window before the daemon releases a
-session's derived caches (the provider projection and the tool-output index). It
-writes nothing, so the next turn rebuilds both from resident state without a disk
-read. `0` disables the sweep; the daemon checks every ten seconds.
+session's derived caches (the provider projection and the tool-output index) and
+any opt-in Python `eval` kernel. It writes nothing: the next turn rebuilds both
+caches from resident state without a disk read, and the next Python cell starts
+with fresh state. `0` disables the sweep; the daemon checks every ten seconds.
 
 ## Environment-only settings
 
@@ -140,5 +153,9 @@ read. `0` disables the sweep; the daemon checks every ten seconds.
   background task artifacts when the budget is full; `preserve` refuses to start
   a new task instead.
 - `HORON_AGENT_HOSTING_MODE` — `per-user-container` or `shared-worker`; validated at startup by `serve`, `run`, and `mcp` (unknown values exit `1`; `shared-worker` also refuses `horon mcp list` with `HOSTED_POLICY`, exit `1`).
+- `HORON_AGENT_TENANT_ID` — 1 to 63 lowercase ASCII letters, digits, and hyphens (starting and ending with a letter or digit); required in hosted modes as an audit label and directory name.
+- `HORON_AGENT_API_BIND` / `HORON_AGENT_API_INSECURE_BEHIND_PROXY` — authenticated TCP listener address and TLS-proxy override for `api-bridge` (`--api-bind` / `--api-insecure-behind-proxy` take precedence).
+- `HORON_AGENT_MEMORY_BACKEND` (or `OMP_MEMORY_BACKEND`) — overrides `[memory] backend` for one process (including ACP and RPC sessions).
+- `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS` / `HORON_AGENT_MAX_RETRIES` — per-process overrides for `[provider] stream_idle_timeout_secs` and `[provider] max_retries`.
 - `HORON_AGENT_NO_AUTO_UPDATE` — set by the npm launcher so the pinned binaries
   are not replaced by the agent's own updater.

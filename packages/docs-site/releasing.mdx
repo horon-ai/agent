@@ -95,6 +95,15 @@ and Windows, the agent archive for FreeBSD, `SHA256SUMS`, and a
 `<version>`, `<MAJOR.MINOR>` and `latest`. Browse the published versions on
 [GitHub Releases](https://github.com/horon-ai/agent/releases).
 
+Prerelease tags use a hyphenated suffix (`vMAJOR.MINOR.PATCH-<prerelease>`, such
+as `v0.2.0-alpha.1`). `scripts/release/next_version.py` ignores suffixed tags so
+`release-tag.yml` never creates one automatically. An operator creates a draft
+GitHub prerelease and dispatches `release.yml`, which publishes it as a GitHub
+prerelease, publishes `@horon-ai/horon` (and `@horon-ai/agent-sdk` when enabled)
+under an npm dist-tag taken from the first prerelease identifier (`alpha` for
+`v0.2.0-alpha.1`, leaving `latest` unchanged), and skips moving the container
+`:latest` tag.
+
 ## Release flow
 
 1. Work lands on `dev`; `main` is what ships.

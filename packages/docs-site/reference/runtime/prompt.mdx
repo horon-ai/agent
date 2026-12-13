@@ -268,7 +268,7 @@ Key matching ignores `-`, `_`, and ASCII case, and a frontmatter block that is n
 ### Reading rules and glob attachment
 
 - The model loads any active rule on demand with `read` at `rule://<name>` (see [`TOOLS.md`](/reference/runtime/tools)).
-- When `read`, `edit`, `hashline_edit`, `write`, or `apply_patch` touches a file inside the working directory whose workspace-relative path matches a conditional rule's `globs`, `nested_agents::inject_rules_for_path` appends `<project-rule path="rule://<name>">` once per session (up to 16 KiB per rule and 32 KiB per call across 64 tracked sessions). Always-applied rules and rules already read through `read rule://<name>` in that session are skipped so bodies are never duplicated.
+- When `read`, `edit`, `write`, or `apply_patch` touches a file inside the working directory whose workspace-relative path matches a conditional rule's `globs`, `nested_agents::inject_rules_for_path` appends `<project-rule path="rule://<name>">` once per session (up to 16 KiB per rule and 32 KiB per call across 64 tracked sessions). Always-applied rules and rules already read through `read rule://<name>` in that session are skipped so bodies are never duplicated.
 
 ## Skills
 

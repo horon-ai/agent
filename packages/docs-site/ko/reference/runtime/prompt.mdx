@@ -278,7 +278,7 @@ agents: ["main", "sub"]
 ### 규칙 읽기와 글롭 첨부
 
 - 모델은 `read` 도구로 `rule://<이름>`을 읽어 활성 규칙 본문을 필요할 때 불러온다([`TOOLS.ko.md`](/ko/reference/runtime/tools) 참고).
-- `read`, `edit`, `hashline_edit`, `write`, `apply_patch`가 작업 폴더 안 파일을 다룰 때 작업 폴더 기준 상대 경로가 조건부 규칙의 `globs`와 맞으면 `nested_agents::inject_rules_for_path`가 세션당 한 번 `<project-rule path="rule://<이름>">` 블록을 결과에 덧붙인다(규칙당 최대 16 KiB, 호출당 최대 32 KiB, 추적 세션 최대 64개). 상시 적용 규칙과 그 세션에서 이미 `read rule://<이름>`으로 읽은 규칙은 건너뛰어 본문이 중복 주입되지 않는다.
+- `read`, `edit`, `write`, `apply_patch`가 작업 폴더 안 파일을 다룰 때 작업 폴더 기준 상대 경로가 조건부 규칙의 `globs`와 맞으면 `nested_agents::inject_rules_for_path`가 세션당 한 번 `<project-rule path="rule://<이름>">` 블록을 결과에 덧붙인다(규칙당 최대 16 KiB, 호출당 최대 32 KiB, 추적 세션 최대 64개). 상시 적용 규칙과 그 세션에서 이미 `read rule://<이름>`으로 읽은 규칙은 건너뛰어 본문이 중복 주입되지 않는다.
 
 ## 스킬
 

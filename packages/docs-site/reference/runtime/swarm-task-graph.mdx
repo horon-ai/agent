@@ -15,6 +15,10 @@ object, and an agent becomes a replaceable worker that executes, decomposes, and
 verifies nodes. Building on the design discussion, it records the architecture, the
 data model, completion and coverage guarantees, the bias budget, and the tool surface.
 
+For lightweight in-process parallel child tasks that do not need a daemon,
+worktree isolation, or a dependency graph, root sessions use the separate eager
+`task` tool (see [`TOOLS.md`](/reference/runtime/tools)).
+
 ---
 
 ## 1. Motivation and the core reframing

@@ -58,6 +58,7 @@ description: "메시지의 도구 호출이 어떻게 실행되는지를 두 가
 | `web_search` | `crates/app-core/src/tool/websearch.rs:64` `effects` |
 | `bash` | `crates/app-core/src/tool/bash.rs:1480` `effects` |
 | `eval` | `crates/app-core/src/tool/eval.rs:159` `effects` |
+| `task` | `crates/app-core/src/tool/task.rs:174` `effects`(`ToolEffects::process()`) |
 | 패키지 도구(`ext__<id>__<name>`) | `crates/app-core/src/tool/package_tool.rs:92` `effects`(`ToolEffects::process()`) |
 
 나머지는 기본값인 장벽에 남는데, `write`, `edit`, `replace`, `apply_patch`,

@@ -58,6 +58,13 @@ is in range but selects nothing, so it answers `-32022 Unsupported protocol
 version` with the supported list. Preparing for v2 takes an `info` object with a
 string `name` and `version`.
 
+Client file-write responses to `fs/write_text_file` accept both `{}` and `null`
+acknowledgements (such as Neovim CodeCompanion). Clients advertising `_meta.a2ui`
+in `initialize` negotiate A2UI v1.0 (`EmbeddedResource` streaming). Protocol
+sessions (`acp` and `rpc`) default memory to `off` unless `[memory]
+protocol_enabled = true` or `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND`
+is set.
+
 ## Version 2
 
 v2 is additive for clients that negotiate it: `session/prompt` acknowledges with a
@@ -65,9 +72,10 @@ v2 is additive for clients that negotiate it: `session/prompt` acknowledges with
 becomes `session/resume` with `replayFrom`, `authenticate`/`logout` become
 `auth/login`/`auth/logout`, `session/set_mode` becomes
 `session/set_config_option`, v2 has no `tool_call` update (the first
-`tool_call_update` creates the call), and capability markers are objects instead
-of booleans. v2 answers `protocolVersion: 2` and advertises no `loadSession`.
-v1 behaves exactly as before.
+`tool_call_update` creates the call), permission grants support scoped
+`allow-path` and `allow-folder` decisions, and capability markers are objects
+instead of booleans. v2 answers `protocolVersion: 2` and advertises no
+`loadSession`. v1 behaves exactly as before.
 
 A connection can fall back to v1 only with `[acp] protocol_v2 = false` or
 `HORON_AGENT_ACP_PROTOCOL_V2=0`; a running `horon acp` has to be restarted for

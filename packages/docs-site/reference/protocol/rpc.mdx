@@ -38,7 +38,7 @@ Two rules hold for every prompt:
 - Exactly one `prompt_result` and exactly one `session_settled` end a prompt, whether the turn completed, was aborted, or failed. `prompt_result` carries `status` (`completed`, `aborted`, or `error`) beside `agentInvoked` and `sessionSettled`.
 - Tool executions arrive *after* the assistant `message_end`. The daemon streams a tool call's arguments before the response closes, but the host's step boundary puts the executions and their result messages after the message, so the adapter holds them back. That is the only reordering in this mode.
 
-While a prompt runs the adapter keeps reading stdin, so `steer`, `follow_up`, `abort_and_prompt`, `abort`, `get_state`, and `negotiate_protocol` work mid-turn. Every other command is refused with `code: "busy"` instead of queued, because a queued `message` would interleave with the running turn.
+While a prompt runs the adapter keeps reading stdin, so `steer`, `follow_up`, `abort_and_prompt`, `abort`, `get_state`, `negotiate_protocol`, and `a2ui_event` (when `a2ui_v1` was negotiated) work mid-turn. Every other command is refused with `code: "busy"` instead of queued, because a queued `message` would interleave with the running turn.
 
 Stdin is read by a dedicated task. A read cancelled by `select!` loses the bytes it had already consumed, which truncates a frame at the worst moment, so the reader hands whole lines over a channel instead.
 
@@ -48,7 +48,8 @@ Stdin is read by a dedicated task. A read cancelled by `select!` loses the bytes
 
 | Command | Horon | omp | Verdict |
 | --- | --- | --- | --- |
-| `negotiate_protocol` | `src/cli/rpc/adapter.rs:232` answers `{protocolVersion:1}` for any request | Transport versions, "negotiate_protocol" | partial — v1 only, no v2 chunking |
+| `negotiate_protocol` | `src/cli/rpc/adapter.rs:431` answers `{protocolVersion:1}` (plus `"capabilities":["a2ui_v1"]` when `a2ui_v1` is requested) | Transport versions, "negotiate_protocol" | partial — v1 only, no v2 chunking |
+| `a2ui_event` | `src/cli/rpc/adapter.rs:504` (idle), `src/cli/rpc/adapter.rs:673` (mid-turn) forwards a validated renderer event to the session | Not in omp (opt-in Horon `a2ui_v1` extension) | yes — requires `a2ui_v1` negotiation |
 | `prompt` | `src/cli/rpc/adapter.rs:218`, turn driven at `src/cli/rpc/adapter.rs:349` | Commands table, `prompt` | yes |
 | `steer` | `src/cli/rpc/adapter.rs:435` sends a soft interrupt with `urgent: false` | "Sending work while a turn is active" | yes |
 | `follow_up` | Same arm, `urgent: true` | Same section | partial — steering and follow-up modes are fixed at `all`; `set_steering_mode` and `set_follow_up_mode` do not exist |
@@ -101,6 +102,7 @@ A line that is not a JSON object, or that names no `type`, is ignored: a host ma
 | `model_changed`, `thinking_level_changed` | `src/cli/rpc/mapper.rs:147`, `src/cli/rpc/mapper.rs:150` | Session events | yes |
 | `notice` | `src/cli/rpc/frame.rs:96` | Session events, `notice` | partial — used for guardrail stops and compaction; `source` is absent |
 | `rpc_frame_error` | `src/cli/rpc/frame.rs:73` | Other stdout frames | yes — a frame over one mebibyte is replaced, never truncated |
+| `a2ui_update` | `src/cli/rpc/frame.rs:142` streams one validated `agent_to_renderer` envelope (`toolCallId`, `sequence`, `envelope`, optional `fallbackText`) | Not in omp (opt-in Horon `a2ui_v1` extension) | yes — requires `a2ui_v1` negotiation |
 | `rpc_chunk` | Absent by design: `src/cli/rpc/frame.rs:18` pins `PROTOCOL_VERSION` to 1 | "Transport versions and large frames" | no — reassembling a chunked frame is v2 only |
 | `command_output` | Absent | Other stdout frames | no — no locally handled slash command produces text |
 | `config_update` | Absent | Other stdout frames | no — `model_changed` and `thinking_level_changed` carry the change instead |

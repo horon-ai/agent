@@ -30,9 +30,10 @@ executable.
 ## Two ways to use it
 
 **Embed the engine** (`launch`). Starts a private instance with its own state,
-sessions and sockets. It cannot see or disturb the agent the user runs in their
-terminal, and `close()` shuts it down. This is the default for applications, and
-private instances never auto-update.
+sessions and sockets, placing the spawned runtime and API bridge in their own
+process session (`setsid`). It cannot see or disturb the agent the user runs in
+their terminal, and `close()` shuts it down. This is the default for
+applications, and private instances never auto-update.
 
 **Automate the user's own agent** (`connect`). Attaches to the daemon already
 running on the machine. Use it for an editor plugin, a dashboard, or a hotkey
@@ -48,7 +49,10 @@ directory (`HORON_AGENT_RUNTIME_DIR` when set, else `XDG_RUNTIME_DIR`, else the
 platform's per-user runtime directory), or a named pipe derived from that runtime
 directory on Windows.
 The endpoint is owner-only. Use `--api-socket <path>` to listen elsewhere and set
-`HORON_AGENT_API_SOCKET` to the same path in the client.
+`HORON_AGENT_API_SOCKET` to the same path in the client. For remote clients,
+`horon api-bridge --api-bind <IP:PORT>` adds a bearer-authenticated TCP listener
+backed by `horon api-credentials issue` (add `--api-insecure-behind-proxy` for a
+non-loopback bind behind a TLS-terminating proxy).
 
 ## First run
 
@@ -77,6 +81,10 @@ console.log("tokens:", turn.usage);
 await client.close();
 ```
 
+`client.run(..., { onEvent })` subscribes before starting the turn. Consumers
+reading raw frames from `client.events()` directly should subscribe *before*
+calling `client.createSession()` so initial session frames are not missed.
+
 ## Logins and state
 
 Provider logins are inherited from the user by default, because an instance with
@@ -98,10 +106,17 @@ system prompt**, not just its base text. The override is immutable after session
 creation and persisted by the runtime for resume. Omit it to keep normal
 assembly; an empty string explicitly replaces the prompt with an empty one.
 
-## Durable runtime
+## Capabilities (protocol v1.32)
 
-The bridge advertises `durable_runtime_v1`, `monitor_v1`, `snapshot_marker_v1` and
-`ask_receipts_v1`. The SDK rejects a request before writing it to the socket when
-the matching capability is absent, so an old server never receives an unknown
-request. Corresponding methods include `getRuntimeState`, `applyControl`,
-`getControlReceipt`, `getSnapshot` and `respondToAskWithId`.
+The bridge advertises fifteen capabilities on protocol v1.32:
+`durable_runtime_v1`, `monitor_v1`, `snapshot_marker_v1`, `ask_receipts_v1`,
+`cancellable_work_v1`, `background_output_v1`, `live_todo_v1`,
+`effective_settings_v1`, `package_control_v1`, `package_commands_v1`,
+`session_fork_at_v1`, `todo_edit_v1`, `turn_retry_v1`, `consult_fork_v1`, and
+`a2ui_v1`. The SDK rejects a request before writing it to the socket when the
+matching capability is absent, so an old server never receives an unknown
+request. Representative methods include `getRuntimeState`, `applyControl`,
+`getControlReceipt`, `getSnapshot`, `respondToAskWithId`,
+`getEffectiveSettings`, `packageControl`, `listPackageCommands`,
+`forkSessionAt`, `setTodoStatus`, `continueRun`, `forkConsult`,
+`configureA2ui`, and `sendA2uiEvent`.

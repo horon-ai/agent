@@ -47,9 +47,10 @@ The profile's `type` picks one of four wires.
 
 The one documented exception is the optional `generate_image` tool: when the active
 profile names `roles.image`, it posts to `/images/generations` and `/images/edits`
-on that same profile, with the same base URL, credential and `extra_body`. It is
-off unless `[tools] generate_image = true`, and only an `openai-compatible` or
-`openai-responses` profile serves it.
+on that same profile, with the same base URL, credential and `extra_body`. `[tools]
+generate_image` is `true` by default (`[tools] generate_image = false` disables
+it), the tool is registered only when the active profile defines `roles.image`,
+and only an `openai-compatible` or `openai-responses` profile serves it.
 
 ## Two binaries
 

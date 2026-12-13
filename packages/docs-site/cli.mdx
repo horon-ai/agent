@@ -10,13 +10,14 @@ only when all hold does it start the server if needed and replace itself with
 prints the condition and its remedy (or the install hint only when the sibling
 is missing), then exits `1`. Running `horon-tui` directly exits `1` on a pipe
 without entering the alternate screen and renders `"terminal too small"` below
-`20x6`.
+`20x6` cells while preserving any input draft and ignoring keystrokes until the
+terminal grows back.
 
 ## Core commands
 
 | Command | What it does |
 | --- | --- |
-| `horon run "<message>"` | Send one message, run tools until the turn ends, exit. Exits `1` on guardrail stops (e.g. `content_filter`), `length`, or empty turns; `auto_poke` defaults to `6` follow-up turns (`HORON_AGENT_RUN_AUTO_POKE=0` disables, stops early on unchanged todos). `--max-cost <USD>` rejects unpriced remote routes upfront (`1`) while explicitly local unpriced endpoints warn on stderr. `--json` prints a machine-readable result, `--ndjson` streams events. |
+| `horon run "<message>"` | Send one message, run tools until the turn ends, exit. Exits `1` on guardrail stops (e.g. `content_filter`), `length`, or empty turns; `auto_poke` defaults to `6` follow-up turns (`HORON_AGENT_RUN_AUTO_POKE=0` disables, stops early on unchanged todos). `--max-cost <USD>` rejects unpriced remote routes upfront (`1`) while explicitly local unpriced endpoints warn on stderr. Supports `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, and `--config <FILE>`. |
 | `horon repl` | One line at a time in the terminal, without the full-screen client. |
 | `horon serve` | Background agent daemon on a Unix socket (or named pipe on Windows; `HORON_AGENT_SOCKET`). |
 | `horon api-bridge` | Harness API for SDK clients on a Unix socket or Windows named pipe (`HORON_AGENT_API_SOCKET`), with optional bearer-authenticated `--api-bind <IP:PORT>` TCP listener (`alias: api`). |
@@ -33,6 +34,21 @@ TLS), and `--stdio` (Unix only) serves one connection on stdin/stdout for SSH
 clients. The global `--socket` selects the *internal daemon* socket, which is a
 different socket.
 
+## Global launch flags
+
+These flags apply across commands (including bare `horon`, `run`, `repl`, `serve`, `acp`, and `rpc`):
+
+| Flag | What it sets |
+| --- | --- |
+| `-m/--model <ID>`, `--provider-profile <NAME>`, `-p/--provider <ID>` | Model id, `[providers.<name>]` profile, or built-in provider id. |
+| `--tool-profile <PROFILE>`, `--tools <LIST>`, `--disabled-tools <LIST>`, `--disable-base-tools`, `--mcp-tools <auto\|eager\|deferred>` | Tool profile (`core`, `full`, `acp`, `minimal`/`lite`, `none`), per-launch tool allow/deny lists, and MCP exposure mode. |
+| `--role <NAME=MODEL>`, `--prewalk <INTO>`, `--no-prewalk` | Override a model role (`plan`, `aux`, `judge`, `image`, `default`) or one-shot prewalk target for this launch. |
+| `--rules <PATTERNS>`, `--no-rules`, `--skills <PATTERNS>`, `--no-skills`, `--no-context-files` | Filter or disable native Markdown rules, skills, or project context files. |
+| `--add-dir <PATH>`, `-C/--cwd <DIR>`, `--remote-working-dir <DIR>` | Extra workspace roots (writable inside hosted containment) and local/remote working directories. |
+| `--plan`, `--goal <TEXT>`, `--goal-budget <TOKENS>` | Start in read-only plan mode or attach a goal with a token budget. |
+| `--isolated-profile <NAME>`, `--show-profile`, `--trust-workspace` | Isolated config/session/socket profile, profile inspection, or recording project-local MCP trust. |
+| `--resume [<ID>]`, `--continue`, `--quiet`, `--trace`, `--no-update` | Resume a session (or latest), silence extra output, enable tracing, or skip update checks. |
+
 ## Providers and models
 
 | Command | What it does |
@@ -47,9 +63,11 @@ different socket.
 
 ## Sessions
 
-`horon session` (alias `horon sessions`) works on the event store:
-`inspect`, `doctor`, `migrate`, `export`, `import`, `export-legacy`,
-`recover-to`, `rename`, `archive`, `restore`, `delete`.
+`horon session` (alias `horon sessions`) works on the event store, session caches,
+and worktrees: `inspect`, `recovery`, `doctor`, `migrate`, `cache`, `move`,
+`worktrees`, `move-to-worktree`, `remove-worktree`, `anonymize`,
+`import-transcript`, `export`, `import`, `export-legacy`, `recover-to`,
+`rename`, `archive`, `restore`, `delete`.
 
 `horon session inspect <session> [--json]` is read-only: it reports the store
 layout, the heads, the archive state and any damage.
@@ -81,7 +99,9 @@ and a session a running daemon has open is refused.
 | --- | --- |
 | `horon runtime-state show --session <id>` | List the live inputs of a session and which ones are undetermined; exits `1` when `<id>` has no stored session or runtime journal. |
 | `horon runtime-state resolve-input --session <id> --input <id> --action retry\|cancel` | Settle an input whose outcome is unknown. |
+| `horon runtime-state export-legacy --session <id> [--json]` | Export a session's durable runtime state in legacy JSON format. |
 | `horon approvals resolve --request-id <id> --tool-call-id <id> --verdict retry\|skip` | Record a human verdict for a run that stopped waiting on a person. |
+| `horon approvals grants list [--json] \| revoke (<id>... \| --all --yes)` | Inspect or revoke persisted scoped path/folder approval grants. |
 
 ## Other commands
 
@@ -96,13 +116,13 @@ and a session a running daemon has open is refused.
 | `horon stats [--from YYYY-MM-DD] [--through YYYY-MM-DD] [--json]` | Report stored local token usage by UTC date, provider and model. |
 | `horon tokens [TEXT \| --file PATH]` | Estimate tokens in UTF-8 text locally without calling a provider (`alias: toks`). |
 | `horon api-credentials issue\|rotate\|revoke\|list` | Manage bearer tokens accepted by `api-bridge --api-bind`. |
-| `horon package install\|list\|verify\|disable\|remove` | Install and manage user-installed Rust extension and plugin packages. |
+| `horon package install\|list\|verify\|disable\|remove` | Install and manage user-installed Rust extension and plugin packages (`verify` checks all published catalog records against recorded hashes and takes no `<id>`). |
 | `horon skills ...` | List skills with their provenance, or install one from an approved source. |
 | `horon mcp list` | Configured MCP servers and their local authentication state, without connecting (refused under `HORON_AGENT_HOSTING_MODE=shared-worker` with `HOSTED_POLICY`, exit `1`). `test <server>`, `login <server>` and `logout <server>` manage one remote server's OAuth credentials; the bare `horon mcp` prints its usage because it needs a subcommand. |
-| `horon memory list\|search\|export\|import\|stats` | Stored memories: list them by scope and tag, search, export (masking recognizable credentials and writing `0o600` with `O_NOFOLLOW`), import a JSON file, or print statistics. |
+| `horon memory list\|search\|export\|import\|stats\|migrate [--dry-run]` | Stored memories: list them by scope and tag, search, export (masking recognizable credentials and writing `0o600` with `O_NOFOLLOW`), import a JSON file, print statistics, or migrate legacy memory files. |
 | `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only built-in locally without a model or session. |
 | `horon diagnostics <files...>` | List language-server diagnostics before edits, or delegate selected ones (`--select` with `--delegate`). |
-| `horon config show [--json] \| check [--json]` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, or an unknown `[provider] default_provider`. |
+| `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, or an unknown `[provider] default_provider`. `get` reads one allow-listed effective key; `set` persists a writable key such as `memory.backend` in `config.toml`. |
 | `horon images ...` | List generated images of a session or copy one (read-only). |
 | `horon volume ...` | Back up, restore, and delete this user's data volume. |
 | `horon agents` | Inspect named agent definitions without starting a session. |

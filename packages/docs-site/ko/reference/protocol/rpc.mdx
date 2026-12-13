@@ -38,7 +38,7 @@ horon-agent rpc --resume <session>   # 기존 세션에 붙기
 - 턴이 완료됐든 중단됐든 실패했든 `prompt_result` 하나와 `session_settled` 하나가 정확히 프롬프트를 끝낸다. `prompt_result`에는 `agentInvoked`, `sessionSettled`와 함께 `status`(`completed`, `aborted`, `error`)가 실린다.
 - 도구 실행은 어시스턴트 `message_end` *뒤에* 도착한다. 데몬은 응답이 닫히기 전에 도구 호출 인자를 스트리밍하지만, 호스트의 스텝 경계는 실행과 그 결과 메시지를 메시지 뒤에 둔다. 그래서 어댑터가 그것을 붙잡아 두었다가 내보낸다. 이 모드에서 순서를 바꾸는 곳은 여기 하나뿐이다.
 
-프롬프트가 도는 동안에도 어댑터는 표준 입력을 계속 읽으므로 `steer`, `follow_up`, `abort_and_prompt`, `abort`, `get_state`, `negotiate_protocol`이 턴 중간에 동작한다. 나머지 명령은 대기열에 넣지 않고 `code: "busy"`로 거절한다. 대기시킨 `message`가 진행 중인 턴과 뒤섞이기 때문이다.
+프롬프트가 도는 동안에도 어댑터는 표준 입력을 계속 읽으므로 `steer`, `follow_up`, `abort_and_prompt`, `abort`, `get_state`, `negotiate_protocol`, 그리고 `a2ui_v1` 협상 시 `a2ui_event`가 턴 중간에 동작한다. 나머지 명령은 대기열에 넣지 않고 `code: "busy"`로 거절한다. 대기시킨 `message`가 진행 중인 턴과 뒤섞이기 때문이다.
 
 표준 입력은 전용 태스크가 읽는다. `select!`로 취소된 읽기는 이미 소비한 바이트를 잃어 최악의 순간에 프레임을 자르므로, 리더가 완성된 줄을 채널로 넘긴다.
 
@@ -48,7 +48,8 @@ horon-agent rpc --resume <session>   # 기존 세션에 붙기
 
 | Command | Horon | omp | 판정 |
 | --- | --- | --- | --- |
-| `negotiate_protocol` | `src/cli/rpc/adapter.rs:232` answers `{protocolVersion:1}` for any request | Transport versions, "negotiate_protocol" | 부분 — v1만 지원하고 v2 청킹 없음 |
+| `negotiate_protocol` | `src/cli/rpc/adapter.rs:431`이 `{protocolVersion:1}`(및 `a2ui_v1` 요청 시 `"capabilities":["a2ui_v1"]`)을 응답 | Transport versions, "negotiate_protocol" | 부분 — v1만 지원하고 v2 청킹 없음 |
+| `a2ui_event` | `src/cli/rpc/adapter.rs:504`(유휴), `src/cli/rpc/adapter.rs:673`(턴 중)에서 검증된 렌더러 이벤트를 세션으로 전달 | omp에 없음(선택형 Horon `a2ui_v1` 확장) | 있음 — `a2ui_v1` 협상 필요 |
 | `prompt` | `src/cli/rpc/adapter.rs:218`, turn driven at `src/cli/rpc/adapter.rs:349` | Commands table, `prompt` | 있음 |
 | `steer` | `src/cli/rpc/adapter.rs:435` sends a soft interrupt with `urgent: false` | "Sending work while a turn is active" | 있음 |
 | `follow_up` | Same arm, `urgent: true` | Same section | 부분 — 스티어링·팔로업 모드가 `all`로 고정이고 `set_steering_mode`, `set_follow_up_mode`가 없음 |
@@ -101,6 +102,7 @@ JSON 객체가 아니거나 `type`이 없는 줄은 무시한다. 호스트가 �
 | `model_changed`, `thinking_level_changed` | `src/cli/rpc/mapper.rs:147`, `src/cli/rpc/mapper.rs:150` | Session events | 있음 |
 | `notice` | `src/cli/rpc/frame.rs:96` | Session events, `notice` | 부분 — 가드레일 중단과 컴팩션에 쓰고 `source`는 없음 |
 | `rpc_frame_error` | `src/cli/rpc/frame.rs:73` | Other stdout frames | 있음 — 1메비바이트를 넘는 프레임은 자르지 않고 대체함 |
+| `a2ui_update` | `src/cli/rpc/frame.rs:142`에서 검증된 `agent_to_renderer` 봉투 한 건(`toolCallId`, `sequence`, `envelope`, 선택 `fallbackText`)을 스트리밍 | omp에 없음(선택형 Horon `a2ui_v1` 확장) | 있음 — `a2ui_v1` 협상 필요 |
 | `rpc_chunk` | Absent by design: `src/cli/rpc/frame.rs:18` pins version 1 | "Transport versions and large frames" | 없음 — 청크 재조립은 v2 전용 |
 | `command_output` | Absent | Other stdout frames | 없음 — 어댑터가 직접 처리하는 슬래시 명령이 텍스트를 내지 않음 |
 | `config_update` | Absent | Other stdout frames | 없음 — 대신 `model_changed`와 `thinking_level_changed`가 변경을 전함 |
