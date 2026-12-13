@@ -9,8 +9,9 @@ Besides ordinary files, `read` resolves these addresses. Line selectors (`:40-80
 | `skill://<name>/<path>` | A file inside the skill folder | Paths leaving the folder are refused |
 | `horon://` | The list of these documentation pages | |
 | `horon://<page>` | One page of this documentation, whole, without line numbers (`horon://tools.md`; `.md` and letter case may be left out) | Built into the binary, so it matches the running version |
-| `memory://` | Stored memories, newest first | Only this project's and the global store |
-| `memory://<id>` | One memory with its metadata | Change memories with the `memory` tool, never `write` |
+| `memory://` | Stored memories, newest first | Behavior depends on `[memory] backend` (`hindsight` returns `HINDSIGHT_UNADDRESSABLE`; see [memory.md](memory.md)) |
+| `memory://<id>` | One memory with its metadata | Change memories with the active backend's memory tools, never `write` |
+| `memory://root/<path>` | One file under the `local` backend memory root | Only when `[memory] backend = "local"` ([memory.md](memory.md)) |
 | `artifact://<id>` | The full output a tool result was cut from | Only this session's artifacts; kept per session up to 256 MiB, oldest first deleted |
 | `history://current` | This session's stored transcript, including what compaction removed from the model's view | Needs `[tools] context_notes = true` (default) |
 | `history://<session-id>` | The transcript of a session this one spawned | Not other sessions |

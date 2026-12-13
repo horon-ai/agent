@@ -20,7 +20,7 @@ The default `core` profile reaches every built-in tool. It sends these twelve ea
 | `minimal` / `lite` | A small eager set |
 | `none` | No tools |
 
-An explicit allow-list (`[tools] enabled`, an SDK `enabled` list) also sends every allowed tool eagerly with no list.
+An explicit `[tools] enabled` allow-list or a `core` session with an SDK `enabled` list also sends every allowed tool eagerly with no list (under `full`, an SDK `enabled` list keeps deferring non-core tools).
 
 ## Using `toolbox`
 
@@ -51,7 +51,7 @@ The listed set is fixed at the first request and survives `/clear`; only the pro
 | `ask` | Ask the user a question with options | [safety.md](safety.md) |
 | `manage_skill` | Create and edit skills | [skills.md](skills.md) |
 | `mcp`, `mcp_search`, `mcp_call` | MCP servers and their tools | [mcp.md](mcp.md) |
-| `memory` | Durable memories | [memory.md](memory.md) |
+| `memory` (`wiki`) / `retain`, `recall`, `reflect`, `memory_edit`, `learn` (`mnemopi`, `hindsight`) | Durable memories (per `[memory] backend`) | [memory.md](memory.md) |
 | `task` | Delegate independent work, then receive each child’s result | [oh-my-pi-parity.md](oh-my-pi-parity.md) |
 | `swarm` | Sub-agents and task graphs | [swarm.md](swarm.md) |
 | `irc` | Messages between agents of one daemon | [irc.md](irc.md) |

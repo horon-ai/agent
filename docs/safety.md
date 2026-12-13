@@ -10,7 +10,7 @@
 | `write` | Calls that can change files (`eval` cells count) |
 | `all` | Every call that is not read-only |
 
-In the terminal client a parked call shows a prompt: `y` once, `a` always (for calls like it), `n` deny. `[tools] bash_patterns` rules are checked before the mode; the first match wins. An unattended session that stops for approval is answered with `horon approvals resolve` ([sessions.md](sessions.md)).
+In the terminal client a parked call shows a prompt: `y` once, `a` always (for calls like it), `n` deny. `[tools] bash_patterns` rules are checked before the mode; the first match wins. Scoped path and folder approval grants persist for `[tools] approval_grant_ttl_days` (default `7`) and can be managed with `horon approvals grants list` and `horon approvals grants revoke`. `[tools] restricted_paths` and `[tools] dual_confirm_classes` add explicit protected paths and dual-confirmation classes. An unattended session that stops for approval is answered with `horon approvals resolve` ([sessions.md](sessions.md)).
 
 ## Plan mode
 

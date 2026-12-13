@@ -24,7 +24,11 @@
 | `alt+p` / `ctrl+p` | Pick a model / cycle the shortlist |
 | `alt+m` | Plan mode (read-only) |
 | `ctrl+t` | Show or hide reasoning |
+| `alt+t` | Hide or show finished tool calls |
 | `ctrl+o` | Expand or fold the selected tool result |
+| `ctrl+l` | Redraw the screen |
+| `ctrl+right` | Accept ghost draft suggestion when `editor.suggestions = true` |
+| `ctrl+space`, `alt+v` | On-device `/voice` input / opt-in `/live` real-time voice mode |
 | `alt+c`, `alt+l`, `alt+d`, `alt+k` | Copy newest code block, latest answer, draft, current line |
 | `pageup`, `pagedown`, `shift+up`, `shift+down` | Scroll the transcript |
 | `cmd+up`/`ctrl+home`, `cmd+down`/`ctrl+end` | Jump to the first message / back to the end |
@@ -47,12 +51,15 @@
 | Context | `/compact`, `/clear-context`, `/clear` (pane only) |
 | Retry a failed turn | `/retry` |
 | Update horon without leaving (running turns finish first; the client reconnects) | `/update` |
-| Background work, children, todos | `/jobs`, `/swarm`, `/todo` |
-| A side question that does not touch the session | `/side <question>` |
+| Background work, children, todos, resources | `/jobs`, `/swarm`, `/todo`, `/resources` (tool-spawned processes with CPU and resident memory) |
+| Queue, artifacts, notes, links | `/queue` (edit, remove, or reorder queued messages), `/artifact [id]` (list or open in `$VISUAL`/`$EDITOR`), `/note [action]`, `/links` |
+| A side question that does not touch the session | `/side <question>` (alias `/btw`, supports `--at <id>`) |
+| Copy, voice, session replay | `/copy [last\|code]`, `/voice`, `/live`, `/record [path]`, `/replay [path]` |
 | Tokens | `/stats` |
 | Review and commit | `/diff [staged\|unstaged]`, `/commit <message>` |
 | Export | `/export <path>` (offline HTML) |
 | Skills, tools, MCP | `/skills`, `/tools`, `/mcp` |
+| Literal slash or local shell | `//text` sends literal `/text`; `!command` runs a local shell command and keeps output in the transcript; `!!command` runs locally without keeping output and stops after 10 s (neither `!` form is sent to the model or daemon) |
 | Help | `/help [command]`, `/settings` |
 | Leave | `/quit`, `/exit` |
 

@@ -13,7 +13,7 @@ A package adds tools, commands and event observers through a Rust executable tha
 | --- | --- |
 | `horon package install <dir> [--project <root>] [--replace]` | Validate, copy, register; installing is consent to run it with your permissions |
 | `horon package list [--kind extension\|plugin]` | Source, version, scope, kind, state |
-| `horon package verify <id>` | Re-check the recorded SHA-256 |
+| `horon package verify` | Re-check every published copy in the catalog against its recorded SHA-256 hashes (takes no `<id>`) |
 | `horon package disable <id>` | Keep the copy, stop loading it |
 | `horon package remove <id>` | Remove the record |
 

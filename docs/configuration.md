@@ -19,7 +19,7 @@
 
 ## Validate before launch
 
-`horon config check [--json]` exits `1` on malformed TOML, an unknown key, or a `[provider] default_provider` that names no profile. `horon config show` prints the effective configuration. A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
+`horon config check [--json]` exits `1` on malformed TOML, an unknown key, or a `[provider] default_provider` that names no profile. `horon config show [--json]` prints the effective configuration, `horon config get <key>` reads one allow-listed effective key, and `horon config set memory.backend <kind>` persists `[memory] backend`. A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
 
 ## Defaults that matter
 
@@ -27,12 +27,15 @@
 | --- | --- | --- |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | `[acp] profile` | `standard` | `extended`, `full` |
-| `[tools] redo`, `codemode`, `lsp`, `ast_tools`, `context_notes`, `checkpoint` | `true` | `false` removes the tool |
+| `[tools] redo`, `codemode`, `lsp`, `ast_tools`, `context_notes`, `managed_skills`, `checkpoint`, `generate_image` | `true` (`generate_image` registers only when the active profile defines `roles.image`) | `false` removes the tool |
 | `[tools] edit_mode` | `hashline`: `edit` takes anchored `ops`, and `read` prints anchors unless a call passes `hashline: false` | `replace`: `edit` takes `old_string`/`new_string`. `HORON_AGENT_EDIT_MODE` overrides it for one process; `edit` accepts both forms either way |
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC=0` removes it for one process |
-| `[tools] eval` | needs Python 3.10+ on `PATH`; each cell is approved like `bash` | `[tools] disabled = ["eval"]` |
+| `[tools] eval` | `true` (needs Python 3.10+ on `PATH`; each cell is approved like `bash`) | `[tools] eval = false` or `[tools] disabled = ["eval"]` |
 | `[tools] ask_policy` | `recommended` (an unanswered question takes the recommended option) | `error` (refuse; the model decides alone) |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
+| `[memory] backend` | `off` in a fresh home (`wiki` when an existing wiki home is detected) | `wiki`, `sharpshooter`, `mnemopi`, `local`, `hindsight`; `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND` overrides per process; `[memory] protocol_enabled = false` keeps ACP/RPC sessions off unless opted in |
+| `[provider] stream_idle_timeout_secs` | `180` (scaled `2x` on `high`, `3x` on `xhigh`, `4x` on `max`/`swarm`) | `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS` overrides the base; a profile's `stream_idle_timeout_secs` overrides without scaling |
+| `[provider] max_retries` | `8` total attempts (including the initial request) on 429 with retry hint | `0` or `1` disables retries; `HORON_AGENT_MAX_RETRIES` overrides per process |
 | `[features] crash_bundles` | `true` | `false` |
 | `[features] turn_recovery` | `conservative` | `aggressive`, `off` |
 | `[features] effort_keywords` | `true` | `false` |
@@ -44,7 +47,7 @@
 | `[features] pricing_refresh` | `false` | `true`; `HORON_AGENT_PRICING_REFRESH=1\|0` per process |
 | `[prewalk] enabled` | `false` | `true`, which needs `into` (a model id or `role:<name>`) |
 | `[storage] sync` | `full` (power-loss durable) | `fast` (crash durable); `HORON_AGENT_STORAGE_SYNC` per process |
-| `[server] idle_hibernation_secs` | `1800` | `0` disables |
+| `[server] idle_hibernation_secs` | `1800` (releases derived caches and any opt-in Python `eval` kernel) | `0` disables; `HORON_AGENT_IDLE_HIBERNATION_SECS` per process |
 
 ## Turning one tool off or forcing it eager
 

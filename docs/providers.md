@@ -77,7 +77,7 @@ judge = "my-judge"          # one bounded bool/choice/score call
 image = "my-image-model"    # registers generate_image
 ```
 
-`horon run --role plan=<model>` overrides one role for a run.
+`--role <name>=<model>` is a global launch flag (`horon --role plan=<model>` or `horon run --role plan=<model>`) that overrides one role for that launch.
 
 ## Effort
 

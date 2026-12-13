@@ -6,7 +6,8 @@
 
 | Command | Use |
 | --- | --- |
-| `negotiate_protocol` | Answers `{protocolVersion: 1}` |
+| `negotiate_protocol` | Answers `{protocolVersion: 1}`; passing `capabilities: ["a2ui_v1"]` (and optional `a2ui`) opts into A2UI v1.0 surfaces and `a2ui_update` stream frames |
+| `a2ui_event` | Send a renderer `action`, `callAgentFunction`, or `error` envelope (plus optional `dataModel`) when `a2ui_v1` is negotiated |
 | `prompt` | Start a turn |
 | `steer` / `follow_up` | Add a message to the running turn (soft interrupt) |
 | `abort` / `abort_and_prompt` | Cancel, or cancel then send a replacement prompt |

@@ -2,6 +2,8 @@
 
 `swarm` starts child sessions in the daemon, gives them work, and collects their results. `horon run` starts a daemon on demand for its first swarm request.
 
+For self-contained parallel child assignments in the current workspace that do not need a daemon, git worktree/clone isolation, `irc`, or a task graph, prefer the eager `task` tool ([oh-my-pi-parity.md](oh-my-pi-parity.md)).
+
 Top-level sessions outside `/effort swarm` and `/effort swarm-deep` receive automatic workload-based delegation guidance controlled by `[agents] swarm_delegation` (`"auto"` by default, `"eager"`, or `"off"`; overridden per process by `HORON_AGENT_SWARM_DELEGATION`). Under `"auto"`, single-file edits (~30 lines or under) and single cohesive slices stay inline while 2+ independent slices or broad unfamiliar exploration fan out automatically via `spawn_many` or `spawn` (through `toolbox` `action: "run"` when `swarm` is deferred).
 
 ## Common tasks
