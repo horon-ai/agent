@@ -1,7 +1,7 @@
 //! Herdr Core consumes OSC 7501. The original Herdr pane API instead infers
 //! completion from a transition to idle and delivers its own notifications.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -148,6 +148,15 @@ fn request(id: &str, seq: u64, report: Option<Report>) -> String {
     format!("{frame}\n")
 }
 
+// Each request uses a fresh connection. Wait for Herdr to apply the change
+// before opening the next one, especially release followed by idle on cancel.
+fn acknowledged(reader: impl Read) -> bool {
+    let mut line = String::new();
+    BufReader::new(reader.take(4096)).read_line(&mut line).is_ok()
+        && line.ends_with('\n')
+        && serde_json::from_str::<serde_json::Value>(&line).is_ok_and(|reply| reply["result"]["type"] == "ok")
+}
+
 fn write_request(socket: &str, line: &str) -> bool {
     // Herdr supplies a literal pipe name. The SDK's Windows transport hashes
     // logical Horon paths, so it cannot address a third-party pipe by name.
@@ -158,12 +167,12 @@ fn write_request(socket: &str, line: &str) -> bool {
                 .write(true)
                 .open(format!(r"\\.\pipe\{socket}"))
         {
-            return pipe.write_all(line.as_bytes()).is_ok();
+            return pipe.write_all(line.as_bytes()).is_ok() && acknowledged(pipe);
         }
     } else if let Ok(stream) = UnixTransport::connect(Path::new(socket))
-        && let Ok((_reader, mut writer)) = Box::new(stream).split()
+        && let Ok((reader, mut writer)) = Box::new(stream).split()
     {
-        return writer.write_all(line.as_bytes()).is_ok();
+        return writer.write_all(line.as_bytes()).is_ok() && acknowledged(reader);
     }
     false
 }
@@ -171,6 +180,15 @@ fn write_request(socket: &str, line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn herdr_requires_a_complete_success_response_before_advancing() {
+        assert!(acknowledged(
+            &b"{\"id\":\"horon:42\",\"result\":{\"type\":\"ok\"}}\n"[..]
+        ));
+        assert!(!acknowledged(&b"{\"error\":{\"code\":\"pane_not_found\"}}\n"[..]));
+        assert!(!acknowledged(&b"{\"result\":{\"type\":\"ok\"}}"[..]));
+    }
 
     #[test]
     fn herdr_retries_failed_writes_and_resets_cancel_without_completion() {
