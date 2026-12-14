@@ -65,6 +65,36 @@ impl Default for StoredMessage {
 }
 
 impl StoredMessage {
+    /// Whether this message anchors the user request that compaction must retain.
+    pub fn carries_user_intent(&self) -> bool {
+        if self.role != Role::User || self.display_role.is_some() {
+            return false;
+        }
+        let mut first_text = true;
+        let mut media = false;
+        let mut tool_result = false;
+        for block in &self.content {
+            match block {
+                ContentBlock::Text { text, .. } => {
+                    let trimmed = text.trim_start();
+                    if first_text && trimmed.starts_with("<system-reminder>") {
+                        return false;
+                    }
+                    first_text = false;
+                    if !text.is_empty()
+                        && !trimmed.starts_with("[Attached image associated with the preceding tool result:")
+                    {
+                        return true;
+                    }
+                }
+                ContentBlock::Image { .. } | ContentBlock::Audio { .. } => media = true,
+                ContentBlock::ToolResult { .. } => tool_result = true,
+                _ => {}
+            }
+        }
+        media && !tool_result
+    }
+
     pub fn to_message(&self) -> Message {
         Message {
             role: self.role.clone(),

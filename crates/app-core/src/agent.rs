@@ -1177,7 +1177,33 @@ impl Agent {
         }
     }
 
-    /// Apply a provider-native compaction window to the session.
+    /// The stream reports a snapshot length, which can include the current request.
+    /// Leave it and any tool group spanning it in the active transcript. The store
+    /// independently checks call IDs and ordering when committing the boundary.
+    fn native_compaction_prefix(messages: &[StoredMessage], source_len: usize) -> usize {
+        let limit = messages
+            .iter()
+            .rposition(StoredMessage::carries_user_intent)
+            .unwrap_or(messages.len())
+            .min(source_len);
+        let mut pending = 0usize;
+        let mut prefix = 0;
+        for (index, message) in messages[..limit].iter().enumerate() {
+            for block in &message.content {
+                match block {
+                    ContentBlock::ToolUse { .. } => pending += 1,
+                    ContentBlock::ToolResult { .. } => pending = pending.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            if pending == 0 {
+                prefix = index + 1;
+            }
+        }
+        prefix
+    }
+
+    /// Return the newly covered message count, or `None` if the window was skipped.
     ///
     /// The window is the canonical next context window: the compaction item
     /// plus every item the provider retained, in order. It is stored whole and
@@ -1190,8 +1216,8 @@ impl Agent {
     fn apply_openai_native_compaction_window(
         &mut self,
         window: Vec<serde_json::Value>,
-        compacted_count: usize,
-    ) -> Result<()> {
+        source_len: usize,
+    ) -> Result<Option<usize>> {
         self.capture_compaction_route();
         let Some(encrypted_content) = window.iter().find_map(|item| {
             (item.get("type").and_then(|value| value.as_str()) == Some("compaction"))
@@ -1202,7 +1228,7 @@ impl Agent {
             logging::warn(
                 "[OI] native compaction window has no compaction item; leaving the compacted boundary unchanged",
             );
-            return Ok(());
+            return Ok(None);
         };
         if !crate::provider::openai_request::openai_encrypted_content_is_sendable(&encrypted_content) {
             logging::warn(&format!(
@@ -1217,7 +1243,7 @@ impl Agent {
                 .with_session_id(self.session.id.clone())
                 .force_attribution(),
             );
-            return Ok(());
+            return Ok(None);
         }
         if window
             .iter()
@@ -1226,7 +1252,20 @@ impl Agent {
             logging::warn(
                 "[OI] native compaction window has an item that cannot be replayed; leaving the compacted boundary unchanged",
             );
-            return Ok(());
+            return Ok(None);
+        }
+
+        // Without this identity Session::prepare_compaction stores only inert
+        // auxiliary data. Keep the previous window and client cache in that case.
+        if self.session.provider_key.is_none()
+            || self.session.model.is_none()
+            || self.session.route_api_method.is_none()
+        {
+            return Ok(None);
+        }
+        let compacted_count = Self::native_compaction_prefix(self.session.active_context(), source_len);
+        if compacted_count == 0 {
+            return Ok(None);
         }
 
         let state = crate::session::StoredCompactionState {
@@ -1275,7 +1314,7 @@ impl Agent {
             .with_session_id(self.session.id.clone())
             .force_attribution(),
         );
-        Ok(())
+        Ok(Some(compacted_count))
     }
 
     /// The turn's single owned provider-facing request snapshot.

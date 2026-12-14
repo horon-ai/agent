@@ -1386,13 +1386,13 @@ impl Agent {
                 None
             };
 
-            if let Some((window, compacted_count)) = openai_native_compaction.take() {
+            if let Some((window, source_len)) = openai_native_compaction.take() {
                 // A compaction item that arrived mid-stream belongs to a
                 // response the provider never finished. Applying it would move
                 // the compacted boundary over that response, so the originals
                 // stay active until a completed response produces a window.
                 if saw_message_end {
-                    self.apply_openai_native_compaction_window(window, compacted_count)?;
+                    self.apply_openai_native_compaction_window(window, source_len)?;
                 } else {
                     logging::warn(
                         "[OI] native compaction item arrived on an unfinished stream; keeping the compacted boundary unchanged",

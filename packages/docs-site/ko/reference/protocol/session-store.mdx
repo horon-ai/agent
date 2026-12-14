@@ -235,6 +235,8 @@ fsync는 중복이었다. 가져오기(`legacy_publish.rs`)가 만드는 표식�
 `provider_error`, `overflow_no_progress`, `stale_source`). 길이 알림이나 빈 구조 요약은 성공한
 `summary`로 기록하지 않는다. `summary_text`가 빈 유효한 네이티브 윈도는 기록한다.
 
+완료된 응답에 네이티브 압축 결과가 있으면 에이전트는 최신 사용자 요청과 그 이후의 메시지를 원문으로 남긴다. 요청 시점에 아직 결과가 오지 않은 도구 호출이 있으면 그 호출부터 남긴다. 스트리밍 클라이언트는 새로 압축된 메시지가 있을 때만 그 개수를 `messages_compacted`로 받는다. 압축 범위를 늘릴 수 없으면 기존 대화 기록과 클라이언트 캐시가 그대로 유지된다.
+
 압축을 소유하는 전략은 `[compaction]` 아래 `strategy`다. `structured`(기본), `handoff`,
 `openai_auto`, `openai_explicit` 중 하나다. `handoff`는 평소 압축 잡을 그대로 돌려 생성한
 핸드오프 문서를 경계로 저장하고, `handoff` 표시를 붙여 다음 요청이 그 문서를 같은 에이전트가

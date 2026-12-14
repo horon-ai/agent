@@ -138,7 +138,8 @@ async fn saved_account_restore_mismatch_blocks_model_turn() {
     assert!(agent.ensure_session_lease().is_ok());
 }
 
-struct NativeCompactionStreamProvider;
+#[path = "agent_tests/native_compaction.rs"]
+mod native_compaction;
 
 #[derive(Clone, Default)]
 struct SignatureSessionProvider {
@@ -545,61 +546,6 @@ impl Provider for NativeAutoCompactionProvider {
     }
 }
 
-#[async_trait]
-impl Provider for NativeCompactionStreamProvider {
-    async fn complete(
-        &self,
-        _messages: &[Message],
-        _tools: &[ToolDefinition],
-        _system: &str,
-        _resume_session_id: Option<&str>,
-    ) -> Result<EventStream> {
-        let (tx, rx) = tokio_mpsc::channel::<Result<StreamEvent>>(4);
-        tokio::spawn(async move {
-            // Response usage is deliberately far below the provider-reported
-            // pre-compaction size so a regression that relabels usage as
-            // `pre_tokens` is caught (#1178).
-            let _ = tx
-                .send(Ok(StreamEvent::TokenUsage {
-                    input_tokens: Some(24_000),
-                    output_tokens: Some(10),
-                    cache_read_input_tokens: None,
-                    cache_creation_input_tokens: None,
-                }))
-                .await;
-            let _ = tx
-                .send(Ok(StreamEvent::Compaction {
-                    trigger: "openai_native".to_string(),
-                    pre_tokens: Some(80_000),
-                    openai_encrypted_content: Some("enc_native_test".to_string()),
-                }))
-                .await;
-            let _ = tx
-                .send(Ok(StreamEvent::MessageEnd {
-                    stop_reason: Some("end_turn".to_string()),
-                }))
-                .await;
-        });
-        Ok(Box::pin(ReceiverStream::new(rx)))
-    }
-
-    fn name(&self) -> &str {
-        "openai"
-    }
-
-    fn supports_compaction(&self) -> bool {
-        true
-    }
-
-    fn uses_horon_agent_compaction(&self) -> bool {
-        false
-    }
-
-    fn fork(&self) -> Arc<dyn Provider> {
-        Arc::new(Self)
-    }
-}
-
 #[test]
 fn tool_output_to_content_blocks_preserves_labeled_images() {
     let output = ToolOutput::new("Image ready").with_labeled_image("image/png", "ZmFrZQ==", "screenshots/example.png");
@@ -778,21 +724,19 @@ async fn run_turn_streaming_mpsc_emits_keepalive_while_provider_is_quiet() {
 #[tokio::test]
 async fn run_turn_streaming_mpsc_emits_native_compaction_for_client_cache_reset() {
     let _guard = crate::storage::lock_test_env();
-    let provider: Arc<dyn Provider> = Arc::new(NativeCompactionStreamProvider);
-    let registry = Registry::new(provider.clone()).await;
-    let mut agent = Agent::new(provider, registry);
+    let _home = IsolatedHome::new();
+    let mut agent = native_compaction::agent_with_history("enc_native_test").await;
+    let prefix_len = agent.session.active_context().len();
+    agent.add_message(Role::User, Message::user("compact this").content);
     agent.add_message(
         Role::User,
-        vec![ContentBlock::Text {
-            text: "compact this".to_string(),
-            cache_control: None,
-        }],
+        Message::user("<system-reminder>turn context</system-reminder>").content,
     );
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     agent.run_turn_streaming_mpsc(tx).await.unwrap();
 
-    let mut saw_native_compaction = false;
+    let mut notices = 0;
     while let Ok(event) = rx.try_recv() {
         if let ServerEvent::Compaction {
             trigger,
@@ -807,16 +751,24 @@ async fn run_turn_streaming_mpsc_emits_native_compaction_for_client_cache_reset(
                 Some(80_000),
                 "remote compaction must forward the provider's pre-compaction count"
             );
-            assert!(
-                messages_compacted.is_some_and(|count| count > 0),
-                "native compaction should report a non-empty compacted prefix"
-            );
-            saw_native_compaction = true;
+            assert_eq!(messages_compacted, Some(prefix_len));
+            notices += 1;
         }
     }
-    assert!(
-        saw_native_compaction,
-        "native provider compaction must reach clients so they clear KV baselines"
+    assert_eq!(notices, 1, "reset the client cache once per applied window");
+    let resumed = Session::load(agent.session_id()).unwrap();
+    assert_eq!(resumed.active_context()[0].content_preview(), "compact this");
+    assert_eq!(resumed.active_history_offset(), prefix_len);
+
+    // A second response for this request has no new prefix to cover.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    agent.run_turn_streaming_mpsc(tx).await.unwrap();
+    while let Ok(event) = rx.try_recv() {
+        assert!(!matches!(event, ServerEvent::Compaction { .. }));
+    }
+    assert_eq!(
+        Session::load(agent.session_id()).unwrap().active_history_offset(),
+        prefix_len
     );
 }
 
@@ -1239,6 +1191,7 @@ async fn native_compaction_window_from_another_route_restores_the_originals() {
     let registry = Registry::new(provider_handle.clone()).await;
     let _guard = crate::storage::lock_test_env();
     let mut agent = Agent::new(provider_handle, registry);
+    agent.session.route_api_method = Some("openai-api".into());
 
     agent.add_message(
         Role::User,
