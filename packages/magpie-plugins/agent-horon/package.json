@@ -1,0 +1,17 @@
+{
+  "name": "@horon-ai/magpie-agent-horon",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Horon as a magpie agent: pick one of magpie's models for it on the Agents page, with Library instructions, MCP servers and skills",
+  "type": "module",
+  "files": ["horon.agent.js", "README.md"],
+  "keywords": ["magpie", "magpie-agent", "magpie-plugin", "horon", "llm-gateway"],
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/horon-ai/agent.git", "directory": "packages/magpie-plugins/agent-horon" },
+  "scripts": { "test": "bun test" },
+  "magpie": {
+    "name": "Horon",
+    "agent": "./horon.agent.js",
+    "icon": "https://raw.githubusercontent.com/horon-ai/agent/main/packages/docs-site/favicon.svg"
+  }
+}
