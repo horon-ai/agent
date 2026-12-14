@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="packages/docs-site/images/reference/assets/hero.svg" alt="horon agent: 헤드리스와 TUI 두 모드가 동등한 에이전트 하나. Chat Completions, Responses, Anthropic Messages, Gemini generateContent 엔드포인트를 쓴다" width="720">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="packages/docs-site/images/reference/assets/hero-dark.png">
+    <img src="packages/docs-site/images/reference/assets/hero-light.png" alt="Horon Agent. 하나의 엔진으로 두 가지 모드를 지원합니다." width="720">
+  </picture>
 </p>
 
 <p align="center">
