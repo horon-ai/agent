@@ -44,6 +44,9 @@ pub struct Geometry {
     pub width: u16,
     /// Rows below the bottom one drawn (the scroll offset).
     pub offset: usize,
+    /// Screen column of the rows' first column. The conversation pane starts
+    /// at the left edge; a panel drawn inside a border and padding does not.
+    pub left: u16,
 }
 
 impl Geometry {
@@ -51,6 +54,7 @@ impl Geometry {
     /// has run past when it is outside the rows. A point past an edge is the
     /// nearest drawn row's end, so the range reaches the edge of what is shown.
     pub fn locate(&self, column: u16, row: u16) -> (Point, Option<Edge>) {
+        let column = column.saturating_sub(self.left);
         let last = self.width.saturating_sub(1);
         if self.rows == 0 {
             return (
@@ -154,6 +158,13 @@ impl Selection {
         }
     }
 
+    /// The conversation rows the range covers: the newest row's distance and
+    /// how many rows, counting up from it, the copy has to read.
+    pub fn covered(&self) -> (usize, usize) {
+        let (first, last) = self.ordered();
+        (last.distance, first.distance - last.distance + 1)
+    }
+
     /// The columns selected on conversation row `distance`, inclusive.
     fn columns_between(first: Point, last: Point, distance: usize, width: u16) -> Option<(u16, u16)> {
         if distance > first.distance || distance < last.distance {
@@ -209,7 +220,10 @@ impl Selection {
             if row >= area.bottom() {
                 continue;
             }
-            let to = to.min(area.right().saturating_sub(1));
+            let from = from.saturating_add(geometry.left);
+            let to = to
+                .saturating_add(geometry.left)
+                .min(area.right().saturating_sub(1));
             for column in from..=to {
                 buffer[(column, row)].modifier.insert(Modifier::REVERSED);
             }
@@ -264,8 +278,12 @@ fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16
 
 impl crate::app::App {
     /// Scroll toward the edge a held drag is past, one row per pass of the
-    /// loop. Answers whether the view moved, so a frame is drawn for it.
+    /// loop. Answers whether the view moved, so a frame is drawn for it. The
+    /// `/session` panel, when open, owns the drag and scrolls its own report.
     pub(crate) fn drag_autoscroll(&mut self) -> bool {
+        if let Some(info) = self.info.as_mut() {
+            return info.drag_scroll();
+        }
         match self.selection.as_ref().and_then(Selection::scrolling) {
             Some(Edge::Above) => {
                 self.scroll.up(1);
@@ -285,10 +303,9 @@ impl crate::app::App {
         let Some(selection) = self.selection.take().filter(|selection| !selection.is_empty()) else {
             return false;
         };
-        let (first, last) = selection.ordered();
+        let (newest, count) = selection.covered();
         let width = self.pane.width;
-        let count = first.distance - last.distance + 1;
-        let rows = crate::pane::rows_ending_at(self, width, last.distance, count);
+        let rows = crate::pane::rows_ending_at(self, width, newest, count);
         let text = selection.text(&rows, width);
         self.request_copy("the selection", text);
         true

@@ -9,6 +9,7 @@ fn geometry(offset: usize) -> Geometry {
         rows: 5,
         width: 12,
         offset,
+        left: 0,
     }
 }
 

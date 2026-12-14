@@ -87,10 +87,12 @@ impl App {
             return self.side_key(key);
         }
         // A report panel owns every key too; closing it reveals the
-        // conversation as it was.
+        // conversation as it was, and its copy keys queue a copy like any other.
         if let Some(info) = self.info.as_mut() {
-            if info.on_key(key) == crate::overlays::info::Outcome::Closed {
-                self.info = None;
+            match info.on_key(key) {
+                crate::overlays::info::Outcome::Closed => self.info = None,
+                crate::overlays::info::Outcome::Copy { label, text } => self.request_copy(label, text),
+                crate::overlays::info::Outcome::Handled => {}
             }
             return None;
         }
@@ -643,7 +645,8 @@ impl App {
     /// that makes the terminal report it, and the settings screen covers the
     /// pane the wheel would move. A left click in the draft places the caret at
     /// the cell it covered on the last frame; a click elsewhere on screen has
-    /// nothing to mean.
+    /// nothing to mean. The `/session` panel takes the wheel and the left
+    /// button itself while it is open, so a drag selects its report.
     pub fn on_mouse(&mut self, mouse: MouseEvent) {
         if self.input_blocked {
             return;
@@ -654,6 +657,9 @@ impl App {
             match mouse.kind {
                 MouseEventKind::ScrollUp => info.scroll_up(1),
                 MouseEventKind::ScrollDown => info.scroll_down(1),
+                MouseEventKind::Down(MouseButton::Left) => info.press(mouse.column, mouse.row),
+                MouseEventKind::Drag(MouseButton::Left) => info.drag(mouse.column, mouse.row),
+                MouseEventKind::Up(MouseButton::Left) => info.release(),
                 _ => {}
             }
             return;

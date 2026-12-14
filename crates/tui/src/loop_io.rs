@@ -98,6 +98,9 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             Incoming::SendFailed { text, message, lost } => app.send_failed(&text, &message, lost),
             Incoming::Info(message) => app.transcript.push_notice(message),
             Incoming::SessionInfo(report) => {
+                // The panel covers the conversation, so a range marked there
+                // must not answer the panel's own copy key.
+                app.selection = None;
                 app.info =
                     Some(crate::overlays::info::InfoOverlay::new("Session Info", report).with_language(app.language));
             }
@@ -564,23 +567,43 @@ pub(crate) fn flush_copy(app: &mut App, out: &mut impl std::io::Write, env: impl
         return false;
     };
     if let Err(refusal) = clipboard::support(&env) {
-        app.warn(format!(
+        let message = format!(
             "copy: {}; {} stays on screen to select with the terminal",
             refusal.reason(),
             request.label
-        ));
+        );
+        note_on_panel(app, &message);
+        app.warn(message);
         return true;
     }
     let prepared = clipboard::prepare(&request.text);
     let Some(sequence) = clipboard::sequence(&prepared) else {
-        app.warn(format!("copy: {} holds nothing to copy", request.label));
+        let message = format!("copy: {} holds nothing to copy", request.label);
+        note_on_panel(app, &message);
+        app.warn(message);
         return true;
     };
     match clipboard::write(out, &sequence) {
-        Ok(()) => app.transcript.push_notice(copy_notice(&request.label, &prepared)),
-        Err(error) => app.warn(format!("copy: the terminal did not take the sequence: {error}")),
+        Ok(()) => {
+            let notice = copy_notice(&request.label, &prepared);
+            note_on_panel(app, &notice);
+            app.transcript.push_notice(notice);
+        }
+        Err(error) => {
+            let message = format!("copy: the terminal did not take the sequence: {error}");
+            note_on_panel(app, &message);
+            app.warn(message);
+        }
     }
     true
+}
+
+/// Repeat a copy's outcome in the `/session` panel's footer while it is open:
+/// the conversation line that reports it is hidden under the panel.
+fn note_on_panel(app: &mut App, message: &str) {
+    if let Some(info) = app.info.as_mut() {
+        info.set_note(message);
+    }
 }
 
 /// The line the transcript keeps after a copy left the client.

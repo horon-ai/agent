@@ -123,6 +123,7 @@ pub enum UiKey {
     HelpGroupPrefix,
     HelpShadowedDetail,
     InfoFooterKeys,
+    ExitResumeHint,
 }
 
 impl UiKey {
@@ -239,6 +240,7 @@ impl UiKey {
         Self::HelpGroupPrefix,
         Self::HelpShadowedDetail,
         Self::InfoFooterKeys,
+        Self::ExitResumeHint,
     ];
 }
 
@@ -948,11 +950,17 @@ pub const fn lookup(lang: Language, key: UiKey) -> Option<&'static str> {
         (L::Zh, K::HelpShadowedDetail) => "命令文件 `{name}` 已被内置命令覆盖，将运行内置命令",
         (L::Es, K::HelpShadowedDetail) => "el archivo de comando `{name}` está oculto: se ejecuta el comando integrado",
 
-        (L::En, K::InfoFooterKeys) => " ↑↓/PgUp/PgDn scroll  esc close",
-        (L::Ko, K::InfoFooterKeys) => " ↑↓/PgUp/PgDn 스크롤  esc 닫기",
-        (L::Jp, K::InfoFooterKeys) => " ↑↓/PgUp/PgDn スクロール  esc 閉じる",
-        (L::Zh, K::InfoFooterKeys) => " ↑↓/PgUp/PgDn 滚动  esc 关闭",
-        (L::Es, K::InfoFooterKeys) => " ↑↓/PgUp/PgDn desplazar  esc cerrar",
+        (L::En, K::InfoFooterKeys) => " ↑↓/PgUp/PgDn scroll  drag+ctrl+c copy  c copy all  esc close",
+        (L::Ko, K::InfoFooterKeys) => " ↑↓/PgUp/PgDn 스크롤  드래그+ctrl+c 복사  c 전체 복사  esc 닫기",
+        (L::Jp, K::InfoFooterKeys) => " ↑↓/PgUp/PgDn スクロール  ドラッグ+ctrl+c コピー  c 全てコピー  esc 閉じる",
+        (L::Zh, K::InfoFooterKeys) => " ↑↓/PgUp/PgDn 滚动  拖动+ctrl+c 复制  c 复制全部  esc 关闭",
+        (L::Es, K::InfoFooterKeys) => " ↑↓/PgUp/PgDn desplazar  arrastrar+ctrl+c copiar  c copiar todo  esc cerrar",
+
+        (L::En, K::ExitResumeHint) => "Resume this session with",
+        (L::Ko, K::ExitResumeHint) => "이 세션을 다시 열려면",
+        (L::Jp, K::ExitResumeHint) => "このセッションを再開するには",
+        (L::Zh, K::ExitResumeHint) => "使用以下命令恢复此会话",
+        (L::Es, K::ExitResumeHint) => "Reanuda esta sesión con",
     };
     Some(value)
 }
