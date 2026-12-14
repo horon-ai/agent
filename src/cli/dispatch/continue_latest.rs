@@ -18,7 +18,7 @@ pub(super) fn resolve(args: &mut Args) -> Result<()> {
     if args.resume.as_deref() == Some("") {
         if args.command.is_some() {
             anyhow::bail!(
-                "--resume requires a session id when combined with a subcommand; run `horon-agent --resume` to list available sessions"
+                "--resume requires a session id when combined with a subcommand; run `horon --resume` to list available sessions"
             );
         }
         return Ok(());

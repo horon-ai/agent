@@ -58,7 +58,7 @@ pub(super) fn open_initial(
                 .attach_session(session_id)
                 .map_err(|error| InitialOpenError(explain_attach(&error, session_id)))?;
             let (model, effort) = runtime::identity(client, &session.session_id);
-            let history = peek(client, &session.session_id);
+            let history = conversation(client, &session.session_id);
             let attached_dir = session_directory(&session);
             let attached = described(session.clone(), history, model, effort, socket);
             Ok((session, Some((attached, attached_dir))))
@@ -228,23 +228,24 @@ pub(super) fn resumed(
     // cannot be the answer's failure: the caller moves the worker with
     // `follow` only once this returns, and an error would leave it filtering
     // events and naming requests with the session the daemon just left. The
-    // conversation shows empty instead.
-    let history = history_or_empty(client.get_history(&session.session_id));
+    // conversation shows what the tail holds, or empty, instead.
+    let history = conversation(client, &session.session_id);
     let (model, effort) = runtime::identity(client, &session.session_id);
     let directory = session_directory(&session);
     Ok((described(session, history, model, effort, socket), directory))
 }
 
-/// The stored conversation an attach reports when the read itself failed.
+/// The whole stored conversation of a session being opened, for the screen.
 ///
-/// Once the attach answered, the daemon has this connection on the new
-/// session, and nothing here can move it back. The read's error is spent as an
-/// empty conversation rather than as the answer's failure.
-pub(super) fn history_or_empty<E>(read: Result<Vec<HistoryMessage>, E>) -> Vec<HistoryMessage> {
-    let Ok(messages) = read else {
-        return Vec::new();
-    };
-    messages
+/// `horon --resume <id>` (a `--session` start) and `/resume <id>` both show
+/// every stored message. The full read serves a current session; a
+/// single-file record from an earlier release, or a daemon without the
+/// history capability, answers it empty or not at all, and then the newest
+/// messages the tail holds are shown rather than an empty conversation. A read
+/// that fails is never the attach's failure: the attach already moved the
+/// connection to this session.
+pub(super) fn conversation(client: &HoronAgentClient, session_id: &str) -> Vec<HistoryMessage> {
+    messages(client.get_history(session_id), || Ok::<_, Error>(peek(client, session_id)))
 }
 
 /// Move the worker to the session a change answered with.

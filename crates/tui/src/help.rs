@@ -21,7 +21,7 @@ use crate::theme::{Symbols, Theme};
 pub const USAGE: &str = "\
 horon-tui - terminal client for the horon-agent harness
 
-Usage: horon-tui [--socket <path>] [--session <id>] [--cwd <dir>]
+Usage: horon-tui [--socket <path>] [--session <id> | --resume] [--cwd <dir>]
                  [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]]
                  [--language <auto|en|ko|jp|zh|es>] [--timezone <tz>]
                  [--plan] [--goal <objective> --goal-budget <tokens>]
@@ -33,6 +33,8 @@ Options:
   --socket <path>           Harness API socket to connect to (default: the
                             resolved harness socket for this user)
   --session <id>            Attach to an existing session instead of creating one
+  --resume                  Open the list of this directory's stored sessions
+                            on start, as /resume does, to pick one to continue
   --plan                    Start a newly created session in read-only plan mode
   --goal <objective>        Attach a goal when creating a new session
   --goal-budget <tokens>    Set the new goal's token ceiling

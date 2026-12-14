@@ -91,7 +91,17 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
     if let Some(Command::Config { ref command }) = args.command {
         return commands::config_cli::run(command);
     }
-    if args.command.is_none() && args.resume.as_deref() == Some("") {
+    // Bare `--resume` on a terminal that can start the interactive client opens
+    // that client's session list for this directory. Every other shape (a pipe,
+    // `HORON_NO_TUI`, no `horon-tui`) keeps printing the list, which is what
+    // scripts read.
+    if args.command.is_none()
+        && args.resume.as_deref() == Some("")
+        && !matches!(
+            super::tui_handoff::decide_for_process(),
+            super::tui_handoff::Handoff::Exec(_)
+        )
+    {
         return super::sessions::list_sessions_for_resume();
     }
     if !matches!(&args.command, Some(Command::Run { no_session: true, .. })) {
@@ -507,7 +517,7 @@ fn resolve_resume_arg(args: &mut Args) -> Result<()> {
                     ResumeResolutionFailureAction::Exit => {
                         eprintln!("Error: {}", e);
                         if !output::quiet_enabled() {
-                            eprintln!("\nUse `horon-agent --resume` to list available sessions.");
+                            eprintln!("\nUse `horon --resume` to list available sessions.");
                         }
                         std::process::exit(1);
                     }

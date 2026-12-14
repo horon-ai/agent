@@ -206,7 +206,9 @@ fn headless_message(reason: HeadlessReason) -> String {
 ///
 /// A resumed session is passed as `--session <id>`, which is the client's
 /// "attach to this session" spelling; without it the client would open a fresh
-/// session and the resumed one would be left behind. The daemon socket is not
+/// session and the resumed one would be left behind. A bare `--resume` (an
+/// empty id) is passed as the client's own `--resume`, which opens the list of
+/// this directory's stored sessions to pick from. The daemon socket is not
 /// passed: it is already exported as `HORON_AGENT_SOCKET`, and the client
 /// resolves the harness API socket itself.
 fn client_args(
@@ -219,9 +221,13 @@ fn client_args(
     timezone: Option<crate::config::TimezoneSetting>,
 ) -> Vec<std::ffi::OsString> {
     let mut args = Vec::new();
-    if let Some(resume) = resume.filter(|resume| !resume.is_empty()) {
-        args.push(std::ffi::OsString::from("--session"));
-        args.push(std::ffi::OsString::from(resume));
+    match resume {
+        Some("") => args.push(std::ffi::OsString::from("--resume")),
+        Some(resume) => {
+            args.push(std::ffi::OsString::from("--session"));
+            args.push(std::ffi::OsString::from(resume));
+        }
+        None => {}
     }
     if let Some(cwd) = cwd {
         args.push(std::ffi::OsString::from("--cwd"));
@@ -339,12 +345,15 @@ mod tests {
                 std::ffi::OsString::from("/work/project"),
             ]
         );
-        // An empty id is what the flag parser rejects before this point; it must
-        // never become `--session ""`.
-        assert!(
-            client_args(Some(""), Some(Path::new("/work")), None, &[], false, None, None)
-                .iter()
-                .all(|arg| arg != "--session")
+        // A bare `--resume` carries no id: it opens the client's session list
+        // and must never become `--session ""`.
+        assert_eq!(
+            client_args(Some(""), Some(Path::new("/work")), None, &[], false, None, None),
+            vec![
+                std::ffi::OsString::from("--resume"),
+                std::ffi::OsString::from("--cwd"),
+                std::ffi::OsString::from("/work"),
+            ]
         );
     }
 

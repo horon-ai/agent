@@ -11,6 +11,9 @@ pub struct Args {
     pub socket: Option<std::path::PathBuf>,
     /// Existing session to attach to instead of creating one.
     pub session: Option<String>,
+    /// Open the list of this directory's stored sessions on start, the list
+    /// `/resume` shows, so the reader picks the one to continue.
+    pub resume: bool,
     /// Objective and token ceiling for a new session.
     pub goal: Option<String>,
     pub goal_budget: Option<u64>,
@@ -82,6 +85,7 @@ impl Args {
                     Some(session) if !session.is_empty() => parsed.session = Some(session),
                     _ => return Err("--session needs a session id".to_string()),
                 },
+                "--resume" => parsed.resume = true,
                 "--goal" => parsed.goal = Some(parse_goal(arguments.next().as_deref())?),
                 "--plan" => parsed.plan = true,
                 "--goal-budget" => parsed.goal_budget = Some(parse_goal_budget(arguments.next().as_deref())?),
@@ -155,10 +159,14 @@ impl Args {
         if parsed.goal.is_some() != parsed.goal_budget.is_some() {
             return Err("--goal and --goal-budget must be used together".into());
         }
-        if parsed.plan && (parsed.session.is_some() || parsed.gallery.is_some()) {
+        if parsed.resume && parsed.session.is_some() {
+            return Err("--resume opens the session list; use --session <id> alone to attach to one".into());
+        }
+        let resumes = parsed.session.is_some() || parsed.resume;
+        if parsed.plan && (resumes || parsed.gallery.is_some()) {
             return Err("--plan can only be used when starting a new session".into());
         }
-        if parsed.goal.is_some() && (parsed.session.is_some() || parsed.gallery.is_some()) {
+        if parsed.goal.is_some() && (resumes || parsed.gallery.is_some()) {
             return Err("--goal can only be used when starting a new session".into());
         }
         Ok(parsed)
@@ -202,3 +210,7 @@ fn parse_goal_budget(value: Option<&str>) -> Result<u64, &'static str> {
     }
     Ok(budget)
 }
+
+#[cfg(test)]
+#[path = "cli_args_tests.rs"]
+mod tests;
