@@ -209,19 +209,16 @@ pub struct Runtime {
 /// client and daemon built against different protocol versions, and a session
 /// id the daemon does not have.
 pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Option<&str>) -> Result<Runtime, String> {
-    // Read before the options are consumed by the connection: an explicit
-    // socket names an endpoint the client did not start, and a forwarded one
-    // speaks for a harness on another machine. Only the default resolution is
-    // this user's own daemon, because `ensure_runtime` launches it here.
-    let local = options.socket_path.is_none() && std::env::var_os("HORON_AGENT_API_SOCKET").is_none();
     let socket = options
         .socket_path
         .clone()
         .unwrap_or_else(horon_agent_sdk::api::api_socket_path);
     // Kept before the connection takes the options: `/new` needs a connection
     // of its own, because one connection gets one session from its first
-    // create.
+    // create. It also records whether the endpoint is this user's own daemon
+    // (see `Dial::local`).
     let dial = sessions::Dial::of(&options);
+    let local = dial.local;
     let client = HoronAgentClient::connect(options).map_err(|error| sessions::explain_connect(&error, &socket))?;
     // Subscribed before the request, because the identity event (provider,
     // model, reasoning effort) is published while the request is in flight: the
@@ -485,6 +482,9 @@ fn run_worker(
                                 Err(error) => Err(error),
                             }
                         }
+                        // The report names the session's file only when the
+                        // harness is this machine's, which the dial knows.
+                        Command::SessionInfo => runtime::session_info(&client, &session_id, dial.local).map(Some),
                         other => serve(&client, &session_id, other),
                     };
                     if served.is_ok()
@@ -877,7 +877,6 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         } => package_commands::run(client, session_id, &package_id, &command, &arguments, &display).map(Some),
         Command::Stats => runtime::stats(client, session_id).map(Some),
         Command::Resources => runtime::resources(client, session_id).map(Some),
-        Command::SessionInfo => runtime::session_info(client, session_id).map(Some),
         other => apply(client, session_id, other).map(|message| message.map(Incoming::Info)),
     }
 }

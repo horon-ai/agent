@@ -128,7 +128,10 @@ fn push_grouped(out: &mut String, mut value: u64) {
 /// still served. The stored record, the history and the usage are each read
 /// on their own, and a read the daemon refuses leaves that section saying so
 /// rather than failing the whole answer.
-pub(super) fn session_info(client: &HoronAgentClient, session_id: &str) -> Result<Incoming, Error> {
+///
+/// `local` says the harness is this machine's own daemon; only then does the
+/// report name the session's file, read from this user's `$HORON_HOME`.
+pub(super) fn session_info(client: &HoronAgentClient, session_id: &str, local: bool) -> Result<Incoming, Error> {
     use std::fmt::Write as _;
     fn known(value: Option<&str>) -> &str {
         value.filter(|value| !value.is_empty()).unwrap_or("unknown")
@@ -136,6 +139,10 @@ pub(super) fn session_info(client: &HoronAgentClient, session_id: &str) -> Resul
     let info = client.get_runtime_info(session_id)?;
     let mut out = String::with_capacity(256);
     _ = writeln!(out, "ID: {session_id}");
+    out.push_str(&file_line(
+        local.then(horon_agent_sdk::user_horon_agent_home).as_deref(),
+        session_id,
+    ));
     match client.list_sessions() {
         Ok(sessions) => match sessions.iter().find(|session| session.session_id == session_id) {
             Some(session) => {
@@ -208,6 +215,32 @@ pub(super) fn session_info(client: &HoronAgentClient, session_id: &str) -> Resul
         Err(error) => _ = write!(out, "\nTokens\ncould not read the usage ({error})"),
     }
     Ok(Incoming::SessionInfo(out))
+}
+
+/// The `File:` line of `/session`, ending in a newline.
+///
+/// A session is stored under `<home>/sessions/<id>/events.jsonl`; one written
+/// by an older build is the single file `<home>/sessions/<id>.json`. A fresh
+/// session is stored only once it holds a message, so a session with neither
+/// names the canonical path it will have. `home` is `None` for a harness on
+/// another machine, whose paths this client cannot read.
+pub(super) fn file_line(home: Option<&std::path::Path>, session_id: &str) -> String {
+    let Some(home) = home else {
+        return "File: kept by the remote harness\n".to_string();
+    };
+    let sessions = home.join("sessions");
+    let canonical = sessions.join(session_id).join("events.jsonl");
+    if canonical.is_file() {
+        return format!("File: {}\n", canonical.display());
+    }
+    let legacy = sessions.join(format!("{session_id}.json"));
+    if legacy.is_file() {
+        return format!("File: {}\n", legacy.display());
+    }
+    format!(
+        "File: {} (not on disk yet; written after the first message)\n",
+        canonical.display()
+    )
 }
 
 /// The effort a report names, trimmed, with a blank one read as unknown.

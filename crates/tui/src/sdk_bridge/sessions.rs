@@ -101,6 +101,12 @@ pub(super) struct Dial {
     supports_ask_requests: bool,
     supports_permission_requests: bool,
     a2ui: Option<horon_agent_sdk::A2uiSessionCapabilities>,
+    /// The endpoint is this user's own daemon: no explicit socket and no
+    /// `HORON_AGENT_API_SOCKET` override, so the default resolution reaches
+    /// the daemon `ensure_runtime` starts on this machine. An explicit or
+    /// forwarded socket may speak for a harness on another machine, whose
+    /// session paths are not this machine's.
+    pub(super) local: bool,
 }
 
 impl Dial {
@@ -115,6 +121,7 @@ impl Dial {
             supports_ask_requests: options.supports_ask_requests,
             supports_permission_requests: options.supports_permission_requests,
             a2ui: options.a2ui.clone(),
+            local: options.socket_path.is_none() && std::env::var_os("HORON_AGENT_API_SOCKET").is_none(),
         }
     }
 

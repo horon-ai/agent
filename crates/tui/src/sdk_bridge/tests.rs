@@ -341,3 +341,44 @@ fn a_directory_is_matched_through_another_spelling_and_only_then() {
         "a client with no directory hid sessions"
     );
 }
+
+#[test]
+fn session_file_names_the_event_log_a_local_session_keeps() {
+    let home = tempfile::tempdir().expect("home");
+    let dir = home.path().join("sessions").join("session_a");
+    std::fs::create_dir_all(&dir).expect("session dir");
+    std::fs::write(dir.join("events.jsonl"), "{}\n").expect("log");
+    assert_eq!(
+        runtime::file_line(Some(home.path()), "session_a"),
+        format!("File: {}\n", dir.join("events.jsonl").display())
+    );
+}
+
+#[test]
+fn session_file_names_the_single_file_an_older_build_wrote() {
+    let home = tempfile::tempdir().expect("home");
+    let sessions = home.path().join("sessions");
+    std::fs::create_dir_all(&sessions).expect("sessions dir");
+    std::fs::write(sessions.join("session_old.json"), "{}").expect("legacy");
+    assert_eq!(
+        runtime::file_line(Some(home.path()), "session_old"),
+        format!("File: {}\n", sessions.join("session_old.json").display())
+    );
+}
+
+#[test]
+fn session_file_says_when_nothing_is_stored_yet_or_the_harness_is_remote() {
+    let home = tempfile::tempdir().expect("home");
+    let expected = home.path().join("sessions").join("session_new").join("events.jsonl");
+    assert_eq!(
+        runtime::file_line(Some(home.path()), "session_new"),
+        format!(
+            "File: {} (not on disk yet; written after the first message)\n",
+            expected.display()
+        )
+    );
+    assert_eq!(
+        runtime::file_line(None, "session_new"),
+        "File: kept by the remote harness\n"
+    );
+}
