@@ -119,8 +119,8 @@ impl Client {
         Ok(self.ping_capabilities().await?.is_some())
     }
 
-    /// Probe on the connection that will carry the reload. A legacy daemon
-    /// can accept `reload` and silently ignore `when_idle`.
+    /// Check for `idle_reload_v1` on the connection that will carry the reload.
+    /// Without that capability the daemon may silently ignore `when_idle`.
     pub async fn supports_idle_reload(&mut self) -> Result<bool> {
         Ok(self.ping_capabilities().await?.is_some_and(|capabilities| {
             capabilities

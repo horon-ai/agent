@@ -525,8 +525,8 @@ struct ServerReloadReport {
     reloaded: bool,
     already_current: bool,
     handoff_ready: bool,
-    /// Activation waits for clients and work to finish, or for the next
-    /// startup on a legacy daemon. Omitted for immediate reloads.
+    /// Activation waits for clients and work to finish. A daemon without
+    /// `idle_reload_v1` switches on its next start. Omitted for immediate reloads.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     deferred: bool,
     detail: String,
