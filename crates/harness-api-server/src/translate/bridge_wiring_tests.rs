@@ -48,10 +48,12 @@ fn initial_title_uses_a_distinct_attached_request_and_replies_ok() {
     };
     assert_eq!(daemon["type"], "set_initial_title");
     assert_eq!(daemon["title"], "Planning");
-    let replies = state.legacy_event_to_api(&json!({"type": "done", "id": daemon["id"]}));
+    let replies = state.legacy_event_to_api(&json!({"type": "ack", "id": daemon["id"]}));
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0].reply_to, Some(55));
     assert!(matches!(replies[0].event, ApiEvent::Ok));
+    let finished = state.legacy_event_to_api(&json!({"type": "done", "id": daemon["id"]}));
+    assert!(finished.is_empty(), "a metadata edit must not end a turn");
 }
 
 #[test]
