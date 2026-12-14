@@ -254,18 +254,16 @@ fn privileged(command: Vec<String>, manager: Manager, is_root: bool, has_sudo: b
 }
 
 /// `(major, minor)` from `python --version` output such as `Python 3.12.1`.
+/// Anything else (a Store stub's message, an empty line) is not a version.
 fn parse_python_version(output: &str) -> Option<(u32, u32)> {
     let version = output.trim().strip_prefix("Python ")?;
     let mut parts = version.split('.');
-    let major = parts.next()?.trim().parse().ok()?;
-    let minor = parts
-        .next()?
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect::<String>()
-        .parse()
-        .ok()?;
-    Some((major, minor))
+    let major = parts.next()?.trim();
+    let minor: String = parts.next()?.chars().take_while(char::is_ascii_digit).collect();
+    match (major.parse(), minor.parse()) {
+        (Ok(major), Ok(minor)) => Some((major, minor)),
+        _ => None,
+    }
 }
 
 /// Which clipboard reader a Linux session needs for image paste, if any.
@@ -311,10 +309,11 @@ fn write_marker() -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
-    let completed_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or_default();
+    // A clock before 1970 records 0; the marker only needs to exist.
+    let completed_at = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_secs(),
+        Err(_) => 0,
+    };
     let body = serde_json::json!({
         "version": horon_agent_build_meta::version(),
         "completed_at_unix": completed_at,
@@ -393,28 +392,43 @@ fn present(name: &str) -> bool {
 }
 
 /// First line of `program args` when it exits successfully within the probe
-/// timeout.
+/// timeout. A probe that cannot start, fails or hangs means the tool is not
+/// usable, which is the answer setup needs; the reason goes to the log.
 fn probe(program: &Path, args: &[&str]) -> Option<String> {
-    let mut child = Command::new(program)
+    let spawned = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(error) => {
+            crate::logging::info(&format!("setup: cannot start {}: {error}", program.display()));
+            return None;
+        }
+    };
     let started = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) if started.elapsed() < PROBE_TIMEOUT => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
+            outcome => {
+                crate::logging::info(&format!("setup: stopping {} after {outcome:?}", program.display()));
+                if let Err(error) = child.kill().and_then(|()| child.wait().map(drop)) {
+                    crate::logging::info(&format!("setup: cannot stop {}: {error}", program.display()));
+                }
                 return None;
             }
         }
     }
-    let output = child.wait_with_output().ok()?;
+    let output = match child.wait_with_output() {
+        Ok(output) => output,
+        Err(error) => {
+            crate::logging::info(&format!("setup: cannot read {}: {error}", program.display()));
+            return None;
+        }
+    };
     if !output.status.success() {
         return None;
     }
@@ -424,7 +438,8 @@ fn probe(program: &Path, args: &[&str]) -> Option<String> {
     } else {
         output.stdout
     };
-    Some(String::from_utf8_lossy(&text).lines().next().unwrap_or_default().trim().to_owned())
+    let text = String::from_utf8_lossy(&text);
+    Some(text.lines().next().map_or("", str::trim).to_owned())
 }
 
 fn check_tui(os: &str) -> Item {
@@ -503,7 +518,11 @@ fn check_git(os: &str) -> Item {
             )
             .package(Package::Git);
             // macOS ships git with the Command Line Tools, without Homebrew.
-            if os == "macos" { item.fix("xcode-select --install") } else { item }
+            if os == "macos" {
+                item.fix("xcode-select --install")
+            } else {
+                item
+            }
         }
     }
 }
@@ -554,7 +573,12 @@ fn check_clipboard(os: &str) -> Option<Item> {
         _ => ("xclip", "xclip"),
     };
     Some(if present("wl-paste") || present("xclip") {
-        Item::new("clipboard", Tier::Recommended, State::Ok, "an image clipboard reader is installed")
+        Item::new(
+            "clipboard",
+            Tier::Recommended,
+            State::Ok,
+            "an image clipboard reader is installed",
+        )
     } else {
         Item::new(
             "clipboard",
@@ -571,8 +595,12 @@ fn check_language_servers() -> Vec<Item> {
     let rust_analyzer = which("rust-analyzer").and_then(|path| probe(&path, &["--version"]));
     items.push(match rust_analyzer {
         Some(version) => Item::new("rust-analyzer", Tier::Optional, State::Ok, version),
-        None if present("rustup") => Item::new("rust-analyzer", Tier::Optional, State::Missing, "Rust")
-            .command(&["rustup", "component", "add", "rust-analyzer"]),
+        None if present("rustup") => Item::new("rust-analyzer", Tier::Optional, State::Missing, "Rust").command(&[
+            "rustup",
+            "component",
+            "add",
+            "rust-analyzer",
+        ]),
         None => Item::new("rust-analyzer", Tier::Optional, State::NotApplicable, "needs rustup"),
     });
     let npm = present("npm");
@@ -651,13 +679,7 @@ fn print_report(items: &[Item], out: &mut impl Write) -> io::Result<()> {
     ] {
         writeln!(out, "{title}")?;
         for item in items.iter().filter(|item| item.tier == tier) {
-            writeln!(
-                out,
-                "  {:<8} {:<27} {}",
-                status_mark(item.state),
-                item.id,
-                item.detail
-            )?;
+            writeln!(out, "  {:<8} {:<27} {}", status_mark(item.state), item.id, item.detail)?;
             if item.state == State::Missing
                 && let Some(fix) = &item.fix
             {
@@ -1022,8 +1044,13 @@ mod tests {
     fn report_shows_fixes_only_for_missing_items() -> Result<()> {
         let items = vec![
             Item::new("git", Tier::Recommended, State::Ok, "git version 2.47.0").fix("unused"),
-            Item::new("provider", Tier::Required, State::Missing, "no model provider is configured")
-                .fix(PROVIDER_FIX),
+            Item::new(
+                "provider",
+                Tier::Required,
+                State::Missing,
+                "no model provider is configured",
+            )
+            .fix(PROVIDER_FIX),
             Item::new("gopls", Tier::Optional, State::NotApplicable, "needs go"),
         ];
         let mut out = Vec::new();
