@@ -25,6 +25,8 @@ pub mod gallery;
 mod git_review;
 pub mod help;
 mod herdr;
+#[path = "../../../packages/herdr-plugin/mod.rs"]
+mod herdr_plugin;
 pub mod history;
 pub mod i18n;
 pub mod input;
@@ -431,6 +433,9 @@ fn run_interactive(
         app.warn(format!("keyboard: {error}"));
     }
     let title_enabled = reloader.settings().boolean("title.enabled").unwrap_or(true);
+    if title_enabled && local {
+        app.herdr = herdr_plugin::Plugin::start(runtime.commands.clone(), &runtime.session_id, app.cwd.as_deref());
+    }
     let mut title = title::WindowTitle::stdout(title_enabled);
     // Decided once: the terminal's answer about its own title handling does not
     // change while the client runs, and a terminal that has none is left as it

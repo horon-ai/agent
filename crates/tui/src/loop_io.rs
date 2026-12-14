@@ -62,7 +62,16 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
         let previously_changed = changed;
         changed = Redraw::Immediate;
         match delivery {
+            Incoming::PromptAccepted { session_id, text } => {
+                if let Some(plugin) = &app.herdr {
+                    plugin.prompt(&session_id, text);
+                }
+                changed = previously_changed;
+            }
             Incoming::Event(event) => {
+                if let Some(plugin) = &mut app.herdr {
+                    plugin.event(&event);
+                }
                 if let ApiEvent::SessionRenamed {
                     session_id,
                     display_title,
@@ -160,6 +169,9 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 // it against.
                 let origin = app.take_pending_fork();
                 let branch = session.session_id.clone();
+                if let Some(plugin) = &mut app.herdr {
+                    plugin.attach(&session.session_id, working_dir.as_deref(), session.title.clone());
+                }
                 app.attach_session(*session, started);
                 if let Some(origin) = origin {
                     app.forked_from(origin, &branch);
@@ -183,7 +195,16 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 session,
                 working_dir,
                 replaced,
-            } => app.reconnected(*session, working_dir, replaced),
+            } => {
+                if let Some(plugin) = &mut app.herdr {
+                    plugin.attach(
+                        &session.session_id,
+                        working_dir.as_deref().or(app.cwd.as_deref()),
+                        session.title.clone(),
+                    );
+                }
+                app.reconnected(*session, working_dir, replaced);
+            }
         }
     }
     changed

@@ -162,6 +162,7 @@ pub struct AttachedSession {
 
 /// The handles one connected UI keeps.
 pub struct Runtime {
+    pub session_id: String,
     /// Queue to the bridge thread.
     pub commands: Sender<Command>,
     /// Queue from the bridge thread.
@@ -256,6 +257,7 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
         })
         .map_err(|error| format!("could not start the harness bridge thread: {error}"))?;
     Ok(Runtime {
+        session_id: session.session_id,
         commands: command_tx,
         events: event_rx,
         description,
@@ -411,7 +413,7 @@ fn run_worker(
                 CommandPoll::Command(command) => {
                     // The text is captured before the command is moved, so a
                     // failure can hand it back to the client.
-                    let sent_text = match &command {
+                    let mut sent_text = match &command {
                         Command::Text(text, _) => Some(text.clone()),
                         _ => None,
                     };
@@ -507,6 +509,17 @@ fn run_worker(
                         }
                         other => serve(&client, &session_id, other),
                     };
+                    if served.is_ok()
+                        && let Some(text) = sent_text.take()
+                        && events
+                            .send(Incoming::PromptAccepted {
+                                session_id: session_id.clone(),
+                                text,
+                            })
+                            .is_err()
+                    {
+                        return;
+                    }
                     match served {
                         Ok(None) => {}
                         Ok(Some(incoming)) => {
@@ -917,6 +930,18 @@ fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
                 };
                 Some(message)
             })
+        }
+        Command::InitialTitle {
+            session_id: owner,
+            title,
+        } => {
+            if owner == session_id {
+                client.notify(ApiRequest::SetInitialTitle {
+                    session_id: owner,
+                    title,
+                })?;
+            }
+            Ok(None)
         }
         Command::Rename(title) => client.rename_session(session_id, Some(title)).map(|()| None),
         Command::Archive { session_id, archived } => {

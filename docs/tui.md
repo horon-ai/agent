@@ -13,6 +13,10 @@
 
 ## Herdr
 
+In a local Herdr session, the TUI includes `herdr-plugin`. It builds a short `project/topic` title from an accepted prompt and local paths without an extra model call. A manual session name or saved label takes priority. The first detected work area stays with the session across resumes. While attached, the TUI publishes `area`, `name`, `session` and `pid` in `$HORON_HOME/herdr-plugin/work-area/<terminal>.json`. `--no-title` or `title.enabled = false` disables naming and area publication independently of status reports.
+
+In herdr-core, a single-terminal tab with `herdr.tab` and `herdr.space` labels follows the session title. Rename the tab to take control and clear its name to resume automatic updates. The plugin checks the document version before writing and leaves split tabs and Ovis layouts alone. Original Herdr v0.9.5 has no version check for tab renames, so the TUI updates the window title and leaves its tab labels alone.
+
 Run `horon` in a Herdr terminal. The TUI reports activity, approvals, questions, completion and failures automatically. Herdr decides when to show a notification or play a sound. In herdr-core, check the current state with `hc get <terminal-id>`. In the original Herdr, the TUI reports to the pane socket. Neither requires a Horon plugin.
 
 To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TERMINAL_PROGRAM_STATUS=false` for one launch. The separate `terminal.progress` setting controls the terminal progress bar.

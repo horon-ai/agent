@@ -22,7 +22,10 @@ pub enum Command {
         always: bool,
     },
     /// Answer a structured question.
-    Ask { ask_id: String, answers: Vec<AskSelection> },
+    Ask {
+        ask_id: String,
+        answers: Vec<AskSelection>,
+    },
     /// Run one of the harness's own commands.
     Runtime {
         command: RuntimeCommand,
@@ -68,7 +71,10 @@ pub enum Command {
         archived: bool,
     },
     /// Move a stored session between recent and archived lists.
-    Archive { session_id: String, archived: bool },
+    Archive {
+        session_id: String,
+        archived: bool,
+    },
     /// List the attached session's enabled tools without running any.
     Tools,
     /// Ask which of these session ids the harness no longer stores.
@@ -104,6 +110,10 @@ pub enum Command {
     Fork(String),
     /// Save a title for the session the bridge follows.
     Rename(String),
+    InitialTitle {
+        session_id: String,
+        title: String,
+    },
     /// List the background work the attached session is still running.
     BackgroundJobs,
     /// Write the attached session's transcript to this path as an HTML report.
@@ -111,7 +121,9 @@ pub enum Command {
     /// The document is the harness's renderer output, not the transcript the
     /// client drew: that is what keeps the report in step with the Markdown
     /// export, redaction and truncation included.
-    Export { path: String },
+    Export {
+        path: String,
+    },
     /// Stop one background terminal this session started.
     ///
     /// It names the tool call, not the turn: the session and every other job
@@ -124,7 +136,9 @@ pub enum Command {
     /// the client reads for itself: `/skills` shows every failure, while the
     /// list read after a connect or a session change stays quiet for a harness
     /// too old to know the command and reports any other failure once.
-    Skills { announce: bool },
+    Skills {
+        announce: bool,
+    },
     /// Send the queued messages into the running turn as one soft interrupt,
     /// with the images their `[Image #N]` markers name.
     ///
@@ -170,6 +184,10 @@ pub enum Command {
 /// Something the harness told the UI, or a failure worth showing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
+    PromptAccepted {
+        session_id: String,
+        text: String,
+    },
     /// One protocol event, forwarded unchanged.
     ///
     /// Boxed because a protocol event is an order of magnitude larger than the
@@ -204,7 +222,11 @@ pub enum Incoming {
     /// failure so the client can put it back in the input line instead of
     /// losing what the user typed; `lost` lets the client stop pretending it
     /// can still send.
-    SendFailed { text: String, message: String, lost: bool },
+    SendFailed {
+        text: String,
+        message: String,
+        lost: bool,
+    },
     /// Output from a command, drawn as information rather than a warning.
     Info(String),
     /// The `/session` report, drawn as a panel over the conversation.
@@ -257,7 +279,10 @@ pub enum Incoming {
     /// Only the archived sessions, newest first.
     ArchivedSessions(Vec<SessionRow>),
     /// Noted sessions that no longer exist, and how many could not be checked.
-    SessionsChecked { gone: Vec<String>, unverified: usize },
+    SessionsChecked {
+        gone: Vec<String>,
+        unverified: usize,
+    },
     /// A requested retry ran nothing, and the sentence saying why.
     ///
     /// Separate from a notice because the press already claimed the turn on
@@ -291,11 +316,16 @@ pub enum Incoming {
     },
     /// The running turn took the text a steer carried, echoed back so the
     /// client knows which held messages it settles.
-    Steered { text: String },
+    Steered {
+        text: String,
+    },
     /// A steer the harness refused: the text it carried and the sentence
     /// saying why, so the client can put the messages back in front of the
     /// user instead of losing them.
-    SteerFailed { text: String, message: String },
+    SteerFailed {
+        text: String,
+        message: String,
+    },
     /// What the runtime reported about the session's spending.
     ///
     /// Read when the client moves to a session and again when the model moves,
@@ -316,19 +346,37 @@ pub enum Incoming {
     RequestFailed(String),
     /// The side session exists and is read-only; its id is the identity a
     /// later `/switch` reattaches by.
-    SideStarted { id: u64, session_id: String },
+    SideStarted {
+        id: u64,
+        session_id: String,
+    },
     /// The answer as the child's stream has built it so far.
-    SideAnswer { id: u64, answer: String },
+    SideAnswer {
+        id: u64,
+        answer: String,
+    },
     /// What the child is doing, on one line.
-    SideProgress { id: u64, line: String },
+    SideProgress {
+        id: u64,
+        line: String,
+    },
     /// Something about the side turn worth keeping in view. The answer still
     /// arrives separately.
-    SideNotice { id: u64, line: String },
+    SideNotice {
+        id: u64,
+        line: String,
+    },
     /// The turn ended; `answer` is the stored answer, not the streamed preview.
-    SideDone { id: u64, answer: String },
+    SideDone {
+        id: u64,
+        answer: String,
+    },
     /// The side question could not be started or answered. A failure after
     /// `SideStarted` leaves the child stored, and its id is on the overlay.
-    SideFailed { id: u64, message: String },
+    SideFailed {
+        id: u64,
+        message: String,
+    },
     /// The connection ended; the string says why.
     Closed(String),
     /// The connection came back after a [`Incoming::Closed`]: the server
@@ -376,6 +424,7 @@ pub(super) fn describe(command: &Command) -> &'static str {
         Command::Attach(_) => "could not attach to the session",
         Command::SideQuestion { .. } => "could not start the side question",
         Command::Fork(_) => "could not fork the session",
+        Command::InitialTitle { .. } => "could not set the initial session title",
         Command::Rename(_) => "could not rename the session",
         Command::Cancel => "could not cancel the turn",
         Command::Retry => "could not continue the failed turn",

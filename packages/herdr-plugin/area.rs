@@ -196,7 +196,17 @@ impl Area {
     fn remember(&mut self, paths: Vec<PathBuf>) {
         let mut seen = std::collections::HashSet::new();
         for path in paths {
-            let normalized = project_path(&path);
+            let mut normalized = project_path(&path);
+            // A new subproject can exist only on this branch. Keep its real
+            // path when folding the worktree would lose the project marker.
+            if normalized != path
+                && path.ancestors().any(|dir| {
+                    let original = project_path(dir);
+                    original != dir && !original.exists() && MARKERS.iter().any(|marker| dir.join(marker).exists())
+                })
+            {
+                normalized = path.clone();
+            }
             if !seen.insert(normalized.clone()) {
                 continue;
             }
@@ -461,7 +471,7 @@ pub(super) fn title(folder: &Path, prompt: &str) -> Option<String> {
         .collect::<Vec<_>>()
         .join("-");
     if folder.is_empty()
-        || matches!(folder.as_str(), "dori-briefs" | "worktree" | ".hyper" | ".cache")
+        || matches!(folder.as_str(), "worktree" | ".hyper" | ".cache")
         || folder.chars().any(|c| !c.is_alphanumeric() && !"._-".contains(c))
     {
         return None;
@@ -570,6 +580,19 @@ mod tests {
         assert_eq!(area.pick(), None);
         area.prompt("desktop에서 desktop/src/views 확인");
         assert_eq!(area.pick(), Some(root.join("desktop")));
+        Ok(())
+    }
+
+    #[test]
+    fn worktree_only_project_keeps_its_directory() -> std::io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let cwd = tmp.path().join(".hyper/worktree/topic");
+        let web = cwd.join("web");
+        std::fs::create_dir_all(&web)?;
+        std::fs::write(web.join("package.json"), "{}")?;
+        let mut area = Area::new(&cwd);
+        area.prompt("fix web payment flow");
+        assert_eq!(area.pick(), Some(web));
         Ok(())
     }
 

@@ -1,7 +1,7 @@
 //! Sync a single-terminal Herdr tab without adopting names set by another client.
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;

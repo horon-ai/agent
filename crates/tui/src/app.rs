@@ -309,6 +309,7 @@ pub struct App {
     /// It names the terminal window. A session the daemon never titled is named
     /// after its working directory instead, so this stays `None`.
     pub session_title: Option<String>,
+    pub(crate) herdr: Option<crate::herdr_plugin::Plugin>,
     /// Whether the session change in flight is a `/new` the client asked for.
     ///
     /// The bridge answers an attach and a create with the same message, and the
@@ -534,6 +535,7 @@ impl App {
             session_status: None,
             session_id: None,
             session_title: None,
+            herdr: None,
             new_session_pending: false,
             fork_origin: None,
             fork_pending: None,
