@@ -172,6 +172,8 @@ horon run "summarize this repo"
 
 현재 작업 디렉터리에서 가장 최근에 활동한 저장 세션을 다시 열려면 `horon --continue`를 실행한다. 특정 세션을 고르려면 `--resume <id>`를 사용한다.
 
+Orca에서 [Horon 플러그인](packages/orca-plugin/README.ko.md)을 불러오면 명령 팔레트에서 현재 작업공간의 세션을 시작하거나 이어갈 수 있다.
+
 `horon --goal "Ship a fix" --goal-budget 1200`으로 새 세션에 목표와 토큰 예산을 설정할 수 있다.
 
 `horon --plan`으로 새 터미널 세션을 읽기 전용 플랜 모드로 열 수 있고, `horon run --plan "<메시지>"`로 계획만 세우는 한 번 실행도 돌릴 수 있다. `[tools] plan_mode = true`가 필요하며 `--resume`, `--continue`와 함께 쓸 수 없고, 조건이 맞지 않으면 모델 요청 전에 실패한다. `/plan approve`로 읽기 전용 상태를 끝낸다.

@@ -172,6 +172,8 @@ It starts when you run bare `horon`, `hrn` or `horon-agent` on a terminal. Three
 
 Run `horon --continue` to reopen the most recently active saved session in the current working directory. Use `--resume <id>` to pick a specific session.
 
+In Orca, load the [Horon plugin](packages/orca-plugin/README.md) to start or continue a session in the active workspace from the command palette.
+
 Use `horon --goal "Ship a fix" --goal-budget 1200` to attach an objective and token budget to a new session.
 
 Use `horon --plan` to open a new terminal session in read-only plan mode, or `horon run --plan "<message>"` for one planning run. It needs `[tools] plan_mode = true`, conflicts with `--resume` and `--continue`, and fails before any model request otherwise. `/plan approve` ends read-only mode.

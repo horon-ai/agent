@@ -1,0 +1,24 @@
+{
+  "manifestVersion": 2,
+  "id": "horon",
+  "name": "Horon",
+  "version": "0.1.0",
+  "description": "Start a Horon session or continue the latest one in the active workspace's terminal.",
+  "license": "MIT",
+  "homepage": "https://agent.horon.ai",
+  "engines": { "orca": ">=1.4.259" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "terminal:send" },
+    { "kind": "workspace:write" }
+  ],
+  "contributes": {
+    "commands": [
+      { "id": "horon.start", "title": "Horon: New Session", "when": "workspace" },
+      { "id": "horon.continue", "title": "Horon: Continue Last Session", "when": "workspace" }
+    ]
+  }
+}
