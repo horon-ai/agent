@@ -350,7 +350,7 @@ pub const REGISTRY: &[SettingSpec] = &[
             tab: "Appearance",
             group: "Terminal",
             label: "Program status",
-            description: "Report working, waiting, done and failed states to the terminal (OSC 7501), where the terminal supports it.",
+            description: "Report activity, input requests, completion and failures to Herdr or a terminal supporting OSC 7501. On by default in Herdr.",
         },
     },
     SettingSpec {

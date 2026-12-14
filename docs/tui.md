@@ -11,6 +11,12 @@
 | `<home>/keybindings.toml` | Remapped keys |
 | `<home>/commands/<name>.md`, `<cwd>/.horon/commands/<name>.md` | Your own slash commands (`$1`..`$9`, `$ARGUMENTS`) |
 
+## Herdr
+
+Run `horon` in a Herdr terminal. The TUI reports activity, approvals, questions, completion and failures automatically. Herdr decides when to show a notification or play a sound. In herdr-core, check the current state with `hc get <terminal-id>`. In the original Herdr, the TUI reports to the pane socket. Neither requires a Horon plugin.
+
+To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TERMINAL_PROGRAM_STATUS=false` for one launch. The separate `terminal.progress` setting controls the terminal progress bar.
+
 ## Keys
 
 | Keys | Action |

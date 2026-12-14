@@ -10,7 +10,7 @@
 //!   the kind of input it waits for, `done`, `error`), which a terminal that
 //!   hosts other programs can read back.
 //!
-//! Both are opt-in ([`Options`]) and both reach only a terminal that names
+//! Program status defaults on inside Herdr. Both channels reach only a terminal that names
 //! itself as understanding the protocol ([`Environment`]): nothing in either
 //! protocol lets a plain-output client ask first, and an emulator that does not
 //! know the sequence prints its bytes as text or ignores them. A redirected
@@ -24,6 +24,7 @@
 use std::io::{IsTerminal, Stdout, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use crate::herdr::{Host, Reporter};
 use crate::settings::Settings;
 
 /// What a blocked client is waiting for.
@@ -158,6 +159,7 @@ impl Options {
 pub(crate) struct Capabilities {
     pub(crate) progress: bool,
     pub(crate) program_status: bool,
+    pub(crate) keep_idle: bool,
 }
 
 /// The environment the client already sees, as far as the signals care.
@@ -171,8 +173,8 @@ pub(crate) struct Environment {
     pub(crate) wt_session: Option<String>,
     /// `ConEmuANSI`: ConEmu, which defines `OSC 9;4`.
     pub(crate) conemu_ansi: Option<String>,
-    /// `HC_TERMINAL_ID`: herdr-core, which stores the `OSC 7501` record.
-    pub(crate) hc_terminal: Option<String>,
+    /// Core stores OSC 7501. Original Herdr receives reports over its pane socket.
+    pub(crate) host: Option<Host>,
 }
 
 impl Environment {
@@ -184,7 +186,7 @@ impl Environment {
             term_program: read("TERM_PROGRAM"),
             wt_session: read("WT_SESSION"),
             conemu_ansi: read("ConEmuANSI"),
-            hc_terminal: read("HC_TERMINAL_ID"),
+            host: Host::detect(read),
         }
     }
 
@@ -205,10 +207,12 @@ impl Environment {
             || self.wt_session.is_some()
             || self.conemu_ansi.as_deref() == Some("ON");
         // herdr-core stores the record and Ghostty reads it as the emulator.
-        let program_status = self.hc_terminal.is_some() || named("ghostty");
+        let keep_idle = matches!(self.host, Some(Host::Core));
+        let program_status = keep_idle || (self.host.is_none() && named("ghostty"));
         Capabilities {
             progress,
             program_status,
+            keep_idle,
         }
     }
 }
@@ -231,9 +235,7 @@ const BAR_PAUSED: u8 = 4;
 pub(crate) fn status_sequence(signal: Signal) -> String {
     let mut body = String::from("state=");
     match signal.state {
-        // Idle has no record: the protocol's `clear` removes one, and a client
-        // at rest is exactly the program that is not doing anything.
-        State::Idle => return STATUS_CLEAR.to_string(),
+        State::Idle => body.push_str("idle"),
         State::Working => {
             body.push_str("working");
             if let Some(percent) = signal.percent {
@@ -313,6 +315,7 @@ static HELD: AtomicU8 = AtomicU8::new(0);
 /// The signals written to one stream, remembering what the terminal holds.
 pub(crate) struct Signals<W: Write> {
     output: W,
+    pane: Option<Reporter>,
     /// Whether `output` leads to a terminal worth writing to.
     terminal: bool,
     capabilities: Capabilities,
@@ -337,10 +340,14 @@ impl Signals<Stdout> {
     pub(crate) fn stdout() -> Self {
         let output = std::io::stdout();
         let terminal = output.is_terminal();
+        let environment = Environment::current();
+        let capabilities = environment.capabilities();
+        let pane = environment.host.and_then(Reporter::new);
         Self {
             output,
             terminal,
-            capabilities: Environment::current().capabilities(),
+            pane,
+            capabilities,
             track: true,
             status: None,
             bar: None,
@@ -360,6 +367,7 @@ impl<W: Write> Signals<W> {
             output,
             terminal,
             capabilities,
+            pane: None,
             track: false,
             status: None,
             bar: None,
@@ -373,6 +381,11 @@ impl<W: Write> Signals<W> {
     /// A channel the settings turned off, or this terminal does not support,
     /// gets no bytes.
     pub(crate) fn sync(&mut self, signal: Signal, options: Options) -> std::io::Result<()> {
+        if self.terminal
+            && let Some(pane) = &mut self.pane
+        {
+            pane.sync(options.program_status.then_some(signal.state));
+        }
         if self.broken || !self.terminal {
             return Ok(());
         }
@@ -394,6 +407,7 @@ impl<W: Write> Signals<W> {
     /// channels it put bytes on, so it writes only those. The panic and signal
     /// paths have no writer left and go through [`clear_stdout`] instead.
     pub(crate) fn clear(&mut self) -> std::io::Result<()> {
+        self.pane.take();
         if self.broken || !self.terminal {
             return Ok(());
         }
@@ -413,7 +427,7 @@ impl<W: Write> Signals<W> {
         if !self.capabilities.program_status || !enabled {
             return self.retract_status();
         }
-        if signal.state == State::Idle {
+        if signal.state == State::Idle && !self.capabilities.keep_idle {
             return self.retract_status();
         }
         if self.status == Some(signal) {

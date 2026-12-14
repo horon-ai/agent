@@ -12,6 +12,7 @@ const ON: Options = Options {
 const BOTH: Capabilities = Capabilities {
     progress: true,
     program_status: true,
+    keep_idle: false,
 };
 
 /// A signals writer over a buffer, standing in for the terminal.
@@ -21,6 +22,45 @@ fn signals() -> Signals<Vec<u8>> {
 
 fn text(signals: &Signals<Vec<u8>>) -> String {
     String::from_utf8(signals.written().clone()).expect("the sequences are text")
+}
+
+#[test]
+fn herdr_core_keeps_idle_until_exit_and_deduplicates_attention() {
+    let caps = Environment {
+        host: Some(crate::herdr::Host::Core),
+        ..Environment::default()
+    }
+    .capabilities();
+    let mut writer = Signals::with(caps, Vec::new(), true);
+    let waiting = Signal::blocked(Kind::Permission);
+    let working = Signal::working(None);
+    for signal in [
+        Signal::idle(),
+        working,
+        waiting,
+        waiting,
+        working,
+        Signal::done(),
+        Signal::done(),
+        Signal::idle(),
+        Signal::error(),
+    ] {
+        writer.sync(signal, ON).unwrap();
+    }
+    writer.clear().unwrap();
+    assert_eq!(
+        text(&writer),
+        concat!(
+            "\x1b]7501;state=idle:app=horon\x07",
+            "\x1b]7501;state=working:app=horon\x07",
+            "\x1b]7501;state=blocked:kind=permission:app=horon\x07",
+            "\x1b]7501;state=working:app=horon\x07",
+            "\x1b]7501;state=done:app=horon\x07",
+            "\x1b]7501;state=idle:app=horon\x07",
+            "\x1b]7501;state=error:app=horon\x07",
+            "\x1b]7501;state=clear\x07",
+        )
+    );
 }
 
 #[test]
@@ -216,7 +256,7 @@ fn the_environment_decides_which_protocols_exist() {
     // herdr-core stores the record but is not an emulator for the indicator.
     let herdr = Environment {
         term: Some("xterm-256color".to_string()),
-        hc_terminal: Some("t1".to_string()),
+        host: Some(crate::herdr::Host::Core),
         ..Environment::default()
     }
     .capabilities();

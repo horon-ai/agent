@@ -67,6 +67,34 @@ impl Fixture {
 }
 
 #[test]
+fn herdr_status_is_a_host_default_below_explicit_settings() {
+    let fixture = Fixture::new();
+    let sources = fixture.sources();
+    let enabled = |vars: &[(&str, &str)]| {
+        let (settings, warnings) = fixture.resolve(&sources, vars);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        settings.boolean("terminal.program_status").unwrap()
+    };
+    let core = ("HC_TERMINAL_ID", "t1");
+    let pane = [
+        ("HERDR_ENV", "1"),
+        ("HERDR_PANE_ID", "w1:p1"),
+        ("HERDR_SOCKET_PATH", "socket"),
+    ];
+    assert!(enabled(&[core]));
+    assert!(enabled(&pane));
+    assert!(!enabled(&pane[..2]));
+    assert!(!enabled(&[("HC_TERMINAL_ID", " ")]));
+    assert!(!enabled(&[("TERM_PROGRAM", "ghostty")]));
+    assert!(!enabled(&[core, ("TERM", "dumb")]));
+    assert!(!enabled(&[core, ("HORON_TUI_TERMINAL_PROGRAM_STATUS", "false")]));
+    fixture.write(&fixture.global(), "[terminal]\nprogram_status = false\n");
+    assert!(!enabled(&[core]));
+    assert!(!enabled(&pane));
+    assert!(enabled(&[core, ("HORON_TUI_TERMINAL_PROGRAM_STATUS", "true")]));
+}
+
+#[test]
 fn settings_layers_apply_in_precedence_order() {
     let fixture = Fixture::new();
     fixture.write(&fixture.global(), "theme = \"light\"\n");

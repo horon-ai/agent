@@ -342,6 +342,12 @@ impl LayerSet {
     /// supply an exact environment without touching the process's.
     pub fn resolve(&self, env: impl Fn(&str) -> Option<String>) -> (Settings, Vec<String>) {
         let mut settings = Settings::defaults();
+        // Apply the host default below all file layers, including explicit false.
+        if crate::herdr::Host::detect(&env).is_some()
+            && let Some(entry) = settings.entries.get_mut("terminal.program_status")
+        {
+            entry.value = SettingValue::Bool(true);
+        }
         let mut warnings = Vec::new();
         for layer in &self.layers {
             let provenance = Provenance::File {

@@ -24,6 +24,7 @@ mod fuzzy;
 pub mod gallery;
 mod git_review;
 pub mod help;
+mod herdr;
 pub mod history;
 pub mod i18n;
 pub mod input;

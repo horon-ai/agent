@@ -552,12 +552,20 @@ pub fn lookup_description(lang: Language, id: &str) -> Option<&'static str> {
         (L::Es, "terminal.progress") => "Reporta el progreso del turno a la pestaña del terminal (OSC 9;4).",
 
         (L::En, "terminal.program_status") => {
-            "Report working, waiting, done and failed states to the terminal (OSC 7501), where the terminal supports it."
+            "Report activity, input requests, completion and failures to Herdr or a terminal supporting OSC 7501. On by default in Herdr."
         }
-        (L::Ko, "terminal.program_status") => "지원 터미널에 실행·대기·완료·실패 상태(OSC 7501)를 보냅니다.",
-        (L::Jp, "terminal.program_status") => "対応端末へ実行・待機・完了・失敗状態(OSC 7501)を通知します。",
-        (L::Zh, "terminal.program_status") => "在支持的终端中上报运行、等待、完成与失败状态（OSC 7501）。",
-        (L::Es, "terminal.program_status") => "Reporta estado de trabajo, espera, fin o fallo al terminal (OSC 7501).",
+        (L::Ko, "terminal.program_status") => {
+            "Herdr 또는 OSC 7501 지원 터미널에 실행·입력 대기·완료·실패 상태를 보냅니다. Herdr에서는 기본으로 켜집니다."
+        }
+        (L::Jp, "terminal.program_status") => {
+            "Herdr または OSC 7501 対応端末に実行・入力待ち・完了・失敗を通知します。Herdr では既定で有効です。"
+        }
+        (L::Zh, "terminal.program_status") => {
+            "向 Herdr 或支持 OSC 7501 的终端报告运行、等待输入、完成和失败状态。在 Herdr 中默认开启。"
+        }
+        (L::Es, "terminal.program_status") => {
+            "Informa de la actividad, las solicitudes de entrada, la finalización y los errores a Herdr o a terminales con OSC 7501. Se activa por defecto en Herdr."
+        }
 
         (L::En, "editor.submit_on_enter") => {
             "Off makes Enter insert a newline. Use Alt+S to send with the default keys."
