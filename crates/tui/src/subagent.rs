@@ -4,8 +4,8 @@
 //! A task child is the only background work whose display name starts with
 //! `task: `; the parser keeps that label on both its progress ticks and its
 //! completion. This module turns those events into one row per child, updates
-//! the row in place, and keeps a finished child's result on screen after its
-//! turn ends. Ordinary background jobs never enter the panel.
+//! the row in place, and removes it when the child finishes. Ordinary
+//! background jobs never enter the panel.
 
 use std::collections::VecDeque;
 
@@ -32,6 +32,8 @@ pub(crate) struct Subagents {
     /// The session the rows describe; another session replaces them.
     session: Option<String>,
     tasks: VecDeque<Task>,
+    /// Remember recent terminal IDs so a delayed tick cannot recreate a row.
+    finished: VecDeque<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,18 +43,12 @@ struct Task {
     state: State,
     current: Option<String>,
     recent: VecDeque<Tool>,
-    result: Option<String>,
-    failure: Option<String>,
-    finished: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Queued,
     Running,
-    Completed,
-    Failed,
-    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +67,7 @@ impl Subagents {
     pub(crate) fn reset(&mut self) {
         self.session = None;
         self.tasks.clear();
+        self.finished.clear();
     }
 
     /// Fold one `BackgroundProgress` event into the child it names.
@@ -82,23 +79,34 @@ impl Subagents {
         let Some(name) = task_name(label) else {
             return;
         };
-        if !self.belongs(session_id) {
+        if !self.belongs(session_id) || self.finished.iter().any(|id| id == task_id) {
+            return;
+        }
+        let summary = task_body(summary);
+        // Blocking children report their outcome as a final progress tick.
+        // A tool's own `done:` or `error:` still belongs to a running child.
+        if done
+            || matches!(summary, "completed" | "cancelled")
+            || summary.starts_with("result:")
+            || summary.starts_with("failed:")
+        {
+            self.tasks.retain(|task| task.id != task_id);
+            if self.finished.len() == MAX_TASKS {
+                self.finished.pop_front();
+            }
+            self.finished.push_back(task_id.to_string());
             return;
         }
         if let Some(task) = self.tasks.iter_mut().find(|task| task.id == task_id) {
-            task.name = name.to_string();
-            task.update(summary, done);
+            name.clone_into(&mut task.name);
+            task.apply(summary);
             return;
         }
         if self.tasks.len() == MAX_TASKS {
-            if let Some(index) = self.tasks.iter().position(|task| task.finished) {
-                self.tasks.remove(index);
-            } else {
-                self.tasks.pop_front();
-            }
+            self.tasks.pop_front();
         }
         let mut task = Task::new(task_id.to_string(), name.to_string());
-        task.update(summary, done);
+        task.apply(summary);
         self.tasks.push_back(task);
     }
 
@@ -108,7 +116,7 @@ impl Subagents {
             return false;
         }
         if self.session.as_deref() != Some(session_id) {
-            self.tasks.clear();
+            self.reset();
             self.session = Some(session_id.to_string());
         }
         true
@@ -122,11 +130,7 @@ impl Subagents {
         (self.tasks.len().min(MAX_ROWS) as u16 + 1).min(available)
     }
 
-    /// The heading and up to `height - 1` child rows.
-    ///
-    /// Running children are drawn before finished ones, and the newest
-    /// finished rows fill any space left, so a result stays readable while
-    /// newer children keep arriving.
+    /// The heading and up to `height - 1` active child rows.
     #[cfg(test)]
     pub(crate) fn lines<'a>(
         &'a self,
@@ -147,20 +151,19 @@ impl Subagents {
         lang: horon_agent_tool_types::Language,
     ) -> impl Iterator<Item = Line<'static>> + 'a {
         let shown = usize::from(height.saturating_sub(1));
-        let selected = self.select(shown);
-        let hidden = self.tasks.len().saturating_sub(selected.len());
-        let running = self.tasks.iter().filter(|task| !task.finished).count();
-        let finished = self.tasks.len().saturating_sub(running);
-        let title =
-            crate::tool_line::truncate_cells(&Self::title_in(lang, running, finished, hidden), usize::from(width));
+        let running = self.tasks.len();
+        let hidden = running.saturating_sub(shown);
+        let title = crate::tool_line::truncate_cells(&Self::title_in(lang, running, hidden), usize::from(width));
         let title = Line::from(Span::styled(
             title,
             Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD),
         ));
-        let rows = selected
-            .into_iter()
+        let rows = self
+            .tasks
+            .iter()
+            .take(shown)
             .map(move |task| task.line(width, theme, symbols, lang));
-        std::iter::once(title).chain(rows)
+        (shown > 0 && running > 0).then_some(title).into_iter().chain(rows)
     }
 
     /// Draw the panel into `area`, answering whether it took any rows.
@@ -181,39 +184,13 @@ impl Subagents {
         true
     }
 
-    /// The rows that fit: running children first, then the newest finished.
-    fn select(&self, shown: usize) -> Vec<&Task> {
-        let mut selected = Vec::with_capacity(shown.min(self.tasks.len()));
-        for task in self.tasks.iter().filter(|task| !task.finished) {
-            if selected.len() == shown {
-                return selected;
-            }
-            selected.push(task);
-        }
-        let running = selected.len();
-        selected.extend(
-            self.tasks
-                .iter()
-                .rev()
-                .filter(|task| task.finished)
-                .take(shown.saturating_sub(running)),
-        );
-        selected[running..].reverse();
-        selected
-    }
-
-    fn title_in(lang: horon_agent_tool_types::Language, running: usize, finished: usize, hidden: usize) -> String {
+    fn title_in(lang: horon_agent_tool_types::Language, running: usize, hidden: usize) -> String {
         use crate::i18n::{self, UiKey};
-        let mut title = format!("{}  ", i18n::ui(lang, UiKey::SubagentsHeading));
-        if running > 0 {
-            title.push_str(&format!("{running} {}", i18n::ui(lang, UiKey::SubagentRunning)));
-        }
-        if finished > 0 {
-            if running > 0 {
-                title.push_str(" · ");
-            }
-            title.push_str(&format!("{finished} {}", i18n::ui(lang, UiKey::SubagentDone)));
-        }
+        let mut title = format!(
+            "{}  {running} {}",
+            i18n::ui(lang, UiKey::SubagentsHeading),
+            i18n::ui(lang, UiKey::SubagentRunning)
+        );
         if hidden > 0 {
             title.push_str(&format!(" · {hidden} {}", i18n::ui(lang, UiKey::TodosMore)));
         }
@@ -229,44 +206,10 @@ impl Task {
             state: State::Queued,
             current: None,
             recent: VecDeque::new(),
-            result: None,
-            failure: None,
-            finished: false,
-        }
-    }
-
-    /// Apply one event. `result`, `failed` and `cancelled` end the row even
-    /// when no completion follows (synchronous waits and cancellation); an
-    /// asynchronous child's `done` is the same terminal state. A finished row
-    /// ignores later progress without erasing a failure or cancel.
-    fn update(&mut self, summary: &str, done: bool) {
-        if done {
-            if !matches!(self.state, State::Failed | State::Cancelled) {
-                self.apply(summary);
-            }
-            self.finished = true;
-            self.current = None;
-            if !matches!(self.state, State::Failed | State::Cancelled | State::Completed) {
-                self.state = State::Completed;
-            }
-        } else if !self.finished {
-            self.apply(summary);
         }
     }
 
     fn apply(&mut self, summary: &str) {
-        let summary = task_body(summary);
-        if summary == "cancelled" {
-            self.state = State::Cancelled;
-            self.finished = true;
-            self.current = None;
-            return;
-        }
-        if summary == "completed" {
-            self.state = State::Completed;
-            self.finished = true;
-            return;
-        }
         if summary == "queued" {
             self.state = State::Queued;
             return;
@@ -291,28 +234,6 @@ impl Task {
         if let Some(tool) = summary.strip_prefix("error: ") {
             self.remember(tool, true);
             self.state = State::Running;
-            return;
-        }
-        if let Some(result) = summary.strip_prefix("result: ") {
-            let result = result.trim();
-            if !result.is_empty() {
-                self.result = Some(result.to_string());
-            }
-            self.state = State::Completed;
-            self.finished = true;
-            self.current = None;
-            return;
-        }
-        if let Some(reason) = summary.strip_prefix("failed: ") {
-            let reason = reason.trim();
-            self.failure = Some(if reason.is_empty() {
-                "task failed".to_string()
-            } else {
-                reason.to_string()
-            });
-            self.state = State::Failed;
-            self.finished = true;
-            self.current = None;
         }
     }
 
@@ -350,26 +271,12 @@ impl Task {
                         format!("done: {}", recent.name)
                     });
                 }
-                if let Some(result) = self.result.as_deref() {
-                    parts.push(format!("result: {result}"));
-                }
                 if parts.is_empty() {
                     i18n::ui(lang, UiKey::SubagentRunning).to_string()
                 } else {
                     parts.join(" · ")
                 }
             }
-            State::Completed => self
-                .result
-                .as_deref()
-                .map(|result| format!("result: {result}"))
-                .unwrap_or_else(|| i18n::ui(lang, UiKey::SubagentDone).to_string()),
-            State::Failed => format!(
-                "{}: {}",
-                i18n::ui(lang, UiKey::SubagentFailed),
-                self.failure.as_deref().unwrap_or("task failed")
-            ),
-            State::Cancelled => i18n::ui(lang, UiKey::SubagentCancelled).to_string(),
         }
     }
 
@@ -390,21 +297,6 @@ impl Task {
                 symbols.tool_running,
                 Style::default().fg(theme.core.accent),
                 Style::default().fg(theme.core.text),
-            ),
-            State::Completed => (
-                symbols.tool_done,
-                Style::default().fg(theme.core.success),
-                Style::default().fg(theme.core.text),
-            ),
-            State::Failed => (
-                symbols.tool_error,
-                Style::default().fg(theme.core.error),
-                Style::default().fg(theme.core.error),
-            ),
-            State::Cancelled => (
-                symbols.tool_error,
-                Style::default().fg(theme.core.muted),
-                Style::default().fg(theme.core.muted),
             ),
         };
         let prefix = format!("  {glyph} ");

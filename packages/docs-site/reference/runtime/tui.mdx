@@ -385,6 +385,8 @@ Notes are the reader's own file: no command sends them, they never join the conv
 
 The `Todos` panel shows the attached session's saved tasks in the order they were written: `✓` and struck through for a completed item, `✕` and struck through for a cancelled one, a bold `◐` for the active item, `⊘` for a blocked item with its reason, and `○` for one still pending. A label shows each item's group. The heading draws a progress bar, counts completed items, and reports how many items are outside the visible rows; a panel too short for the list gives up finished rows first. On a short terminal the panel yields space to the conversation and input.
 
+The panel disappears when all items are completed or cancelled. `/todo` still opens the full list. Reopening an item brings the panel back.
+
 The client loads the list when you attach and reads it again after a saved change. Switching sessions clears the old list. A daemon or bridge without live todo support leaves the panel hidden.
 
 ## Turn state
@@ -522,7 +524,7 @@ A package command answers as `/id:command`, where `id` is the package id and `co
 | `/help [command]` | List the commands, where each one comes from, and the keys in force, or describe one command |
 | `/jobs` | Inspect the current session's background work and cancel a selected terminal job |
 
-The child-task panel shows up to three `task` children. A row shows the name and current or recent tool, then a result preview, failure reason or cancellation. Changing sessions clears the panel.
+The `Subagents` panel shows up to three queued or running `task` children with their names and current or recent tools. Each row disappears when the child finishes, fails or is cancelled. The panel disappears when the last child finishes or you switch sessions.
 | `/keys` | List the keys in force and what each does |
 | `/links` | List links from recent assistant answers and open the selected URL |
 | `/live` | Drive an opt-in external real-time voice session adapter with text fallback |

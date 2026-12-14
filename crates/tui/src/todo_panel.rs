@@ -15,7 +15,6 @@ const EMPTY_BAR: &str = "────────────";
 pub(crate) struct TodoPanel {
     total: usize,
     completed: usize,
-    open: usize,
     rows: Vec<TodoRow>,
     /// The complete list the rows summarize, in stored order.
     ///
@@ -75,7 +74,10 @@ impl TodoPanel {
                 }
             }
         }
-        panel.open = panel.total - panel.completed;
+        if panel.completed == panel.total {
+            // Keep the snapshot and revision for /todo, even with no live panel.
+            return panel;
+        }
         // The whole list in stored order, so the reader sees the plan as it was
         // written with finished steps struck through. A list longer than the
         // panel gives up its oldest finished rows first: the open work is what
@@ -126,7 +128,7 @@ impl TodoPanel {
     }
 
     pub(crate) fn height(&self, available: u16) -> u16 {
-        if self.total == 0 || (available < 2 && self.open > 0) {
+        if self.rows.is_empty() || available < 2 {
             return 0;
         }
         (self.rows.len() as u16 + 1).min(available)
@@ -191,7 +193,8 @@ impl TodoPanel {
                 Style::default().fg(theme.core.muted),
             ));
         }
-        std::iter::once(Line::from(heading)).chain(kept.into_iter().map(move |row| {
+        let heading = (height > 0 && !self.rows.is_empty()).then_some(Line::from(heading));
+        heading.into_iter().chain(kept.into_iter().map(move |row| {
             let text = Style::default().fg(theme.core.text);
             let struck = Style::default()
                 .fg(theme.core.muted)
@@ -288,6 +291,20 @@ mod tests {
                 (text, modifiers)
             })
             .collect()
+    }
+
+    #[test]
+    fn resolved_lists_release_the_panel_but_remain_editable() {
+        for status in ["completed", "cancelled"] {
+            let panel = TodoPanel::from_snapshot(
+                &[item("build", status), item("old idea", "cancelled")],
+                Some("rev-2".into()),
+            );
+            assert_eq!(panel.height(10), 0);
+            assert_eq!(panel.height(1), 0);
+            assert_eq!(panel.items()[0].content, "build");
+            assert_eq!(panel.revision(), Some("rev-2"));
+        }
     }
 
     #[test]
