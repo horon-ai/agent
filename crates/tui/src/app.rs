@@ -49,6 +49,7 @@ mod package;
 mod picker;
 mod pins;
 mod prompts;
+mod queue_input;
 mod reconnect;
 pub(crate) mod record;
 mod sending;
@@ -58,6 +59,7 @@ mod side;
 mod skills;
 pub(crate) mod state_file;
 mod status;
+mod steering;
 mod terminal_signals;
 mod timezone;
 
@@ -103,26 +105,10 @@ pub struct Message {
 
 impl Message {
     /// A message, with `text` doubling as the line when nothing else is given.
-    fn new(text: String, display: Option<String>) -> Self {
+    pub(crate) fn new(text: String, display: Option<String>) -> Self {
         let display = display.unwrap_or_else(|| text.clone());
         Self { text, display }
     }
-}
-
-/// The queued messages handed to a running turn as one soft interrupt.
-///
-/// Held until the bridge answers: their rows stay drawn as queued for that
-/// long, so a refusal needs no redraw and nothing is drawn twice. The session
-/// is the one they were queued for, so an answer that arrives after the client
-/// moved cannot put them into another conversation's queue.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PendingSteer {
-    /// The joined body sent to the harness, echoed back in the answer.
-    pub text: String,
-    /// The session the messages were queued for, when it was known.
-    pub session_id: Option<String>,
-    /// The messages, in the order they were queued.
-    pub messages: Vec<Message>,
 }
 
 /// The whole client state.
@@ -286,21 +272,22 @@ pub struct App {
     catalog_wanted: bool,
     /// That request has been sent and its answer has not come back.
     catalog_requested: bool,
-    /// The queued messages a steer handed to the running turn, until the bridge
-    /// answers.
-    ///
-    /// Their rows are drawn as queued while it waits, so the answer settles
-    /// them in place: a confirmation turns each row into the message the model
-    /// received, and a refusal puts the messages back in front of the queue.
-    steer_pending: Option<PendingSteer>,
-    /// Steers of sessions the client left that no answer has settled yet,
-    /// oldest first.
-    ///
-    /// The bridge answers steers in the order it received them, so the oldest
-    /// one is the one the next answer belongs to. Keeping them beside the slot
-    /// lets a steer of the session in force take it without dropping a record
-    /// whose answer is still on its way.
-    steer_left_behind: VecDeque<PendingSteer>,
+    /// The messages this client steered into a session, oldest first, until
+    /// the turn that read them or a withdraw settles them
+    /// (`app::steering`).
+    pub(crate) steers: Vec<steering::Steer>,
+    /// The start of every steer id this client makes: the daemon echoes the id
+    /// to every client of the session, so it names this process.
+    steer_prefix: String,
+    /// The number of the last steer id made.
+    steer_serial: u64,
+    /// What the end of the running turn does with the steers it did not read:
+    /// set by `esc`, an empty `enter`, a cancel or a stop, and otherwise to
+    /// send them again.
+    pub(crate) turn_end: Option<crate::sdk_bridge::WithdrawPurpose>,
+    /// Requests an event or an answer produced, sent on the loop's next pass
+    /// in the order they were made.
+    pub(crate) outbox: VecDeque<Action>,
     /// Latest session status string, e.g. `idle` or `generating`.
     pub session_status: Option<String>,
     /// Session the client is attached to, from the last event that named it.
@@ -538,8 +525,11 @@ impl App {
             model_cycle_pending: None,
             catalog_wanted: false,
             catalog_requested: false,
-            steer_pending: None,
-            steer_left_behind: VecDeque::new(),
+            steers: Vec::new(),
+            steer_prefix: steer_prefix(),
+            steer_serial: 0,
+            turn_end: None,
+            outbox: VecDeque::new(),
             session_status: None,
             session_id: None,
             session_title: None,
@@ -697,10 +687,9 @@ impl App {
         self.session_status = Some("idle".to_string());
         self.withdraw_prompts("the connection was lost");
         self.transcript.end_running_tools();
-        // A steer the turn never took is a message the harness will not take
-        // now either, so it waits with the rest of the queue the notice below
-        // counts.
-        self.restore_steer();
+        // A steer whose request was on its way gets its own answer from the
+        // bridge, and one the harness accepted is taken back when the
+        // connection returns, so neither joins the queue counted below.
         if !self.queue.is_empty() {
             let waiting = self.queue.len();
             self.transcript
@@ -826,15 +815,19 @@ impl App {
                 // question does not: the `ask` tool stops waiting when the turn
                 // it belongs to ends.
                 self.withdraw_asks("the turn ended");
+                // Every steer of this client the turn did not settle is taken
+                // back now and sent again or returned to the editor, so none
+                // waits for an unrelated turn (`app::steering`).
+                let unread = self.sweep_steers();
                 // The turn ended before it reached everything the daemon was
                 // still holding for the session. The count is a number of queue
-                // items: a steer of several messages is one item, and a
-                // background result or another client's interrupt is one too.
-                // It says nothing about how many messages were typed or how
-                // they were sent, so the notice names neither a number nor a
-                // key — only that the next turn carries the rest.
+                // items: a background result or another client's interrupt is
+                // one too. This client's own steers are being taken back, so
+                // only what is left beyond them earns the notice, which names
+                // neither a number nor a key — only that the next turn carries
+                // the rest.
                 if let Some(count) = *pending_soft_interrupts
-                    && count > 0
+                    && usize::try_from(count).unwrap_or(usize::MAX) > unread
                 {
                     self.transcript.push_notice(
                         "the turn ended before reading everything sent into it; the next turn carries the rest",
@@ -852,6 +845,11 @@ impl App {
                 self.resend_held = false;
                 self.session_status = Some("idle".to_string());
                 self.withdraw_asks("the turn stopped");
+                // A stopped or failed turn hands the steers it did not keep back
+                // to the editor rather than sending them again: a failure that
+                // repeats must not turn into a loop. An empty `enter` already
+                // asked for them to be sent, and that request stands.
+                self.turn_end.get_or_insert(crate::sdk_bridge::WithdrawPurpose::Editor);
                 // A cancel is the user deciding to stop, so nothing may stay on
                 // screen asking them for a decision about the run they just
                 // stopped.
@@ -887,9 +885,18 @@ impl App {
                 self.transcript.end_turn();
             }
             ApiEvent::SoftInterruptInjected {
-                notice: Some(notice), ..
+                client_ids,
+                point,
+                notice,
+                ..
             } => {
-                self.transcript.push_notice(notice.clone());
+                if let Some(notice) = notice {
+                    self.transcript.push_notice(notice.clone());
+                }
+                // The ids are the proof the model read this client's steers.
+                if !client_ids.is_empty() {
+                    self.steers_injected(client_ids, point);
+                }
             }
             ApiEvent::MessageAccepted { .. } => {}
             ApiEvent::BackgroundOutput { session_id, text } => {
@@ -1063,6 +1070,7 @@ impl App {
                 if !matches!(previous, Some(crate::transcript::Item::Warning(text)) if text == message) {
                     self.warn(message.clone());
                 }
+                self.unsolicited_error();
             }
             ApiEvent::A2uiEnvelope {
                 session_id,
@@ -1137,6 +1145,18 @@ impl App {
         self.path_cycle = Some(choice);
         self.sync_slash();
     }
+}
+
+/// The start of this process's steer ids: the process id and the moment the
+/// client started, so two clients of one session never name one message.
+fn steer_prefix() -> String {
+    // A clock set before 1970 still names a moment: the distance before the
+    // epoch keeps two clients apart as well as the distance after it.
+    let started = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_nanos(),
+        Err(before) => before.duration().as_nanos(),
+    };
+    format!("tui-{}-{started:x}", std::process::id())
 }
 
 #[cfg(test)]

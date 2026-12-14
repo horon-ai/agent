@@ -868,6 +868,16 @@ fn submit(app: &mut App, text: &str) -> Option<Action> {
     app.on_key(key(KeyCode::Enter))
 }
 
+/// A typed line queued with `ctrl+q` for the end of the running turn: the
+/// queue list holds follow-ups, while `enter` steers into the turn.
+fn follow_up(app: &mut App, text: &str) -> Option<Action> {
+    for character in text.chars() {
+        let pressed = KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE);
+        assert!(app.on_key(pressed).is_none(), "typing `{character}` produced an action");
+    }
+    app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL))
+}
+
 fn alt(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::ALT)
 }
@@ -911,8 +921,8 @@ fn the_queue_command_lists_only_messages_waiting_for_the_turn() {
 
     // One message with the bridge and two behind it: the list is the two.
     assert_eq!(submit(&mut app, "sending"), Some(Action::Send("sending".to_string())));
-    submit(&mut app, "one");
-    submit(&mut app, "two");
+    follow_up(&mut app, "one");
+    follow_up(&mut app, "two");
     open_queue(&mut app);
     let picker = app.picker.as_ref().expect("the list is open");
     assert_eq!(picker.len(), 2, "the list offered a message already in flight");
@@ -931,8 +941,8 @@ fn the_queue_command_lists_only_messages_waiting_for_the_turn() {
 fn the_queue_list_leaves_the_message_in_flight_and_a_prompt_untouched() {
     let mut app = app();
     assert_eq!(submit(&mut app, "sending"), Some(Action::Send("sending".to_string())));
-    submit(&mut app, "one");
-    submit(&mut app, "two");
+    follow_up(&mut app, "one");
+    follow_up(&mut app, "two");
     app.apply_event(&approval_pending("r1", "bash"));
     app.open_queue();
     assert_eq!(
@@ -967,9 +977,9 @@ fn the_queue_list_leaves_the_message_in_flight_and_a_prompt_untouched() {
 fn deleting_a_queued_message_takes_back_only_its_row() {
     let mut app = app();
     app.pending_turn = true;
-    submit(&mut app, "first");
-    submit(&mut app, "second");
-    submit(&mut app, "third");
+    follow_up(&mut app, "first");
+    follow_up(&mut app, "second");
+    follow_up(&mut app, "third");
     open_queue(&mut app);
 
     assert_eq!(app.on_key(key(KeyCode::Delete)), None, "a delete key sent something");
@@ -996,9 +1006,9 @@ fn deleting_a_queued_message_takes_back_only_its_row() {
 fn one_of_two_identical_messages_can_be_removed_without_touching_the_other() {
     let mut app = app();
     app.pending_turn = true;
-    submit(&mut app, "same");
-    submit(&mut app, "other");
-    submit(&mut app, "same");
+    follow_up(&mut app, "same");
+    follow_up(&mut app, "other");
+    follow_up(&mut app, "same");
     open_queue(&mut app);
 
     // Select the second `same`, at the end of the list, and delete it.
@@ -1025,8 +1035,8 @@ fn one_of_two_identical_messages_can_be_removed_without_touching_the_other() {
 fn editing_a_queued_message_returns_it_to_the_editor_and_sends_nothing() {
     let mut app = app();
     app.pending_turn = true;
-    submit(&mut app, "one");
-    submit(&mut app, "two");
+    follow_up(&mut app, "one");
+    follow_up(&mut app, "two");
     open_queue(&mut app);
     app.on_key(key(KeyCode::Down));
 
@@ -1042,7 +1052,7 @@ fn editing_a_queued_message_returns_it_to_the_editor_and_sends_nothing() {
 fn an_edit_never_overwrites_a_draft_the_editor_already_holds() {
     let mut app = app();
     app.pending_turn = true;
-    submit(&mut app, "queued");
+    follow_up(&mut app, "queued");
     // A refused send can put text in the editor while the list is open (or a
     // draft can be there when the list opens): the edit must not replace it.
     app.input.set_text("mine");
@@ -1064,9 +1074,9 @@ fn an_edit_never_overwrites_a_draft_the_editor_already_holds() {
 fn a_moved_message_is_sent_in_its_new_place_and_a_cancel_keeps_the_order() {
     let mut app = app();
     app.pending_turn = true;
-    submit(&mut app, "a");
-    submit(&mut app, "b");
-    submit(&mut app, "c");
+    follow_up(&mut app, "a");
+    follow_up(&mut app, "b");
+    follow_up(&mut app, "c");
     open_queue(&mut app);
 
     // Walk to the last row and move it to the front, one neighbour at a time.
@@ -1096,9 +1106,9 @@ fn a_moved_message_is_sent_in_its_new_place_and_a_cancel_keeps_the_order() {
 fn a_refused_send_after_a_move_keeps_one_copy_of_every_message() {
     let mut app = app();
     app.pending_turn = true;
-    submit(&mut app, "one");
-    submit(&mut app, "two");
-    submit(&mut app, "three");
+    follow_up(&mut app, "one");
+    follow_up(&mut app, "two");
+    follow_up(&mut app, "three");
     open_queue(&mut app);
     app.on_key(key(KeyCode::Down));
     app.on_key(alt(KeyCode::Up));

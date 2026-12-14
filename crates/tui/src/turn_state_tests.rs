@@ -81,18 +81,18 @@ fn warnings(app: &App) -> usize {
 }
 
 #[test]
-fn a_submit_during_a_turn_is_queued_and_sent_when_the_turn_ends() {
+fn a_follow_up_during_a_turn_is_queued_and_sent_when_the_turn_ends() {
     let mut app = app();
     app.pending_turn = true;
 
     type_text(&mut app, "first");
     assert_eq!(
-        app.on_key(enter()),
+        app.on_key(control('q')),
         None,
-        "a submit during a turn must not go to the server"
+        "a follow-up during a turn must not go to the server"
     );
     type_text(&mut app, "second");
-    assert_eq!(app.on_key(enter()), None);
+    assert_eq!(app.on_key(control('q')), None);
 
     assert_eq!(queued(&app), vec!["first".to_string(), "second".to_string()]);
     assert!(items(&app).contains(&Item::Queued("first".to_string())));
@@ -232,7 +232,7 @@ fn a_cancel_keeps_the_queue_and_sends_it_after_the_turn_stops() {
     let mut app = app();
     app.pending_turn = true;
     type_text(&mut app, "next");
-    app.on_key(enter());
+    app.on_key(control('q'));
     assert_eq!(queued(&app), vec!["next".to_string()]);
 
     assert_eq!(app.on_key(control('c')), Some(Action::Cancel));
@@ -400,7 +400,7 @@ fn a_refused_queued_message_leaves_no_waiting_line_behind() {
     let mut app = app();
     app.pending_turn = true;
     type_text(&mut app, "hello");
-    app.on_key(enter());
+    app.on_key(control('q'));
     app.apply_event(&done("s1"));
     assert_eq!(app.take_queued(), Some(Action::Send("hello".to_string())));
 
@@ -425,7 +425,7 @@ fn a_refused_send_leaves_another_waiting_message_with_the_same_text_alone() {
     app.pending_turn = true;
     for _ in 0..2 {
         type_text(&mut app, "hi");
-        app.on_key(enter());
+        app.on_key(control('q'));
     }
     assert_eq!(queued(&app), vec!["hi".to_string(), "hi".to_string()]);
     assert_eq!(

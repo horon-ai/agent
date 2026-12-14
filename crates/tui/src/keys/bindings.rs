@@ -24,9 +24,14 @@ pub mod ids {
     pub const APP_SUBMIT: &str = "app.submit";
     /// Cancel the running turn, or leave when nothing is running.
     pub const APP_CANCEL: &str = "app.cancel";
-    /// Send the queued messages into the running turn; with nothing queued,
-    /// interrupt it. No action when idle.
+    /// Stop the running turn; anything queued goes back to the editor. No
+    /// action when idle.
     pub const APP_INTERRUPT: &str = "app.interrupt";
+    /// Queue the draft for the end of the running turn instead of steering it
+    /// into the turn.
+    pub const APP_FOLLOW_UP: &str = "app.follow_up";
+    /// Take the newest queued message back into the editor.
+    pub const APP_DEQUEUE: &str = "app.dequeue";
     /// Leave.
     pub const APP_QUIT: &str = "app.quit";
     /// Hold the transcript view one page higher.
@@ -166,6 +171,13 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec::new(ids::APP_SUBMIT, Scope::App, &["enter", "alt+s"]),
     ActionSpec::new(ids::APP_CANCEL, Scope::App, &["ctrl+c"]),
     ActionSpec::new(ids::APP_INTERRUPT, Scope::App, &["esc"]),
+    // A follow-up waits for the turn to end, as oh-my-pi's does. `ctrl+q`
+    // leads because some terminals (Windows Terminal) cannot report
+    // `ctrl+enter` apart from `enter`.
+    ActionSpec::new(ids::APP_FOLLOW_UP, Scope::App, &["ctrl+q", "ctrl+enter"]),
+    // oh-my-pi's dequeue key. Its `shift+up` alias is not taken: here that key
+    // moves the transcript view.
+    ActionSpec::new(ids::APP_DEQUEUE, Scope::App, &["alt+up"]),
     // `ctrl+d` follows the draft at this key alone: the app deletes forward
     // while the draft has text and only leaves from an empty one. A file that
     // moves the action to another key gets the plain leave back there.
@@ -276,6 +288,12 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec::new(ids::PROMPT_DISMISS, Scope::Prompt, &["esc"]),
     ActionSpec::new(ids::PROMPT_CONFIRM, Scope::Prompt, &["enter"]),
 ];
+
+/// Default keys that give way to a file binding the same key elsewhere.
+///
+/// `alt+s` is the alternate submit key; the others are oh-my-pi's follow-up
+/// and dequeue keys, added after keymaps that may already use them.
+const YIELDING_DEFAULTS: &[&str] = &["alt+s", "ctrl+q", "ctrl+enter", "alt+up"];
 
 /// One key and the action it answers, in declaration order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,8 +407,12 @@ impl Bindings {
                     let mut keys = Vec::with_capacity(spec.default_keys.len());
                     for name in spec.default_keys {
                         match Key::parse(name) {
-                            // Preserve older keymaps that already assigned the alternate submit key.
-                            Ok(key) if *name == "alt+s" && overrides.values().any(|keys| keys.contains(&key)) => {}
+                            // A default added after keymaps were written gives way to a
+                            // key the file already gave another action, so an older
+                            // keymap keeps working without a conflict warning.
+                            Ok(key)
+                                if YIELDING_DEFAULTS.contains(name)
+                                    && overrides.values().any(|keys| keys.contains(&key)) => {}
                             Ok(key) => keys.push(key),
                             Err(reason) => {
                                 warnings.push(format!("the default key for `{}` is unusable: {reason}", spec.id))

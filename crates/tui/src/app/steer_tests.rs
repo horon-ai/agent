@@ -1,18 +1,18 @@
-//! `esc` handing the queue to the running turn: what leaves, what the rows
-//! show while the answer is in flight, what a refusal restores, and what a
-//! fresh submit does to a held view.
+//! `enter` steering a message into the running turn: what leaves at once,
+//! what the rows show until the turn reads it, what a refusal restores, and
+//! what a fresh submit does to a held view.
 //!
 //! Every test drives a real [`App`] the way the interface does, so the key, the
-//! queue, the transcript rows and the turn-end pass are exercised together.
-//! Nothing here talks to a harness: the bridge's own half is pinned beside it in
-//! `sdk_bridge::steer_tests`.
+//! steer records, the transcript rows and the turn-end pass are exercised
+//! together. Nothing here talks to a harness: the bridge's own half is pinned
+//! beside it in `sdk_bridge::steer_tests`.
 
 use std::sync::mpsc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use horon_agent_sdk::api::ApiEvent;
 
-use super::{Action, App, Message};
+use super::{Action, App};
 use crate::sdk_bridge::{AttachedSession, Incoming};
 use crate::transcript::Item;
 
@@ -66,12 +66,24 @@ fn last_line(app: &App) -> String {
     }
 }
 
-/// The steer action an `esc` produced, or the failure that it did not.
-fn steer_of(action: Option<Action>) -> String {
+/// The id and text of the steer a submit produced.
+fn steer_of(action: Option<Action>) -> (String, String) {
     match action {
-        Some(Action::Steer(text)) => text,
+        Some(Action::Steer { id, text, .. }) => (id, text),
         other => panic!("expected a steer, got {other:?}"),
     }
+}
+
+/// The daemon reporting that the turn read the steers `ids` names.
+fn injected(app: &mut App, ids: &[&str], point: &str) {
+    app.apply_event(&ApiEvent::SoftInterruptInjected {
+        session_id: "session_a".to_string(),
+        client_ids: ids.iter().map(|id| id.to_string()).collect(),
+        point: point.to_string(),
+        tools_skipped: None,
+        notice: None,
+        display_role: None,
+    });
 }
 
 fn attached(session_id: &str) -> AttachedSession {
@@ -94,63 +106,47 @@ fn turn_done() -> ApiEvent {
 }
 
 #[test]
-fn esc_spends_one_queued_message_into_the_running_turn() {
+fn enter_during_a_turn_steers_at_once() {
     let mut app = app();
     running(&mut app);
-    assert_eq!(submit(&mut app, "also do this"), None);
-    assert_eq!(queued(&app), ["also do this"]);
+
+    let (id, text) = steer_of(submit(&mut app, "also do this"));
+
+    assert_eq!(text, "also do this");
+    assert!(!id.is_empty());
+    assert!(queued(&app).is_empty(), "the message waited for the turn to end");
+    // The row waits above the editor until the turn reads it.
+    assert_eq!(conversation(&app), ["queued also do this"]);
+    assert_eq!(app.steering_messages().len(), 1);
+}
+
+#[test]
+fn an_injected_steer_is_drawn_as_sent() {
+    let mut app = app();
+    running(&mut app);
+    let (id, _) = steer_of(submit(&mut app, "also do this"));
+
+    // Acceptance is not delivery: the row keeps waiting.
+    app.steer_accepted(&id, true);
     assert_eq!(conversation(&app), ["queued also do this"]);
 
-    assert_eq!(esc(&mut app), Some(Action::Steer("also do this".to_string())));
-    // The queue is spent, so the turn-end pass has nothing left to send, while
-    // the row still says queued until the harness answers.
-    assert!(queued(&app).is_empty(), "the queue survived the steer");
-    assert_eq!(conversation(&app), ["queued also do this"]);
-    // The notice waits for the answer rather than claiming a success the
-    // harness has not reported yet.
-    assert!(
-        !app.transcript
-            .items()
-            .iter()
-            .any(|item| matches!(item, Item::Notice(_))),
-        "a notice was shown before the harness answered"
-    );
-
-    app.steered("also do this");
+    injected(&mut app, &[&id], "D");
     assert_eq!(conversation(&app), ["user also do this"]);
-    assert_eq!(last_line(&app), "sent into the running turn");
+    assert!(app.steering_messages().is_empty());
 }
 
 #[test]
-fn several_queued_messages_go_in_as_one_body_in_their_own_order() {
+fn several_messages_steer_one_by_one_in_their_own_order() {
     let mut app = app();
     running(&mut app);
-    submit(&mut app, "first");
-    submit(&mut app, "second");
-    assert_eq!(esc(&mut app), Some(Action::Steer("first\n\nsecond".to_string())));
-    assert!(queued(&app).is_empty());
+    let (first, first_text) = steer_of(submit(&mut app, "first"));
+    let (second, second_text) = steer_of(submit(&mut app, "second"));
 
-    app.steered("first\n\nsecond");
+    assert_eq!((first_text.as_str(), second_text.as_str()), ("first", "second"));
+    assert_ne!(first, second, "two messages shared one id");
+
+    injected(&mut app, &[&first, &second], "D");
     assert_eq!(conversation(&app), ["user first", "user second"]);
-    assert_eq!(last_line(&app), "sent into the running turn");
-}
-
-#[test]
-fn a_message_blank_once_trimmed_adds_no_paragraph() {
-    let mut app = app();
-    running(&mut app);
-    // A command that expands to whitespace is the one way a blank message is
-    // queued; it still owns the row it was drawn as.
-    app.transcript.push_queued("/blank");
-    app.queue.push(Message {
-        text: "   ".to_string(),
-        display: "/blank".to_string(),
-    });
-    submit(&mut app, "real text");
-
-    assert_eq!(esc(&mut app), Some(Action::Steer("real text".to_string())));
-    app.steered("real text");
-    assert_eq!(conversation(&app), ["user /blank", "user real text"]);
 }
 
 #[test]
@@ -170,55 +166,54 @@ fn esc_with_no_turn_leaves_the_client_alone() {
 }
 
 #[test]
-fn a_refused_steer_puts_its_messages_ahead_of_the_queue() {
+fn a_refused_steer_goes_back_in_front_of_the_follow_ups() {
     let mut app = app();
     running(&mut app);
-    submit(&mut app, "first");
-    submit(&mut app, "second");
-    let text = steer_of(esc(&mut app));
-    // Typed while the steer was in flight: it keeps its place behind them.
-    submit(&mut app, "queued after");
+    let (id, _) = steer_of(submit(&mut app, "first"));
+    app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+    assert!(queued(&app).is_empty(), "ctrl+q with an empty draft queued something");
+    app.input.set_text("queued after");
+    assert_eq!(
+        app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)),
+        None
+    );
     assert_eq!(queued(&app), ["queued after"]);
 
-    app.steer_failed(&text, "could not send the queued messages into the turn: refused");
+    app.steer_refused(&id, "could not send the message into the turn: refused");
 
-    assert_eq!(queued(&app), ["first", "second", "queued after"]);
-    // Their own rows are still the ones drawn: nothing was retracted and
-    // nothing was drawn a second time.
-    assert_eq!(
-        conversation(&app),
-        ["queued first", "queued second", "queued queued after"]
-    );
-    assert_eq!(
-        last_line(&app),
-        "could not send the queued messages into the turn: refused"
-    );
+    assert_eq!(queued(&app), ["first", "queued after"]);
+    // Its own row is still the one drawn: nothing was retracted and nothing
+    // was drawn a second time.
+    assert_eq!(conversation(&app), ["queued first", "queued queued after"]);
+    assert_eq!(last_line(&app), "could not send the message into the turn: refused");
+
+    // It leaves first at the next turn boundary, as a plain send.
+    app.apply_event(&turn_done());
+    assert_eq!(app.take_queued(), Some(Action::Send("first".to_string())));
 }
 
 #[test]
-fn a_refused_steer_after_a_session_change_is_dropped() {
+fn a_refused_steer_after_a_session_change_goes_to_the_editor() {
     let mut app = app();
-    running(&mut app);
     app.session_id = Some("session_a".to_string());
-    submit(&mut app, "for the old session");
-    let text = steer_of(esc(&mut app));
+    running(&mut app);
+    let (id, _) = steer_of(submit(&mut app, "for the old session"));
 
     app.attach_session(attached("session_b"), false);
-    assert!(queued(&app).is_empty());
-
-    app.steer_failed(&text, "could not send the queued messages into the turn: refused");
+    app.steer_refused(&id, "the session changed before the request was sent");
 
     assert!(
         queued(&app).is_empty(),
-        "the old session's messages entered the new session's queue"
+        "the old session's message entered the new session's queue"
     );
     assert!(
         !conversation(&app).iter().any(|row| row.contains("for the old session")),
         "the old session's message was drawn in the new one"
     );
+    assert_eq!(app.input.text(), "for the old session");
     assert_eq!(
         last_line(&app),
-        "could not send the queued messages into the turn: refused"
+        "the session changed before the request was sent; it is back in the editor"
     );
 }
 
@@ -226,22 +221,26 @@ fn a_refused_steer_after_a_session_change_is_dropped() {
 fn a_steered_message_is_not_sent_again_when_the_turn_ends() {
     let mut app = app();
     running(&mut app);
-    submit(&mut app, "only once");
-    let text = steer_of(esc(&mut app));
-    app.steered(&text);
+    let (id, _) = steer_of(submit(&mut app, "only once"));
+    app.steer_accepted(&id, true);
+    injected(&mut app, &[&id], "D");
 
     app.apply_event(&turn_done());
 
+    // A turn that ended by itself kept what it read: nothing is taken back,
+    // nothing is sent again.
+    assert!(app.outbox.is_empty(), "a read message was taken back");
     assert_eq!(app.take_queued(), None, "the steered message was sent twice");
+    assert!(app.steers.is_empty());
 }
 
 #[test]
 fn a_held_model_and_effort_still_leave_when_a_steered_turn_ends() {
     let mut app = app();
     running(&mut app);
-    submit(&mut app, "hurry up");
-    let text = steer_of(esc(&mut app));
-    app.steered(&text);
+    let (id, _) = steer_of(submit(&mut app, "hurry up"));
+    app.steer_accepted(&id, true);
+    injected(&mut app, &[&id], "D");
     app.model_after_turn = Some("mock-model".to_string());
     app.effort_after_turn = Some("high".to_string());
 
@@ -250,20 +249,6 @@ fn a_held_model_and_effort_still_leave_when_a_steered_turn_ends() {
     assert_eq!(app.take_queued(), Some(Action::Model("mock-model".to_string())));
     assert_eq!(app.take_queued(), Some(Action::Effort("high".to_string())));
     assert_eq!(app.take_queued(), None);
-}
-
-#[test]
-fn a_second_esc_while_a_steer_waits_cancels() {
-    let mut app = app();
-    running(&mut app);
-    submit(&mut app, "first");
-    assert_eq!(esc(&mut app), Some(Action::Steer("first".to_string())));
-    submit(&mut app, "second");
-
-    // A second steer would leave two sets of messages the client could not put
-    // back together, so the key falls back to the stop it always was.
-    assert_eq!(esc(&mut app), Some(Action::Cancel));
-    assert_eq!(queued(&app), ["second"]);
 }
 
 #[test]
@@ -281,12 +266,12 @@ fn a_submitted_message_brings_a_held_view_back_to_the_end() {
 }
 
 #[test]
-fn a_message_queued_behind_a_turn_also_follows_the_end() {
+fn a_message_steered_into_a_turn_also_follows_the_end() {
     let mut app = app();
     running(&mut app);
     app.scroll.up(3);
 
-    submit(&mut app, "queued");
+    submit(&mut app, "steered");
 
     assert!(app.scroll.is_following());
 }

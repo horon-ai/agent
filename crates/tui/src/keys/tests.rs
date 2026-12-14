@@ -638,14 +638,17 @@ fn a_paste_does_not_answer_a_prompt() {
 }
 
 #[test]
-fn a_multi_line_draft_is_queued_whole_during_a_turn() {
+fn a_multi_line_draft_is_steered_whole_during_a_turn() {
     let mut app = app();
     app.pending_turn = true;
     app.on_paste("first\nsecond");
-    app.on_key(key(KeyCode::Enter));
+    let action = app.on_key(key(KeyCode::Enter));
     assert!(app.input.text().is_empty(), "the draft left the editor");
-    assert_eq!(app.queue.len(), 1);
-    assert_eq!(app.queue[0].text, "first\nsecond", "and it is queued whole");
+    match action {
+        Some(Action::Steer { text, .. }) => assert_eq!(text, "first\nsecond", "and it is steered whole"),
+        other => panic!("expected one steer, got {other:?}"),
+    }
+    assert!(app.queue.is_empty());
 }
 
 #[test]

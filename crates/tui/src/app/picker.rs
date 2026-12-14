@@ -545,7 +545,15 @@ impl App {
     pub fn attach_session(&mut self, session: AttachedSession, started: bool) {
         let session_id = session.session_id;
         self.description = session.description;
-        self.session_id = Some(session_id.clone());
+        let left = self.session_id.replace(session_id.clone());
+        // The steers typed for the session being left stay with it, and the
+        // end of its running turn says nothing about this one.
+        let left_waiting = if left.as_deref() == Some(session_id.as_str()) {
+            0
+        } else {
+            self.leave_steers(left.as_deref())
+        };
+        self.turn_end = None;
         // A call id is scoped to the session that started it, so neither the
         // job rows nor an open job list may follow the client across.
         self.clear_background_jobs();
@@ -608,8 +616,8 @@ impl App {
         self.model_catalog_generation = self.model_catalog_generation.wrapping_add(1);
         self.model_cycle_pending = None;
         // A steer still in flight is kept: its answer belongs to the session
-        // being left, and its refusal is still worth showing. It stops holding
-        // this session's `esc`, which reads the ids instead of clearing it.
+        // being left (`leave_steers` above), and its refusal is still worth
+        // showing.
         self.provider = None;
         self.tokens = None;
         // The spending belongs to the session left behind: its totals, its
@@ -724,6 +732,13 @@ impl App {
         } else {
             format!("resumed {session_id}")
         });
+        // Said after the redraw, which clears the conversation: the messages
+        // steered into the session left behind are still that session's.
+        if left_waiting > 0 {
+            self.transcript.push_notice(format!(
+                "{left_waiting} message(s) sent into the session you left stay with that session"
+            ));
+        }
     }
 
     /// Point the client at the directory the attached session works in.

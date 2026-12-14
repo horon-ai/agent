@@ -544,24 +544,23 @@ fn a_chosen_skill_becomes_a_draft_and_is_not_sent() {
 }
 
 #[test]
-fn a_skill_message_queues_during_a_turn_like_any_message() {
+fn a_skill_message_steers_into_a_turn_like_any_message() {
     let mut app = app_with(registry_with(&[("demo-notes", "write notes")]));
     app.pending_turn = true;
     app.session_status = Some("generating".to_string());
-    assert_eq!(type_line(&mut app, "/skill:demo-notes check this"), None);
-    assert_eq!(app.queue.len(), 1, "the skill message did not wait for the turn");
+    // The skill path steers exactly as a typed line does: the expanded body
+    // goes into the running turn, nothing waits for the turn to end.
+    match type_line(&mut app, "/skill:demo-notes check this") {
+        Some(Action::Steer { text, .. }) => assert_eq!(
+            text,
+            "Read skill://demo-notes and follow its instructions for this request: check this"
+        ),
+        other => panic!("expected the skill message to steer, got {other:?}"),
+    }
+    assert!(app.queue.is_empty(), "the skill message waited for the turn to end");
     assert!(
         !app.transcript.items().iter().any(|item| matches!(item, Item::User(_))),
-        "a queued skill was drawn as sent"
-    );
-    // The turn ends and the queue releases it, exactly as it releases a typed
-    // line: nothing about the skill path reorders that device.
-    app.pending_turn = false;
-    assert_eq!(
-        app.take_queued(),
-        Some(Action::Send(
-            "Read skill://demo-notes and follow its instructions for this request: check this".to_string()
-        ))
+        "a steer the turn has not read was drawn as sent"
     );
 }
 

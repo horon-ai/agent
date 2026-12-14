@@ -3,7 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::{Action, App, Message, PendingSteer};
+use super::{Action, App, Message};
 use crate::commands::Invocation;
 use crate::overlays::picker::{Kind, Outcome, Picker, Row};
 
@@ -99,6 +99,12 @@ impl App {
             return Some(Action::Effort(level));
         }
         if self.resend_held {
+            return None;
+        }
+        // A follow-up leaves after the steers of this session: one the turn
+        // did not read may be about to start the next turn, and the follow-up
+        // waits for that turn to end (`app::steering`).
+        if self.steers_hold_follow_ups() {
             return None;
         }
         let message = self.queue.first()?.clone();
@@ -199,7 +205,7 @@ impl App {
     ///
     /// The list closes once the queue is empty: an empty panel would swallow
     /// every key and say nothing about the session underneath it.
-    fn refresh_queue_panel(&mut self, keep: usize) {
+    pub(super) fn refresh_queue_panel(&mut self, keep: usize) {
         if !self.queue_panel_open() {
             return;
         }
@@ -215,7 +221,7 @@ impl App {
     }
 
     /// Bring the open list in line with the queue, cursor and all.
-    fn sync_queue_panel(&mut self) {
+    pub(super) fn sync_queue_panel(&mut self) {
         let keep = self.selected_queue_index().unwrap_or(0);
         self.refresh_queue_panel(keep);
     }
@@ -253,14 +259,12 @@ impl App {
     /// A queued row holds the text rather than an identity, so two messages
     /// saying the same thing are told apart by their place: the second `same`
     /// owns the second `same` row.
-    fn queued_occurrence(&self, index: usize) -> usize {
+    pub(super) fn queued_occurrence(&self, index: usize) -> usize {
         let Some(message) = self.queue.get(index) else {
             return 0;
         };
-        self.steer_pending
-            .iter()
-            .filter(|pending| self.carried_into(pending))
-            .flat_map(|pending| pending.messages.iter())
+        self.steering_messages()
+            .into_iter()
             .chain(&self.queue[..index])
             .filter(|earlier| earlier.display == message.display)
             .count()
@@ -330,6 +334,11 @@ impl App {
     /// of the harness's commands; a line that names none of them becomes an
     /// error line and never reaches the model.
     pub(crate) fn submit(&mut self, text: &str) -> Option<Action> {
+        // A draft that starts with `=>` or `->` is a follow-up: it waits for
+        // the turn to end rather than steering into it (`app::queue_input`).
+        if let Some(action) = self.queue_shorthand(text) {
+            return action;
+        }
         match self.commands.resolve(text) {
             Invocation::Message(message) => self.send_or_queue(message, None),
             // A command file sends the body it expands to, while the line the
@@ -406,12 +415,12 @@ impl App {
         self.warn(message);
     }
 
-    /// Send a message now, or queue it while a turn is running.
+    /// Send a message now, or steer it into the running turn.
     ///
     /// Sending during a turn is what the daemon answers with "already
-    /// processing a message", which loses the text and shows the user an
-    /// error for doing something ordinary. The message is kept instead and
-    /// sent when the turn ends.
+    /// processing a message", so a message typed while a turn runs is steered
+    /// instead: the daemon holds it and the turn reads it at its next delivery
+    /// point, as oh-my-pi does (`app::steering`).
     pub(crate) fn send_or_queue(&mut self, text: String, display: Option<String>) -> Option<Action> {
         // An explicit submit is the user asking again, so a refusal that was
         // holding the queue back no longer blocks this message.
@@ -430,12 +439,10 @@ impl App {
         // when the draft is edited: an unsent draft never becomes an event. The
         // whole line is kept, not the body a command file expands to, because
         // the line is what the conversation showed.
-        if self.pending_turn {
-            self.transcript.push_queued(message.display.clone());
+        if self.steers_now() {
             self.record_new_assistants();
             self.record_event(crate::recording::Event::User(message.display.clone()));
-            self.queue.push(message);
-            return None;
+            return Some(self.steer(message));
         }
         // Drawn now, and taken back by `send_failed` if the harness refuses it:
         // the conversation reads in the order things were typed, and a line
@@ -448,173 +455,13 @@ impl App {
     }
 
     /// Ask the harness to stop the running turn.
+    ///
+    /// The steers the stopped turn did not keep come back to the editor when
+    /// it ends, unless the user already asked for them to be delivered now.
     pub(crate) fn cancel_turn(&mut self) -> Option<Action> {
+        self.turn_end.get_or_insert(crate::sdk_bridge::WithdrawPurpose::Editor);
         self.transcript.push_notice("cancelling the turn");
         Some(Action::Cancel)
-    }
-
-    /// Hand the queued messages to the running turn instead of stopping it.
-    ///
-    /// `esc` means "this turn should hear what I have typed"; with nothing
-    /// queued there is nothing to send, so it cancels exactly as it always did.
-    /// The queue empties here, while the rows stay drawn as queued until the
-    /// bridge answers: a refusal then needs no redraw, and the text is never on
-    /// screen twice. One steer is in flight per session, so a second `esc` while
-    /// one waits cancels rather than stacking messages the client could not put
-    /// back together; a steer the session change left behind is answered
-    /// elsewhere and does not hold this session's key.
-    pub(crate) fn steer_turn(&mut self) -> Option<Action> {
-        if self.disconnected || self.steer_outstanding_here() {
-            return self.cancel_turn();
-        }
-        let text = joined_text(&self.queue);
-        if text.is_empty() {
-            return self.cancel_turn();
-        }
-        // The check above leaves the slot empty or holding a steer of a session
-        // the client has left. That record waits in the list for the answer it
-        // was sent for, and this steer takes the slot.
-        if let Some(pending) = self.steer_pending.take() {
-            self.steer_left_behind.push_back(pending);
-        }
-        self.steer_pending = Some(PendingSteer {
-            text: text.clone(),
-            session_id: self.session_id.clone(),
-            messages: std::mem::take(&mut self.queue),
-        });
-        // The queue went with the steer: the open list closes rather than
-        // offering rows whose messages the running turn may already have.
-        self.refresh_queue_panel(0);
-        Some(Action::Steer(text))
-    }
-
-    /// The running turn took the messages a steer carried.
-    ///
-    /// Each queued row becomes the message the model received, in the order the
-    /// messages were typed; the notice says what happened, so a reply that
-    /// answers text the user sent mid-turn reads as one.
-    pub(crate) fn steered(&mut self, text: &str) {
-        let Some(pending) = self.take_steer(text) else {
-            return;
-        };
-        if !self.carried_into(&pending) {
-            // The rows went with the session these messages were queued for.
-            return;
-        }
-        for message in &pending.messages {
-            self.transcript.promote_queued(&message.display);
-        }
-        self.transcript.push_notice("sent into the running turn");
-    }
-
-    /// The harness refused a steer: put the messages back where the user can
-    /// see them and say so.
-    ///
-    /// They go in front of the queue, in their own order, so messages typed
-    /// while the request was in flight keep their place behind them.
-    pub(crate) fn steer_failed(&mut self, text: &str, message: &str) {
-        let Some(pending) = self.take_steer(text) else {
-            return;
-        };
-        if !self.carried_into(&pending) {
-            // Restoring them would send one conversation's text into another:
-            // the queue was cleared when the session changed, and these belong
-            // to the session that was left.
-            self.warn(message);
-            return;
-        }
-        self.restore(pending);
-        self.warn(message);
-    }
-
-    /// The steer an answer about `text` settles.
-    ///
-    /// The bridge answers steers in the order it received them, so the oldest
-    /// record still outstanding is the one the next answer belongs to: a listed
-    /// steer of a session the client left is taken first, and the slot only
-    /// when nothing older is listed. A listed steer is taken only by an answer
-    /// naming its own text; other text is not this client's answer to it, so it
-    /// stays listed and the answer is matched against the slot as usual. The
-    /// slot keeps its own text check, so a steer naming other text stays where
-    /// it is.
-    fn take_steer(&mut self, text: &str) -> Option<PendingSteer> {
-        let oldest_names_it = self
-            .steer_left_behind
-            .front()
-            .is_some_and(|pending| pending.text == text);
-        if oldest_names_it {
-            return self.steer_left_behind.pop_front();
-        }
-        let pending = self.steer_pending.take()?;
-        if pending.text != text {
-            self.steer_pending = Some(pending);
-            return None;
-        }
-        Some(pending)
-    }
-
-    /// Whether a steer in flight belongs to the session in force.
-    ///
-    /// A steer still unanswered when the client moves is answered for the
-    /// session it was made in: its refusal is still shown, but it says nothing
-    /// about the turn running under the session shown now, and holding the key
-    /// back for it would turn the first `esc` there into a cancel. Unknown ids
-    /// count as this session, so the ordinary case stays one steer at a time.
-    fn steer_outstanding_here(&self) -> bool {
-        self.steer_pending
-            .as_ref()
-            .is_some_and(|pending| self.carried_into(pending))
-    }
-
-    /// Whether a steer's messages still belong to the session in force.
-    ///
-    /// The ids are compared only when both are known: before the first identity
-    /// event the client names no session, and an unknown id never proves a
-    /// change.
-    fn carried_into(&self, pending: &PendingSteer) -> bool {
-        match (&pending.session_id, &self.session_id) {
-            (Some(queued_for), Some(current)) => queued_for == current,
-            _ => true,
-        }
-    }
-
-    /// Put a steer's messages back in front of the queue, in their own order.
-    fn restore(&mut self, pending: PendingSteer) {
-        let mut restored = pending.messages;
-        restored.append(&mut self.queue);
-        self.queue = restored;
-        // The messages are in front again, in their own order: an open list
-        // reads them from the top so the refusal and the queue agree.
-        self.refresh_queue_panel(0);
-    }
-
-    /// Put a steer the connection lost back in front of the queue.
-    ///
-    /// The messages were never taken by the harness, so a connection that dies
-    /// with one in flight reports them with the rest of the queue: those of any
-    /// listed steer that belongs to the session in force and then the slot's,
-    /// oldest first, so the queue keeps the order they were typed. A steer made
-    /// for a session the client has already left is not one of them: its queue
-    /// went with that session, and putting its text back here would send one
-    /// conversation's words into another.
-    pub(super) fn restore_steer(&mut self) {
-        let mut restored: Vec<Message> = Vec::new();
-        while let Some(pending) = self.steer_left_behind.pop_front() {
-            if self.carried_into(&pending) {
-                restored.extend(pending.messages);
-            }
-        }
-        if let Some(pending) = self.steer_pending.take()
-            && self.carried_into(&pending)
-        {
-            restored.extend(pending.messages);
-        }
-        if restored.is_empty() {
-            return;
-        }
-        restored.append(&mut self.queue);
-        self.queue = restored;
-        self.refresh_queue_panel(0);
     }
 
     /// Say that a message went nowhere, and put it back in front of the user.
@@ -635,25 +482,6 @@ impl App {
         self.session_status = Some("generating".to_string());
         Action::Send(text)
     }
-}
-
-/// The queued messages as one body, one blank line between them.
-///
-/// A message that is empty once trimmed contributes no paragraph: the harness
-/// would read an empty one as a message of its own, and the turn would hear
-/// nothing the user said.
-fn joined_text(messages: &[Message]) -> String {
-    let mut body = String::new();
-    for message in messages {
-        if message.text.trim().is_empty() {
-            continue;
-        }
-        if !body.is_empty() {
-            body.push_str("\n\n");
-        }
-        body.push_str(&message.text);
-    }
-    body
 }
 
 #[cfg(test)]

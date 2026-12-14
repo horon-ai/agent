@@ -249,7 +249,7 @@ fn a_template_answer_is_sent_as_a_message_and_drawn_as_the_typed_line() {
 }
 
 #[test]
-fn an_expansion_typed_during_a_turn_waits_for_that_turn() {
+fn an_expansion_typed_during_a_turn_steers_into_that_turn() {
     let state = registry_with(vec![command("demo", "hello", "greet one person")]);
     let mut app = app_with(state);
     assert_eq!(app.submit("plain text"), Some(Action::Send("plain text".to_string())));
@@ -258,13 +258,22 @@ fn an_expansion_typed_during_a_turn_waits_for_that_turn() {
         text: Some("Hello Ada".to_string()),
         output: None,
     });
-    assert_eq!(app.take_queued(), None, "the running turn is still in flight");
-    assert_eq!(app.queue.len(), 1, "the expansion was not queued");
-    assert_eq!(app.queue[0].text, "Hello Ada");
-    assert_eq!(app.queue[0].display, "/demo:hello Ada");
+    // The expansion goes into the running turn on the loop's next pass, as a
+    // typed line does: the harness receives the body, the dock shows the line.
+    match app.take_queued() {
+        Some(Action::Steer { text, .. }) => assert_eq!(text, "Hello Ada"),
+        other => panic!("expected the expansion to steer into the turn, got {other:?}"),
+    }
+    assert!(app.queue.is_empty(), "the expansion waited for the turn to end");
+    let waiting: Vec<&str> = app
+        .steering_messages()
+        .iter()
+        .map(|message| message.display.as_str())
+        .collect();
+    assert_eq!(waiting, ["/demo:hello Ada"]);
 
     end_turn(&mut app);
-    assert_eq!(app.take_queued(), Some(Action::Send("Hello Ada".to_string())));
+    assert_eq!(app.take_queued(), None, "the steered expansion was sent a second time");
 }
 
 #[test]

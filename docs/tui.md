@@ -26,7 +26,11 @@ To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TE
 | Keys | Action |
 | --- | --- |
 | `enter`, `alt+s` / `shift+enter`, `alt+enter`, `ctrl+j` | Send / new line. With `editor.submit_on_enter = false`, plain Enter inserts a newline. Use `alt+s` to send or reopen `/settings`. |
-| `esc` | Send queued messages into the running turn; with none queued, interrupt it |
+| `enter` during a turn | Steer: the message goes in now and the turn reads it after the running tool calls or when the model stops |
+| `ctrl+q`, `ctrl+enter`, or a draft starting with `=>` | Queue a follow-up for when the turn ends; a `=>` numbered list queues one message per item |
+| empty `enter` during a turn | Stop the turn and deliver the queued messages now |
+| `esc` | Stop the running turn; queued messages go back to the editor |
+| `alt+up` | Take the newest queued message back into the editor |
 | `ctrl+c` | Copy the mouse selection when there is one (in the `/session` panel, the panel's selection); otherwise cancel the turn, or leave when idle |
 | `ctrl+d` | Leave when the draft is empty |
 | `alt+r` | Continue the last failed turn |
@@ -62,7 +66,7 @@ To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TE
 | Retry a failed turn | `/retry` |
 | Install the latest release while keeping sessions connected. Restart the client to use the new TUI. | `/update` |
 | Background work, children, IRC, todos, resources | `/jobs`, `/swarm`, `/irc [status\|peers\|allow\|deny\|revoke\|policy]`, `/todo`, `/resources` (tool-spawned processes with CPU and resident memory) |
-| Queue, artifacts, notes, links | `/queue` (edit, remove, or reorder queued messages), `/artifact [id]` (list or open in `$VISUAL`/`$EDITOR`), `/note [action]`, `/links` |
+| Queue, artifacts, notes, links | `/queue` (edit, remove, or reorder queued follow-ups), `/artifact [id]` (list or open in `$VISUAL`/`$EDITOR`), `/note [action]`, `/links` |
 | A side question that does not touch the session | `/side <question>` (alias `/btw`, supports `--at <id>`) |
 | Copy, voice, session replay | `/copy [last\|code]`, `/voice`, `/live`, `/record [path]`, `/replay [path]` |
 | Tokens | `/stats` |

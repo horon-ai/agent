@@ -216,34 +216,40 @@ fn push_row_text<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, start: usize, ski
 /// character it stands for.
 const SKILL_MARK: &str = "✦";
 
-/// One row per waiting message, oldest first, the last row naming how many
-/// more wait behind the ones shown.
+/// One row per waiting message, the messages steered into the running turn
+/// first and the follow-ups after them, oldest first, the last row naming how
+/// many more wait behind the ones shown.
 #[cfg(test)]
-pub(crate) fn queue_lines(queue: &[Message], rows: usize, theme: &Theme) -> Vec<Line<'static>> {
-    queue_lines_in(queue, rows, theme, horon_agent_tool_types::Language::En)
+pub(crate) fn queue_lines(steering: &[&Message], queue: &[Message], rows: usize, theme: &Theme) -> Vec<Line<'static>> {
+    queue_lines_in(steering, queue, rows, theme, horon_agent_tool_types::Language::En)
 }
 
 /// Localized queue lines above the status line.
+///
+/// A steered message is already with the daemon and waits for the turn to
+/// read it; a follow-up waits here for the turn to end. The two are labelled
+/// apart, as oh-my-pi groups its steering and follow-up queues.
 pub(crate) fn queue_lines_in(
+    steering: &[&Message],
     queue: &[Message],
     rows: usize,
     theme: &Theme,
     lang: horon_agent_tool_types::Language,
 ) -> Vec<Line<'static>> {
-    let shown = if queue.len() > rows {
-        rows.saturating_sub(1)
-    } else {
-        rows
-    };
+    let total = steering.len() + queue.len();
+    let shown = if total > rows { rows.saturating_sub(1) } else { rows };
     let label = Style::default().fg(theme.transcript.notice);
     let text = Style::default()
         .fg(theme.transcript.user_text)
         .add_modifier(Modifier::DIM);
-    let prefix = format!("⏳ {}  ", crate::i18n::ui(lang, crate::i18n::UiKey::QueueLabel));
-    let mut lines: Vec<Line<'static>> = queue
+    let steer_prefix = format!("↪ {}  ", crate::i18n::ui(lang, crate::i18n::UiKey::QueueSteerLabel));
+    let queue_prefix = format!("⏳ {}  ", crate::i18n::ui(lang, crate::i18n::UiKey::QueueLabel));
+    let mut lines: Vec<Line<'static>> = steering
         .iter()
+        .map(|message| (&steer_prefix, *message))
+        .chain(queue.iter().map(|message| (&queue_prefix, message)))
         .take(shown)
-        .map(|message| {
+        .map(|(prefix, message)| {
             let mut iter = message.display.lines();
             let first = iter.next().unwrap_or("");
             let body = if iter.next().is_some() {
@@ -254,9 +260,8 @@ pub(crate) fn queue_lines_in(
             Line::from(vec![Span::styled(prefix.clone(), label), Span::styled(body, text)])
         })
         .collect();
-    if queue.len() > shown && rows > 0 {
-        let more =
-            crate::i18n::ui(lang, crate::i18n::UiKey::QueueMore).replace("{n}", &(queue.len() - shown).to_string());
+    if total > shown && rows > 0 {
+        let more = crate::i18n::ui(lang, crate::i18n::UiKey::QueueMore).replace("{n}", &(total - shown).to_string());
         lines.push(Line::from(Span::styled(format!("⏳ {more}"), label)));
     }
     lines
@@ -329,12 +334,41 @@ mod tests {
             })
             .collect();
         let rows = usize::from(queue_rows(queue.len()));
-        let text: Vec<String> = queue_lines(&queue, rows, &theme)
+        let text: Vec<String> = queue_lines(&[], &queue, rows, &theme)
             .iter()
             .map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect())
             .collect();
         assert_eq!(text, ["⏳ queued  first", "⏳ queued  second …", "⏳ +2 more queued"]);
         assert_eq!(queue_rows(0), 0);
+    }
+
+    #[test]
+    fn the_dock_draws_steering_before_follow_ups() {
+        let theme = Theme::default();
+        let message = |text: &str| Message {
+            text: text.to_string(),
+            display: text.to_string(),
+        };
+        let steered = message("read this now");
+        let queue = vec![message("after the turn")];
+        let rows = usize::from(queue_rows(2));
+        let text: Vec<String> = queue_lines(&[&steered], &queue, rows, &theme)
+            .iter()
+            .map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect())
+            .collect();
+        assert_eq!(text, ["↪ steering  read this now", "⏳ queued  after the turn"]);
+
+        // The count covers both kinds once the dock is full.
+        let more = vec![message("two"), message("three"), message("four")];
+        let rows = usize::from(queue_rows(1 + more.len()));
+        let text: Vec<String> = queue_lines(&[&steered], &more, rows, &theme)
+            .iter()
+            .map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect())
+            .collect();
+        assert_eq!(
+            text,
+            ["↪ steering  read this now", "⏳ queued  two", "⏳ +2 more queued"]
+        );
     }
 
     /// A registry listing `names` as skills.

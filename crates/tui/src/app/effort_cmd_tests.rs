@@ -387,7 +387,8 @@ fn the_end_of_a_turn_releases_the_model_then_the_effort_then_the_message() {
     app.pending_turn = true;
     assert_eq!(submit(&mut app, "/model mock-large"), None);
     assert_eq!(submit(&mut app, "/effort high"), None);
-    assert_eq!(submit(&mut app, "hello"), None);
+    // A follow-up: `enter` would steer it into the turn instead.
+    assert_eq!(app.submit_follow_up("hello"), None);
     assert_eq!(app.queue.len(), 1, "the message did not wait for the turn");
 
     // What the `TurnDone` arm leaves behind.
@@ -427,7 +428,7 @@ fn a_refused_send_holds_the_message_but_not_the_waiting_changes() {
     app.pending_turn = true;
     assert_eq!(submit(&mut app, "/effort high"), None);
     assert_eq!(submit(&mut app, "/model mock-large"), None);
-    assert_eq!(submit(&mut app, "hello"), None);
+    assert_eq!(app.submit_follow_up("hello"), None);
     app.pending_turn = false;
     app.resend_held = true;
 

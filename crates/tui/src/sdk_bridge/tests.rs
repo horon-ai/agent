@@ -382,3 +382,62 @@ fn session_file_says_when_nothing_is_stored_yet_or_the_harness_is_remote() {
         "File: kept by the remote harness\n"
     );
 }
+
+fn accepted(id: &str) -> Incoming {
+    Incoming::Steered {
+        id: id.to_string(),
+        tracked: true,
+    }
+}
+
+/// Answers already back from the daemon, waiting for their pass.
+fn holding(answers: Vec<Incoming>) -> steer::Held {
+    steer::Held { answers, passes: 0 }
+}
+
+#[test]
+fn an_answer_waits_for_the_events_sent_before_it() {
+    let (events, received) = mpsc::channel();
+    let mut held = holding(vec![accepted("steer-1")]);
+    let mut queue = burst(3);
+
+    let step = pump(&events, |_| Ok::<_, Error>(queue.pop_front()), || false, "s1");
+    assert!(held.release(&events, step), "the UI listens");
+    assert!(
+        received
+            .try_iter()
+            .all(|incoming| matches!(incoming, Incoming::Event(_))),
+        "a pass that forwarded events keeps the answer back"
+    );
+
+    let step = pump(&events, |_| Ok::<_, Error>(queue.pop_front()), || false, "s1");
+    assert_eq!(step, Step::Idle);
+    assert!(held.release(&events, step));
+    assert_eq!(
+        received.try_iter().collect::<Vec<_>>(),
+        vec![accepted("steer-1")],
+        "an empty read releases it"
+    );
+    assert!(held.answers.is_empty());
+}
+
+#[test]
+fn a_busy_stream_does_not_hold_an_answer_for_ever() {
+    let mut held = holding(vec![accepted("steer-1")]);
+    for _ in 1..steer::HOLD_PASSES {
+        assert!(held.take(Step::Flowing).is_empty());
+    }
+    assert_eq!(held.take(Step::Flowing), vec![accepted("steer-1")]);
+}
+
+#[test]
+fn a_closed_stream_releases_every_held_answer_in_order() {
+    let mut held = holding(vec![accepted("steer-1"), accepted("steer-2")]);
+    assert_eq!(held.take(Step::Closed), vec![accepted("steer-1"), accepted("steer-2")]);
+}
+
+#[test]
+fn nothing_is_released_to_a_client_that_left() {
+    let mut held = holding(vec![accepted("steer-1")]);
+    assert!(held.take(Step::UiGone).is_empty());
+}

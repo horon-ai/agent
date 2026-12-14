@@ -503,11 +503,23 @@ pub fn lookup_action(lang: Language, id: &str) -> Option<&'static str> {
         (L::Zh, ids::APP_CANCEL) => "取消运行中的回合，空闲时退出",
         (L::Es, ids::APP_CANCEL) => "cancelar turno activo o salir si está inactivo",
 
-        (L::En, ids::APP_INTERRUPT) => "interrupt the running turn, or send queued messages into it",
-        (L::Ko, ids::APP_INTERRUPT) => "대기 메시지 즉시 전달, 대기 메시지가 없으면 턴 중단",
-        (L::Jp, ids::APP_INTERRUPT) => "キュー内メッセージを割り込み送信、なければターン中断",
-        (L::Zh, ids::APP_INTERRUPT) => "向当前回合插入排队消息，无排队则中断回合",
-        (L::Es, ids::APP_INTERRUPT) => "enviar mensajes en cola o interrumpir el turno",
+        (L::En, ids::APP_INTERRUPT) => "stop the running turn; queued messages go back to the editor",
+        (L::Ko, ids::APP_INTERRUPT) => "실행 중인 턴 중단, 대기 메시지는 입력창으로 되돌림",
+        (L::Jp, ids::APP_INTERRUPT) => "実行中ターンを中断、待機メッセージは入力欄へ戻す",
+        (L::Zh, ids::APP_INTERRUPT) => "中断运行中的回合，排队消息退回输入框",
+        (L::Es, ids::APP_INTERRUPT) => "detener el turno; los mensajes en cola vuelven al editor",
+
+        (L::En, ids::APP_FOLLOW_UP) => "queue the draft for when the running turn ends",
+        (L::Ko, ids::APP_FOLLOW_UP) => "입력을 턴이 끝난 뒤 보낼 후속 메시지로 대기",
+        (L::Jp, ids::APP_FOLLOW_UP) => "入力をターン終了後に送るフォローアップとして待機",
+        (L::Zh, ids::APP_FOLLOW_UP) => "将输入排队，在当前回合结束后发送",
+        (L::Es, ids::APP_FOLLOW_UP) => "poner el borrador en cola para cuando termine el turno",
+
+        (L::En, ids::APP_DEQUEUE) => "take the newest queued message back into the editor",
+        (L::Ko, ids::APP_DEQUEUE) => "가장 최근 대기 메시지를 입력창으로 되돌림",
+        (L::Jp, ids::APP_DEQUEUE) => "最新の待機メッセージを入力欄へ戻す",
+        (L::Zh, ids::APP_DEQUEUE) => "将最新的排队消息取回输入框",
+        (L::Es, ids::APP_DEQUEUE) => "devolver al editor el último mensaje en cola",
 
         (L::En, ids::APP_RETRY_TURN) => "continue the last failed turn",
         (L::Ko, ids::APP_RETRY_TURN) => "마지막 실패 턴 다시 이어하기",

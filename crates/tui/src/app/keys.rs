@@ -326,8 +326,11 @@ impl App {
                 // skill address moves to its start and each image becomes its
                 // marker.
                 let text = self.compose_draft(typed);
+                // An empty `enter` during a turn with something queued stops the
+                // turn and delivers the queue now, as oh-my-pi's does; with
+                // nothing queued it does nothing.
                 if text.trim().is_empty() {
-                    return None;
+                    return self.deliver_queue_now();
                 }
                 // The draft is remembered before it is resolved: a slash line
                 // that turns out to be an error is still a line the user typed.
@@ -359,14 +362,25 @@ impl App {
             }
             Some(keys::ids::APP_INTERRUPT) => {
                 // `esc` interrupts and never leaves: a stray key on an idle
-                // client must not end the session. A queued message is what the
-                // turn can still take, so it goes into the running turn instead
-                // of the turn being stopped; with nothing queued it cancels.
+                // client must not end the session. Anything queued comes back
+                // to the editor before the turn stops, so nothing typed is lost
+                // with it (`app::steering`).
                 if self.pending_turn {
-                    return self.steer_turn();
+                    return self.interrupt_turn();
                 }
                 return None;
             }
+            Some(keys::ids::APP_FOLLOW_UP) => {
+                let typed = self.input.take();
+                let text = self.compose_draft(typed);
+                if text.trim().is_empty() {
+                    return None;
+                }
+                self.history.record(&text);
+                self.path_cycle = None;
+                return self.submit_follow_up(&text);
+            }
+            Some(keys::ids::APP_DEQUEUE) => return self.dequeue(),
             Some(keys::ids::APP_QUIT) => {
                 // `ctrl+d` on this key answers the draft before the session:
                 // with text in front of it, the cursor eats the character it

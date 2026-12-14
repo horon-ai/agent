@@ -159,10 +159,16 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 reason,
                 jobs,
             } => app.job_cancelled(&call_id, accepted, reason.as_deref(), jobs),
-            // The answer names the text it settles, so a steer the client no
-            // longer holds is dropped rather than restored into another turn.
-            Incoming::Steered { text } => app.steered(&text),
-            Incoming::SteerFailed { text, message } => app.steer_failed(&text, &message),
+            // The answers name the ids they settle, so a steer the client no
+            // longer holds changes nothing (`app::steering`).
+            Incoming::Steered { id, tracked } => app.steer_accepted(&id, tracked),
+            Incoming::SteerFailed { id, message } => app.steer_refused(&id, &message),
+            Incoming::Withdrawn {
+                cancelled,
+                not_queued,
+                purpose,
+            } => app.withdrawn(&cancelled, &not_queued, purpose),
+            Incoming::WithdrawFailed { ids, message, .. } => app.withdraw_failed(&ids, &message),
             Incoming::Attached { session, working_dir } => {
                 // Read before the attach so the notice names what happened: the
                 // same answer covers a resumed session and one just created.
@@ -216,12 +222,18 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
 /// Send what the loop owes the harness on this pass; `true` when an action
 /// went out, which changes the screen.
 ///
-/// A message typed during a turn waits for that turn, and this is the one place
-/// it is sent, right after the event that ended the turn. A model cycle pressed
-/// before the catalog was known walks once the answer is in. The `resources`
-/// reading is asked for on its own clock and changes nothing until it answers.
+/// A follow-up typed during a turn waits for that turn, and this is the one
+/// place it is sent, right after the event that ended the turn. Requests an
+/// event produced (taking steers back, sending them again) leave first, so a
+/// follow-up never overtakes them. A model cycle pressed before the catalog was
+/// known walks once the answer is in. The `resources` reading is asked for on
+/// its own clock and changes nothing until it answers.
 pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Command>) -> bool {
     let mut sent = false;
+    while let Some(action) = app.outbox.pop_front() {
+        dispatch(app, commands, action);
+        sent = true;
+    }
     if let Some(action) = app.take_queued() {
         dispatch(app, commands, action);
         sent = true;
@@ -268,12 +280,26 @@ pub(crate) fn dispatch(app: &mut App, commands: &std::sync::mpsc::Sender<Command
             let images = app.attachments.images_for(&text);
             Command::Text(text, images)
         }
-        // A queued message keeps its images when it joins the running turn:
-        // the markers in the text name them exactly as in a send.
-        Action::Steer(text) => {
+        // A steered message keeps its images: the markers in the text name
+        // them exactly as in a send.
+        Action::Steer { id, text, session_id } => {
             let images = app.attachments.images_for(&text);
-            Command::Steer(text, images)
+            Command::Steer {
+                session_id,
+                id,
+                text,
+                images,
+            }
         }
+        Action::Withdraw {
+            ids,
+            purpose,
+            session_id,
+        } => Command::Withdraw {
+            session_id,
+            ids,
+            purpose,
+        },
         Action::Cancel => Command::Cancel,
         Action::Retry => Command::Retry,
         Action::CancelBackgroundTerminal(call_id) => Command::CancelBackgroundTerminal(call_id),

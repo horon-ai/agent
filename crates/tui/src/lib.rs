@@ -827,7 +827,10 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let chips = app.attachments.chip_spans(text_width / 2);
     let first_lead = crate::attachments::Attachments::cells(&chips);
     let panel_rows = app.attachments.panel_rows();
-    let queue_rows = dock::queue_rows(app.queue.len());
+    // Messages steered into the running turn wait in the dock beside the
+    // follow-ups, labelled apart, until the turn reads them.
+    let steering: Vec<app::Message> = app.steering_messages().into_iter().cloned().collect();
+    let queue_rows = dock::queue_rows(steering.len() + app.queue.len());
     // The popup takes its rows from the transcript, so it is held to what is
     // left once the conversation keeps its minimum: on a terminal too short for
     // both, the conversation wins and the popup shows fewer commands.
@@ -968,7 +971,8 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     }
 
     if queue_rows > 0 {
-        let lines = dock::queue_lines_in(&app.queue, usize::from(queue_rows), theme, app.language);
+        let steering: Vec<&app::Message> = steering.iter().collect();
+        let lines = dock::queue_lines_in(&steering, &app.queue, usize::from(queue_rows), theme, app.language);
         frame.render_widget(Paragraph::new(lines), areas[index]);
         index += 1;
     }

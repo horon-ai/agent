@@ -97,6 +97,7 @@ pub enum UiKey {
     ToolStateDenied,
     ToolStateNotAnswered,
     TurnUsageCacheHit,
+    QueueSteerLabel,
     QueueLabel,
     QueueMore,
     TodosHeading,
@@ -215,6 +216,7 @@ impl UiKey {
         Self::ToolStateDenied,
         Self::ToolStateNotAnswered,
         Self::TurnUsageCacheHit,
+        Self::QueueSteerLabel,
         Self::QueueLabel,
         Self::QueueMore,
         Self::TodosHeading,
@@ -792,6 +794,12 @@ pub const fn lookup(lang: Language, key: UiKey) -> Option<&'static str> {
         (L::Jp, K::TurnUsageCacheHit) => "キャッシュヒット",
         (L::Zh, K::TurnUsageCacheHit) => "缓存命中",
         (L::Es, K::TurnUsageCacheHit) => "Acierto de caché",
+
+        (L::En, K::QueueSteerLabel) => "steering",
+        (L::Ko, K::QueueSteerLabel) => "전달 중",
+        (L::Jp, K::QueueSteerLabel) => "割込み",
+        (L::Zh, K::QueueSteerLabel) => "插入中",
+        (L::Es, K::QueueSteerLabel) => "en curso",
 
         (L::En, K::QueueLabel) => "queued",
         (L::Ko, K::QueueLabel) => "대기",

@@ -15,7 +15,7 @@ A turn starts with a message and ends when the model answers without calling mor
 | Rate limit, context limit, incomplete or empty response | Retries or continues within caps (`[features] turn_recovery = conservative`; `aggressive` or `off` change it) |
 | The configured model fails and a fallback is set | Moves to the fallback for this turn and restores the session model later |
 | `horon run` stops on a guardrail, `length`, or an empty turn | Exits `1` |
-| You want to steer a running turn | Send a message: it is queued and joins the turn at the next boundary without cancelling it (`esc` sends queued messages now) |
+| You want to steer a running turn | Send a message: it joins the turn at the next boundary (after the running tool calls, or when the model stops) without cancelling it. In the TUI, `ctrl+q` or a `=>` prefix waits for the turn to end instead, an empty `enter` stops the turn and delivers the queue now, and `esc` stops it and returns queued messages to the editor |
 | You want to stop it | `ctrl+c` (hard cancel) |
 | A failed turn should continue | `/retry` or `alt+r` |
 

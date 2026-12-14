@@ -13,12 +13,23 @@ use horon_agent_sdk::api::AskSelection;
 pub enum Action {
     /// Send this text as a user message.
     Send(String),
-    /// Send this text into the running turn as one soft interrupt.
+    /// Send one message into the session as a soft interrupt, read by the
+    /// running turn at its next delivery point.
     ///
-    /// It carries the queued messages joined for the harness; what the
-    /// transcript shows is each message's own row, settled when the bridge
-    /// answers.
-    Steer(String),
+    /// The id is the client's own and comes back in the injection event; the
+    /// session is the one the message was typed for.
+    Steer {
+        id: String,
+        text: String,
+        session_id: Option<String>,
+    },
+    /// Take back steered messages by id, to send them again or to return
+    /// them to the editor.
+    Withdraw {
+        ids: Vec<String>,
+        purpose: crate::sdk_bridge::WithdrawPurpose,
+        session_id: Option<String>,
+    },
     /// Cancel the running turn.
     Cancel,
     /// Cancel one background terminal this session started.

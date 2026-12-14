@@ -4,6 +4,17 @@ use horon_agent_sdk::api::{ApiEvent, AskSelection};
 use super::{AttachedSession, SessionRow, SkillRow};
 use crate::context::ContextReport;
 
+/// What the client does with messages a withdraw took back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WithdrawPurpose {
+    /// Send them again: the turn ended before reading them, or the user asked
+    /// for the queue to be delivered now.
+    Resend,
+    /// Put them back in the editor: the user stopped the turn or took the
+    /// message back, or the turn that held them failed.
+    Editor,
+}
+
 /// Something the UI wants the harness to do.
 ///
 /// Not `Eq`: an answer carries [`AskSelection`], which only guarantees
@@ -139,13 +150,30 @@ pub enum Command {
     Skills {
         announce: bool,
     },
-    /// Send the queued messages into the running turn as one soft interrupt,
-    /// with the images their `[Image #N]` markers name.
+    /// Send one message into the running turn as a soft interrupt, with the
+    /// images its `[Image #N]` markers name.
     ///
-    /// The messages arrive as one body rather than as a new turn, so the model
-    /// reads them mid-turn; the answer echoes the text so the client settles
-    /// exactly the messages it held.
-    Steer(String, Vec<(String, String)>),
+    /// The id is this client's own and comes back in the injection event, which
+    /// is the only proof the model read the message. The session is the one the
+    /// message was typed for: a worker that has already moved to another session
+    /// refuses it rather than starting a turn there.
+    Steer {
+        session_id: Option<String>,
+        id: String,
+        text: String,
+        images: Vec<(String, String)>,
+    },
+    /// Take back messages this client sent into the session, by id.
+    ///
+    /// The daemon decides against injection atomically, so an id it reports as
+    /// cancelled was never read by the model. The purpose travels with the
+    /// answer, so the client knows whether to send the messages again or to put
+    /// them back in the editor.
+    Withdraw {
+        session_id: Option<String>,
+        ids: Vec<String>,
+        purpose: WithdrawPurpose,
+    },
     /// Continue the last failed run of the attached session.
     ///
     /// The run id is not carried here: only the daemon knows which run ended
@@ -314,16 +342,33 @@ pub enum Incoming {
         reason: Option<String>,
         jobs: Result<Vec<super::BackgroundJobRow>, horon_agent_sdk::Error>,
     },
-    /// The running turn took the text a steer carried, echoed back so the
-    /// client knows which held messages it settles.
+    /// The daemon accepted a steer into the session's queue.
+    ///
+    /// Acceptance is not delivery: the injection event naming the id is what
+    /// says the model read it. `tracked` is false for a daemon that cannot
+    /// carry the id, whose acceptance is all the client will ever hear.
     Steered {
-        text: String,
+        id: String,
+        tracked: bool,
     },
-    /// A steer the harness refused: the text it carried and the sentence
-    /// saying why, so the client can put the messages back in front of the
-    /// user instead of losing them.
+    /// A steer the harness refused, or one the worker would not send because
+    /// the session moved: the id and the sentence saying why, so the client
+    /// can put the message back in front of the user instead of losing it.
     SteerFailed {
-        text: String,
+        id: String,
+        message: String,
+    },
+    /// The daemon's verdict on a withdraw: the ids it took out of the queue
+    /// before the model read them, and the ids it no longer held.
+    Withdrawn {
+        cancelled: Vec<String>,
+        not_queued: Vec<String>,
+        purpose: WithdrawPurpose,
+    },
+    /// A withdraw that could not be made, with the ids it named.
+    WithdrawFailed {
+        ids: Vec<String>,
+        purpose: WithdrawPurpose,
         message: String,
     },
     /// What the runtime reported about the session's spending.
@@ -418,7 +463,8 @@ pub(super) fn describe(command: &Command) -> &'static str {
         Command::Export { .. } => "could not write the HTML report",
         Command::CancelBackgroundTerminal(_) => "could not cancel the background terminal",
         Command::DaemonSettings => "could not read the daemon settings",
-        Command::Steer(..) => "could not send the queued messages into the turn",
+        Command::Steer { .. } => "could not send the message into the turn",
+        Command::Withdraw { .. } => "could not take back the queued messages",
         Command::SetTodoStatus { .. } => "could not change the todo list",
         Command::NewSession { .. } => "could not start a new session",
         Command::Attach(_) => "could not attach to the session",
