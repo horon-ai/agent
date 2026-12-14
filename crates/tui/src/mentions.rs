@@ -1,8 +1,9 @@
 //! The token under the caret that opens an inline list.
 //!
 //! Two kinds of token open the popup anywhere in the draft, not only at its
-//! start: a `/skill:` address, whose chosen row becomes one more skill block,
-//! and a path mention, whose chosen row replaces the token with the path.
+//! start: a `/skill:` address, whose chosen row is written in its place and
+//! drawn there as a skill block, and a path mention, whose chosen row replaces
+//! the token with the path.
 //!
 //! A path mention starts with `@` (a path inside the session's workspace) or
 //! `~/` (a path under the home directory), after the start of a line or a
@@ -39,7 +40,7 @@ const NAME_BONUS: i32 = 50_000;
 /// What a token opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// A `/skill:` address; the row becomes a skill block.
+    /// A `/skill:` address; the row is written in its place as a skill block.
     Skill,
     /// A path mention; the row replaces the token.
     Path,
@@ -191,17 +192,21 @@ pub(crate) fn render(token: &Token, path: &str) -> (String, usize) {
     }
 }
 
-/// The skill rows a `/skill:` token offers, best match first.
+/// The skill rows a `/skill:` token offers, best match first, and the skill
+/// the token already spells out in full ahead of the rest, so `enter` on a
+/// finished address sends the draft rather than taking another row.
 pub(crate) fn skill_matches(entries: &[Entry], token: &Token) -> Vec<Entry> {
-    if entries.iter().all(|entry| entry.group == Group::Skill) {
-        return crate::help::popup_matches(entries, &token.query);
-    }
-    let skills: Vec<Entry> = entries
-        .iter()
-        .filter(|entry| entry.group == Group::Skill)
-        .cloned()
-        .collect();
-    crate::help::popup_matches(&skills, &token.query)
+    let matches = if entries.iter().all(|entry| entry.group == Group::Skill) {
+        crate::help::popup_matches(entries, &token.query)
+    } else {
+        let skills: Vec<Entry> = entries
+            .iter()
+            .filter(|entry| entry.group == Group::Skill)
+            .cloned()
+            .collect();
+        crate::help::popup_matches(&skills, &token.query)
+    };
+    crate::help::named_first(matches, &token.query)
 }
 
 /// The workspace's files and folders, read once while a mention is open.

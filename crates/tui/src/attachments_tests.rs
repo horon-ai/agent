@@ -17,15 +17,13 @@ fn text(line: &Line<'_>) -> String {
 #[test]
 fn a_send_writes_the_skill_and_image_markers_into_the_line() {
     let mut attachments = Attachments::default();
-    attachments.add_skill("hyper");
-    attachments.add_skill("review");
-    attachments.add_skill("hyper");
     let first = attachments.add_image(Image::from_bytes(png(4, 2)).expect("image"));
     let second = attachments.add_image(Image::from_bytes(png(2, 4)).expect("image"));
     assert_eq!((first, second), (1, 2));
 
+    let skills = ["hyper".to_string(), "review".to_string()];
     assert_eq!(
-        attachments.compose("  fix this  "),
+        attachments.compose(&skills, "  fix this  "),
         "/skill:hyper /skill:review [Image #1] [Image #2] fix this"
     );
     assert!(attachments.is_empty(), "a send empties the draft's blocks");
@@ -41,10 +39,9 @@ fn a_send_writes_the_skill_and_image_markers_into_the_line() {
     );
 
     // A skill alone, and images alone.
-    attachments.add_skill("review");
-    assert_eq!(attachments.compose(""), "/skill:review");
+    assert_eq!(attachments.compose(&skills[1..], ""), "/skill:review");
     attachments.add_image(Image::from_bytes(png(1, 1)).expect("image"));
-    assert_eq!(attachments.compose(""), "[Image #3]");
+    assert_eq!(attachments.compose(&[], ""), "[Image #3]");
 }
 
 #[test]
@@ -57,16 +54,12 @@ fn markers_name_each_known_image_once() {
 }
 
 #[test]
-fn backspace_takes_the_newest_image_then_the_newest_skill() {
+fn backspace_at_the_start_takes_the_newest_image() {
     let mut attachments = Attachments::default();
-    attachments.add_skill("hyper");
-    attachments.add_skill("review");
+    attachments.add_image(Image::from_bytes(png(1, 1)).expect("image"));
     attachments.add_image(Image::from_bytes(png(1, 1)).expect("image"));
     assert!(attachments.pop());
-    assert_eq!(attachments.draft_images(), &[] as &[u32]);
-    assert_eq!(attachments.skills(), ["hyper", "review"]);
-    assert!(attachments.pop());
-    assert_eq!(attachments.skills(), ["hyper"]);
+    assert_eq!(attachments.draft_images(), &[1]);
     assert!(attachments.pop());
     assert!(attachments.is_empty());
     assert!(!attachments.pop(), "an empty draft has nothing to take");
@@ -75,7 +68,6 @@ fn backspace_takes_the_newest_image_then_the_newest_skill() {
 #[test]
 fn blocks_are_drawn_before_the_draft_and_cut_to_the_room_given() {
     let mut attachments = Attachments::default();
-    attachments.add_skill("hyper");
     attachments.add_image(Image::from_bytes(png(1, 1)).expect("image"));
     let drawn = |room: u16| -> (String, u16) {
         let spans = attachments.chip_spans(room);
@@ -84,8 +76,8 @@ fn blocks_are_drawn_before_the_draft_and_cut_to_the_room_given() {
             Attachments::cells(&spans),
         )
     };
-    assert_eq!(drawn(u16::MAX), ("✦ hyper 📷 #1 ".to_string(), 14));
-    assert_eq!(drawn(5), ("✦ hyp".to_string(), 5));
+    assert_eq!(drawn(u16::MAX), ("📷 #1 ".to_string(), 6));
+    assert_eq!(drawn(4), ("📷 #".to_string(), 4));
 }
 
 #[test]

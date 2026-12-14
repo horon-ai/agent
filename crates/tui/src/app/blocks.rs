@@ -265,9 +265,9 @@ impl App {
     /// A command replaces the whole line, so nothing of the old prefix
     /// survives to be sent as an argument the user did not type, and is
     /// followed by a space that closes the popup and leaves the caret where its
-    /// arguments go. A skill becomes one more block before the draft instead,
-    /// and its typed address leaves the text, wherever in the draft it was
-    /// typed. A path replaces the token it completes.
+    /// arguments go. A skill is written as its address in place of the typed
+    /// one, wherever in the draft it was typed, and is drawn there as a block.
+    /// A path replaces the token it completes.
     pub(crate) fn complete_selected(&mut self) -> bool {
         let Some(name) = self.slash.selected_name().map(str::to_string) else {
             return false;
@@ -290,22 +290,21 @@ impl App {
                 self.input.replace_range(token.start, end, &text, back);
             }
             Some(token) => {
-                if let Some(skill) = name.strip_prefix("skill:") {
-                    self.attachments.add_skill(skill);
-                }
-                // The address leaves the text with one of the spaces around
-                // it, so the words on either side stay one space apart.
+                // The address replaces what was typed of it, the rest of the
+                // word under the caret included, and a space already after it
+                // is taken by the one the address brings rather than doubled.
                 let mut end = token.end;
-                let space_before = token.start == 0
-                    || token
-                        .start
-                        .checked_sub(1)
-                        .and_then(|index| self.input.char_at(index))
-                        .is_some_and(char::is_whitespace);
-                if space_before && self.input.char_at(end) == Some(' ') {
+                while self
+                    .input
+                    .char_at(end)
+                    .is_some_and(|character| !character.is_whitespace())
+                {
                     end += 1;
                 }
-                self.input.replace_range(token.start, end, "", 0);
+                if self.input.char_at(end) == Some(' ') {
+                    end += 1;
+                }
+                self.input.replace_range(token.start, end, &format!("/{name} "), 0);
             }
             None if let Some(command) = self.slash.argument_command().map(str::to_string) => {
                 // A word that needs a value after it leaves the caret where
@@ -314,13 +313,7 @@ impl App {
                 let tail = if more { " " } else { "" };
                 self.input.set_text(&format!("/{command} {name}{tail}"));
             }
-            None => match name.strip_prefix("skill:") {
-                Some(skill) => {
-                    self.attachments.add_skill(skill);
-                    self.input.clear();
-                }
-                None => self.input.set_text(&format!("/{name} ")),
-            },
+            None => self.input.set_text(&format!("/{name} ")),
         }
         self.sync_slash();
         true
@@ -335,4 +328,62 @@ impl App {
             Err(message) => self.warn(format!("image: {message}")),
         }
     }
+
+    /// The line a send writes for the typed draft.
+    ///
+    /// The harness reads a skill from the start of the line only, so every
+    /// listed skill address the draft holds is written there, in the order it
+    /// was typed, followed by a marker per attached image and the rest of the
+    /// text. A draft with neither is sent exactly as typed, and so is one that
+    /// is another command; a composed line drops the whitespace around it, as
+    /// the resolver would.
+    pub(crate) fn compose_draft(&mut self, typed: String) -> String {
+        let taken = self.commands.take_skills(&typed);
+        if taken.is_none() && self.attachments.is_empty() {
+            return typed;
+        }
+        let (skills, rest) = taken.unwrap_or_else(|| (Vec::new(), typed));
+        self.attachments.compose(&skills, &rest)
+    }
+
+    /// Take the skill block that ends at the caret off the draft as one, the
+    /// way `backspace` takes an image block off. `false` when the caret does
+    /// not sit right after a listed address.
+    ///
+    /// The caret's whole line is read, as the frame reads it to draw the
+    /// blocks, so only a block drawn as ending at the caret goes: the caret
+    /// inside `/skill:demo-review` after `demo`, or before a letter that
+    /// follows `/skill:demo`, takes one character as anywhere else.
+    pub(crate) fn remove_skill_before_caret(&mut self) -> bool {
+        let cursor = self.input.cursor();
+        let (line_start, line) = self.input.line_chars(self.input.line_of_cursor());
+        let Some(block) = self
+            .commands
+            .skill_addresses(line, true)
+            .into_iter()
+            .find(|range| line_start + range.end == cursor)
+        else {
+            return false;
+        };
+        if !skills_apply(&self.input, &self.commands) {
+            return false;
+        }
+        self.input
+            .replace_range(line_start + block.start, line_start + block.end, "", 0);
+        true
+    }
+}
+
+/// Whether the skill addresses in the draft are blocks: not when the draft is
+/// another command, which is sent as typed. Only the draft's first characters
+/// after its leading whitespace are read.
+pub(crate) fn skills_apply(input: &crate::input::Input, commands: &crate::commands::Registry) -> bool {
+    let mut first = 0;
+    while input.char_at(first).is_some_and(char::is_whitespace) {
+        first += 1;
+    }
+    let head: Vec<char> = (first..first + commands.head_len())
+        .map_while(|index| input.char_at(index))
+        .collect();
+    commands.skills_apply(&head)
 }

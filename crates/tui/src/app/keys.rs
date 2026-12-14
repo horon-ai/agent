@@ -320,13 +320,10 @@ impl App {
                     self.input.newline();
                     return None;
                 }
-                // The blocks the draft carries are written into the line: the
-                // skill as its address and each image as its marker.
-                let text = if self.attachments.is_empty() {
-                    typed
-                } else {
-                    self.attachments.compose(&typed)
-                };
+                // The blocks the draft carries are written into the line: every
+                // skill address moves to its start and each image becomes its
+                // marker.
+                let text = self.compose_draft(typed);
                 if text.trim().is_empty() {
                     return None;
                 }
@@ -449,9 +446,14 @@ impl App {
             // with the entry the walk started from.
             Some(keys::ids::EDITOR_BACKSPACE) => {
                 self.history.reset();
-                // At the start of the draft the key takes the last block off
-                // instead: the blocks sit before the first character.
+                // At the start of the draft the key takes the last image block
+                // off instead: those blocks sit before the first character. A
+                // skill block sits in the text, and the caret right after one
+                // takes the whole address off.
                 if self.input.cursor() == 0 && self.attachments.pop() {
+                    return None;
+                }
+                if self.remove_skill_before_caret() {
                     return None;
                 }
                 self.input.backspace();

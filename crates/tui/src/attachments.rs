@@ -1,16 +1,17 @@
-//! What the draft carries besides its text: a chosen skill and pasted images.
+//! What the draft carries besides its text: pasted images.
 //!
-//! Both are blocks rather than characters of the draft. A skill chosen from the
-//! slash popup is drawn as `✦ name` before the text, and an image pasted from
-//! the clipboard or dropped as a file path is drawn as `📷 #N` there, with a
-//! thumbnail card above the status line. `backspace` at the start of the draft
-//! takes the last block off.
+//! An image is a block rather than characters of the draft. One pasted from
+//! the clipboard or dropped as a file path is drawn as `📷 #N` before the text,
+//! with a thumbnail card above the status line. `backspace` at the start of the
+//! draft takes the last one off. A skill is not carried here: its address stays
+//! in the text where it was typed and is drawn there as a block.
 //!
 //! The message itself stays text, so the queue, a refusal and a retry keep
-//! working on strings: a send writes `/skill:<name>` and one `[Image #N]` marker
-//! per image into the line, and the bridge attaches the image every marker
-//! names from [`Attachments::images_for`]. The images stay in the store after
-//! the draft lets them go, because a queued or refused message still names them.
+//! working on strings: a send writes the skill addresses and one `[Image #N]`
+//! marker per image into the line, and the bridge attaches the image every
+//! marker names from [`Attachments::images_for`]. The images stay in the store
+//! after the draft lets them go, because a queued or refused message still
+//! names them.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,8 +37,8 @@ const MAX_SIDE: u32 = 2000;
 const MAX_BYTES: usize = 3_500_000;
 /// Extensions a pasted path is read as an image for.
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg"];
-/// The colour of a skill block.
-const SKILL_COLOR: Color = Color::Rgb(198, 120, 221);
+/// The colour of a skill block, drawn where its address sits in the draft.
+pub(crate) const SKILL_COLOR: Color = Color::Rgb(198, 120, 221);
 /// The colour of an image block's number.
 const IMAGE_COLOR: Color = Color::Rgb(126, 211, 151);
 /// The card borders, one per image number in turn.
@@ -179,18 +180,16 @@ impl Clone for RenderCache {
     }
 }
 
-/// The blocks the draft carries, and every image it has carried.
+/// The images the draft carries, and every image it has carried.
 #[derive(Debug, Clone, Default)]
 pub struct Attachments {
-    /// The skills the draft invokes, in the order they were chosen.
-    skills: Vec<String>,
     /// The images the draft carries, in the order they were added.
     draft: Vec<u32>,
     /// Every image pasted in this client, by number.
     store: BTreeMap<u32, Image>,
     /// The number the last image took.
     last: u32,
-    /// Monotonic revision bumped whenever `skills` or `draft` changes.
+    /// Monotonic revision bumped whenever `draft` changes.
     revision: u64,
     /// Per-frame caches for `chip_spans` and `panel_lines`.
     cache: RenderCache,
@@ -199,20 +198,7 @@ pub struct Attachments {
 impl Attachments {
     /// Whether the draft carries a block.
     pub fn is_empty(&self) -> bool {
-        self.skills.is_empty() && self.draft.is_empty()
-    }
-
-    /// The skills the draft invokes.
-    pub fn skills(&self) -> &[String] {
-        &self.skills
-    }
-
-    /// Make the draft invoke `name` too; a skill already chosen stays once.
-    pub fn add_skill(&mut self, name: &str) {
-        if !self.skills.iter().any(|skill| skill == name) {
-            self.skills.push(name.to_string());
-            self.revision = self.revision.wrapping_add(1);
-        }
+        self.draft.is_empty()
     }
 
     /// Add an image to the draft and answer its number.
@@ -229,14 +215,9 @@ impl Attachments {
         &self.draft
     }
 
-    /// Take the last block off the draft: the newest image, then the newest
-    /// skill.
+    /// Take the newest image off the draft.
     pub fn pop(&mut self) -> bool {
         if self.draft.pop().is_some() {
-            self.revision = self.revision.wrapping_add(1);
-            return true;
-        }
-        if self.skills.pop().is_some() {
             self.revision = self.revision.wrapping_add(1);
             return true;
         }
@@ -245,8 +226,7 @@ impl Attachments {
 
     /// Drop every block from the draft; the images stay in the store.
     pub fn clear(&mut self) {
-        if !self.skills.is_empty() || !self.draft.is_empty() {
-            self.skills.clear();
+        if !self.draft.is_empty() {
             self.draft.clear();
             self.revision = self.revision.wrapping_add(1);
         }
@@ -255,11 +235,12 @@ impl Attachments {
     /// The line to send for `text`, the blocks written into it, and the draft
     /// emptied of them.
     ///
-    /// Each image becomes an `[Image #N]` marker ahead of the text, and each
-    /// skill becomes a `/skill:<name>` address at the start of the line, in
-    /// the order they were chosen.
-    pub fn compose(&mut self, text: &str) -> String {
-        let mut parts: Vec<String> = self.skills.iter().map(|skill| format!("/skill:{skill}")).collect();
+    /// The skills the draft invokes, taken out of its text, lead the line as
+    /// `/skill:<name>` addresses in the order they were typed, because the
+    /// harness reads a skill from the start of the line only. Each image then
+    /// becomes an `[Image #N]` marker ahead of the text.
+    pub fn compose(&mut self, skills: &[String], text: &str) -> String {
+        let mut parts: Vec<String> = skills.iter().map(|skill| format!("/skill:{skill}")).collect();
         parts.extend(self.draft.iter().map(|id| format!("[Image #{id}]")));
         let typed = text.trim();
         if !typed.is_empty() {
@@ -293,8 +274,8 @@ impl Attachments {
             .collect()
     }
 
-    /// The blocks drawn before the draft's first line, a space after each, cut
-    /// to at most `room` cells.
+    /// The image blocks drawn before the draft's first line, a space after
+    /// each, cut to at most `room` cells.
     pub fn chip_spans(&self, room: u16) -> Vec<Span<'static>> {
         if self.is_empty() || room == 0 {
             return Vec::new();
@@ -305,13 +286,8 @@ impl Attachments {
         {
             return spans.clone();
         }
-        let mut spans = Vec::with_capacity(self.skills.len() * 2 + self.draft.len() * 3);
-        let skill_style = Style::default().fg(SKILL_COLOR).add_modifier(Modifier::BOLD);
+        let mut spans = Vec::with_capacity(self.draft.len() * 3);
         let image_style = Style::default().fg(IMAGE_COLOR).add_modifier(Modifier::BOLD);
-        for skill in &self.skills {
-            spans.push(Span::styled(format!("✦ {skill}"), skill_style));
-            spans.push(Span::raw(" "));
-        }
         for id in &self.draft {
             spans.push(Span::raw("📷 "));
             spans.push(Span::styled(format!("#{id}"), image_style));

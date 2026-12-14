@@ -309,16 +309,18 @@ fn tab_on_a_skill_row_makes_a_block_that_the_send_turns_into_its_address() {
     assert_eq!(app.slash.selected_name(), Some("skill:demo-review"));
     assert!(press(&mut app, KeyCode::Tab).is_none());
     assert_eq!(
-        app.attachments.skills(),
-        ["demo-review"],
-        "the skill did not become a block"
+        app.input.text(),
+        "/skill:demo-review ",
+        "the block is not the address at the place it was typed"
     );
-    assert!(app.input.is_empty(), "the block left its address in the draft");
+    assert!(app.attachments.is_empty(), "a skill became a block before the draft");
     assert!(!app.slash.is_open());
 
-    // `backspace` at the start of the draft takes the block off.
+    // `backspace` right after the block takes the whole address off.
     assert!(press(&mut app, KeyCode::Backspace).is_none());
-    assert!(app.attachments.is_empty());
+    assert_eq!(app.input.text(), "/skill:demo-review");
+    assert!(press(&mut app, KeyCode::Backspace).is_none());
+    assert!(app.input.is_empty(), "backspace left part of the block");
 
     for character in "/skill:demo".chars() {
         assert!(press(&mut app, KeyCode::Char(character)).is_none());
@@ -333,7 +335,7 @@ fn tab_on_a_skill_row_makes_a_block_that_the_send_turns_into_its_address() {
             "Read skill://demo-review and follow its instructions for this request: check main".to_string()
         ))
     );
-    assert!(app.attachments.is_empty(), "the send left the block in the draft");
+    assert!(app.input.is_empty(), "the send left the block in the draft");
 }
 
 #[test]
@@ -352,10 +354,18 @@ fn a_skill_address_typed_after_words_becomes_one_more_block() {
     }
     assert!(app.slash.is_open(), "an address after words did not open the list");
     assert_eq!(app.slash.selected_name(), Some("skill:demo-review"));
-    // `enter` takes the row: an address inside the draft is never sent as typed.
+    // `enter` takes a row the address has not spelled out yet, in place.
     assert!(press(&mut app, KeyCode::Enter).is_none());
-    assert_eq!(app.attachments.skills(), ["demo-notes", "demo-review"]);
-    assert_eq!(app.input.text(), "check ", "the address stayed in the text");
+    assert_eq!(
+        app.input.text(),
+        "/skill:demo-notes check /skill:demo-review ",
+        "the chosen skill did not stay where it was typed"
+    );
+    assert_eq!(
+        app.input.cursor(),
+        app.input.char_count(),
+        "the caret is not after the block"
+    );
     for character in "main".chars() {
         assert!(press(&mut app, KeyCode::Char(character)).is_none());
     }
@@ -366,6 +376,121 @@ fn a_skill_address_typed_after_words_becomes_one_more_block() {
                 .to_string()
         ))
     );
+}
+
+#[test]
+fn a_listed_address_anywhere_in_the_draft_is_invoked() {
+    let listed = || {
+        let mut app = app_with(registry_with(&[]));
+        app.show_skills(vec![
+            reported("demo", "the short one"),
+            reported("demo-review", "review a diff"),
+            reported("demo review", "a name with a space"),
+        ]);
+        app
+    };
+    // A finished address in the middle of the draft: `enter` sends it, and
+    // the send reads the skill. Each line goes to a client with no turn
+    // running, so neither is queued behind the other.
+    assert_eq!(
+        type_line(&mut listed(), "fix /skill:demo-review this"),
+        Some(Action::Send(
+            "Read skill://demo-review and follow its instructions for this request: fix this".to_string()
+        ))
+    );
+    assert_eq!(
+        type_line(&mut listed(), "fix /skill:demo-review"),
+        Some(Action::Send(
+            "Read skill://demo-review and follow its instructions for this request: fix".to_string()
+        ))
+    );
+    let mut app = listed();
+    // Each address moves to the start of the line in the order typed, once,
+    // and every other character stays where it was.
+    assert_eq!(
+        app.compose_draft("fix\n/skill:demo-review this /skill:demo /skill:demo-review".to_string()),
+        "/skill:demo-review /skill:demo fix\nthis"
+    );
+    assert_eq!(
+        app.compose_draft("fix /skill:demo review now".to_string()),
+        "/skill:demo review fix now"
+    );
+    // An image block before the text no longer hides the skill.
+    let png = {
+        let picture = image::RgbImage::from_pixel(1, 1, image::Rgb([1, 2, 3]));
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgb8(picture)
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .expect("encode");
+        bytes
+    };
+    app.attachments
+        .add_image(crate::attachments::Image::from_bytes(png).expect("image"));
+    assert_eq!(
+        app.compose_draft("/skill:demo-review go".to_string()),
+        "/skill:demo-review [Image #1] go"
+    );
+    // Another command, an unlisted name and a plain message are sent as typed.
+    for typed in [
+        "/model x /skill:demo-review",
+        "!ls /skill:demo-review",
+        "//skill:demo-review",
+        "fix /skill:nope now",
+        "see a/skill:demo-review b",
+    ] {
+        assert_eq!(app.compose_draft(typed.to_string()), typed);
+    }
+}
+
+#[test]
+fn backspace_after_a_skill_block_takes_the_whole_address() {
+    let mut app = app_with(registry_with(&[]));
+    app.show_skills(vec![
+        reported("demo", "the short one"),
+        reported("demo-review", "review a diff"),
+    ]);
+    app.input.set_text("check /skill:demo-review");
+    assert!(press(&mut app, KeyCode::Backspace).is_none());
+    assert_eq!(app.input.text(), "check ");
+    // A listed name the caret has just finished is a block too, even on the
+    // way to a longer one.
+    app.input.set_text("check /skill:demo");
+    assert!(press(&mut app, KeyCode::Backspace).is_none());
+    assert_eq!(app.input.text(), "check ");
+    // Anything else loses one character.
+    app.input.set_text("check /skill:dem");
+    assert!(press(&mut app, KeyCode::Backspace).is_none());
+    assert_eq!(app.input.text(), "check /skill:de");
+    app.input.set_text("/model x /skill:demo");
+    assert!(press(&mut app, KeyCode::Backspace).is_none());
+    assert_eq!(app.input.text(), "/model x /skill:dem", "a command line has no blocks");
+    // The caret inside a longer block, or before a letter that follows a
+    // name, is not at the end of a block, so one character goes.
+    app.input.set_text("fix /skill:demo-review");
+    for _ in 0.."-review".chars().count() {
+        assert!(press(&mut app, KeyCode::Left).is_none());
+    }
+    assert!(press(&mut app, KeyCode::Backspace).is_none());
+    assert_eq!(app.input.text(), "fix /skill:dem-review");
+    app.input.set_text("fix /skill:demoX");
+    assert!(press(&mut app, KeyCode::Left).is_none());
+    assert!(press(&mut app, KeyCode::Backspace).is_none());
+    assert_eq!(app.input.text(), "fix /skill:demX");
+}
+
+#[test]
+fn taking_a_skill_with_the_caret_inside_a_word_replaces_the_word() {
+    let mut app = app_with(registry_with(&[]));
+    app.show_skills(vec![reported("demo-review", "review a diff")]);
+    app.input.set_text("check /skill:demo-rxyz now");
+    for _ in 0.."xyz now".chars().count() {
+        assert!(press(&mut app, KeyCode::Left).is_none());
+    }
+    // The list reads the address up to the caret, `/skill:demo-r`.
+    assert_eq!(app.slash.selected_name(), Some("skill:demo-review"));
+    assert!(press(&mut app, KeyCode::Tab).is_none());
+    assert_eq!(app.input.text(), "check /skill:demo-review now");
+    assert_eq!(app.input.cursor(), "check /skill:demo-review ".chars().count());
 }
 
 #[test]

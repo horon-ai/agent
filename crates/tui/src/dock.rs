@@ -2,12 +2,16 @@
 //! column, the messages waiting for the running turn above the status line,
 //! and the rows of the draft.
 
+use std::ops::Range;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::app::{App, Message};
+use crate::commands::Registry;
+use crate::input::{Input, View};
 use crate::theme::Theme;
 
 /// Wrap before reserving rows so even a long approval action is fully visible.
@@ -50,12 +54,58 @@ pub(crate) struct DraftLook<'a> {
     pub lead: u16,
     /// The cells a row has for its text after the lead.
     pub text_width: u16,
-    /// The draft's blocks, drawn before the text of its first line.
+    /// The draft's image blocks, drawn before the text of its first line.
     pub chips: &'a [Span<'static>],
-    /// The cells the blocks take.
+    /// The cells the image blocks take.
     pub first_lead: u16,
     /// The suggested rest of the draft, drawn after the caret.
     pub ghost: Option<&'a str>,
+    /// The draft's skill blocks: the character ranges of the listed skill
+    /// addresses on the lines shown, counted from the start of the draft.
+    pub skills: &'a [Range<usize>],
+}
+
+/// The skill blocks of the draft lines a frame shows, kept while the draft,
+/// the skill list and the lines shown stay the same, so a frame that draws
+/// the same draft again reads none of its characters.
+#[derive(Debug, Default)]
+pub(crate) struct SkillBlocks {
+    /// The draft revision, skill-list generation, first line and line count
+    /// the ranges were read for.
+    key: Option<(u64, u64, usize, usize)>,
+    /// The character ranges of the listed skill addresses on those lines.
+    ranges: Vec<Range<usize>>,
+}
+
+impl SkillBlocks {
+    /// Bring the ranges in line with the lines `view` shows of `input`.
+    pub(crate) fn refresh(&mut self, input: &Input, commands: &Registry, view: &View) {
+        let key = (
+            input.revision(),
+            commands.generation(),
+            view.first_line,
+            view.rows.len(),
+        );
+        if self.key == Some(key) {
+            return;
+        }
+        self.key = Some(key);
+        self.ranges.clear();
+        if !crate::app::skills_apply(input, commands) {
+            return;
+        }
+        for line in view.first_line..view.first_line + view.rows.len() {
+            let (start, chars) = input.line_chars(line);
+            let found = commands.skill_addresses(chars, true);
+            self.ranges
+                .extend(found.into_iter().map(|range| start + range.start..start + range.end));
+        }
+    }
+
+    /// The ranges the last [`Self::refresh`] read.
+    pub(crate) fn ranges(&self) -> &[Range<usize>] {
+        &self.ranges
+    }
 }
 
 /// Format the prompt marker and trailing space without allocating on known presets.
@@ -73,9 +123,9 @@ const LEAD_SPACES: &str = "                                ";
 /// One row per visible line of the draft.
 ///
 /// Only the first row carries the prompt marker, and only the draft's first
-/// line carries the blocks, as spans ahead of its text: every other row is
-/// padded past the marker, so the text lines up under itself and not under the
-/// blocks.
+/// line carries the image blocks, as spans ahead of its text: every other row
+/// is padded past the marker, so the text lines up under itself and not under
+/// the blocks. A skill block is drawn where its address sits in the text.
 pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>, theme: &Theme) -> Vec<Line<'a>> {
     let lead_len = usize::from(look.lead);
     let mut long_padding: Option<String> = None;
@@ -97,10 +147,9 @@ pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>
             if blocks {
                 spans.extend(look.chips.iter().cloned());
             }
-            spans.push(Span::styled(
-                text.as_str(),
-                Style::default().fg(theme.prompt.prompt_text),
-            ));
+            let plain = Style::default().fg(theme.prompt.prompt_text);
+            let start = view.row_starts.get(row).copied().unwrap_or(0);
+            push_row_text(&mut spans, text, start, look.skills, plain);
             if row == view.cursor_row
                 && let Some(ghost) = look.ghost
             {
@@ -119,6 +168,53 @@ pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>
         })
         .collect()
 }
+
+/// The text of one draft row, with every skill block on it drawn as a block.
+///
+/// A block keeps the cells of the address it stands for, so the caret, a click
+/// and the wrap of the row read the same cells the text takes: the address is
+/// drawn in the skill colour, its `/` as `✦`. A block cut by the row's left
+/// edge keeps the characters that are in view.
+fn push_row_text<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, start: usize, skills: &[Range<usize>], plain: Style) {
+    let length = text.chars().count();
+    let end = start + length;
+    let mut shown = skills
+        .iter()
+        .filter(|range| range.start < end && range.end > start)
+        .peekable();
+    if shown.peek().is_none() {
+        spans.push(Span::styled(text, plain));
+        return;
+    }
+    let block = Style::default()
+        .fg(crate::attachments::SKILL_COLOR)
+        .add_modifier(Modifier::BOLD);
+    let byte = |offset: usize| text.char_indices().nth(offset).map_or(text.len(), |(at, _)| at);
+    let mut done = 0;
+    for range in shown {
+        let from = range.start.max(start) - start;
+        let to = range.end.min(end) - start;
+        if from > done {
+            spans.push(Span::styled(&text[byte(done)..byte(from)], plain));
+        }
+        let mut body = byte(from);
+        if range.start >= start && text[body..].starts_with('/') {
+            spans.push(Span::styled(SKILL_MARK, block));
+            body += '/'.len_utf8();
+        }
+        if byte(to) > body {
+            spans.push(Span::styled(&text[body..byte(to)], block));
+        }
+        done = to;
+    }
+    if done < length {
+        spans.push(Span::styled(&text[byte(done)..], plain));
+    }
+}
+
+/// What a skill block draws in place of its address's `/`: one cell, like the
+/// character it stands for.
+const SKILL_MARK: &str = "✦";
 
 /// One row per waiting message, oldest first, the last row naming how many
 /// more wait behind the ones shown.
@@ -239,5 +335,87 @@ mod tests {
             .collect();
         assert_eq!(text, ["⏳ queued  first", "⏳ queued  second …", "⏳ +2 more queued"]);
         assert_eq!(queue_rows(0), 0);
+    }
+
+    /// A registry listing `names` as skills.
+    fn skills(names: &[&str]) -> Registry {
+        let user = tempfile::tempdir().expect("a user command directory");
+        let mut registry = Registry::new(user.path().to_path_buf());
+        registry.set_skills(
+            names
+                .iter()
+                .map(|name| crate::commands::Skill {
+                    name: (*name).to_string(),
+                    description: String::new(),
+                })
+                .collect(),
+        );
+        registry
+    }
+
+    /// The draft's rows as `(text, is block)` runs after the marker.
+    fn drawn(input: &Input, registry: &Registry, width: u16) -> Vec<Vec<(String, bool)>> {
+        let theme = Theme::default();
+        let view = input.view(width, 4, 0);
+        let mut blocks = SkillBlocks::default();
+        blocks.refresh(input, registry, &view);
+        let look = DraftLook {
+            marker: "❯ ",
+            lead: 2,
+            text_width: width,
+            chips: &[],
+            first_lead: 0,
+            ghost: None,
+            skills: blocks.ranges(),
+        };
+        draft_lines(&view, &look, &theme)
+            .iter()
+            .map(|line| {
+                line.spans[1..]
+                    .iter()
+                    .map(|span| {
+                        let block = span.style.fg == Some(crate::attachments::SKILL_COLOR);
+                        (span.content.to_string(), block)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_skill_block_is_drawn_where_its_address_sits() {
+        let registry = skills(&["demo", "demo-review"]);
+        let mut input = Input::new();
+        input.set_text("fix /skill:demo-review now\n/skill:demo /skill:nope");
+        assert_eq!(
+            drawn(&input, &registry, 60),
+            [
+                vec![
+                    ("fix ".to_string(), false),
+                    ("✦".to_string(), true),
+                    ("skill:demo-review".to_string(), true),
+                    (" now".to_string(), false),
+                ],
+                vec![
+                    ("✦".to_string(), true),
+                    ("skill:demo".to_string(), true),
+                    (" /skill:nope".to_string(), false),
+                ],
+            ]
+        );
+
+        // A line scrolled under the caret keeps the part of a block in view,
+        // without a mark in the middle of the address.
+        input.set_text("/skill:demo-review tail");
+        let rows = drawn(&input, &registry, 12);
+        assert_eq!(rows[0][0], ("review".to_string(), true), "{rows:?}");
+        assert!(rows[0].iter().all(|(text, _)| !text.contains('✦')), "{rows:?}");
+
+        // Another command is sent as typed, so its words are not blocks.
+        input.set_text("/model x /skill:demo");
+        assert_eq!(
+            drawn(&input, &registry, 60),
+            [vec![("/model x /skill:demo".to_string(), false)]]
+        );
     }
 }

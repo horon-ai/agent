@@ -255,6 +255,19 @@ impl Input {
         self.characters[start..end].iter().collect()
     }
 
+    /// The characters of `line` without its newline, and the index in the
+    /// draft the first of them sits at; an empty slice past the last line.
+    ///
+    /// A frame reads the lines it shows through this, borrowed, so drawing a
+    /// line allocates nothing.
+    pub(crate) fn line_chars(&self, line: usize) -> (usize, &[char]) {
+        if line >= self.line_count() {
+            return (self.characters.len(), &[]);
+        }
+        let (start, end) = (self.line_start(line), self.line_end(line));
+        (start, &self.characters[start..end])
+    }
+
     /// Monotonic counter bumped on every mutation to the buffer.
     pub(crate) fn revision(&self) -> u64 {
         self.revision

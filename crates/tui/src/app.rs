@@ -29,6 +29,7 @@ use crate::transcript::{CacheMiss, Decision, ToolState, Transcript};
 use self::copy::CopyRequest;
 
 pub use self::action::Action;
+pub(crate) use self::blocks::skills_apply;
 use self::forks::ForkOrigin;
 
 mod action;
@@ -372,8 +373,10 @@ pub struct App {
     pub motion_frame: usize,
     /// The slash command popup: the commands the draft offers, and its row.
     pub slash: crate::help::SlashPopup,
-    /// The skill and the images the draft carries as blocks.
+    /// The images the draft carries as blocks.
     pub attachments: crate::attachments::Attachments,
+    /// The skill blocks of the draft lines the last frame showed.
+    pub(crate) skill_blocks: crate::dock::SkillBlocks,
     /// The text the mouse is selecting or selected, painted by the frame.
     pub selection: Option<crate::selection::Selection>,
     /// Where the conversation rows sat on the last frame, for the mouse.
@@ -559,6 +562,7 @@ impl App {
             motion_frame: 0,
             slash: crate::help::SlashPopup::new(),
             attachments: crate::attachments::Attachments::default(),
+            skill_blocks: crate::dock::SkillBlocks::default(),
             selection: None,
             pane: crate::selection::Geometry::default(),
             suggestions: Suggestions::new(),

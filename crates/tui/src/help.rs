@@ -427,7 +427,7 @@ pub fn popup_matches(entries: &[Entry], needle: &str) -> Vec<Entry> {
 ///
 /// A finished name keeps the list open, so the description of the command the
 /// next `enter` runs stays in view, and that command is the selected row.
-fn named_first(mut matches: Vec<Entry>, needle: &str) -> Vec<Entry> {
+pub(crate) fn named_first(mut matches: Vec<Entry>, needle: &str) -> Vec<Entry> {
     if let Some(at) = matches.iter().position(|entry| entry.name == needle) {
         let named = matches.remove(at);
         matches.insert(0, named);
@@ -809,19 +809,18 @@ impl SlashPopup {
 
     /// Whether `enter` takes the chosen row instead of sending the draft.
     ///
-    /// A skill address in the middle of the draft is not a line the resolver
-    /// reads, so `enter` always makes it a block, and an argument word that
-    /// needs a value after it is taken so the caret waits for that value; a
-    /// word whose value may be left out is sent like any other. Elsewhere
-    /// `enter` takes a row the draft has not spelled out yet, and sends a draft
-    /// that already names the chosen row.
+    /// An argument word that needs a value after it is taken so the caret
+    /// waits for that value; a word whose value may be left out is sent like
+    /// any other. Elsewhere, a skill address in the middle of the draft
+    /// included, `enter` takes a row the draft has not spelled out yet and
+    /// sends a draft that already names the chosen row: a send moves every
+    /// skill address to the start of the line, where the resolver reads it.
     pub fn enter_takes_row(&self) -> bool {
         let Some(entry) = self.selected_entry() else {
             return false;
         };
         let name = entry.name.as_str();
         match &self.token {
-            Some(token) if token.kind == crate::mentions::Kind::Skill => true,
             None if needs_value(entry) => true,
             _ => Some(name) != self.needle(),
         }

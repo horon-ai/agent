@@ -777,9 +777,10 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // the transcript's expense: three rows of conversation stay readable on a
     // short terminal, and a taller draft scrolls inside its own pane.
     let marker_width = symbols.prompt_marker_width();
-    // Every row spends the marker and the gap after it. The draft's blocks sit
-    // after that on its first line only, as spans ahead of the text, cut to
-    // half the row so the line keeps room for the text.
+    // Every row spends the marker and the gap after it. The draft's image
+    // blocks sit after that on its first line only, as spans ahead of the text,
+    // cut to half the row so the line keeps room for the text; a skill block is
+    // drawn inside the text, where its address sits.
     let lead_width = marker_width.saturating_add(1);
     let text_width = frame.area().width.saturating_sub(lead_width);
     let chips = app.attachments.chip_spans(text_width / 2);
@@ -983,9 +984,11 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         },
         &view,
     );
-    // One row per visible line of the draft, the blocks on its first line.
-    // The ghost suffix was checked against the exact draft before this frame,
-    // so what is drawn is a suffix of the text already on screen.
+    // One row per visible line of the draft, the image blocks on its first
+    // line and each skill block where its address sits. The ghost suffix was
+    // checked against the exact draft before this frame, so what is drawn is
+    // a suffix of the text already on screen.
+    app.skill_blocks.refresh(&app.input, &app.commands, &view);
     let marker = dock::prompt_marker(symbols.prompt_marker);
     let look = dock::DraftLook {
         marker: &marker,
@@ -994,6 +997,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         chips: &chips,
         first_lead,
         ghost: app.ghost_suffix(),
+        skills: app.skill_blocks.ranges(),
     };
     frame.render_widget(Paragraph::new(dock::draft_lines(&view, &look, theme)), input_area);
     if let Some(hint) = hint {
