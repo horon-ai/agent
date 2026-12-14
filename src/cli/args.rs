@@ -393,6 +393,32 @@ pub(crate) enum Command {
         source_binary: Option<std::path::PathBuf>,
     },
 
+    /// Check what Horon needs on this machine and install the missing packages
+    ///
+    /// Reports the interactive client, a model provider, git, Python 3.10+ for
+    /// `eval`, the Linux clipboard reader, and language servers for `lsp`.
+    /// Missing system packages are installed with the platform package manager
+    /// (Homebrew, apt-get, dnf, pacman, zypper, apk, pkg, winget or Scoop)
+    /// after one confirmation. The installers run it after a first interactive
+    /// install; `HORON_NO_SETUP=1` stops that.
+    Setup {
+        /// Report only and install nothing; exit 1 when a required item is missing
+        #[arg(long, conflicts_with = "yes")]
+        check: bool,
+
+        /// Install the missing packages without asking
+        #[arg(long)]
+        yes: bool,
+
+        /// Also install language servers for the `lsp` tool
+        #[arg(long)]
+        lsp: bool,
+
+        /// Emit the report as JSON and install nothing
+        #[arg(long, conflicts_with = "yes")]
+        json: bool,
+    },
+
     /// Show build/version information in human or JSON form
     Version {
         /// Emit JSON instead of plain text

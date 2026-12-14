@@ -111,7 +111,7 @@ pub(crate) fn decide_for_process() -> Handoff {
 /// directory a source install left without one, falls back to the client of
 /// the installed `current` and `stable` channels and then to the `horon-tui`
 /// on `PATH`, so bare `horon` still opens the client.
-fn locate_tui() -> Option<PathBuf> {
+pub(crate) fn locate_tui() -> Option<PathBuf> {
     let beside = match std::env::current_exe() {
         Ok(exe) => sibling_tui(Some(&exe)).or_else(|| match std::fs::canonicalize(&exe) {
             Ok(real) => sibling_tui(Some(&real)),

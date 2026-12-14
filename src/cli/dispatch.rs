@@ -258,7 +258,7 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             unreachable!("handled by startup")
         }
         Some(Command::Changelog { .. }) => unreachable!("handled by startup"),
-        Some(Command::Agents | Command::Images(_)) => unreachable!("handled by startup"),
+        Some(Command::Agents | Command::Images(_) | Command::Setup { .. }) => unreachable!("handled by startup"),
         Some(Command::Version { json }) => {
             commands::run_version_command(json)?;
         }
@@ -575,6 +575,13 @@ async fn run_default_command(args: Args) -> Result<()> {
     }
     startup_profile::mark("crash_resume_hint");
 
+    // A home that was never set up and has no provider runs `horon setup` once
+    // here, so an install that did not run it (npm, a container, a copied
+    // binary) still checks git, Python and the clipboard reader first.
+    if args.resume.is_none() && args.goal.is_none() {
+        super::startup::setup::maybe_run_on_first_launch();
+    }
+    startup_profile::mark("first_launch_setup");
     startup_profile::mark("client_mode_start");
     let handoff = super::tui_handoff::decide_for_process();
     if !matches!(handoff, super::tui_handoff::Handoff::Exec(_)) {

@@ -15,6 +15,7 @@ mod changelog;
 mod completions;
 mod images;
 mod provider_status;
+pub(crate) mod setup;
 mod stream_rule_preview;
 mod tokens;
 
@@ -96,6 +97,15 @@ fn offline_command(args: &Args) -> Option<Result<()>> {
         }
         Some(Command::Images(images)) => Some(images::run(images)),
         Some(Command::Provider(ProviderCommand::Status { json })) => Some(provider_status::run(*json)),
+        Some(Command::Setup { .. }) if args.ssh.is_some() => {
+            Some(Err(anyhow::anyhow!("setup runs locally without --ssh")))
+        }
+        Some(Command::Setup { check, yes, lsp, json }) => Some(setup::run(setup::SetupOptions {
+            check: *check,
+            yes: *yes,
+            lsp: *lsp,
+            json: *json,
+        })),
         _ => None,
     }
 }
