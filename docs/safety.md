@@ -51,4 +51,4 @@ Project-local MCP configuration does not run until its digest is trusted (`--tru
 
 ## Crash bundles
 
-`[features] crash_bundles = true` (default) saves a local bundle when the agent crashes, for a bug report; nothing is uploaded.
+`[features] crash_bundles = true` (default) saves a local bundle when the agent crashes, for a bug report; nothing is uploaded. On or off, a panic after startup also leaves a redacted `PANIC` line in the error log under `<home>/logs/errors/` ([troubleshooting.md](troubleshooting.md)).
