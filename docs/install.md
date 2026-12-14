@@ -49,7 +49,7 @@ Release assets cover Linux (x86_64, aarch64), macOS (aarch64, x86_64), Windows (
 | Not on a terminal | Nothing is installed; `horon setup --yes` installs without asking |
 | Language servers | Asked separately (default no); `--lsp` installs them |
 | `--check` / `--json` | Report only; exit `1` when a required item is missing |
-| First bare `horon` on a terminal | Runs setup once when `$HORON_HOME/setup.json` is absent and no provider is configured, which covers npm and copied binaries. The marker is written first, so an interrupted run is not offered again, and a home with a provider is only marked. `HORON_NO_SETUP=1`, `HORON_NO_TUI`, `--resume`, `--goal` and a hosted process skip it |
+| First bare `horon` on a terminal | Runs setup once when `$HORON_HOME/setup.json` is absent and no provider is configured, which covers npm and copied binaries. The marker is written first, so an interrupted run is not offered again. A home whose `config.toml` already names a `[providers.<name>]` profile goes straight to the client, even before its credential is entered. `HORON_NO_SETUP=1`, `HORON_NO_TUI`, `--resume`, `--goal` and a hosted process skip it |
 
 Every run writes `$HORON_HOME/setup.json`; delete it to have the installer or the first launch run setup again.
 

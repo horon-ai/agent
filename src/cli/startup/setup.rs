@@ -286,16 +286,22 @@ struct FirstLaunch {
     disabled_by_env: bool,
     hosted: bool,
     marker_exists: bool,
+    /// `config.toml` names at least one `[providers.<name>]` profile. Its
+    /// credential may still come from the client's login flow, so a
+    /// configured profile is a home someone already set up.
+    provider_configured: bool,
     stdin_is_terminal: bool,
     stdout_is_terminal: bool,
 }
 
-/// Whether the first launch should look further (provider state), on facts
-/// that cost no more than an environment read and one file stat.
+/// Whether the first launch should look further (provider credentials), on
+/// facts that cost no more than an environment read, the loaded config and
+/// one file stat.
 fn first_launch_may_run(facts: FirstLaunch) -> bool {
     !facts.disabled_by_env
         && !facts.hosted
         && !facts.marker_exists
+        && !facts.provider_configured
         && facts.stdin_is_terminal
         && facts.stdout_is_terminal
 }
@@ -333,6 +339,7 @@ pub(crate) fn maybe_run_on_first_launch() {
             || std::env::var_os(crate::cli::tui_handoff::DISABLE_ENV).is_some(),
         hosted: std::env::var_os("HORON_AGENT_HOSTING_MODE").is_some(),
         marker_exists,
+        provider_configured: !crate::config::config().providers.is_empty(),
         stdin_is_terminal: io::stdin().is_terminal(),
         stdout_is_terminal: io::stdout().is_terminal(),
     };
@@ -1017,6 +1024,7 @@ mod tests {
             disabled_by_env: false,
             hosted: false,
             marker_exists: false,
+            provider_configured: false,
             stdin_is_terminal: true,
             stdout_is_terminal: true,
         };
@@ -1028,6 +1036,12 @@ mod tests {
         assert!(!first_launch_may_run(FirstLaunch { hosted: true, ..fresh }));
         assert!(!first_launch_may_run(FirstLaunch {
             marker_exists: true,
+            ..fresh
+        }));
+        // A home with a provider profile goes straight to the client even
+        // before its credential is entered.
+        assert!(!first_launch_may_run(FirstLaunch {
+            provider_configured: true,
             ..fresh
         }));
         assert!(!first_launch_may_run(FirstLaunch {
