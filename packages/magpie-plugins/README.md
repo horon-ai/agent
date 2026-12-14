@@ -9,11 +9,17 @@ one plugin package in the shape of
 | --- | --- | --- |
 | [`agent-horon`](agent-horon/) | agent | Horon on magpie's Agents page: pick its model there, and give it the Library's instructions, MCP servers and skills |
 
-Add one from this checkout:
+Add Horon in magpie by typing `github:horon-ai/magpie-horon-agent` into Plugins
+→ "Have one in mind?", or from a terminal:
 
 ```sh
-magpie plugin add ./packages/magpie-plugins/agent-horon
+magpie plugin add github:horon-ai/magpie-horon-agent
 ```
+
+magpie installs a plugin from a repository's root only, so
+`.github/workflows/magpie-plugin-mirror.yml` copies `agent-horon` to the root of
+[horon-ai/magpie-horon-agent](https://github.com/horon-ai/magpie-horon-agent) on
+every `dev` push that changes it. Edit the plugin here, never in the mirror.
 
 Test them all with [Bun](https://bun.sh):
 

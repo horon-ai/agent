@@ -277,7 +277,7 @@ python3 scripts/ci/check_headless_graph.py
 |`.github/workflows/`, `scripts/ci/classify_changes.py`, `scripts/release/`|위 "변경 유형별 CI 게이트"와 "릴리스와 브랜치 동기화", `packages/docs-site/reference/release/`, `packages/docs-site/images/reference/diagram/08-branch-release-flow.svg`|
 |`scripts/perf/`, `benchmark*.yml`, `scripts/perf/structural_budget.json`|`packages/docs-site/reference/performance/benchmark.mdx`, `packages/docs-site/reference/performance/memory.mdx`|
 |`packages/npm/`, `publish-*.yml`|`packages/docs-site/reference/release/npm.mdx`, `packages/docs-site/reference/release/install.mdx`|
-|`packages/magpie-plugins/`|그 안의 `README.md`, `packages/docs-site/reference/provider/integrations.mdx`, `docs/providers.md`|
+|`packages/magpie-plugins/`, `magpie-plugin-mirror.yml`|그 안의 `README.md`, `packages/docs-site/reference/provider/integrations.mdx`, `docs/providers.md`|
 |"기본값을 유지해야 하는 설정"의 값|그 표와 해당 설정을 설명하는 페이지|
 
 영역마다 `docs/`에 에이전트용 페이지도 있다(`docs/README.md` 목차가 이름을 적는다). 사용자에게 보이는 변경은 그 페이지도 고친다. 같은 규칙이 `README.md`, 이 파일, `packages/docs-site`의 손으로 쓴 가이드에도 적용된다. 문서 수정이 필요 없는 코드 PR은 본문에 그 이유를 적는다.

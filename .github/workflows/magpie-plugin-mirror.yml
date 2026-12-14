@@ -1,0 +1,76 @@
+name: Magpie plugin mirror
+
+# packages/magpie-plugins/agent-horon is the source of Horon's magpie agent
+# plugin. magpie installs a plugin from GitHub only when its package.json sits
+# at a repository's root (`github:owner/repo`, no sub-folder), so every push to
+# `dev` that changes the plugin copies it to the root of
+# horon-ai/magpie-horon-agent, which users add in magpie as
+# `github:horon-ai/magpie-horon-agent`. That repository carries the
+# `magpie-plugin` topic, so magpie's Discover lists it too.
+#
+# GITHUB_TOKEN cannot write to another repository, so the push uses a Horon AI
+# Bot installation token scoped to the mirror alone.
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - packages/magpie-plugins/agent-horon/**
+      - LICENSE
+      - .github/workflows/magpie-plugin-mirror.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: magpie-plugin-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Mirror agent-horon
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Mint the Horon AI Bot token
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: Iv23liRwbQXSlHeH7UnM # github.com/apps/horon-ai-bot
+          private-key: ${{ secrets.HORON_AI_BOT_PRIVATE_KEY }}
+          owner: horon-ai
+          repositories: magpie-horon-agent
+          permission-contents: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: horon-ai/magpie-horon-agent
+          path: mirror
+          token: ${{ steps.bot.outputs.token }}
+
+      # The mirror holds what magpie loads and nothing else: the tests stay
+      # here, where CI runs them.
+      - name: Copy the plugin and push it
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=packages/magpie-plugins/agent-horon
+          find mirror -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp "$src/package.json" "$src/horon.agent.js" "$src/README.md" LICENSE mirror/
+          cd mirror
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The mirror already matches ${GITHUB_SHA::9}."
+            exit 0
+          fi
+          git config user.name "horon-ai-bot[bot]"
+          git config user.email "353694987+horon-ai-bot[bot]@users.noreply.github.com"
+          git commit --quiet \
+            -m "sync: agent-horon from horon-ai/agent@${GITHUB_SHA::9}" \
+            -m "Source: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}/packages/magpie-plugins/agent-horon"
+          git push --quiet origin HEAD

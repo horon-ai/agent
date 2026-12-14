@@ -1,17 +1,32 @@
-# @horon-ai/magpie-agent-horon
+# Horon for magpie
 
 Horon as a [magpie](https://usemagpie.ai) agent. magpie has no setup of its own
 for Horon; with this plugin Horon is on magpie's Agents page like the agents
 magpie ships with: pick one of magpie's models in its row, and tick Horon for
 the Library's instructions, MCP servers and skills.
 
-```sh
-magpie plugin add ./packages/magpie-plugins/agent-horon   # a folder is loaded where it is
-magpie horon group/my-plans                                # or pick it on the Agents page
+## Install
+
+In magpie, open Plugins and type this into "Have one in mind?", then Install:
+
+```text
+github:horon-ai/magpie-horon-agent
 ```
 
-The package is not on npm yet, so add it from a checkout of this repository.
-Keep that folder: magpie loads the plugin from it.
+Or from a terminal:
+
+```sh
+magpie plugin add github:horon-ai/magpie-horon-agent
+magpie horon group/my-plans        # or pick the model on the Agents page
+magpie plugin rm horon             # to take it out again
+```
+
+The plugin is listed as Horon. It also shows under Plugins → Discover →
+Unofficial, on GitHub. The source lives in
+[horon-ai/agent](https://github.com/horon-ai/agent/tree/dev/packages/magpie-plugins/agent-horon);
+[horon-ai/magpie-horon-agent](https://github.com/horon-ai/magpie-horon-agent)
+is a copy that every change on `dev` updates, because magpie installs a plugin
+from a repository's root only.
 
 ## What magpie writes
 

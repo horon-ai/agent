@@ -365,3 +365,13 @@ value and restores it when Horon is switched off. The `library` declaration send
 sticky rule, `crates/base/src/rules/sources.rs`), MCP servers to
 `~/.horon/mcp.json` in the `mcpServers` shape, and skills to `~/.horon/skills`.
 The plugin's tests run with `bun test` in the `TypeScript SDK` CI job.
+
+magpie installs a plugin from GitHub only from a repository's root
+(`github:owner/repo`), so `.github/workflows/magpie-plugin-mirror.yml` copies
+`package.json`, `horon.agent.js`, `README.md` and `LICENSE` to the root of
+`horon-ai/magpie-horon-agent` on every `dev` push that changes the plugin, with
+a Horon AI Bot token scoped to that repository. Users add
+`github:horon-ai/magpie-horon-agent`; the package is `@horon-ai/agent-horon`,
+so magpie's short name for it is `horon` (`magpie plugin rm horon`), and its
+`magpie.name` shows it as Horon. The mirror's `magpie-plugin` topic lists it
+under magpie's Discover → Unofficial.

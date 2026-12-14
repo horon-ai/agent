@@ -87,10 +87,10 @@ Effort maps per wire: `reasoning_effort` (Chat Completions), `reasoning.effort` 
 
 ## Through magpie
 
-[magpie](https://usemagpie.ai) pools subscriptions and keys behind one local gateway. Its agent plugin in this repository, `packages/magpie-plugins/agent-horon`, puts Horon on magpie's Agents page:
+[magpie](https://usemagpie.ai) pools subscriptions and keys behind one local gateway. The Horon agent plugin puts Horon on magpie's Agents page. Type `github:horon-ai/magpie-horon-agent` into magpie's Plugins → "Have one in mind?", or:
 
 ```sh
-magpie plugin add ./packages/magpie-plugins/agent-horon
+magpie plugin add github:horon-ai/magpie-horon-agent
 magpie horon <provider/model>
 ```
 

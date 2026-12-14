@@ -355,3 +355,12 @@ magpie는 각 키의 이전 값을 보관했다가 Horon 연결을 끄면 되돌
 `~/.horon/RULES.md`(항상 적용되는 규칙, `crates/base/src/rules/sources.rs`)로, MCP
 서버를 `mcpServers` 형식의 `~/.horon/mcp.json`으로, 스킬을 `~/.horon/skills`로
 보낸다. 플러그인 테스트는 CI의 `TypeScript SDK` 작업에서 `bun test`로 돈다.
+
+magpie는 GitHub에서 플러그인을 저장소 맨 위(`github:owner/repo`)에서만 설치하므로,
+`.github/workflows/magpie-plugin-mirror.yml`이 플러그인이 바뀐 `dev` 푸시마다
+`package.json`, `horon.agent.js`, `README.md`, `LICENSE`를
+`horon-ai/magpie-horon-agent`의 맨 위로 복사한다. 이때 그 저장소에만 쓸 수 있는
+Horon AI Bot 토큰을 쓴다. 사용자는 `github:horon-ai/magpie-horon-agent`를 넣어
+설치한다. 패키지 이름이 `@horon-ai/agent-horon`이라 magpie의 짧은 이름은
+`horon`(`magpie plugin rm horon`)이고, `magpie.name`으로 Horon이라 표시된다.
+복사본 저장소의 `magpie-plugin` 주제 덕분에 magpie 둘러보기 → 비공식 목록에도 나온다.

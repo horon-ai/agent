@@ -684,7 +684,7 @@ still states the old behaviour. To find the pages:
 |`.github/workflows/`, `scripts/ci/classify_changes.py`, `scripts/release/`|"CI gates by change type" and "Release and branch sync" above, `packages/docs-site/reference/release/`, `packages/docs-site/images/reference/diagram/08-branch-release-flow.svg`|
 |`scripts/perf/`, `benchmark*.yml`, `scripts/perf/structural_budget.json`|`packages/docs-site/reference/performance/benchmark.mdx`, `packages/docs-site/reference/performance/memory.mdx`|
 |`packages/npm/`, `publish-*.yml`|`packages/docs-site/reference/release/npm.mdx`, `packages/docs-site/reference/release/install.mdx`|
-|`packages/magpie-plugins/`|its `README.md` files, `packages/docs-site/reference/provider/integrations.mdx`, `docs/providers.md`|
+|`packages/magpie-plugins/`, `magpie-plugin-mirror.yml`|its `README.md` files, `packages/docs-site/reference/provider/integrations.mdx`, `docs/providers.md`|
 |a value in "Configuration that must keep its default"|that table and the page that documents the setting|
 
 Each area also has an agent-facing page in `docs/` (the index in
