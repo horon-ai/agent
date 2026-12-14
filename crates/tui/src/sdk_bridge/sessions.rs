@@ -6,13 +6,35 @@
 //! one answer out. None of it touches the UI queue, so a caller only has to
 //! decide what a failure means for the client.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use horon_agent_sdk::api::ApiEvent;
 use horon_agent_sdk::{ConnectOptions, Error, ErrorKind, EventStream, HistoryMessage, HoronAgentClient, SessionInfo};
 
 use super::{AttachedSession, ForkRow, Incoming, cut, detail, runtime};
+
+/// What to tell the user when the first connection fails.
+pub(super) fn explain_connect(error: &Error, socket: &Path) -> String {
+    match &error.kind {
+        ErrorKind::ConnectFailed { path, cause } => {
+            let where_ = path.as_deref().unwrap_or(socket).display();
+            format!("no harness answered at {where_}. Start the daemon (horon-agent serve) and try again. {cause}")
+        }
+        ErrorKind::UnsupportedVersion {
+            client_major,
+            server_major,
+            ..
+        } => match server_major {
+            Some(server) => format!(
+                "this UI speaks protocol v{client_major} but the running daemon speaks v{server}. \
+                 Update the daemon and the UI to the same release."
+            ),
+            None => format!("the daemon did not complete the v{client_major} handshake. Restart it and try again."),
+        },
+        _ => format!("cannot reach the harness: {error}"),
+    }
+}
 
 type InitialAttach = Option<(AttachedSession, Option<String>)>;
 

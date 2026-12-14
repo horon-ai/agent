@@ -10,7 +10,7 @@
 //! it maps a [`Command`] to the SDK call of the same name and forwards
 //! [`ApiEvent`]s unchanged.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
@@ -222,7 +222,7 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
     // of its own, because one connection gets one session from its first
     // create.
     let dial = sessions::Dial::of(&options);
-    let client = HoronAgentClient::connect(options).map_err(|error| explain_connect(&error, &socket))?;
+    let client = HoronAgentClient::connect(options).map_err(|error| sessions::explain_connect(&error, &socket))?;
     // Subscribed before the request, because the identity event (provider,
     // model, reasoning effort) is published while the request is in flight: the
     // daemon answers a create's catalog probe, and a stream opened after the
@@ -265,28 +265,6 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
         local,
         scope: socket.display().to_string(),
     })
-}
-
-/// What to tell the user when the first connection fails.
-fn explain_connect(error: &Error, socket: &Path) -> String {
-    match &error.kind {
-        ErrorKind::ConnectFailed { path, cause } => {
-            let where_ = path.as_deref().unwrap_or(socket).display();
-            format!("no harness answered at {where_}. Start the daemon (horon-agent serve) and try again. {cause}")
-        }
-        ErrorKind::UnsupportedVersion {
-            client_major,
-            server_major,
-            ..
-        } => match server_major {
-            Some(server) => format!(
-                "this UI speaks protocol v{client_major} but the running daemon speaks v{server}. \
-                 Update the daemon and the UI to the same release."
-            ),
-            None => format!("the daemon did not complete the v{client_major} handshake. Restart it and try again."),
-        },
-        _ => format!("cannot reach the harness: {error}"),
-    }
 }
 
 /// The bridge thread: alternate between pumping events and reading commands.
