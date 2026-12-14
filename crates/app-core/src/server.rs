@@ -59,7 +59,7 @@ pub mod foreground_state;
 mod headless;
 pub mod hosted_tenant;
 mod idle_hibernation;
-mod irc;
+pub(crate) mod irc;
 mod lifecycle;
 mod live_turn;
 /// The package command listing and dispatch the daemon's runtime-command path

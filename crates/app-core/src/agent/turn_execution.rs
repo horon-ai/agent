@@ -54,6 +54,9 @@ impl Agent {
             }],
             None,
         );
+        if !user_message.trim_start().starts_with("<irc ") {
+            crate::server::irc::note_user_attended(&self.session.id);
+        }
         if !user_message.trim().is_empty() {
             self.begin_model_usage_turn(&input_id);
         }
@@ -171,6 +174,9 @@ impl Agent {
         self.announce_late_mcp_tools().await;
         self.announce_late_skills();
         let stored_as_user = display_role.is_none();
+        if stored_as_user && !continues_turn && !user_message.trim_start().starts_with("<irc ") {
+            crate::server::irc::note_user_attended(&self.session.id);
+        }
         let start_message_id = self.insert_user_context_message_with_display_role(
             &user_message,
             images,
@@ -218,6 +224,7 @@ impl Agent {
         self.settle_run_start(&run).await;
         self.note_turn_conversation_save(result.is_ok());
         self.finish_run(run.run_id(), cause).await;
+        crate::server::irc::schedule_stranded_irc_drain(&self.session.id, self.soft_interrupt_queue.clone());
         result
     }
 
@@ -1433,7 +1440,12 @@ impl Agent {
             self.disabled_tools.clone(),
         );
         super::consult::register_runtime_options(&self.session, &self.load_tiers);
-        crate::tool::bind_task_parent(&self.session, &self.provider, self.persistent_runtime);
+        crate::tool::bind_task_parent(
+            &self.session,
+            &self.provider,
+            self.persistent_runtime,
+            &self.soft_interrupt_queue,
+        );
         // A restored session resolves its MCP fixed surface from the registry and
         // configuration it is attached to now, so the previous decision does not
         // carry over. A conversation reset keeps it: the session and its tool

@@ -430,5 +430,6 @@ fn title(command: RuntimeCommand) -> &'static str {
         RuntimeCommand::PackageCommands => "package commands",
         RuntimeCommand::PackageCommand => "package command",
         RuntimeCommand::Resources => "tool resources",
+        RuntimeCommand::Irc => "IRC",
     }
 }

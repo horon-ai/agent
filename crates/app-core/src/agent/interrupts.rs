@@ -517,6 +517,10 @@ impl Agent {
         self.soft_interrupt_queue.clone()
     }
 
+    pub(crate) fn set_soft_interrupt_queue(&mut self, queue: SoftInterruptQueue) {
+        self.soft_interrupt_queue = queue;
+    }
+
     /// Push a message the durable layer already accepted.
     ///
     /// Callers that go through the durable input store hand the accepted message

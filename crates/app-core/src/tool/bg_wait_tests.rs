@@ -226,6 +226,8 @@ fn wait_tool_messages_wakes_on_irc_message() {
                 reply_to: None,
                 progress: false,
                 wake_relay: false,
+                nonce: None,
+                hop: 0,
             })
             .await
             .expect("buffer one message");

@@ -79,13 +79,15 @@ pub(super) fn spawn_ask_forwarder(
             // the call id goes out immediately before the question itself and on
             // the same connection. A v1 connection receives no such event, which
             // is what keeps its byte stream unchanged.
-            crate::tool::acp_session::send_v2(
-                &prompt.session_id,
-                ServerEvent::AskToolCall {
-                    request_id: ask_id.clone(),
-                    tool_call_id: prompt.tool_call_id,
-                },
-            );
+            if !prompt.tool_call_id.is_empty() {
+                crate::tool::acp_session::send_v2(
+                    &prompt.session_id,
+                    ServerEvent::AskToolCall {
+                        request_id: ask_id.clone(),
+                        tool_call_id: prompt.tool_call_id,
+                    },
+                );
+            }
             reply(
                 &client_event_tx,
                 ServerEvent::AskRequested {

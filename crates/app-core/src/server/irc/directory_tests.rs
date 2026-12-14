@@ -60,6 +60,8 @@ async fn unknown_target_fails_without_mailbox() {
             reply_to: None,
             progress: false,
             wake_relay: false,
+            nonce: None,
+            hop: 0,
         })
         .await
         .expect_err("an unknown target must fail");
@@ -79,29 +81,62 @@ async fn child_broadcast_is_rejected() {
     let error = directory
         .broadcast_targets("child")
         .await
-        .err()
-        .expect("a child session must not broadcast");
+        .expect_err("a child session must not broadcast");
     assert_eq!(error, "only a root session can broadcast");
 }
 
 #[tokio::test]
-async fn other_swarm_target_is_not_visible() {
+async fn other_swarm_target_is_external_and_requires_consent() {
+    let _env = TestEnv::new("");
+    super::consent::registry().clear_for_tests();
     let fixture = fixture_with_swarm().await;
     let directory = fixture.directory();
 
-    let error = directory
+    let by_handle = directory
         .resolve("root", "wolf")
         .await
-        .err()
-        .expect("a peer in another swarm is not visible");
-    assert_eq!(error, "agent \"wolf\" is not visible to this session");
+        .expect("a peer in another swarm resolves as an external endpoint");
+    assert_eq!(by_handle.id.as_ref(), "other");
+    assert!(by_handle.external, "other-swarm peer must be marked external");
 
-    let error = directory
+    let by_id = directory
         .resolve("root", "other")
         .await
-        .err()
-        .expect("a session in another swarm is not visible");
-    assert_eq!(error, "agent \"other\" is not visible to this session");
+        .expect("a session in another swarm resolves as an external endpoint");
+    assert!(by_id.external);
+
+    // Internal roster excludes external sessions; external_roster surfaces them separately.
+    let internal_ids: Vec<String> = directory
+        .roster("root")
+        .await
+        .into_iter()
+        .map(|ep| ep.id.to_string())
+        .collect();
+    assert!(!internal_ids.contains(&"other".to_string()));
+    let external = directory.external_roster("root").await;
+    assert_eq!(external.len(), 1);
+    assert_eq!(external[0].session_id.as_ref(), "other");
+    assert!(!external[0].allowed);
+
+    // Without user consent or an attached client, sending fails closed.
+    let bus = bus_over(&fixture);
+    let error = bus
+        .send(SendRequest {
+            from: Arc::from("root"),
+            to: "other".to_string(),
+            body: "hello external".to_string(),
+            reply_to: None,
+            progress: false,
+            wake_relay: false,
+            nonce: None,
+            hop: 0,
+        })
+        .await
+        .expect_err("external send without consent must fail closed");
+    assert!(
+        matches!(error, IrcError::Unauthorized { .. }),
+        "expected Unauthorized, got: {error}"
+    );
 }
 
 #[tokio::test]
@@ -119,12 +154,16 @@ async fn root_broadcast_reaches_descendants_only() {
             seq: 1,
             from: Arc::from("root"),
             to: Arc::from("child"),
+            from_handle: None,
+            from_workspace: None,
             body: Arc::from("hi"),
             ts_ms: 0,
             reply_to: None,
             broadcast: true,
             progress: false,
             wake_relay: false,
+            external: false,
+            hop: 0,
         },
         targets[0].handle.as_deref(),
     );

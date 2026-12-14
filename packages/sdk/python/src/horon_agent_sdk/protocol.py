@@ -120,6 +120,7 @@ RuntimeCommand: TypeAlias = Literal[
     "package_commands",
     "package_command",
     "resources",
+    "irc",
 ]
 
 PackageCommandKind: TypeAlias = Literal["template", "executable"]

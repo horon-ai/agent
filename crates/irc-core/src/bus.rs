@@ -1,6 +1,7 @@
-//! The mailbox bus: send, wait, inbox, and reply obligation tracking.
+//! The mailbox bus: send, wait, inbox, dedup, rate/loop guards, and reply
+//! obligation tracking.
 
-use crate::mailbox::{State, Waiter, record_mark};
+use crate::mailbox::{State, Waiter};
 use crate::message::{
     AgentId, Deliver, DeliverResult, Directory, Endpoint, IrcError, IrcLimits, IrcMessage, IrcStats, MessageId,
     Outcome, Receipt, SendReport, SendRequest, Unanswered, WaitFilter, WaitOutcome,
@@ -14,6 +15,8 @@ use tokio::sync::oneshot;
 
 /// How often a parked wait re-checks whether it can still be answered.
 const RECHECK: Duration = Duration::from_millis(500);
+/// Maximum preview characters passed to external-session consent prompts.
+const PREVIEW_MAX_CHARS: usize = 160;
 
 /// Process-local bus shared by every session in one daemon.
 pub struct IrcBus {
@@ -50,39 +53,222 @@ impl IrcBus {
 
     /// Fire-and-forget delivery to one target or, with `to = "all"`, to a broadcast set.
     pub async fn send(&self, req: SendRequest) -> Result<SendReport, IrcError> {
-        let body = req.body.trim();
-        if body.is_empty() {
+        let trimmed_len = req.body.trim().len();
+        if trimmed_len == 0 {
             return Err(IrcError::EmptyBody);
         }
-        let bytes = body.len();
-        if bytes > self.limits.max_body_bytes {
+        if trimmed_len > self.limits.max_body_bytes {
             return Err(IrcError::BodyTooLarge {
-                bytes,
+                bytes: trimmed_len,
                 max: self.limits.max_body_bytes,
             });
         }
+        let is_broadcast = req.to.strip_prefix("agent://").unwrap_or(&req.to) == "all";
+        if is_broadcast {
+            return self.send_broadcast(req).await;
+        }
+        self.send_direct(req).await
+    }
+
+    async fn send_direct(&self, req: SendRequest) -> Result<SendReport, IrcError> {
         let to = req.to.strip_prefix("agent://").unwrap_or(&req.to);
-        let broadcast = to == "all";
-        let targets = if broadcast {
-            if req.progress {
-                return Err(IrcError::ProgressBroadcast);
+        let body = req.body.trim();
+        if self.limits.max_auto_turns > 0 && req.hop > self.limits.max_auto_turns {
+            let mut state = self.lock();
+            state.stats.loop_blocked += 1;
+            return Err(IrcError::LoopLimitReached {
+                to: to.to_string(),
+                hop: req.hop,
+                max_hops: self.limits.max_auto_turns,
+            });
+        }
+
+        // Fast idempotency check before resolving/authorizing on retries carrying a nonce.
+        if let Some(nonce) = req.nonce.as_deref() {
+            let mut state = self.lock();
+            if let Some(cached) = state.find_nonce(req.from.as_ref(), nonce) {
+                state.stats.deduplicated += 1;
+                return Ok(cached);
             }
+        }
+
+        let target = self
+            .directory
+            .resolve(req.from.as_ref(), to)
+            .await
+            .map_err(IrcError::Directory)?;
+        if target.id == req.from {
+            return Err(IrcError::SelfSend);
+        }
+        if target.external {
+            let preview = preview_snippet(body, PREVIEW_MAX_CHARS);
             self.directory
-                .broadcast_targets(req.from.as_ref())
+                .authorize(req.from.as_ref(), &target, &preview)
                 .await
-                .map_err(IrcError::Directory)?
-        } else {
-            let target = self
-                .directory
-                .resolve(req.from.as_ref(), to)
-                .await
-                .map_err(IrcError::Directory)?;
-            if target.id == req.from {
-                return Err(IrcError::SelfSend);
-            }
-            vec![target]
+                .map_err(|error| IrcError::Unauthorized {
+                    to: target.id.to_string(),
+                    reason: error.to_string(),
+                })?;
+        }
+
+        let sender_meta = self.directory.sender_meta(req.from.as_ref());
+        let id = MessageId(self.next_id());
+        let seq = self.next_id();
+        let ts_ms = now_ms();
+        let message = IrcMessage {
+            id,
+            seq,
+            from: req.from,
+            to: Arc::clone(&target.id),
+            from_handle: sender_meta.handle,
+            from_workspace: sender_meta.workspace,
+            body: Arc::from(body),
+            ts_ms,
+            reply_to: req.reply_to,
+            broadcast: false,
+            progress: req.progress,
+            wake_relay: req.wake_relay,
+            external: target.external,
+            hop: req.hop,
         };
 
+        // Single-lock fast path: check nonce/rate, count stats, and attempt direct
+        // waiter handoff + mark recording all under one mutex acquisition.
+        let fast_report = {
+            let mut state = self.lock();
+            if let Some(nonce) = req.nonce.as_deref()
+                && let Some(cached) = state.find_nonce(message.from.as_ref(), nonce)
+            {
+                state.stats.deduplicated += 1;
+                return Ok(cached);
+            }
+            if !state.allow_pair_send(
+                &message.from,
+                &target.id,
+                self.limits.peer_rate_limit,
+                self.limits.peer_rate_window,
+            ) {
+                state.stats.rate_limited += 1;
+                return Err(IrcError::RateLimited {
+                    to: target.id.to_string(),
+                    limit: self.limits.peer_rate_limit,
+                    window_secs: self.limits.peer_rate_window.as_secs(),
+                });
+            }
+            state.stats.body_allocations += 1;
+            state.stats.sent += 1;
+            if state.deliver_to_waiter(&message) {
+                state.record_delivery_marks(&message, &target.id);
+                let report = SendReport {
+                    message_id: id,
+                    receipts: vec![Receipt {
+                        to: Arc::clone(&target.id),
+                        outcome: Outcome::Injected,
+                    }],
+                };
+                if let Some(nonce) = req.nonce.as_deref() {
+                    state.record_nonce(&message.from, nonce, &report);
+                }
+                Some(report)
+            } else {
+                None
+            }
+        };
+
+        if let Some(report) = fast_report {
+            return Ok(report);
+        }
+
+        let from_parent = target.parent.as_ref().is_some_and(|parent| *parent == message.from);
+        let outcome = match self.deliver.deliver(&target, &message, from_parent).await {
+            DeliverResult::Injected => Outcome::Injected,
+            DeliverResult::Woken => Outcome::Woken,
+            DeliverResult::Unavailable(reason) => {
+                self.forget(target.id.as_ref());
+                Outcome::Failed(reason)
+            }
+            DeliverResult::Errored(reason) => {
+                let mut state = self.lock();
+                // A receiver may have registered while this delivery was in
+                // flight. Waiters come first, so hand the message over instead
+                // of parking it in a mailbox that nobody polls.
+                if state.deliver_to_waiter(&message) {
+                    state.record_delivery_marks(&message, &target.id);
+                    let report = SendReport {
+                        message_id: id,
+                        receipts: vec![Receipt {
+                            to: Arc::clone(&target.id),
+                            outcome: Outcome::Injected,
+                        }],
+                    };
+                    if let Some(nonce) = req.nonce.as_deref() {
+                        state.record_nonce(&message.from, nonce, &report);
+                    }
+                    return Ok(report);
+                }
+                let cap = self.limits.mailbox_cap;
+                state.enqueue(message.clone(), cap);
+                let report = SendReport {
+                    message_id: id,
+                    receipts: vec![Receipt {
+                        to: Arc::clone(&target.id),
+                        outcome: Outcome::Failed(reason),
+                    }],
+                };
+                if let Some(nonce) = req.nonce.as_deref() {
+                    state.record_nonce(&message.from, nonce, &report);
+                }
+                return Ok(report);
+            }
+        };
+
+        let report = SendReport {
+            message_id: id,
+            receipts: vec![Receipt {
+                to: Arc::clone(&target.id),
+                outcome,
+            }],
+        };
+        if !matches!(report.receipts[0].outcome, Outcome::Failed(_)) || req.nonce.is_some() {
+            let mut state = self.lock();
+            if !matches!(report.receipts[0].outcome, Outcome::Failed(_)) {
+                state.record_delivery_marks(&message, &target.id);
+            }
+            if let Some(nonce) = req.nonce.as_deref() {
+                state.record_nonce(&message.from, nonce, &report);
+            }
+        }
+        Ok(report)
+    }
+
+    async fn send_broadcast(&self, req: SendRequest) -> Result<SendReport, IrcError> {
+        let body = req.body.trim();
+        if req.progress {
+            return Err(IrcError::ProgressBroadcast);
+        }
+        if self.limits.max_auto_turns > 0 && req.hop > self.limits.max_auto_turns {
+            let mut state = self.lock();
+            state.stats.loop_blocked += 1;
+            return Err(IrcError::LoopLimitReached {
+                to: "all".to_string(),
+                hop: req.hop,
+                max_hops: self.limits.max_auto_turns,
+            });
+        }
+        if let Some(nonce) = req.nonce.as_deref() {
+            let mut state = self.lock();
+            if let Some(cached) = state.find_nonce(req.from.as_ref(), nonce) {
+                state.stats.deduplicated += 1;
+                return Ok(cached);
+            }
+        }
+
+        let targets = self
+            .directory
+            .broadcast_targets(req.from.as_ref())
+            .await
+            .map_err(IrcError::Directory)?;
+        let sender_meta = self.directory.sender_meta(req.from.as_ref());
         let id = MessageId(self.next_id());
         let ts_ms = now_ms();
         let shared: Arc<str> = Arc::from(body);
@@ -98,50 +284,47 @@ impl IrcBus {
                 let message = IrcMessage {
                     id,
                     seq: self.next_id(),
-                    from: req.from.clone(),
-                    to: target.id.clone(),
+                    from: Arc::clone(&req.from),
+                    to: Arc::clone(&target.id),
+                    from_handle: sender_meta.handle.clone(),
+                    from_workspace: sender_meta.workspace.clone(),
                     body: Arc::clone(&shared),
                     ts_ms,
                     reply_to: req.reply_to,
-                    broadcast,
-                    progress: req.progress,
+                    broadcast: true,
+                    progress: false,
                     wake_relay: req.wake_relay,
+                    external: target.external,
+                    hop: req.hop,
                 };
                 (target, message)
             })
             .collect();
 
-        let receipts = if broadcast {
-            self.deliver_broadcast(legs).await
-        } else {
-            let mut receipts = Vec::with_capacity(legs.len());
-            for (target, message) in legs {
-                receipts.push(self.deliver_leg(&target, &message).await);
-            }
-            receipts
-        };
-
-        Ok(SendReport {
+        let receipts = self.deliver_broadcast(legs).await;
+        let report = SendReport {
             message_id: id,
             receipts,
-        })
+        };
+        if let Some(nonce) = req.nonce.as_deref() {
+            self.lock().record_nonce(&req.from, nonce, &report);
+        }
+        Ok(report)
     }
 
     async fn deliver_broadcast(&self, legs: Vec<(Endpoint, IrcMessage)>) -> Vec<Receipt> {
-        let inflight = Arc::new(AtomicU64::new(0));
-        let high_water = Arc::new(AtomicU64::new(0));
+        let inflight = AtomicU64::new(0);
+        let high_water = AtomicU64::new(0);
         let limit = self.limits.broadcast_concurrency.max(1);
+        let inflight_ref = &inflight;
+        let high_water_ref = &high_water;
         let mut receipts: Vec<Receipt> = stream::iter(legs)
-            .map(|(target, message)| {
-                let inflight = Arc::clone(&inflight);
-                let high_water = Arc::clone(&high_water);
-                async move {
-                    let current = inflight.fetch_add(1, Ordering::SeqCst) + 1;
-                    high_water.fetch_max(current, Ordering::SeqCst);
-                    let receipt = self.deliver_leg(&target, &message).await;
-                    inflight.fetch_sub(1, Ordering::SeqCst);
-                    receipt
-                }
+            .map(|(target, message)| async move {
+                let current = inflight_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                high_water_ref.fetch_max(current, Ordering::SeqCst);
+                let receipt = self.deliver_broadcast_leg(&target, &message).await;
+                inflight_ref.fetch_sub(1, Ordering::SeqCst);
+                receipt
             })
             .buffer_unordered(limit)
             .collect()
@@ -157,48 +340,26 @@ impl IrcBus {
         receipts
     }
 
-    /// Deliver one message to one target and record the outcome.
-    async fn deliver_leg(&self, target: &Endpoint, message: &IrcMessage) -> Receipt {
-        let outcome = self.hand_off(target, message).await;
-        if !matches!(outcome, Outcome::Failed(_)) {
-            let mut state = self.lock();
-            if message.progress {
-                record_mark(&mut state.last_progress, &message.from, &target.id, message.seq);
-            } else {
-                record_mark(&mut state.last_sent, &message.from, &target.id, message.seq);
-            }
-            if !message.broadcast && !message.wake_relay {
-                record_mark(&mut state.last_direct, &message.from, &target.id, message.seq);
-            }
-        }
-        Receipt {
-            to: target.id.clone(),
-            outcome,
-        }
-    }
-
-    async fn hand_off(&self, target: &Endpoint, message: &IrcMessage) -> Outcome {
-        // Take the waiter and hand the message over under one lock. A dropped
-        // `wait` recovers under the same lock, so either the hand-off happens
-        // first (the message is in the receiver) or the waiter is unregistered
-        // first (the delivery falls back to the session); the two cannot
-        // interleave and strand a message.
+    /// Deliver one broadcast leg to one target and record the outcome.
+    async fn deliver_broadcast_leg(&self, target: &Endpoint, message: &IrcMessage) -> Receipt {
         let handed = {
             let mut state = self.lock();
-            match state.take_matching_waiter(target.id.as_ref(), message) {
-                Some(waiter) => match waiter.tx.send(message.clone()) {
-                    Ok(()) => true,
-                    Err(_) => false,
-                },
-                None => false,
+            if state.deliver_to_waiter(message) {
+                state.record_delivery_marks(message, &target.id);
+                true
+            } else {
+                false
             }
         };
         if handed {
-            return Outcome::Injected;
+            return Receipt {
+                to: Arc::clone(&target.id),
+                outcome: Outcome::Injected,
+            };
         }
 
         let from_parent = target.parent.as_ref().is_some_and(|parent| *parent == message.from);
-        match self.deliver.deliver(target, message, from_parent).await {
+        let outcome = match self.deliver.deliver(target, message, from_parent).await {
             DeliverResult::Injected => Outcome::Injected,
             DeliverResult::Woken => Outcome::Woken,
             DeliverResult::Unavailable(reason) => {
@@ -207,16 +368,24 @@ impl IrcBus {
             }
             DeliverResult::Errored(reason) => {
                 let mut state = self.lock();
-                // A receiver may have registered while this delivery was in
-                // flight. Waiters come first, so hand the message over instead
-                // of parking it in a mailbox that nobody polls.
                 if state.deliver_to_waiter(message) {
-                    return Outcome::Injected;
+                    state.record_delivery_marks(message, &target.id);
+                    return Receipt {
+                        to: Arc::clone(&target.id),
+                        outcome: Outcome::Injected,
+                    };
                 }
                 let cap = self.limits.mailbox_cap;
                 state.enqueue(message.clone(), cap);
                 Outcome::Failed(reason)
             }
+        };
+        if !matches!(outcome, Outcome::Failed(_)) {
+            self.lock().record_delivery_marks(message, &target.id);
+        }
+        Receipt {
+            to: Arc::clone(&target.id),
+            outcome,
         }
     }
 
@@ -242,7 +411,8 @@ impl IrcBus {
         self.lock().unanswered_sends(from)
     }
 
-    /// Drop every trace of `agent`: mailbox, parked waiters, and reply marks.
+    /// Drop every trace of `agent`: mailbox, seen ids, nonce cache, pair rates,
+    /// parked waiters, and reply marks.
     pub fn forget(&self, agent: &str) {
         self.lock().forget(agent);
     }
@@ -268,38 +438,104 @@ impl IrcBus {
         cancel: impl Future<Output = ()>,
     ) -> WaitOutcome {
         let timeout = timeout.min(self.limits.wait_max);
-        let (waiter_id, rx, targets) = {
+        let mut filter = Some(filter);
+        // Fast single-lock path when `filter.from` is specified and already
+        // present in `unanswered_sends`, avoiding an extra lock and avoiding
+        // awaiting `directory.active_children` on the direct-reply hot path.
+        let registered = {
             let mut state = self.lock();
-            if let Some(message) = state.take_accepted(me, &filter) {
+            let active_filter = match filter.as_ref() {
+                Some(active_filter) => active_filter,
+                None => return WaitOutcome::NothingToWaitFor,
+            };
+            if let Some(message) = state.take_accepted(me, active_filter) {
                 return WaitOutcome::Message(message);
             }
-            let unanswered = state.unanswered_sends(me);
-            let targets: Vec<AgentId> = match filter.from.as_ref() {
-                Some(from) => unanswered
+            if let Some(from) = active_filter.from.as_ref() {
+                let targets: Vec<AgentId> = state
+                    .unanswered_sends(me)
                     .into_iter()
                     .filter(|send| send.to == *from)
                     .map(|send| send.to)
-                    .collect(),
-                None => unanswered.into_iter().map(|send| send.to).collect(),
-            };
-            if targets.is_empty() {
-                return WaitOutcome::NothingToWaitFor;
+                    .collect();
+                if !targets.is_empty() {
+                    if state.all_targets_wait_on(&targets, me) {
+                        return WaitOutcome::Unanswerable(targets);
+                    }
+                    let id = self.waiter_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                    let (tx, rx) = oneshot::channel();
+                    if let Some(owned_filter) = filter.take() {
+                        state.register_waiter(
+                            me,
+                            Waiter {
+                                id,
+                                filter: owned_filter,
+                                waits_on: targets.clone(),
+                                tx,
+                            },
+                        );
+                        Some((id, rx, targets))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
             }
-            if state.all_targets_wait_on(&targets, me) {
-                return WaitOutcome::Unanswerable(targets);
+        };
+
+        let (waiter_id, rx, targets) = match registered {
+            Some(found) => found,
+            None => {
+                let active_children = self.directory.active_children(me).await;
+                let mut state = self.lock();
+                let owned_filter = match filter.take() {
+                    Some(owned_filter) => owned_filter,
+                    None => return WaitOutcome::NothingToWaitFor,
+                };
+                if let Some(message) = state.take_accepted(me, &owned_filter) {
+                    return WaitOutcome::Message(message);
+                }
+                let unanswered = state.unanswered_sends(me);
+                let mut targets: Vec<AgentId> = match owned_filter.from.as_ref() {
+                    Some(from) => unanswered
+                        .into_iter()
+                        .filter(|send| send.to == *from)
+                        .map(|send| send.to)
+                        .collect(),
+                    None => unanswered.into_iter().map(|send| send.to).collect(),
+                };
+                for child in active_children {
+                    if let Some(from) = owned_filter.from.as_ref()
+                        && child != *from
+                    {
+                        continue;
+                    }
+                    if !targets.iter().any(|existing| existing == &child) {
+                        targets.push(child);
+                    }
+                }
+                if targets.is_empty() {
+                    return WaitOutcome::NothingToWaitFor;
+                }
+                if state.all_targets_wait_on(&targets, me) {
+                    return WaitOutcome::Unanswerable(targets);
+                }
+                let id = self.waiter_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                let (tx, rx) = oneshot::channel();
+                state.register_waiter(
+                    me,
+                    Waiter {
+                        id,
+                        filter: owned_filter,
+                        waits_on: targets.clone(),
+                        tx,
+                    },
+                );
+                (id, rx, targets)
             }
-            let id = self.waiter_counter.fetch_add(1, Ordering::Relaxed) + 1;
-            let (tx, rx) = oneshot::channel();
-            state.register_waiter(
-                me,
-                Waiter {
-                    id,
-                    filter,
-                    waits_on: targets.clone(),
-                    tx,
-                },
-            );
-            (id, rx, targets)
         };
         // From here on the waiter is registered, so any exit short of `settle`
         // or a received message must unregister it.
@@ -387,6 +623,10 @@ impl IrcBus {
             Err(_) => outcome,
         }
     }
+}
+
+fn preview_snippet(body: &str, max_chars: usize) -> String {
+    crate::envelope::sanitize_identity(body, max_chars)
 }
 
 /// Which event ended one parked iteration.

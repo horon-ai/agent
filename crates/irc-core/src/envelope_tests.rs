@@ -10,12 +10,16 @@ fn message(body: &str) -> IrcMessage {
         seq: 3,
         from: Arc::from("peer"),
         to: Arc::from("me"),
+        from_handle: None,
+        from_workspace: None,
         body: Arc::from(body),
         ts_ms: 0,
         reply_to: None,
         broadcast: false,
         progress: false,
         wake_relay: false,
+        external: false,
+        hop: 0,
     }
 }
 
@@ -63,4 +67,24 @@ fn envelope_omits_absent_attributes_and_escapes_values() {
     assert!(rendered.contains("progress=\"true\""));
     assert!(rendered.contains("broadcast=\"true\""));
     assert!(rendered.contains("wake_relay=\"true\""));
+}
+
+#[test]
+fn external_envelope_renders_origin_workspace_and_sanitizes_control_and_bidi() {
+    let mut external = message("hello external");
+    external.from_handle = Some(Arc::from("bad\u{202E}name\n\t\x07ok"));
+    external.from_workspace = Some(Arc::from("/repo/\u{2066}api\r\nproj"));
+    external.external = true;
+
+    let rendered = format_envelope(&external, None);
+    assert!(
+        rendered.contains("handle=\"badname ok\""),
+        "control and bidi chars must be stripped from handle: {rendered}"
+    );
+    assert!(rendered.contains("origin=\"external\""), "{rendered}");
+    assert!(
+        rendered.contains("workspace=\"/repo/api proj\""),
+        "workspace must be sanitized and included on external envelopes: {rendered}"
+    );
+    assert!(!rendered.contains('\u{202E}') && !rendered.contains('\u{2066}'));
 }

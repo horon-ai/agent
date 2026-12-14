@@ -26,7 +26,7 @@ pub use {
     gateway::GatewayConfig,
     harness_api::HarnessApiConfig,
     hosting::{HostingConfigError, HostingMode, HostingPolicy, HostingSection, MAX_TENANT_ID_LEN, TenantId},
-    irc::IrcConfig,
+    irc::{IrcConfig, IrcExternalPolicy},
     memory_backends::{
         AutoLearnConfig, HindsightBudget, HindsightConfig, HindsightRetainMode, HindsightScoping, LocalMemoriesConfig,
         MemoryBackendKind, MemoryBackendSelectionConfig, MnemopiConfig, MnemopiEmbeddingVariant, MnemopiLlmMode,

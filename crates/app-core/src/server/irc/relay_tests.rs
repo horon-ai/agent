@@ -63,6 +63,8 @@ async fn relay_is_skipped_when_target_already_replied() {
             reply_to: None,
             progress: false,
             wake_relay: false,
+            nonce: None,
+            hop: 0,
         })
         .await
         .expect("the direct answer should be accepted");
@@ -73,7 +75,9 @@ async fn relay_is_skipped_when_target_already_replied() {
     pending.lock().expect("pending lock").insert(Arc::from("target"), 1);
     let (tx, rx) = tokio::sync::oneshot::channel();
     let message = irc_message(90, 0, "sender", "target");
-    relay::spawn(rx, message, Arc::clone(&pending));
+    let hop_guard = super::hop::try_begin_auto_turn("target", 0, 8).expect("hop guard");
+    let wake_hop = hop_guard.hop();
+    relay::spawn(rx, message, Arc::clone(&pending), hop_guard, wake_hop);
     tx.send(Some("relayed answer".to_string()))
         .expect("relay receiver should be live");
 
@@ -121,6 +125,8 @@ async fn removed_session_is_forgotten() {
         reply_to: None,
         progress: false,
         wake_relay: false,
+        nonce: None,
+        hop: 0,
     })
     .await
     .expect("the offline session keeps the message");

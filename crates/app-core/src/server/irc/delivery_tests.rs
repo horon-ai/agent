@@ -58,6 +58,8 @@ async fn idle_target_is_woken_and_relay_reaches_sender() {
             reply_to: None,
             progress: false,
             wake_relay: false,
+            nonce: None,
+            hop: 0,
         })
         .await
         .expect("send should reach the idle target");
@@ -147,6 +149,8 @@ async fn envelope_handle_names_the_sender_not_the_target() {
             reply_to: None,
             progress: false,
             wake_relay: false,
+            nonce: None,
+            hop: 0,
         })
         .await
         .expect("send should reach the idle target");

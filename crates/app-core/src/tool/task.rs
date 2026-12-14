@@ -22,9 +22,15 @@ pub(super) struct Parent {
     persistent: bool,
     model: Option<String>,
     cache_root: Option<String>,
+    soft_interrupts: horon_agent_agent_runtime::SoftInterruptQueue,
 }
 
-pub(crate) fn bind_task_parent(session: &Session, provider: &Arc<dyn Provider>, persistent: bool) {
+pub(crate) fn bind_task_parent(
+    session: &Session,
+    provider: &Arc<dyn Provider>,
+    persistent: bool,
+    soft_interrupts: &horon_agent_agent_runtime::SoftInterruptQueue,
+) {
     let mut policies = session_policy::SESSION_TOOL_POLICIES
         .write()
         .unwrap_or_else(|error| error.into_inner());
@@ -34,6 +40,7 @@ pub(crate) fn bind_task_parent(session: &Session, provider: &Arc<dyn Provider>, 
             persistent,
             model: session.subagent_model.clone(),
             cache_root: session.cache_root_id.clone(),
+            soft_interrupts: soft_interrupts.clone(),
         });
     }
 }
@@ -54,6 +61,7 @@ struct Assignment {
 }
 
 struct Prepared {
+    name: String,
     label: String,
     prompt: String,
     role: Option<AgentDefinition>,
@@ -79,6 +87,7 @@ const CHILD_TOOLS: &[&str] = &[
     "redo",
     "context_notes",
     "manage_skill",
+    "irc",
 ];
 
 fn grants(tools: Option<&[String]>, name: &str) -> bool {
@@ -125,6 +134,7 @@ impl Assignment {
             .collect();
         Ok(Prepared {
             label: format!("task: {name}"),
+            name,
             prompt: self.task,
             role,
             allowed,
@@ -195,10 +205,11 @@ impl Tool for TaskTool {
             .iter()
             .copied()
             .filter(|name| {
-                policy
-                    .allowed_tools
-                    .as_ref()
-                    .is_none_or(|allowed| registry.tool_is_allowed(allowed, name))
+                (*name != crate::config::IRC_TOOL || settings.tools.irc)
+                    && policy
+                        .allowed_tools
+                        .as_ref()
+                        .is_none_or(|allowed| registry.tool_is_allowed(allowed, name))
                     && !registry.tool_is_disabled(&policy.disabled_tools, name)
                     && policy
                         .load_tiers
@@ -224,6 +235,7 @@ impl Tool for TaskTool {
         let provider = parent.provider.upgrade().context("The parent provider has closed")?;
         let launch = Arc::new(worker::Launch {
             parent: ctx.session_id.clone(),
+            parent_soft_interrupts: parent.soft_interrupts.clone(),
             provider,
             registry,
             model: parent.model.clone(),
@@ -234,11 +246,15 @@ impl Tool for TaskTool {
             slots: self.slots.clone(),
             memory_only: policy.memory_only,
         });
-        let children = prepared.into_iter().map(|plan| Child::new(plan, Arc::clone(&launch)));
+        let children: Vec<Child> = prepared
+            .into_iter()
+            .map(|plan| Child::new(plan, Arc::clone(&launch)))
+            .collect();
         let rows = if detached {
             let mut rows = Vec::with_capacity(children.len());
             for child in children {
                 let label = child.label().to_owned();
+                let handle = child.handle().map(str::to_owned);
                 let session_id = child.session_id().to_owned();
                 let (start, ready) = oneshot::channel::<String>();
                 let job = background::global()
@@ -268,7 +284,7 @@ impl Tool for TaskTool {
                             continue;
                         }
                         rows.push(
-                            json!({"name":label, "task_id":job.task_id, "session_id":session_id, "status":"started"}),
+                            json!({"name":label, "handle":handle, "task_id":job.task_id, "session_id":session_id, "status":"started"}),
                         );
                     }
                     Err(error) => rows.push(json!({"name":label,"status":"failed","error":error.to_string()})),
@@ -278,10 +294,11 @@ impl Tool for TaskTool {
         } else {
             let runs = children.into_iter().map(|child| async move {
                 let label = child.label().to_owned();
+                let handle = child.handle().map(str::to_owned);
                 let id = child.session_id().to_owned();
                 match child.run(id.clone(), None).await {
-                    Ok(text) => json!({"name":label, "session_id":id, "status":"completed", "result":text}),
-                    Err(error) => json!({"name":label, "session_id":id, "status":"failed", "error":error.to_string()}),
+                    Ok(text) => json!({"name":label, "handle":handle, "session_id":id, "status":"completed", "result":text}),
+                    Err(error) => json!({"name":label, "handle":handle, "session_id":id, "status":"failed", "error":error.to_string()}),
                 }
             });
             futures::future::join_all(runs).await

@@ -59,6 +59,8 @@ fn endpoint(id: &'static str, handle: Option<&'static str>) -> Endpoint {
         handle: handle.map(Arc::from),
         parent: None,
         status: Arc::from("ready"),
+        workspace: None,
+        external: false,
     }
 }
 
@@ -199,6 +201,8 @@ async fn enqueue(bus: &IrcBus, from: &'static str, to: &'static str, body: &'sta
         reply_to: None,
         progress: false,
         wake_relay: false,
+        nonce: None,
+        hop: 0,
     })
     .await
     .expect("buffer one message");

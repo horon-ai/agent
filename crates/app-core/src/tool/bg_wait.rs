@@ -20,8 +20,9 @@ use super::{ToolContext, ToolOutput};
 use crate::agent_result_cache;
 use crate::background;
 use crate::bus::{BackgroundTaskStatus, Bus, BusEvent, QueuedInputKind};
+use crate::server::irc::local_peers;
 use anyhow::Result;
-use horon_agent_irc_core::{WaitFilter, WaitOutcome, format_envelope, global as irc_global};
+use horon_agent_irc_core::{WaitFilter, WaitOutcome, format_envelope};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -182,7 +183,7 @@ async fn collect(manager: &background::BackgroundTaskManager, parent: &str, requ
         }
     }
     if request.sources.messages
-        && let Some(bus) = irc_global::get()
+        && let Some(bus) = local_peers::active_bus_for(parent)
     {
         pending.unread_messages = bus.unread_count(parent);
     }
@@ -190,9 +191,9 @@ async fn collect(manager: &background::BackgroundTaskManager, parent: &str, requ
 }
 
 /// Whether the message source can block at all: the switch must be on and a bus
-/// installed, exactly as `irc wait` requires.
-fn messages_armed(request: &WaitRequest) -> bool {
-    request.sources.messages && crate::config::config().tools.irc && irc_global::get().is_some()
+/// active for `session_id` (daemon global bus or active `task` family bus).
+fn messages_armed(session_id: &str, request: &WaitRequest) -> bool {
+    request.sources.messages && crate::config::config().tools.irc && local_peers::active_bus_for(session_id).is_some()
 }
 
 fn child_output(child_id: &str, status: &str, request: &WaitRequest) -> ToolOutput {
@@ -305,7 +306,7 @@ pub(crate) async fn wait_with_sources(
     request: WaitRequest,
 ) -> Result<ToolOutput> {
     let me = ctx.session_id.clone();
-    let armed_messages = messages_armed(&request);
+    let armed_messages = messages_armed(&me, &request);
     // Subscribe before the preflight read: a terminal that lands between the
     // read and the loop would otherwise be missed in mode `any` and the call
     // would sleep to its deadline.
@@ -322,7 +323,7 @@ pub(crate) async fn wait_with_sources(
         return Ok(child_output(child_id, status, &request));
     }
     if armed_messages
-        && let Some(bus) = irc_global::get()
+        && let Some(bus) = local_peers::active_bus_for(&me)
         && let Some(message) = bus.take(&me, None)
     {
         return Ok(message_output(&format_envelope(&message, None), &request));
@@ -378,7 +379,7 @@ pub(crate) async fn wait_with_sources(
         // A dropped IRC wait unregisters its parked waiter, so recreating this
         // future on each iteration cannot strand or lose a message.
         let message_wait = async {
-            match irc_global::get() {
+            match local_peers::active_bus_for(&me) {
                 Some(bus) => {
                     bus.wait(
                         &me,
@@ -417,7 +418,7 @@ pub(crate) async fn wait_with_sources(
                         // Only reachable when a new source is selected, which is
                         // what keeps the default wait's behaviour unchanged.
                         return Ok(match kind {
-                            QueuedInputKind::Message => match irc_global::get().and_then(|bus| bus.take(&me, None)) {
+                            QueuedInputKind::Message => match local_peers::active_bus_for(&me).and_then(|bus| bus.take(&me, None)) {
                                 Some(message) => message_output(&format_envelope(&message, None), &request),
                                 None => ToolOutput::new(INTERRUPTED.to_string())
                                     .with_title("wait message")
@@ -471,7 +472,7 @@ pub(crate) async fn wait_with_sources(
             _ = tick.tick() => {
                 let tasks = tasks_of(manager, &request.task_ids).await;
                 if armed_messages
-                    && let Some(bus) = irc_global::get()
+                    && let Some(bus) = local_peers::active_bus_for(&me)
                     && let Some(message) = bus.take(&me, None)
                 {
                     return Ok(message_output(&format_envelope(&message, None), &request));

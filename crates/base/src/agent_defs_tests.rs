@@ -106,6 +106,7 @@ fn bundled_definitions_resolve_when_no_custom_directories_exist() {
     assert_eq!(scout.model, None);
     let scout_tools = scout.tools.expect("scout carries an allow list");
     assert!(scout_tools.iter().any(|tool| tool == "read"));
+    assert!(scout_tools.iter().any(|tool| tool == "irc"));
     assert!(
         !scout_tools
             .iter()
@@ -116,6 +117,7 @@ fn bundled_definitions_resolve_when_no_custom_directories_exist() {
     assert_eq!(reviewer.source, AgentDefinitionSource::Bundled);
     let reviewer_tools = reviewer.tools.expect("reviewer carries an allow list");
     assert!(reviewer_tools.iter().any(|tool| tool == "bash"));
+    assert!(reviewer_tools.iter().any(|tool| tool == "irc"));
     assert!(
         !reviewer_tools
             .iter()
@@ -125,6 +127,7 @@ fn bundled_definitions_resolve_when_no_custom_directories_exist() {
     let security = resolve("security-reviewer", Some(project.path())).expect("bundled security-reviewer resolves");
     assert_eq!(security.source, AgentDefinitionSource::Bundled);
     let security_tools = security.tools.expect("security-reviewer carries an allow list");
+    assert!(security_tools.iter().any(|tool| tool == "irc"));
     assert!(
         !security_tools
             .iter()

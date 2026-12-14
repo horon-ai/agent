@@ -1,4 +1,6 @@
-//! `irc`: message peers in this swarm through the daemon's mailbox bus.
+//! `irc`: message `subagents` (`task`), `swarm` workers, and authorized
+//! external sessions through the daemon's mailbox bus (or the scoped
+//! standalone `task` bus).
 //!
 //! The tool is a thin surface over [`horon_agent_irc_core::IrcBus`]. It never
 //! owns session state; the daemon installs one bus process-wide and the tool
@@ -10,11 +12,10 @@
 //! first step. That keeps the operator switch authoritative at execution time.
 
 use super::{Tool, ToolContext, ToolOutput};
+use crate::server::irc::{hop, local_peers};
 use anyhow::{Result, bail};
 use async_trait::async_trait;
-use horon_agent_irc_core::{
-    IrcBus, MessageId, SendReport, SendRequest, WaitFilter, WaitOutcome, format_envelope, global,
-};
+use horon_agent_irc_core::{IrcBus, MessageId, SendReport, SendRequest, WaitFilter, WaitOutcome, format_envelope};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -49,6 +50,9 @@ struct IrcInput {
     from: Option<String>,
     timeout_secs: Option<u64>,
     direct_only: Option<bool>,
+    nonce: Option<String>,
+    hop: Option<u32>,
+    include_external: Option<bool>,
 }
 
 impl IrcInput {
@@ -64,13 +68,14 @@ impl Tool for IrcTool {
     }
 
     fn description(&self) -> &str {
-        "Message peer agents in this swarm. Send messages, wait for replies, read buffered mail, \
-         and list who is reachable. Delivery is non-blocking and follows the target's state: a \
-         waiting peer takes it at once, a busy one at the next step boundary, and an idle one in \
-         a new turn. `to` accepts a session id, a unique handle, or `all` from a root session; \
-         only the same swarm is visible. Answer with reply_to and mark interim acknowledgements \
-         with progress. Call wait only when blocked with nothing else to do, never to poll. \
-         Incoming messages arrive as `<irc ...>` envelopes."
+        "Message own subagents (`task`), `swarm` peers, and authorized external sessions in this \
+         daemon. Delivery is non-blocking and follows the target's state: a waiting peer takes it \
+         at once, a busy one at the next step boundary, and an idle one in a new turn. `to` accepts \
+         `parent` (from a subagent or swarm worker), a session id, a unique handle/label, or `all` \
+         from a root session (internal peers only). Own subagents and same-swarm sessions communicate \
+         immediately without prompts; external sessions require user consent (or `/irc allow`). \
+         Answer with reply_to, mark interim acknowledgements with progress, and call wait only when \
+         blocked with nothing else to do. Incoming messages arrive as `<irc ...>` envelopes."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -87,7 +92,7 @@ impl Tool for IrcTool {
                 },
                 "to": {
                     "type": "string",
-                    "description": "Session id, unique handle, or `all` from a root session."
+                    "description": "`parent`, session id, unique handle/label, or `all` from a root session."
                 },
                 "message": {
                     "type": "string",
@@ -115,6 +120,14 @@ impl Tool for IrcTool {
                 "direct_only": {
                     "type": "boolean",
                     "description": "Skip broadcast and progress messages."
+                },
+                "nonce": {
+                    "type": "string",
+                    "description": "Optional idempotency key for safe retries (defaults to the tool call id)."
+                },
+                "include_external": {
+                    "type": "boolean",
+                    "description": "For list: include external daemon sessions alongside internal peers (default true)."
                 }
             }
         })
@@ -124,35 +137,41 @@ impl Tool for IrcTool {
         if !crate::config::config().tools.irc {
             bail!("{SWITCH_OFF}");
         }
-        let Some(bus) = global::get() else {
+        let Some(bus) = local_peers::active_bus_for(&ctx.session_id) else {
             bail!("{NO_DAEMON}");
         };
         let params: IrcInput = serde_json::from_value(input)?;
         match params.action.as_str() {
-            "send" => send(&bus, &ctx.session_id, params).await,
+            "send" => send(&bus, &ctx, params).await,
             "wait" => wait(&bus, &ctx, params).await,
             "inbox" => Ok(inbox(&bus, &ctx.session_id, params)),
-            "list" => Ok(list(&bus, &ctx.session_id).await),
+            "list" => Ok(list(&bus, &ctx.session_id, params.include_external.unwrap_or(true)).await),
             other => bail!("unknown irc action \"{other}\"; valid actions are {VALID_ACTIONS}"),
         }
     }
 }
 
-async fn send(bus: &IrcBus, session_id: &str, params: IrcInput) -> Result<ToolOutput> {
+async fn send(bus: &IrcBus, ctx: &ToolContext, params: IrcInput) -> Result<ToolOutput> {
     let Some(to) = IrcInput::non_empty(params.to) else {
         bail!("`to` is required for the send action");
     };
     let Some(body) = params.message.filter(|value| !value.trim().is_empty()) else {
         bail!("`message` is required for the send action");
     };
+    let nonce = IrcInput::non_empty(params.nonce)
+        .or_else(|| (!ctx.tool_call_id.trim().is_empty()).then(|| ctx.tool_call_id.clone()));
+    let active_hop = hop::current_hop(&ctx.session_id);
+    let effective_hop = params.hop.unwrap_or(0).max(active_hop);
     let report = bus
         .send(SendRequest {
-            from: Arc::from(session_id),
+            from: Arc::from(ctx.session_id.as_str()),
             to,
             body,
             reply_to: params.reply_to.map(MessageId),
             progress: params.progress.unwrap_or(false),
             wake_relay: false,
+            nonce,
+            hop: effective_hop,
         })
         .await
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -204,7 +223,10 @@ async fn wait(bus: &IrcBus, ctx: &ToolContext, params: IrcInput) -> Result<ToolO
         .wait(&ctx.session_id, filter, Duration::from_secs(timeout), cancel)
         .await;
     Ok(ToolOutput::new(match outcome {
-        WaitOutcome::Message(message) => format_envelope(&message, None),
+        WaitOutcome::Message(message) => {
+            let meta = bus.directory().sender_meta(message.from.as_ref());
+            format_envelope(&message, meta.handle.as_deref())
+        }
         WaitOutcome::Timeout => format!("no message within {timeout}s"),
         WaitOutcome::NothingToWaitFor => {
             "nothing to wait for: no one who owes you a reply can still answer".to_string()
@@ -229,15 +251,21 @@ fn inbox(bus: &IrcBus, session_id: &str, params: IrcInput) -> ToolOutput {
     }
     let mut lines = Vec::with_capacity(messages.len());
     for message in messages {
-        lines.push(format_envelope(&message, None));
+        let meta = bus.directory().sender_meta(message.from.as_ref());
+        lines.push(format_envelope(&message, meta.handle.as_deref()));
     }
     ToolOutput::new(lines.join("\n"))
 }
 
-async fn list(bus: &IrcBus, session_id: &str) -> ToolOutput {
+async fn list(bus: &IrcBus, session_id: &str, include_external: bool) -> ToolOutput {
     let endpoints = bus.directory().roster(session_id).await;
-    let mut lines = Vec::with_capacity(endpoints.len() + 1);
-    for endpoint in endpoints {
+    let external = if include_external {
+        bus.directory().external_roster(session_id).await
+    } else {
+        Vec::new()
+    };
+    let mut lines = Vec::with_capacity(endpoints.len() + external.len() + 4);
+    for endpoint in &endpoints {
         lines.push(format!(
             "{}\t{}\t{}\t{}",
             endpoint.id,
@@ -246,8 +274,39 @@ async fn list(bus: &IrcBus, session_id: &str) -> ToolOutput {
             endpoint.parent.as_deref().unwrap_or("-")
         ));
     }
+    if !external.is_empty() {
+        lines.push("external:".to_string());
+        for peer in &external {
+            lines.push(format!(
+                "{}\t{}\t{}\t{}\t{}",
+                peer.session_id,
+                peer.handle.as_deref().unwrap_or("-"),
+                peer.status,
+                if peer.allowed { "allowed" } else { "ask" },
+                peer.workspace.as_deref().unwrap_or("-"),
+            ));
+        }
+    }
     lines.push(format!("unread: {}", bus.unread_count(session_id)));
-    ToolOutput::new(lines.join("\n"))
+    let self_meta = bus.directory().sender_meta(session_id);
+    ToolOutput::new(lines.join("\n")).with_metadata(json!({
+        "self_session_id": session_id,
+        "self_handle": self_meta.handle.as_deref(),
+        "peers": endpoints.iter().map(|ep| json!({
+            "session_id": ep.id.as_ref(),
+            "handle": ep.handle.as_deref(),
+            "status": ep.status.as_ref(),
+            "parent": ep.parent.as_deref(),
+        })).collect::<Vec<_>>(),
+        "external_peers": external.iter().map(|peer| json!({
+            "session_id": peer.session_id.as_ref(),
+            "handle": peer.handle.as_deref(),
+            "workspace": peer.workspace.as_deref(),
+            "status": peer.status.as_ref(),
+            "allowed": peer.allowed,
+        })).collect::<Vec<_>>(),
+        "unread": bus.unread_count(session_id),
+    }))
 }
 
 #[cfg(test)]

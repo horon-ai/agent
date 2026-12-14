@@ -379,7 +379,12 @@ impl Agent {
         self._tool_policy_registration =
             super::consult::register(&self.session, &self.allowed_tools, &self.disabled_tools);
         super::consult::register_runtime_options(&self.session, &self.load_tiers);
-        crate::tool::bind_task_parent(&self.session, &self.provider, self.persistent_runtime);
+        crate::tool::bind_task_parent(
+            &self.session,
+            &self.provider,
+            self.persistent_runtime,
+            &self.soft_interrupt_queue,
+        );
         self.locked_tools = None;
         backend
     }

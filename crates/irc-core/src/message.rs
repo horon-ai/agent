@@ -18,6 +18,13 @@ impl fmt::Display for MessageId {
     }
 }
 
+/// Sender identity metadata attached to an [`IrcMessage`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SenderMeta {
+    pub handle: Option<Arc<str>>,
+    pub workspace: Option<Arc<str>>,
+}
+
 /// One delivered message, with the per-leg ordering sequence.
 #[derive(Clone, Debug)]
 pub struct IrcMessage {
@@ -25,15 +32,20 @@ pub struct IrcMessage {
     pub seq: u64,
     pub from: AgentId,
     pub to: AgentId,
+    pub from_handle: Option<Arc<str>>,
+    pub from_workspace: Option<Arc<str>>,
     pub body: Arc<str>,
     pub ts_ms: u64,
     pub reply_to: Option<MessageId>,
     pub broadcast: bool,
     pub progress: bool,
     pub wake_relay: bool,
+    pub external: bool,
+    pub hop: u32,
 }
 
 /// A caller's request to send one message.
+#[derive(Clone, Debug)]
 pub struct SendRequest {
     pub from: AgentId,
     pub to: String,
@@ -41,6 +53,8 @@ pub struct SendRequest {
     pub reply_to: Option<MessageId>,
     pub progress: bool,
     pub wake_relay: bool,
+    pub nonce: Option<String>,
+    pub hop: u32,
 }
 
 /// How a single leg of a send reached its target.
@@ -52,7 +66,7 @@ pub enum DeliverResult {
 }
 
 /// A receipt's outcome after mapping [`DeliverResult`] onto success or failure.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Injected,
     Woken,
@@ -60,14 +74,14 @@ pub enum Outcome {
 }
 
 /// Per-target outcome of one send leg.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub to: AgentId,
     pub outcome: Outcome,
 }
 
 /// Result of a `send` call: one message id and one receipt per target.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SendReport {
     pub message_id: MessageId,
     pub receipts: Vec<Receipt>,
@@ -84,18 +98,84 @@ impl SendReport {
 }
 
 /// A resolved messaging peer.
+#[derive(Clone, Debug)]
 pub struct Endpoint {
     pub id: AgentId,
     pub handle: Option<Arc<str>>,
     pub parent: Option<AgentId>,
     pub status: Arc<str>,
+    pub workspace: Option<Arc<str>>,
+    pub external: bool,
 }
 
-/// Address resolution and visibility.
+/// External daemon session visible in the peer roster.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalPeerInfo {
+    pub session_id: AgentId,
+    pub handle: Option<Arc<str>>,
+    pub workspace: Option<Arc<str>>,
+    pub status: Arc<str>,
+    pub allowed: bool,
+}
+
+/// Why an external cross-session IRC delivery was denied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IrcAuthorizeError {
+    Denied(String),
+    ConsentRequired(String),
+    ConsentTimedOut(String),
+    HostingBlocked(String),
+    WakeBudgetExceeded { limit: usize, window_secs: u64 },
+}
+
+impl fmt::Display for IrcAuthorizeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Denied(reason) => write!(f, "external IRC denied: {reason}"),
+            Self::ConsentRequired(reason) => write!(f, "external IRC consent required: {reason}"),
+            Self::ConsentTimedOut(reason) => write!(f, "external IRC consent timed out: {reason}"),
+            Self::HostingBlocked(reason) => write!(f, "external IRC blocked by hosting policy: {reason}"),
+            Self::WakeBudgetExceeded { limit, window_secs } => write!(
+                f,
+                "external IRC wake budget reached ({limit} wakes per {window_secs}s); user input resets it"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for IrcAuthorizeError {}
+
+/// Address resolution, visibility, and external-session authorization.
 pub trait Directory: Send + Sync {
     fn resolve<'a>(&'a self, sender: &'a str, target: &'a str) -> BoxFuture<'a, Result<Endpoint, String>>;
     fn broadcast_targets<'a>(&'a self, sender: &'a str) -> BoxFuture<'a, Result<Vec<Endpoint>, String>>;
     fn roster<'a>(&'a self, sender: &'a str) -> BoxFuture<'a, Vec<Endpoint>>;
+
+    /// Authorize an external send (`target.external == true`). Internal sends
+    /// (`!target.external`) bypass this call completely on the hot path.
+    fn authorize<'a>(
+        &'a self,
+        _sender: &'a str,
+        _target: &'a Endpoint,
+        _body_preview: &'a str,
+    ) -> BoxFuture<'a, Result<(), IrcAuthorizeError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// Synchronous metadata lookup for `sender` (handle and workspace).
+    fn sender_meta(&self, _sender: &str) -> SenderMeta {
+        SenderMeta::default()
+    }
+
+    /// Live child sessions owned by `sender` (across both `subagents` and `swarm` modes).
+    fn active_children<'a>(&'a self, _sender: &'a str) -> BoxFuture<'a, Vec<AgentId>> {
+        Box::pin(async { Vec::new() })
+    }
+
+    /// External sessions currently hosted in the same daemon outside `sender`'s own tree.
+    fn external_roster<'a>(&'a self, _sender: &'a str) -> BoxFuture<'a, Vec<ExternalPeerInfo>> {
+        Box::pin(async { Vec::new() })
+    }
 }
 
 /// Side-effecting hand-off into a live session.
@@ -111,11 +191,19 @@ pub trait Deliver: Send + Sync {
 }
 
 /// Bus limits taken from configuration.
+#[derive(Clone, Debug)]
 pub struct IrcLimits {
     pub mailbox_cap: usize,
     pub max_body_bytes: usize,
     pub wait_max: Duration,
     pub broadcast_concurrency: usize,
+    /// Per-pair rate cap within `peer_rate_window`. Zero disables the cap
+    /// (used by bare unit and throughput harnesses; runtime config floors it >= 1).
+    pub peer_rate_limit: usize,
+    pub peer_rate_window: Duration,
+    /// Maximum consecutive unattended auto-turn hops. Zero disables the cap
+    /// (runtime config floors it >= 1).
+    pub max_auto_turns: u32,
 }
 
 impl Default for IrcLimits {
@@ -125,6 +213,9 @@ impl Default for IrcLimits {
             max_body_bytes: 65536,
             wait_max: Duration::from_secs(300),
             broadcast_concurrency: 16,
+            peer_rate_limit: 0,
+            peer_rate_window: Duration::from_secs(60),
+            max_auto_turns: 0,
         }
     }
 }
@@ -164,13 +255,16 @@ pub struct Unanswered {
 }
 
 /// A rejected send.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum IrcError {
     EmptyBody,
     BodyTooLarge { bytes: usize, max: usize },
     SelfSend,
     ProgressBroadcast,
     Directory(String),
+    Unauthorized { to: String, reason: String },
+    RateLimited { to: String, limit: usize, window_secs: u64 },
+    LoopLimitReached { to: String, hop: u32, max_hops: u32 },
 }
 
 impl fmt::Display for IrcError {
@@ -183,6 +277,15 @@ impl fmt::Display for IrcError {
             Self::SelfSend => write!(f, "cannot send a message to yourself"),
             Self::ProgressBroadcast => write!(f, "progress messages cannot be broadcast"),
             Self::Directory(reason) => write!(f, "{reason}"),
+            Self::Unauthorized { to, reason } => write!(f, "cannot message \"{to}\": {reason}"),
+            Self::RateLimited { to, limit, window_secs } => write!(
+                f,
+                "rate limit reached for \"{to}\" ({limit} messages per {window_secs}s)"
+            ),
+            Self::LoopLimitReached { to, hop, max_hops } => write!(
+                f,
+                "auto-turn loop limit reached sending to \"{to}\" (hop {hop} exceeds max {max_hops}); user input resets the counter"
+            ),
         }
     }
 }
@@ -198,4 +301,7 @@ pub struct IrcStats {
     pub mailbox_dropped: u64,
     pub waiters_live: u64,
     pub broadcast_inflight_high_water: u64,
+    pub deduplicated: u64,
+    pub rate_limited: u64,
+    pub loop_blocked: u64,
 }

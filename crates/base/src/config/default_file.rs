@@ -764,6 +764,20 @@ max_body_bytes = 65536
 wait_max_secs = 300
 # Broadcast legs delivered concurrently.
 broadcast_concurrency = 16
+# External cross-session IRC policy: "ask" (default), "allow", "deny", or "confirm".
+external_policy = "ask"
+# Seconds to wait for an external IRC consent reply before failing closed.
+consent_timeout_secs = 60
+# Maximum direct messages one (sender, recipient) pair may send per window.
+peer_rate_limit = 30
+# Window length for peer_rate_limit, in seconds.
+peer_rate_window_secs = 60
+# Maximum external-session auto-wakes a target root session accepts per window.
+external_wake_budget = 20
+# Window length for external_wake_budget, in seconds.
+external_wake_window_secs = 600
+# Maximum consecutive unattended IRC-woken auto-turns before loop-breaking.
+max_auto_turns = 8
 
 [gateway]
 # Enable the WebSocket gateway for remote daemon clients

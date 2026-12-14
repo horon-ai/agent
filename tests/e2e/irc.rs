@@ -527,3 +527,99 @@ async fn send_to_unknown_agent_reports_failed_receipt() -> Result<()> {
     daemon.shutdown();
     result
 }
+
+#[tokio::test]
+async fn external_sessions_require_consent_then_exchange_immediately_via_irc_command() -> Result<()> {
+    let _env = setup_test_env()?;
+    write_config(irc_switch_on_config());
+
+    let provider = Arc::new(MockProvider::new());
+    let daemon = start_daemon(Arc::clone(&provider)).await?;
+    let result = async {
+        let mut client_a = RawClient::connect(&daemon.socket).await?;
+        let mut client_b = RawClient::connect(&daemon.socket).await?;
+        let session_a = client_a.subscribe_root().await?;
+        let session_b = client_b.subscribe_root().await?;
+
+        // 1. Without consent, `session_a` sending to external `session_b` fails closed.
+        provider.queue_response(irc_tool_call("call_ext_denied", &session_b, "before allow"));
+        provider.queue_response(text_block("ok denied"));
+        let msg1 = client_a.send_user_message("try external send before allow").await?;
+        let _ = client_a.collect_until_terminal(msg1).await?;
+
+        let results = poll_until(
+            || {
+                let results = session_tool_results(&session_a);
+                results.iter().any(|(_, is_error)| *is_error).then_some(results)
+            },
+            "the fail-closed external IRC tool result",
+        )
+        .await?;
+        assert!(
+            results
+                .iter()
+                .any(|(content, is_error)| *is_error && content.contains("consent required")),
+            "expected external consent refusal, saw: {results:?}"
+        );
+
+        // 2. User grants permission via lock-free `/irc allow <session_b>`.
+        let cmd_id = client_a
+            .write_request(json!({
+                "type": "runtime_command",
+                "session_id": session_a,
+                "command": "irc",
+                "args": ["allow", session_b],
+            }))
+            .await?;
+        let cmd_events = client_a
+            .collect_until(cmd_id, |event| {
+                matches!(
+                    event,
+                    ServerEvent::RuntimeCommandResult { id, .. } | ServerEvent::Error { id, .. } if *id == cmd_id
+                )
+            })
+            .await?;
+        assert!(
+            cmd_events
+                .iter()
+                .any(|event| matches!(event, ServerEvent::RuntimeCommandResult { .. })),
+            "expected RuntimeCommandResult for /irc allow, saw: {cmd_events:?}"
+        );
+
+        // 3. Now `session_a` messages `session_b` immediately, and `session_b`
+        // receives `<irc ... origin="external" workspace="...">`.
+        provider.queue_response(irc_tool_call("call_ext_ok", &session_b, "hello across sessions"));
+        for _ in 0..4 {
+            provider.queue_response(text_block("external ack"));
+        }
+        let msg2 = client_a.send_user_message("send after allow").await?;
+        let _ = client_a.collect_until_terminal(msg2).await?;
+
+        let envelope = poll_until(
+            || {
+                session_texts(&session_b)
+                    .into_iter()
+                    .find(|text| text.contains("<irc ") && text.contains("hello across sessions"))
+            },
+            "external session B receiving IRC envelope",
+        )
+        .await?;
+        assert_eq!(
+            envelope_attribute(&envelope, "from").as_deref(),
+            Some(session_a.as_str())
+        );
+        assert_eq!(
+            envelope_attribute(&envelope, "origin").as_deref(),
+            Some("external"),
+            "external envelope must carry origin=\"external\": {envelope}"
+        );
+        assert!(
+            envelope_attribute(&envelope, "workspace").is_some(),
+            "external envelope must carry sender workspace: {envelope}"
+        );
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    daemon.shutdown();
+    result
+}

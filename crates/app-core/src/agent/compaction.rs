@@ -109,7 +109,12 @@ impl Agent {
     /// Only such agents run idle background compaction.
     pub fn set_persistent_runtime(&mut self, persistent: bool) {
         self.persistent_runtime = persistent;
-        crate::tool::bind_task_parent(&self.session, &self.provider, self.persistent_runtime);
+        crate::tool::bind_task_parent(
+            &self.session,
+            &self.provider,
+            self.persistent_runtime,
+            &self.soft_interrupt_queue,
+        );
     }
 
     pub fn persistent_runtime(&self) -> bool {

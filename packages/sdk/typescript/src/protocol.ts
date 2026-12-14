@@ -91,7 +91,8 @@ export type RuntimeCommand =
   | "mcp"
   | "package_commands"
   | "package_command"
-  | "resources";
+  | "resources"
+  | "irc";
 
 /** How one package command runs: a Markdown template or a child process. */
 export type PackageCommandKind = "template" | "executable";

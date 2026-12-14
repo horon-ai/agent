@@ -69,6 +69,11 @@ pub enum RuntimeCommand {
     /// waiting for the session's turn, so a client can read it while a tool is
     /// running, which is when it matters.
     Resources,
+    /// Inspect or manage IRC peers and external cross-session permissions.
+    ///
+    /// Answered lock-free without waiting for an active turn so operators can
+    /// inspect peers or grant/revoke external IRC access at any time.
+    Irc,
 }
 
 /// How one package command runs.

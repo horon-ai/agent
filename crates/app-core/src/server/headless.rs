@@ -157,7 +157,17 @@ pub(super) async fn create_headless_session(
                 .collect(),
         )
     } else {
-        narrowed_tools
+        narrowed_tools.map(|mut tools| {
+            let tool_cfg = &crate::config::config().tools;
+            let irc_disabled = tool_cfg
+                .disabled
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(crate::config::IRC_TOOL));
+            if tool_cfg.irc && !irc_disabled {
+                tools.insert(crate::config::IRC_TOOL.to_string());
+            }
+            tools
+        })
     };
     let working_dir_string = working_dir.as_ref().map(|dir| dir.to_string_lossy().into_owned());
     let mut new_agent = Agent::new_with_parent_and_initial_working_dir(

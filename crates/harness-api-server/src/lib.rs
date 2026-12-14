@@ -22,6 +22,7 @@ pub mod background_progress;
 mod bridge;
 pub mod credentials;
 mod degradation_receipts;
+mod irc_notice;
 mod message_content;
 mod message_modes;
 pub mod replication;

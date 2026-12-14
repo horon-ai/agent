@@ -191,3 +191,132 @@ where
         Ok(_) => panic!("expected an error"),
     }
 }
+
+#[tokio::test]
+async fn nonce_retries_deduplicate_without_redelivering() {
+    let h = harness(IrcLimits::default())
+        .add("a")
+        .add("b")
+        .mode("b", Mode::Injected);
+    let first = h
+        .bus
+        .send(crate::SendRequest {
+            from: Arc::from("a"),
+            to: "b".to_string(),
+            body: "idempotent payload".to_string(),
+            reply_to: None,
+            progress: false,
+            wake_relay: false,
+            nonce: Some("call-42".to_string()),
+            hop: 0,
+        })
+        .await
+        .expect("first send succeeds");
+    let retry = h
+        .bus
+        .send(crate::SendRequest {
+            from: Arc::from("a"),
+            to: "b".to_string(),
+            body: "idempotent payload".to_string(),
+            reply_to: None,
+            progress: false,
+            wake_relay: false,
+            nonce: Some("call-42".to_string()),
+            hop: 0,
+        })
+        .await
+        .expect("retry returns cached report");
+
+    assert_eq!(first.message_id, retry.message_id);
+    assert_eq!(h.calls().len(), 1, "duplicate nonce must deliver only once");
+    assert_eq!(h.bus.stats().deduplicated, 1);
+
+    h.bus.forget("a");
+    let after_forget = h
+        .bus
+        .send(crate::SendRequest {
+            from: Arc::from("a"),
+            to: "b".to_string(),
+            body: "fresh after forget".to_string(),
+            reply_to: None,
+            progress: false,
+            wake_relay: false,
+            nonce: Some("call-42".to_string()),
+            hop: 0,
+        })
+        .await
+        .expect("forgetting clears nonce cache");
+    assert_ne!(after_forget.message_id, first.message_id);
+    assert_eq!(h.calls().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn pair_rate_limit_blocks_flood_and_recovers_after_window() {
+    let limits = IrcLimits {
+        peer_rate_limit: 2,
+        peer_rate_window: Duration::from_secs(10),
+        ..IrcLimits::default()
+    };
+    let h = harness(limits).add("a").add("b").add("c");
+    h.send("a", "b", "one").await.expect("1st allowed");
+    h.send("a", "b", "two").await.expect("2nd allowed");
+    expect_error(h.send("a", "b", "three").await, |error| {
+        matches!(error, IrcError::RateLimited { limit: 2, .. })
+    });
+    assert_eq!(h.bus.stats().rate_limited, 1);
+    // Independent pair `(a, c)` is unaffected by `(a, b)` limit.
+    h.send("a", "c", "other peer").await.expect("other pair stays open");
+
+    tokio::time::advance(Duration::from_secs(11)).await;
+    h.send("a", "b", "recovered")
+        .await
+        .expect("window reset restores sends");
+}
+
+#[tokio::test]
+async fn hop_limit_stops_auto_turn_loop() {
+    let limits = IrcLimits {
+        max_auto_turns: 3,
+        ..IrcLimits::default()
+    };
+    let h = harness(limits).add("a").add("b");
+    let ok = h
+        .bus
+        .send(crate::SendRequest {
+            from: Arc::from("a"),
+            to: "b".to_string(),
+            body: "hop 3 allowed".to_string(),
+            reply_to: None,
+            progress: false,
+            wake_relay: false,
+            nonce: None,
+            hop: 3,
+        })
+        .await;
+    assert!(ok.is_ok());
+
+    let blocked = h
+        .bus
+        .send(crate::SendRequest {
+            from: Arc::from("a"),
+            to: "b".to_string(),
+            body: "hop 4 blocked".to_string(),
+            reply_to: None,
+            progress: false,
+            wake_relay: false,
+            nonce: None,
+            hop: 4,
+        })
+        .await;
+    expect_error(blocked, |error| {
+        matches!(
+            error,
+            IrcError::LoopLimitReached {
+                hop: 4,
+                max_hops: 3,
+                ..
+            }
+        )
+    });
+    assert_eq!(h.bus.stats().loop_blocked, 1);
+}

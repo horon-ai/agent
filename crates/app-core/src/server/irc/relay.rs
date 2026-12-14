@@ -1,18 +1,23 @@
 //! Relay a wake turn's final answer back to the IRC sender when the woken agent
 //! did not answer directly.
 
+use super::hop::AutoTurnHopGuard;
 use horon_agent_irc_core::{AgentId, IrcMessage, SendRequest};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::oneshot::Receiver;
 
-/// Spawn the relay for one wake turn and release its pending-relay mark when done.
+/// Spawn the relay for one wake turn, keeping `hop_guard` alive until the turn
+/// settles, and release its pending-relay mark when done.
 pub(super) fn spawn(
     receiver: Receiver<Option<String>>,
     message: IrcMessage,
     pending: Arc<StdMutex<HashMap<AgentId, usize>>>,
+    hop_guard: AutoTurnHopGuard,
+    wake_hop: u32,
 ) {
     tokio::spawn(async move {
+        let _hold_hop = hop_guard;
         if let Ok(Some(text)) = receiver.await
             && let Some(bus) = horon_agent_irc_core::global::get()
             && !bus.sent_since(&message.to, &message.from, message.seq)
@@ -25,6 +30,8 @@ pub(super) fn spawn(
                 reply_to: Some(message.id),
                 progress: false,
                 wake_relay: true,
+                nonce: None,
+                hop: wake_hop,
             };
             if let Err(error) = bus.send(request).await {
                 crate::logging::warn(&format!(

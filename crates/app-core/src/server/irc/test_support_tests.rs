@@ -199,12 +199,16 @@ pub(super) fn irc_message(id: u64, seq: u64, from: &str, to: &str) -> IrcMessage
         seq,
         from: Arc::from(from),
         to: Arc::from(to),
+        from_handle: None,
+        from_workspace: None,
         body: Arc::from("hello"),
         ts_ms: 0,
         reply_to: None,
         broadcast: false,
         progress: false,
         wake_relay: false,
+        external: false,
+        hop: 0,
     }
 }
 
@@ -214,6 +218,11 @@ pub(super) fn endpoint_of(member: &SwarmMember) -> Endpoint {
         handle: member.friendly_name.as_deref().map(Arc::from),
         parent: member.report_back_to_session_id.as_deref().map(Arc::from),
         status: Arc::from(member.status.as_str()),
+        workspace: member
+            .working_dir
+            .as_ref()
+            .map(|dir| Arc::from(dir.to_string_lossy().as_ref())),
+        external: false,
     }
 }
 

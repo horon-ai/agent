@@ -780,20 +780,50 @@ impl Tool for BgTool {
             }
 
             "wait" => {
-                let sources = bg_wait::WaitSources {
+                let mut sources = bg_wait::WaitSources {
                     children: params.children.unwrap_or(false),
                     messages: params.messages.unwrap_or(false),
                 };
+                // When waiting on `task` subagent job(s) and `messages` was not
+                // explicitly disabled, arm IRC wakeup automatically so mid-run
+                // child questions interrupt the parent wait immediately.
+                let mut auto_resolved_task_ids: Option<Vec<String>> = None;
+                if params.messages.is_none()
+                    && !sources.any()
+                    && crate::config::config().tools.irc
+                    && crate::server::irc::local_peers::active_bus_for(&ctx.session_id).is_some()
+                {
+                    let explicit_tasks =
+                        params.task_id.is_some() || params.task_ids.is_some() || params.latest.unwrap_or(false);
+                    if explicit_tasks {
+                        let resolved = resolve_task_ids(manager, &ctx, &params, "wait", true).await?;
+                        let mut watching_task = false;
+                        for task_id in &resolved {
+                            if let Some(status) = manager.status(task_id).await
+                                && status.tool_name == "task"
+                            {
+                                watching_task = true;
+                                break;
+                            }
+                        }
+                        if watching_task {
+                            sources.messages = true;
+                            auto_resolved_task_ids = Some(resolved);
+                        } else {
+                            auto_resolved_task_ids = Some(resolved);
+                        }
+                    }
+                }
                 if sources.any() {
                     // A caller waiting on children or messages usually names no
                     // task at all, so the task source is optional here: only an
                     // explicit task_id/task_ids/latest is resolved.
                     let explicit_tasks =
                         params.task_id.is_some() || params.task_ids.is_some() || params.latest.unwrap_or(false);
-                    let task_ids = if explicit_tasks {
-                        resolve_task_ids(manager, &ctx, &params, "wait", true).await?
-                    } else {
-                        Vec::new()
+                    let task_ids = match auto_resolved_task_ids {
+                        Some(resolved) => resolved,
+                        None if explicit_tasks => resolve_task_ids(manager, &ctx, &params, "wait", true).await?,
+                        None => Vec::new(),
                     };
                     let requested_wait = params.max_wait_seconds.unwrap_or(DEFAULT_WAIT_SECONDS);
                     let capped_wait = requested_wait.min(MAX_WAIT_SECONDS);
@@ -818,7 +848,10 @@ impl Tool for BgTool {
                     )
                     .await;
                 }
-                let task_ids = resolve_task_ids(manager, &ctx, &params, "wait", true).await?;
+                let task_ids = match auto_resolved_task_ids {
+                    Some(resolved) => resolved,
+                    None => resolve_task_ids(manager, &ctx, &params, "wait", true).await?,
+                };
                 let requested_wait = params.max_wait_seconds.unwrap_or(DEFAULT_WAIT_SECONDS);
                 let capped_wait = requested_wait.min(MAX_WAIT_SECONDS);
                 let wait_duration = Duration::from_secs(capped_wait);

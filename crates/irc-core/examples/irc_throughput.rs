@@ -239,6 +239,8 @@ async fn broadcast64(messages: usize) -> Result<(u64, Duration), String> {
                 reply_to: None,
                 progress: false,
                 wake_relay: false,
+                nonce: None,
+                hop: 0,
             })
             .await
             .map_err(|error| format!("broadcast failed: {error}"))?;
@@ -262,6 +264,8 @@ async fn direct_send(bus: &IrcBus, from: &AgentId, to: &str, body: &str) -> Resu
             reply_to: None,
             progress: false,
             wake_relay: false,
+            nonce: None,
+            hop: 0,
         })
         .await
         .map_err(|error| format!("send to {to} failed: {error}"))?;
@@ -291,6 +295,8 @@ fn endpoint(id: &str) -> Endpoint {
         handle: None,
         parent: None,
         status: Arc::from("ready"),
+        workspace: None,
+        external: false,
     }
 }
 

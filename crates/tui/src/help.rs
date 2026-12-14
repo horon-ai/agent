@@ -418,6 +418,7 @@ pub(crate) fn harness_description(name: &str) -> &'static str {
         "fast" => "switch the provider's fast (priority) service tier",
         "goal" => "attach a goal with /goal <token-budget> <objective>",
         "info" => "show the session, provider and usage details",
+        "irc" => "inspect or manage IRC peers and external session permissions",
         "initiatives" => "retired; use the goal tool to track work",
         "judge" => "spawn a judge that checks the work against the request",
         "logout" => "drop the stored provider credentials",

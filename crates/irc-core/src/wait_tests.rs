@@ -316,5 +316,35 @@ async fn direct_only_filter_skips_broadcast_and_progress() {
         )
         .await;
     assert!(matches!(next, WaitOutcome::NothingToWaitFor));
+    assert_eq!(h.bus.stats().waiters_live, 2 - 2, "waiter cleared");
     assert_eq!(h.bus.unread_count("a"), 2, "skipped messages stay readable");
+}
+
+#[tokio::test]
+async fn parent_wait_parks_on_active_child_without_prior_send() {
+    let h = harness(IrcLimits::default())
+        .add("parent")
+        .add("child")
+        .parent("child", "parent")
+        .responder("child", true);
+    assert!(h.bus.unanswered_sends("parent").is_empty());
+
+    let waiting = tokio::spawn({
+        let bus = Arc::clone(&h.bus);
+        async move { bus.wait("parent", direct(), Duration::from_secs(5), never()).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(h.bus.stats().waiters_live, 1, "active child keeps parent wait parked");
+
+    h.send("child", "parent", "need confirmation")
+        .await
+        .expect("child question");
+    let outcome = tokio::time::timeout(Duration::from_secs(2), waiting)
+        .await
+        .expect("wait resolves")
+        .expect("wait task");
+    match outcome {
+        WaitOutcome::Message(msg) => assert_eq!(msg.body.as_ref(), "need confirmation"),
+        other => panic!("expected child message, got {}", describe(&other)),
+    }
 }

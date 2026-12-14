@@ -13,7 +13,7 @@ use std::path::PathBuf;
 const SCOUT: &str = "---
 name: scout
 description: Read-only investigator that maps unfamiliar code and reports path:line findings
-tools: [read, agentgrep, ls, ast_grep, lsp, web_search, webfetch]
+tools: [read, agentgrep, ls, ast_grep, lsp, web_search, webfetch, irc]
 effort: low
 ---
 
@@ -28,7 +28,7 @@ You are a read-only scout. Map the code or the question you are given and report
 const REVIEWER: &str = "---
 name: reviewer
 description: Independent reviewer that checks a change for bugs, regressions and missing tests without editing
-tools: [read, agentgrep, ls, ast_grep, lsp, bash]
+tools: [read, agentgrep, ls, ast_grep, lsp, bash, irc]
 ---
 
 You review a change you did not write. Do not edit files.
@@ -42,7 +42,7 @@ You review a change you did not write. Do not edit files.
 const SECURITY_REVIEWER: &str = "---
 name: security-reviewer
 description: Security auditor for trust boundaries, injection, secrets and unsafe defaults, without editing
-tools: [read, agentgrep, ls, ast_grep, lsp]
+tools: [read, agentgrep, ls, ast_grep, lsp, irc]
 ---
 
 You audit code for security problems. Do not edit files.

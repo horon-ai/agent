@@ -8,8 +8,10 @@ use crate::bus::{
 use crate::config::ApprovalMode;
 use crate::message::redact_secrets;
 use crate::protocol::ServerEvent;
+use crate::server::irc::local_peers::{self, LocalPeerGuard};
 use crate::tool::run_approval;
 use anyhow::{Context, Result, bail, ensure};
+use horon_agent_agent_runtime::{SoftInterruptQueue, SoftInterruptSource};
 use horon_agent_time::Timestamp;
 use std::path::Path;
 use std::sync::Arc;
@@ -18,6 +20,7 @@ use tokio::sync::{Semaphore, mpsc};
 
 pub(super) struct Launch {
     pub(super) parent: String,
+    pub(super) parent_soft_interrupts: SoftInterruptQueue,
     pub(super) provider: Arc<dyn Provider>,
     pub(super) registry: Registry,
     pub(super) model: Option<String>,
@@ -33,6 +36,8 @@ pub(super) struct Child {
     launch: Arc<Launch>,
     plan: Prepared,
     session_id: String,
+    child_queue: SoftInterruptQueue,
+    peer_guard: Option<LocalPeerGuard>,
     job: Option<String>,
     settled: bool,
 }
@@ -52,10 +57,24 @@ impl Drop for Running {
 impl Child {
     pub(super) fn new(plan: Prepared, launch: Arc<Launch>) -> Self {
         let session_id = crate::id::new_memorable_session_id().0;
+        let child_queue = SoftInterruptQueue::new();
+        let irc_enabled = plan.allowed.iter().any(|name| name == crate::config::IRC_TOOL);
+        let peer_guard = irc_enabled.then(|| {
+            local_peers::register_child(
+                &session_id,
+                &launch.parent,
+                &plan.name,
+                launch.directory.clone(),
+                child_queue.clone(),
+                Some(launch.parent_soft_interrupts.clone()),
+            )
+        });
         Self {
             launch,
             plan,
             session_id,
+            child_queue,
+            peer_guard,
             job: None,
             settled: false,
         }
@@ -66,6 +85,9 @@ impl Child {
     }
     pub(super) fn label(&self) -> &str {
         &self.plan.label
+    }
+    pub(super) fn handle(&self) -> Option<&str> {
+        self.peer_guard.as_ref().map(LocalPeerGuard::handle)
     }
 
     fn report(&self, message: String) {
@@ -174,11 +196,18 @@ impl Child {
         let registry = launch.registry.with_isolated_tool_subset(&names).await;
         let allowed = self.plan.allowed.iter().cloned().collect();
         let mut child = Running(Agent::new_with_session(provider, registry, session, Some(allowed)));
+        child.0.set_soft_interrupt_queue(self.child_queue.clone());
         run_approval::set_floor(&self.session_id, launch.approval);
         child.0.set_advisor_enabled(false);
         let mut instruction = String::from(
             "Complete only the assigned task. Return your findings or changes and any unresolved issues directly to your parent.",
         );
+        if let Some(guard) = self.peer_guard.as_ref() {
+            instruction.push_str(&format!(
+                "\n\nIRC messaging is active for this subagent (handle: \"{}\"). To message your parent mid-run without finishing early, use `irc(action=\"send\", to=\"parent\", message=\"...\")` and wait with `irc(action=\"wait\", timeout_secs=30)`.",
+                guard.handle()
+            ));
+        }
         if let Some(role) = role {
             instruction.push_str("\n\n");
             instruction.push_str(&role.prompt);
@@ -206,7 +235,39 @@ impl Child {
         child.0.set_appended_system_text(&instruction)?;
         let (tx, mut rx) = mpsc::unbounded_channel();
         {
-            let turn = child.0.run_once_streaming_mpsc(&self.plan.prompt, vec![], None, tx);
+            let turn = child
+                .0
+                .run_once_streaming_mpsc(&self.plan.prompt, vec![], None, tx.clone());
+            tokio::pin!(turn);
+            loop {
+                tokio::select! {
+                    biased;
+                    Some(event) = rx.recv() => self.observe(event)?,
+                    result = &mut turn => {
+                        result?;
+                        while let Ok(event) = rx.try_recv() { self.observe(event)?; }
+                        break;
+                    }
+                }
+            }
+        }
+        // Drain late-arriving `<irc>` soft interrupts before exiting so parent
+        // steering or sibling replies sent right before turn completion are not lost.
+        let max_followups = crate::config::config().irc.clamped().max_auto_turns;
+        let mut followups = 0u32;
+        while followups < max_followups {
+            let drained = drain_local_irc(&self.child_queue);
+            if drained.is_empty() {
+                break;
+            }
+            followups += 1;
+            let combined = drained.join("\n");
+            let turn = child.0.run_once_streaming_mpsc(
+                &combined,
+                vec![],
+                Some("Process the late IRC message(s) above and update your answer if needed.".to_string()),
+                tx.clone(),
+            );
             tokio::pin!(turn);
             loop {
                 tokio::select! {
@@ -262,6 +323,24 @@ impl Drop for Child {
             self.report("cancelled".into());
         }
     }
+}
+
+fn drain_local_irc(queue: &SoftInterruptQueue) -> Vec<String> {
+    let mut pending = match queue.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let mut irc = Vec::new();
+    let mut kept = Vec::with_capacity(pending.len());
+    for item in pending.drain(..) {
+        if item.source == SoftInterruptSource::System && item.content.trim_start().starts_with("<irc ") {
+            irc.push(item.content);
+        } else {
+            kept.push(item);
+        }
+    }
+    *pending = kept;
+    irc
 }
 
 fn preview(text: &str) -> String {

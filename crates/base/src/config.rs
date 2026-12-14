@@ -9,7 +9,7 @@ pub use horon_agent_config_types::{
     AutoReviewConfig, BashInterceptorMode, BashPatternApproval, BashPatternRule, CompactionConfig, CompactionMode,
     CompactionStrategy, CrossProviderFailoverMode, CustomWebSearchConfig, CustomWebSearchMethod, DisplayConfig,
     FeatureConfig, ForeignRulesMode, GatewayConfig, HindsightBudget, HindsightConfig, HindsightRetainMode,
-    HindsightScoping, HookCommands, HooksConfig, IrcConfig, LocalMemoriesConfig, MemoryBackendKind,
+    HindsightScoping, HookCommands, HooksConfig, IrcConfig, IrcExternalPolicy, LocalMemoriesConfig, MemoryBackendKind,
     MemoryBackendSelectionConfig, MnemopiConfig, MnemopiEmbeddingVariant, MnemopiLlmMode, MnemopiScoping,
     ModelReference, NamedProviderAuth, NamedProviderConfig, NamedProviderModelConfig, NamedProviderType, PowerConfig,
     PrewalkConfig, PrewalkConfigError, ProviderConfig, ReasoningDisplayMode, RecallRelevanceMode, SafetyConfig,

@@ -74,6 +74,8 @@ async fn irc_bus_stays_bounded() {
             reply_to: None,
             progress: false,
             wake_relay: false,
+            nonce: None,
+            hop: 0,
         })
         .await
     });

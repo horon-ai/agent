@@ -273,7 +273,7 @@ Boundaries, each with the gate that enforces it:
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
 |`[tools] irc`, `checkpoint`|`true`|`false` removes the tool; `HORON_AGENT_IRC` overrides `irc` for one process|
-|`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`|`100`, `65536`, `300`, `16`|any value ≥ 1|
+|`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`, `external_policy`, `consent_timeout_secs`, `peer_rate_limit`, `peer_rate_window_secs`, `external_wake_budget`, `external_wake_window_secs`, `max_auto_turns`|`100`, `65536`, `300`, `16`, `ask`, `60`, `30`, `60`, `20`, `600`, `8`|`external_policy`: `ask`, `allow`, `deny`, `confirm`; numeric values ≥ 1|
 |`[tools] eval`|`true`|`false` removes the tool; a cell needs Python 3.10 or later on PATH and asks for approval exactly like `bash`|
 |`[features] crash_bundles`|`true`|`false`|
 |`[features] turn_recovery`|`conservative`|`aggressive`, `off`|

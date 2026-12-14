@@ -3,7 +3,7 @@ use super::await_members_state::{
     persist_final_response, request_key, save_state,
 };
 use super::{AwaitMembersRuntime, SwarmEvent, SwarmMember};
-use crate::bus::{Bus, BusEvent, SwarmAwaitCompleted, UiActivity};
+use crate::bus::{Bus, BusEvent, QueuedInputKind, SwarmAwaitCompleted, UiActivity};
 use crate::protocol::{AwaitedMemberStatus, ServerEvent, format_comm_awaited_members_with_reports};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -214,6 +214,7 @@ pub(super) async fn spawn_or_resume_await_members(
 
     tokio::spawn(async move {
         let mut event_rx = swarm_event_tx.subscribe();
+        let mut bus_rx = Bus::global().subscribe();
         let deadline = deadline_to_instant(state.deadline_unix_ms);
 
         loop {
@@ -258,6 +259,15 @@ pub(super) async fn spawn_or_resume_await_members(
                     let summary = timeout_summary(&member_statuses);
                     finalize_await(&await_members_runtime, &state, false, member_statuses, summary).await;
                     return;
+                }
+                bus_event = bus_rx.recv(), if !is_background => {
+                    if let Ok(BusEvent::SessionInputQueued { session_id, kind: QueuedInputKind::Message }) = bus_event
+                        && session_id == req_session_id
+                    {
+                        let summary = "Paused await: incoming message queued for this session.".to_string();
+                        finalize_await(&await_members_runtime, &state, false, member_statuses, summary).await;
+                        return;
+                    }
                 }
                 event = event_rx.recv() => {
                     match event {

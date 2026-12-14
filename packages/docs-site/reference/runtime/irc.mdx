@@ -3,15 +3,15 @@ title: "The IRC mailbox bus"
 description: "The inter-agent IRC mailbox bus: the irc tool, configuration and its performance gate."
 ---
 
-This describes how agents inside one `horon-agent` daemon exchange messages through the `irc` tool. It covers the mailbox cap, the waiter FIFO, seq ordering, the reply obligation, the unanswerable verdict, wake-result relay, configuration, and the performance gate.
+This describes how agents inside one `horon-agent` process exchange messages through the `irc` tool. It covers both internal modes (`subagents` via `task` and `swarm` via `swarm` / `/effort swarm*` / `/subagent`), consent-gated external sessions, the `/irc` runtime command, mailbox and loop safeguards, wake-result relay, configuration, and the performance gate.
 
 ## The IRC mailbox bus
 
 ### At a glance
 
-The `irc` tool is the channel for short conversations between agents. A sender hands over a message with `send`, and the receiver gets it delivered to a waiter immediately, injected at a turn boundary, or woken into a new turn from idle, depending on its state. A received message appears in front of the model as an `<irc …>` envelope, and the envelope's `id` is returned as `reply_to` to answer.
+The `irc` tool is the channel for short conversations between agents. A sender hands over a message with `send`, and the receiver gets it delivered to a waiter immediately, injected at a turn boundary (with post-turn auto-drain for late arrivals), or woken into a new turn from idle, depending on its state. A received message appears in front of the model as an `<irc …>` envelope, surfaces a `[IRC ← …]` or `[IRC external ← …]` system notice in client UIs, and the envelope's `id` is returned as `reply_to` to answer.
 
-The bus works only inside the process. It uses the daemon's own tokio tasks and session state and never goes through disk or network. The bus core sits in a separate runtime-agnostic crate, `horon-agent-irc-core`, and the server wiring is in `crates/app-core/src/server/irc/`.
+The bus works only inside the process. Under `horon-agent serve`, it uses the daemon's own tokio tasks and session state and never goes through disk or network; in standalone `horon-agent run`, a scoped in-process family bus serves live `task` subagent trees while keeping unrelated standalone sessions refused. The bus core sits in a separate runtime-agnostic crate, `horon-agent-irc-core`, and the server wiring is in `crates/app-core/src/server/irc/`.
 
 ### Correspondence with oh-my-pi
 
@@ -40,15 +40,35 @@ Six things changed.
 
 ### Addressing and visibility
 
-Recipient `to` takes a session id, a human-readable unique name (handle), or `all`. An `agent://` prefix is stripped before resolution.
+Recipient `to` takes a session id, `parent` (alias for the sender's parent session), a human-readable unique name (handle or task label), or `all`. An `agent://` prefix is stripped before resolution.
 
-- An exactly matching session id selects that member.
-- Otherwise a member whose unique name matches exactly is found. Two or more matches are refused with `handle "…" is ambiguous; use the session id`.
+- `parent` resolves to the sender's live parent session in both `subagents` (`task`) and `swarm` modes.
+- An exactly matching session id selects that member or live external session.
+- Otherwise a member whose unique handle/label matches exactly is found. Two or more matches are refused with `handle "…" is ambiguous; use the session id`.
 - Neither produces `Unknown agent "…" - use irc action=list`.
 
-Visibility holds when both members have a `swarm_id` and it matches, or when one side's `report_back_to_session_id` is the other's session id. A child can see its parent, a parent can see its child, and sessions sharing the same `HORON_AGENT_SWARM_ID` can see each other. Any other combination is refused with `agent "…" is not visible to this session`.
+Internal visibility requires no user prompt across both built-in delegation modes:
 
-A root session has no parent, so it represents its own swarm. Setting `HORON_AGENT_SWARM_ID` lets several root sessions share one swarm id. Only a root session may use `all`, and the targets are members of the same swarm, excluding the sender, that are not in `stopped`, `failed`, or `completed`. A child session using `all` is refused with `only a root session can broadcast`.
+- **Subagents mode (`task` tool)**: a parent and its live `task` children, plus sibling `task` children under the same parent, communicate immediately via `irc` in both daemon and standalone `horon run` sessions. Bundled `scout`, `reviewer`, and `security-reviewer` agent definitions include `irc` by default. Calling `wait` on a running `task` job automatically arms IRC message wakeup.
+- **Swarm mode (`swarm`, `/effort swarm*`, `/subagent`)**: members sharing a `swarm_id` (including root sessions sharing `HORON_AGENT_SWARM_ID`) or linked by `report_back_to_session_id` communicate immediately.
+
+A root session has no parent, so it represents its own family or swarm. Only a root session may use `all`, and the targets are its live `swarm` and `task` descendants excluding the sender that are not in `stopped`, `failed`, or `completed`. Broadcasts never cross into external sessions. A child session using `all` is refused with `only a root session can broadcast`.
+
+### External session consent and `/irc`
+
+Live sessions outside the sender's `task` family and swarm lineage are **external sessions**. They appear in `irc action=list` with their consent state, and every cross-session `send` passes through `[irc] external_policy` (`ask` by default, `allow`, `deny`, or `confirm`). Hosted `shared-worker` processes refuse external IRC unconditionally and record a `HOSTED_POLICY` audit entry.
+
+| Grant or action | Scope | Lifetime |
+| --- | --- | --- |
+| `once` | Single external peer pair | Allows the current message plus 1 reply back, then expires |
+| `session` | Single external peer pair | Valid until either session ends or `/irc revoke` clears it |
+| `workspace` | Any external session in the same workspace | Valid for the target root session until revoked |
+| `all` | Any external session in the same daemon | Valid for the target root session until revoked |
+| `deny` | Single external peer pair | Blocks further prompts and deliveries from that peer until `/irc allow` or `/irc revoke` |
+
+Under `ask` (or `confirm`, which prompts on every external message), the first delivery prompts the target root session's user through `ask_bridge` with concurrent requests from the same pair coalesced into one prompt. Prompts fail closed: timeouts (`consent_timeout_secs`, default 60), headless/non-interactive targets with no answer, and `auto_resolved: true` answers are all rejected rather than accepted. Subagent and swarm children inherit their root session's external consent and cannot grant or bypass it on their own.
+
+Manage permissions at runtime with `/irc`: `/irc status`, `/irc peers`, `/irc allow <session|workspace|all>`, `/irc deny <session>`, `/irc revoke <session|workspace|all>`, and `/irc policy <ask|allow|deny|confirm>`. Every grant, denial, revocation, and policy change writes an `IRC_CONSENT` audit entry. External envelopes carry `origin="external"` (and `workspace="…"` when available), with handles and workspace names stripped of control characters and Unicode bidi overrides.
 
 ### Delivery path
 
@@ -56,9 +76,9 @@ A root session has no parent, so it represents its own swarm. Setting `HORON_AGE
 
 | Receiver state | What happens | Receipt |
 | --- | --- | --- |
-| A waiter is ready to take the message | Handed to the oldest matching waiter as a `oneshot`. Not put in the mailbox and not injected | `injected` |
+| A waiter is ready to take the message | Handed to the oldest matching waiter as a `oneshot` under a single lock. Not put in the mailbox and not injected | `injected` |
 | External wake mode and a live session exists | Sends only a `WakeRequested` event (reason `irc_delivery`, notification body is the envelope). No soft interrupt and no relay | `woken` |
-| Idle session | Starts a new live turn. A direct message schedules a relay | `woken` |
+| Idle session | Starts a new live turn (subject to `max_auto_turns` and, for external peers, `external_wake_budget`). A direct message schedules a relay | `woken` |
 | Busy and the sender is that target's parent | Injected at a turn boundary as an urgent soft interrupt | `injected` |
 | Busy and any other relationship | Injected at a turn boundary as a normal soft interrupt | `injected` |
 | No live session | Recorded as a failure and that target's bus state is cleared | `failed` |
@@ -66,17 +86,24 @@ A root session has no parent, so it represents its own swarm. Setting `HORON_AGE
 
 External wake mode is a client setting in which the client wakes the session itself. In that mode a live session receives only `WakeRequested`, with no fallback to a soft interrupt. With no session at all, the failure path above applies.
 
-Parenthood is decided by the target's `Endpoint::parent`, meaning whether its `report_back_to_session_id` equals the sender's session id. Broadcast and `progress` messages are not urgent injections even from a parent.
+Parenthood is decided by the target's `Endpoint::parent` (`report_back_to_session_id` in swarm mode or the live `task` parent in subagents mode). Broadcast and `progress` messages are not urgent injections even from a parent.
 
-The injection point is not where a turn ends but the boundary between a model response and a tool round. `turn boundary` in the table above means this boundary, not turn termination. The streaming path injects where a model response ends without tool calls and that response is handled (`handle_streaming_no_tool_calls` in `crates/app-core/src/agent/interrupts.rs`), after a tool round ends and before the next model call (`crates/app-core/src/agent/turn_streaming_mpsc.rs`), and at a tool group boundary when the urgent flag is set. The non-streaming turn loop injects only when a tool round ends (`crates/app-core/src/agent/turn_loops.rs`), so a turn that ends without tools has no injection point. A message that arrives after a busy receiver's turn has finished its last model response and passed the injection check for that response therefore does not enter that turn and stays queued. It is preserved rather than discarded (`crates/app-core/src/server/live_turn.rs`), and the server reports only the remaining count with a `SoftInterruptQueue` event and starts no new turn (`crates/app-core/src/server/client_lifecycle.rs`). On the next turn, injection again happens not at turn start but at the boundary where the first model response is handled. If the first response leads to tool calls, injection happens after that round; if it ends without tool calls, right after that response. The existing `swarm` DM also uses the same `queue_soft_interrupt_for_session` path (`crates/app-core/src/server/client_comm_message.rs`). When the receiver is waiting in `irc wait`, the message goes straight to the waiter as in the first row, so a sender that needs an answer is better off relying on `wait`.
+When a busy receiver finishes its turn and `<irc …>` envelopes remain in its soft-interrupt queue because they arrived after the last in-turn injection boundary, the daemon schedules a follow-up drain turn once the session lock drops (`schedule_stranded_irc_drain` in `crates/app-core/src/server/irc/delivery.rs`), bounded by `max_auto_turns`. Each delivered IRC envelope also emits a client-facing system notice (`[IRC ← <sender>] …` or `[IRC external ← <sender> @ <workspace>] …`) via `crates/harness-api-server/src/irc_notice.rs`.
 
 The reason for a failed leg is carried in the receipt. The tool reports success when any leg is delivered, and errors when legs exist but all failed, or when a broadcast has no targets at all. Partial failure is recorded only in the result body, to avoid duplicates from a resend.
 
-### Ordering and the mailbox cap
+### Ordering, deduplication, and safeguards
 
 One `send` produces one message id and a per-leg `seq`. The id and `seq` come from the same monotonic counter, so sends arriving in the same millisecond are still ordered by `seq`. The legs of one broadcast also differ in `seq` and follow the increase.
 
 Consecutive calls from the same sender run one at a time within a round, because the tool's effect class is the default write barrier. Messages from one sender therefore arrive in the order sent. There is no global ordering across different senders.
+
+To prevent duplicate delivery and runaway agent loops:
+
+- **Idempotency & dedup**: passing `nonce` on `send` makes retries from the same sender idempotent over a bounded 64-entry per-sender ring, returning the original receipt without re-delivering. Recipients also track a bounded 128-entry `seen_ids` ring so duplicate message ids are ignored.
+- **Per-pair rate limit**: each `(from, to)` pair is limited to `peer_rate_limit` sends per `peer_rate_window_secs` (default 30 per 60s), returning `IrcError::RateLimited` when exceeded.
+- **External wake budget**: waking idle sessions from external peers is capped at `external_wake_budget` wakes per `external_wake_window_secs` (default 20 per 600s).
+- **Auto-turn hop cap**: consecutive automatic IRC wake/drain turns per session are capped at `max_auto_turns` (default 8) and reset whenever a human user sends a turn.
 
 The mailbox is the queue that holds messages whose live delivery failed. Each target has one `VecDeque`, and past `mailbox_cap` (default 100) the oldest are dropped while `mailbox_dropped` counts them. Messages handed straight to a waiter and messages injected successfully stay out of the mailbox. `inbox` pops oldest first.
 
@@ -86,13 +113,13 @@ When a waiting `wait` is interrupted and its tool task is cancelled, the waiter 
 
 ### The reply obligation and wait
 
-The bus records the last `seq` sent between each sender-receiver pair in three tables.
+The bus records the last `seq` sent between each sender-receiver pair in nested O(1) mark tables:
 
 - `last_sent`: a successful send that is not `progress`.
 - `last_direct`: a send that is neither a broadcast nor a `wake_relay`. `progress` counts here too.
 - `last_progress`: only sends with `progress = true`.
 
-The reply obligation is the pair left in `last_direct` where the other side has not updated `last_sent` since. When the other side sent only `progress`, `last_sent` is unchanged so the obligation remains, and once `last_progress` passes that `seq` a `promised` mark is added. The tool's `wait` uses this obligation to decide whom to wait for.
+The reply obligation is the pair left in `last_direct` where the other side has not updated `last_sent` since. When the other side sent only `progress`, `last_sent` is unchanged so the obligation remains, and once `last_progress` passes that `seq` a `promised` mark is added. `wait` also includes live children returned by `Directory::active_children` (both `task` and `swarm` children) so a parent waiting on active workers receives unsolicited mid-run questions without having sent an initial IRC message first.
 
 `wait` decides in this order. ① If the mailbox holds a message matching the filter, pop it and return it immediately. ② With nothing to wait for, `NothingToWaitFor`. ③ If every target has already registered a waiter on me, it resolves immediately as `Unanswerable`. ④ Otherwise register a waiter. After registering: ⑤ if this session has new input pending, `PendingInput`; ⑥ if none of the targets can answer going forward, `NothingToWaitFor`; ⑦ otherwise wait for whichever comes first among arrival, deadline, cancellation, and a 500-millisecond recheck.
 
@@ -131,10 +158,11 @@ The `irc` tool takes four actions, `send`, `wait`, `inbox`, and `list`.
 | --- | --- | --- |
 | `action` | `send` \| `wait` \| `inbox` \| `list`, required | All |
 | `intent` | string, a UI label saying why the tool is called | All. It is required in the tool definition the model sees. The `irc` definition source marks only `action` required, and the shared layer adds `intent` to the required list. |
-| `to` | string | `send` |
+| `to` | string (session id, unique handle/label, `parent`, or `all`) | `send` |
 | `message` | string | `send` |
 | `reply_to` | integer 0 or more | `send` |
 | `progress` | boolean | `send` |
+| `nonce` | string (optional idempotency key per sender) | `send` |
 | `from` | string | `wait`, `inbox` |
 | `timeout_secs` | integer from 1 to `wait_max_secs`, default 30 | `wait` |
 | `direct_only` | boolean, default false | `wait` |
@@ -144,17 +172,17 @@ Results per action:
 - `send`: the first line is `message {id} sent`, then one `{to}: injected|woken|failed ({reason})` line per target. With targets but every leg failing, that shape becomes a tool error. When a broadcast has no targets and no leg is created, those lines are skipped and only `no recipients: there is no visible agent to broadcast to` is returned as a tool error.
 - `wait`: a message result returns the envelope as is. Otherwise one of `no message within {n}s`, `nothing to wait for: no one who owes you a reply can still answer`, `unanswerable: {ids} are waiting on you; send them what they need`, `interrupted: new input is queued for this session`, or `cancelled`.
 - `inbox`: stored envelopes oldest first, newline-separated. Empty gives `inbox is empty`.
-- `list`: one `{id}\t{handle or -}\t{status}\t{parent or -}` line per target, with a final `unread: {n}` line.
+- `list`: internal peer rows `{id}\t{handle or -}\t{status}\t{parent or -}`, followed by live external sessions (when hosted policy permits) with consent status and workspace, and a final `unread: {n}` line.
 
 An unknown `action` ends as a tool error listing the available actions. `send` without `to` or without `message` reports that each argument is required.
 
-The tool description tells the model that sending does not block, that the delivery path depends on the receiver's state, that `to` accepts a session id, a unique name, and `all`, that only the same swarm is visible, that intermediate acknowledgement goes through `progress` and does not count as an answer, and that `wait` is for when there is nothing else to do rather than polling.
+The tool description tells the model that sending does not block, that the delivery path depends on the receiver's state, that `to` accepts a session id, `parent`, a unique handle/label, and `all`, that internal `task` and `swarm` peers communicate immediately while external sessions require user consent, that `nonce` prevents duplicate sends on retry, that intermediate acknowledgement goes through `progress` and does not count as an answer, and that `wait` is for when there is nothing else to do rather than polling.
 
-With the switch off, execution is refused with `IRC is off for this runtime. Set irc = true under [tools] in config.toml.` When running standalone without a daemon and therefore without the global bus, it is refused with `IRC is unavailable: this session is not hosted by a horon-agent daemon`.
+With the switch off, execution is refused with `IRC is off for this runtime. Set irc = true under [tools] in config.toml.` When running standalone without a daemon and outside an active `task` subagent family, it is refused with `IRC is unavailable: this session is not hosted by a horon-agent daemon`.
 
 ### Configuration
 
-Configuration splits into the switch under `[tools]` and the caps under `[irc]`. The default configuration file is `crates/base/src/config/default_file.rs`; the types belong to `crates/config-types/src/irc.rs`.
+Configuration splits into the switch under `[tools]` and the policy and limits under `[irc]`. The default configuration file is `crates/base/src/config/default_file.rs`; the types belong to `crates/config-types/src/irc.rs`.
 
 ```toml
 [tools]
@@ -165,13 +193,20 @@ mailbox_cap = 100
 max_body_bytes = 65536
 wait_max_secs = 300
 broadcast_concurrency = 16
+external_policy = "ask"
+consent_timeout_secs = 60
+peer_rate_limit = 30
+peer_rate_window_secs = 60
+external_wake_budget = 20
+external_wake_window_secs = 600
+max_auto_turns = 8
 ```
 
 - `[tools] irc` is on by default, because the default tool surface opens every built-in tool. A `core` session reaches it through `toolbox` and names it in the system-prompt index.
 - The switch adds `irc` to the default `core` profile's list. A list that is spelled out stays exactly as written: `acp`, `minimal`, `none` and an explicit `enabled` list reach `irc` only when they name it, and `full` without an allow-list already exposes every tool.
 - Turning the switch off takes `irc` out of the `core` list and makes execution refuse even in a session without an allow-list such as `full`. That is why the tool registration itself is not filtered out.
 - The `HORON_AGENT_IRC` environment variable overrides `[tools] irc`. Its value is read by the same rule as other boolean environment variables, and unrecognized values are ignored.
-- All four caps are clamped to a floor of 1, because a 0 would make the mailbox discard every message or a broadcast make no progress.
+- All numeric limits under `[irc]` are clamped to a floor of 1, because a 0 would discard every message, freeze broadcasts, or block legitimate replies. `external_policy` accepts `ask` (default), `allow`, `deny`, or `confirm` (unrecognized values fall back to `ask`).
 
 ### Approval and plan mode
 
@@ -211,11 +246,12 @@ The environment variable `IRC_THROUGHPUT_MESSAGES` changes the message count. Th
 
 ### Limits
 
-- It works only inside one daemon. Messages do not go to another daemon or a remote host.
-- The mailbox is not persisted. Bus state disappears when the daemon ends.
-- Removing a session deletes its mailbox, waiters, and reply marks. Messages left in a removed session are not recovered.
+- It works only inside one daemon or standalone `task` process. Messages do not go to another daemon or a remote host.
+- The mailbox and external consent grants are in-memory and not persisted across daemon restarts.
+- Removing a session deletes its mailbox, waiters, reply marks, rate/hop state, and external consent pairs. Messages left in a removed session are not recovered.
 - Session ids never change, so renaming a unique name does not affect messages already sent. Names are resolved at send time, so after a rename the old name finds no target.
 - There are no channels, topics, subscriptions, or message TTL.
-- A session running standalone without a daemon has no bus and the tool is refused.
+- Standalone sessions without a daemon and with no live `task` family have no bus and the tool is refused.
+- Hosted `shared-worker` processes block external IRC unconditionally to preserve tenant isolation.
 - `wait` waits for message arrival inside the process, not for a model call. The other side's turn must produce a model response within `timeout_secs`.
-- A message that arrives after a busy session's turn has finished its last model response and passed the injection check for that response does not enter that turn and stays queued. It is neither discarded nor a reason to start a new turn, and it is injected only at the first model response boundary of the next turn, so delivery is delayed as long as the receiver does not continue to another turn.
+- Post-turn auto-drain for late-arriving IRC messages and automatic idle wakes are bounded by `max_auto_turns` (default 8 consecutive automatic turns); once the cap is hit, a human turn resets the counter.

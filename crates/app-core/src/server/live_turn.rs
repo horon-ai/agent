@@ -275,6 +275,9 @@ pub(super) async fn spawn_tracked_live_turn_with_completion(
         }
         // The next turn starts only once every attachment has this one's end.
         foreground.close(reservation).await;
+        // Drain any `<irc>` soft interrupt that landed after this turn's final
+        // step-boundary check so it never strands while the session sits idle.
+        super::irc::schedule_stranded_irc_drain(&session_id, pending_queue);
     });
 }
 

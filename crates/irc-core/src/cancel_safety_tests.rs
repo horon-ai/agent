@@ -119,16 +119,13 @@ fn endpoint(id: &str) -> Endpoint {
         handle: None,
         parent: None,
         status: Arc::from("running"),
+        workspace: None,
+        external: false,
     }
 }
 
 fn clone_endpoint(endpoint: &Endpoint) -> Endpoint {
-    Endpoint {
-        id: Arc::clone(&endpoint.id),
-        handle: endpoint.handle.as_ref().map(Arc::clone),
-        parent: endpoint.parent.as_ref().map(Arc::clone),
-        status: Arc::clone(&endpoint.status),
-    }
+    endpoint.clone()
 }
 
 fn fixture(
@@ -154,6 +151,8 @@ fn request(from: &str, to: &str, body: &str) -> SendRequest {
         reply_to: None,
         progress: false,
         wake_relay: false,
+        nonce: None,
+        hop: 0,
     }
 }
 

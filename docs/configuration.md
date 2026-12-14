@@ -30,6 +30,7 @@
 | `[tools] redo`, `codemode`, `lsp`, `ast_tools`, `context_notes`, `managed_skills`, `checkpoint`, `generate_image` | `true` (`generate_image` registers only when the active profile defines `roles.image`) | `false` removes the tool |
 | `[tools] edit_mode` | `hashline`: `edit` takes anchored `ops`, and `read` prints anchors unless a call passes `hashline: false` | `replace`: `edit` takes `old_string`/`new_string`. `HORON_AGENT_EDIT_MODE` overrides it for one process; `edit` accepts both forms either way |
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC=0` removes it for one process |
+| `[irc]` policy and limits | `external_policy = "ask"`, `consent_timeout_secs = 60`, `peer_rate_limit = 30`, `peer_rate_window_secs = 60`, `external_wake_budget = 20`, `external_wake_window_secs = 600`, `max_auto_turns = 8` | `external_policy`: `ask`, `allow`, `deny`, `confirm`; numeric caps clamp to ≥ 1 ([irc.md](irc.md)) |
 | `[tools] eval` | `true` (needs Python 3.10+ on `PATH`; each cell is approved like `bash`) | `[tools] eval = false` or `[tools] disabled = ["eval"]` |
 | `[tools] ask_policy` | `recommended` (an unanswered question takes the recommended option) | `error` (refuse; the model decides alone) |
 | `[tools] bash_pty` | `auto` | `off`, `always` |

@@ -126,15 +126,39 @@ fn irc_section_defaults_match_documented_values() {
     assert_eq!(defaults.max_body_bytes, 65_536);
     assert_eq!(defaults.wait_max_secs, 300);
     assert_eq!(defaults.broadcast_concurrency, 16);
+    assert_eq!(
+        defaults.external_policy,
+        horon_agent_config_types::IrcExternalPolicy::Ask
+    );
+    assert_eq!(defaults.consent_timeout_secs, 60);
+    assert_eq!(defaults.peer_rate_limit, 30);
+    assert_eq!(defaults.peer_rate_window_secs, 60);
+    assert_eq!(defaults.external_wake_budget, 20);
+    assert_eq!(defaults.external_wake_window_secs, 600);
+    assert_eq!(defaults.max_auto_turns, 8);
 
-    let parsed: Config =
-        toml::from_str("[irc]\nmailbox_cap = 0\nmax_body_bytes = 0\nwait_max_secs = 0\nbroadcast_concurrency = 0\n")
-            .expect("the irc section must parse");
+    let parsed: Config = toml::from_str(
+        "[irc]\nmailbox_cap = 0\nmax_body_bytes = 0\nwait_max_secs = 0\nbroadcast_concurrency = 0\n\
+         external_policy = \"unknown\"\nconsent_timeout_secs = 0\npeer_rate_limit = 0\n\
+         peer_rate_window_secs = 0\nexternal_wake_budget = 0\nexternal_wake_window_secs = 0\n\
+         max_auto_turns = 0\n",
+    )
+    .expect("the irc section must parse");
     let clamped = parsed.irc.clamped();
     assert_eq!(clamped.mailbox_cap, 1);
     assert_eq!(clamped.max_body_bytes, 1);
     assert_eq!(clamped.wait_max_secs, 1);
     assert_eq!(clamped.broadcast_concurrency, 1);
+    assert_eq!(
+        clamped.external_policy,
+        horon_agent_config_types::IrcExternalPolicy::Ask
+    );
+    assert_eq!(clamped.consent_timeout_secs, 1);
+    assert_eq!(clamped.peer_rate_limit, 1);
+    assert_eq!(clamped.peer_rate_window_secs, 1);
+    assert_eq!(clamped.external_wake_budget, 1);
+    assert_eq!(clamped.external_wake_window_secs, 1);
+    assert_eq!(clamped.max_auto_turns, 1);
     println!("--- manual QA: default [irc] limits {:?} ---", defaults);
 }
 
@@ -183,6 +207,13 @@ fn default_file_documents_irc_switch_and_section() {
         "max_body_bytes = 65536",
         "wait_max_secs = 300",
         "broadcast_concurrency = 16",
+        "external_policy = \"ask\"",
+        "consent_timeout_secs = 60",
+        "peer_rate_limit = 30",
+        "peer_rate_window_secs = 60",
+        "external_wake_budget = 20",
+        "external_wake_window_secs = 600",
+        "max_auto_turns = 8",
     ] {
         assert!(template.contains(key), "the template should document `{key}`");
     }

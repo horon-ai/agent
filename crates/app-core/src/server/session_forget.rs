@@ -93,6 +93,7 @@ pub(crate) fn forget_removed_session(session_id: &str, retired_sink: Option<&mps
     if let Some(bus) = horon_agent_irc_core::global::get() {
         bus.forget(session_id);
     }
+    super::irc::forget_session_state(session_id);
     forget_pending_relays(session_id);
 }
 

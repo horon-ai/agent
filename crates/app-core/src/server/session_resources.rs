@@ -22,6 +22,7 @@ pub(super) async fn lock_free(
     match command {
         RuntimeCommand::Observations => Some(super::session_notes::command(session_id, args)),
         RuntimeCommand::Resources => Some(command_resources(session_id, args).await),
+        RuntimeCommand::Irc => Some(super::irc::command::execute(session_id, args).await),
         _ => None,
     }
 }

@@ -109,6 +109,18 @@ impl Directory for World {
             inner.agents.iter().map(clone_endpoint).collect()
         })
     }
+
+    fn active_children<'a>(&'a self, sender: &'a str) -> BoxFuture<'a, Vec<crate::AgentId>> {
+        Box::pin(async move {
+            let inner = self.inner.lock().unwrap();
+            inner
+                .agents
+                .iter()
+                .filter(|agent| agent.parent.as_deref() == Some(sender))
+                .map(|agent| Arc::clone(&agent.id))
+                .collect()
+        })
+    }
 }
 
 impl Deliver for World {
@@ -150,6 +162,8 @@ impl Deliver for World {
                         reply_to: None,
                         progress: false,
                         wake_relay: false,
+                        nonce: None,
+                        hop: 0,
                     })
                     .await;
                 assert!(sent.is_ok(), "injected reply must be accepted");
@@ -164,12 +178,7 @@ impl Deliver for World {
 }
 
 fn clone_endpoint(endpoint: &Endpoint) -> Endpoint {
-    Endpoint {
-        id: Arc::clone(&endpoint.id),
-        handle: endpoint.handle.as_ref().map(Arc::clone),
-        parent: endpoint.parent.as_ref().map(Arc::clone),
-        status: Arc::clone(&endpoint.status),
-    }
+    endpoint.clone()
 }
 
 fn agent(id: &str) -> Endpoint {
@@ -178,6 +187,8 @@ fn agent(id: &str) -> Endpoint {
         handle: None,
         parent: None,
         status: Arc::from("running"),
+        workspace: None,
+        external: false,
     }
 }
 
@@ -279,6 +290,8 @@ impl Harness {
                 reply_to: None,
                 progress: false,
                 wake_relay: false,
+                nonce: None,
+                hop: 0,
             })
             .await
     }
@@ -292,6 +305,8 @@ impl Harness {
                 reply_to: None,
                 progress: true,
                 wake_relay: false,
+                nonce: None,
+                hop: 0,
             })
             .await
     }
@@ -305,6 +320,8 @@ impl Harness {
                 reply_to: None,
                 progress: false,
                 wake_relay: false,
+                nonce: None,
+                hop: 0,
             })
             .await
     }

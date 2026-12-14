@@ -7,10 +7,11 @@ pub mod mailbox;
 pub mod message;
 
 pub use bus::IrcBus;
-pub use envelope::format_envelope;
+pub use envelope::{format_envelope, sanitize_identity};
 pub use message::{
-    AgentId, Deliver, DeliverResult, Directory, Endpoint, IrcError, IrcLimits, IrcMessage, IrcStats, MessageId,
-    Outcome, Receipt, SendReport, SendRequest, Unanswered, WaitFilter, WaitOutcome,
+    AgentId, Deliver, DeliverResult, Directory, Endpoint, ExternalPeerInfo, IrcAuthorizeError, IrcError, IrcLimits,
+    IrcMessage, IrcStats, MessageId, Outcome, Receipt, SendReport, SendRequest, SenderMeta, Unanswered, WaitFilter,
+    WaitOutcome,
 };
 
 #[cfg(test)]
