@@ -66,8 +66,10 @@ impl Reporter {
         let (done, finished) = mpsc::channel();
         std::thread::Builder::new().name("herdr-status".into()).spawn(move || {
             let released = deliver(queue, |report| write_request(&socket, &report), &id);
-            // The receiver is gone if the exit deadline elapsed.
-            drop(done.send(released));
+            // A late failure can no longer be surfaced through Signals::clear.
+            if done.send(released).is_err() && !released {
+                eprintln!("horon-tui: Herdr pane release failed after the exit deadline");
+            }
         })?;
         Ok(Self {
             sender,
