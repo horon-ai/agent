@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 /// How readily a top-level session delegates to `task` subagents.
 ///
-/// This legacy setting controls request guidance. Tool profiles still govern
-/// access, and explicit swarm effort supplies its own directive.
+/// This setting controls the delegation advice in the request prompt.
+/// Tool profiles govern access. Explicit swarm effort has its own directive.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SwarmDelegationMode {
