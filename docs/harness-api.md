@@ -25,6 +25,8 @@ Match replies by `reply_to`. Subscribe to events before creating or attaching a 
 
 Only advertise `supports_permission_requests` when the client can answer `approval_pending`. Send `permission_response` with the event’s `session_id` and `request_id` and a `decision` of `allow`, `allow_always`, `allow_path`, `allow_folder` or `deny`. Questions use `supports_ask_requests` and `ask_response` instead. See [safety.md](safety.md) for approval modes.
 
+In `list_sessions`, `has_parent: true` marks a stored child session, including a task or fork. `parent_session_id` identifies a swarm owner independently. Older bridges may omit `has_parent`.
+
 ## Exposing it over TCP
 
 | Rule | Detail |

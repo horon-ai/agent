@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Summary {
     pub session_id: SessionId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_parent: bool,
     pub head: EventId,
     pub title: Option<String>,
     pub custom_title: Option<String>,
@@ -151,6 +153,7 @@ impl CatalogEntry {
         let last_active_at_ms = recorded_activity.map(|recorded| recorded.max(self.activity_at.timestamp_millis()));
         Ok(Summary {
             session_id: self.session_id.clone(),
+            has_parent: metadata.parent_id.is_some(),
             head: self.head.clone(),
             metadata_updated_at: metadata.updated_at,
             last_active_at_ms,

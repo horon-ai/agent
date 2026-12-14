@@ -120,6 +120,7 @@ fn run_demo() {
                         session: horon_agent_harness_api::SessionInfo {
                             edit_stats: None,
                             user_connected: false,
+                            has_parent: false,
                             parent_session_id: None,
                             agent_label: None,
                             swarm_status: None,

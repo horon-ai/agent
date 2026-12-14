@@ -928,6 +928,8 @@ A client negotiates the handshake and checks the capabilities it needs before se
 
 A request sent without the capability is answered `unsupported` with the missing capability name. That is not a version error. Either update and restart both the daemon and the bridge, or stop using that method against this build.
 
+In `list_sessions`, `has_parent: true` marks a stored child session, including a task or fork. `parent_session_id` identifies a swarm owner independently. Older bridges may omit `has_parent`.
+
 ### Heads
 
 A session holds several heads after a branched import or after a turn is appended to a rewound branch. A rewind alone adds none: it writes no event, it records a selection over the graph that is already there, so the log keeps its single tip. The selected head is **host-local**. It is not replicated and is not part of the session's permanent identity. `list_session_heads` reports the heads and the current selection, and `selected_head` is absent when the several heads need an explicit choice. Until one is selected, execution is refused, and `select_session_head` answers `busy` when another process holds the write lock. Because the choice changes what the user's next turn continues from, never pick one silently; show the choice to the user.

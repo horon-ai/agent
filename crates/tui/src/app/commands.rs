@@ -130,7 +130,7 @@ impl App {
             // `/jobs` reads the live list from the daemon: a job that started
             // or ended on another client is not in this transcript.
             Local::Jobs => self.open_jobs(),
-            // `/resume` lists the stored sessions when no id is given and
+            // `/resume` lists main sessions when no id is given and
             // moves to the session itself when one is.
             Local::Resume => self.change_session("resume", "Resume session", arguments),
             Local::Archived => self.open_archived_sessions(),

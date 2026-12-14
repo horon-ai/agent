@@ -11,7 +11,7 @@ pub struct Args {
     pub socket: Option<std::path::PathBuf>,
     /// Existing session to attach to instead of creating one.
     pub session: Option<String>,
-    /// Open the list of this directory's stored sessions on start, the list
+    /// Open the list of this directory's main sessions on start, the list
     /// `/resume` shows, so the reader picks the one to continue.
     pub resume: bool,
     /// Objective and token ceiling for a new session.

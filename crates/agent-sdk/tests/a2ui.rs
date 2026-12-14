@@ -32,6 +32,7 @@ fn stub_session(id: &str) -> SessionInfo {
     SessionInfo {
         edit_stats: None,
         user_connected: false,
+        has_parent: false,
         parent_session_id: None,
         agent_label: None,
         swarm_status: None,

@@ -370,6 +370,8 @@ class SessionInfo(TypedDict, total=False):
     session_id: str
     status: str
     edit_stats: SessionEditStats
+    # The stored session has a parent, including tasks and forks.
+    has_parent: bool
     # Swarm owner, never the transcript's ordinary fork parent.
     parent_session_id: str
     # Stable task/role label, separate from the canonical display title.

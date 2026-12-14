@@ -33,7 +33,7 @@ Options:
   --socket <path>           Harness API socket to connect to (default: the
                             resolved harness socket for this user)
   --session <id>            Attach to an existing session instead of creating one
-  --resume                  Open the list of this directory's stored sessions
+  --resume                  Open the list of this directory's main sessions
                             on start, as /resume does, to pick one to continue
   --plan                    Start a newly created session in read-only plan mode
   --goal <objective>        Attach a goal when creating a new session
@@ -153,7 +153,7 @@ Commands:
   /record [path] record the conversation to a local file (stop, status)
   /rename <title> save a title for the current session
   /replay [path] play a recording, or the newest one (stop)
-  /resume [id]   replay a stored session, or pick one from the list
+  /resume [id]   pick a main session or resume any session by ID
   /settings      open the settings screen, generated from the registry
   /side [question]
                  ask a separate read-only session a question
