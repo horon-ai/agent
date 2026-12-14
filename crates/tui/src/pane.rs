@@ -214,6 +214,7 @@ fn measure_transcript(app: &mut App, width: u16, view: usize) {
         notes: note_store,
         note_keys,
         session_id,
+        language,
         ..
     } = app;
     let look = item_lines::Look {
@@ -223,6 +224,7 @@ fn measure_transcript(app: &mut App, width: u16, view: usize) {
         markdown: item_lines::markdown_enabled(settings),
         visual_blocks: item_lines::visual_blocks_enabled(settings),
         charts: item_lines::charts_enabled(settings),
+        language: *language,
     };
     // An open block is first only when nothing is drawn above it, and every
     // other open block carries the blank row `block_source` puts before it.
@@ -395,15 +397,19 @@ fn block_heights(app: &App) -> BlockHeights<'_> {
 
 /// The line a held view keeps in the pane's bottom row.
 fn indicator_line(app: &App, below: usize) -> Line<'static> {
+    use crate::i18n::{self, UiKey};
+    let lang = app.language;
     let counted = if below == 1 {
-        "1 row".to_string()
+        i18n::ui(lang, UiKey::ScrollRowSingular).to_string()
     } else {
-        format!("{below} rows")
+        i18n::ui(lang, UiKey::ScrollRowPlural).replace("{n}", &below.to_string())
     };
+    let below_word = i18n::ui(lang, UiKey::ScrollBelow);
     let text = if app.scroll.has_fresh_output() {
-        format!("{} {counted} below · new output", app.symbols.more_below)
+        let new_output = i18n::ui(lang, UiKey::ScrollNewOutput);
+        format!("{} {counted} {below_word} · {new_output}", app.symbols.more_below)
     } else {
-        format!("{} {counted} below", app.symbols.more_below)
+        format!("{} {counted} {below_word}", app.symbols.more_below)
     };
     Line::from(Span::styled(text, Style::default().fg(app.theme.core.muted)))
 }
@@ -417,7 +423,7 @@ fn placeholder(app: &App, rows: Vec<Line<'static>>, width: u16) -> Vec<Line<'sta
     }
     wrap::wrap_line(
         &Line::from(Span::styled(
-            "Send a message to start. /help lists the commands; /quit leaves.",
+            crate::i18n::ui(app.language, crate::i18n::UiKey::EmptyTranscriptHint),
             Style::default().fg(app.theme.core.muted),
         )),
         usize::from(width),

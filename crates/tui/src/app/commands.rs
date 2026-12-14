@@ -11,9 +11,6 @@ use crate::voice::{CONSENT, Outcome, Phase, Start, USAGE};
 /// Assistant answers `/links` reads back from the transcript.
 const LINK_ANSWERS: usize = 8;
 
-/// The title the link list is drawn with.
-const LINK_TITLE: &str = "Links";
-
 /// What `/links` says, and the list draws, when no answer held a link.
 const NO_LINKS: &str = "no http links in the recent answers";
 
@@ -41,15 +38,15 @@ impl App {
                     // same as `/help model`; a second one is part of the name.
                     let name = name.strip_prefix('/').unwrap_or(name);
                     let entries = self.commands.entries();
-                    match crate::help::detail(&entries, name) {
+                    match crate::help::detail_in(self.language, &entries, name) {
                         Some(detail) => self.transcript.push_notice(detail),
-                        None => self.warn(crate::help::unknown(name)),
+                        None => self.warn(crate::help::unknown_in(self.language, name)),
                     }
                     None
                 }
             },
             Local::Keys => {
-                let listing = crate::help::key_text(&self.bindings);
+                let listing = crate::help::key_text_in(self.language, &self.bindings);
                 self.transcript.push_notice(listing);
                 // A listing of every key is taller than most panes and would be
                 // drawn from its end; the next frame measures it and puts its
@@ -206,6 +203,7 @@ impl App {
                 self.run_update();
                 None
             }
+            Local::Language => self.run_language(arguments),
         }
     }
 
@@ -284,7 +282,8 @@ impl App {
                 Row::new(url.clone(), url).with_preview(vec!["enter opens this in the default browser".to_string()])
             })
             .collect();
-        self.picker = Some(Picker::new(Kind::Links, LINK_TITLE, rows, NO_LINKS));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleLinks);
+        self.picker = Some(Picker::new(Kind::Links, title, rows, NO_LINKS).with_language(self.language));
     }
 
     /// Point the command registry at the working directory and read the files.

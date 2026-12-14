@@ -17,7 +17,7 @@ pub use horon_agent_config_types::{
     StreamRuleRepeat, SwarmDelegationMode, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel, WebSearchConfig,
     WebSearchEngine, parse_model_reference, resolve_memory_backend_kind, rewind_summary,
 };
-pub use horon_agent_tool_types::AskPolicy;
+pub use horon_agent_tool_types::{AskPolicy, Language, LanguageSetting, ParseLanguageError};
 pub use mcp::McpSourcesConfig;
 pub use messages::{InterruptMode, MessageDeliveryMode, MessagesConfig};
 pub use rules::RulesConfig;
@@ -237,6 +237,12 @@ pub fn on_config_reloaded(listener: fn()) {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Config {
+    /// Optional top-level language shorthand (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
+    /// Canonical storage is `[display] language`; top-level `language` is
+    /// accepted so operators can place it at the root of `config.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<LanguageSetting>,
+
     /// Daemon behavior for autonomous wake requests.
     pub server: ServerConfig,
 
@@ -353,7 +359,47 @@ pub struct Config {
 /// Warned once per process, so a typo costs one line rather than one per write.
 static STORAGE_SYNC_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Detect the host OS/device language (and raw locale tag, if any) from
+/// locale environment variables and the OS native locale API, falling back to
+/// [`Language::En`] when unsupported or unreadable.
+pub fn detected_system_language_with_tag() -> (Language, Option<String>) {
+    horon_agent_tool_types::detect_language_from_sources(
+        |key| match std::env::var(key) {
+            Ok(value) => Some(value),
+            Err(_) => None,
+        },
+        horon_agent_platform::system_locale,
+    )
+}
+
+/// Detect the host OS/device language, falling back to [`Language::En`].
+pub fn detected_system_language() -> Language {
+    detected_system_language_with_tag().0
+}
+
 impl Config {
+    /// Configured language preference (`auto` or an explicit language),
+    /// preferring `[display] language` when explicitly set and falling back to
+    /// top-level `language` (then `auto`).
+    pub fn language_setting(&self) -> LanguageSetting {
+        if !self.display.language.is_auto() {
+            self.display.language
+        } else {
+            self.language.unwrap_or(self.display.language)
+        }
+    }
+
+    /// Resolve the effective language against a supplied OS-detected language.
+    pub fn effective_language_with(&self, detected: Language) -> Language {
+        self.language_setting().resolve(detected)
+    }
+
+    /// Effective UI and agent response language: explicit configuration always
+    /// wins, while `auto` resolves to the host OS/device language (fallback `en`).
+    pub fn effective_language(&self) -> Language {
+        self.effective_language_with(detected_system_language())
+    }
+
     /// The durability level every original session write is confirmed with.
     ///
     /// `HORON_AGENT_STORAGE_SYNC` overrides `[storage] sync` from the file. An

@@ -581,3 +581,21 @@ fn global_rules_and_no_rules_flags_parse_with_repeatable_patterns() {
     assert!(after.launch.no_rules);
     assert_eq!(after.launch.rules, vec!["RULES@project", "lang.rust*"]);
 }
+
+#[test]
+fn language_flag_normalizes_aliases_and_rejects_unsupported_codes() {
+    use crate::config::{Language, LanguageSetting};
+
+    let auto = Args::try_parse_from(["horon-agent", "--language", "auto"]).expect("--language auto");
+    assert_eq!(auto.language, Some(LanguageSetting::Auto));
+
+    let ja = Args::try_parse_from(["horon-agent", "--language", "ja"]).expect("--language ja");
+    assert_eq!(ja.language, Some(LanguageSetting::Explicit(Language::Jp)));
+
+    let zh_tw =
+        Args::try_parse_from(["horon-agent", "run", "--language=zh-TW", "hello"]).expect("run --language=zh-TW");
+    assert_eq!(zh_tw.language, Some(LanguageSetting::Explicit(Language::Zh)));
+
+    let err = Args::try_parse_from(["horon-agent", "--language", "fr"]).expect_err("--language fr rejected");
+    assert!(err.to_string().contains("unsupported language"), "{err}");
+}

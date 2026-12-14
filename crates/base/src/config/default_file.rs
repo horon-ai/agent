@@ -34,6 +34,11 @@ impl Config {
 #       unless its current digest was trusted; --trust-workspace records that decision.
 
 [display]
+# UI and agent response language: "auto" (detect host OS language; fallback "en"),
+# or an explicit code: "en", "ko", "jp", "zh", "es" (aliases: "ja" -> "jp", "cn" -> "zh").
+# An explicit value always overrides OS detection. Env override: HORON_AGENT_LANGUAGE.
+language = "auto"
+
 # Enable debug socket for external control/testing (default: false)
 debug_socket = false
 

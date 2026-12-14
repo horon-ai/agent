@@ -6,7 +6,7 @@
 
 | File | Purpose |
 | --- | --- |
-| `<home>/tui.toml` | Settings (`theme`, `symbols`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
+| `<home>/tui.toml` | Settings (`language`, `theme`, `symbols`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
 | `<home>/themes/<name>.json` | Colour themes |
 | `<home>/keybindings.toml` | Remapped keys |
 | `<home>/commands/<name>.md`, `<cwd>/.horon/commands/<name>.md` | Your own slash commands (`$1`..`$9`, `$ARGUMENTS`) |
@@ -60,12 +60,13 @@
 | Export | `/export <path>` (offline HTML) |
 | Skills, tools, MCP | `/skills`, `/tools`, `/mcp` |
 | Literal slash or local shell | `//text` sends literal `/text`; `!command` runs a local shell command and keeps output in the transcript; `!!command` runs locally without keeping output and stops after 10 s (neither `!` form is sent to the model or daemon) |
+| Language | `/language [auto\|en\|ko\|jp\|zh\|es]` (switches UI and agent responses immediately; aliases `ja -> jp`, `cn -> zh`; `auto` detects OS locale with `en` fallback) |
 | Help | `/help [command]`, `/settings` |
 | Leave | `/quit`, `/exit` |
 
 A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills: each one taken from the popup becomes a `✦ name` block on the first line, and `/skill:` typed anywhere in the draft opens the skill list. `/skill:a /skill:b <task>` reads both skills.
 
-Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/remote`, `/overnight`, `/mcp`, `/swarm` and `/irc`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
+Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, languages for `/language`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/remote`, `/overnight`, `/mcp`, `/swarm` and `/irc`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
 
 Typing `@` or `~/` at the start of a word opens a list of files and folders: `@word` searches the workspace (skipping what `.gitignore` hides), `@dir/` and `~/dir/` list a folder. `tab` or `enter` takes a row; a folder stays open, a file closes the mention with a space.
 

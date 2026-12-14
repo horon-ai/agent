@@ -42,6 +42,7 @@ mod forks;
 mod history_search;
 mod jobs;
 mod keys;
+mod language;
 mod notes;
 mod package;
 mod picker;
@@ -428,6 +429,14 @@ pub struct App {
     pub(crate) pins: pins::SessionPins,
     /// A change the settings screen confirmed, waiting for the caller to save.
     pending_change: Option<SettingChange>,
+    /// Configured language preference (`auto` or explicit code).
+    pub language_setting: horon_agent_tool_types::LanguageSetting,
+    /// Host device language resolved when `language_setting` is `auto`.
+    pub detected_language: horon_agent_tool_types::Language,
+    /// Effective UI language currently rendered by `horon-tui`.
+    pub language: horon_agent_tool_types::Language,
+    /// Pending global daemon language update confirmed from `/settings`.
+    pub(crate) pending_language_sync: Option<String>,
     /// Which terminal signal channels the settings allow.
     ///
     /// Read from `terminal.progress` and `terminal.program_status` when the
@@ -567,6 +576,10 @@ impl App {
             picker: None,
             pins: pins::SessionPins::default(),
             pending_change: None,
+            language_setting: horon_agent_tool_types::LanguageSetting::Auto,
+            detected_language: horon_agent_tool_types::Language::En,
+            language: horon_agent_tool_types::Language::En,
+            pending_language_sync: None,
             terminal_signals: crate::progress::Options::default(),
             outcome: None,
             commit_review: None,

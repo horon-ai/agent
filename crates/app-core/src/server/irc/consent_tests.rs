@@ -363,3 +363,56 @@ async fn external_wake_budget_and_shared_worker_hosting_gate_are_enforced() {
         None => crate::env::remove_var("HORON_AGENT_TENANT_ID"),
     }
 }
+
+#[tokio::test]
+async fn external_irc_consent_localizes_prompt_and_accepts_localized_selection() {
+    use horon_agent_tool_types::i18n::{AgentTextKey, agent_text};
+    use horon_agent_tool_types::{Language, LanguageSetting};
+
+    let _env = TestEnv::new("[tools]\nirc = true\n");
+    consent::registry().clear_for_tests();
+    ask_bridge::clear_all();
+
+    crate::i18n::set_session_language_override("ext-a", Some(LanguageSetting::Explicit(Language::Ko)));
+    crate::i18n::set_session_language_override("ext-b", Some(LanguageSetting::Explicit(Language::Ko)));
+
+    let fixture = external_fixture(None, None).await;
+    let bus = install_bus(
+        Arc::new(fixture.directory()),
+        Arc::new(NeverDeliver),
+        IrcLimits::default(),
+    );
+
+    let (tx, mut rx) = mpsc::unbounded_channel::<AskPrompt>();
+    let token = ask_bridge::install("ext-a", tx);
+    let korean_once = agent_text(Language::Ko, AgentTextKey::IrcConsentAllowOnceLabel);
+
+    let responder = tokio::spawn(async move {
+        let prompt = rx.recv().await.expect("expected consent prompt");
+        assert_eq!(prompt.questions[0].header.as_deref(), Some("외부 IRC"));
+        assert!(
+            prompt.questions[0].question.contains("외부 IRC 메시지입니다"),
+            "expected Korean prompt body, got: {}",
+            prompt.questions[0].question
+        );
+        let qid = prompt.questions[0]
+            .id
+            .clone()
+            .unwrap_or_else(|| "irc_external_consent".to_string());
+        drop(prompt.response_tx.send(vec![AskAnswer {
+            question_id: qid,
+            question: prompt.questions[0].question.clone(),
+            selected: vec![korean_once.to_string()],
+            auto_resolved: false,
+        }]));
+    });
+
+    bus.send(send_req("ext-a", "ext-b", "안녕"))
+        .await
+        .expect("localized Korean consent option must grant one-shot send");
+    responder.await.expect("responder task");
+
+    ask_bridge::clear("ext-a", token);
+    crate::i18n::set_session_language_override("ext-a", None);
+    crate::i18n::set_session_language_override("ext-b", None);
+}

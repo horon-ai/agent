@@ -147,12 +147,13 @@ fn clause(bindings: &Bindings, id: &str, label: &str) -> Option<String> {
 
 /// The approval hint, derived from the key map rather than hardcoded, so a
 /// rebound answer key is the key the hint shows.
-fn approval_hint(bindings: &Bindings) -> String {
+fn approval_hint(bindings: &Bindings, lang: horon_agent_tool_types::Language) -> String {
+    use crate::i18n::{self, UiKey};
     let clauses: Vec<String> = [
-        (keys::ids::PROMPT_ALLOW, "allow"),
-        (keys::ids::PROMPT_ALLOW_ALWAYS, "allow always"),
-        (keys::ids::PROMPT_DENY, "deny"),
-        (keys::ids::PROMPT_DISMISS, "deny"),
+        (keys::ids::PROMPT_ALLOW, i18n::ui(lang, UiKey::PromptAllow)),
+        (keys::ids::PROMPT_ALLOW_ALWAYS, i18n::ui(lang, UiKey::PromptAllowAlways)),
+        (keys::ids::PROMPT_DENY, i18n::ui(lang, UiKey::PromptDeny)),
+        (keys::ids::PROMPT_DISMISS, i18n::ui(lang, UiKey::PromptDeny)),
     ]
     .into_iter()
     .filter_map(|(id, label)| clause(bindings, id, label))
@@ -169,16 +170,21 @@ fn approval_hint(bindings: &Bindings) -> String {
 /// only the confirmation of a multi-select question is a binding worth naming.
 /// A question with no options cannot be answered at all, so it says so instead
 /// of advertising a key that changes nothing.
-fn ask_hint(bindings: &Bindings, question: &AskQuestion) -> String {
+fn ask_hint(bindings: &Bindings, question: &AskQuestion, lang: horon_agent_tool_types::Language) -> String {
+    use crate::i18n::{self, UiKey};
     if question.options.is_empty() {
-        return "  no options: the tool resolves this question on its own".to_string();
+        return i18n::ui(lang, UiKey::PromptAskNoOptions).to_string();
     }
     if !question.multi {
-        return "  press the number of an option".to_string();
+        return i18n::ui(lang, UiKey::PromptAskPressNumber).to_string();
     }
-    match clause(bindings, keys::ids::PROMPT_CONFIRM, "confirm") {
-        Some(confirm) => format!("  digits toggle, then {confirm}"),
-        None => "  digits toggle".to_string(),
+    match clause(
+        bindings,
+        keys::ids::PROMPT_CONFIRM,
+        i18n::ui(lang, UiKey::PromptConfirm),
+    ) {
+        Some(confirm) => i18n::ui(lang, UiKey::PromptAskDigitsThen).replace("{confirm}", &confirm),
+        None => i18n::ui(lang, UiKey::PromptAskDigitsToggle).to_string(),
     }
 }
 
@@ -234,10 +240,16 @@ impl Prompt {
     /// pair a request id with its line; a prompt that guessed here is what
     /// showed one call's command on another call's decision.
     pub fn lines_with(&self, bindings: &Bindings) -> Vec<String> {
+        self.lines_with_lang(bindings, horon_agent_tool_types::Language::En)
+    }
+
+    /// Localized prompt lines above the input.
+    pub fn lines_with_lang(&self, bindings: &Bindings, lang: horon_agent_tool_types::Language) -> Vec<String> {
+        use crate::i18n::{self, UiKey};
         match self {
             Self::Approval(approval) => {
-                let hint = approval_hint(bindings);
-                let mut lines = vec![format!("! approval needed: {}", approval.action)];
+                let hint = approval_hint(bindings, lang);
+                let mut lines = vec![i18n::ui(lang, UiKey::PromptApprovalNeeded).replace("{action}", &approval.action)];
                 if !hint.is_empty() {
                     lines.push(hint);
                 }
@@ -252,9 +264,10 @@ impl Prompt {
                         None => question.question.clone(),
                     };
                     lines.push(format!("? {header}{counter}"));
+                    let recommended = i18n::ui(lang, UiKey::PromptRecommended);
                     for (index, option) in question.options.iter().enumerate() {
                         let mark = if question.recommended == Some(index) {
-                            " (recommended)"
+                            recommended
                         } else {
                             ""
                         };
@@ -269,7 +282,7 @@ impl Prompt {
                             lines.push(format!("  {}) {}{mark}", index + 1, option.label));
                         }
                     }
-                    lines.push(ask_hint(bindings, question));
+                    lines.push(ask_hint(bindings, question, lang));
                 }
                 lines
             }

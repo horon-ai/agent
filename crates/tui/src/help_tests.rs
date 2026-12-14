@@ -347,6 +347,7 @@ fn a_notice_keeps_its_hanging_indent() {
         markdown: true,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     let text = "the transcript pane draws the newest rows first and stops when it fills";
     let rows: Vec<String> = wrap::wrap_rows(item_lines::lines(&Item::Notice(text.to_string()), &look, None), 40)
@@ -747,6 +748,7 @@ fn listing_rows(line: &str, width: u16) -> Vec<String> {
         markdown: false,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     wrap::wrap_rows(item_lines::lines(&Item::Notice(line.to_string()), &look, None), width)
         .iter()

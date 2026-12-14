@@ -269,3 +269,53 @@ fn the_report_holds_only_allow_listed_keys() {
         );
     }
 }
+
+#[test]
+fn language_reports_auto_detected_default_and_explicit_file_or_env_sources() {
+    use crate::config::{Language, LanguageSetting};
+
+    let expected_default = format!("auto ({})", crate::config::detected_system_language().as_str());
+    let rows = report(&Config::default(), None, no_env, no_launch);
+    let row = pick(&rows, "language");
+    assert_eq!(row.value, expected_default);
+    assert_eq!(row.source, EffectiveSource::Default);
+    assert_eq!(row.origin, None);
+
+    let mut display_cfg = Config::default();
+    display_cfg.display.language = LanguageSetting::Explicit(Language::Ko);
+    let rows = report(
+        &display_cfg,
+        Some(&file_layer("[display]\nlanguage = \"ko\"\n")),
+        no_env,
+        no_launch,
+    );
+    let row = pick(&rows, "language");
+    assert_eq!(row.value, "ko");
+    assert_eq!(row.source, EffectiveSource::File);
+    assert_eq!(row.origin.as_deref(), Some("/home/u/config.toml"));
+
+    let mut top_level_cfg = Config::default();
+    top_level_cfg.language = Some(LanguageSetting::Explicit(Language::Jp));
+    let rows = report(
+        &top_level_cfg,
+        Some(&file_layer("language = \"ja\"\n")),
+        no_env,
+        no_launch,
+    );
+    let row = pick(&rows, "language");
+    assert_eq!(row.value, "jp");
+    assert_eq!(row.source, EffectiveSource::File);
+
+    let mut env_cfg = Config::default();
+    env_cfg.display.language = LanguageSetting::Explicit(Language::Es);
+    let rows = report(
+        &env_cfg,
+        Some(&file_layer("[display]\nlanguage = \"ko\"\n")),
+        |name| (name == "HORON_AGENT_LANGUAGE").then(|| "es".to_string()),
+        no_launch,
+    );
+    let row = pick(&rows, "language");
+    assert_eq!(row.value, "es");
+    assert_eq!(row.source, EffectiveSource::Env);
+    assert_eq!(row.origin.as_deref(), Some("HORON_AGENT_LANGUAGE"));
+}

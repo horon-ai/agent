@@ -1,6 +1,9 @@
 pub mod a2ui;
+pub mod i18n;
+pub mod language;
 mod verdict;
 
+pub use language::{Language, LanguageSetting, ParseLanguageError, detect_language_from_sources};
 pub use verdict::{ToolRejected, ToolVerdict};
 
 #[derive(Debug, Clone)]

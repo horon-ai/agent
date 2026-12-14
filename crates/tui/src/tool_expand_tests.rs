@@ -420,6 +420,7 @@ fn an_expanded_call_wraps_inside_the_pane_like_the_preview_does() {
         markdown: false,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     let frame = tool_expand::Frame::new(transcript.expand_state(), &Bindings::default());
     let wrapped = crate::wrap::wrap_rows(crate::item_lines::lines(&Item::Tool(call), &look, Some(&frame)), 40);
@@ -716,6 +717,7 @@ fn the_key_label_costs_the_line_no_rows_at_any_width() {
             markdown: false,
             visual_blocks: true,
             charts: true,
+            language: horon_agent_tool_types::Language::En,
         };
         let rows = |state: &ExpandState| {
             let frame = tool_expand::Frame::new(state, &bindings);

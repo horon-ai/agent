@@ -105,6 +105,7 @@ impl SettingSpec {
     }
 }
 
+const LANGUAGES: &[&str] = &["auto", "en", "ko", "jp", "zh", "es"];
 const SYMBOLS: &[&str] = &["unicode", "nerd", "ascii"];
 const STATUSLINE_PRESETS: &[&str] = &["default", "minimal", "custom"];
 const CHANGE_PALETTES: &[&str] = &["theme", "accessible"];
@@ -118,6 +119,18 @@ const STATUSLINE_BACKGROUNDS: &[&str] = &["theme", "terminal"];
 /// key that nothing reads yet still resolves and reports where its value came
 /// from, which is what the settings overlay draws.
 pub const REGISTRY: &[SettingSpec] = &[
+    SettingSpec {
+        id: "language",
+        kind: SettingKind::Enum(LANGUAGES),
+        env: "HORON_TUI_LANGUAGE",
+        default: DefaultValue::Text("auto"),
+        ui: UiMeta {
+            tab: "Appearance",
+            group: "Language",
+            label: "Language",
+            description: "Interface and agent response language: auto detects from this device (fallback en), or pin en, ko, jp, zh, es.",
+        },
+    },
     SettingSpec {
         id: "theme",
         kind: SettingKind::Text,

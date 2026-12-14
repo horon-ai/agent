@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::commands::{Entry, Group, Registry};
-use crate::keys::{ACTIONS, Bindings, ids};
+use crate::keys::{ACTIONS, Bindings};
 use crate::theme::{Symbols, Theme};
 
 /// Program usage, printed by `--help` and after an argument error.
@@ -23,6 +23,7 @@ horon-tui - terminal client for the horon-agent harness
 
 Usage: horon-tui [--socket <path>] [--session <id>] [--cwd <dir>]
                  [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]]
+                 [--language <auto|en|ko|jp|zh|es>]
                  [--plan] [--goal <objective> --goal-budget <tokens>]
                  [--motion <full|reduced|static>]
                  [--spinner-interval <ms>] [--max-fps <n>]
@@ -41,6 +42,9 @@ Options:
   --config <file>           Extra settings file, read after the global and
                             project files and before the environment
                             (repeatable)
+  --language <code|auto>    UI and agent response language for this launch:
+                            auto (device default, fallback en), en, ko, jp,
+                            zh or es (aliases: ja -> jp, cn -> zh)
   --gallery[=<scene>]       Draw the built-in fixtures through the renderer and
                             leave; no socket is opened and no session is read.
                             Scenes: conversation, tools, error, prompt,
@@ -128,6 +132,9 @@ Commands:
   /jobs          list this session's background work, and cancel a terminal
                  with Delete
   /keys          list the keys in force and what each does
+  /language [code]
+                 switch UI and agent language (auto, en, ko, jp, zh, es),
+                 or pick from the list
   /links         list the http(s) links in recent answers and open one
   /live [consent|forget|start|talk|end|stop|reconnect|leave|status]
                  opt-in real-time voice session adapter with text fallback
@@ -175,204 +182,18 @@ pub const POPUP_ROWS: usize = 8;
 /// Spaces between the two columns of a listing.
 const GAP: usize = 2;
 
-/// What `/help` says when no command file was found.
-const NO_COMMAND_FILES: &str = "no command files; add .horon/commands/<name>.md to a project or \
-     $HORON_HOME/commands/<name>.md for every project";
-
-/// The action ids the interface answers to, with the line that explains each.
-///
-/// The rows are generated from [`ACTIONS`] in its own order, so this table only
-/// adds the words; an action missing here still gets a row, without a
-/// description.
-const ACTION_DESCRIPTIONS: &[(&str, &str)] = &[
-    (ids::APP_SUBMIT, "send the typed message"),
-    (
-        ids::APP_CANCEL,
-        "cancel the running turn, or leave when nothing is running",
-    ),
-    (
-        ids::APP_INTERRUPT,
-        "interrupt the running turn, or send queued messages into it",
-    ),
-    (ids::APP_RETRY_TURN, "continue the last failed turn"),
-    (
-        ids::APP_QUIT,
-        "leave; ctrl+d deletes at the cursor while the draft has text",
-    ),
-    (ids::APP_SCROLL_PAGE_UP, "hold the transcript one page higher"),
-    (
-        ids::APP_SCROLL_PAGE_DOWN,
-        "move the transcript one page back towards the end",
-    ),
-    (ids::APP_SCROLL_UP, "hold the transcript one row higher"),
-    (ids::APP_SCROLL_DOWN, "move the transcript one row back towards the end"),
-    (ids::APP_SCROLL_TOP, "jump to the first message of the session"),
-    (ids::APP_SCROLL_BOTTOM, "follow the end of the conversation again"),
-    (
-        ids::APP_EXPAND_TOOL,
-        "show the whole output of the selected cut tool call, or hide it again",
-    ),
-    (
-        ids::APP_TOGGLE_TOOL_ACTIVITY,
-        "hide or show the record of finished tool calls",
-    ),
-    (
-        ids::APP_CYCLE_EFFORT,
-        "step to the next reasoning effort, wrapping at the last one",
-    ),
-    (ids::APP_PICK_MODEL, "pick the model this session uses"),
-    (ids::APP_COPY_DRAFT, "copy the draft to the terminal clipboard"),
-    (
-        ids::APP_COPY_LINE,
-        "copy the line under the cursor to the terminal clipboard",
-    ),
-    (ids::APP_COPY_LAST, "copy the last answer to the terminal clipboard"),
-    (
-        ids::APP_COPY_CODE,
-        "copy the newest code block to the terminal clipboard",
-    ),
-    (
-        ids::APP_CYCLE_MODEL,
-        "switch to the next model in models.shortlist, wrapping at the last one",
-    ),
-    (
-        ids::APP_CYCLE_MODEL_BACK,
-        "switch to the previous model in models.shortlist, wrapping at the first one",
-    ),
-    (
-        ids::APP_REPAINT,
-        "paint the whole screen again, keeping the draft, the selection and the view",
-    ),
-    (
-        ids::APP_TOGGLE_THINKING,
-        "show or hide the model's reasoning for this session",
-    ),
-    (
-        ids::APP_PLAN_MODE,
-        "put this session in read-only plan mode, like /plan on",
-    ),
-    (ids::APP_VOICE, "start or finish on-device voice input"),
-    (
-        ids::APP_LIVE_VOICE,
-        "toggle opt-in real-time live voice mode or capture",
-    ),
-    (ids::EDITOR_BACKSPACE, "delete the character before the cursor"),
-    (ids::EDITOR_DELETE, "delete the character at the cursor"),
-    (ids::EDITOR_LEFT, "move the cursor one character left"),
-    (ids::EDITOR_RIGHT, "move the cursor one character right"),
-    (ids::EDITOR_HOME, "move the cursor to the start of its line"),
-    (ids::EDITOR_END, "move the cursor to the end of its line"),
-    (ids::EDITOR_WORD_LEFT, "move to the start of the word before the cursor"),
-    (ids::EDITOR_WORD_RIGHT, "move past the word after the cursor"),
-    (
-        ids::EDITOR_HISTORY_PREV,
-        "step back through earlier drafts, then into the lines of the draft",
-    ),
-    (
-        ids::EDITOR_HISTORY_NEXT,
-        "step forward again, back to the draft being typed",
-    ),
-    (ids::EDITOR_NEWLINE, "start a new line without sending the draft"),
-    (
-        ids::EDITOR_KILL_TO_START,
-        "delete from the start of the line to the cursor",
-    ),
-    (ids::EDITOR_KILL_TO_END, "delete from the cursor to the end of the line"),
-    (ids::EDITOR_DELETE_WORD, "delete the word before the cursor"),
-    (
-        ids::EDITOR_COMPLETE,
-        "fill the popup's selected command, complete the prefix, or fill a workspace path",
-    ),
-    (
-        ids::EDITOR_PASTE_IMAGE,
-        "attach the image on the clipboard to the draft",
-    ),
-    (
-        ids::EDITOR_ACCEPT_SUGGESTION,
-        "fill the draft with the local suggestion shown after the caret",
-    ),
-    (ids::EDITOR_HISTORY_SEARCH, "search the drafts sent before this one"),
-    (
-        ids::EDITOR_EXTERNAL,
-        "edit the draft in $VISUAL or $EDITOR, then load the saved text",
-    ),
-    (ids::PROMPT_ALLOW, "approve the parked tool call once"),
-    (
-        ids::PROMPT_ALLOW_ALWAYS,
-        "approve this call and every later call like it",
-    ),
-    (ids::PROMPT_DENY, "deny the parked tool call"),
-    (ids::PROMPT_DISMISS, "deny the parked call; a question stays open"),
-    (ids::PROMPT_CONFIRM, "confirm a multi-choice question"),
-];
-
-/// The line that explains one built-in UI command.
-pub(crate) fn local_description(name: &str) -> &'static str {
-    match name {
-        "archived" => "list archived sessions in this directory; Enter restores one",
-        "artifact" => "open a retained artifact of this session by id in $VISUAL or $EDITOR, as a private copy",
-        "clear" => "clear only the transcript pane",
-        "clear-context" => "start fresh model context and keep the saved conversation",
-        "commit" => "review the staged set and commit exactly it after a second line; never pushes",
-        "compact" => "summarize older model context and keep the saved conversation",
-        "copy" => "copy a recent answer or code block to the terminal clipboard, or list them",
-        "diff" => "show the staged and unstaged changes in the session's workspace",
-        "effort" => "set the reasoning effort, or pick one from the ladder",
-        "exit" => "leave, the same as /quit",
-        "export" => "write this session's transcript as a standalone offline HTML report (/export <path>)",
-        "fork" => "start a separate session from a saved history point",
-        "help" => "list the commands and the keys in force",
-        "jobs" => "list the background work this session is running, and cancel a terminal",
-        "stats" => "show the attached session's recorded token usage",
-        "session" => {
-            "show this session's id, title, folder, model, messages and tokens; /session delete removes it and starts a new one"
-        }
-        "keys" => "list the keys in force and what each does",
-        "links" => "list the http(s) links in recent answers and open one",
-        "live" => "opt-in real-time voice session adapter (consent, start, talk, end, stop, reconnect, leave, status)",
-        "mcp" => "list trusted MCP servers or connect to one with /mcp probe <server>",
-        "model" => "pick a model, or switch with /model <name>",
-        "new" => "start a new session in this directory",
-        "note" => "note, list or remove a local note on a transcript message",
-        "pin" => "keep a session at the top of the list, or pin the attached one",
-        "unpin" => "take a session out of the pinned group",
-        "update" => "install the newest release; the server reloads once no turn runs and this client reconnects",
-        "queue" => "edit, remove or reorder the messages waiting for the turn to end",
-        "todo" => "show every todo in the session and mark one done, open or cancelled",
-        "quit" => "leave",
-        "record" => "record the conversation to a local file, or stop (stop, status)",
-        "rename" => "save a title for the current session",
-        "replay" => "play a recorded conversation (path, stop), or the newest one",
-        "resume" => "replay a stored session, or pick one from the list",
-        "retry" => "continue the last failed turn of this session, keeping its one prompt",
-        "settings" => "open the settings screen",
-        "side" => {
-            "ask a read-only side session about this conversation (also /btw; --at <id> forks before a stored message), then esc back"
-        }
-        "skills" => "list the skills the harness reports, and put one in the draft",
-        "swarm" => "list this session's swarm children and the parent it returns to, and attach to one",
-        "switch" => "switch the model, or pick one from the list (same as /model)",
-        "tools" => "browse the current session's enabled tools without running them",
-        "voice" => "on-device speech input and playback (consent, stop, cancel, say, read, status)",
-        _ => "",
-    }
+/// Localized unknown-command message shared by `/help` and the resolver.
+pub(crate) fn unknown_in(lang: horon_agent_tool_types::Language, name: &str) -> String {
+    crate::i18n::ui(lang, crate::i18n::UiKey::HelpUnknownCommand).replace("{name}", name)
 }
 
-/// The line shown when a typed name matches no command.
-///
-/// `/help` and the resolver share it, so a name that runs nothing reads the
-/// same whether it was typed as a command or asked about.
-pub(crate) fn unknown(name: &str) -> String {
-    format!("unknown command `/{name}`; /help lists the commands")
-}
-
-/// `/help <command>`: one command's label, description and group.
+/// `/help <command>`: one command's label, description and group, localized.
 ///
 /// `name` carries no leading slash; the caller strips it so a `/model` typed
 /// after `/help` reads the same as `model`. A name nothing answers to gives
-/// `None`, which the caller shows as [`unknown`] rather than as an empty help
-/// block that would look like success.
-pub(crate) fn detail(entries: &[Entry], name: &str) -> Option<String> {
+/// `None`, which the caller shows as [`unknown_in`] rather than as an empty
+/// help block that would look like success.
+pub(crate) fn detail_in(lang: horon_agent_tool_types::Language, entries: &[Entry], name: &str) -> Option<String> {
     // The command `resolve` would answer, not the first row that happens to
     // carry the name: a command file outranks the harness's own commands, and a
     // built-in outranks both.
@@ -391,56 +212,16 @@ pub(crate) fn detail(entries: &[Entry], name: &str) -> Option<String> {
     } else {
         format!("{}  {}", entry.label(), entry.description)
     };
-    let mut lines = vec![description, format!("group: {}", header(entry.group))];
+    let group_prefix = crate::i18n::ui(lang, crate::i18n::UiKey::HelpGroupPrefix);
+    let mut lines = vec![
+        description,
+        group_prefix.replace("{group}", header_in(lang, entry.group)),
+    ];
     let shadowed = entries.iter().any(|other| other.name == name && other.shadowed);
     if shadowed {
-        lines.push(format!(
-            "a command file named `{name}` is shadowed: the built-in runs, not the file"
-        ));
+        lines.push(crate::i18n::ui(lang, crate::i18n::UiKey::HelpShadowedDetail).replace("{name}", name));
     }
     Some(lines.join("\n"))
-}
-
-/// The line that explains one harness command.
-///
-/// The names come out of serde from `RuntimeCommand`, so a name this table does
-/// not know still lists: it simply shows without a description.
-pub(crate) fn harness_description(name: &str) -> &'static str {
-    match name {
-        "advisor" => "show the session advisor, or turn it on or off with /advisor on|off",
-        "agents" => "list the agent models, and switch one for this session or every session",
-        "auth" => "show the login status and the provider profiles",
-        "autojudge" => "turn the automatic judge on or off",
-        "autoreview" => "turn the automatic review on or off",
-        "context" => "show what is filling the context window",
-        "dirs" => "list the session's extra workspace directories, or add and remove one",
-        "continue" => "resume every paused session",
-        "fast" => "switch the provider's fast (priority) service tier",
-        "goal" => "attach a goal with /goal <token-budget> <objective>",
-        "info" => "show the session, provider and usage details",
-        "irc" => "inspect or manage IRC peers and external session permissions",
-        "initiatives" => "retired; use the goal tool to track work",
-        "judge" => "spawn a judge that checks the work against the request",
-        "logout" => "drop the stored provider credentials",
-        "memory" => "show the memory status; `memory extract` schedules an extraction",
-        "modelpreset" => "list, preview or apply a named set of model choices",
-        "trim" => "preview or apply a request-only trim of old tool results",
-        "overnight" => "run the overnight work queue",
-        "plan" => "enter or leave plan mode",
-        "observations" => "show, enable, disable or clear work and hook notes for this session",
-        "productivity" => "generate the productivity report",
-        "refresh_model_list" => "re-read the provider's model catalog",
-        "resources" => "show the CPU and memory share of each process this session's tools started",
-        "remote" => "show or change the remote access settings",
-        "resume_all" => "resume every paused session",
-        "review" => "spawn a review of the working tree changes",
-        "server_reload" => "upgrade the server in place, keeping its state",
-        "subagent" => "spawn a subagent with the task given after the command",
-        "subagent_model" => "show or set the model subagents run on",
-        "swarm" => "show the swarm and its members",
-        "transport" => "show or set the provider transport",
-        _ => "",
-    }
 }
 
 /// One row of a two-column listing.
@@ -454,32 +235,39 @@ pub struct Row {
 
 /// The `/help` text: commands by source, then the keys in force.
 pub fn text(entries: &[Entry], bindings: &Bindings) -> String {
+    text_in(horon_agent_tool_types::Language::En, entries, bindings)
+}
+
+/// Localized `/help` text: commands by source, then the keys in force.
+pub fn text_in(lang: horon_agent_tool_types::Language, entries: &[Entry], bindings: &Bindings) -> String {
     let commands = command_rows(entries);
     let width = column(&commands);
     let mut lines: Vec<String> = Vec::with_capacity(commands.len() + 3);
     let has_files = entries.iter().any(|entry| entry.group == Group::File);
+    let no_command_files = crate::i18n::ui(lang, crate::i18n::UiKey::HelpNoCommandFiles);
+    let shadowed_label = crate::i18n::ui(lang, crate::i18n::UiKey::HelpShadowed);
     let mut group = None;
     for (entry, row) in entries.iter().zip(commands.iter()) {
         if group != Some(entry.group) {
             // The notice about command files stands where the file section
             // would be, so a skills section after it still reads as its own.
             if !has_files && entry.group == Group::Skill {
-                lines.push(NO_COMMAND_FILES.to_string());
+                lines.push(no_command_files.to_string());
             }
             group = Some(entry.group);
-            lines.push(format!("{}:", header(entry.group)));
+            lines.push(format!("{}:", header_in(lang, entry.group)));
         }
         let mut line = aligned(row, width);
         if entry.shadowed {
-            line.push_str("  (shadowed by the built-in)");
+            line.push_str(shadowed_label);
         }
         lines.push(line);
     }
     let has_skills = entries.iter().any(|entry| entry.group == Group::Skill);
     if !has_files && !has_skills {
-        lines.push(NO_COMMAND_FILES.to_string());
+        lines.push(no_command_files.to_string());
     }
-    let keys = key_text(bindings);
+    let keys = key_text_in(lang, bindings);
     lines.push(keys);
     lines.join("\n")
 }
@@ -490,10 +278,18 @@ pub fn text(entries: &[Entry], bindings: &Bindings) -> String {
 /// listing shows the keys in force and the words for what each does; an action
 /// nobody bound still gets a row, marked unbound.
 pub(crate) fn key_text(bindings: &Bindings) -> String {
-    let rows = key_rows(bindings);
+    key_text_in(horon_agent_tool_types::Language::En, bindings)
+}
+
+/// Localized `/keys` listing.
+pub(crate) fn key_text_in(lang: horon_agent_tool_types::Language, bindings: &Bindings) -> String {
+    let rows = key_rows_in(lang, bindings);
     let width = column(&rows);
     let mut lines: Vec<String> = Vec::with_capacity(rows.len() + 1);
-    lines.push("keys:".to_string());
+    lines.push(format!(
+        "{}:",
+        crate::i18n::ui(lang, crate::i18n::UiKey::HelpKeysHeader)
+    ));
     lines.extend(rows.iter().map(|row| aligned(row, width)));
     lines.join("\n")
 }
@@ -514,6 +310,12 @@ pub fn command_rows(entries: &[Entry]) -> Vec<Row> {
 /// The order is [`ACTIONS`] order, which is also the order a conflict is settled
 /// in, so the listing explains the map as it stands rather than a copy of it.
 pub fn key_rows(bindings: &Bindings) -> Vec<Row> {
+    key_rows_in(horon_agent_tool_types::Language::En, bindings)
+}
+
+/// Localized keybinding rows for `/keys` and `/help`.
+pub fn key_rows_in(lang: horon_agent_tool_types::Language, bindings: &Bindings) -> Vec<Row> {
+    let unbound = crate::i18n::ui(lang, crate::i18n::UiKey::HelpUnbound);
     ACTIONS
         .iter()
         .map(|spec| {
@@ -526,34 +328,19 @@ pub fn key_rows(bindings: &Bindings) -> Vec<Row> {
                 left.push_str(&key.to_string());
             }
             if left.is_empty() {
-                left.push_str("(unbound)");
+                left.push_str(unbound);
             }
             Row {
                 left,
-                right: description_for(spec.id),
+                right: crate::i18n::action_desc(lang, spec.id).to_string(),
             }
         })
         .collect()
 }
 
-/// The words for one action id.
-fn description_for(id: &str) -> String {
-    match ACTION_DESCRIPTIONS.iter().find(|(action, _)| *action == id) {
-        Some((_, text)) => (*text).to_string(),
-        None => String::new(),
-    }
-}
-
 /// The heading of one group of commands.
-fn header(group: Group) -> &'static str {
-    match group {
-        Group::Builtin => "built-in commands",
-        Group::Harness => "harness commands",
-        Group::File => "command files",
-        Group::Skill => "skills",
-        Group::Path => "paths",
-        Group::Argument => "arguments",
-    }
+fn header_in(lang: horon_agent_tool_types::Language, group: Group) -> &'static str {
+    crate::i18n::help_group(lang, group)
 }
 
 /// The width the left column of a listing needs.

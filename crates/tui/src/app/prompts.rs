@@ -44,7 +44,7 @@ impl App {
         let Some(prompt) = &self.prompt else {
             return Vec::new();
         };
-        let mut lines = prompt.lines_with(&self.bindings);
+        let mut lines = prompt.lines_with_lang(&self.bindings, self.language);
         // The arguments come from the one line whose failure names this request,
         // so a prompt can only ever show the call it is asking about. No match
         // means the name alone: a guess here already put one call's command on
@@ -52,12 +52,21 @@ impl App {
         if let Prompt::Approval(approval) = prompt
             && let Some(target) = self.transcript.argument_summary_for_request(&approval.request_id)
         {
-            lines[0] = format!("! approval needed: {}: {target}", approval.action);
+            let action = format!("{}: {target}", approval.action);
+            lines[0] =
+                crate::i18n::ui(self.language, crate::i18n::UiKey::PromptApprovalNeeded).replace("{action}", &action);
         }
         let waiting = self.waiting_prompts.len();
         if waiting > 0 {
-            let plural = if waiting == 1 { "" } else { "s" };
-            lines.push(format!("  {waiting} more prompt{plural} waiting"));
+            if self.language == horon_agent_tool_types::Language::En {
+                let plural = if waiting == 1 { "" } else { "s" };
+                lines.push(format!("  {waiting} more prompt{plural} waiting"));
+            } else {
+                lines.push(
+                    crate::i18n::ui(self.language, crate::i18n::UiKey::PromptMoreWaiting)
+                        .replace("{n}", &waiting.to_string()),
+                );
+            }
         }
         lines
     }

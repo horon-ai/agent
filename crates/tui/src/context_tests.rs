@@ -38,6 +38,7 @@ fn drawn(report: &ContextReport, width: u16) -> Vec<String> {
         markdown: true,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     wrap::wrap_rows(crate::context::lines(report, &look), width)
         .iter()
@@ -154,6 +155,7 @@ fn a_report_is_drawn_above_the_rest_of_the_conversation() {
         markdown: true,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     assert!(item_lines::lines(&items[1], &look, None).len() > 1);
 }

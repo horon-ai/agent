@@ -119,6 +119,11 @@ impl App {
                 Outcome::Handled => self.overlay = Some(overlay),
                 Outcome::Closed => self.pending_change = None,
                 Outcome::Change(change) => {
+                    if change.id == "language"
+                        && let crate::settings::SettingValue::Str(ref code) = change.value
+                    {
+                        self.pending_language_sync = Some(code.clone());
+                    }
                     self.pending_change = Some(change);
                     self.overlay = Some(overlay);
                 }

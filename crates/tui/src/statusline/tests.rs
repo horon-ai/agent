@@ -64,6 +64,7 @@ fn sample() -> StatusData<'static> {
         elapsed_ms: None,
         branch: None,
         resources: None,
+        language: horon_agent_tool_types::Language::En,
     }
 }
 

@@ -177,9 +177,14 @@ pub enum Local {
     /// Install the newest release; the server reloads onto it once no turn
     /// is running, and this client reconnects across the reload.
     Update,
+    /// Switch the UI and agent response language (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
+    Language,
 }
 
 impl Local {
+    /// Every built-in slash command name, for completeness checks.
+    pub const ALL_NAMES: &'static [&'static str] = LOCAL_NAMES;
+
     /// The command a name means, if a built-in owns that name.
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
@@ -226,6 +231,7 @@ impl Local {
             "voice" => Some(Self::Voice),
             "live" => Some(Self::Live),
             "update" => Some(Self::Update),
+            "language" => Some(Self::Language),
             _ => None,
         }
     }
@@ -278,6 +284,7 @@ impl Local {
             Self::Voice => "voice",
             Self::Live => "live",
             Self::Update => "update",
+            Self::Language => "language",
         }
     }
 }
@@ -455,6 +462,8 @@ pub struct Registry {
     /// Bumped whenever files, skills, or package commands change, so steady
     /// frames can tell the command registry is unchanged without cloning entries.
     generation: u64,
+    /// Active UI language used for built-in/harness command descriptions and `/help`.
+    lang: horon_agent_tool_types::Language,
 }
 
 impl Registry {
@@ -470,6 +479,21 @@ impl Registry {
             last_check: Instant::now(),
             warnings: Vec::new(),
             generation: 0,
+            lang: horon_agent_tool_types::Language::En,
+        }
+    }
+
+    /// The UI language used for command descriptions and `/help`.
+    pub fn language(&self) -> horon_agent_tool_types::Language {
+        self.lang
+    }
+
+    /// Update the UI language used for command descriptions and `/help`,
+    /// bumping the generation counter so any open slash popup rebuilds immediately.
+    pub fn set_language(&mut self, lang: horon_agent_tool_types::Language) {
+        if self.lang != lang {
+            self.lang = lang;
+            self.generation = self.generation.wrapping_add(1);
         }
     }
 
@@ -577,14 +601,14 @@ impl Registry {
         entries.extend(LOCAL_NAMES.iter().map(|name| Entry {
             name: (*name).to_string(),
             argument_hint: None,
-            description: crate::help::local_description(name).to_string(),
+            description: crate::i18n::local_command_desc(self.lang, name).to_string(),
             group: Group::Builtin,
             shadowed: false,
         }));
         entries.extend(server.iter().map(|(name, _)| Entry {
             name: name.clone(),
             argument_hint: None,
-            description: crate::help::harness_description(name).to_string(),
+            description: crate::i18n::harness_command_desc(self.lang, name).to_string(),
             group: Group::Harness,
             shadowed: false,
         }));
@@ -744,7 +768,7 @@ impl Registry {
                 display: trimmed.to_string(),
             };
         }
-        Invocation::Error(crate::help::unknown(word))
+        Invocation::Error(crate::help::unknown_in(self.lang, word))
     }
 
     /// The names matching the line being typed, and what Tab should insert.
@@ -795,7 +819,7 @@ impl Registry {
 
     /// The `/help` text against the key map in force.
     pub fn help_with(&self, bindings: &crate::keys::Bindings) -> String {
-        crate::help::text(&self.entries(), bindings)
+        crate::help::text_in(self.lang, &self.entries(), bindings)
     }
 
     /// Re-read both directories and rebuild the file list.
@@ -903,6 +927,7 @@ const LOCAL_NAMES: &[&str] = &[
     "help",
     "jobs",
     "keys",
+    "language",
     "links",
     "live",
     "mcp",
@@ -967,6 +992,7 @@ const SERVER_VARIANTS: &[RuntimeCommand] = &[
     RuntimeCommand::Mcp,
     RuntimeCommand::Resources,
     RuntimeCommand::Irc,
+    RuntimeCommand::Language,
 ];
 
 /// Every runtime command under the name the protocol serialises it to.
@@ -993,7 +1019,7 @@ fn server_catalog() -> &'static ServerCatalog {
             // status` forwards what is typed after it.
             if matches!(
                 command,
-                RuntimeCommand::Skills | RuntimeCommand::Mcp | RuntimeCommand::Swarm
+                RuntimeCommand::Skills | RuntimeCommand::Mcp | RuntimeCommand::Swarm | RuntimeCommand::Language
             ) {
                 continue;
             }

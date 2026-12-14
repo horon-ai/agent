@@ -1,12 +1,15 @@
 //! `[display]` section of the config: headless presentation settings.
 
-use crate::ReasoningDisplayMode;
+use crate::{LanguageSetting, ReasoningDisplayMode};
 use serde::{Deserialize, Serialize};
 
 /// Display configuration that headless clients and the server both consume.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DisplayConfig {
+    /// UI and agent response language (`auto` detects OS locale with `en`
+    /// fallback; explicit `en`, `ko`, `jp`, `zh`, `es` always override).
+    pub language: LanguageSetting,
     /// Enable debug socket for external control (default: false)
     pub debug_socket: bool,
     /// Render emoji in server-rendered output (default: true)
@@ -22,6 +25,7 @@ pub struct DisplayConfig {
 impl Default for DisplayConfig {
     fn default() -> Self {
         Self {
+            language: LanguageSetting::Auto,
             debug_socket: false,
             emoji: true,
             show_thinking: true,

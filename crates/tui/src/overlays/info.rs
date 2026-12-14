@@ -50,6 +50,7 @@ pub struct InfoOverlay {
     rows: usize,
     height: usize,
     cache: WrappedCache,
+    lang: horon_agent_tool_types::Language,
 }
 
 impl InfoOverlay {
@@ -61,7 +62,17 @@ impl InfoOverlay {
             rows: 0,
             height: 0,
             cache: WrappedCache::default(),
+            lang: horon_agent_tool_types::Language::En,
         }
+    }
+
+    pub fn with_language(mut self, lang: horon_agent_tool_types::Language) -> Self {
+        self.lang = lang;
+        self
+    }
+
+    pub fn set_language(&mut self, lang: horon_agent_tool_types::Language) {
+        self.lang = lang;
     }
 
     /// The report as it arrived.
@@ -182,18 +193,16 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut InfoOverlay, theme:
         Paragraph::new(Line::from(Span::styled(&INFO_RULE_BAR[..rule_bytes], border))),
         rule_area,
     );
+    let base_footer = crate::i18n::ui(overlay.lang, crate::i18n::UiKey::InfoFooterKeys);
     let footer_span = if overlay.rows > overlay.height {
-        Span::styled(
-            format!(
-                "↑/↓ scroll · esc close · {}-{} of {}",
-                overlay.top + 1,
-                end,
-                overlay.rows
-            ),
-            Style::default().fg(theme.core.muted),
-        )
+        let range = if overlay.lang == horon_agent_tool_types::Language::En {
+            format!("{base_footer} · {}-{} of {}", overlay.top + 1, end, overlay.rows)
+        } else {
+            format!("{base_footer} · {}-{} / {}", overlay.top + 1, end, overlay.rows)
+        };
+        Span::styled(range, Style::default().fg(theme.core.muted))
     } else {
-        Span::styled("↑/↓ scroll · esc close", Style::default().fg(theme.core.muted))
+        Span::styled(base_footer, Style::default().fg(theme.core.muted))
     };
     frame.render_widget(Paragraph::new(Line::from(footer_span)), footer);
 }

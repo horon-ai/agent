@@ -92,6 +92,8 @@ pub struct Retained<'a> {
     pub kept: bool,
     /// Whether this is the call the expand key acts on.
     pub selected: bool,
+    /// UI language for status badges on this tool card.
+    pub language: horon_agent_tool_types::Language,
 }
 
 /// Append streamed argument bytes, stopping at [`MAX_INPUT_BYTES`].
@@ -811,7 +813,7 @@ pub(crate) fn rows_with<'a>(
         }
         (ToolState::Done, None) => (String::new(), muted),
         _ => {
-            let mut status = call.state.label().to_string();
+            let mut status = tool_state_label(&call.state, retained.language).to_string();
             if !settled && let Some(millis) = call.duration_ms {
                 status.push(' ');
                 push_elapsed(&mut status, millis);
@@ -949,4 +951,19 @@ fn argument_rows(rows: &mut Vec<Indented>, card: &Card, key: &str, value: &str, 
 /// reading itself belongs to the call that recorded it.
 pub(crate) fn elapsed_since(started: Option<Instant>) -> Option<u64> {
     started.map(|start| u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX))
+}
+
+fn tool_state_label(state: &ToolState, lang: horon_agent_tool_types::Language) -> &'static str {
+    use crate::i18n::{self, UiKey};
+    let key = match state {
+        ToolState::Running => UiKey::ToolStateRunning,
+        ToolState::Done => UiKey::ToolStateDone,
+        ToolState::Failed(_) => UiKey::ToolStateFailed,
+        ToolState::Waiting(_) => UiKey::ToolStateNeedsApproval,
+        ToolState::Settled(Decision::Allowed, _) => UiKey::ToolStateAllowed,
+        ToolState::Settled(Decision::AllowedAlways, _) => UiKey::ToolStateAllowedAlways,
+        ToolState::Settled(Decision::Denied, _) => UiKey::ToolStateDenied,
+        ToolState::Settled(Decision::Unanswered, _) => UiKey::ToolStateNotAnswered,
+    };
+    i18n::ui(lang, key)
 }

@@ -97,6 +97,20 @@ impl Config {
         }
 
         // Display
+        if let Ok(v) = std::env::var("HORON_AGENT_LANGUAGE") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                match LanguageSetting::parse_strict(trimmed) {
+                    Ok(setting) => {
+                        self.display.language = setting;
+                        self.language = None;
+                    }
+                    Err(err) => {
+                        crate::logging::warn(&format!("Ignoring invalid HORON_AGENT_LANGUAGE: {err}"));
+                    }
+                }
+            }
+        }
         if let Ok(v) = std::env::var("HORON_AGENT_DEBUG_SOCKET")
             && let Some(parsed) = parse_env_bool(&v)
         {

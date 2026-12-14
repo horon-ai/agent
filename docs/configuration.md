@@ -19,12 +19,13 @@
 
 ## Validate before launch
 
-`horon config check [--json]` exits `1` on malformed TOML, an unknown key, or a `[provider] default_provider` that names no profile. `horon config show [--json]` prints the effective configuration, `horon config get <key>` reads one allow-listed effective key, and `horon config set memory.backend <kind>` persists `[memory] backend`. A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
+`horon config check [--json]` exits `1` on malformed TOML, an unknown key, or a `[provider] default_provider` that names no profile. `horon config show [--json]` prints the effective configuration, `horon config get <key>` reads one allow-listed effective key, and `horon config set <key> <value>` persists writable settings such as `language` (`auto`, `en`, `ko`, `jp`, `zh`, `es`) or `memory.backend`. A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
 
 ## Defaults that matter
 
 | Setting | Default | Other values |
 | --- | --- | --- |
+| Language (`--language`, `HORON_AGENT_LANGUAGE`, `[display] language` / top-level `language`) | `auto` (reads the host OS/device locale and falls back to `en` when unsupported) | `en`, `ko`, `jp`, `zh`, `es` (aliases `ja -> jp`, `cn -> zh` and regional tags normalize to canonical codes; an explicit setting always overrides OS detection) |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | `[acp] profile` | `standard` | `extended`, `full` |
 | `[tools] redo`, `codemode`, `lsp`, `ast_tools`, `context_notes`, `managed_skills`, `checkpoint`, `generate_image` | `true` (`generate_image` registers only when the active profile defines `roles.image`) | `false` removes the tool |

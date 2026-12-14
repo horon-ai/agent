@@ -42,6 +42,7 @@ pub mod build;
 pub mod catchup;
 pub mod durable_input_runtime;
 pub mod extensions;
+pub mod i18n;
 pub mod spend_cap;
 pub use horon_agent_base::external_auth;
 pub use horon_agent_tool_types::a2ui::{

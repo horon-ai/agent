@@ -22,11 +22,9 @@ use crate::todo_panel::{TodoPanel, TodoStatusRequest};
 impl App {
     /// Open the model list; the bridge fills it when the catalog answers.
     pub(crate) fn open_models(&mut self) -> Option<Action> {
-        self.picker = Some(Picker::loading(
-            Kind::Models,
-            "Select model",
-            "the harness reported no models",
-        ));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleModels);
+        self.picker =
+            Some(Picker::loading(Kind::Models, title, "the harness reported no models").with_language(self.language));
         Some(Action::Models)
     }
 
@@ -273,11 +271,11 @@ impl App {
     }
 
     pub(crate) fn open_archived_sessions(&mut self) -> Option<Action> {
-        self.picker = Some(Picker::loading(
-            Kind::ArchivedSessions,
-            "Archived sessions",
-            "no archived sessions in this directory",
-        ));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleArchived);
+        self.picker = Some(
+            Picker::loading(Kind::ArchivedSessions, title, "no archived sessions in this directory")
+                .with_language(self.language),
+        );
         Some(Action::ArchivedSessions)
     }
 
@@ -301,11 +299,14 @@ impl App {
     }
 
     pub(crate) fn open_tools(&mut self) -> Option<Action> {
-        self.picker = Some(Picker::loading(
-            Kind::Tools,
-            "Session tools",
-            "no tools are enabled for this session",
-        ));
+        let title = if self.language == horon_agent_tool_types::Language::En {
+            "Session tools"
+        } else {
+            crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleTools)
+        };
+        self.picker = Some(
+            Picker::loading(Kind::Tools, title, "no tools are enabled for this session").with_language(self.language),
+        );
         Some(Action::Tools)
     }
 
@@ -511,6 +512,7 @@ impl App {
                     self.open_link(&value);
                     None
                 }
+                Kind::Languages => self.choose_language(&value),
             },
         }
     }
@@ -768,7 +770,9 @@ impl App {
                 .push_notice("todo: this harness does not report a list revision; the list is read-only");
         }
         let rows = todo_rows(self.todos.items());
-        self.picker = Some(Picker::new(Kind::Todos, "Todos", rows, "this session has no todos"));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleTodos);
+        self.picker =
+            Some(Picker::new(Kind::Todos, title, rows, "this session has no todos").with_language(self.language));
         None
     }
 

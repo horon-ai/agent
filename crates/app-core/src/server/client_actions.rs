@@ -577,6 +577,7 @@ fn clone_split_session(
     // forked agent so it treats the next prompt as fresh work instead of
     // continuing (and duplicating) the parent's current turn.
     child.append_fork_notice(parent_session_id, parent.display_name());
+    crate::i18n::inherit_session_language(parent_session_id, &child.id);
     child.save()?;
 
     let name = child.display_name().to_string();
@@ -636,6 +637,7 @@ fn create_transfer_child_session(
     child.status = crate::session::SessionStatus::Closed;
     // Copied before the child is saved, so a handoff never loses it.
     crate::spawn_context::copy(parent_session_id, &child.id)?;
+    crate::i18n::inherit_session_language(parent_session_id, &child.id);
     child.save()?;
     crate::todo::save_todos(&child.id, &todos)?;
     Ok((child.id.clone(), child.display_name().to_string()))

@@ -276,6 +276,7 @@ impl ExpandState {
                 text: Some(kept.text.as_str()),
                 kept: true,
                 selected,
+                ..Retained::default()
             };
         }
         Retained {
@@ -283,6 +284,7 @@ impl ExpandState {
             text: None,
             kept: true,
             selected,
+            ..Retained::default()
         }
     }
 }

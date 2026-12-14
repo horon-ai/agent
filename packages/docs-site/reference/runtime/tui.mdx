@@ -29,7 +29,7 @@ The client takes its own arguments:
 
 ```text
 horon-tui [--socket <path>] [--session <id>] [--cwd <dir>] [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]]
-           [--motion <mode>] [--spinner-interval <ms>] [--max-fps <n>] [--hide-thinking] [--no-title]
+           [--language <auto|en|ko|jp|zh|es>] [--motion <mode>] [--spinner-interval <ms>] [--max-fps <n>] [--hide-thinking] [--no-title]
 ```
 
 The three motion flags are per-launch overrides: they outrank every settings file and the environment, are shown as `command line` in the settings screen, and survive a reload of the files under them. A flag outside its range is an argument error, not a warning: `--max-fps 0` prints the expected range and exits with code 2.
@@ -42,6 +42,7 @@ The three motion flags are per-launch overrides: they outrank every settings fil
 | `--add-dir <dir>` | Extra workspace directory for the session, repeatable; each must exist and is resolved and de-duplicated, and `/dirs` lists them |
 | `--config <file>` | Extra settings file, repeatable |
 | `--gallery[=<scene>]` | Open an offline preview of the terminal renderer |
+| `--language <lang>` | Override UI and agent language for this launch: `auto` (detect OS locale; fallback `en`) or `en`, `ko`, `jp`, `zh`, `es` (aliases `ja -> jp`, `cn -> zh`) |
 | `--motion <mode>` | `full`, `reduced` or `static` for this launch, over `motion.preset` |
 | `--spinner-interval <ms>` | Spinner frame length for this launch, `40` to `2000` |
 | `--max-fps <n>` | Stream frame limit for this launch, `1` to `240` |
@@ -87,6 +88,7 @@ The settings of one process are the registry defaults, then the global file, the
 
 | Key | Type | Default | Environment variable |
 | --- | --- | --- | --- |
+| `language` | `auto`, `en`, `ko`, `jp`, `zh`, `es` | `auto` (OS locale; fallback `en`) | `HORON_TUI_LANGUAGE` (falls back to `HORON_AGENT_LANGUAGE`) |
 | `theme` | text | `dark` | `HORON_TUI_THEME` |
 | `symbols` | `unicode`, `nerd`, `ascii` | `unicode` | `HORON_TUI_SYMBOLS` |
 | `motion.preset` | `full`, `reduced`, `static` | `full` | `HORON_TUI_MOTION_PRESET` |
@@ -125,6 +127,8 @@ The settings of one process are the registry defaults, then the global file, the
 | `voice.live_fallback_to_text` | boolean | `true` | `HORON_TUI_VOICE_LIVE_FALLBACK` |
 
 The table follows the settings registry (`crates/tui/src/settings/registry.rs`), which also supplies the settings screen. The opt-in `usage` and `cost` segments are chosen with `statusline.left` and `statusline.right` rather than by a key of their own, so the registry gains no key for them.
+
+`language` controls both the five-language TUI interface (`en`, `ko`, `jp`, `zh`, `es`, falling back to `en` if any translation key is missing) and the daemon's response language. Switching via `/settings` or `/language [auto|en|ko|jp|zh|es]` redraws menus, settings tabs, prompts, status labels, `/help`, and `/keys` on the spot, writes the canonical code to `tui.toml`, and sends `/language global <value>` to the daemon. In `/settings`, the `language` row displays both the effective language and its provenance (`auto (ko · 한국어)` with the device-detected badge when following OS locale, or `ko · 한국어` with the user-specified badge when pinned explicitly). Technical terms (`git`, `branch`, `commit`, `PR`, slash command names, config keys, and key chords) stay untranslated.
 
 Two tabs on `/settings` are not `tui.toml` keys. `Memory` lists the daemon-owned `memory.backend`: `off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, or `wiki`. Choosing a value sends `/memory backend global <kind>` to the daemon, which saves it in the daemon's `config.toml` and switches the running session; the client never writes this key to a `tui.toml` and a `tui.toml` that names it is rejected as an unknown key. The row shows the backend the daemon last reported, keeps the confirmed choice until a fresh report replaces it, and says `(not reported)` when the daemon cannot answer. A trusted project's `.horon/memory.toml` can still override the global choice for that repository. `Daemon` shows the daemon's read-only effective settings; `r` there asks for a fresh report.
 

@@ -14,6 +14,7 @@ pub mod app;
 mod artifact;
 pub mod attachments;
 pub mod chart;
+mod cli_args;
 mod clipboard;
 pub mod commands;
 pub mod context;
@@ -24,6 +25,7 @@ pub mod gallery;
 mod git_review;
 pub mod help;
 pub mod history;
+pub mod i18n;
 pub mod input;
 mod item_lines;
 pub mod keyboard;
@@ -105,6 +107,10 @@ mod input_tests;
 mod app_settings_tests;
 
 #[cfg(test)]
+#[path = "language_tests.rs"]
+mod language_tests;
+
+#[cfg(test)]
 #[path = "scroll_tests.rs"]
 mod scroll_tests;
 
@@ -173,171 +179,8 @@ use crate::theme::Symbols;
 #[cfg(test)]
 use crate::transcript::Item;
 
+pub use cli_args::{Args, connect_options};
 pub use help::USAGE;
-
-/// Parsed command line.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Args {
-    /// Socket to connect to instead of the resolved default.
-    pub socket: Option<std::path::PathBuf>,
-    /// Existing session to attach to instead of creating one.
-    pub session: Option<String>,
-    /// Objective and token ceiling for a new session.
-    pub goal: Option<String>,
-    pub goal_budget: Option<u64>,
-    /// Start the new session in read-only plan mode.
-    pub plan: bool,
-    /// Working directory for a session this client creates.
-    pub cwd: Option<std::path::PathBuf>,
-    /// Extra workspace directories for the attached session, in the order given.
-    pub add_dirs: Vec<std::path::PathBuf>,
-    /// Extra settings files, applied in the order given.
-    pub config: Vec<std::path::PathBuf>,
-    /// Gallery scene to preview instead of connecting, if the flag was given.
-    ///
-    /// `--gallery` alone resolves to [`gallery::FIRST`], so the field carries
-    /// the scene either way and `run` has one branch to take.
-    pub gallery: Option<String>,
-    /// Motion preset for this launch, over every settings file.
-    pub motion: Option<settings::MotionMode>,
-    /// Spinner interval for this launch, in milliseconds.
-    pub spinner_interval: Option<i64>,
-    /// Frame limit for this launch, in frames a second.
-    pub max_fps: Option<i64>,
-    /// Start with the model's reasoning hidden, whatever the setting says.
-    pub hide_thinking: bool,
-    /// Leave the terminal window title alone for this launch.
-    pub no_title: bool,
-    /// Print the version and exit.
-    pub version: bool,
-    /// Print the usage and exit.
-    pub help: bool,
-}
-
-impl Args {
-    /// Parse the arguments after the program name.
-    pub fn parse<I>(args: I) -> Result<Self, String>
-    where
-        I: IntoIterator<Item = String>,
-    {
-        let mut parsed = Self::default();
-        let mut arguments = args.into_iter();
-        while let Some(argument) = arguments.next() {
-            // The motion flags share one setting family and take both spellings,
-            // so they are read and converted together instead of one arm per
-            // flag per spelling.
-            if settings::motion::LaunchFlag::read(
-                &argument,
-                &mut arguments,
-                &mut parsed.motion,
-                &mut parsed.spinner_interval,
-                &mut parsed.max_fps,
-            )? {
-                continue;
-            }
-            match argument.as_str() {
-                "--version" | "-V" => parsed.version = true,
-                "--help" | "-h" => parsed.help = true,
-                "--gallery" => parsed.gallery = Some(gallery::FIRST.to_string()),
-                "--hide-thinking" => parsed.hide_thinking = true,
-                "--no-title" => parsed.no_title = true,
-                "--socket" => match arguments.next() {
-                    Some(path) => parsed.socket = Some(path.into()),
-                    None => return Err("--socket needs a path".to_string()),
-                },
-                "--session" => match arguments.next() {
-                    Some(session) if !session.is_empty() => parsed.session = Some(session),
-                    _ => return Err("--session needs a session id".to_string()),
-                },
-                "--goal" => parsed.goal = Some(parse_goal(arguments.next().as_deref())?),
-                "--plan" => parsed.plan = true,
-                "--goal-budget" => parsed.goal_budget = Some(parse_goal_budget(arguments.next().as_deref())?),
-                "--cwd" => match arguments.next() {
-                    Some(path) => parsed.cwd = Some(path.into()),
-                    None => return Err("--cwd needs a directory".to_string()),
-                },
-                "--add-dir" => match arguments.next() {
-                    Some(path) if !path.is_empty() => parsed.add_dirs.push(path.into()),
-                    _ => return Err("--add-dir needs a directory".to_string()),
-                },
-                "--config" => match arguments.next() {
-                    Some(path) if !path.is_empty() => parsed.config.push(path.into()),
-                    _ => return Err("--config needs a file".to_string()),
-                },
-                other => match other.split_once('=') {
-                    Some(("--socket" | "--session" | "--cwd" | "--config", "")) => {
-                        return Err(format!("{} needs a value", other.trim_end_matches('=')));
-                    }
-                    Some(("--gallery", "")) => {
-                        return Err("--gallery needs a scene name after '='".to_string());
-                    }
-                    Some(("--gallery", scene)) => parsed.gallery = Some(scene.to_string()),
-                    Some(("--socket", path)) => parsed.socket = Some(path.into()),
-                    Some(("--session", session)) => parsed.session = Some(session.to_string()),
-                    Some(("--goal", title)) => parsed.goal = Some(parse_goal(Some(title))?),
-                    Some(("--goal-budget", budget)) => {
-                        parsed.goal_budget = Some(parse_goal_budget(Some(budget))?);
-                    }
-                    Some(("--cwd", path)) => parsed.cwd = Some(path.into()),
-                    Some(("--add-dir", "")) => {
-                        return Err("--add-dir needs a value".to_string());
-                    }
-                    Some(("--add-dir", path)) => parsed.add_dirs.push(path.into()),
-                    Some(("--config", path)) => parsed.config.push(path.into()),
-                    _ => return Err(format!("unknown argument: {other}")),
-                },
-            }
-        }
-        if parsed.goal.is_some() != parsed.goal_budget.is_some() {
-            return Err("--goal and --goal-budget must be used together".into());
-        }
-        if parsed.plan && (parsed.session.is_some() || parsed.gallery.is_some()) {
-            return Err("--plan can only be used when starting a new session".into());
-        }
-        if parsed.goal.is_some() && (parsed.session.is_some() || parsed.gallery.is_some()) {
-            return Err("--goal can only be used when starting a new session".into());
-        }
-        Ok(parsed)
-    }
-}
-
-/// Connect options for a socket override, keeping every other SDK default.
-///
-/// `ensure_runtime` stays on: an app that only works once the user has started
-/// two daemons by hand is indistinguishable from a broken one.
-///
-/// `supports_ask_requests` and `supports_permission_requests` are on because
-/// this client draws both prompts and answers them interactively: without them
-/// the daemon refuses/resolves without waiting for a human response.
-pub fn connect_options(socket: Option<std::path::PathBuf>) -> horon_agent_sdk::ConnectOptions {
-    horon_agent_sdk::ConnectOptions {
-        socket_path: socket,
-        client_name: concat!("horon-tui/", env!("CARGO_PKG_VERSION")).to_string(),
-        ensure_runtime: true,
-        supports_ask_requests: true,
-        supports_permission_requests: true,
-        ..horon_agent_sdk::ConnectOptions::default()
-    }
-}
-
-fn parse_goal(value: Option<&str>) -> Result<String, &'static str> {
-    match value {
-        Some(title) if !title.trim().is_empty() => Ok(title.to_string()),
-        _ => Err("--goal needs a nonempty objective"),
-    }
-}
-
-fn parse_goal_budget(value: Option<&str>) -> Result<u64, &'static str> {
-    let message = "--goal-budget needs a positive token count";
-    let Some(raw) = value else {
-        return Err(message);
-    };
-    let budget = raw.parse::<u64>().map_err(|_| message)?;
-    if budget == 0 {
-        return Err(message);
-    }
-    Ok(budget)
-}
 
 /// Run the client and return the process exit code.
 ///
@@ -391,6 +234,9 @@ where
     let mut overrides = settings::motion::launch_overrides(args.motion, args.spinner_interval, args.max_fps);
     if args.no_title {
         overrides.push(("title.enabled", settings::SettingValue::Bool(false)));
+    }
+    if let Some(language) = args.language {
+        overrides.push(("language", settings::SettingValue::Str(language.as_str().to_string())));
     }
     let mut reloader = settings::Reloader::with_overrides(sources, std::time::Duration::from_secs(1), overrides);
     for warning in reloader.warnings() {
@@ -447,6 +293,15 @@ where
                 show_failure(&format!("could not queue plan mode: {error}"));
                 return 1;
             }
+            if let Some(language) = args.language
+                && let Err(error) = runtime.commands.send(Command::Runtime {
+                    command: horon_agent_sdk::RuntimeCommand::Language,
+                    arguments: vec!["session".into(), language.as_str().to_string()],
+                })
+            {
+                show_failure(&format!("could not queue language override: {error}"));
+                return 1;
+            }
             run_interactive(runtime, &mut reloader, &mut keys, launch_dir, args.hide_thinking)
         }
         Err(message) => {
@@ -479,6 +334,7 @@ fn run_interactive(
     // keystroke may read this machine's disk for the session.
     let local = runtime.local;
     let mut app = App::new(runtime.description.clone(), runtime.events);
+    app.detected_language = horon_agent_sdk::api::detect_system_language();
     // Notes live in a file this client owns, read here so a replay's notes are
     // on screen with the conversation they describe and never on a path a test
     // or an embedded `App` writes to.
@@ -642,20 +498,24 @@ pub(crate) fn flush_setting_change(app: &mut App, reloader: &mut settings::Reloa
                 app.warn(format!("settings: {warning}"));
             }
             app.banner = None;
-            app.transcript.push_notice(format!(
-                "settings: saved {} to {}",
-                change.id,
-                reloader.sources().global.display()
-            ));
             let settings = reloader.settings().clone();
             apply_settings(app, &settings, themes);
+            let path = reloader.sources().global.display().to_string();
+            let notice = i18n::ui(app.language, i18n::UiKey::SettingsSavedNotice)
+                .replace("{id}", change.id)
+                .replace("{path}", &path);
+            app.transcript.push_notice(notice);
         }
         Err(error) => {
-            app.banner = Some(format!(
-                "settings: cannot save {} to {}: {error}",
-                change.id,
-                reloader.sources().global.display()
-            ));
+            if change.id == "language" {
+                app.pending_language_sync = None;
+            }
+            let path = reloader.sources().global.display().to_string();
+            let notice = i18n::ui(app.language, i18n::UiKey::SettingsSaveErrorNotice)
+                .replace("{id}", change.id)
+                .replace("{path}", &path)
+                .replace("{error}", &error);
+            app.banner = Some(notice);
             let current = reloader.settings().clone();
             app.refresh_settings(&current);
         }
@@ -873,7 +733,10 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     const MIN_HEIGHT: u16 = 6;
     app.input_blocked = frame.area().width < MIN_WIDTH || frame.area().height < MIN_HEIGHT;
     if app.input_blocked {
-        frame.render_widget(Paragraph::new("terminal too small"), frame.area());
+        frame.render_widget(
+            Paragraph::new(i18n::ui(app.language, i18n::UiKey::TerminalTooSmall)),
+            frame.area(),
+        );
         return;
     }
     // The popup and the local suggestion are read from the draft on screen,
@@ -929,7 +792,10 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
                 .is_none()
         {
             app.input_blocked = true;
-            frame.render_widget(Paragraph::new("Approval paused.\nEnlarge terminal."), frame.area());
+            frame.render_widget(
+                Paragraph::new(i18n::ui(app.language, i18n::UiKey::ApprovalPausedEnlarge)),
+                frame.area(),
+            );
         } else {
             frame.render_widget(Paragraph::new(prompt_rows), frame.area());
         }
@@ -1016,12 +882,15 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     }
     index += 1;
 
-    if app.subagents.draw(frame, areas[index], subagent_rows, theme, symbols) {
+    if app
+        .subagents
+        .draw_in(frame, areas[index], subagent_rows, theme, symbols, app.language)
+    {
         index += 1;
     }
 
     if todo_rows > 0 {
-        let lines: Vec<_> = app.todos.lines(todo_rows, theme).collect();
+        let lines: Vec<_> = app.todos.lines_in(todo_rows, theme, app.language).collect();
         frame.render_widget(Paragraph::new(lines), areas[index]);
         index += 1;
     }
@@ -1040,7 +909,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     }
 
     if queue_rows > 0 {
-        let lines = dock::queue_lines(&app.queue, usize::from(queue_rows), theme);
+        let lines = dock::queue_lines_in(&app.queue, usize::from(queue_rows), theme, app.language);
         frame.render_widget(Paragraph::new(lines), areas[index]);
         index += 1;
     }

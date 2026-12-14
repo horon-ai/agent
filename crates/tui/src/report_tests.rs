@@ -22,6 +22,7 @@ fn drawn(report: &Report, width: u16) -> Vec<String> {
         markdown: true,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     wrap::wrap_rows(crate::report::lines(report, &look), width)
         .iter()

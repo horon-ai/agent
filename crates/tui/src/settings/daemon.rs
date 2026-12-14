@@ -58,11 +58,17 @@ impl DaemonRow {
     /// name and a command-line flag by the flag itself, so the row answers
     /// "why is this not what I set?" without the screen guessing at layers.
     pub fn source_label(&self) -> String {
+        self.source_label_in(horon_agent_tool_types::Language::En)
+    }
+
+    /// Localized source label for the daemon settings tab.
+    pub fn source_label_in(&self, lang: horon_agent_tool_types::Language) -> String {
+        use crate::i18n::{self, UiKey};
         match (&self.source, &self.origin) {
-            (SettingSource::Default, _) | (_, None) => "daemon default".to_string(),
+            (SettingSource::Default, _) | (_, None) => i18n::ui(lang, UiKey::SettingsDaemonDefault).to_string(),
             (SettingSource::Cli, Some(flag)) => format!("cli {flag}"),
             (SettingSource::File, Some(path)) => path.clone(),
-            (SettingSource::Env, Some(name)) => format!("env {name}"),
+            (SettingSource::Env, Some(name)) => format!("{} {name}", i18n::ui(lang, UiKey::ProvEnv)),
         }
     }
 }
@@ -78,11 +84,17 @@ impl DaemonSettings {
 
     /// The sentence the screen shows instead of rows, when it shows none.
     pub fn notice(&self) -> &str {
+        self.notice_in(horon_agent_tool_types::Language::En)
+    }
+
+    /// Localized notice sentence for the daemon settings tab.
+    pub fn notice_in(&self, lang: horon_agent_tool_types::Language) -> &'static str {
+        use crate::i18n::{self, UiKey};
         match self {
-            Self::Unknown => "reading the daemon settings",
-            Self::Unavailable(_) => "this daemon does not report its settings",
-            Self::Failed(_) => "the daemon settings could not be read",
-            Self::Loaded(rows) if rows.is_empty() => "the daemon reported no settings",
+            Self::Unknown => i18n::ui(lang, UiKey::SettingsDaemonNoticeUnknown),
+            Self::Unavailable(_) => i18n::ui(lang, UiKey::SettingsDaemonNoticeUnavailable),
+            Self::Failed(_) => i18n::ui(lang, UiKey::SettingsDaemonNoticeFailed),
+            Self::Loaded(rows) if rows.is_empty() => i18n::ui(lang, UiKey::SettingsDaemonNoticeEmpty),
             Self::Loaded(_) => "",
         }
     }

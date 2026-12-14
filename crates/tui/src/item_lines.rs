@@ -41,6 +41,7 @@ pub(crate) struct Look<'a> {
     pub(crate) markdown: bool,
     pub(crate) visual_blocks: bool,
     pub(crate) charts: bool,
+    pub(crate) language: horon_agent_tool_types::Language,
 }
 
 impl<'a> Look<'a> {
@@ -53,6 +54,7 @@ impl<'a> Look<'a> {
             markdown: markdown_enabled(&app.settings),
             visual_blocks: visual_blocks_enabled(&app.settings),
             charts: charts_enabled(&app.settings),
+            language: app.language,
         }
     }
 }
@@ -97,10 +99,11 @@ pub(crate) fn lines(item: &Item, look: &Look<'_>, expand: Option<&tool_expand::F
             if hidden(call, expand) {
                 return Vec::new();
             }
-            let retained = match expand {
+            let mut retained = match expand {
                 Some(expand) => expand.retained(&call.call_id),
                 None => tool_line::Retained::default(),
             };
+            retained.language = look.language;
             tool_line::lines_with(call, look.theme, look.symbols, look.width, retained)
         }
         Item::Notice(text) => notice(text, look),
@@ -139,7 +142,8 @@ fn turn_usage(metrics: &TurnMetrics, look: &Look<'_>) -> Vec<Indented> {
     }
     if let Some((read, prompt)) = metrics.cache {
         let percent = read as f64 * 100.0 / prompt as f64;
-        _ = write!(text, "Cache hit {percent:.1}%, ");
+        let cache_label = crate::i18n::ui(look.language, crate::i18n::UiKey::TurnUsageCacheHit);
+        _ = write!(text, "{cache_label} {percent:.1}%, ");
     }
     tool_line::push_elapsed(&mut text, metrics.elapsed_ms);
     let style = Style::default().fg(look.theme.transcript.notice);
@@ -202,10 +206,11 @@ pub(crate) fn source<'a>(item: &Item, look: &Look<'_>, expand: Option<&tool_expa
     if hidden(call, expand) {
         return wrap::Source::built(Vec::new());
     }
-    let retained = match expand {
+    let mut retained = match expand {
         Some(expand) => expand.retained(&call.call_id),
         None => tool_line::Retained::default(),
     };
+    retained.language = look.language;
     match tool_line::rows_with(call, look.theme, look.symbols, look.width, retained) {
         tool_line::CallRows::Built(rows) => wrap::Source::built(rows),
         tool_line::CallRows::Expanded {

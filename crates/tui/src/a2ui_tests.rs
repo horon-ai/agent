@@ -27,6 +27,7 @@ fn look_with(width: u16, symbols: Symbols) -> Look<'static> {
         markdown: true,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     }
 }
 

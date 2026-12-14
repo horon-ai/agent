@@ -19,6 +19,7 @@ mod serde_lenient;
 mod storage;
 mod swarm_delegation;
 mod swarm_spawn;
+pub use horon_agent_tool_types::{Language, LanguageSetting, ParseLanguageError};
 pub use {
     autojudge::{AutoJudgeConfig, DEFAULT_AUTOJUDGE_ATTEMPT_TIMEOUT_MS, MAX_AUTOJUDGE_ATTEMPT_TIMEOUT_MS},
     display::DisplayConfig,

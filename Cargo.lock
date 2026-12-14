@@ -1962,6 +1962,7 @@ dependencies = [
 name = "horon-agent-config-types"
 version = "0.1.0"
 dependencies = [
+ "horon-agent-tool-types",
  "serde",
  "serde_json",
  "toml",

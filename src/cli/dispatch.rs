@@ -425,12 +425,17 @@ fn apply_tool_launch_flags(args: &Args) {
     if let Some(threshold) = args.mcp_tools_token_threshold {
         crate::env::set_var("HORON_AGENT_MCP_TOOLS_TOKEN_THRESHOLD", threshold.to_string());
     }
+    if let Some(language) = args.language {
+        crate::env::set_var("HORON_AGENT_LANGUAGE", language.as_str());
+        crate::effective_settings::record_launch_flag("HORON_AGENT_LANGUAGE", "--language");
+    }
     if args.tool_profile.is_some()
         || args.tools.is_some()
         || args.disabled_tools.is_some()
         || args.disable_base_tools
         || args.mcp_tools.is_some()
         || args.mcp_tools_token_threshold.is_some()
+        || args.language.is_some()
     {
         crate::config::invalidate_config_cache();
     }
@@ -574,6 +579,7 @@ async fn run_default_command(args: Args) -> Result<()> {
             args.goal.as_deref().zip(args.goal_budget),
             &args.add_dir,
             args.plan,
+            args.language,
         );
     }
 
@@ -636,6 +642,7 @@ async fn run_default_command(args: Args) -> Result<()> {
         args.goal.as_deref().zip(args.goal_budget),
         &args.add_dir,
         args.plan,
+        args.language,
     )
 }
 

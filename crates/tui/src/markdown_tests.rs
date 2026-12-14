@@ -299,6 +299,7 @@ fn the_setting_turns_visual_blocks_off() {
         markdown: true,
         visual_blocks,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     let source = "```diagram\nload -> parse\n```";
     assert_eq!(
@@ -409,6 +410,7 @@ fn the_raw_mode_draws_the_source_as_typed() {
         markdown: false,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     let rows = item_lines::answer("## head with **bold**", &look);
     assert_eq!(texts(&rows), vec!["## head with **bold**"]);
@@ -431,6 +433,7 @@ fn a_user_line_is_a_box_with_its_text_as_typed() {
         markdown: true,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     let item = Item::User("a **user** line".to_string());
     let rows = item_lines::lines(&item, &look, None);
@@ -540,6 +543,7 @@ fn the_setting_reaches_the_applied_settings() {
         markdown,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     assert!(item_lines::markdown_enabled(&settings_with(&[])));
     assert!(!item_lines::markdown_enabled(&settings_with(&[(

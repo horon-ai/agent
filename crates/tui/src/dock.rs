@@ -122,7 +122,18 @@ pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>
 
 /// One row per waiting message, oldest first, the last row naming how many
 /// more wait behind the ones shown.
+#[cfg(test)]
 pub(crate) fn queue_lines(queue: &[Message], rows: usize, theme: &Theme) -> Vec<Line<'static>> {
+    queue_lines_in(queue, rows, theme, horon_agent_tool_types::Language::En)
+}
+
+/// Localized queue lines above the status line.
+pub(crate) fn queue_lines_in(
+    queue: &[Message],
+    rows: usize,
+    theme: &Theme,
+    lang: horon_agent_tool_types::Language,
+) -> Vec<Line<'static>> {
     let shown = if queue.len() > rows {
         rows.saturating_sub(1)
     } else {
@@ -132,6 +143,7 @@ pub(crate) fn queue_lines(queue: &[Message], rows: usize, theme: &Theme) -> Vec<
     let text = Style::default()
         .fg(theme.transcript.user_text)
         .add_modifier(Modifier::DIM);
+    let prefix = format!("⏳ {}  ", crate::i18n::ui(lang, crate::i18n::UiKey::QueueLabel));
     let mut lines: Vec<Line<'static>> = queue
         .iter()
         .take(shown)
@@ -143,14 +155,13 @@ pub(crate) fn queue_lines(queue: &[Message], rows: usize, theme: &Theme) -> Vec<
             } else {
                 first.to_owned()
             };
-            Line::from(vec![Span::styled("⏳ queued  ", label), Span::styled(body, text)])
+            Line::from(vec![Span::styled(prefix.clone(), label), Span::styled(body, text)])
         })
         .collect();
     if queue.len() > shown && rows > 0 {
-        lines.push(Line::from(Span::styled(
-            format!("⏳ +{} more queued", queue.len() - shown),
-            label,
-        )));
+        let more =
+            crate::i18n::ui(lang, crate::i18n::UiKey::QueueMore).replace("{n}", &(queue.len() - shown).to_string());
+        lines.push(Line::from(Span::styled(format!("⏳ {more}"), label)));
     }
     lines
 }

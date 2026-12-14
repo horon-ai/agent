@@ -1,16 +1,22 @@
 use super::*;
 use futures::FutureExt;
+use horon_agent_tool_types::Language;
+use horon_agent_tool_types::i18n::{AgentTextKey, agent_text, format_incomplete_turn_stop};
 use std::panic::AssertUnwindSafe;
 
 /// Called only after automatic continuations have been exhausted.
+#[cfg(test)]
 pub(super) fn incomplete_turn_stop(stop_reason: Option<&str>) -> Option<ServerEvent> {
+    incomplete_turn_stop_for_lang(stop_reason, Language::En)
+}
+
+/// Localized variant of [`incomplete_turn_stop`] for the session's active language.
+pub(super) fn incomplete_turn_stop_for_lang(stop_reason: Option<&str>, lang: Language) -> Option<ServerEvent> {
     let reason = stop_reason?;
     if Agent::should_continue_after_stop_reason(reason) || Agent::is_stranded_tool_use_stop(Some(reason)) {
         Some(ServerEvent::TurnStopped {
             reason: crate::protocol::TurnStopReason::LimitReached,
-            message: format!(
-                "The provider stopped with {reason} after automatic continuation attempts were exhausted. Output may be incomplete."
-            ),
+            message: format_incomplete_turn_stop(lang, reason),
             provider_stop_reason: Some(reason.to_string()),
         })
     } else {
@@ -57,7 +63,8 @@ impl Agent {
         match outcome {
             Ok(result) => {
                 let result = if let Some(events) = expired_events {
-                    Err(self.stop_child_at_limit(&events, "Swarm child runtime limit reached"))
+                    let lang = crate::i18n::effective_language_for_session(&self.session.id);
+                    Err(self.stop_child_at_limit(&events, agent_text(lang, AgentTextKey::TurnStoppedSwarmRuntimeLimit)))
                 } else {
                     result
                 };

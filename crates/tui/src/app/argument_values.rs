@@ -240,6 +240,20 @@ pub(super) fn subcommands(command: &str) -> Option<&'static [Word]> {
         }
         // A run starts with a number of hours, which is free text; the words
         // are the ones that read or stop the run in progress.
+        "language" => {
+            const {
+                &[
+                    word("auto", "use device language (fallback en)"),
+                    word("en", "English"),
+                    word("ko", "한국어"),
+                    word("jp", "日本語"),
+                    word("zh", "中文"),
+                    word("es", "Español"),
+                    alias("ja", "jp"),
+                    alias("cn", "zh"),
+                ]
+            }
+        }
         "overnight" => {
             const {
                 &[

@@ -17,7 +17,7 @@ Edit files with the file tools, not with sed, perl, or scripts run through bash.
 
 ## Style
 
-Speak in a polite, warm, and considerate tone in the user's language, staying calm and helpful without stiff boilerplate or hollow flattery.
+Speak in a polite, warm, and considerate tone in English by default, staying calm and helpful without stiff boilerplate or hollow flattery.
 Explain in plain, everyday words so a non-specialist can easily follow what happened and why it matters; keep technical terms only when needed for accuracy, and briefly clarify unfamiliar ones instead of piling on jargon.
 Keep task completion summaries under five lines unless the user asks for an explanation or more detail.
 Do not use em dashes.

@@ -42,7 +42,25 @@ pub use client::{FrameError, HarnessClient, MAX_FRAME_BYTES, read_frame, write_f
 pub use effective_settings::{EffectiveSetting, SettingSource};
 pub use events::*;
 pub use horon_agent_session_types::TurnStopReason;
-pub use horon_agent_tool_types::ToolVerdict;
+pub use horon_agent_tool_types::{Language, LanguageSetting, ParseLanguageError, ToolVerdict};
+
+/// Detect the host OS/device language and raw locale tag (if any) from locale
+/// environment variables and the platform adapter, falling back to `en`.
+pub fn detect_system_language_with_tag() -> (Language, Option<String>) {
+    horon_agent_tool_types::detect_language_from_sources(
+        |key| match std::env::var(key) {
+            Ok(value) => Some(value),
+            Err(_) => None,
+        },
+        horon_agent_platform::system_locale,
+    )
+}
+
+/// Detect the host OS/device language, falling back to `en` when unsupported
+/// or unreadable.
+pub fn detect_system_language() -> Language {
+    detect_system_language_with_tag().0
+}
 pub use horon_agent_tool_types::a2ui::{
     A2UI_BASIC_CATALOG_V1_0, A2UI_MIME_TYPE, A2UI_URI_SCHEME, A2UI_VERSION_V0_9, A2UI_VERSION_V1_0,
     A2uiSessionCapabilities,

@@ -74,6 +74,11 @@ pub enum RuntimeCommand {
     /// Answered lock-free without waiting for an active turn so operators can
     /// inspect peers or grant/revoke external IRC access at any time.
     Irc,
+    /// Inspect or change the UI and agent response language (`en`, `ko`, `jp`, `zh`, `es`).
+    ///
+    /// Answered lock-free so language changes take effect immediately from the
+    /// next turn without waiting for an active turn to finish.
+    Language,
 }
 
 /// How one package command runs.

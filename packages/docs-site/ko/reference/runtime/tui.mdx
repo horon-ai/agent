@@ -29,7 +29,7 @@ description: "horon-tui는 TUI 바이너리다. 사람이 터미널에서 세션
 
 ```text
 horon-tui [--socket <path>] [--session <id>] [--cwd <dir>] [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]]
-           [--motion <mode>] [--spinner-interval <ms>] [--max-fps <n>] [--hide-thinking] [--no-title]
+           [--language <auto|en|ko|jp|zh|es>] [--motion <mode>] [--spinner-interval <ms>] [--max-fps <n>] [--hide-thinking] [--no-title]
 ```
 
 모션 플래그 셋은 실행 단위 재정의다. 모든 설정 파일과 환경 변수보다 우선하고, 설정 화면에는 `command line`으로 나오며, 그 아래 파일을 다시 읽어도 유지된다. 범위를 벗어난 플래그는 경고가 아니라 인자 오류다. `--max-fps 0`은 기대 범위를 출력하고 종료 코드 2로 끝난다.
@@ -42,6 +42,7 @@ horon-tui [--socket <path>] [--session <id>] [--cwd <dir>] [--add-dir <dir>]... 
 | `--add-dir <dir>` | 세션에 더할 작업 디렉터리. 여러 번 쓸 수 있고 각 경로는 실제로 있어야 하며, 해석과 중복 제거를 거쳐 `/dirs`에 나온다 |
 | `--config <file>` | 설정 파일을 하나 더 읽는다. 여러 번 쓸 수 있다 |
 | `--gallery[=<scene>]` | 터미널 렌더러를 오프라인에서 미리 보기 |
+| `--language <lang>` | 이번 실행의 UI와 에이전트 언어 지정: `auto`(기기 로케일 감지, 미지원 시 `en`) 또는 `en`, `ko`, `jp`, `zh`, `es`(별칭 `ja -> jp`, `cn -> zh`) |
 | `--motion <mode>` | 이번 실행에서 `motion.preset` 대신 쓸 `full`, `reduced`, `static` |
 | `--spinner-interval <ms>` | 이번 실행의 스피너 프레임 길이, `40`부터 `2000`까지 |
 | `--max-fps <n>` | 이번 실행의 스트림 프레임 상한, `1`부터 `240`까지 |
@@ -87,6 +88,7 @@ horon-tui [--socket <path>] [--session <id>] [--cwd <dir>] [--add-dir <dir>]... 
 
 | 키 | 형식 | 기본값 | 환경 변수 |
 | --- | --- | --- | --- |
+| `language` | `auto`, `en`, `ko`, `jp`, `zh`, `es` | `auto`(기기 로케일 감지, 미지원 시 `en`) | `HORON_TUI_LANGUAGE`(`HORON_AGENT_LANGUAGE` 폴백) |
 | `theme` | 문자열 | `dark` | `HORON_TUI_THEME` |
 | `symbols` | `unicode`, `nerd`, `ascii` | `unicode` | `HORON_TUI_SYMBOLS` |
 | `motion.preset` | `full`, `reduced`, `static` | `full` | `HORON_TUI_MOTION_PRESET` |
@@ -125,6 +127,8 @@ horon-tui [--socket <path>] [--session <id>] [--cwd <dir>] [--add-dir <dir>]... 
 | `voice.live_fallback_to_text` | 참·거짓 | `true` | `HORON_TUI_VOICE_LIVE_FALLBACK` |
 
 이 표는 설정 레지스트리(`crates/tui/src/settings/registry.rs`)를 따르고, 설정 화면도 이 레지스트리로 그린다. 선택 항목인 `usage`와 `cost` 세그먼트는 따로 키를 두지 않고 `statusline.left`와 `statusline.right`로 고르므로 레지스트리에 키를 더하지 않는다.
+
+`language`는 5개 언어(`en`, `ko`, `jp`, `zh`, `es`, 번역 누락 시 `en` 폴백) TUI 화면 문구와 데몬 응답 언어를 함께 제어한다. `/settings`나 `/language [auto|en|ko|jp|zh|es]`로 언어를 바꾸면 메뉴, 설정 탭·설명, 안내·오류, 상태 표시, `/help`, `/keys`가 즉시 바뀌고 정식 코드가 `tui.toml`에 저장되며 데몬에도 `/language global <value>`가 동기화된다. `/settings`의 `language` 행은 현재 적용 중인 언어와 출처를 함께 보여 준다(기기 감지를 따를 때는 `auto (ko · 한국어)`와 `기기 감지` 배지, 사용자가 직접 지정했을 때는 `ko · 한국어`와 `직접 지정` 배지). `git`, `branch`, `commit`, `PR`, 슬래시 명령어 이름, 설정 키, 단축키 표기 같은 전문 용어는 번역하지 않고 유지한다.
 
 `/settings`의 두 탭은 `tui.toml` 키가 아니다. `Memory` 탭은 데몬이 소유한 `memory.backend`를 보여 준다. 값은 `off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki` 가운데 하나다. 값을 고르면 TUI가 데몬에 `/memory backend global <kind>`를 보내고, 데몬이 자기 `config.toml`에 저장하며 실행 중인 세션을 전환한다. 클라이언트는 이 키를 `tui.toml`에 쓰지 않고, `tui.toml`이 이 키를 이름으로 적으면 알 수 없는 키로 거부한다. 행은 데몬이 마지막으로 보고한 백엔드를 보여 주고, 확인한 선택을 새 보고가 올 때까지 유지하며, 데몬이 답하지 못하면 `(not reported)`라고 적는다. 신뢰한 프로젝트의 `.horon/memory.toml`은 그 저장소에서 전역 선택을 계속 덮어쓸 수 있다. `Daemon` 탭은 데몬의 읽기 전용 유효 설정을 보여 주고, `r`을 누르면 새 보고를 요청한다.
 

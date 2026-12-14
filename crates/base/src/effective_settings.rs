@@ -18,7 +18,8 @@
 use std::sync::Mutex;
 
 use crate::config::{
-    ApprovalMode, Config, HindsightScoping, McpToolsMode, MemoryBackendKind, MnemopiScoping, SecretsMode,
+    ApprovalMode, Config, HindsightScoping, LanguageSetting, McpToolsMode, MemoryBackendKind, MnemopiScoping,
+    SecretsMode,
 };
 
 /// Where one reported value came from.
@@ -75,6 +76,13 @@ struct Spec {
 /// The whole surface a client can read. Anything not listed here cannot be
 /// reported, whatever the config file holds.
 const SPECS: &[Spec] = &[
+    Spec {
+        key: "language",
+        label: "Language",
+        env: Some(("HORON_AGENT_LANGUAGE", valid_language)),
+        file_value: language_value,
+        value: |config| config.language_setting().effective_display(config.effective_language()),
+    },
     Spec {
         key: "provider.openai_reasoning_effort",
         label: "OpenAI reasoning effort",
@@ -380,6 +388,13 @@ impl FileLayer {
 
     /// The value `key` has in this document, walking dotted table names.
     fn value(&self, key: &str) -> Option<&toml::Value> {
+        if key == "language" {
+            return self
+                .document
+                .get("display")
+                .and_then(|display| display.get("language"))
+                .or_else(|| self.document.get("language"));
+        }
         let mut cursor = &self.document;
         for part in key.split('.') {
             cursor = cursor.get(part)?;
@@ -483,6 +498,14 @@ fn valid_mnemopi_scoping(raw: &str) -> bool {
 
 fn valid_hindsight_scoping(raw: &str) -> bool {
     HindsightScoping::parse(raw).is_some()
+}
+
+fn valid_language(raw: &str) -> bool {
+    LanguageSetting::parse_strict(raw).is_ok()
+}
+
+fn language_value(raw: &toml::Value) -> bool {
+    raw.as_str().is_some_and(valid_language)
 }
 
 fn valid_bool_env(raw: &str) -> bool {

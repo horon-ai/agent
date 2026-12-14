@@ -63,6 +63,7 @@ impl App {
             now: None,
             elapsed_ms: None,
             branch: None,
+            language: self.language,
         }
     }
 

@@ -191,6 +191,21 @@ impl Config {
         super::invalidate_config_cache();
     }
 
+    /// Persist the language preference (`auto` or an explicit canonical code) to `config.toml`.
+    pub fn set_language_setting(setting: LanguageSetting) -> anyhow::Result<()> {
+        let mut cfg = Self::load_for_update()?;
+        cfg.display.language = setting;
+        cfg.language = None;
+        cfg.save()?;
+        crate::logging::info(&format!("Saved language to config: {}", setting.as_str()));
+        Ok(())
+    }
+
+    /// Persist an explicit canonical UI and agent response language to `config.toml`.
+    pub fn set_language(lang: Language) -> anyhow::Result<()> {
+        Self::set_language_setting(LanguageSetting::Explicit(lang))
+    }
+
     /// Persist a worker-model default (`/agents global`). None clears it.
     pub fn set_agent_model_default(target: &str, model: Option<&str>) -> anyhow::Result<()> {
         let value = model

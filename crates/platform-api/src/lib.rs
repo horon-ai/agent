@@ -548,4 +548,12 @@ pub trait PlatformAdapter {
     /// the other Unix systems `$XDG_CONFIG_HOME` or `~/.config`. `None` when the
     /// environment names no home directory at all.
     fn user_config_home() -> Option<PathBuf>;
+
+    /// The operating system's native user locale tag (for example `"ko-KR"`,
+    /// `"ja-JP"`, `"zh-CN"`, `"en-US"`), read without spawning a subprocess.
+    ///
+    /// Environment variables (`LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`) are
+    /// evaluated separately by callers; this reports the host OS preference
+    /// when those variables are absent or neutral.
+    fn system_locale() -> Option<String>;
 }

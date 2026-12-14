@@ -1,5 +1,6 @@
 use super::*;
 use crate::{terminal_eprintln as eprintln, terminal_println as println};
+use horon_agent_tool_types::i18n::{AgentTextKey, agent_text, format_repl_error, format_repl_skill};
 use std::io::{BufRead, Write};
 
 pub(super) async fn run_repl(agent: &mut Agent) -> Result<()> {
@@ -13,8 +14,9 @@ pub(super) async fn run_repl_with_io<R: BufRead, W: Write>(
     mut reader: R,
     mut writer: W,
 ) -> Result<()> {
-    println!("horon-agent - Coding Agent");
-    println!("Type your message, or 'quit' to exit.");
+    let lang = crate::i18n::effective_language_for_session(agent.session_id());
+    println!("{}", agent_text(lang, AgentTextKey::ReplBanner));
+    println!("{}", agent_text(lang, AgentTextKey::ReplCommandsHint));
 
     // Show available skills
     let skills = agent.current_skills_snapshot();
@@ -47,13 +49,39 @@ pub(super) async fn run_repl_with_io<R: BufRead, W: Write>(
             continue;
         }
 
-        if input == "quit" || input == "exit" {
+        let lang = crate::i18n::effective_language_for_session(agent.session_id());
+
+        if input == "quit" || input == "exit" || input == "/quit" || input == "/exit" {
             break;
         }
 
-        if input == "clear" {
+        if input == "clear" || input == "/clear" {
             agent.clear();
-            println!("Conversation cleared.");
+            println!("{}", agent_text(lang, AgentTextKey::ReplCleared));
+            continue;
+        }
+
+        if input == "/help" {
+            println!("{}", agent_text(lang, AgentTextKey::ReplAvailableCommands));
+            println!("{}", agent_text(lang, AgentTextKey::ReplHelpQuit));
+            println!("{}", agent_text(lang, AgentTextKey::ReplHelpClear));
+            println!("{}", agent_text(lang, AgentTextKey::ReplHelpLanguage));
+            println!("{}", agent_text(lang, AgentTextKey::ReplHelpSkill));
+            println!("{}", agent_text(lang, AgentTextKey::ReplHelpHelp));
+            continue;
+        }
+
+        if input == "/language" || input.starts_with("/language ") {
+            let args: Vec<String> = input
+                .strip_prefix("/language")
+                .unwrap_or("")
+                .split_whitespace()
+                .map(ToString::to_string)
+                .collect();
+            match crate::i18n::command_language(agent.session_id(), &args) {
+                Ok((_, message)) => println!("{message}"),
+                Err(err) => eprintln!("{}", format_repl_error(lang, &err.to_string())),
+            }
             continue;
         }
 
@@ -66,7 +94,7 @@ pub(super) async fn run_repl_with_io<R: BufRead, W: Write>(
                 .collect();
             match agent.handle_memory_command(&args).await {
                 Ok((_, message)) => println!("{message}"),
-                Err(err) => eprintln!("Memory command error: {err}"),
+                Err(err) => eprintln!("{}", format_repl_error(lang, &err.to_string())),
             }
             continue;
         }
@@ -77,13 +105,13 @@ pub(super) async fn run_repl_with_io<R: BufRead, W: Write>(
         // bare parse always stops at the first whitespace.
         if let Some(invocation) = skills.resolve_invocation(input) {
             if let Some(skill) = skills.get(invocation.name) {
-                println!("Activating skill: {}", skill.name);
+                println!("{}", format_repl_skill(lang, &skill.name));
                 println!("{}\n", skill.description);
                 agent.active_skill = Some(invocation.name.to_string());
                 if let Some(prompt) = invocation.prompt {
                     agent.arm_effort_keywords(prompt);
                     if let Err(e) = agent.run_once(prompt).await {
-                        eprintln!("\nError: {}\n", e);
+                        eprintln!("\n{}\n", format_repl_error(lang, &e.to_string()));
                     }
                     println!();
                 }
@@ -105,7 +133,7 @@ pub(super) async fn run_repl_with_io<R: BufRead, W: Write>(
 
         agent.arm_effort_keywords(input);
         if let Err(e) = agent.run_once(input).await {
-            eprintln!("\nError: {}\n", e);
+            eprintln!("\n{}\n", format_repl_error(lang, &e.to_string()));
         }
 
         println!();

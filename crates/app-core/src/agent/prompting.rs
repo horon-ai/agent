@@ -290,7 +290,7 @@ impl Agent {
     }
 
     /// Build split system prompt for better caching.
-    pub(super) fn build_system_prompt_split(&self, memory_prompt: Option<&str>) -> crate::prompt::SplitSystemPrompt {
+    pub(crate) fn build_system_prompt_split(&self, memory_prompt: Option<&str>) -> crate::prompt::SplitSystemPrompt {
         // Read the frozen index once: it is the same rows on every turn, and an
         // SDK system-prompt override carries it too, so those sessions keep the
         // tool names a listed session would have.
@@ -364,8 +364,34 @@ impl Agent {
         }
         self.append_shared_context(&mut split.static_part);
         self.append_yield_instruction(&mut split);
+        self.append_language_directive(&mut split);
 
         split
+    }
+
+    /// Append `# Response Language` to the append-only turn context (`dynamic_part`)
+    /// so `static_part` never mutates mid-session (zero static KV-cache misses)
+    /// and default English sessions with no prior language switch pay 0 extra bytes.
+    fn append_language_directive(&self, split: &mut crate::prompt::SplitSystemPrompt) {
+        let lang = crate::i18n::effective_language_for_session(&self.session.id);
+        if lang == horon_agent_tool_types::Language::En && !self.session_has_prior_language_directive() {
+            return;
+        }
+        if !split.dynamic_part.is_empty() {
+            split.dynamic_part.push_str("\n\n");
+        }
+        split.dynamic_part.push_str(&lang.prompt_directive());
+    }
+
+    fn session_has_prior_language_directive(&self) -> bool {
+        self.session.active_context().iter().any(|message| {
+            message.content.iter().any(|block| {
+                matches!(
+                    block,
+                    crate::message::ContentBlock::Text { text, .. } if text.contains("# Response Language")
+                )
+            })
+        })
     }
 
     /// Append one cacheable system-prompt section, blank-line separated.

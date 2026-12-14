@@ -665,6 +665,7 @@ def horon_env(root: str, home: str) -> dict:
             "HORON_AGENT_SOCKET": os.path.join(root, "run", "horon-agent.sock"),
             "HORON_AGENT_API_SOCKET": os.path.join(root, "run", "horon-agent-api.sock"),
             "HORON_AGENT_NO_AUTO_UPDATE": "1",
+            "HORON_AGENT_LANGUAGE": "en",
             "HORON_AGENT_RUN_MCP": "0",
             "HORON_AGENT_RUN_AUTO_POKE": "0",
             "NO_COLOR": "1",

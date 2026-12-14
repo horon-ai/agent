@@ -19,7 +19,15 @@ horon-agent builds the system prompt in several layers. Two of them are files th
 4. Native markdown rules: `# Rules` (always-applied bodies) and `# Available Rules` (summary index of conditional rules), captured in `StaticPromptSources` at session boundaries (see the "Rules" section below).
 5. Prompt overlay: `./.horon/prompt-overlay.md` and `~/.horon/prompt-overlay.md`.
 6. Preferred tools: `./.horon/preferred-tools.md` and `~/.horon/preferred-tools.md`.
-7. Memory and the active skill prompt. These are not part of the system prompt: they reach the model as reminders appended to the conversation (the turn context and the memory summary, see [Requests only grow](/reference/runtime/turns#requests-only-grow-the-turn-context)). Where the skill list comes from is in the "Skills" section below.
+7. Memory, active skill prompt, and `# Response Language`. These are not part of the static system prompt: they reach the model as append-only reminders at the end of the conversation (the turn context and the memory summary, see [Requests only grow](/reference/runtime/turns#requests-only-grow-the-turn-context)), so switching language mid-session never invalidates the cached static prefix. Where the skill list comes from is in the "Skills" section below.
+
+### Response language (`# Response Language`)
+
+The agent's user-facing response language defaults to `auto`, which detects the host OS/device locale (macOS `CoreFoundation`, Linux locale environment variables and `/etc/locale.conf`, Windows `GetUserDefaultLocaleName`) and normalizes regional tags into five canonical codes: `en`, `ko`, `jp`, `zh`, and `es` (aliases `ja -> jp` and `cn -> zh` are normalized on input). Unsupported or unreadable locales fall back to `en`. An explicit setting (`--language`, `HORON_AGENT_LANGUAGE`, `[display] language`, or `/language`) always overrides OS detection, and setting `auto` returns to device detection.
+
+- **Cache-invariant delivery**: `crates/base/src/prompt/system_prompt.md` stays static and defaults to English. When the effective language is non-English (or when a session switches back to `en` after a prior `# Response Language` directive), `# Response Language` is appended in `SplitSystemPrompt::dynamic_part` (`# Turn context`). A default English session with no language switch pays zero extra prompt bytes.
+- **Full user-facing scope**: The directive covers all user-visible prose from both the main agent and child sessions (`task` subagents, `swarm` workers, `/side` consults, `/fork`, and `irc` wakes): explanations, summaries, questions, error/recovery guidance, and progress updates. The agent answers in the configured language even when the user writes in another language, unless the user explicitly asks to reply in another language.
+- **Technical terms stay intact**: `git`, `branch`, `commit`, `PR`, shell commands, flags, code snippets, file paths, identifiers, logs, and tool arguments are never force-translated.
 
 ### Adding guidance (the most common task)
 

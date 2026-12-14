@@ -195,6 +195,7 @@ impl Child {
         let names: Vec<_> = self.plan.allowed.iter().map(String::as_str).collect();
         let registry = launch.registry.with_isolated_tool_subset(&names).await;
         let allowed = self.plan.allowed.iter().cloned().collect();
+        crate::i18n::inherit_session_language(&launch.parent, &self.session_id);
         let mut child = Running(Agent::new_with_session(provider, registry, session, Some(allowed)));
         child.0.set_soft_interrupt_queue(self.child_queue.clone());
         run_approval::set_floor(&self.session_id, launch.approval);

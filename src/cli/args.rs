@@ -173,6 +173,10 @@ pub(crate) struct Args {
     #[arg(long, global = true)]
     pub(crate) tool_profile: Option<String>,
 
+    /// UI and agent response language: auto (detect OS locale; fallback en) or en, ko, jp, zh, es (aliases: ja -> jp, cn -> zh).
+    #[arg(long, global = true, value_name = "LANG", value_parser = crate::config::LanguageSetting::parse_strict)]
+    pub(crate) language: Option<crate::config::LanguageSetting>,
+
     #[command(flatten)]
     pub(crate) launch: super::launch_overrides::LaunchOverrideArgs,
 

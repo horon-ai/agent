@@ -216,6 +216,9 @@ pub(super) async fn execute(
         RuntimeCommand::Irc => {
             return crate::server::irc::command::execute(agent.session_id(), args).await;
         }
+        RuntimeCommand::Language => {
+            return crate::i18n::command_language(agent.session_id(), args);
+        }
         RuntimeCommand::Goal => {
             let [budget, title @ ..] = args else {
                 bail!("Usage: /goal <token-budget> <objective>");

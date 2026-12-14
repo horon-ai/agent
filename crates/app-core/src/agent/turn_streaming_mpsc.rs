@@ -20,7 +20,9 @@ const USER_INTERRUPT_SKIP: &str = "[Skipped: user interrupted]";
 /// Result text for a call skipped because the server is reloading.
 const RELOAD_SKIP: &str = "[Skipped - server reloading]";
 
+#[cfg(test)]
 use run::incomplete_turn_stop;
+use run::incomplete_turn_stop_for_lang;
 
 impl Agent {
     async fn run_turn_streaming_mpsc_inner(
@@ -1390,7 +1392,10 @@ impl Agent {
                     NoToolCallOutcome::Break => {
                         if saw_message_end
                             && !self.is_graceful_shutdown()
-                            && let Some(event) = incomplete_turn_stop(stop_reason.as_deref())
+                            && let Some(event) = incomplete_turn_stop_for_lang(
+                                stop_reason.as_deref(),
+                                crate::i18n::effective_language_for_session(&self.session.id),
+                            )
                         {
                             let _ = event_tx.send(event);
                         }

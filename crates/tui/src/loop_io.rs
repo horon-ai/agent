@@ -89,7 +89,8 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             Incoming::SendFailed { text, message, lost } => app.send_failed(&text, &message, lost),
             Incoming::Info(message) => app.transcript.push_notice(message),
             Incoming::SessionInfo(report) => {
-                app.info = Some(crate::overlays::info::InfoOverlay::new("Session Info", report));
+                app.info =
+                    Some(crate::overlays::info::InfoOverlay::new("Session Info", report).with_language(app.language));
             }
             Incoming::Context(report) => app.transcript.push_context(*report),
             Incoming::Report(report) => app.transcript.push_report(*report),
@@ -207,6 +208,19 @@ pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Co
     }
     if let Some(action) = app.take_catalog_request() {
         dispatch(app, commands, action);
+        sent = true;
+    }
+    if !app.disconnected
+        && let Some(code) = app.pending_language_sync.take()
+    {
+        dispatch(
+            app,
+            commands,
+            Action::Runtime {
+                command: horon_agent_sdk::RuntimeCommand::Language,
+                arguments: vec!["global".to_string(), code],
+            },
+        );
         sent = true;
     }
     let shown = app.statusline.shows(crate::statusline::SegmentId::Resources) && !app.disconnected;

@@ -132,7 +132,18 @@ impl TodoPanel {
         (self.rows.len() as u16 + 1).min(available)
     }
 
+    #[cfg(test)]
     pub(crate) fn lines<'a>(&'a self, height: u16, theme: &'a Theme) -> impl Iterator<Item = Line<'a>> {
+        self.lines_in(height, theme, horon_agent_tool_types::Language::En)
+    }
+
+    pub(crate) fn lines_in<'a>(
+        &'a self,
+        height: u16,
+        theme: &'a Theme,
+        lang: horon_agent_tool_types::Language,
+    ) -> impl Iterator<Item = Line<'a>> {
+        use crate::i18n::{self, UiKey};
         let shown = usize::from(height.saturating_sub(1));
         // A panel shorter than the list gives up its finished rows first, in
         // stored order, so the open work stays on screen.
@@ -154,7 +165,7 @@ impl TodoPanel {
         let empty_bytes = (BAR_CELLS - filled) * '─'.len_utf8();
         let mut heading = Vec::with_capacity(5);
         heading.push(Span::styled(
-            "Todos  ",
+            format!("{}  ", i18n::ui(lang, UiKey::TodosHeading)),
             Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD),
         ));
         heading.push(Span::styled(
@@ -166,12 +177,17 @@ impl TodoPanel {
             Style::default().fg(theme.core.border),
         ));
         heading.push(Span::styled(
-            format!(" {}/{} complete", self.completed, self.total),
+            format!(
+                " {}/{} {}",
+                self.completed,
+                self.total,
+                i18n::ui(lang, UiKey::TodosComplete)
+            ),
             Style::default().fg(theme.core.muted),
         ));
         if hidden > 0 {
             heading.push(Span::styled(
-                format!(" · {hidden} more"),
+                format!(" · {hidden} {}", i18n::ui(lang, UiKey::TodosMore)),
                 Style::default().fg(theme.core.muted),
             ));
         }

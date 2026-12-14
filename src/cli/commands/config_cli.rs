@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::config::{Config, MemoryBackendKind};
+use crate::config::{Config, LanguageSetting, MemoryBackendKind};
 use crate::effective_settings::{EffectiveSource, effective_settings};
 use clap::Subcommand;
 
@@ -62,7 +62,10 @@ pub(crate) fn run(command: &ConfigCommand) -> Result<()> {
 
 fn get(key: &str) -> Result<()> {
     Config::load_strict()?;
-    let needle = key.trim();
+    let needle = match key.trim() {
+        "display.language" => "language",
+        other => other,
+    };
     if let Some(row) = effective_settings().into_iter().find(|row| row.key == needle) {
         println!("{}", row.value);
         return Ok(());
@@ -74,6 +77,16 @@ fn set(key: &str, value: &str) -> Result<()> {
     let key = key.trim();
     let value = value.trim();
     match key {
+        "language" | "display.language" => {
+            let setting = if value.eq_ignore_ascii_case("default") || value.is_empty() {
+                LanguageSetting::Auto
+            } else {
+                LanguageSetting::parse_strict(value).map_err(anyhow::Error::new)?
+            };
+            Config::set_language_setting(setting)?;
+            println!("language\t{}", setting.as_str());
+            Ok(())
+        }
         "memory.backend" => {
             if value.eq_ignore_ascii_case("default") || value.is_empty() {
                 Config::set_memory_backend(None)?;
@@ -143,4 +156,48 @@ fn show(json: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Language;
+
+    #[test]
+    fn config_cli_set_and_get_language_aliases_auto_and_rejects_invalid() {
+        let _guard = crate::storage::lock_test_env();
+        let prev_home = std::env::var_os("HORON_HOME");
+        let prev_lang = std::env::var_os("HORON_AGENT_LANGUAGE");
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        crate::env::set_var("HORON_HOME", dir.path());
+        crate::env::remove_var("HORON_AGENT_LANGUAGE");
+        Config::invalidate_cache();
+
+        set("language", "cn").expect("cn alias persists zh");
+        assert_eq!(
+            Config::load_strict().expect("reload zh").language_setting(),
+            LanguageSetting::Explicit(Language::Zh)
+        );
+        get("language").expect("get language");
+        get("display.language").expect("get display.language");
+
+        set("display.language", "auto").expect("display.language auto");
+        assert_eq!(
+            Config::load_strict().expect("reload auto").language_setting(),
+            LanguageSetting::Auto
+        );
+
+        let err = set("language", "fr").expect_err("fr must be rejected");
+        assert!(err.to_string().contains("unsupported language"), "{err}");
+
+        match prev_lang {
+            Some(prev) => crate::env::set_var("HORON_AGENT_LANGUAGE", prev),
+            None => crate::env::remove_var("HORON_AGENT_LANGUAGE"),
+        }
+        match prev_home {
+            Some(prev) => crate::env::set_var("HORON_HOME", prev),
+            None => crate::env::remove_var("HORON_HOME"),
+        }
+        Config::invalidate_cache();
+    }
 }

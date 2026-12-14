@@ -10,7 +10,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use rustls::ClientConfig;
@@ -69,6 +69,14 @@ static TLS_CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
     TLS_CONFIG_BUILDS.fetch_add(1, Ordering::Relaxed);
     Current::tls_client_config()
 });
+
+static SYSTEM_LOCALE: OnceLock<Option<String>> = OnceLock::new();
+
+/// This host's native OS locale tag (for example `"ko-KR"` or `"en-US"`),
+/// cached once per process so callers never pay repeated FFI or disk reads.
+pub fn system_locale() -> Option<String> {
+    SYSTEM_LOCALE.get_or_init(Current::system_locale).clone()
+}
 
 /// The process-wide client TLS configuration.
 ///

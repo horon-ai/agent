@@ -8,6 +8,7 @@
 
 mod fs;
 pub mod ipc;
+mod locale;
 pub mod package_child;
 mod power;
 mod process_usage;
@@ -339,6 +340,10 @@ impl PlatformAdapter for Adapter {
                 .or_else(|| std::env::var_os("USERPROFILE"))
                 .map(|home| PathBuf::from(home).join("AppData/Roaming"))
         })
+    }
+
+    fn system_locale() -> Option<String> {
+        locale::system_locale()
     }
 
     fn atomic_replace(from: &Path, to: &Path) -> io::Result<()> {

@@ -77,6 +77,8 @@ pub enum Kind {
     /// an item and `delete` cancels it, and those keys are answered before the
     /// generic list sees them.
     Todos,
+    /// Interface and agent response language options (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
+    Languages,
 }
 
 /// One row of the list.
@@ -187,6 +189,8 @@ pub struct Picker {
     loading: bool,
     /// Rows one page key covers, measured by the last draw.
     page: usize,
+    /// UI language for filter chrome and footer hints.
+    lang: horon_agent_tool_types::Language,
 }
 
 impl Picker {
@@ -202,9 +206,26 @@ impl Picker {
             empty: empty.into(),
             loading: false,
             page: FIRST_PAGE,
+            lang: horon_agent_tool_types::Language::En,
         };
         picker.refilter();
         picker
+    }
+
+    /// Set the UI language used to draw this picker's chrome.
+    pub fn with_language(mut self, lang: horon_agent_tool_types::Language) -> Self {
+        self.lang = lang;
+        self
+    }
+
+    /// Update the UI language used to draw this picker's chrome.
+    pub fn set_language(&mut self, lang: horon_agent_tool_types::Language) {
+        self.lang = lang;
+    }
+
+    /// Active UI language for this picker.
+    pub fn language(&self) -> horon_agent_tool_types::Language {
+        self.lang
     }
 
     /// A list of the given rows, opened with `selected` under the cursor.

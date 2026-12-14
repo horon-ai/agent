@@ -11,6 +11,7 @@ use super::local_peers;
 use crate::config::IrcExternalPolicy;
 use crate::tool::ask_bridge::{self, AskPrompt};
 use horon_agent_irc_core::{IrcAuthorizeError, sanitize_identity};
+use horon_agent_tool_types::i18n::{AgentTextKey, agent_text, format_irc_consent_question, matches_any_language};
 use horon_agent_tool_types::{AskAnswer, AskOption, AskQuestion};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -735,7 +736,9 @@ impl IrcConsentRegistry {
             .map(|value| value.trim());
 
         match selected {
-            Some(OPT_ONCE) | Some("once") => {
+            Some(s)
+                if s == OPT_ONCE || s == "once" || matches_any_language(AgentTextKey::IrcConsentAllowOnceLabel, s) =>
+            {
                 let expiry = Instant::now() + REPLY_TICKET_TTL;
                 let mut state = self.lock();
                 state
@@ -744,11 +747,19 @@ impl IrcConsentRegistry {
                 audit_consent("allow_once", &req.sender_root, &req.target_root, "once", "approved");
                 PromptOutcome::Allowed
             }
-            Some(OPT_SESSION) | Some("session") => {
+            Some(s)
+                if s == OPT_SESSION
+                    || s == "session"
+                    || matches_any_language(AgentTextKey::IrcConsentAllowSessionLabel, s) =>
+            {
                 self.allow_peer(&req.sender_root, &req.target_root);
                 PromptOutcome::Allowed
             }
-            Some(OPT_WORKSPACE) | Some("workspace") => {
+            Some(s)
+                if s == OPT_WORKSPACE
+                    || s == "workspace"
+                    || matches_any_language(AgentTextKey::IrcConsentAllowWorkspaceLabel, s) =>
+            {
                 if let Some(ws) = same_workspace.as_deref() {
                     self.allow_workspace(prompt_root, ws);
                     // Also allow the current pair symmetrically so replies flow immediately.
@@ -759,11 +770,11 @@ impl IrcConsentRegistry {
                     PromptOutcome::Allowed
                 }
             }
-            Some(OPT_ALL) | Some("all") => {
+            Some(s) if s == OPT_ALL || s == "all" || matches_any_language(AgentTextKey::IrcConsentAllowAllLabel, s) => {
                 self.allow_all(prompt_root);
                 PromptOutcome::Allowed
             }
-            Some(OPT_DENY) | Some("deny") => {
+            Some(s) if s == OPT_DENY || s == "deny" || matches_any_language(AgentTextKey::IrcConsentDenyLabel, s) => {
                 self.deny_peer(&req.sender_root, &req.target_root);
                 PromptOutcome::Denied(format!(
                     "user denied external IRC between {} and {}",
@@ -857,6 +868,7 @@ fn select_prompt_roots(
 }
 
 fn build_consent_question(prompt_root: &str, req: &ExternalAuthRequest, same_workspace: Option<&str>) -> AskQuestion {
+    let lang = crate::i18n::effective_language_for_session(prompt_root);
     let sender_label = format_party(
         &req.sender_session_id,
         req.sender_handle.as_deref(),
@@ -867,48 +879,62 @@ fn build_consent_question(prompt_root: &str, req: &ExternalAuthRequest, same_wor
         req.target_handle.as_deref(),
         req.target_workspace.as_deref(),
     );
+    let sender_cwd = req
+        .sender_workspace
+        .as_deref()
+        .map(|ws| sanitize_identity(ws, WORKSPACE_MAX_CHARS))
+        .filter(|ws| !ws.is_empty())
+        .unwrap_or_else(|| "-".to_string());
     let preview = sanitize_identity(&req.body_preview, PREVIEW_MAX_CHARS);
-    let direction = if prompt_root == req.sender_root {
-        format!("Allow this session ({sender_label}) to send an external IRC message to {target_label}?")
+    let preview_suffix = if preview.is_empty() {
+        String::new()
     } else {
-        format!("Allow external session {sender_label} to message this session ({target_label})?")
+        format!("\nPreview: \"{preview}\"")
     };
-    let prompt = if preview.is_empty() {
-        direction
+    let prompt = if lang == horon_agent_tool_types::Language::En {
+        let direction = if prompt_root == req.sender_root {
+            format!("Allow this session ({sender_label}) to send an external IRC message to {target_label}?")
+        } else {
+            format!("Allow external session {sender_label} to message this session ({target_label})?")
+        };
+        format!("{direction}{preview_suffix}")
     } else {
-        format!("{direction}\nPreview: \"{preview}\"")
+        format_irc_consent_question(lang, &sender_label, &sender_cwd, &target_label, &preview_suffix)
     };
 
     let mut options = vec![
         AskOption {
-            label: OPT_ONCE.to_string(),
-            description: Some("Permit this message and one reply within 10 minutes".to_string()),
+            label: agent_text(lang, AgentTextKey::IrcConsentAllowOnceLabel).to_string(),
+            description: Some(agent_text(lang, AgentTextKey::IrcConsentAllowOnceDesc).to_string()),
         },
         AskOption {
-            label: OPT_SESSION.to_string(),
-            description: Some("Allow immediate bidirectional IRC between these two sessions".to_string()),
+            label: agent_text(lang, AgentTextKey::IrcConsentAllowSessionLabel).to_string(),
+            description: Some(agent_text(lang, AgentTextKey::IrcConsentAllowSessionDesc).to_string()),
         },
     ];
     if let Some(ws) = same_workspace {
         let clean_ws = sanitize_identity(ws, WORKSPACE_MAX_CHARS);
         options.push(AskOption {
-            label: OPT_WORKSPACE.to_string(),
-            description: Some(format!("Allow external sessions working in {clean_ws}")),
+            label: agent_text(lang, AgentTextKey::IrcConsentAllowWorkspaceLabel).to_string(),
+            description: Some(format!(
+                "{} ({clean_ws})",
+                agent_text(lang, AgentTextKey::IrcConsentAllowWorkspaceDesc)
+            )),
         });
     }
     options.push(AskOption {
-        label: OPT_ALL.to_string(),
-        description: Some("Allow any external session in this daemon for this session".to_string()),
+        label: agent_text(lang, AgentTextKey::IrcConsentAllowAllLabel).to_string(),
+        description: Some(agent_text(lang, AgentTextKey::IrcConsentAllowAllDesc).to_string()),
     });
     options.push(AskOption {
-        label: OPT_DENY.to_string(),
-        description: Some("Block future messages between these sessions until revoked via /irc".to_string()),
+        label: agent_text(lang, AgentTextKey::IrcConsentDenyLabel).to_string(),
+        description: Some(agent_text(lang, AgentTextKey::IrcConsentDenyDesc).to_string()),
     });
 
     AskQuestion {
         id: Some("irc_external_consent".to_string()),
         question: prompt,
-        header: Some("External IRC".to_string()),
+        header: Some(agent_text(lang, AgentTextKey::IrcConsentHeader).to_string()),
         options,
         recommended: None,
         multi: false,

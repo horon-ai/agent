@@ -20,6 +20,7 @@ pub mod ipc;
 #[path = "../../platform-linux/src/unix_term.rs"]
 mod unix_term;
 
+mod locale;
 mod memory;
 mod process_usage;
 mod resources;
@@ -267,6 +268,10 @@ impl PlatformAdapter for Adapter {
     fn user_config_home() -> Option<PathBuf> {
         // macOS keeps application support outside the dotfile namespace.
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    }
+
+    fn system_locale() -> Option<String> {
+        locale::system_locale()
     }
 
     fn atomic_replace(from: &Path, to: &Path) -> io::Result<()> {

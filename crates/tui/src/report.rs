@@ -431,5 +431,6 @@ fn title(command: RuntimeCommand) -> &'static str {
         RuntimeCommand::PackageCommand => "package command",
         RuntimeCommand::Resources => "tool resources",
         RuntimeCommand::Irc => "IRC",
+        RuntimeCommand::Language => "language",
     }
 }

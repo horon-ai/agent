@@ -25,20 +25,18 @@
 //! the screen off the daemon tab, whose rows the client does not name.
 
 mod daemon;
+mod draw;
 
-use self::daemon::{daemon_lines, draw_daemon_footer};
+pub use self::draw::{MIN_HEIGHT, MIN_WIDTH, draw, panel};
+
 use std::borrow::Cow;
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use horon_agent_tool_types::Language;
 
+use crate::i18n;
 use crate::settings::{self, DaemonRow, DaemonSettings, Provenance, SettingKind, SettingSpec, SettingValue, Settings};
-use crate::theme::{Symbols, Theme};
 
 /// The id whose values are theme files rather than an enum.
 const THEME_ID: &str = "theme";
@@ -79,7 +77,7 @@ impl Row {
         self.value_cow().into_owned()
     }
 
-    fn value_cow(&self) -> Cow<'_, str> {
+    pub(super) fn value_cow(&self) -> Cow<'_, str> {
         match &self.value {
             SettingValue::Bool(value) => Cow::Borrowed(if *value { "true" } else { "false" }),
             SettingValue::Str(value) => Cow::Borrowed(value.as_str()),
@@ -92,7 +90,7 @@ impl Row {
         }
     }
 
-    fn source_cow(&self) -> Cow<'static, str> {
+    pub(super) fn source_cow(&self) -> Cow<'static, str> {
         match &self.provenance {
             Provenance::Default => Cow::Borrowed("  default"),
             Provenance::Flag => Cow::Borrowed("  command line"),
@@ -149,6 +147,10 @@ pub struct SettingsOverlay {
     confirmed_daemon: Vec<&'static str>,
     themes_dir: PathBuf,
     theme_choices: Vec<String>,
+    /// Active UI language used when rendering tabs, labels, descriptions and footers.
+    lang: Language,
+    /// Host device language resolved for `language = "auto"` display.
+    detected_language: Language,
 }
 
 impl SettingsOverlay {
@@ -173,9 +175,30 @@ impl SettingsOverlay {
             confirmed_daemon: Vec::new(),
             themes_dir,
             theme_choices: Vec::new(),
+            lang: Language::En,
+            detected_language: Language::En,
         };
         overlay.refresh(settings);
         overlay
+    }
+
+    /// Active UI language of this overlay.
+    pub fn language(&self) -> Language {
+        self.lang
+    }
+
+    /// Device-detected language shown beside `auto` on the `language` row.
+    pub fn detected_language(&self) -> Language {
+        self.detected_language
+    }
+
+    /// Update the active UI language and device-detected language immediately.
+    pub fn set_language(&mut self, lang: Language, detected_language: Language) {
+        self.lang = lang;
+        self.detected_language = detected_language;
+        if !self.query.is_empty() {
+            self.rebuild_tab();
+        }
     }
 
     /// Replace the snapshot with the settings in force.
@@ -595,7 +618,7 @@ impl SettingsOverlay {
             let needle = self.query.to_lowercase();
             let mut ranked: Vec<(i32, usize)> = Vec::with_capacity(self.rows.len());
             for (index, row) in self.rows.iter().enumerate() {
-                if let Some(score) = match_score(&needle, row) {
+                if let Some(score) = match_score(&needle, row, self.lang) {
                     ranked.push((score, index));
                 }
             }
@@ -771,12 +794,16 @@ fn contains_case_insensitive(haystack: &str, lower_needle: &str) -> bool {
     haystack.to_lowercase().contains(lower_needle)
 }
 
-fn match_score(needle: &str, row: &Row) -> Option<i32> {
-    if contains_case_insensitive(row.spec.ui.label, needle) {
+fn match_score(needle: &str, row: &Row, lang: Language) -> Option<i32> {
+    let localized_label = i18n::setting_label(lang, row.id, row.spec.ui.label);
+    let localized_desc = i18n::setting_description(lang, row.id, row.spec.ui.description);
+    if contains_case_insensitive(row.spec.ui.label, needle) || contains_case_insensitive(localized_label, needle) {
         Some(3)
     } else if contains_case_insensitive(row.id, needle) {
         Some(2)
-    } else if contains_case_insensitive(row.spec.ui.description, needle) {
+    } else if contains_case_insensitive(row.spec.ui.description, needle)
+        || contains_case_insensitive(localized_desc, needle)
+    {
         Some(1)
     } else {
         None
@@ -874,295 +901,4 @@ fn theme_choices(dir: &std::path::Path) -> Vec<String> {
     user.sort();
     choices.append(&mut user);
     choices
-}
-
-/// Narrowest pane the panel is drawn in; below it the overlay says where it is.
-pub const MIN_WIDTH: u16 = 12;
-/// Shortest pane the panel is drawn in.
-pub const MIN_HEIGHT: u16 = 5;
-
-/// Where the panel is drawn inside `area`.
-///
-/// It is narrower than the pane so the screen around it still shows where the
-/// client is, and it stops two columns short of the pane's edges so its border
-/// is never written into the terminal's last cell, which some terminals drop.
-pub fn panel(area: Rect) -> Rect {
-    let width = area.width.saturating_sub(4).min(76);
-    let height = area.height.saturating_sub(2);
-    Rect {
-        x: area.x + (area.width - width) / 2,
-        y: area.y + (area.height - height) / 2,
-        width,
-        height,
-    }
-}
-
-/// Draw the overlay over `area`, returning where an open editor wants the
-/// cursor.
-pub fn draw(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    overlay: &SettingsOverlay,
-    theme: &Theme,
-    symbols: Symbols,
-) -> Option<(u16, u16)> {
-    // The overlay is modal, so the conversation behind it is not being read.
-    // A transcript character left beside the panel reads as part of the screen,
-    // so the whole pane is cleared and the panel is drawn on the blank area.
-    frame.render_widget(Clear, area);
-    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
-        // No room for a border and one row. The overlay still owns every key,
-        // so it says it is there instead of disappearing and swallowing them.
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                " settings hidden: window too small, esc closes",
-                Style::default().fg(theme.core.muted),
-            ))),
-            area,
-        );
-        return None;
-    }
-    let panel = panel(area);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.core.border))
-        .title(Span::styled(
-            format!(" {} Settings ", symbols.bullet),
-            Style::default().fg(theme.core.accent),
-        ));
-    let inner = block.inner(panel);
-    frame.render_widget(block, panel);
-    if inner.width == 0 || inner.height < 3 {
-        return None;
-    }
-
-    let [tabs_area, body_area, footer_area] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(2)]).areas(inner);
-
-    let searching = !overlay.query.is_empty();
-    let mut tabs: Vec<Span<'_>> = Vec::with_capacity(overlay.tabs.len() * 4 + if searching { 2 } else { 0 });
-    for (index, tab) in overlay.tabs.iter().enumerate() {
-        let style = if index == overlay.tab {
-            Style::default()
-                .fg(theme.core.accent)
-                .add_modifier(Modifier::REVERSED | Modifier::BOLD)
-        } else {
-            Style::default().fg(theme.core.muted)
-        };
-        tabs.push(Span::styled(" ", style));
-        tabs.push(Span::styled(*tab, style));
-        tabs.push(Span::styled(" ", style));
-        tabs.push(Span::raw(" "));
-    }
-    // A filter outlives the search line, and it decides which rows are on
-    // screen, so the header keeps it in view: otherwise a short list with the
-    // matching tab highlighted would read as the whole tab.
-    if searching {
-        let style = Style::default().fg(theme.core.text).add_modifier(Modifier::BOLD);
-        tabs.push(Span::styled("/", style));
-        tabs.push(Span::styled(overlay.query.as_str(), style));
-    }
-    frame.render_widget(Line::from(tabs), tabs_area);
-
-    let visible = body_area.height as usize;
-    let mut lines: Vec<Line<'_>> = Vec::with_capacity(overlay.tab_rows.len().saturating_add(8));
-    let mut selected_line = 0usize;
-    if overlay.on_daemon_tab() && !searching {
-        // The daemon tab is a read-only table, so it draws its own rows and
-        // footer and returns before the registry path can draw a widget over
-        // a value no client can change. A filter outranks it, since the query
-        // names registry rows and leaves this tab with nothing to show.
-        let lines = daemon_lines(overlay, theme);
-        let offset = match visible {
-            0 => 0,
-            _ if overlay.daemon_row < visible => 0,
-            _ => (overlay.daemon_row + 1 - visible) as u16,
-        };
-        frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), body_area);
-        draw_daemon_footer(frame, footer_area, overlay, theme);
-        return None;
-    }
-    const SPACES_20: &str = "                    ";
-    let mut group: Option<(&'static str, &'static str)> = None;
-    for (position, row) in overlay
-        .tab_rows
-        .iter()
-        .filter_map(|&index| overlay.rows.get(index))
-        .enumerate()
-    {
-        // A filter puts rows from every tab in one list, so the header names
-        // the tab as well: one `Content` heading under `Transcript` and another
-        // under `Editor` would read as the same group twice.
-        if group != Some((row.spec.ui.tab, row.spec.ui.group)) {
-            let group_style = Style::default().fg(theme.core.muted).add_modifier(Modifier::BOLD);
-            let line = if searching {
-                Line::from(Span::styled(
-                    format!(" {} · {}", row.spec.ui.tab, row.spec.ui.group),
-                    group_style,
-                ))
-            } else {
-                Line::from(vec![
-                    Span::styled(" ", group_style),
-                    Span::styled(row.spec.ui.group, group_style),
-                ])
-            };
-            lines.push(line);
-            group = Some((row.spec.ui.tab, row.spec.ui.group));
-        }
-        let chosen = position == overlay.row;
-        if chosen {
-            selected_line = lines.len();
-        }
-        let base = if chosen {
-            Style::default()
-                .fg(theme.core.text)
-                .bg(theme.prompt.selected_bg)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme.core.text)
-        };
-        let origin = if chosen {
-            Style::default()
-                .fg(theme.core.text)
-                .bg(theme.prompt.selected_bg)
-                .add_modifier(Modifier::ITALIC)
-        } else {
-            Style::default().fg(theme.core.muted)
-        };
-        let label = row.spec.ui.label;
-        let value = Span::styled(row.value_cow(), base);
-        let source = Span::styled(row.source_cow(), origin);
-        let spans = if label.is_ascii() && label.len() <= 20 {
-            vec![
-                Span::styled("  ", base),
-                Span::styled(label, base),
-                Span::styled(&SPACES_20[..20 - label.len()], base),
-                value,
-                source,
-            ]
-        } else {
-            vec![Span::styled(format!("  {label:<20}"), base), value, source]
-        };
-        lines.push(Line::from(spans));
-    }
-    if lines.is_empty() && searching {
-        // A filter with no hit is a result, not a blank panel: the screen says
-        // the query kept nothing so the row area reads as empty on purpose.
-        lines.push(Line::from(Span::styled(
-            format!(" nothing matches \"{}\"", overlay.query),
-            Style::default().fg(theme.core.muted),
-        )));
-    }
-    let offset = if visible == 0 || selected_line < visible {
-        0
-    } else {
-        (selected_line + 1 - visible) as u16
-    };
-    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), body_area);
-
-    let mut cursor = None;
-    match &overlay.mode {
-        Mode::Browse => {
-            let description = overlay
-                .selected()
-                .map(|row| row.spec.ui.description)
-                .unwrap_or(if searching {
-                    "no setting matches that search"
-                } else {
-                    "no settings are declared"
-                });
-            // A filter that is still in force says so, so a short list reads as
-            // the query's result rather than as the whole tab, and `esc` says
-            // what it does next: clear the filter, not close the screen.
-            let hint = if searching {
-                " / edit filter  Enter change  up/down move  esc clears filter"
-            } else {
-                " / search  Enter change  up/down move  tab switch  esc close"
-            };
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(vec![
-                        Span::raw(" "),
-                        Span::styled(description, Style::default().fg(theme.core.text)),
-                    ]),
-                    Line::from(Span::styled(hint, Style::default().fg(theme.core.muted))),
-                ]),
-                footer_area,
-            );
-        }
-        Mode::Search => {
-            let description = overlay
-                .selected()
-                .map(|row| row.spec.ui.description)
-                .unwrap_or("no setting matches that search");
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(vec![
-                        Span::raw(" "),
-                        Span::styled(description, Style::default().fg(theme.core.text)),
-                    ]),
-                    Line::from(vec![
-                        Span::styled(" /", Style::default().fg(theme.core.text)),
-                        Span::styled(overlay.query.as_str(), Style::default().fg(theme.core.text)),
-                        Span::styled("  enter keep filter  esc clear", Style::default().fg(theme.core.muted)),
-                    ]),
-                ]),
-                footer_area,
-            );
-            // The query is typed on the footer's second line, after the ` /`,
-            // so the cursor follows the characters already typed.
-            let query_width = unicode_width::UnicodeWidthStr::width(overlay.query.as_str());
-            let x = footer_area
-                .x
-                .saturating_add(2)
-                .saturating_add(u16::try_from(query_width).unwrap_or(u16::MAX));
-            cursor = Some((x, footer_area.y.saturating_add(1)));
-        }
-        Mode::Pick { choices, index } => {
-            let mut spans = vec![Span::styled(" choose ", Style::default().fg(theme.core.muted))];
-            for (position, choice) in choices.iter().enumerate() {
-                let style = if position == *index {
-                    Style::default()
-                        .fg(theme.core.text)
-                        .bg(theme.prompt.selected_bg)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(theme.core.muted)
-                };
-                spans.push(Span::styled(format!(" {choice} "), style));
-            }
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(spans),
-                    Line::from(Span::styled(
-                        " enter confirm  esc back",
-                        Style::default().fg(theme.core.muted),
-                    )),
-                ]),
-                footer_area,
-            );
-        }
-        Mode::Edit { buffer, error } => {
-            let (hint, style) = match error {
-                Some(error) => (error.as_str(), Style::default().fg(theme.core.error)),
-                None => (" enter save  esc cancel", Style::default().fg(theme.core.muted)),
-            };
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(vec![
-                        Span::raw(" "),
-                        Span::styled(buffer.as_str(), Style::default().fg(theme.core.text)),
-                    ]),
-                    Line::from(vec![Span::raw(" "), Span::styled(hint, style)]),
-                ]),
-                footer_area,
-            );
-            let x = footer_area
-                .x
-                .saturating_add(1)
-                .saturating_add(u16::try_from(buffer.chars().count()).unwrap_or(u16::MAX));
-            cursor = Some((x, footer_area.y));
-        }
-    }
-    cursor
 }

@@ -961,11 +961,11 @@ jobs:
         # The bare command's handoff decision is the only thing that sends a
         # terminal launch into `horon-tui`, and no other step runs `horon-agent`
         # lib tests at all, so a filter that matched nothing would look green.
-        # `--min-passed 1` fails the step when the filter selects no test.
+        # `--min-passed 2` fails the step when the filter selects no test.
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 1 \
+            --timeout 600 --min-passed 2 \
             -- tui_handoff --nocapture
 
       - name: Run CLI args cohort
@@ -973,8 +973,16 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 29 \
+            --timeout 600 --min-passed 30 \
             -- cli::args::tests:: --nocapture
+
+      - name: Run CLI config cohort
+        shell: bash
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent \
+            --timeout 600 --min-passed 1 \
+            -- cli::commands::config_cli::tests:: --nocapture
 
       - name: Run CLI continue cohort
         shell: bash
@@ -1534,7 +1542,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-tool-types \
-            --timeout 600 --min-passed 14
+            --timeout 600 --min-passed 24
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 21 \
@@ -1551,6 +1559,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- agent::prompting::run_prompt::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 4 \
+            -- i18n::tests:: --nocapture
 
       - name: Verify Python eval host
         shell: bash

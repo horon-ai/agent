@@ -14,6 +14,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::picker::{Kind, Picker, Row};
 use crate::fuzzy::{self, Match};
+use crate::i18n::{self, UiKey};
 use crate::theme::{Symbols, Theme};
 use crate::tool_line::truncate_cells;
 use crate::wrap::wrap_line;
@@ -114,13 +115,14 @@ fn rows_cells(rows: usize) -> u16 {
 
 /// Draw the list over `area`.
 pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Theme, symbols: Symbols) {
+    let lang = picker.language();
     if area.width < 12 || area.height < 5 {
         // No room for a border and one row. The list still owns every key, so
         // it says it is there instead of disappearing and swallowing them.
         frame.render_widget(Clear, area);
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                " list hidden: window too small, esc closes",
+                i18n::ui(lang, UiKey::PickerHiddenTooSmall),
                 Style::default().fg(theme.core.muted),
             ))),
             area,
@@ -160,13 +162,19 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
     .areas(inner);
 
     let (filter, style) = if picker.filter().is_empty() {
-        ("type to filter".to_string(), Style::default().fg(theme.core.muted))
+        (
+            i18n::ui(lang, UiKey::PickerFilterPlaceholder).to_string(),
+            Style::default().fg(theme.core.muted),
+        )
     } else {
         (picker.filter().to_string(), Style::default().fg(theme.core.text))
     };
     frame.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled(" filter: ", Style::default().fg(theme.core.muted)),
+            Span::styled(
+                i18n::ui(lang, UiKey::PickerFilterLabel),
+                Style::default().fg(theme.core.muted),
+            ),
             Span::styled(filter, style),
         ])),
         filter_area,
@@ -211,51 +219,19 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
     }
 
     let footer = if picker.visible_indices().is_empty() {
-        " esc close".to_string()
-    } else if picker.kind() == Kind::Jobs {
-        // The job rows describe running work: the keys that act on one are the
-        // ones named here, because the list itself changes nothing.
-        format!(
-            " {}/{} · delete cancel terminal · esc close · ↑↓ move · type to filter",
-            picker.selection() + 1,
-            picker.visible_indices().len()
-        )
-    } else if picker.kind() == Kind::Queue {
-        // The queue's rows are edited rather than chosen, so the footer names
-        // the keys that change them instead of the one that would select.
-        format!(
-            " {}/{} · enter edit · delete remove · alt+↑↓ move · esc close · type to filter",
-            picker.selection() + 1,
-            picker.visible_indices().len()
-        )
-    } else if picker.kind() == Kind::Todos {
-        // Same rule for the todo list: its rows are changed in place, and the
-        // keys that do it are the ones the footer names.
-        format!(
-            " {}/{} · enter done/reopen · delete cancel · esc close · type to filter",
-            picker.selection() + 1,
-            picker.visible_indices().len()
-        )
-    } else if picker.kind() == Kind::Sessions {
-        // A session row is pinned where it is read, so the key belongs beside
-        // the one that would attach: no id has to be remembered to keep a
-        // session at the top. Archiving is a key on the same list, so the
-        // footer names both.
-        format!(
-            " {}/{} · enter attach · ctrl-p pin/unpin · ctrl+a archive · esc close · ↑↓ move · type to filter",
-            picker.selection() + 1,
-            picker.visible_indices().len()
-        )
+        i18n::ui(lang, UiKey::PickerEscClose).to_string()
     } else {
-        let action = match picker.kind() {
-            Kind::ArchivedSessions => "enter restore",
-            _ => "enter select",
+        let key = match picker.kind() {
+            Kind::Jobs => UiKey::PickerFooterJobs,
+            Kind::Queue => UiKey::PickerFooterQueue,
+            Kind::Todos => UiKey::PickerFooterTodos,
+            Kind::Sessions => UiKey::PickerFooterSessions,
+            Kind::ArchivedSessions => UiKey::PickerFooterRestore,
+            _ => UiKey::PickerFooterSelect,
         };
-        format!(
-            " {}/{} · {action} · esc close · ↑↓ move · type to filter",
-            picker.selection() + 1,
-            picker.visible_indices().len()
-        )
+        let index = (picker.selection() + 1).to_string();
+        let total = picker.visible_indices().len().to_string();
+        i18n::ui(lang, key).replace("{i}", &index).replace("{n}", &total)
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(footer, Style::default().fg(theme.core.muted)))),

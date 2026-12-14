@@ -127,6 +127,7 @@ impl Subagents {
     /// Running children are drawn before finished ones, and the newest
     /// finished rows fill any space left, so a result stays readable while
     /// newer children keep arriving.
+    #[cfg(test)]
     pub(crate) fn lines<'a>(
         &'a self,
         height: u16,
@@ -134,26 +135,48 @@ impl Subagents {
         theme: &'a Theme,
         symbols: Symbols,
     ) -> impl Iterator<Item = Line<'static>> + 'a {
+        self.lines_in(height, width, theme, symbols, horon_agent_tool_types::Language::En)
+    }
+
+    pub(crate) fn lines_in<'a>(
+        &'a self,
+        height: u16,
+        width: u16,
+        theme: &'a Theme,
+        symbols: Symbols,
+        lang: horon_agent_tool_types::Language,
+    ) -> impl Iterator<Item = Line<'static>> + 'a {
         let shown = usize::from(height.saturating_sub(1));
         let selected = self.select(shown);
         let hidden = self.tasks.len().saturating_sub(selected.len());
         let running = self.tasks.iter().filter(|task| !task.finished).count();
         let finished = self.tasks.len().saturating_sub(running);
-        let title = crate::tool_line::truncate_cells(&Self::title(running, finished, hidden), usize::from(width));
+        let title =
+            crate::tool_line::truncate_cells(&Self::title_in(lang, running, finished, hidden), usize::from(width));
         let title = Line::from(Span::styled(
             title,
             Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD),
         ));
-        let rows = selected.into_iter().map(move |task| task.line(width, theme, symbols));
+        let rows = selected
+            .into_iter()
+            .map(move |task| task.line(width, theme, symbols, lang));
         std::iter::once(title).chain(rows)
     }
 
     /// Draw the panel into `area`, answering whether it took any rows.
-    pub(crate) fn draw(&self, frame: &mut Frame<'_>, area: Rect, height: u16, theme: &Theme, symbols: Symbols) -> bool {
+    pub(crate) fn draw_in(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        height: u16,
+        theme: &Theme,
+        symbols: Symbols,
+        lang: horon_agent_tool_types::Language,
+    ) -> bool {
         if height == 0 {
             return false;
         }
-        let rows: Vec<_> = self.lines(height, area.width, theme, symbols).collect();
+        let rows: Vec<_> = self.lines_in(height, area.width, theme, symbols, lang).collect();
         frame.render_widget(Paragraph::new(rows), area);
         true
     }
@@ -179,19 +202,20 @@ impl Subagents {
         selected
     }
 
-    fn title(running: usize, finished: usize, hidden: usize) -> String {
-        let mut title = String::from("Subagents  ");
+    fn title_in(lang: horon_agent_tool_types::Language, running: usize, finished: usize, hidden: usize) -> String {
+        use crate::i18n::{self, UiKey};
+        let mut title = format!("{}  ", i18n::ui(lang, UiKey::SubagentsHeading));
         if running > 0 {
-            title.push_str(&format!("{running} running"));
+            title.push_str(&format!("{running} {}", i18n::ui(lang, UiKey::SubagentRunning)));
         }
         if finished > 0 {
             if running > 0 {
                 title.push_str(" · ");
             }
-            title.push_str(&format!("{finished} done"));
+            title.push_str(&format!("{finished} {}", i18n::ui(lang, UiKey::SubagentDone)));
         }
         if hidden > 0 {
-            title.push_str(&format!(" · {hidden} more"));
+            title.push_str(&format!(" · {hidden} {}", i18n::ui(lang, UiKey::TodosMore)));
         }
         title
     }
@@ -310,9 +334,10 @@ impl Task {
         });
     }
 
-    fn detail(&self) -> String {
+    fn detail(&self, lang: horon_agent_tool_types::Language) -> String {
+        use crate::i18n::{self, UiKey};
         match self.state {
-            State::Queued => "queued".to_string(),
+            State::Queued => i18n::ui(lang, UiKey::SubagentQueued).to_string(),
             State::Running => {
                 let mut parts = Vec::new();
                 if let Some(current) = self.current.as_deref() {
@@ -329,7 +354,7 @@ impl Task {
                     parts.push(format!("result: {result}"));
                 }
                 if parts.is_empty() {
-                    "running".to_string()
+                    i18n::ui(lang, UiKey::SubagentRunning).to_string()
                 } else {
                     parts.join(" · ")
                 }
@@ -338,13 +363,23 @@ impl Task {
                 .result
                 .as_deref()
                 .map(|result| format!("result: {result}"))
-                .unwrap_or_else(|| "done".to_string()),
-            State::Failed => format!("failed: {}", self.failure.as_deref().unwrap_or("task failed")),
-            State::Cancelled => "cancelled".to_string(),
+                .unwrap_or_else(|| i18n::ui(lang, UiKey::SubagentDone).to_string()),
+            State::Failed => format!(
+                "{}: {}",
+                i18n::ui(lang, UiKey::SubagentFailed),
+                self.failure.as_deref().unwrap_or("task failed")
+            ),
+            State::Cancelled => i18n::ui(lang, UiKey::SubagentCancelled).to_string(),
         }
     }
 
-    fn line(&self, width: u16, theme: &Theme, symbols: Symbols) -> Line<'static> {
+    fn line(
+        &self,
+        width: u16,
+        theme: &Theme,
+        symbols: Symbols,
+        lang: horon_agent_tool_types::Language,
+    ) -> Line<'static> {
         let (glyph, glyph_style, text_style) = match self.state {
             State::Queued => (
                 symbols.bullet,
@@ -373,7 +408,7 @@ impl Task {
             ),
         };
         let prefix = format!("  {glyph} ");
-        let body = format!("{} · {}", self.name, self.detail());
+        let body = format!("{} · {}", self.name, self.detail(lang));
         let available = usize::from(width).saturating_sub(prefix.width());
         let body = if available == 0 {
             String::new()

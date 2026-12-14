@@ -166,12 +166,13 @@ pub(crate) fn run(
     goal: Option<(&str, u64)>,
     add_dirs: &[String],
     plan: bool,
+    language: Option<crate::config::LanguageSetting>,
 ) -> anyhow::Result<()> {
     match handoff {
         Handoff::Exec(sibling) => {
             let cwd =
                 std::env::current_dir().map_err(|error| anyhow::anyhow!("working directory unreadable: {error}"))?;
-            hand_off(&sibling, resume, Some(cwd.as_path()), goal, add_dirs, plan)
+            hand_off(&sibling, resume, Some(cwd.as_path()), goal, add_dirs, plan, language)
         }
         Handoff::Headless(reason) => anyhow::bail!("{}", headless_message(reason)),
     }
@@ -204,6 +205,7 @@ fn client_args(
     goal: Option<(&str, u64)>,
     add_dirs: &[String],
     plan: bool,
+    language: Option<crate::config::LanguageSetting>,
 ) -> Vec<std::ffi::OsString> {
     let mut args = Vec::new();
     if let Some(resume) = resume.filter(|resume| !resume.is_empty()) {
@@ -229,6 +231,10 @@ fn client_args(
     if plan {
         args.push("--plan".into());
     }
+    if let Some(language) = language {
+        args.push("--language".into());
+        args.push(language.as_str().into());
+    }
     args
 }
 
@@ -241,9 +247,10 @@ fn hand_off(
     goal: Option<(&str, u64)>,
     add_dirs: &[String],
     plan: bool,
+    language: Option<crate::config::LanguageSetting>,
 ) -> anyhow::Result<()> {
     let mut command = std::process::Command::new(sibling);
-    command.args(client_args(resume, cwd, goal, add_dirs, plan));
+    command.args(client_args(resume, cwd, goal, add_dirs, plan, language));
     let error = horon_agent_platform::replace_process(&mut command);
     Err(anyhow::anyhow!(
         "could not start the interactive client {}: {error}",
@@ -296,7 +303,7 @@ mod tests {
     fn a_resumed_session_is_passed_as_the_session_flag() {
         let cwd = Path::new("/work/project");
         assert_eq!(
-            client_args(Some("sess-42"), Some(cwd), None, &[], false),
+            client_args(Some("sess-42"), Some(cwd), None, &[], false, None),
             vec![
                 std::ffi::OsString::from("--session"),
                 std::ffi::OsString::from("sess-42"),
@@ -309,7 +316,7 @@ mod tests {
     #[test]
     fn a_fresh_launch_passes_only_the_cwd() {
         assert_eq!(
-            client_args(None, Some(Path::new("/work/project")), None, &[], false),
+            client_args(None, Some(Path::new("/work/project")), None, &[], false, None),
             vec![
                 std::ffi::OsString::from("--cwd"),
                 std::ffi::OsString::from("/work/project"),
@@ -318,9 +325,45 @@ mod tests {
         // An empty id is what the flag parser rejects before this point; it must
         // never become `--session ""`.
         assert!(
-            client_args(Some(""), Some(Path::new("/work")), None, &[], false)
+            client_args(Some(""), Some(Path::new("/work")), None, &[], false, None)
                 .iter()
                 .all(|arg| arg != "--session")
+        );
+    }
+
+    #[test]
+    fn a_language_flag_is_forwarded_as_canonical_code() {
+        assert_eq!(
+            client_args(
+                None,
+                Some(Path::new("/work/project")),
+                None,
+                &[],
+                false,
+                Some(crate::config::LanguageSetting::Explicit(crate::config::Language::Jp)),
+            ),
+            vec![
+                std::ffi::OsString::from("--cwd"),
+                std::ffi::OsString::from("/work/project"),
+                std::ffi::OsString::from("--language"),
+                std::ffi::OsString::from("jp"),
+            ]
+        );
+        assert_eq!(
+            client_args(
+                None,
+                Some(Path::new("/work/project")),
+                None,
+                &[],
+                false,
+                Some(crate::config::LanguageSetting::Auto),
+            ),
+            vec![
+                std::ffi::OsString::from("--cwd"),
+                std::ffi::OsString::from("/work/project"),
+                std::ffi::OsString::from("--language"),
+                std::ffi::OsString::from("auto"),
+            ]
         );
     }
 
@@ -352,7 +395,7 @@ mod tests {
             HeadlessReason::DisabledByEnv,
             HeadlessReason::MissingSibling,
         ] {
-            let error = run(Handoff::Headless(reason), None, None, &[], false)
+            let error = run(Handoff::Headless(reason), None, None, &[], false, None)
                 .expect_err("a headless handoff must not succeed");
             assert_eq!(error.to_string(), headless_message(reason));
         }

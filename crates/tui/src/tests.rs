@@ -877,6 +877,7 @@ fn a_tool_preview_wraps_under_its_own_column() {
         markdown: false,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     let call = crate::transcript::ToolCall {
         call_id: "c1".to_string(),

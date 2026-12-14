@@ -21,6 +21,7 @@ impl App {
             self.daemon_settings = DaemonSettings::Failed("the connection is closed".to_string());
         }
         let mut overlay = SettingsOverlay::with_settings(self.themes_dir.clone(), &self.settings);
+        overlay.set_language(self.language, self.detected_language);
         overlay.set_daemon(self.daemon_settings.clone());
         self.overlay = Some(overlay);
         (!self.disconnected).then_some(Action::DaemonSettings)
@@ -28,8 +29,10 @@ impl App {
 
     /// The daemon's report arrived: keep it and redraw the tab if it is open.
     pub fn show_daemon_settings(&mut self, settings: DaemonSettings) {
+        self.adopt_daemon_language_if_default(&settings);
         self.daemon_settings = settings.clone();
         if let Some(overlay) = self.overlay.as_mut() {
+            overlay.set_language(self.language, self.detected_language);
             overlay.set_daemon(settings);
         }
     }
@@ -66,6 +69,22 @@ impl App {
             self.scroll.invalidate();
         }
         self.settings = settings.clone();
+        let lang_setting = match settings
+            .text("language")
+            .map(horon_agent_tool_types::LanguageSetting::parse_strict)
+        {
+            Some(Ok(setting)) => setting,
+            Some(Err(_)) | None => horon_agent_tool_types::LanguageSetting::Auto,
+        };
+        self.language_setting = lang_setting;
+        self.language = lang_setting.resolve(self.detected_language);
+        self.commands.set_language(self.language);
+        if let Some(picker) = self.picker.as_mut() {
+            picker.set_language(self.language);
+        }
+        if let Some(info) = self.info.as_mut() {
+            info.set_language(self.language);
+        }
         let show_reasoning = settings.boolean("transcript.show_reasoning").unwrap_or(false);
         self.transcript.apply_settings_show_reasoning(show_reasoning);
         // The footer is drawn when the turn ends, so this value is what the
@@ -121,6 +140,7 @@ impl App {
         }
         self.voice.live.apply_settings(settings);
         if let Some(overlay) = self.overlay.as_mut() {
+            overlay.set_language(self.language, self.detected_language);
             overlay.refresh(settings);
         }
     }
