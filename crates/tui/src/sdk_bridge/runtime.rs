@@ -233,9 +233,9 @@ pub(super) fn file_line(home: Option<&std::path::Path>, session_id: &str) -> Str
     if canonical.is_file() {
         return format!("File: {}\n", canonical.display());
     }
-    let legacy = sessions.join(format!("{session_id}.json"));
-    if legacy.is_file() {
-        return format!("File: {}\n", legacy.display());
+    let single_file = sessions.join(format!("{session_id}.json"));
+    if single_file.is_file() {
+        return format!("File: {}\n", single_file.display());
     }
     format!(
         "File: {} (not on disk yet; written after the first message)\n",

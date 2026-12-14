@@ -359,7 +359,7 @@ fn session_file_names_the_single_file_an_older_build_wrote() {
     let home = tempfile::tempdir().expect("home");
     let sessions = home.path().join("sessions");
     std::fs::create_dir_all(&sessions).expect("sessions dir");
-    std::fs::write(sessions.join("session_old.json"), "{}").expect("legacy");
+    std::fs::write(sessions.join("session_old.json"), "{}").expect("single-file record");
     assert_eq!(
         runtime::file_line(Some(home.path()), "session_old"),
         format!("File: {}\n", sessions.join("session_old.json").display())
