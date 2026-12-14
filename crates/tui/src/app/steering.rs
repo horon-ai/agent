@@ -195,10 +195,24 @@ impl App {
     /// holds the queue as any refused send does, so nothing loops. One made
     /// for a session the client left goes to the editor instead, because the
     /// queue here belongs to another conversation.
-    pub(crate) fn steer_refused(&mut self, id: &str, message: &str) {
+    ///
+    /// A request the lost connection cut (`lost`) may have reached the daemon
+    /// all the same, so it is not queued for a second send: it stays tracked
+    /// as unconfirmed, and the sweep after the reconnect takes it back by id
+    /// and sends it once, or hands it to the editor when the daemon never
+    /// held it.
+    pub(crate) fn steer_refused(&mut self, id: &str, message: &str, lost: bool) {
         let Some(index) = self.steer_index(id) else {
             return;
         };
+        if lost && self.in_force(&self.steers[index]) {
+            let steer = &mut self.steers[index];
+            if steer.state != SteerState::Withdrawing {
+                steer.state = SteerState::Unconfirmed;
+            }
+            self.warn(message);
+            return;
+        }
         let steer = self.steers.remove(index);
         if !self.in_force(&steer) {
             self.put_in_editor(vec![steer.message.display]);

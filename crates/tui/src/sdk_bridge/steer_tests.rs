@@ -37,8 +37,21 @@ fn a_refused_steer_carries_the_id_and_the_reason() {
         Incoming::SteerFailed {
             id: "steer-1".to_string(),
             message: "could not send the message into the turn: timeout: the harness did not answer".to_string(),
+            lost: false,
         }
     );
+}
+
+#[test]
+fn a_steer_lost_with_the_connection_is_marked_lost() {
+    let error = Error::new(ErrorKind::Disconnected, "the socket closed");
+    match answer(Err(error), "steer-2", true) {
+        Incoming::SteerFailed { id, lost, .. } => {
+            assert_eq!(id, "steer-2");
+            assert!(lost, "a closed connection was reported as a refusal");
+        }
+        other => panic!("expected a failed steer, got {other:?}"),
+    }
 }
 
 #[test]

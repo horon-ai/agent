@@ -179,7 +179,7 @@ fn a_refused_steer_goes_back_in_front_of_the_follow_ups() {
     );
     assert_eq!(queued(&app), ["queued after"]);
 
-    app.steer_refused(&id, "could not send the message into the turn: refused");
+    app.steer_refused(&id, "could not send the message into the turn: refused", false);
 
     assert_eq!(queued(&app), ["first", "queued after"]);
     // Its own row is still the one drawn: nothing was retracted and nothing
@@ -200,7 +200,7 @@ fn a_refused_steer_after_a_session_change_goes_to_the_editor() {
     let (id, _) = steer_of(submit(&mut app, "for the old session"));
 
     app.attach_session(attached("session_b"), false);
-    app.steer_refused(&id, "the session changed before the request was sent");
+    app.steer_refused(&id, "the session changed before the request was sent", false);
 
     assert!(
         queued(&app).is_empty(),

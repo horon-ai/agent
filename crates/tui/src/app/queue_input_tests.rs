@@ -639,3 +639,60 @@ fn a_lost_withdraw_keeps_its_steers_for_the_reconnect() {
     );
     assert_eq!(app.steers.len(), 1);
 }
+
+/// A client whose `cut` steer lost its answer with the connection, reconnected
+/// to the same session; returns the steer's id.
+fn reconnected_after_a_cut_steer(app: &mut App) -> String {
+    app.session_id = Some("s1".to_string());
+    running(app);
+    let steer = steer_id(submit(app, "cut"));
+    app.disconnect("the harness connection closed");
+    app.steer_refused(&steer, "could not send the message into the turn: disconnected", true);
+    assert!(
+        queued(app).is_empty(),
+        "a message the daemon may hold was queued for a second send"
+    );
+    assert_eq!(app.steering_messages().len(), 1);
+
+    app.reconnected(
+        AttachedSession {
+            description: "socket · s1".to_string(),
+            session_id: "s1".to_string(),
+            status: "idle".to_string(),
+            model: None,
+            effort: None,
+            history: Vec::new(),
+            title: None,
+        },
+        None,
+        false,
+    );
+    assert_eq!(
+        drain(app),
+        [Action::Withdraw {
+            ids: ids(&[&steer]),
+            purpose: WithdrawPurpose::Resend,
+            session_id: Some("s1".to_string()),
+        }]
+    );
+    steer
+}
+
+#[test]
+fn a_steer_cut_by_a_lost_connection_is_settled_by_the_reconnect() {
+    // The daemon had it: it is taken back and sent exactly once.
+    let mut held = app();
+    let steer = reconnected_after_a_cut_steer(&mut held);
+    held.withdrawn(&ids(&[&steer]), &[], WithdrawPurpose::Resend);
+    assert_eq!(steered_texts(&drain(&mut held)), ["cut"]);
+    assert!(queued(&held).is_empty());
+    assert_eq!(held.take_queued(), None);
+
+    // The daemon never had it and no turn runs: it is back in the editor.
+    let mut missing = app();
+    let steer = reconnected_after_a_cut_steer(&mut missing);
+    missing.withdrawn(&[], &ids(&[&steer]), WithdrawPurpose::Resend);
+    assert_eq!(missing.input.text(), "cut");
+    assert!(queued(&missing).is_empty());
+    assert!(missing.steers.is_empty());
+}

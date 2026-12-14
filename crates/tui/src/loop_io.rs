@@ -162,7 +162,7 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             // The answers name the ids they settle, so a steer the client no
             // longer holds changes nothing (`app::steering`).
             Incoming::Steered { id, tracked } => app.steer_accepted(&id, tracked),
-            Incoming::SteerFailed { id, message } => app.steer_refused(&id, &message),
+            Incoming::SteerFailed { id, message, lost } => app.steer_refused(&id, &message, lost),
             Incoming::Withdrawn {
                 cancelled,
                 not_queued,

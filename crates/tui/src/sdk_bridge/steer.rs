@@ -67,6 +67,7 @@ impl Held {
                     Incoming::SteerFailed {
                         id,
                         message: SESSION_MOVED.to_string(),
+                        lost: false,
                     }
                 } else {
                     send(client, session_id, &id, &text, images)
@@ -146,6 +147,7 @@ pub(super) fn answer(result: Result<(), Error>, id: &str, tracked: bool) -> Inco
         },
         Err(error) => Incoming::SteerFailed {
             id: id.to_string(),
+            lost: super::lost_connection(&error),
             message: format!("{REFUSAL}: {error}"),
         },
     }

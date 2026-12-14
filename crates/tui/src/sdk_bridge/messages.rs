@@ -354,9 +354,14 @@ pub enum Incoming {
     /// A steer the harness refused, or one the worker would not send because
     /// the session moved: the id and the sentence saying why, so the client
     /// can put the message back in front of the user instead of losing it.
+    ///
+    /// `lost` says the connection went while the request was out: the daemon
+    /// may hold the message after all, so the client keeps it for the sweep
+    /// after the reconnect rather than sending it a second time.
     SteerFailed {
         id: String,
         message: String,
+        lost: bool,
     },
     /// The daemon's verdict on a withdraw: the ids it took out of the queue
     /// before the model read them, and the ids it no longer held.

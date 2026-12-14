@@ -185,7 +185,7 @@ fn a_late_refusal_of_the_older_steer_does_not_touch_the_new_one_with_the_same_te
 
     // The bridge answers the steer of the left session first. Its refusal
     // settles that record by id, not the one this session is waiting on.
-    app.steer_refused(&old, "could not send the message into the turn: refused");
+    app.steer_refused(&old, "could not send the message into the turn: refused", false);
     assert!(queued(&app).is_empty(), "the old refusal entered the new queue");
     assert_eq!(conversation(&app), ["queued same text"]);
 
@@ -212,7 +212,7 @@ fn a_refusal_of_the_steer_left_behind_leaves_the_new_queue_alone() {
     running(&mut app);
     steer_of(submit(&mut app, "for the new session"));
 
-    app.steer_refused(&old, "could not send the message into the turn: refused");
+    app.steer_refused(&old, "could not send the message into the turn: refused", false);
 
     assert!(queued(&app).is_empty(), "the old session's text entered the new queue");
     // The old message is not lost: it is in the editor, said once.
@@ -396,7 +396,7 @@ fn a_refusal_after_the_turn_ends_waits_for_the_next_turn() {
     app.apply_event(&turn_done(None));
     assert_eq!(app.take_queued(), None, "nothing was queued to send");
 
-    app.steer_refused(&id, "could not send the message into the turn: refused");
+    app.steer_refused(&id, "could not send the message into the turn: refused", false);
 
     assert_eq!(queued(&app), ["late"]);
     assert_eq!(app.take_queued(), Some(Action::Send("late".to_string())));
