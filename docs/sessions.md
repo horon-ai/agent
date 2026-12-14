@@ -8,7 +8,8 @@ A session is the conversation, its todos, goal, artifacts and runtime journal. I
 | --- | --- |
 | Continue the latest session | `horon --continue` |
 | Continue a specific one | `horon --resume <id>`, or `/resume [id]` in the terminal client |
-| See the current session's details | `/session` |
+| Pick one from this directory's sessions | `horon --resume` on a terminal opens the `/resume` list; piped, it prints every session as `id`, title, folder, time |
+| See the current session's details and its file | `/session` (names `<home>/sessions/<id>/events.jsonl`) |
 | Start fresh in the same folder | `/new` |
 | Branch from an earlier point into a new session | `/fork` |
 | Rename | `/rename <title>` or `horon session rename` |

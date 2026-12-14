@@ -1904,10 +1904,18 @@ def _happy_path(launch: Launch, case_root: str, base_url: str) -> str:
         terminal.send("\x1b")
         time.sleep(0.15)
 
+        quit_start = len(terminal.transcript)
         terminal.send("/quit\r")
         code = terminal.wait(STEP_TIMEOUT)
         if code != 0:
             raise Failure(f"happy path exited {code}\n--- transcript ---\n{terminal.transcript}")
+        # Back on the shell, the client leaves the command that reopens the
+        # session it was showing (`crates/tui/src/resume_hint.rs`).
+        farewell = screen_text(terminal.transcript[quit_start:])
+        if "Resume this session with" not in farewell or not re.search(
+            r"horon --resume session_[A-Za-z0-9_-]+", farewell
+        ):
+            raise Failure(f"no resume command after /quit\n--- after /quit ---\n{farewell[-600:]}")
         if POSIX and f"\x1b]0;horon · {name}" not in terminal.transcript:
             raise Failure(f"window title did not change to {name!r}\n--- transcript ---\n{terminal.transcript}")
         if POSIX:

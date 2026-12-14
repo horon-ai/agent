@@ -17,7 +17,9 @@ The handoff has three conditions, all checked before the process is replaced (`s
 
 Because this check runs before checking or starting the daemon (`src/cli/dispatch.rs`), a failed check starts no background server. When a condition fails, the command prints a sentence that names the condition (`stdin and stdout are not both terminals`, `HORON_NO_TUI is set`, or `no horon-tui beside this binary`), the one remedy that answers it, and the headless fallback (`horon serve` or `horon run`), then exits with code `1`. Only a missing client is answered by installing (`horon install-release`): a pipe or `HORON_NO_TUI` happens with the client already in place, so the sentence names a terminal or the variable instead. Starting `horon-tui` directly skips the handoff decision, checks that both `stdin` and `stdout` are terminals before entering the alternate screen (printing an error and exiting `1` on a pipe or redirect), and renders `"terminal too small"` when the terminal area is smaller than `20x6`.
 
-A resumed session is handed over as well. `horon --resume <id>` passes `--session <id>` to the client, so the client attaches to that session instead of creating one. The socket is not passed on the command line: it is already exported as `HORON_AGENT_SOCKET`, and the client resolves the harness API socket itself.
+A resumed session is handed over as well. `horon --resume <id>` passes `--session <id>` to the client, so the client attaches to that session instead of creating one. A bare `horon --resume` passes the client's own `--resume`, which opens the `/resume` session list for the working directory on the first screen; the list is printed instead only when the handoff would not happen (a pipe, `HORON_NO_TUI`, no `horon-tui`), so scripts keep reading it (`src/cli/dispatch.rs`, `crates/tui/src/lib.rs`). The socket is not passed on the command line: it is already exported as `HORON_AGENT_SOCKET`, and the client resolves the harness API socket itself.
+
+Leaving with `/quit`, `/exit` or `ctrl+d` prints two lines on the shell once the terminal is restored, `Resume this session with` and `horon --resume <id>`, dimmed on a terminal unless `NO_COLOR` is set and with the first line in the client language. A session that holds no user or assistant message is never stored, so it prints nothing; a client ended by a signal or a panic prints nothing either (`crates/tui/src/resume_hint.rs`).
 
 `horon --continue` selects the most recently active saved session in the working directory and hands it to the client the same way.
 
@@ -28,7 +30,7 @@ The client reaches the daemon through the harness API bridge, and starts that br
 The client takes its own arguments:
 
 ```text
-horon-tui [--socket <path>] [--session <id>] [--cwd <dir>] [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]]
+horon-tui [--socket <path>] [--session <id> | --resume] [--cwd <dir>] [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]]
            [--language <auto|en|ko|jp|zh|es>] [--timezone <auto|IANA>] [--motion <mode>] [--spinner-interval <ms>] [--max-fps <n>] [--hide-thinking] [--no-title]
 ```
 
@@ -38,6 +40,7 @@ The three motion flags are per-launch overrides: they outrank every settings fil
 | --- | --- |
 | `--socket <path>` | Harness API socket instead of the resolved default |
 | `--session <id>` | Attach to an existing session instead of creating one |
+| `--resume` | Open the `/resume` list of this directory's stored sessions on start; refused with `--session`, `--plan` and `--goal` |
 | `--cwd <dir>` | Working directory for a session this client creates |
 | `--add-dir <dir>` | Extra workspace directory for the session, repeatable; each must exist and is resolved and de-duplicated, and `/dirs` lists them |
 | `--config <file>` | Extra settings file, repeatable |
@@ -507,7 +510,7 @@ The `model` segment carries the reasoning effort the daemon reported for the mod
 
 Use `/stats` to show the attached session's recorded input, output and cache tokens, request count, and estimated cost in the transcript. The command reads the same harness report as the status line. Missing figures are shown as `unknown`.
 
-`/session` (or `/session info`) opens a Session Info panel over the conversation (arrow and page keys or the wheel scroll it, `esc`, `q` or `enter` closes it and the conversation is shown as it was) with the attached session in one report: its id, title, folder and status; the provider, model (and the model that served the last answer when a fallback did), reasoning effort and credential; the count of user and assistant messages and tool calls; and the same token and cost lines as `/stats`. A part the daemon cannot answer says so instead of failing the report. `/session delete` starts a new session in the same folder, then permanently deletes the one it left; the daemon refuses to delete a session a client is attached to, so the new session comes first, and a running turn refuses the command. `/session pin` answers that this build keeps no OAuth accounts to pin.
+`/session` (or `/session info`) opens a Session Info panel over the conversation (arrow and page keys or the wheel scroll it, `esc`, `q` or `enter` closes it and the conversation is shown as it was) with the attached session in one report: its id and the file it is stored in; its title, folder and status; the provider, model (and the model that served the last answer when a fallback did), reasoning effort and credential; the count of user and assistant messages and tool calls; and the same token and cost lines as `/stats`. A part the daemon cannot answer says so instead of failing the report. The `File:` line names `$HORON_HOME/sessions/<id>/events.jsonl` (or the single `<id>.json` an older build wrote), says `not on disk yet` for a session that holds no message, and says `kept by the remote harness` when the client reached an explicit or forwarded socket rather than its own daemon. A left-button drag over the report selects text the way the conversation selection does, `ctrl+c` (or `cmd+c`) copies the range, and `c` copies the whole report; the footer shows the copy's outcome until the next key, because the conversation line that reports it is hidden under the panel. `/session delete` starts a new session in the same folder, then permanently deletes the one it left; the daemon refuses to delete a session a client is attached to, so the new session comes first, and a running turn refuses the command. `/session pin` answers that this build keeps no OAuth accounts to pin.
 
 When the line does not fit the terminal, the least important segment is dropped first. Priority runs from `time` (dropped first), `session` and `resources` (one rank; the left side's goes first), `tokens`, `cost`, `usage`, `branch`, `elapsed`, `context_pct`, `path`, `pending`, `status`, to `model` (dropped last). The last remaining segment stays even when it is wider than the pane, because a clipped model is more useful than an empty line, and what it gives up first is the effort, so the cut lands inside the model name instead of after a separator that names nothing.
 
@@ -716,7 +719,7 @@ The archive is optional at every step, and a copy that cannot be verified never 
 - The effort is stored on the server every time it changes, and a change made during a turn waits for that turn to end, so a level chosen mid-turn is not in force until then.
 - The client asks the harness for the session's skills after every connect, every attach and every new session, and the daemon reads the global skill directories again for each of those answers.
 - A turn the daemon starts by itself sends this client no start event, so the `esc` delivery marker does not move: messages sent with `esc` stay drawn as sent into the turn that ended.
-- Starting with `--session <id>` (including bare `horon --resume <id>` handoff) replays up to the latest 20 stored messages, stripping leading injected `<system-reminder>` blocks; `/resume <id>` replays the full stored history with the same stripping.
+- Starting with `--session <id>` (including the `horon --resume <id>` handoff) and `/resume <id>` both replay the full stored history, stripping leading injected `<system-reminder>` blocks; a single-file record from an older build, or a daemon without the history read, shows the newest 20 messages instead.
 - With the popup closed, Tab completes built-in, harness and command-file names and can complete local workspace paths. Choose a skill from the popup or `/skills`.
 - Only one kept tool call is expanded at a time (the retained call in view when scrolled back, or the newest kept call while following the end). Expanding or folding keeps a held view in place instead of jumping to the end, a copy longer than 64 KiB is cut with `… output truncated`, and the `ctrl+o expands` label is left out when the marker cannot hold it on one row, which happens below 31 columns for a three-digit row count.
 - A second `/new` typed before the first answer arrives reports its session as resumed, because the client holds one flag for the session it is starting.

@@ -15,7 +15,7 @@
 | Editor | `horon acp` | [editors.md](editors.md) |
 | Host program | `horon rpc` (or `--mode rpc`) | [rpc.md](rpc.md) |
 | SDK socket | `horon api-bridge` (alias `api`) | [harness-api.md](harness-api.md) |
-| Resume a session | `horon --resume <id>` | [sessions.md](sessions.md) |
+| Resume a session | `horon --resume <id>`, or bare `horon --resume` to pick one (a list when piped) | [sessions.md](sessions.md) |
 
 ### Global flags by task
 

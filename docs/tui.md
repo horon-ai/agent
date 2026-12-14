@@ -27,7 +27,7 @@ To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TE
 | --- | --- |
 | `enter`, `alt+s` / `shift+enter`, `alt+enter`, `ctrl+j` | Send / new line. With `editor.submit_on_enter = false`, plain Enter inserts a newline. Use `alt+s` to send or reopen `/settings`. |
 | `esc` | Send queued messages into the running turn; with none queued, interrupt it |
-| `ctrl+c` | Copy the mouse selection when there is one; otherwise cancel the turn, or leave when idle |
+| `ctrl+c` | Copy the mouse selection when there is one (in the `/session` panel, the panel's selection); otherwise cancel the turn, or leave when idle |
 | `ctrl+d` | Leave when the draft is empty |
 | `alt+r` | Continue the last failed turn |
 | `shift+tab` | Next reasoning effort for this session (the status line changes at once) |
@@ -55,7 +55,7 @@ To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TE
 | --- | --- |
 | Change model | `/model [name]` or `/switch [name]` |
 | Effort | `/effort [level]` |
-| Session details panel (id, folder, model, messages, tokens) | `/session` (`esc` closes it) |
+| Session details panel (id, session file, folder, model, messages, tokens) | `/session` (drag then `ctrl+c` copies a selection, `c` copies the whole report, `esc` closes it) |
 | Delete this session and start a new one | `/session delete` |
 | Other sessions | `/resume [id]`, `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
 | Context | `/compact`, `/clear-context`, `/clear` (pane only) |
@@ -74,7 +74,7 @@ To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TE
 | Help | `/help [command]`, `/settings` |
 | Timezone | `/timezone [auto\|<IANA>\|status\|reset]` (alias `/tz`; bare opens the searchable picker; syncs with the daemon immediately) |
 | Change only the daemon session | `/tz session Asia/Seoul` to override, `/tz session clear` to use the global setting again. `/tz reset` saves `auto` globally. |
-| Leave | `/quit`, `/exit` |
+| Leave | `/quit`, `/exit`; the shell then shows `Resume this session with` and `horon --resume <id>` for a session that has messages |
 
 A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills, anywhere in it: `/skill:` typed anywhere opens the skill list, and the chosen skill is written where it was typed and drawn there as a `✦skill:name` block (`backspace` right after it removes the whole block). Sending moves every listed address to the start of the line, so `/skill:a /skill:b <task>` and `fix /skill:a this /skill:b` both read the two skills.
 
@@ -100,4 +100,4 @@ Typing `@` or `~/` at the start of a word opens a list of files and folders: `@w
 
 ## Limits
 
-Below 20×6 cells the client preserves the draft and ignores input. An approval can use the whole screen. If the action and choices still do not fit, enlarge the terminal before answering. It exits `1` on a pipe. Restored sessions redraw their recent history; older compacted parts are read with `history://current`.
+Below 20×6 cells the client preserves the draft and ignores input. An approval can use the whole screen. If the action and choices still do not fit, enlarge the terminal before answering. It exits `1` on a pipe. Restored sessions (`horon --resume <id>`, `/resume <id>`) redraw their whole stored history; older compacted parts are read with `history://current`.
