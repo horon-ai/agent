@@ -47,6 +47,7 @@ pub mod prompts;
 pub mod recording;
 pub mod report;
 mod resources;
+mod resume_hint;
 pub mod scroll;
 pub mod sdk_bridge;
 mod selection;
@@ -479,6 +480,18 @@ fn run_interactive(
     }
     if let Some(error) = signals_error {
         eprintln!("horon-tui: terminal signals: {error}");
+    }
+    // Back on the shell's own screen: leave the command that reopens this
+    // session, as the last thing the client prints.
+    if let Some(hint) = resume_hint::lines(
+        app.session_id.as_deref(),
+        app.transcript.items(),
+        app.language,
+        std::io::IsTerminal::is_terminal(&std::io::stdout())
+            && resume_hint::color_allowed(std::env::var_os("NO_COLOR").as_deref()),
+    ) {
+        print!("{hint}");
+        _ = std::io::Write::flush(&mut std::io::stdout());
     }
     code
 }
