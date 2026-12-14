@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="packages/docs-site/images/reference/assets/hero.svg" alt="horon agent: one agent with two equal modes, headless and TUI, over Chat Completions, Responses, Anthropic Messages and Gemini generateContent endpoints" width="720">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="packages/docs-site/images/reference/assets/hero-dark.png">
+    <img src="packages/docs-site/images/reference/assets/hero-light.png" alt="Horon Agent. One engine. Two modes." width="720">
+  </picture>
 </p>
 
 <p align="center">
