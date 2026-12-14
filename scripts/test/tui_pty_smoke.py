@@ -1894,7 +1894,7 @@ def _happy_path(launch: Launch, case_root: str, base_url: str) -> str:
         terminal.read_until(archive_label, STEP_TIMEOUT, "archived session loaded", since=archived_start)
         restore_start = len(terminal.transcript)
         terminal.send("\r")
-        terminal.read_until("to the recent list", STEP_TIMEOUT, "daemon confirmed restoration", since=restore_start)
+        terminal.read_until("session restored", STEP_TIMEOUT, "daemon confirmed restoration", since=restore_start)
         with open(archive_path, encoding="utf-8") as handle:
             if archived_id in json.load(handle)["sessions"]:
                 raise Failure(f"restored session {archived_id} remained archived")
