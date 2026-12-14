@@ -195,18 +195,14 @@ context를 첫 메시지로 받는다([팬아웃: `spawn_many`](/ko/reference/ru
 ### 요청 수준 자동 위임(`swarm_delegation`)
 
 `Agent::build_request_system_prompt`(`crates/app-core/src/agent/prompting.rs`,
-`crates/app-core/src/agent/swarm_delegation.rs`)는 요청의 도구 카탈로그에서 `swarm`에 닿을 수 있을 때
-(직접 노출되었거나 `toolbox` 및 공급자 기본 지연 로딩 뒤에 있을 때) Python `eval` 활성 여부와 무관하게
-요청의 `static_part`에 캐시 가능한 ``# Sub-agents (`swarm`)`` 절을 붙인다. `swarm`이 `toolbox` 뒤에
-지연 로드된 상태면 `toolbox`의 `action: "run"`, `tool: "swarm"` 단발 호출 예시를 함께 붙여 추론 강도를
-미리 바꾸지 않고도 한 턴에 위임하게 한다.
+`crates/app-core/src/agent/swarm_delegation.rs`)는 최상위 세션이 직접, `toolbox` 또는 공급자 지연 로딩으로
+`task`를 호출할 수 있으면 캐시 가능한 ``# Sub-agents (`task`)`` 절을 붙인다. 일반 위임에는 `task`를 쓰고
+사용자가 명령으로 명시한 경우에만 `swarm`을 쓰도록 안내한다. `[features] swarm`을 꺼도 `task`는 사용할 수 있다.
+자식 세션, SDK `system_prompt` 재정의, 별도 지시가 있는 `swarm` 또는 `swarm-deep` 모드에는 이 절을 넣지 않는다.
 
-자식 세션(`parent_id.is_some()`), SDK `system_prompt` 재정의, 도구 표면이 `swarm`에 닿지 않는 세션,
-`[features] swarm = false`, 그리고 이미 `swarm`이나 `swarm-deep` 모드에 있는 세션(대신
-`SWARM_EFFORT_DIRECTIVE`를 지님)에는 이 절을 넣지 않는다. `[agents] swarm_delegation`
-(`HORON_AGENT_SWARM_DELEGATION`)이 정책을 고른다. 기본값 `"auto"`는 30줄 안팎의 단일 파일 수정과 단일
-조각을 직접 처리하고 2개 이상의 독립 조각이나 낯선 코드 탐색만 병렬 위임하며, `"eager"`는 조각 간
-계약이 정해지면 다단계 작업을 우선 위임하고, `"off"`는 이 절을 끈다([이름 붙은 에이전트 정의](/ko/reference/runtime/swarm-task-graph) 참고).
+`[agents] swarm_delegation`(`HORON_AGENT_SWARM_DELEGATION`)은 위임 안내를 제어한다. 기본값 `auto`는 한 덩어리로
+처리할 수 있는 작업은 직접 수행하고 독립된 작업이나 광범위한 탐색을 위임한다. `eager`는 여러 단계의 작업을 우선
+위임하고 `off`는 안내를 생략한다. 도구 권한에는 계속 프로필과 [이름 붙은 에이전트 정의](/ko/reference/runtime/swarm-task-graph)가 적용된다.
 
 ## 턴별 추론 강도 키워드
 

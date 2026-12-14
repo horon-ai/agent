@@ -455,8 +455,8 @@ impl Deliver for SessionDeliver {
 
     fn can_respond<'a>(&'a self, agent: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async move {
-            if local_peers::can_respond(agent) {
-                return true;
+            if let Some(available) = local_peers::can_respond(agent) {
+                return available;
             }
             {
                 let members = self.members.read().await;

@@ -182,6 +182,34 @@ async fn task_session_returns_job_ids_and_owned_results_before_parent_continues(
 }
 
 #[tokio::test]
+async fn task_irc_requires_switch_parent_and_assignment_permission() {
+    let _guard = crate::storage::lock_test_env();
+    for (switch, parent_allows, requested) in [(false, true, true), (true, false, true), (true, true, false)] {
+        let _env = ProfileEnv::new(CORE_TOOL_PROFILE, Some(&format!("[tools]\nirc = {switch}\n")));
+        let provider = Arc::new(TaskProvider::default());
+        let registry = Registry::new(provider.clone()).await;
+        let mut allowed = std::collections::HashSet::from(["task".to_string(), "read".to_string()]);
+        if parent_allows {
+            allowed.insert("irc".to_string());
+        }
+        let parent = Agent::new_with_session(provider, registry, Session::create(None, None), Some(allowed));
+        let tools = if requested { vec!["read", "irc"] } else { vec!["read"] };
+        let result = parent
+            .execute_tool(
+                "task",
+                json!({"blocking":true, "tasks":[{"task":"inspect", "tools":tools}]}),
+            )
+            .await
+            .unwrap()
+            .metadata
+            .unwrap();
+        let child = &result["tasks"][0];
+        assert_eq!(child["result"], "isolated-child-answer: read");
+        assert!(child["handle"].is_null(), "{child}");
+    }
+}
+
+#[tokio::test]
 async fn task_disabled_cannot_be_launched_by_alias() {
     let _guard = crate::storage::lock_test_env();
     let _env = ProfileEnv::new(CORE_TOOL_PROFILE, Some("[tools]\ndisabled = ['task']\n"));

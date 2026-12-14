@@ -32,7 +32,7 @@ The developer reference (internal design, CI, benchmarks, crate layout) lives on
 | [oh-my-pi-parity.md](oh-my-pi-parity.md) | How context budgets, prompt caching and independent child tasks work |
 | [tui.md](tui.md) | The terminal client: keys, slash commands, scrolling, selection, status line |
 | [safety.md](safety.md) | Approvals, plan mode, destructive commands, secrets, workspace trust |
-| [swarm.md](swarm.md) | Delegating work to sub-agents and task graphs |
+| [swarm.md](swarm.md) | Choosing task subagents or explicit swarm orchestration |
 | [irc.md](irc.md) | Messaging between agents in one daemon |
 | [hooks.md](hooks.md) | Running your own commands on agent events |
 | [packages.md](packages.md) | Installing or writing Rust extension and plugin packages |

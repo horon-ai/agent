@@ -172,6 +172,12 @@ pub trait Directory: Send + Sync {
         Box::pin(async { Vec::new() })
     }
 
+    /// Peers that can initiate a conversation before the caller has sent anything.
+    /// Direct replies to outstanding sends are tracked separately by the bus.
+    fn wait_targets<'a>(&'a self, sender: &'a str) -> BoxFuture<'a, Vec<AgentId>> {
+        self.active_children(sender)
+    }
+
     /// External sessions currently hosted in the same daemon outside `sender`'s own tree.
     fn external_roster<'a>(&'a self, _sender: &'a str) -> BoxFuture<'a, Vec<ExternalPeerInfo>> {
         Box::pin(async { Vec::new() })

@@ -310,6 +310,13 @@ impl Directory for SwarmDirectory {
         })
     }
 
+    fn wait_targets<'a>(&'a self, sender: &'a str) -> BoxFuture<'a, Vec<AgentId>> {
+        match local_peers::child_wait_targets(sender) {
+            Some(targets) => Box::pin(async move { targets }),
+            None => self.active_children(sender),
+        }
+    }
+
     fn external_roster<'a>(&'a self, sender: &'a str) -> BoxFuture<'a, Vec<ExternalPeerInfo>> {
         Box::pin(async move {
             if consent::hosting_blocks_external_irc().is_some() {

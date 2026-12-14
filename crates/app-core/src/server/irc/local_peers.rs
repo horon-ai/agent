@@ -33,6 +33,18 @@ struct LocalChild {
     handle: String,
     workspace: Option<String>,
     soft_interrupts: SoftInterruptQueue,
+    // Reserve the handle before launching siblings so they can find each
+    // other. A queued child cannot reply while all slots are occupied.
+    pending_slot: Option<Arc<tokio::sync::Semaphore>>,
+    blocks_parent: bool,
+}
+
+impl LocalChild {
+    fn can_reply(&self) -> bool {
+        self.pending_slot
+            .as_ref()
+            .is_none_or(|slots| slots.available_permits() > 0)
+    }
 }
 
 #[derive(Clone)]
@@ -66,6 +78,12 @@ pub(crate) struct LocalPeerGuard {
 }
 
 impl LocalPeerGuard {
+    pub(crate) fn mark_running(&self) {
+        if let Some(child) = lock().children.get_mut(&self.child_session_id) {
+            child.pending_slot = None;
+        }
+    }
+
     pub(crate) fn handle(&self) -> &str {
         &self.handle
     }
@@ -95,7 +113,13 @@ impl Drop for LocalPeerGuard {
     }
 }
 
-/// Register a running `task` subagent and return its unique sanitized handle + RAII guard.
+#[derive(Default)]
+pub(crate) struct TaskSchedule {
+    pub(crate) slots: Option<Arc<tokio::sync::Semaphore>>,
+    pub(crate) blocks_parent: bool,
+}
+
+/// Reserve a task handle before any sibling starts running.
 pub(crate) fn register_child(
     child_session_id: &str,
     parent_session_id: &str,
@@ -103,6 +127,7 @@ pub(crate) fn register_child(
     workspace: Option<String>,
     child_queue: SoftInterruptQueue,
     parent_queue: Option<SoftInterruptQueue>,
+    schedule: TaskSchedule,
 ) -> LocalPeerGuard {
     let mut reg = lock();
     let base_handle = sanitize_handle(requested_handle, child_session_id);
@@ -115,6 +140,8 @@ pub(crate) fn register_child(
             handle: handle.clone(),
             workspace: workspace.clone(),
             soft_interrupts: child_queue,
+            pending_slot: schedule.slots,
+            blocks_parent: schedule.blocks_parent,
         },
     );
     let entry = reg
@@ -416,10 +443,35 @@ pub(crate) fn has_pending_input(session_id: &str) -> Option<bool> {
     Some(!pending.is_empty())
 }
 
-/// Whether `session_id` is an active local `task` child or its parent.
-pub(crate) fn can_respond(session_id: &str) -> bool {
+/// A blocking call cannot resume its parent until its children finish.
+/// Keep delivery available even when waiting for a reply cannot make progress.
+pub(crate) fn can_respond(session_id: &str) -> Option<bool> {
     let reg = lock();
-    reg.children.contains_key(session_id) || reg.parents.contains_key(session_id)
+    if let Some(child) = reg.children.get(session_id) {
+        return Some(child.can_reply());
+    }
+    reg.parents.get(session_id)?;
+    Some(
+        !reg.children
+            .values()
+            .any(|child| child.parent_session_id == session_id && child.blocks_parent),
+    )
+}
+
+/// Only a task child may wait for unsolicited messages from its siblings.
+pub(crate) fn child_wait_targets(sender: &str) -> Option<Vec<AgentId>> {
+    let reg = lock();
+    let me = reg.children.get(sender)?;
+    let mut targets = Vec::new();
+    if !me.blocks_parent {
+        targets.push(Arc::from(me.parent_session_id.as_str()));
+    }
+    for peer in reg.children.values() {
+        if peer.parent_session_id == me.parent_session_id && peer.session_id != sender && peer.can_reply() {
+            targets.push(Arc::from(peer.session_id.as_str()));
+        }
+    }
+    Some(targets)
 }
 
 /// Remove any parent tracking if a session is forgotten while no children remain.
@@ -438,7 +490,7 @@ fn child_to_endpoint(child: &LocalChild) -> Endpoint {
         id: Arc::from(child.session_id.as_str()),
         handle: Some(Arc::from(child.handle.as_str())),
         parent: Some(Arc::from(child.parent_session_id.as_str())),
-        status: Arc::from("running"),
+        status: Arc::from(if child.can_reply() { "running" } else { "queued" }),
         workspace: child.workspace.as_deref().map(Arc::from),
         external: false,
     }
@@ -508,6 +560,6 @@ impl Deliver for LocalOnlyDeliver {
     }
 
     fn can_respond<'a>(&'a self, agent: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async move { can_respond(agent) })
+        Box::pin(async move { can_respond(agent).unwrap_or(false) })
     }
 }

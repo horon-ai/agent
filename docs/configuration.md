@@ -41,7 +41,7 @@
 | `[features] crash_bundles` | `true` | `false` |
 | `[features] turn_recovery` | `conservative` | `aggressive`, `off` |
 | `[features] effort_keywords` | `true` | `false` |
-| `[agents] swarm_delegation` | `auto` (workload-based automatic `swarm` delegation) | `eager`, `off`; `HORON_AGENT_SWARM_DELEGATION` per process |
+| `[agents] swarm_delegation` | `auto` (automatic `task` delegation outside explicit swarm mode) | `eager`, `off`; `HORON_AGENT_SWARM_DELEGATION` per process |
 | `[agents] task_max_concurrency` | 32 independent child tasks | 0 removes the concurrency limit |
 | `[agents] task_max_runtime_secs` | 0 (no deadline) | Positive seconds per running child, excluding queue time |
 | `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |

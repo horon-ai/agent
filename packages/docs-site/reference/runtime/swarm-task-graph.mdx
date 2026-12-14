@@ -499,7 +499,7 @@ A spawn can name a role instead of restating it. `swarm spawn` and `swarm spawn_
 - The first tier carrying an exact name wins, so a project definition shadows user and bundled
   definitions of the same name, and a user definition shadows a bundled one.
 - Top-level sessions outside `swarm` / `swarm-deep` effort also receive workload-based delegation
-  guidance naming these roles under `[agents] swarm_delegation` (`"auto"` by default, `"eager"`, or
+  guidance for `task` subagents naming these roles under `[agents] swarm_delegation` (`"auto"` by default, `"eager"`, or
   `"off"`; `HORON_AGENT_SWARM_DELEGATION`).
 
 Frontmatter keys follow this repository's spawn vocabulary rather than another

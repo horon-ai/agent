@@ -30,6 +30,7 @@ pub(super) struct Launch {
     pub(super) context: Option<Arc<str>>,
     pub(super) slots: Option<Arc<Semaphore>>,
     pub(super) memory_only: bool,
+    pub(super) detached: bool,
 }
 
 pub(super) struct Child {
@@ -67,6 +68,10 @@ impl Child {
                 launch.directory.clone(),
                 child_queue.clone(),
                 Some(launch.parent_soft_interrupts.clone()),
+                local_peers::TaskSchedule {
+                    slots: launch.slots.clone(),
+                    blocks_parent: !launch.detached,
+                },
             )
         });
         Self {
@@ -159,6 +164,9 @@ impl Child {
             Some(slots) => Some(slots.acquire().await?),
             None => None,
         };
+        if let Some(guard) = &self.peer_guard {
+            guard.mark_running();
+        }
         self.report("running".into());
         let limit = crate::config::config().agents.task_max_runtime_secs;
         if limit == 0 {
@@ -205,9 +213,16 @@ impl Child {
         );
         if let Some(guard) = self.peer_guard.as_ref() {
             instruction.push_str(&format!(
-                "\n\nIRC messaging is active for this subagent (handle: \"{}\"). To message your parent mid-run without finishing early, use `irc(action=\"send\", to=\"parent\", message=\"...\")` and wait with `irc(action=\"wait\", timeout_secs=30)`.",
+                "\n\nYour task IRC handle is {:?}. Use `irc` directly. List live siblings with `irc(action=\"list\", include_external=false)`. \
+                 Send to their listed handle or session id. Use `reply_to` with the incoming message id. \
+                 To receive a first message or reply, use `irc(action=\"wait\", from=\"handle\", timeout_secs=30)` only if it has not already arrived as an <irc> envelope.",
                 guard.handle()
             ));
+            instruction.push_str(if launch.detached {
+                " For live parent help send to `parent` and wait with `from=\"parent\"`."
+            } else {
+                " The parent is blocked until the tasks finish. You may send to `parent` but do not wait for a parent reply."
+            });
         }
         if let Some(role) = role {
             instruction.push_str("\n\n");

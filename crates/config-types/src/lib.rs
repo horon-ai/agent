@@ -630,7 +630,7 @@ pub struct AgentsConfig {
     /// Default spawn mode for swarm-created agents. Every mode runs the worker
     /// in this process; the value only names how the coordinator reports it.
     pub swarm_spawn_mode: SwarmSpawnMode,
-    /// How readily a top-level session delegates to swarm workers on its own:
+    /// How readily a top-level session delegates to `task` subagents on its own:
     /// `auto` (default) delegates two or more independent slices or a broad
     /// unfamiliar area, `eager` delegates every substantial change, `off`
     /// carries no delegation guidance.

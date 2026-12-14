@@ -180,21 +180,16 @@ not move with a session transferred to another machine.
 ### Request-level automatic delegation (`swarm_delegation`)
 
 `Agent::build_request_system_prompt` (`crates/app-core/src/agent/prompting.rs`,
-`crates/app-core/src/agent/swarm_delegation.rs`) appends a cacheable ``# Sub-agents (`swarm`)``
-section to the request's `static_part` whenever `swarm` is reachable in that request's tool catalog
-(either directly or through `toolbox` / provider-native deferred loading), independent of whether
-Python `eval` is enabled. When `swarm` is deferred behind `toolbox`, the section appends the
-one-shot `toolbox` `action: "run"`, `tool: "swarm"` call pattern so the coordinator delegates in one
-turn without switching effort first.
+`crates/app-core/src/agent/swarm_delegation.rs`) adds a cacheable ``# Sub-agents (`task`)`` section
+when the root can call `task` directly, through `toolbox`, or through native deferred loading.
+It recommends `task` for ordinary delegation and reserves `swarm` for explicit user commands.
+Disabling `[features] swarm` leaves `task` available. The section is omitted for child sessions,
+SDK `system_prompt` overrides and explicit `swarm` or `swarm-deep` effort, which has its own directive.
 
-The section is omitted for child sessions (`parent_id.is_some()`), SDK `system_prompt` overrides,
-sessions whose tool surface cannot reach `swarm`, `[features] swarm = false`, and sessions already in
-`swarm` or `swarm-deep` effort (which carry `SWARM_EFFORT_DIRECTIVE` instead). `[agents]
-swarm_delegation` (`HORON_AGENT_SWARM_DELEGATION`) selects the policy: `"auto"` (default) keeps
-single-file edits (~30 lines or under) and single cohesive slices inline while fanning out 2+
-independent slices or unfamiliar codebase mapping, `"eager"` delegates multi-step work once
-cross-slice contracts are clear, and `"off"` disables the section (see
-[Named agent definitions](/reference/runtime/swarm-task-graph)).
+`[agents] swarm_delegation` (`HORON_AGENT_SWARM_DELEGATION`) controls the advice. `auto` keeps
+cohesive work inline and delegates independent work or broad exploration. `eager` favors delegation
+for multi-step work. `off` omits the section. Tool access still follows the profile and
+[named agent definitions](/reference/runtime/swarm-task-graph).
 
 ## Per-turn effort keywords
 

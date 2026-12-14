@@ -723,34 +723,27 @@ mod tests {
             &SystemLog::default(),
             crate::session::Session::create_with_id("delegation-root".to_string(), None, None),
         );
-        let deferred_tools = vec![tool_def(crate::config::TOOLBOX_TOOL, false), tool_def("swarm", true)];
-        let eager_tools = vec![tool_def("swarm", false)];
+        let deferred_tools = vec![tool_def(crate::config::TOOLBOX_TOOL, false), tool_def("task", true)];
+        let eager_tools = vec![tool_def("task", false)];
 
         // Default (`auto`) emits workload guidance + deferred `toolbox` syntax even when `eval` is absent.
         let auto_deferred = root.build_request_system_prompt(&deferred_tools);
-        assert!(auto_deferred.static_part.contains("# Sub-agents (`swarm`)"));
+        assert!(auto_deferred.static_part.contains("# Sub-agents (`task`)"));
         assert!(
             auto_deferred
                 .static_part
-                .contains("Delegate automatically based on workload")
+                .contains("Reserve `swarm` for an explicit user command")
         );
-        assert!(auto_deferred.static_part.contains("\"scout\""));
-        assert!(auto_deferred.static_part.contains("\"security-reviewer\""));
-        assert!(
-            auto_deferred
-                .static_part
-                .contains("`action: \"run\"`, `tool: \"swarm\"`")
-        );
-        assert!(!auto_deferred.dynamic_part.contains("# Sub-agents (`swarm`)"));
+        assert!(auto_deferred.static_part.contains(r#"`action: "run"`, `tool: "task"`"#));
+        assert!(!auto_deferred.dynamic_part.contains("# Sub-agents (`task`)"));
 
-        // Direct (`defer_loading: false`) `swarm` omits the `toolbox` suffix.
         let auto_eager = root.build_request_system_prompt(&eager_tools);
-        assert!(auto_eager.static_part.contains("# Sub-agents (`swarm`)"));
-        assert!(
-            !auto_eager
-                .static_part
-                .contains("If `swarm` is not in the direct tool list")
-        );
+        assert!(auto_eager.static_part.contains("Use `task` for subagents"));
+        assert!(!auto_eager.static_part.contains(r#"`tool: "task"`"#));
+        let core = root.build_request_system_prompt(&[tool_def("task", false), tool_def("swarm", true)]);
+        assert!(core.static_part.contains("Use `task` for subagents"));
+        let swarm_only = root.build_request_system_prompt(&[tool_def("swarm", false)]);
+        assert!(!swarm_only.static_part.contains("# Sub-agents"));
 
         let config_path = crate::config::Config::path().expect("config path");
         std::fs::create_dir_all(config_path.parent().expect("config parent")).expect("config dir");
@@ -763,7 +756,7 @@ mod tests {
         std::fs::write(&config_path, "[agents]\nswarm_delegation = \"off\"\n").expect("write off config");
         crate::config::invalidate_config_cache();
         let off_mode = root.build_request_system_prompt(&deferred_tools);
-        assert!(!off_mode.static_part.contains("# Sub-agents (`swarm`)"));
+        assert!(!off_mode.static_part.contains("# Sub-agents (`task`)"));
 
         std::fs::remove_file(&config_path).expect("remove config");
         crate::config::invalidate_config_cache();
@@ -774,7 +767,7 @@ mod tests {
         let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
         crate::config::invalidate_config_cache();
         let log = SystemLog::default();
-        let tools = vec![tool_def(crate::config::TOOLBOX_TOOL, false), tool_def("swarm", true)];
+        let tools = vec![tool_def(crate::config::TOOLBOX_TOOL, false), tool_def("task", true)];
 
         let child = agent_for(
             &log,
@@ -784,7 +777,7 @@ mod tests {
             !child
                 .build_request_system_prompt(&tools)
                 .static_part
-                .contains("# Sub-agents (`swarm`)")
+                .contains("# Sub-agents (`task`)")
         );
 
         let mut sdk_session = crate::session::Session::create_with_id("delegation-sdk".to_string(), None, None);
@@ -794,7 +787,7 @@ mod tests {
             !sdk_agent
                 .build_request_system_prompt(&tools)
                 .static_part
-                .contains("# Sub-agents (`swarm`)")
+                .contains("# Sub-agents (`task`)")
         );
 
         let root = agent_for(
@@ -805,14 +798,14 @@ mod tests {
             !root
                 .build_request_system_prompt(&[tool_def("read", false)])
                 .static_part
-                .contains("# Sub-agents (`swarm`)")
+                .contains("# Sub-agents (`task`)")
         );
         assert!(
             !root
-                .build_request_system_prompt(&[tool_def("swarm", true)])
+                .build_request_system_prompt(&[tool_def("task", true)])
                 .static_part
-                .contains("# Sub-agents (`swarm`)"),
-            "deferred swarm without toolbox on a non-deferred provider is unreachable"
+                .contains("# Sub-agents (`task`)"),
+            "deferred task without toolbox on a non-deferred provider is unreachable"
         );
     }
 
@@ -821,7 +814,7 @@ mod tests {
         let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
         crate::config::invalidate_config_cache();
         let log = SystemLog::default();
-        let tools = vec![tool_def(crate::config::TOOLBOX_TOOL, false), tool_def("swarm", true)];
+        let tools = vec![tool_def(crate::config::TOOLBOX_TOOL, false), tool_def("task", true)];
 
         for effort in ["swarm", "swarm-deep"] {
             let mut session = crate::session::Session::create_with_id(format!("effort-{effort}"), None, None);
@@ -831,7 +824,7 @@ mod tests {
                 !agent
                     .build_request_system_prompt(&tools)
                     .static_part
-                    .contains("# Sub-agents (`swarm`)"),
+                    .contains("# Sub-agents (`task`)"),
                 "{effort} already carries its own orchestration directive"
             );
         }
@@ -843,7 +836,7 @@ mod tests {
             high_agent
                 .build_request_system_prompt(&tools)
                 .static_part
-                .contains("# Sub-agents (`swarm`)")
+                .contains("# Sub-agents (`task`)")
         );
     }
 }

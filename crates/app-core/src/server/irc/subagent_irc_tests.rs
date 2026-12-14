@@ -52,6 +52,7 @@ async fn subagent_parent_child_and_siblings_exchange_irc_immediately_in_standalo
         Some("/repo/app".to_string()),
         scout_queue.clone(),
         Some(parent_queue.clone()),
+        Default::default(),
     );
     let check_guard = local_peers::register_child(
         "sub-child-check",
@@ -60,6 +61,7 @@ async fn subagent_parent_child_and_siblings_exchange_irc_immediately_in_standalo
         Some("/repo/app".to_string()),
         check_queue.clone(),
         Some(parent_queue.clone()),
+        Default::default(),
     );
 
     // Unrelated session outside the task family still gets the daemon-required error.
@@ -68,6 +70,30 @@ async fn subagent_parent_child_and_siblings_exchange_irc_immediately_in_standalo
         .await
         .expect_err("unrelated standalone session must not see the task bus");
     assert!(unrelated.to_string().contains("not hosted by a horon-agent daemon"));
+
+    // The receiver can start first. Neither peer owes the child a reply yet.
+    for (index, (sender, from)) in [(parent_id, "parent"), ("sub-child-check", "checker")]
+        .iter()
+        .enumerate()
+    {
+        let receive = registry.execute(
+            "irc",
+            json!({"action":"wait", "from":from, "timeout_secs":2}),
+            tool_ctx("sub-child-scout", &format!("receive-{index}")),
+        );
+        let send = registry.execute(
+            "irc",
+            json!({"action":"send", "to":"scout", "message":"first contact"}),
+            tool_ctx(sender, &format!("send-{index}")),
+        );
+        let (received, sent) = tokio::join!(biased; receive, send);
+        sent.expect("first send");
+        let envelope = received.expect("first message").output;
+        assert!(
+            envelope.contains(&format!("from=\"{sender}\"")) && envelope.contains("first contact"),
+            "{envelope}"
+        );
+    }
 
     // Child -> parent via `to="parent"` succeeds with zero prompts.
     let out = registry
@@ -165,7 +191,15 @@ async fn subagent_child_inherits_parent_external_consent_and_cannot_bypass() {
     );
 
     let child_queue = SoftInterruptQueue::new();
-    let _guard = local_peers::register_child("task-child-of-a", "root-a", "scout", None, child_queue, None);
+    let _guard = local_peers::register_child(
+        "task-child-of-a",
+        "root-a",
+        "scout",
+        None,
+        child_queue,
+        None,
+        Default::default(),
+    );
 
     // Without parent consent, the child targeting external `root-b` must fail closed.
     let err = bus
@@ -200,6 +234,208 @@ async fn subagent_child_inherits_parent_external_consent_and_cannot_bypass() {
         .expect("child inherits parent root external allow");
     assert_eq!(report.receipts.len(), 1);
     assert_eq!(bus.unread_count("root-b"), 1);
+}
+
+/// Exercise both task forks through the model-facing tool list. An incoming
+/// envelope may arrive in a wait result or as an interrupt between calls.
+#[derive(Clone)]
+struct Dialogue;
+
+#[async_trait]
+impl Provider for Dialogue {
+    fn name(&self) -> &str {
+        "task-dialogue"
+    }
+
+    fn fork(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+
+    async fn complete(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        _: &str,
+        _: Option<&str>,
+    ) -> anyhow::Result<EventStream> {
+        use crate::message::ContentBlock;
+        anyhow::ensure!(
+            tools.iter().any(|tool| tool.name == "irc" && !tool.defer_loading),
+            "missing direct IRC"
+        );
+        let mut transcript = String::new();
+        let mut sent = Vec::new();
+        let mut calls = 0;
+        for block in messages.iter().flat_map(|message| &message.content) {
+            match block {
+                ContentBlock::ToolResult { content, .. } => {
+                    calls += 1;
+                    transcript.push_str(content);
+                }
+                ContentBlock::Text { text, .. } => transcript.push_str(text),
+                ContentBlock::ToolUse { input, .. } if input["action"] == "send" => sent.push(&input["to"]),
+                _ => {}
+            }
+        }
+        anyhow::ensure!(calls < 5, "dialogue stuck: {transcript}");
+        let alice = transcript.contains("Ask your sibling");
+        let input = if alice {
+            if transcript.contains("answer-five") {
+                None
+            } else if calls == 0 {
+                Some(json!({"action":"list", "include_external":false}))
+            } else if calls == 1 {
+                anyhow::ensure!(transcript.contains("\tbob\t"), "missing sibling: {transcript}");
+                Some(json!({"action":"send", "to":"bob", "message":"add-two-three"}))
+            } else {
+                Some(json!({"action":"wait", "from":"bob", "timeout_secs":3}))
+            }
+        } else if !transcript.contains("add-two-three") {
+            Some(json!({"action":"wait", "from":"alice", "timeout_secs":3}))
+        } else if !transcript.contains("confirmed-five") {
+            if !sent.is_empty() {
+                Some(json!({"action":"wait", "from":"parent", "timeout_secs":3}))
+            } else {
+                Some(json!({"action":"send", "to":"parent", "message":"check-five"}))
+            }
+        } else if sent.len() == 1 {
+            Some(json!({"action":"send", "to":"alice", "message":"answer-five"}))
+        } else {
+            None
+        };
+        let events = match input {
+            Some(input) => vec![
+                StreamEvent::ToolUseStart {
+                    id: format!("call-{calls}"),
+                    name: "irc".into(),
+                },
+                StreamEvent::ToolInputDelta(input.to_string()),
+                StreamEvent::ToolUseEnd,
+                StreamEvent::MessageEnd {
+                    stop_reason: Some("tool_use".into()),
+                },
+            ],
+            None => vec![
+                StreamEvent::TextDelta(
+                    if alice {
+                        "alice received five"
+                    } else {
+                        "bob confirmed five"
+                    }
+                    .into(),
+                ),
+                StreamEvent::MessageEnd {
+                    stop_reason: Some("end_turn".into()),
+                },
+            ],
+        };
+        Ok(Box::pin(stream::iter(events.into_iter().map(Ok))))
+    }
+}
+
+#[tokio::test]
+async fn background_task_siblings_consult_parent_before_finishing() {
+    let _env = TestEnv::new("[tools.load_mode]\nirc = 'discoverable'\n");
+    global::clear();
+    let provider: Arc<dyn Provider> = Arc::new(Dialogue);
+    let registry = Registry::new(provider.clone()).await;
+    let mut parent = Agent::new(provider, registry.clone());
+    parent.set_persistent_runtime(true);
+    let id = parent.session_id();
+    let jobs = registry
+        .execute(
+            "task",
+            json!({"tasks":[
+                {"name":"alice", "task":"Ask your sibling"},
+                {"name":"bob", "task":"Check with the parent", "tools":["irc"]}
+            ]}),
+            tool_ctx(id, "start"),
+        )
+        .await
+        .unwrap()
+        .metadata
+        .unwrap();
+    let rows = &jobs["tasks"];
+    assert_eq!(rows[0]["handle"], "alice");
+    assert_eq!(rows[1]["handle"], "bob");
+    let question = registry
+        .execute(
+            "irc",
+            json!({"action":"wait", "from":"bob", "timeout_secs":5}),
+            tool_ctx(id, "receive"),
+        )
+        .await
+        .unwrap()
+        .output;
+    assert!(question.contains("check-five"), "{question}");
+    let reply_to: u64 = question.split('"').nth(1).unwrap().parse().unwrap();
+    registry
+        .execute(
+            "irc",
+            json!({"action":"send", "to":rows[1]["handle"], "message":"confirmed-five", "reply_to":reply_to}),
+            tool_ctx(id, "reply"),
+        )
+        .await
+        .unwrap();
+    for (index, answer) in ["alice received five", "bob confirmed five"].iter().enumerate() {
+        let result = registry
+            .execute(
+                "wait",
+                json!({"action":"wait", "task_id":rows[index]["task_id"],
+                    "messages":false, "return_on_progress":false, "max_wait_seconds":5}),
+                tool_ctx(id, answer),
+            )
+            .await
+            .unwrap();
+        assert!(result.output.contains(answer), "{}", result.output);
+    }
+}
+
+#[tokio::test]
+async fn blocking_batch_never_parks_on_parent_or_sibling_queued_for_its_only_slot() {
+    let _env = TestEnv::new("[agents]\ntask_max_concurrency = 1\n");
+    global::clear();
+    let turns = VecDeque::from([
+        vec![
+            StreamEvent::ToolUseStart {
+                id: "wait-first".into(),
+                name: "irc".into(),
+            },
+            StreamEvent::ToolInputDelta(json!({"action":"wait", "timeout_secs":10}).to_string()),
+            StreamEvent::ToolUseEnd,
+            StreamEvent::MessageEnd {
+                stop_reason: Some("tool_use".into()),
+            },
+        ],
+        vec![
+            StreamEvent::TextDelta("first done".into()),
+            StreamEvent::MessageEnd { stop_reason: None },
+        ],
+        vec![
+            StreamEvent::TextDelta("second done".into()),
+            StreamEvent::MessageEnd { stop_reason: None },
+        ],
+    ]);
+    let provider: Arc<dyn Provider> = Arc::new(ScriptedTaskProvider {
+        turns: Arc::new(StdMutex::new(turns)),
+    });
+    let registry = Registry::new(provider.clone()).await;
+    let parent = Agent::new(provider, registry.clone());
+    let result = tokio::time::timeout(
+        Duration::from_secs(4),
+        registry.execute(
+            "task",
+            json!({"blocking":true, "tasks":[{"task":"wait first"},{"task":"run second"}]}),
+            tool_ctx(parent.session_id(), "single-slot"),
+        ),
+    )
+    .await
+    .expect("blocked on an unavailable peer")
+    .unwrap()
+    .metadata
+    .unwrap();
+    assert_eq!(result["tasks"][0]["result"], "first done");
+    assert_eq!(result["tasks"][1]["result"], "second done");
 }
 
 struct ScriptedTaskProvider {
@@ -334,6 +570,7 @@ async fn task_tool_child_sends_irc_to_parent_and_wait_wakes_on_message() {
         None,
         child_queue,
         Some(parent_queue.clone()),
+        Default::default(),
     );
     let parent_bus = local_peers::active_bus_for(&parent_id).expect("standalone bus active");
     let wait_parent = parent_id.clone();

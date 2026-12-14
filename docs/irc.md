@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `list` | — | Internal peers and live external sessions (with consent state), handles, and `unread` count |
 | `send` | `to` (session id, unique handle/label, `parent`, or `all`), `message`, optional `reply_to`, `progress`, `nonce` | Send a message (`nonce` deduplicates retries from the same sender) |
-| `wait` | optional `from`, `timeout_secs` (1–`wait_max_secs`, default 30), `direct_only` | Block until a reply or message from an active child arrives |
+| `wait` | optional `from`, `timeout_secs` (1–`wait_max_secs`, default 30), `direct_only` | Wait for a reply or a first message from a live task family member or owned worker |
 | `inbox` | optional `from` | Read waiting messages without blocking |
 
 ## Scopes and visibility
@@ -19,6 +19,10 @@
 | Swarm (`swarm`, `/effort swarm*`, `/subagent`) | Parent and children, siblings in one swarm, or sessions sharing `HORON_AGENT_SWARM_ID` | Immediate, no prompt (`to: "parent"`, unique label/handle, or session id) |
 | External sessions | Independent sessions or another swarm in the same daemon | Consent-gated by `[irc] external_policy` (`ask` default, `allow`, `deny`, `confirm`). Refused in hosted `shared-worker` mode. |
 | Broadcast (`to: "all"`) | Root session only | Reaches live `swarm` and `task` descendants of the sender; never crosses into external sessions |
+
+For a live conversation, launch `task` with `blocking` omitted in a persistent session with `wait` available. Keep the returned `handle` and `session_id`. If the call blocks, the parent can only answer after it returns, so children should report to the parent without waiting for a reply. Siblings can still exchange messages while both run.
+
+A child can call `irc` with `action: "list", include_external: false` to find peers. Use `to: "parent"` or the listed sibling handle. For `wait` and `inbox`, `from` accepts a session ID, a live task handle or `parent` from a child. A receiver can wait first. A blocked parent and a sibling queued for a full set of execution slots cannot answer yet. Send them updates without waiting for an immediate reply. Reply with `reply_to` set to the incoming message ID. If the envelope already arrived, process it directly.
 
 An ambiguous handle is refused; use the session id. An unknown name says to run `irc action=list`.
 

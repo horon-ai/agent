@@ -1,12 +1,11 @@
-//! How readily a top-level session hands work to swarm workers on its own.
+//! How readily a top-level session hands work to `task` subagents on its own.
 
 use serde::{Deserialize, Serialize};
 
-/// How readily a top-level session delegates to swarm workers without being
-/// told to.
+/// How readily a top-level session delegates to `task` subagents.
 ///
-/// The mode only decides which guidance the request prompt carries; the
-/// `swarm` tool itself is reachable or not by the tool profile, as before.
+/// This legacy setting controls request guidance. Tool profiles still govern
+/// access, and explicit swarm effort supplies its own directive.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SwarmDelegationMode {
@@ -18,8 +17,7 @@ pub enum SwarmDelegationMode {
     /// once the approach is settled; only tiny edits and direct answers stay
     /// inline.
     Eager,
-    /// Carry no delegation guidance. The model may still call `swarm` when
-    /// asked to.
+    /// Omit automatic delegation guidance.
     Off,
 }
 

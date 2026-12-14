@@ -577,6 +577,16 @@ impl Agent {
         let core_listed = default_core_profile && tool_config.toolbox_reachable();
         let allowed_tools = consult::narrow(tool_config, &session, allowed_tools, core_listed);
         let mut load_tiers = tool_config.load_tiers(allowed_tools.as_ref(), core_listed);
+        // An isolated task has no toolbox to dispatch a discoverable IRC tool.
+        // Keep the granted direct call usable even with a discoverable override.
+        if session.parent_id.is_some()
+            && allowed_tools.as_ref().is_some_and(|tools| {
+                tools.contains(crate::config::IRC_TOOL) && !tools.contains(crate::config::TOOLBOX_TOOL)
+            })
+            && load_tiers.tier(crate::config::IRC_TOOL) == crate::config::LoadMode::Discoverable
+        {
+            load_tiers.force_essential(crate::config::IRC_TOOL);
+        }
         // `eval` earns an eager slot only where a cell can start: its schema is
         // worth the cached-prefix bytes when a Python interpreter is on PATH and
         // is dead weight when none is. An explicit `[tools.load_mode] eval`

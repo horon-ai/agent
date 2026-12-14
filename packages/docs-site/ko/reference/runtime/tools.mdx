@@ -95,7 +95,7 @@ memory = "essential"
 
 `core`는 이 빌드가 만드는 내장 도구에 모두 닿는다. 허용 목록은 `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`, `toolbox`이고 `irc`, `checkpoint`, `rewind`는 스위치로 합류하므로, 트리에 있으면서 닿지 않는 도구가 없다. 목록 모드가 정하는 것은 도달 범위가 아니라 전달 방식이다. 열두 도구와 `toolbox`는 스키마와 함께 오고, 나머지는 시스템 프롬프트에 이름이 적혀 `toolbox describe`와 `toolbox run` 한 번씩이면 닿는다.
 
-`task`는 `swarm`과 독립된 도구다. 모델은 `tasks` 배열에 항목별 `task` 지시와 선택 사항인 `agent`, `name`, `tools`를 넣고 공통 지시는 `context`에 넣는다. 부모가 허용한 도구 중 역할과 요청이 모두 허용한 것만 남긴다. 자식은 다시 위임하지 않는다. 연결된 세션은 작업 ID를 바로 받고 완료 시 결과를 받는다. `blocking: true`를 지정하거나 연결된 클라이언트가 없으면 호출 순서대로 결과를 돌려준다. `[agents] task_max_concurrency` 기본값은 32이고 `task_max_runtime_secs`는 대기 시간을 제외한다. 두 설정 모두 0이면 제한을 두지 않는다.
+일반 위임은 `task`를 기본으로 한다. 사용자가 명령으로 선택하면 `swarm`을 쓴다. 부모가 실행 중인 자식에게 답할 때는 `wait`가 있는 지속 세션에서 `blocking`을 생략하고 반환된 `handle`이나 `session_id`로 `irc` 메시지를 보낸다. `toolbox`가 없는 자식도 허용된 `irc`를 직접 호출한다. 모델은 `tasks` 배열에 항목별 `task` 지시와 선택 사항인 `agent`, `name`, `tools`를 넣고 공통 지시는 `context`에 넣는다. 부모가 허용한 도구 중 역할과 요청이 모두 허용한 것만 남긴다. 자식은 다시 위임하지 않는다. 연결된 세션은 작업 ID를 바로 받고 완료 시 결과를 받는다. `blocking: true`를 지정하거나 연결된 클라이언트가 없으면 호출 순서대로 결과를 돌려준다. `[agents] task_max_concurrency` 기본값은 32이고 `task_max_runtime_secs`는 대기 시간을 제외한다. 두 설정 모두 0이면 제한을 두지 않는다.
 
 나누는 기준은 안전성이 아니라 호출 빈도다. 거의 모든 턴이 쓰는 도구는 캐시 접두사에 스키마를 둘 만하고, 한 세션에서 한 번 쓰는 도구의 스키마를 매 요청 싣는 것은 손해다. 이 구분이 쓸모 있도록 세 가지 성질을 지킨다.
 

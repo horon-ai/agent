@@ -441,7 +441,7 @@ impl IrcBus {
         let mut filter = Some(filter);
         // Fast single-lock path when `filter.from` is specified and already
         // present in `unanswered_sends`, avoiding an extra lock and avoiding
-        // awaiting `directory.active_children` on the direct-reply hot path.
+        // awaiting `directory.wait_targets` on the direct-reply hot path.
         let registered = {
             let mut state = self.lock();
             let active_filter = match filter.as_ref() {
@@ -489,7 +489,7 @@ impl IrcBus {
         let (waiter_id, rx, targets) = match registered {
             Some(found) => found,
             None => {
-                let active_children = self.directory.active_children(me).await;
+                let peers = self.directory.wait_targets(me).await;
                 let mut state = self.lock();
                 let owned_filter = match filter.take() {
                     Some(owned_filter) => owned_filter,
@@ -507,14 +507,14 @@ impl IrcBus {
                         .collect(),
                     None => unanswered.into_iter().map(|send| send.to).collect(),
                 };
-                for child in active_children {
+                for peer in peers {
                     if let Some(from) = owned_filter.from.as_ref()
-                        && child != *from
+                        && peer != *from
                     {
                         continue;
                     }
-                    if !targets.iter().any(|existing| existing == &child) {
-                        targets.push(child);
+                    if !targets.contains(&peer) {
+                        targets.push(peer);
                     }
                 }
                 if targets.is_empty() {

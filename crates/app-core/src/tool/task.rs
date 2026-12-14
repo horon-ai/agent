@@ -164,14 +164,14 @@ impl Tool for TaskTool {
     }
 
     fn description(&self) -> &str {
-        "Delegate independent tasks in parallel. Results arrive automatically."
+        "Default parallel subagents. Results arrive automatically."
     }
 
     fn parameters_schema(&self) -> Value {
         json!({
             "type":"object", "required":["tasks"], "properties":{
                 "context":{"type":"string","description":"Shared instructions."},
-                "blocking":{"type":"boolean","description":"Return answers instead of job IDs."},
+                "blocking":{"type":"boolean","description":"Wait for answers. Omit for live IRC."},
                 "tasks":{"type":"array", "items": {"type":"object", "required":["task"], "properties":{
                     "name":{"type":"string"}, "task":{"type":"string"},
                     "agent":{"type":"string","description":"Optional: scout, reviewer, security-reviewer or named role."},
@@ -245,6 +245,7 @@ impl Tool for TaskTool {
             context: shared,
             slots: self.slots.clone(),
             memory_only: policy.memory_only,
+            detached,
         });
         let children: Vec<Child> = prepared
             .into_iter()

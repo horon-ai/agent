@@ -109,7 +109,7 @@ impl Tool for IrcTool {
                 },
                 "from": {
                     "type": "string",
-                    "description": "Only accept messages from this peer."
+                    "description": "Filter by session id, live task handle or parent."
                 },
                 "timeout_secs": {
                     "type": "integer",
@@ -201,11 +201,21 @@ fn format_report(report: &SendReport) -> Result<String> {
     Ok(text)
 }
 
+// Mailboxes are keyed by session id. Resolve live family aliases just as
+// send does, retaining literal ids for buffered mail from a finished peer.
+fn sender_filter(session_id: &str, from: Option<String>) -> Option<Arc<str>> {
+    let from = IrcInput::non_empty(from)?;
+    match local_peers::resolve_family_target(session_id, &from) {
+        local_peers::LocalResolve::Found(peer) => Some(peer.id),
+        _ => Some(Arc::from(from)),
+    }
+}
+
 async fn wait(bus: &IrcBus, ctx: &ToolContext, params: IrcInput) -> Result<ToolOutput> {
     let wait_max = crate::config::config().irc.wait_max_secs.max(1);
     let timeout = params.timeout_secs.unwrap_or(DEFAULT_WAIT_SECS).clamp(1, wait_max);
     let filter = WaitFilter {
-        from: IrcInput::non_empty(params.from).map(|value| Arc::from(value.as_str())),
+        from: sender_filter(&ctx.session_id, params.from),
         direct_only: params.direct_only.unwrap_or(false),
     };
     let signal = ctx.graceful_shutdown_signal.clone();
@@ -244,7 +254,7 @@ async fn wait(bus: &IrcBus, ctx: &ToolContext, params: IrcInput) -> Result<ToolO
 }
 
 fn inbox(bus: &IrcBus, session_id: &str, params: IrcInput) -> ToolOutput {
-    let from = IrcInput::non_empty(params.from);
+    let from = sender_filter(session_id, params.from);
     let messages = bus.drain(session_id, from.as_deref());
     if messages.is_empty() {
         return ToolOutput::new("inbox is empty");

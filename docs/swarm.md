@@ -1,10 +1,10 @@
-# Sub-agents (`swarm`)
+# Choosing subagents and swarm mode
 
-`swarm` starts child sessions in the daemon, gives them work, and collects their results. `horon run` starts a daemon on demand for its first swarm request.
+Use `task` by default for subagents, including parallel assignments and [IRC](irc.md). Give each child a unique `name` and a `task`. They share the workspace, so keep writes disjoint. See [independent child tasks](oh-my-pi-parity.md).
 
-For self-contained parallel child assignments in the current workspace that do not need a daemon, git worktree/clone isolation, persistent child sessions, or a task graph, prefer the eager `task` tool ([oh-my-pi-parity.md](oh-my-pi-parity.md)). Both `task` subagents and `swarm` sessions support immediate bidirectional `irc` messaging ([irc.md](irc.md)).
+Use `swarm` only on explicit user command. `/effort swarm` and `/effort swarm-deep` select orchestration for persistent workers, isolated worktrees or task graphs. `horon run` starts a daemon on demand for a swarm request.
 
-Top-level sessions outside `/effort swarm` and `/effort swarm-deep` receive automatic workload-based delegation guidance controlled by `[agents] swarm_delegation` (`"auto"` by default, `"eager"`, or `"off"`; overridden per process by `HORON_AGENT_SWARM_DELEGATION`). Under `"auto"`, single-file edits (~30 lines or under) and single cohesive slices stay inline while 2+ independent slices or broad unfamiliar exploration fan out automatically via `spawn_many` or `spawn` (through `toolbox` `action: "run"` when `swarm` is deferred).
+Outside those modes, `[agents] swarm_delegation` controls automatic `task` guidance. `auto` keeps small, cohesive work inline and delegates independent work or broad exploration. `eager` favors delegation for multi-step work. `off` omits the guidance. `HORON_AGENT_SWARM_DELEGATION` overrides it per process.
 
 ## Common tasks
 

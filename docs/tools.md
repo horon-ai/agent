@@ -52,8 +52,8 @@ The listed set is fixed at the first request and survives `/clear`; only the pro
 | `manage_skill` | Create and edit skills | [skills.md](skills.md) |
 | `mcp`, `mcp_search`, `mcp_call` | MCP servers and their tools | [mcp.md](mcp.md) |
 | `memory` (`wiki`) / `retain`, `recall`, `reflect`, `memory_edit`, `learn` (`mnemopi`, `hindsight`) | Durable memories (per `[memory] backend`) | [memory.md](memory.md) |
-| `task` | Delegate independent work, then receive each child’s result | [oh-my-pi-parity.md](oh-my-pi-parity.md) |
-| `swarm` | Sub-agents and task graphs | [swarm.md](swarm.md) |
+| `task` | Default subagents for independent work and live IRC | [oh-my-pi-parity.md](oh-my-pi-parity.md) |
+| `swarm` | Explicit swarm coordination and task graphs | [swarm.md](swarm.md) |
 | `irc` | Messages between agents of one daemon | [irc.md](irc.md) |
 | `generate_image` | Images through the profile's `image` role (registered only when the profile has one; `[tools] generate_image = false` removes it) | [providers.md](providers.md) |
 | `horon` | Search these docs; read one with `read horon://<page>` | [read-addresses.md](read-addresses.md) |

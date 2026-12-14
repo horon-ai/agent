@@ -584,13 +584,13 @@ swarm_deep_root_effort = "max"
 # Env override: HORON_AGENT_SWARM_SPAWN_MODE
 swarm_spawn_mode = "inline"
 #
-# How readily a top-level session hands work to swarm workers on its own.
+# How readily a top-level session delegates to task subagents outside explicit swarm mode.
 #   "auto"  - do small work inline; delegate two or more independent slices,
-#             or a broad unfamiliar area, in one parallel spawn_many (default)
+#             or a broad unfamiliar area, in one task call (default)
 #   "eager" - delegate every substantial change, test or investigation once
 #             the approach is settled
-#   "off"   - no delegation guidance; swarm runs only when asked
-# Child sessions, SDK sessions without swarm, and /effort swarm or swarm-deep
+#   "off"   - no automatic delegation guidance
+# Child sessions, sessions without task, and /effort swarm or swarm-deep
 # never carry it. Bundled roles: scout, reviewer, security-reviewer.
 # Env override: HORON_AGENT_SWARM_DELEGATION
 swarm_delegation = "auto"
