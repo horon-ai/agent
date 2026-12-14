@@ -10,7 +10,7 @@ is guarded from both sides.
 
 ## Install
 
-Neither SDK is on npm yet, so install from a source checkout:
+Install the TypeScript SDK from a source checkout until it is published on npm.
 
 ```sh
 cd packages/sdk/typescript
@@ -35,8 +35,8 @@ process session (`setsid`). It cannot see or disturb the agent the user runs in
 their terminal, and `close()` shuts it down. This is the default for
 applications, and private instances never auto-update.
 
-**Automate the user's own agent** (`connect`). Attaches to the daemon already
-running on the machine. Use it for an editor plugin, a dashboard, or a hotkey
+**Automate the user's own agent** (`connect`). Connects to a listening
+harness API bridge for the user's daemon. Use it for an editor plugin, a dashboard, or a hotkey
 tool; anything done there is visible in the user's terminal. Start the bridge
 once:
 
@@ -106,9 +106,22 @@ system prompt**, not just its base text. The override is immutable after session
 creation and persisted by the runtime for resume. Omit it to keep normal
 assembly; an empty string explicitly replaces the prompt with an empty one.
 
+## Inspect a running session
+
+Check `runtime_commands` on the connected client before calling a command. With an attached session, read the active timezone without changing the saved default.
+
+```typescript
+if (client.capabilities.includes("runtime_commands")) {
+  const result = await client.runtimeCommand(session.session_id, "timezone");
+  console.log(result.data);
+}
+```
+
+See [language and timezone](/reference/protocol/harness-api#language-and-timezone) for session overrides and [the handshake](/reference/protocol/harness-api) for capability negotiation.
+
 ## Capabilities (protocol v1.32)
 
-The bridge advertises fifteen capabilities on protocol v1.32:
+The protocol v1.32 capability table defines fifteen entries:
 `durable_runtime_v1`, `monitor_v1`, `snapshot_marker_v1`, `ask_receipts_v1`,
 `cancellable_work_v1`, `background_output_v1`, `live_todo_v1`,
 `effective_settings_v1`, `package_control_v1`, `package_commands_v1`,

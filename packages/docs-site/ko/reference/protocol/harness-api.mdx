@@ -3,18 +3,17 @@ title: "하네스 API"
 description: "데스크톱·SDK 클라이언트가 로컬 소켓으로 쓰는 하네스 API의 자격 증명 설정과 요청·이벤트 표면을 다룬다. 로컬 소켓은 Unix 소켓이거나 Windows의 네임드 파이프이며, 두 방식은 같은 프레임을 나른다."
 ---
 
-데스크톱·SDK 클라이언트가 로컬 소켓으로 쓰는 하네스 API의 자격 증명 설정과 요청·이벤트
-표면을 다룬다. 로컬 소켓은 Unix 소켓이거나 Windows의 네임드 파이프이며, 두 방식은 같은
-프레임을 나른다. 소켓 경로에서 응답이 없으면 클라이언트가 `horon-agent api-bridge`를 직접
-띄우고 그 경로에서 기다린다. 그래서 브리지는 SDK가 지원하는 모든 플랫폼에서 에이전트
-바이너리의 하위 명령이다.
+로컬 하네스 API는 Unix 소켓 또는 Windows 네임드 파이프로 같은 프레임을 주고받는다. 이미 열려 있는 브리지에는 SDK의 `connect`로 연결한다. 클라이언트가 런타임과 브리지를 직접 시작하려면 `launch`를 쓴다. 브리지만 따로 실행하는 명령은 `horon-agent api-bridge`다.
 
 클라이언트는 읽기와 쓰기를 동시에 할 수 있다. SDK 클라이언트는 다음 프레임을 읽는
 스레드를 하나 붙잡아 두고 다른 스레드로 요청을 쓰며, Windows의 파이프는 겹친 입출력
 (overlapped I/O)으로 열려 대기 중인 읽기가 쓰기를 막지 않는다.
 
+현재 하네스 API는 **1.32**다(`crates/harness-api/src/lib.rs`). 각 프레임은 한 줄짜리 JSON이며 줄바꿈을 포함해 최대 64 MiB다. TCP에서는 인증 줄을 먼저 보낸다. `hello`의 `min_version`과 `max_version`에는 주 버전 `1`을 쓰고 모든 프레임에 `v: 1`을 넣는다. 선택 기능은 연결마다 `hello_ok.capabilities`에서 확인한다. `reply_to`로 요청과 응답을 연결하고 모르는 필드와 이벤트 종류는 건너뛴다.
+
 ## 목차
 
+- [세션 목표](#세션-목표) · [언어와 시간대](#언어와-시간대) · [읽기 전용 질문 세션 분기](#읽기-전용-질문-세션-분기) · [저장한 메시지 직전에서 세션 분기](#저장한-메시지-직전에서-세션-분기프로토콜-128) · [할 일 항목 수정](#할-일-항목-수정프로토콜-129) · [질문 처리](#핸드셰이크에서-클라이언트가-알리는-질문-처리)
 - [자격 증명 설정](#자격-증명-설정) · [로컬 소켓 밖 노출](#로컬-소켓-밖-노출) · [내구성 런타임 API(1.14)](#내구성-런타임-api프로토콜-114)
 - [패키지 카탈로그 제어(1.26)](#패키지-카탈로그-제어프로토콜-126) · [패키지 명령(1.27)](#패키지-명령프로토콜-127) · [세션 툴 자원](#세션-툴-자원) · [핸드오프 압축](#핸드오프-압축) · [되감기 브랜치 요약](#되감기-브랜치-요약)
 - [도구 인자 복구(1.16)](#도구-인자-복구프로토콜-116) · [저하 영수증(1.17)](#저하-영수증프로토콜-117) · [메시지 전달 모드(1.18)](#메시지-전달-모드프로토콜-118) · [도구 판정(1.19)](#도구-판정프로토콜-119)
@@ -95,13 +94,24 @@ bind 값은 리터럴 주소로 해석하며 이름을 조회하지 않는다. �
 
 `runtime_command`에 명령 `goal`과 인자 `["1200", "Ship a fix"]`를 보내 선택한 세션에 목표를 연결한다. 첫 인자는 양수인 토큰 상한이다. 응답에는 저장한 목표와 표시할 메시지가 들어 있다. 이미 활성 목표가 있으면 그대로 두고 새 요청에 오류를 반환한다.
 
+## 언어와 시간대
+
+`hello_ok.capabilities`에 `runtime_commands`가 있으면 연결한 세션에 `runtime_command`를 보낸다. `args`가 비어 있으면 현재 설정을 읽는다. 값 하나만 보내면 전역 설정을 저장하고 해당 세션의 덮어쓰기를 해제한다. 세션에만 적용하려면 첫 인자로 `session`을 넣는다.
+
+| `command` | 세션에만 적용 | 전역값 다시 사용 | 전역 기본값 저장 |
+| --- | --- | --- | --- |
+| `language` | `["session","ko"]` | `["session","reset"]` | `["ko"]` |
+| `timezone` | `["session","Asia/Seoul"]` | `["session","clear"]` | `["Asia/Seoul"]` |
+
+```json
+{"v":1,"id":8,"req":"runtime_command","session_id":"s-1","command":"timezone","args":["session","Asia/Seoul"]}
+```
+
+`runtime_command_result.data`의 `setting`은 설정값이고 `effective`는 `auto`까지 해석한 값이다. `session_override`는 언어에서는 불리언이고 시간대에서는 설정 문자열 또는 `null`이다. `timezone`에 `["reset"]`을 보내면 전역 설정이 `auto`로 바뀐다. 처리 코드는 `crates/app-core/src/i18n.rs`와 `crates/app-core/src/timezone.rs`에 있다.
+
 ## 내구성 런타임 API(프로토콜 1.14)
 
-주 버전은 `1`에 머물고 부 버전이 13에서 14로 올랐다. 아래 표면은 모두 추가형이다.
-기존 요청의 바이트 표현과 응답 모양은 바뀌지 않았고, 새 요청을 보내지 않는 클라이언트는
-이전과 똑같이 동작한다.
-
-브리지는 다음 네 기능을 광고한다. 클라이언트는 무엇이든 보내기 전에 확인한다.
+프로토콜 1.14에서 추가한 네 기능은 각각 필요한 시점에 지원 여부를 확인한다.
 
 | 기능 | 게이트하는 표면 |
 | --- | --- |
@@ -600,7 +610,7 @@ swarm 프레임을 말하는 외부 생산자가 없고, 하네스 API가 그 �
 
 ## 취소 가능한 작업(프로토콜 1.22)
 
-하네스 API는 주 버전 1을 유지하고 부 버전이 21에서 22로 올라간다. 아래 내용은 모두 추가형이다.
+프로토콜 1.22에서 실행 중인 작업의 취소 기능을 추가했다.
 새 요청 네 개를 보내지 않는 클라이언트는 이전과 같은 프레임을 읽고, 이미 알던 이벤트는 모두
 그대로 해독된다.
 
@@ -696,7 +706,7 @@ id를 지정하므로, 이미 끝난 턴과 경쟁에서 진 취소가 다음 �
 - 이벤트 정의: `crates/harness-api/src/events.rs`의 `CancelTurnResult`, `ToolCallCancelResult`, `BackgroundWorkList`, `ToolCallCancelOutcome`, `BackgroundWorkItem`
 - 구현: `crates/app-core/src/server/background_work.rs`, `crates/app-core/src/server/tool_cancel.rs`, `crates/app-core/src/server/client_lifecycle.rs`
 - 능력 상수: `crates/harness-api/src/lib.rs`의 `CAPABILITY_CANCELLABLE_WORK_V1`, `crates/app-core/src/server/session_connections.rs`의 `cancellable_work_api`
-- 프로토콜 버전: `API_VERSION_MAJOR = 1`, `API_VERSION_MINOR = 22`
+- 도입 버전은 1.22다. 사용 전 `cancellable_work_v1`을 확인한다.
 
 ## 실시간 할 일 갱신(프로토콜 1.24)
 
@@ -733,7 +743,7 @@ id를 지정하므로, 이미 끝난 턴과 경쟁에서 진 취소가 다음 �
 
 | 필드 | 형식 | 뜻 |
 | --- | --- | --- |
-| `key` | 문자열 | 설정 경로. 예: `provider.stream_idle_timeout_secs` |
+| `key` | 문자열 | 설정 이름(`language`, `provider.stream_idle_timeout_secs` 등) |
 | `label` | 문자열 | 행에 보일 사람이 읽는 이름 |
 | `value` | 문자열 | 유효 값. 화면이 인쇄하는 그대로 |
 | `source` | `default`, `cli`, `file`, `env` | 값을 공급한 계층 |
@@ -743,7 +753,15 @@ id를 지정하므로, 이미 끝난 턴과 경쟁에서 진 취소가 다음 �
 
 ### 허용 목록
 
-행은 `provider.openai_reasoning_effort`, `provider.anthropic_reasoning_effort`, `provider.stream_idle_timeout_secs`, `provider.max_retries`, `tools.profile`, `tools.mcp_tools`, `tools.approval_mode`, `tools.ask_policy`, `tools.secrets_mode`, `compaction.mode`, `messages.{follow_up,steering,interrupt}_mode`다. 데몬의 표에 키를 넣는 것만이 행을 만드는 방법이고, 그 밖의 값은 보고될 수 없다.
+`crates/base/src/effective_settings.rs`의 `SPECS`에는 20개 키가 있다. 위 응답은 한 행만 보여 준다. 데몬의 설정값과 세션별 덮어쓰기는 다를 수 있다. 세션의 실제 언어와 시간대는 [런타임 명령](#언어와-시간대)으로 읽는다.
+
+| 범위 | 키 |
+| --- | --- |
+| 표시 | `language`, `timezone` |
+| 프로바이더 | `provider.openai_reasoning_effort`, `provider.anthropic_reasoning_effort`, `provider.stream_idle_timeout_secs`, `provider.max_retries` |
+| 도구 | `tools.profile`, `tools.mcp_tools`, `tools.approval_mode`, `tools.ask_policy`, `tools.secrets_mode` |
+| 대화 | `compaction.mode`, `messages.follow_up_mode`, `messages.steering_mode`, `messages.interrupt_mode` |
+| 메모리 | `memory.backend`, `sharpshooter.interval_minutes`, `mnemopi.scoping`, `hindsight.scoping`, `autolearn.enabled` |
 
 ### 동작
 
@@ -958,9 +976,13 @@ id를 지정하므로, 이미 끝난 턴과 경쟁에서 진 취소가 다음 �
 | 필드 | 타입 | 없을 때 | 뜻 |
 | --- | --- | --- | --- |
 | `supports_ask_requests` | 불리언 | `false` | 이 연결이 `ask` 도구의 질문을 그리고 답한다 |
-| `supports_permission_requests` | 불리언 | `false` | 이 연결이 `approval_pending` 프롬프트를 보여 주고 `permission_decision`으로 대화형 승인 답을 보낸다 |
+| `supports_permission_requests` | 불리언 | `false` | 이 연결이 `approval_pending` 프롬프트를 보여 주고 `permission_response`으로 대화형 승인 답을 보낸다 |
 
-브리지는 두 필드를 각각 `hello["supports_ask_requests"].as_bool().unwrap_or(false)`와 `hello["supports_permission_requests"].as_bool().unwrap_or(false)`로 읽으므로(`crates/harness-api-server/src/lib.rs`), 이 필드가 없던 클라이언트는 아무것도 알리지 않은 채로 계속 동작한다. 두 필드 모두 능력 문자열이나 프로토콜 마이너 협상이 아니며, 턴이 이 연결의 대화형 응답을 기다릴지를 정한다. 붙어 있는 연결이 `supports_ask_requests`를 알린 세션은 그 연결에서 질문을 받고 호출이 답을 기다리며, 없으면 `ask_policy`로 넘어간다(`packages/docs-site/ko/reference/safety/safety.mdx`). 마찬가지로 턴을 소유한 연결이 `supports_permission_requests`를 알리면 승인이 필요한 도구 호출은 `approval_pending`을 내보낸 뒤 모델 재시도로 바로 실패하지 않고 `permission_decision`(`allow`, `allow_always`, `deny`) 응답이 올 때까지 대기한다.
+두 필드는 연결별로 지정하며 생략하면 `false`다. 질문을 처리할 클라이언트가 없으면 `ask_policy`를 적용한다. 승인을 처리하는 클라이언트는 `approval_pending`의 `session_id`와 `request_id`를 그대로 돌려준다. `decision`은 `allow`, `allow_always`, `allow_path`, `allow_folder`, `deny` 중 하나다. 브리지가 이 요청을 데몬 내부 메시지로 변환한다(`crates/harness-api-server/src/translate.rs`).
+
+```json
+{"v":1,"id":12,"req":"permission_response","session_id":"s-1","request_id":"approval-1","decision":"deny"}
+```
 
 SDK 셋은 두 값을 연결 옵션으로 내주고, 모두 기본값을 끔으로 둔다.
 

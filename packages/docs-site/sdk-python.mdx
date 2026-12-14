@@ -9,7 +9,7 @@ capability surface as the Rust and TypeScript SDKs.
 
 ## Install
 
-Neither SDK is on PyPI yet, so install from a source checkout:
+Install the Python SDK from a source checkout until it is published on PyPI.
 
 ```sh
 cd packages/sdk/python
@@ -55,25 +55,40 @@ their own process session (`setsid`). Use it when your application embeds the
 agent as an engine; `close()` stops the daemon and removes the temporary state
 directory.
 
-`HoronAgentClient.connect()` attaches to the daemon **already running** on the
-machine. Use it for an editor plugin, a dashboard, or a hotkey tool that automates
-the user's own sessions; anything done there is visible in their terminal.
+`HoronAgentClient.connect()` requires a listening harness API bridge. Start
+`horon api-bridge` for the user’s daemon before connecting. Use this path when
+an editor or dashboard needs to work with the user’s existing sessions.
 
 ```python
-client = await HoronAgentClient.launch()
-session = await client.create_session()  # working_dir=None -> runtime default
-turn = await client.run(session["session_id"], "hello")
-print(turn.text)
+client = await HoronAgentClient.connect()
+try:
+    session = await client.create_session()
+    turn = await client.run(session["session_id"], "hello")
+    print(turn.text)
+finally:
+    await client.close()
 ```
 
 When streaming raw frames directly with `send_message`, subscribe via
 `events = client.events()` *before* calling `await client.create_session()` so
 initial session frames are not missed.
 
+## Inspect a running session
+
+Check `runtime_commands` on the connected client before calling a command. With an attached session, read the active timezone without changing the saved default.
+
+```python
+if "runtime_commands" in client.capabilities:
+    result = await client.runtime_command(session["session_id"], "timezone")
+    print(result["data"])
+```
+
+See [language and timezone](/reference/protocol/harness-api#language-and-timezone) for session overrides and [the handshake](/reference/protocol/harness-api) for capability negotiation.
+
 ## Capabilities (protocol v1.32)
 
 The Python SDK shares protocol v1.32 parity with the Rust and TypeScript SDKs
-across all fifteen advertised capabilities: `durable_runtime_v1`, `monitor_v1`,
+across the fifteen entries in the capability table: `durable_runtime_v1`, `monitor_v1`,
 `snapshot_marker_v1`, `ask_receipts_v1`, `cancellable_work_v1`,
 `background_output_v1`, `live_todo_v1`, `effective_settings_v1`,
 `package_control_v1`, `package_commands_v1`, `session_fork_at_v1`,

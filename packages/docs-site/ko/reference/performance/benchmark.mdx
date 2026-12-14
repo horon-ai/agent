@@ -12,7 +12,7 @@ horon의 성능은 세 가지 장치로 본다. 무엇을 묻는지가 서로 �
 | [구조 게이트](#구조-게이트) | 큐·버퍼·자원이 여전히 상한 안에 있는가 | `dev`·`main` PR과 push | 카운터가 경계를 넘음 | CI 결과 |
 | [A/B 측정](#a/b-측정) | 이 변경이 실제로 얼마나 줄였는가 | 성능 변경을 할 때 손으로 | 실행기가 판정 | PR 본문, `RESULTS.md` |
 
-측정 결과와 그 한계는 [`RESULTS.ko.md`](/ko/reference/performance/results)에 있다.
+측정 결과와 그 한계는 [`results.mdx`](/ko/reference/performance/results)에 있다.
 
 ## 벤치마크
 
@@ -540,7 +540,7 @@ gh workflow run benchmark.yml --ref <branch> -f os=all -f suites=compare \
 
 **하지 않는 최적화.**
 
-- 원본(이벤트 로그, 블롭, 로컬 상태 파일, 런타임 저널)의 flush를 빼서 빨라지는 것. 예외는 충돌 뒤에도 잃는 것이 없음을 테스트로 증명한 경우뿐이다(`.catalog.dirty` 표식, [`../protocol/SESSION_STORE.ko.md`](/ko/reference/protocol/session-store)).
+- 원본(이벤트 로그, 블롭, 로컬 상태 파일, 런타임 저널)의 flush를 빼서 빨라지는 것. 예외는 충돌 뒤에도 잃는 것이 없음을 테스트로 증명한 경우뿐이다(`.catalog.dirty` 표식, [`session-store.mdx`](/ko/reference/protocol/session-store)).
 - 검증 생략, 기본값 약화, 기능 제거로 얻는 속도.
 - 벤치를 알아채는 분기, horon에 유리하게 바꾼 픽스처나 가짜 모델.
 

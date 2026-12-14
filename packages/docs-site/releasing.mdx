@@ -3,8 +3,8 @@ title: Packages and releases
 description: How the repository publishes the CLI, the TypeScript SDK and the Python SDK, how versions are chosen, and how a tag becomes a published release.
 ---
 
-The repository publishes three distribution sets from one release. The npm CLI
-and the TypeScript SDK ship at the release tag's version; the Python SDK carries
+The CLI and TypeScript SDK publishing workflows use the release tag version.
+The Python SDK carries
 its own version in `packages/sdk/python/pyproject.toml`. Sources live under
 `packages/`.
 
@@ -81,8 +81,9 @@ push to `main` succeeds, `release-tag.yml` asks `scripts/release/next_version.py
 for the next tag, creates it on that exact commit and calls `release.yml`. A tag
 pushed by hand triggers `release.yml` directly and goes through the same checks.
 Setting the repository variable `RELEASE_AUTO` to `false` stops automatic
-tagging, and a manual run of `release-tag.yml` only reports the tag it would
-create.
+tagging. A manual `release-tag.yml` run previews the tag by default. Supplying
+`republish_container` instead rebuilds and **pushes** the image for an existing
+release without changing its tag or assets.
 
 Every release starts as a draft. Its notes are rendered from the commit subjects
 since the previous tag, grouped by conventional-commit prefix and ended with the
@@ -98,11 +99,15 @@ and Windows, the agent archive for FreeBSD, `SHA256SUMS`, and a
 Prerelease tags use a hyphenated suffix (`vMAJOR.MINOR.PATCH-<prerelease>`, such
 as `v0.2.0-alpha.1`). `scripts/release/next_version.py` ignores suffixed tags so
 `release-tag.yml` never creates one automatically. An operator creates a draft
-GitHub prerelease and dispatches `release.yml`, which publishes it as a GitHub
-prerelease, publishes `@horon-ai/horon` (and `@horon-ai/agent-sdk` when enabled)
-under an npm dist-tag taken from the first prerelease identifier (`alpha` for
-`v0.2.0-alpha.1`, leaving `latest` unchanged), and skips moving the container
-`:latest` tag.
+GitHub prerelease and dispatches `release.yml`. It publishes the GitHub
+prerelease and dispatches the CLI publisher. The CLI uses the first prerelease
+identifier as its npm dist-tag (`alpha` for `v0.2.0-alpha.1`), leaving `latest`
+unchanged. The container `:latest` tag stays in place too.
+
+The TypeScript SDK has a separate trigger. Its automatic path follows a
+successful automatic `Release Tag` run on `main`. For a manually released
+prerelease, `publish-typescript-sdk.yml` requires its own dispatch with the
+public `release_tag`. Manual runs default to `dry_run: true`.
 
 ## Release flow
 
@@ -116,6 +121,5 @@ under an npm dist-tag taken from the first prerelease identifier (`alpha` for
    on `windows-latest` and Windows ARM64 on `windows-11-arm`, and FreeBSD x86_64
    inside a FreeBSD 15.1 VM. A failed platform leaves the release in draft.
 4. The container image is published from the finished, verified Linux assets.
-5. Package publishing is gated behind `NPM_PUBLISH` and runs only from the tag
-   workflow, never from a pull request. The Python SDK is dispatched separately
-   with its own version.
+5. `NPM_PUBLISH` gates the CLI. `SDK_NPM_PUBLISH` separately gates automatic
+   TypeScript SDK publishing. The Python SDK has its own manual workflow and version.

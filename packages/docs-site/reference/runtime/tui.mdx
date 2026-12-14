@@ -539,7 +539,8 @@ The child-task panel shows up to three `task` children. A row shows the name and
 | `/resume [id]` | Replay a stored session, or pick one from the list |
 | `/retry` | Continue the latest eligible failed turn in the attached session |
 | `/settings` | Open the settings screen |
-| `/timezone [value]` | Pick or set the active IANA timezone (`auto` detects device timezone; alias `/tz`) |
+| `/language [value]` | Open the picker, check `status`, or save `auto`, `en`, `ko`, `jp`, `zh` or `es` for both the UI and daemon responses. |
+| `/timezone [value]` | Alias `/tz`. Open the picker or check `status`. Use `session Asia/Seoul` for this daemon session only, `session clear` to inherit the global value, or `reset` to save `auto` globally. |
 | `/side <question>` | Ask a separate read-only session a question |
 | `/skills` | List the skills the harness reports, and put one in the draft |
 | `/stats` | Show the attached session's recorded token usage |

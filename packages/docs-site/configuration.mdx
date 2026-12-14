@@ -6,10 +6,29 @@ description: Provider profiles, model roles and the settings whose defaults are 
 The configuration file is `~/.horon/config.toml` (`<home>/config.toml` when
 `HORON_HOME` is set). Run `horon config check [--json]` to validate it before
 launch: it applies a one-time migration from legacy `swarm_spawn_mode` values
-and exits `1` on malformed TOML, unknown TOML keys, or an unknown `[provider]
+and exits `1` on malformed TOML, unknown TOML keys, an invalid language or timezone, or an unknown `[provider]
 default_provider`. Use `horon config show [--json]` to inspect the effective
 configuration, `horon config get <key>` to read one allow-listed effective key,
 and `horon config set memory.backend <kind>` to persist the memory backend.
+
+## Language and timezone
+
+Set both defaults in `config.toml` or save them with `horon config set language ko` and `horon config set timezone Asia/Seoul`.
+
+```toml
+[display]
+language = "ko"
+timezone = "Asia/Seoul"
+```
+
+| Setting | Values | One launch |
+| --- | --- | --- |
+| `language` | `auto` follows the host locale and falls back to `en`. Choose `en`, `ko`, `jp`, `zh` or `es`. `ja` maps to `jp` and `cn` to `zh`. | `--language` overrides `HORON_AGENT_LANGUAGE` |
+| `timezone` | `auto` follows the host timezone and falls back to `UTC`. Use an IANA name for local display and scheduling. Stored and wire timestamps stay in UTC. | `--timezone` or `--tz` overrides `HORON_AGENT_TIMEZONE` |
+
+Both settings default to `auto`. A valid environment value overrides the file. If a `[display]` key is missing or `auto`, Horon checks the top-level key before using host detection. Keep just one copy of each setting.
+
+Check the result with `horon config get language` and `horon config get timezone`. In the [terminal client](/reference/runtime/tui), `/language status` and `/tz status` show the active choices. SDK clients can [override one session](/reference/protocol/harness-api#language-and-timezone).
 
 ## Provider profiles
 
@@ -121,7 +140,7 @@ image = "my-image-model"
 | `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |
 | `[features] effort_keywords` | `true` | `false` |
 | `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
-| `[agents] swarm_delegation` | `auto` | `eager`, `off`; `HORON_AGENT_SWARM_DELEGATION` overrides it per process |
+| `[agents] swarm_delegation` | `auto` suggests `task` for independent work | `eager` suggests it more often. `off` omits the advice. Tool permissions stay unchanged. `HORON_AGENT_SWARM_DELEGATION` overrides it per process. |
 | `[agents] task_max_concurrency`, `task_max_runtime_secs` | `32`, `0` (no deadline) | `0` removes concurrency limit; positive seconds sets per-child timeout |
 | `[prewalk] enabled` | `false` | `true`, which then requires `into` |
 | `[storage] sync` | `full` | `fast` |

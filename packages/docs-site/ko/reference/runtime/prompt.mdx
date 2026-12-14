@@ -281,7 +281,7 @@ agents: ["main", "sub"]
 
 ### 규칙 읽기와 글롭 첨부
 
-- 모델은 `read` 도구로 `rule://<이름>`을 읽어 활성 규칙 본문을 필요할 때 불러온다([`TOOLS.ko.md`](/ko/reference/runtime/tools) 참고).
+- 모델은 `read` 도구로 `rule://<이름>`을 읽어 활성 규칙 본문을 필요할 때 불러온다([`tools.mdx`](/ko/reference/runtime/tools) 참고).
 - `read`, `edit`, `write`, `apply_patch`가 작업 폴더 안 파일을 다룰 때 작업 폴더 기준 상대 경로가 조건부 규칙의 `globs`와 맞으면 `nested_agents::inject_rules_for_path`가 세션당 한 번 `<project-rule path="rule://<이름>">` 블록을 결과에 덧붙인다(규칙당 최대 16 KiB, 호출당 최대 32 KiB, 추적 세션 최대 64개). 상시 적용 규칙과 그 세션에서 이미 `read rule://<이름>`으로 읽은 규칙은 건너뛰어 본문이 중복 주입되지 않는다.
 
 ## 스킬
@@ -324,7 +324,7 @@ agents: ["main", "sub"]
 
 ### 스킬 읽기와 호출
 
-- 모델은 `read`로 `skill://<이름>`을 읽어 본문을 받는다. 결과 맨 위에 `## Skill: <이름>`과 스킬 폴더(`Base directory`)가 붙는다. `skill://<이름>/<경로>`는 그 폴더 안의 파일을 읽는다. 자세한 규칙은 [`TOOLS.ko.md`](/ko/reference/runtime/tools)의 "스킬 읽기" 절에 있다.
+- 모델은 `read`로 `skill://<이름>`을 읽어 본문을 받는다. 결과 맨 위에 `## Skill: <이름>`과 스킬 폴더(`Base directory`)가 붙는다. `skill://<이름>/<경로>`는 그 폴더 안의 파일을 읽는다. 자세한 규칙은 [`tools.mdx`](/ko/reference/runtime/tools)의 "스킬 읽기" 절에 있다.
 - 사용자는 `/<이름> 할 일`이나 `/skill:<이름> 할 일`로 스킬을 부른다. `/skill:` 뒤에는 등록된 이름만 맞고, 첫 토큰이 파일 경로처럼 생겼으면(점이나 역슬래시가 있으면) 등록된 이름과 같아도 호출로 보지 않는다. 터미널에 끌어다 놓은 `/tmp/x.png` 같은 입력을 지키려는 것이다.
 - 목록이 48 KiB를 넘으면 설명을 먼저 빼고, 그래도 넘치면 이름 목록을 자르고 빠진 개수를 적는다. 빠진 스킬도 `skill://`과 `/skill:`로 그대로 쓸 수 있다.
 

@@ -63,6 +63,7 @@
 | Language | `/language [auto\|en\|ko\|jp\|zh\|es]` (switches UI and agent responses immediately; aliases `ja -> jp`, `cn -> zh`; `auto` detects OS locale with `en` fallback) |
 | Help | `/help [command]`, `/settings` |
 | Timezone | `/timezone [auto\|<IANA>\|status\|reset]` (alias `/tz`; bare opens the searchable picker; syncs with the daemon immediately) |
+| Change only the daemon session | `/tz session Asia/Seoul` to override, `/tz session clear` to use the global setting again. `/tz reset` saves `auto` globally. |
 | Leave | `/quit`, `/exit` |
 
 A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills: each one taken from the popup becomes a `✦ name` block on the first line, and `/skill:` typed anywhere in the draft opens the skill list. `/skill:a /skill:b <task>` reads both skills.

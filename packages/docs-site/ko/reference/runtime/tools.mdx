@@ -7,7 +7,7 @@ description: "도구 로딩 단계, 효과와 승인 등급, 편집 안전 장�
 
 ## 도구 발견과 지연 로딩
 
-`full` 프로필은 내장 도구를 모두 노출하지만 코어 밖 도구의 스키마를 요청의 캐시 접두사에 넣지 않는다. 기본 `core` 프로필도 내장 도구에 모두 닿는다. 자주 쓰는 열두 도구와 `toolbox`는 스키마와 함께 보내고, 나머지는 시스템 프롬프트의 색인에 이름만 적는다. `LoadMode` 세 단계가 각 도구를 즉시 보낼지, 지연할지, 뺄지 정하고 `toolbox`가 지연되거나 색인에만 있는 도구에 닿는 창구다. 이 문서는 현재 트리의 동작을 설명한다. 목록 모드 `core` 세션의 즉시 스키마와 정적 프롬프트는 구조 게이트의 `prefix`와 `prompt` 행이 잰다([`../performance/BENCHMARK.ko.md`](/ko/reference/performance/benchmark)).
+`full` 프로필은 내장 도구를 모두 노출하지만 코어 밖 도구의 스키마를 요청의 캐시 접두사에 넣지 않는다. 기본 `core` 프로필도 내장 도구에 모두 닿는다. 자주 쓰는 열두 도구와 `toolbox`는 스키마와 함께 보내고, 나머지는 시스템 프롬프트의 색인에 이름만 적는다. `LoadMode` 세 단계가 각 도구를 즉시 보낼지, 지연할지, 뺄지 정하고 `toolbox`가 지연되거나 색인에만 있는 도구에 닿는 창구다. 이 문서는 현재 트리의 동작을 설명한다. 목록 모드 `core` 세션의 즉시 스키마와 정적 프롬프트는 구조 게이트의 `prefix`와 `prompt` 행이 잰다([`benchmark.mdx`](/ko/reference/performance/benchmark)).
 
 ### 세 단계
 
@@ -35,13 +35,13 @@ memory = "essential"
 - 기본 표면은 열려 있다. `CORE_TOOLS`는 예전부터 닿던 열여덟 도구이고, `CORE_DISCOVERABLE_TOOLS`가 이 빌드가 만드는 나머지 내장 도구를 모두 더한다 (`config.rs` `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`). `core` 허용 목록은 이 두 목록과 `toolbox`이고, `irc`, `checkpoint`, `rewind`는 각자의 스위치로 합류한다. 도구마다 등록 스위치, `[tools] disabled`, `[tools.load_mode]`가 그대로 적용되므로 어느 하나만 따로 뺄 수 있다.
 - `core` 세션이 목록 모드가 되는 조건은 셋이다. 프로필이 손대지 않은 기본 `core`이고, 허용 목록이 명시되지 않았고, `toolbox`가 닿을 수 있어야 한다 (`crates/app-core/src/agent.rs` `build_base`, `config.rs` `ToolConfig::toolbox_reachable`). 이 세션은 열두 도구와 `toolbox`만 스키마와 함께 보낸다. 닿을 수 있는 나머지 도구는 모두 `discoverable`이 되어 색인에 이름만 올리며, 스위치가 켜진 `irc`, `checkpoint`, `rewind`도 여기에 든다 (`config.rs` `ToolLoadTiers::tier`).
 - `eval`은 조건부로 즉시 보내는 유일한 도구다. 목록 모드 `core` 세션은 절대 경로인 `PATH` 항목에 Python 인터프리터가 있을 때만 스키마를 보낸다 (`crates/app-core/src/agent.rs` `build_base`, `crates/app-core/src/tool/eval.rs` `interpreter_on_path`). `PATH` 검사는 메타데이터만 읽고 프로세스를 띄우지 않으며 프로세스가 살아 있는 동안 한 번만 한다. 인터프리터가 없으면 `eval`은 색인에 남고, 실행한 셀은 Python 3.10 이상이 없다고 알린다.
-- 목록 모드가 아닌 세션은 허용된 도구를 모두 `essential`로 보낸다. `acp`, `minimal`/`lite`, `none`, 명시적 `enabled` 목록, SDK `enabled` 목록, `new_with_session`에 넘긴 허용 목록이 여기에 든다. 이 세션들의 도구 목록은 바뀌지 않았고 색인도 없다. 목록 모드의 `core` 세션에 SDK `enabled`가 붙으면 클라이언트가 도구를 정확히 지정한 것이므로 목록 모드가 꺼지고 지정한 도구가 모두 즉시 실린다 (`crates/app-core/src/agent/turn_execution.rs` `apply_builtin_load_tiers`).
+- `acp`, `minimal`/`lite`, `none`, 명시적 `[tools] enabled` 목록, `new_with_session`에 넘긴 허용 목록은 허용된 도구를 즉시 보내고 색인을 생략한다. SDK의 `enabled` 목록은 `core`의 목록 모드를 끄지만 `full`에서는 비핵심 도구의 지연 로딩을 유지한다(`crates/app-core/src/agent/turn_execution.rs`의 `apply_builtin_load_tiers`).
 - `mcp_search`와 `mcp_call`은 기본적으로 즉시 보낸다 (`config.rs:736` `ALWAYS_EAGER_TOOLS`). 이 둘이 MCP 스키마를 발견하는 통로라서 네이티브 지연 경로에서는 그대로 즉시 보낸다. 네이티브 지연 로딩이 없는 프로바이더에서는 목록 모드 `core` 세션이 첫 도구 목록을 확정할 때 활성 MCP 서버가 하나도 설정되어 있지 않으면, 두 도구는 즉시 보내지 않고 색인에 올라 `toolbox`로 부른다. 서버가 하나라도 있으면 지금처럼 즉시 보낸다. 이 판단도 세션 중에 바뀌지 않는다. 네이티브 프로바이더로 확정된 세션은 동결된 색인에 두 도구가 없으므로, 나중에 네이티브가 아닌 프로바이더로 바꿔도 두 도구는 즉시 실린 채로 남는다(색인에 없는 이름을 안내하지 않기 위해서다). `mcp list`와 연결 결과 문구, 새 MCP 도구 공지가 32개를 넘겨 나머지를 줄여 알리는 끝 문장은 두 도구가 색인에 오른 세션에서만 `toolbox`를 가리키고, 그 밖에는 직접 호출을 안내한다 (`turn_execution.rs:598` `freeze_mcp_surface`, `turn_execution.rs:631` `mcp_surface_listed`). `mcp_tools = "eager"`이면 서버별 정의가 실리므로 이 규칙은 적용되지 않는다.
 - `toolbox`는 언제나 `essential`이다. 명시적 `discoverable` 항목은 `essential`로 바뀌고, `off` 항목은 도구를 뺀다 (`config.rs:764` `ToolLoadTiers::tier`).
-- 지연 기본값은 명시적 `full` 프로필에 허용 목록이 없을 때만 켜진다. `acp`, `minimal`/`lite`, `none`, 명시적 `enabled` 목록, 프로필 미설정은 통과한 도구를 즉시 보낸다 (`config.rs:1066` `ToolConfig::load_tiers`).
+- 프로필을 생략하면 일반 세션은 `core`의 목록 모드 조건을 적용한다. `horon acp`는 `[acp] tool_profile`을 따르며 기본값은 `acp`다.
 - 세션은 시작할 때 단계를 한 번 확정한다. 설정을 다시 읽어도 세션 중간에 도구가 즉시 집합과 지연 집합 사이를 옮기지 않는다.
 
-`irc`는 에이전트끼리 주고받는 메시지 통로다. 기본값인 `[tools] irc = true`이면 `core` 프로필의 목록에 들어가고, 허용 목록이 없는 `full` 세션에는 원래부터 보인다. `acp`, `minimal`, `none`, 명시 `enabled` 목록은 적힌 그대로 유지되므로 `irc`를 이름으로 적어야 닿는다. `[tools] irc = false`이면 `core` 목록에서 빠지고, `full`에 남은 등록은 실행을 거부한다. 메일박스 동작과 설정은 [`IRC.ko.md`](/ko/reference/runtime/irc)에 있다.
+`irc`는 에이전트끼리 주고받는 메시지 통로다. 기본값인 `[tools] irc = true`이면 `core` 프로필의 목록에 들어가고, 허용 목록이 없는 `full` 세션에는 원래부터 보인다. `acp`, `minimal`, `none`, 명시 `enabled` 목록은 적힌 그대로 유지되므로 `irc`를 이름으로 적어야 닿는다. `[tools] irc = false`이면 `core` 목록에서 빠지고, `full`에 남은 등록은 실행을 거부한다. 메일박스 동작과 설정은 [`irc.mdx`](/ko/reference/runtime/irc)에 있다.
 
 #### 즉시 보내도록 되돌리기
 
@@ -562,7 +562,7 @@ config 하위 디렉터리 규칙 본문
 
 ## 스킬 읽기
 
-스킬이 어디서 오는지, 이름이 겹칠 때 어떻게 되는지는 [`PROMPT.ko.md`](/ko/reference/runtime/prompt)의 "스킬" 절에 있다. 이 절은 도구가 스킬을 읽는 방법만 다룬다.
+스킬이 어디서 오는지, 이름이 겹칠 때 어떻게 되는지는 [`prompt.mdx`](/ko/reference/runtime/prompt)의 "스킬" 절에 있다. 이 절은 도구가 스킬을 읽는 방법만 다룬다.
 
 ### `read skill://`
 
@@ -574,7 +574,7 @@ config 하위 디렉터리 규칙 본문
 
 ### `read rule://`
 
-- `rule://<이름>`은 현재 세션의 작업 폴더와 역할(`main` 또는 `sub`)에 해당하는 활성 네이티브 마크다운 규칙 본문을 돌려준다(`RuleRegistry::load_for_session`, [`PROMPT.ko.md`](/ko/reference/runtime/prompt)의 "규칙" 절 참고). 결과는 `## Rule: <이름>`, `Source: <경로>` 두 줄로 시작하고 앞머리는 빠진다.
+- `rule://<이름>`은 현재 세션의 작업 폴더와 역할(`main` 또는 `sub`)에 해당하는 활성 네이티브 마크다운 규칙 본문을 돌려준다(`RuleRegistry::load_for_session`, [`prompt.mdx`](/ko/reference/runtime/prompt)의 "규칙" 절 참고). 결과는 `## Rule: <이름>`, `Source: <경로>` 두 줄로 시작하고 앞머리는 빠진다.
 - 선택자나 범위 인자가 없으면 `read rule://<이름>`은 줄 번호 없이 본문 전체를 돌려준다(256 KiB 읽기 한도 안의 `:raw` 표시). 줄 선택자(`rule://rust-style:1-20`)나 `start_line`·`end_line`·`offset`·`limit`을 주면 일반 파일 읽기처럼 줄 번호를 붙여 나눠 읽는다.
 - `rule://`은 `<이름>`만 받는다. `/`, `\`, `..`이 들어간 주소는 `rule:// does not accept subpaths: <참조>; use rule://<name>` 오류를 내고 빈 이름은 `rule:// needs a rule name, as in rule://<name>` 오류를 낸다. 없거나 비활성인 규칙은 `rule:// names no active rule: <이름>. Available: <이름들>`(정렬한 활성 이름 앞 40개, `--no-rules`처럼 활성 규칙이 하나도 없으면 `No rules are active.`) 오류를 돌려준다.
 - `rule://<이름>`을 읽으면 세션 규칙 주입 캐시에 `rule://<이름>`이 기록된다(`nested_agents::mark_rule_injected`). 이 캐시는 `read`, `edit`, `write`, `apply_patch`가 파일 글롭 매칭 시 덧붙이는 `<project-rule path="rule://<이름>">`와 같은 64개 세션 중복 방지 표를 쓰므로 먼저 읽은 규칙은 같은 세션에서 나중에 매칭 파일을 건드려도 본문이 다시 붙지 않는다.

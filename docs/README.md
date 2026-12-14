@@ -17,7 +17,7 @@ The developer reference (internal design, CI, benchmarks, crate layout) lives on
 | [overview.md](overview.md) | You need the shape of Horon: modes, binaries, daemon, sessions |
 | [install.md](install.md) | Installing, updating, reinstalling, or running on a server |
 | [cli.md](cli.md) | Looking for a subcommand or a flag |
-| [configuration.md](configuration.md) | Editing `config.toml`, data directories, environment variables, defaults |
+| [configuration.md](configuration.md) | Validate `config.toml`, set language and timezone, find data directories and environment overrides |
 | [providers.md](providers.md) | Connecting a model endpoint, keys, model roles, presets, model errors |
 | [tools.md](tools.md) | Which tools exist, how a session loads them, `toolbox` |
 | [editing.md](editing.md) | Changing files: `read`, `write`, `edit`, `apply_patch`, hashline and AST edits, undo |
@@ -33,11 +33,11 @@ The developer reference (internal design, CI, benchmarks, crate layout) lives on
 | [tui.md](tui.md) | The terminal client: keys, slash commands, scrolling, selection, status line |
 | [safety.md](safety.md) | Approvals, plan mode, destructive commands, secrets, workspace trust |
 | [swarm.md](swarm.md) | Choosing task subagents or explicit swarm orchestration |
-| [irc.md](irc.md) | Messaging between agents in one daemon |
+| [irc.md](irc.md) | Exchange messages with live `task` children in `run` or contact sessions in a daemon |
 | [hooks.md](hooks.md) | Running your own commands on agent events |
 | [packages.md](packages.md) | Installing or writing Rust extension and plugin packages |
 | [editors.md](editors.md) | Using Horon from an editor over ACP |
 | [rpc.md](rpc.md) | Driving Horon from a host program over stdio JSONL |
-| [harness-api.md](harness-api.md) | The SDKs, `api-bridge`, and remote API credentials |
+| [harness-api.md](harness-api.md) | Connect SDKs to `api-bridge`, authenticate TCP clients, change one session’s settings |
 | [hosting.md](hosting.md) | Running one Horon per customer in a container |
 | [troubleshooting.md](troubleshooting.md) | An error message or a stuck session |

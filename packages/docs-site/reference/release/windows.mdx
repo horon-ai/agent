@@ -36,7 +36,7 @@ The install script proceeds in this order:
 4. Hand the downloaded asset directory and version to `horon install-release --assets <directory> --agent-version <version>`. The executable verifies the assets again and creates the immutable version directory, `stable`, `current` and the launcher links under `%LOCALAPPDATA%\horon-agent`.
 5. Add `%LOCALAPPDATA%\horon-agent\bin` to the user `PATH`.
 
-The install script never unpacks the release archive itself. `install-release` in step 4 handles verification and channel activation on one path, and a failure leaves the previous installation in place. Flags and verification rules are in [`INSTALL.md`](/reference/release/install).
+The install script never unpacks the release archive itself. `install-release` in step 4 handles verification and channel activation on one path, and a failure leaves the previous installation in place. Flags and verification rules are in [`install.mdx`](/reference/release/install).
 
 Installing Alacritty is optional and no longer happens automatically. To request it explicitly, run:
 

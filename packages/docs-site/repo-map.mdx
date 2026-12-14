@@ -13,54 +13,55 @@ description: Where each part of horon-agent lives in the repository and which do
 | `packages/sdk/typescript` | `@horon-ai/agent-sdk` |
 | `packages/sdk/python` | `horon-agent-sdk` |
 | `packages/npm/horon` | `@horon-ai/horon` launcher |
+| `packages/magpie-plugins/` | [Magpie integration](/reference/provider/integrations) and the Horon agent plugin |
 | `packages/docs-site` | This documentation site (Mintlify) |
 | `scripts/` | CI gates, release and install scripts, benchmarks |
 | `tests/` | Workspace-level integration tests |
 
 ## Documents in the repository
 
-| Topic | Document |
-| --- | --- |
-| Server, sessions, sockets | `packages/docs-site/reference/architecture/server.mdx` |
-| Crate ownership, platform adapters, TLS trust | `packages/docs-site/reference/architecture/crates.mdx` |
-| Hosted tenant deployment modes and gates | `packages/docs-site/reference/architecture/hosting.mdx` |
-| Architecture and flow diagrams | `packages/docs-site/reference/diagram/index.mdx` |
-| ACP v1 and v2 | `packages/docs-site/reference/protocol/acp.mdx` |
-| Harness API credential setup and surface | `packages/docs-site/reference/protocol/harness-api.mdx` |
-| Collaborative shared sessions | `packages/docs-site/reference/protocol/collaboration.mdx` |
-| Stdio JSONL RPC adapter | `packages/docs-site/reference/protocol/rpc.mdx` |
-| Session sharing | `packages/docs-site/reference/protocol/sharing.mdx` |
-| Session event storage | `packages/docs-site/reference/protocol/session-store.mdx` |
-| Tool loading, effect tiers, edit safety | `packages/docs-site/reference/runtime/tools.mdx` |
-| Tool scheduling and loop prevention | `packages/docs-site/reference/runtime/tool-scheduling.mdx` |
-| Turn recovery, mid-run insert, `--resume` | `packages/docs-site/reference/runtime/turns.mdx` |
-| Inter-agent IRC mailbox | `packages/docs-site/reference/runtime/irc.mdx` |
-| Pluggable memory backends (`off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki`), the markdown wiki store, and user volume lifecycle | `packages/docs-site/reference/runtime/memory.mdx` |
-| User-installed Rust extensions and plugins | `packages/docs-site/reference/runtime/packages.mdx` |
-| Hook lifecycle events | `packages/docs-site/reference/runtime/hooks.mdx` |
-| Pre-edit diagnostics | `packages/docs-site/reference/runtime/edit-diagnostics.mdx` |
-| Swarm dependency task graph | `packages/docs-site/reference/runtime/swarm-task-graph.mdx` |
-| TUI mode (`horon-tui`) | `packages/docs-site/reference/runtime/tui.mdx` |
-| System prompt composition | `packages/docs-site/reference/runtime/prompt.mdx` |
-| Provider profiles and model roles | `packages/docs-site/reference/provider/model.mdx` |
-| Remote MCP, custom web search, image route | `packages/docs-site/reference/provider/integrations.mdx` |
-| Provider diagnostics, local helpers, sampling, quota, vision | `packages/docs-site/reference/provider/diagnostics.mdx`, `local-helpers.mdx`, `sampling.mdx`, `quota-fallback.mdx`, `vision-policy.mdx` |
-| Safety, approvals, unattended runs | `packages/docs-site/reference/safety/safety.mdx` |
-| Workspace trust, crash bundles | `packages/docs-site/reference/safety/security.mdx` |
-| Benchmarks and the measurement standard | `packages/docs-site/reference/performance/benchmark.mdx` |
-| Eval and memory limits | `packages/docs-site/reference/performance/eval.mdx`, `memory.mdx` |
-| Measured results | `packages/docs-site/reference/performance/results.mdx` |
-| Release assets and installation | `packages/docs-site/reference/release/install.mdx` |
-| npm packages | `packages/docs-site/reference/release/npm.mdx` |
-| Windows build and signing | `packages/docs-site/reference/release/windows.mdx` |
+Paths below are relative to `packages/docs-site/reference/`.
 
-`docs/*.md` is English-only and compiled into `horon-agent`. Root `README.md`
-and `PHILOSOPHY.md` pair with `README.ko.md` and `PHILOSOPHY.ko.md`. Developer
-reference pages live as English/Korean pairs under
-`packages/docs-site/reference/<area>/<page>.mdx` and
-`packages/docs-site/ko/reference/<area>/<page>.mdx`; `scripts/ci/sync_docs_site.py`
-generates `philosophy` and `reference/sdk/*` from `PHILOSOPHY*.md` and the SDK
-and npm `README.md` files.
+| Topic | Reference page |
+| --- | --- |
+| Server, sessions, sockets | [`architecture/server.mdx`](/reference/architecture/server) |
+| Crate ownership, platform adapters, TLS trust | [`architecture/crates.mdx`](/reference/architecture/crates) |
+| Hosted tenant deployment modes and gates | [`architecture/hosting.mdx`](/reference/architecture/hosting) |
+| Architecture and flow diagrams | [`diagram/index.mdx`](/reference/diagram/index) |
+| ACP v1 and v2 | [`protocol/acp.mdx`](/reference/protocol/acp) |
+| Harness API credential setup and surface | [`protocol/harness-api.mdx`](/reference/protocol/harness-api) |
+| Collaborative shared sessions | [`protocol/collaboration.mdx`](/reference/protocol/collaboration) |
+| Stdio JSONL RPC adapter | [`protocol/rpc.mdx`](/reference/protocol/rpc) |
+| Session sharing | [`protocol/sharing.mdx`](/reference/protocol/sharing) |
+| Session event storage | [`protocol/session-store.mdx`](/reference/protocol/session-store) |
+| Tool loading, effect tiers, edit safety | [`runtime/tools.mdx`](/reference/runtime/tools) |
+| Tool scheduling and loop prevention | [`runtime/tool-scheduling.mdx`](/reference/runtime/tool-scheduling) |
+| Turn recovery, mid-run insert, `--resume` | [`runtime/turns.mdx`](/reference/runtime/turns) |
+| Inter-agent IRC mailbox | [`runtime/irc.mdx`](/reference/runtime/irc) |
+| Pluggable memory backends (`off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki`), the markdown wiki store, and user volume lifecycle | [`runtime/memory.mdx`](/reference/runtime/memory) |
+| User-installed Rust extensions and plugins | [`runtime/packages.mdx`](/reference/runtime/packages) |
+| Hook lifecycle events | [`runtime/hooks.mdx`](/reference/runtime/hooks) |
+| Pre-edit diagnostics | [`runtime/edit-diagnostics.mdx`](/reference/runtime/edit-diagnostics) |
+| Swarm dependency task graph | [`runtime/swarm-task-graph.mdx`](/reference/runtime/swarm-task-graph) |
+| TUI mode (`horon-tui`) | [`runtime/tui.mdx`](/reference/runtime/tui) |
+| System prompt composition | [`runtime/prompt.mdx`](/reference/runtime/prompt) |
+| Provider profiles and model roles | [`provider/model.mdx`](/reference/provider/model) |
+| Remote MCP, custom web search, image route | [`provider/integrations.mdx`](/reference/provider/integrations) |
+| Provider diagnostics, local helpers, sampling, quota, vision | [`provider/diagnostics.mdx`](/reference/provider/diagnostics), [`provider/local-helpers.mdx`](/reference/provider/local-helpers), [`provider/sampling.mdx`](/reference/provider/sampling), [`provider/quota-fallback.mdx`](/reference/provider/quota-fallback), [`provider/vision-policy.mdx`](/reference/provider/vision-policy) |
+| Safety, approvals, unattended runs | [`safety/safety.mdx`](/reference/safety/safety) |
+| Workspace trust, crash bundles | [`safety/security.mdx`](/reference/safety/security) |
+| Benchmarks and the measurement standard | [`performance/benchmark.mdx`](/reference/performance/benchmark) |
+| Eval and memory limits | [`performance/eval.mdx`](/reference/performance/eval), [`performance/memory.mdx`](/reference/performance/memory) |
+| Measured results | [`performance/results.mdx`](/reference/performance/results) |
+| Release assets and installation | [`release/install.mdx`](/reference/release/install) |
+| npm packages | [`release/npm.mdx`](/reference/release/npm) |
+| Windows build and signing | [`release/windows.mdx`](/reference/release/windows) |
+
+`docs/*.md` is English-only and compiled into `horon-agent`. The root
+`README.md`, `PHILOSOPHY.md` and `AGENTS.md` have Korean mirrors. The
+[reference index](/reference/index) distinguishes paired pages from the
+English-only SDK and npm pages. Edit their source READMEs and run
+`python3 scripts/ci/sync_docs_site.py` to regenerate them.
 
 ## Checks
 

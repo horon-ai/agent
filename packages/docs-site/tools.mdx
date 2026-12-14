@@ -5,22 +5,16 @@ description: The open default tool surface, three loading tiers, deferred loadin
 
 ## The core tool set
 
-The default `core` profile reaches every built-in tool. Its allow-list is the
-eighteen `CORE_TOOLS` (`bash`, `read`, `write`, `edit`, `replace`,
-`apply_patch`, `agentgrep`, `ls`, `webfetch`, `web_search`, `manage_skill`,
-`mcp`, `monitor`, `undo`, `ask`, `todo`, `session_search`, `swarm`) plus
-`CORE_DISCOVERABLE_TOOLS` (`eval`, `wait`, `task`, `batch`, `memory`, `goal`, `lsp`,
-`ast_grep`, `ast_edit`, `redo`, `context_notes`, `codemode`, `horon`,
-`generate_image`, `conversation_search`, `new_context`, and the rest) plus `toolbox`; `irc`, `checkpoint` and `rewind` join through
-their switches. A switch set to `false` removes its tool.
+In a default `core` root session, these twelve tools have direct schemas:
+`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`,
+`task`, `wait`, `web_search` and `webfetch`. The session also sends `toolbox`
+and adds `eval` when it finds Python on `PATH` (cells require Python 3.10+).
+MCP discovery depends on the provider and configured servers.
 
-Twelve of them are sent eagerly with schemas in every session (`read`, `write`,
-`edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `task`, `wait`,
-`web_search`, `webfetch`), plus `toolbox` (always eager in `core` and `full`),
-and `eval` joins them when a Python 3.10+ interpreter is on `PATH`,
-because sessions call them often. Every other tool is named in a system-prompt
-index and reached through `toolbox`, which keeps the first request small and
-leaves the prompt cache stable when a tool is added or removed.
+Other available built-ins appear in the tool index. A disabled switch, a
+profile restriction or a missing prerequisite can remove a tool. For example,
+`generate_image` needs an image role. See [tool loading](/reference/runtime/tools)
+for the exact lists and exceptions.
 
 Profiles: `core` (default), `full`, `acp`, `minimal`/`lite`, `none`. Choose one
 with `--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, or `[tools] profile`.
@@ -84,18 +78,23 @@ restore rebuilds it.
 
 ## Delegating child work: `task` and `swarm`
 
-- `task` is eager in `core` (root sessions only) and runs independent parallel
-  assignments in-process without starting a daemon. Callers pass an `agent`
-  role (`scout`, `reviewer`, `security-reviewer`, or a custom
-  `.horon/agents/*.md` definition) and receive background job IDs for `wait` /
-  `read agent://<session_id>`, or inline answers with `blocking: true`.
-  Concurrency and per-child runtime are bounded by `[agents]
-  task_max_concurrency` (`32` by default) and `[agents] task_max_runtime_secs`
-  (`0`, no deadline).
-- `swarm` runs unattended daemon-hosted workers with `none`, `worktree`, or
-  `clone` isolation, inter-agent `irc` messaging, and task DAG plans. Use
-  `swarm` when parallel children need git worktree/clone isolation, persistent
-  daemon ownership, or a dependency graph.
+Use `task` for independent work, including parallel assignments. Give each
+child a unique `name`, a `task` and optionally an `agent` role such as `scout`.
+Children share the working directory, so assign separate files to each writer.
+
+| Situation | How to collect results |
+| --- | --- |
+| Persistent session with `wait` available | Omit `blocking`. Use the job ID with `wait` or the session ID with `read agent://<session_id>`. |
+| One-shot or memory-only session, no `wait`, or `blocking: true` | The call returns answers in assignment order. A blocked parent cannot answer a child mid-call. |
+| Parent and children need to exchange updates | Keep `irc` available. Use `parent`, the child handle or its session ID. [IRC](/reference/runtime/irc) also works within a standalone `horon run` task family. |
+
+`[agents] task_max_concurrency` defaults to 32. `task_max_runtime_secs`
+defaults to 0 (no deadline). Queue time does not count toward that limit.
+
+Reserve `swarm` for an explicit request or `/effort swarm` or `/effort swarm-deep`.
+It supports daemon-hosted workers, `worktree` or `clone` isolation and
+[dependency graphs](/reference/runtime/swarm-task-graph). The setting
+`[agents] swarm_delegation` controls ordinary `task` guidance.
 
 ## MCP, skills, rules and memory
 

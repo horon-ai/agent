@@ -270,7 +270,7 @@ Key matching ignores `-`, `_`, and ASCII case, and a frontmatter block that is n
 
 ### Reading rules and glob attachment
 
-- The model loads any active rule on demand with `read` at `rule://<name>` (see [`TOOLS.md`](/reference/runtime/tools)).
+- The model loads any active rule on demand with `read` at `rule://<name>` (see [`tools.mdx`](/reference/runtime/tools)).
 - When `read`, `edit`, `write`, or `apply_patch` touches a file inside the working directory whose workspace-relative path matches a conditional rule's `globs`, `nested_agents::inject_rules_for_path` appends `<project-rule path="rule://<name>">` once per session (up to 16 KiB per rule and 32 KiB per call across 64 tracked sessions). Always-applied rules and rules already read through `read rule://<name>` in that session are skipped so bodies are never duplicated.
 
 ## Skills
@@ -313,7 +313,7 @@ On Unix, `FileStamp` looks at length, modification time in nanoseconds, change t
 
 ### Reading and invoking skills
 
-- The model reads `skill://<name>` with `read` to get the body. The result starts with `## Skill: <name>` and the skill folder (`Base directory`). `skill://<name>/<path>` reads a file inside that folder. The detailed rules are in the "Reading skills" section of [`TOOLS.md`](/reference/runtime/tools).
+- The model reads `skill://<name>` with `read` to get the body. The result starts with `## Skill: <name>` and the skill folder (`Base directory`). `skill://<name>/<path>` reads a file inside that folder. The detailed rules are in the "Reading skills" section of [`tools.mdx`](/reference/runtime/tools).
 - A user invokes a skill with `/<name> task` or `/skill:<name> task`. Only registered names match after `/skill:`, and when the first token looks like a file path (it contains a dot or a backslash) it is not treated as an invocation even if it equals a registered name. That protects input such as `/tmp/x.png` dropped into the terminal.
 - When the list exceeds 48 KiB, descriptions are dropped first; if it still overflows, the name list is cut and the missing count is recorded. Skipped skills remain usable through `skill://` and `/skill:`.
 

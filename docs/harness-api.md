@@ -8,8 +8,22 @@
 | --- | --- |
 | Default | `horon-agent-api.sock` in the runtime directory (named pipe on Windows) |
 | `--api-socket <path>` | Another socket path |
-| `--stdio` (Unix) | One connection on stdin/stdout, for SSH clients |
+| `--stdio` (Unix) | One connection on stdin/stdout, for SSH clients. Omit `--api-socket` and `--api-bind` |
 | `--api-bind IP:PORT`, `HORON_AGENT_API_BIND`, `[harness_api] bind` | Also a TCP listener (flag beats environment beats file) |
+
+## Connecting a client
+
+For a local client, start `horon api-bridge` or use the SDK’s `launch` entry point. A local `connect` expects a listening bridge. Use `--api-socket` for the bridge endpoint. The global `--socket` selects the daemon behind it. For a host that needs the separate `horon rpc` protocol, see [rpc.md](rpc.md).
+
+The SDK handles framing. A raw client sends one JSON object per line (64 MiB maximum including the newline). On TCP, send the bearer line first. For protocol 1.32, negotiate major version `1` and check `hello_ok.capabilities` before using optional features.
+
+```json
+{"v":1,"id":1,"req":"hello","min_version":1,"max_version":1,"client":"example/1"}
+```
+
+Match replies by `reply_to`. Subscribe to events before creating or attaching a session so initial events are visible. Ignore unknown fields and event kinds.
+
+Only advertise `supports_permission_requests` when the client can answer `approval_pending`. Send `permission_response` with the event’s `session_id` and `request_id` and a `decision` of `allow`, `allow_always`, `allow_path`, `allow_folder` or `deny`. Questions use `supports_ask_requests` and `ask_response` instead. See [safety.md](safety.md) for approval modes.
 
 ## Exposing it over TCP
 
@@ -26,11 +40,22 @@ There is no interactive login. `set_api_key(provider, key)` stores a key in the 
 
 ## What a client can do
 
-Create, resume and delete sessions; send messages and soft interrupts; receive streamed events (text, tool calls, usage); read history and runtime info; set the model and effort; manage goals, approvals, packages and the durable runtime journal. The full message list is in the developer reference at https://agent.horon.ai/reference/protocol/harness-api.
+Create, resume and delete sessions; send messages and soft interrupts; receive streamed events (text, tool calls, usage); read history and runtime info; set the model and effort; manage goals, approvals, packages and the durable runtime journal. See the request and event examples at https://agent.horon.ai/reference/protocol/harness-api.
 
 | Case | Result |
 | --- | --- |
 | Delete a session a client is attached to | Refused as open; delete it after detaching (a reconnect grace of about 30 s applies) |
 | A session id that stored nothing | `unknown session` |
-| SDK `enabled` tool list given | Those tools are sent eagerly; `session_search` and `swarm` stay off unless named |
+| SDK tool selection | `session_search` and `swarm` require explicit opt-in. With an `enabled` list, `core` sends allowed tools eagerly and `full` keeps non-core tools deferred ([tools.md](tools.md)) |
 | `runtime_command` `resources` | The processes this session's tools started, each with its CPU and memory share of the machine; answered during a turn, an error from an older daemon |
+
+## Change only the attached session
+
+Check for `runtime_commands`, then send `runtime_command` with the session ID and the following `command` and `args` values. A single value such as `["ko"]` or `["Asia/Seoul"]` saves a global default.
+
+| `command` | Inspect | Override this session | Return to the global setting |
+| --- | --- | --- | --- |
+| `language` | `[]` | `["session","ko"]` | `["session","reset"]` |
+| `timezone` | `[]` | `["session","Asia/Seoul"]` | `["session","clear"]` |
+
+Read `data.effective` in `runtime_command_result`. `auto` selects host detection. For persistent defaults, see [configuration.md](configuration.md).

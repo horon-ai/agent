@@ -138,7 +138,7 @@ Originals are confirmed with `sync_file` and `sync_dir`.
 The dirty marker (`.catalog.dirty/<id>` in `writer.rs`) is a regeneration hint, not an original. `writer.rs::dirty` creates the
 empty file before the original append but does not flush it. What prevents stale derivatives is the `Stamp` comparison below, and
 losing the marker to a power cut still leaves the longer log and the stale stamp, so the next read rebuilds from the original. The
-reasoning and the pinning tests are in [`../protocol/SESSION_STORE.md`](/reference/protocol/session-store).
+reasoning and the pinning tests are in [`session-store.mdx`](/reference/protocol/session-store).
 
 A batch commit issues one log flush. Appends inside `BlockingWriter::batched` write all original bytes and then defer the flush, and
 `flush_pending_log` at the end of the batch issues that single flush. Selection state such as `local-head.json` is written only after that

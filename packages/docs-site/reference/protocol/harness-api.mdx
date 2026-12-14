@@ -3,12 +3,15 @@ title: "Harness API"
 description: "Harness API credential setup and the request and event surface that SDK and desktop clients use."
 ---
 
-This document covers the credential setup and the request and event surfaces of the harness API that desktop and SDK clients use over a local socket: a Unix socket, or a named pipe on Windows. Both mechanisms carry the same frames. A client that finds nothing listening at the socket path starts `horon-agent api-bridge` itself and waits on that path, so the bridge is a subcommand of the agent binary on every platform the SDK supports.
+The local harness API uses the same frames on Unix sockets and Windows named pipes. Use the SDK’s `connect` for a listening local bridge. Use `launch` to start a runtime and bridge, or run `horon-agent api-bridge` separately.
 
 A client may read and write at the same time: the SDK client parks one thread in a read for the next frame while another writes a request, and the Windows pipe is opened for overlapped I/O so the pending read never holds the write behind it.
 
+The harness API is at **1.32** (`crates/harness-api/src/lib.rs`). Send one JSON object per line (64 MiB maximum including the newline), after the authorization line on TCP. Use major version `1` for `min_version` and `max_version` in `hello` and `v: 1` on every frame. Check `hello_ok.capabilities` on each connection before using optional features. Match replies by `reply_to` and skip unknown fields and event kinds.
+
 ## Contents
 
+- [Session goals](#session-goals) · [Language and timezone](#language-and-timezone) · [Consult forks](#read-only-consult-forks) · [Fork before a message](#forking-before-a-stored-message-protocol-128) · [Edit a todo](#editing-a-todo-item-protocol-129) · [Ask requests](#ask-requests-a-client-declares-in-the-handshake)
 - [Credential setup](#credential-setup) · [Serving beyond the local socket](#serving-the-api-beyond-the-local-socket) · [Durable runtime API (1.14)](#durable-runtime-api-protocol-114)
 - [Package catalog control (1.26)](#package-catalog-control-protocol-126) · [Package commands (1.27)](#package-commands-protocol-127) · [Session tool resources](#session-tool-resources) · [Handoff compaction](#handoff-compaction) · [Rewind branch summary](#rewind-branch-summary)
 - [Tool argument repair (1.16)](#tool-argument-repair-protocol-116) · [Degradation receipts (1.17)](#degradation-receipts-protocol-117) · [Message delivery modes (1.18)](#message-delivery-modes-protocol-118) · [Tool verdict (1.19)](#tool-verdict-protocol-119)
@@ -78,11 +81,24 @@ A client on another machine supplies its own transport: terminate TLS at the pro
 
 Send `runtime_command` with the command `goal` and arguments `["1200", "Ship a fix"]` to attach a goal to the selected session. The first argument is a positive token ceiling. The response contains the saved goal and a display message. The command leaves an existing active goal in place and returns an error if another is requested.
 
+## Language and timezone
+
+When `hello_ok.capabilities` includes `runtime_commands`, send `runtime_command` for the attached session. Empty `args` reads the current setting. A single value saves the global default and clears the override for that session. Pass `session` first to change just one session.
+
+| `command` | Override one session | Inherit the global value | Save a global default |
+| --- | --- | --- | --- |
+| `language` | `["session","ko"]` | `["session","reset"]` | `["ko"]` |
+| `timezone` | `["session","Asia/Seoul"]` | `["session","clear"]` | `["Asia/Seoul"]` |
+
+```json
+{"v":1,"id":8,"req":"runtime_command","session_id":"s-1","command":"timezone","args":["session","Asia/Seoul"]}
+```
+
+In `runtime_command_result.data`, `setting` is the configured value and `effective` resolves `auto`. `session_override` is a boolean for language and a setting string or `null` for timezone. Sending `["reset"]` to `timezone` saves `auto` globally. See `crates/app-core/src/i18n.rs` and `crates/app-core/src/timezone.rs`.
+
 ## Durable runtime API (protocol 1.14)
 
-The major version stays at `1` and the minor version moved from 13 to 14. Every surface below is additive. The byte representation of existing requests and the shape of their responses are unchanged, and a client that sends none of the new requests behaves exactly as before.
-
-The bridge advertises four capabilities. A client checks them before sending anything.
+Protocol 1.14 added these four capabilities. Check the corresponding entry before using each feature.
 
 | Capability | Surface it gates |
 | --- | --- |
@@ -603,7 +619,7 @@ Clients that consume live process output include `background_output_v1` in `hell
 
 ## Cancellable work (protocol 1.22)
 
-The harness API keeps major version 1 and moved from minor version 21 to 22.
+Protocol 1.22 added cancellation for running work.
 Everything below is additive: a client that sends none of the four requests
 reads the same frames it did before, and every event it already knew decodes
 unchanged.
@@ -725,7 +741,7 @@ client that cannot read it.
 - Event definitions: `CancelTurnResult`, `ToolCallCancelResult`, `BackgroundWorkList`, `ToolCallCancelOutcome` and `BackgroundWorkItem` in `crates/harness-api/src/events.rs`
 - Implementation: `crates/app-core/src/server/background_work.rs`, `crates/app-core/src/server/tool_cancel.rs`, `crates/app-core/src/server/client_lifecycle.rs`
 - Capability constants: `CAPABILITY_CANCELLABLE_WORK_V1` in `crates/harness-api/src/lib.rs`, `cancellable_work_api` in `crates/app-core/src/server/session_connections.rs`
-- Protocol version: `API_VERSION_MAJOR = 1`, `API_VERSION_MINOR = 22`
+- Introduced in 1.22. Check `cancellable_work_v1` before use.
 
 ## Live todo updates (protocol 1.24)
 
@@ -769,7 +785,7 @@ written. `effective_settings_v1` gates the pair.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `key` | string | Dotted config path, e.g. `provider.stream_idle_timeout_secs` |
+| `key` | string | Setting name such as `language` or `provider.stream_idle_timeout_secs` |
 | `label` | string | Human-readable name for the row |
 | `value` | string | The value in force, as the screen prints it |
 | `source` | `default`, `cli`, `file`, `env` | The layer that supplied it |
@@ -781,13 +797,15 @@ beside the allow-list rather than in every client.
 
 ### Allow-list
 
-The rows are `provider.openai_reasoning_effort`,
-`provider.anthropic_reasoning_effort`, `provider.stream_idle_timeout_secs`,
-`provider.max_retries`, `tools.profile`, `tools.mcp_tools`,
-`tools.approval_mode`, `tools.ask_policy`, `tools.secrets_mode`,
-`compaction.mode`, `messages.{follow_up,steering,interrupt}_mode`. A key added
-to the daemon's spec table is the only way a row appears; nothing outside it
-can be reported.
+`SPECS` in `crates/base/src/effective_settings.rs` lists 20 keys. The response above shows one row. Session overrides can differ from daemon settings. Use the [runtime commands](#language-and-timezone) for the session’s active language and timezone.
+
+| Area | Keys |
+| --- | --- |
+| Display | `language`, `timezone` |
+| Provider | `provider.openai_reasoning_effort`, `provider.anthropic_reasoning_effort`, `provider.stream_idle_timeout_secs`, `provider.max_retries` |
+| Tools | `tools.profile`, `tools.mcp_tools`, `tools.approval_mode`, `tools.ask_policy`, `tools.secrets_mode` |
+| Conversation | `compaction.mode`, `messages.follow_up_mode`, `messages.steering_mode`, `messages.interrupt_mode` |
+| Memory | `memory.backend`, `sharpshooter.interval_minutes`, `mnemopi.scoping`, `hindsight.scoping`, `autolearn.enabled` |
 
 ### Behaviour
 
@@ -979,9 +997,13 @@ The `ask` tool shows a person a question and waits for the answer. The daemon dr
 | Field | Type | When absent | Meaning |
 | --- | --- | --- | --- |
 | `supports_ask_requests` | boolean | `false` | This connection draws the `ask` tool's questions and answers them |
-| `supports_permission_requests` | boolean | `false` | This connection prompts on `approval_pending` and answers with `permission_decision` interactively |
+| `supports_permission_requests` | boolean | `false` | This connection prompts on `approval_pending` and answers with `permission_response` interactively |
 
-The bridge reads `hello["supports_ask_requests"].as_bool().unwrap_or(false)` and `hello["supports_permission_requests"].as_bool().unwrap_or(false)` (`crates/harness-api-server/src/lib.rs`), so a client that predates either field advertises nothing and keeps working. Neither field is a capability string or protocol-minor negotiation: each gates whether a turn waits for an interactive reply on this connection. A session whose attached connection advertised `supports_ask_requests` receives the question there and waits; otherwise it falls back to `ask_policy` (`packages/docs-site/reference/safety/safety.mdx`). Likewise, when the attached turn-owning connection advertises `supports_permission_requests`, gated tool calls emit `approval_pending` and block until `permission_decision` (`allow`, `allow_always`, `deny`) is sent rather than failing immediately for the model to retry.
+Both flags default to `false` for each connection. Without an interactive question handler, `ask_policy` applies. To answer `approval_pending`, copy its `session_id` and `request_id` into the request. Set `decision` to `allow`, `allow_always`, `allow_path`, `allow_folder` or `deny`. The bridge translates the public request into the daemon’s internal message (`crates/harness-api-server/src/translate.rs`).
+
+```json
+{"v":1,"id":12,"req":"permission_response","session_id":"s-1","request_id":"approval-1","decision":"deny"}
+```
 
 The SDKs expose both as connect options, and all three default them to off:
 

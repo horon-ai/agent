@@ -4,13 +4,15 @@ sidebarTitle: "Overview"
 description: "How the reference documentation is organized, the fixed requirements, and the rules for keeping it current."
 ---
 
-This Reference tab is the developer documentation of horon agent: how it behaves today, with proposed designs labeled separately from current behavior. The pages are written here, in `packages/docs-site/reference/` (English) and `packages/docs-site/ko/reference/` (Korean, the same path), and every English page has its Korean pair with the same headings and tables (`scripts/ci/check_docs_pairs.py`). Paths, commands, and identifiers keep their original spelling. Moving or deleting a page updates the paths left in code, scripts, and tests in the same change.
+This reference describes the current implementation and labels proposed designs separately. For integrations, start with [SDKs and the harness API](/reference/protocol/harness-api), [ACP for editors](/reference/protocol/acp) or [RPC over stdio](/reference/protocol/rpc).
 
-The binary does not carry these pages. The agent reads its own English corpus in the repository's `docs/` folder, compiled into the binary and served at `horon://<path>` and by the `horon` tool; it explains each feature as the cases an agent meets. A behavior change updates the page here, the agent corpus, and any guide outside the Reference tab that repeats it. Only four pages are generated: `philosophy` and the SDK and npm pages, by `scripts/ci/sync_docs_site.py` from `PHILOSOPHY.md` and the package READMEs.
+English pages live in `packages/docs-site/reference/` and Korean pages in `packages/docs-site/ko/reference/`. `scripts/ci/sync_docs_site.py` generates [design philosophy](/reference/philosophy) in both languages from `PHILOSOPHY*.md`. It generates the [TypeScript SDK](/reference/sdk/typescript), [Python SDK](/reference/sdk/python) and [npm launcher](/reference/sdk/npm) pages from English-only package READMEs.
+
+The agent binary bundles the English pages in `docs/`. Use `read horon://` to list them or `read horon://harness-api.md` for integration instructions matching the running version. A behavior change updates the reference, bundled pages and any guide that describes it.
 
 ## Two modes, one agent
 
-horon agent runs in two modes that use the same engine, daemon, sessions, tools, and configuration. In headless mode a program drives the session: `run`, the daemon (`serve`) behind the SDKs and `api-bridge`, `acp` for editors, and `rpc`. In TUI mode a person drives it through `horon-tui`. Neither mode is a reduced form of the other; they differ only in who is on the other end. The modes ship as two binaries: `horon-agent` (the agent binary, which every installation needs) and `horon-tui` (the TUI binary, a separate optional asset of the same release). [`release/INSTALL.md`](/reference/release/install) and [`runtime/TUI.md`](/reference/runtime/tui) describe how each is installed.
+horon agent runs in two modes that use the same engine, daemon, sessions, tools, and configuration. In headless mode a program drives the session: `run`, the daemon (`serve`) behind the SDKs and `api-bridge`, `acp` for editors, and `rpc`. In TUI mode a person drives it through `horon-tui`. Neither mode is a reduced form of the other; they differ only in who is on the other end. The modes ship as two binaries: `horon-agent` (the agent binary, which every installation needs) and `horon-tui` (the TUI binary, a separate optional asset of the same release). [`install.mdx`](/reference/release/install) and [`tui.mdx`](/reference/runtime/tui) describe how each is installed.
 
 ## Fixed requirements
 
@@ -20,50 +22,50 @@ Every change keeps the three rules below. The source of truth is `AGENTS.md` at 
 | --- | --- | --- |
 | No TUI in `horon-agent` | The agent binary (`serve`, `run`, `api-bridge`, `acp`, `rpc`) never opens a screen, and its dependency graph holds no `ratatui`, `crossterm`, `horon-tui`, or `horon-agent-tui*` crate. TUI mode lives in the separate `horon-tui` package on `horon-agent-sdk`, and bare `horon` on a terminal replaces itself with that sibling binary. | Met. `scripts/ci/check_headless_graph.py` walks the resolved graph |
 | ACP v1 and v2 support | `horon acp` handles both `protocolVersion` 1 and 2 and answers with the highest version both sides support. Adding v2 does not break v1. | Met. v2 negotiation lives in `src/cli/acp/v2/negotiate.rs`, v1 in `src/cli/acp/util.rs` |
-| No performance regression | A change must be as fast as or faster than the baseline recorded on the same machine, build profile, and workload. A slower change is not merged. | The method and recorded numbers exist (`performance/BENCHMARK.md`, `performance/RESULTS.md`). The recorded numbers are the baseline |
+| No performance regression | A change must be as fast as or faster than the baseline recorded on the same machine, build profile, and workload. A slower change is not merged. | The method and recorded numbers exist (`performance/benchmark.mdx`, `performance/results.mdx`). The recorded numbers are the baseline |
 
 ## Folder layout
 
 | Folder | Document | Contents |
 | --- | --- | --- |
 | `reference/` | [Overview](/reference/index) | This index and the update rules |
-| `diagram/` | [`README.md`](/reference/diagram/index) | Eight hand-written SVG diagrams with the code paths each one draws: system overview, run modes, turn lifecycle, provider wires, ACP negotiation, session storage, tool loading, branch and release flow |
-| `architecture/` | [`SERVER.md`](/reference/architecture/server) | Server, session, and socket structure |
-| | [`CRATES.md`](/reference/architecture/crates) | Crate ownership boundaries, platform adapters, storage durability, and the TLS trust set |
-| | [`HOSTING.md`](/reference/architecture/hosting) | The per-user hosting boundary: the `HORON_AGENT_HOSTING_MODE` contract, the container image and volume layout, the control-plane routing contract, the Fly Machines and Volume lifecycle with the quiesce requirement, suspend and wake, and tenant deletion |
-| `protocol/` | [`ACP.md`](/reference/protocol/acp) | ACP v1 and v2 adapters, editor connections, and the stdio contract |
-| | [`HARNESS_API.md`](/reference/protocol/harness-api) | Harness API credential setup, the optional authenticated TCP exposure, and the request and event surface |
-| | [`SESSION_STORE.md`](/reference/protocol/session-store) | Session event storage format, delivery contract, writer pool, durable runtime journal |
-| | [`COLLABORATION.md`](/reference/protocol/collaboration) | Proposed live session invitations and participant permissions |
-| | [`RPC.md`](/reference/protocol/rpc) | stdio JSONL RPC mode: commands, frames, and the omp conformance table |
-| | [`SHARING.md`](/reference/protocol/sharing) | Proposed encrypted session sharing and revocation |
-| `runtime/` | [`TOOLS.md`](/reference/runtime/tools) | Tool loading, effect and approval tiers, `task` independent child task delegation, edit safety devices, parent `AGENTS.md`, `skill://`, `rule://`, and `memory://` reads, MCP config sources, and auxiliary calls |
-| | [`MEMORY.md`](/reference/runtime/memory) | Pluggable memory backends (`off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki`), the markdown wiki store and derived SQLite index, search streams and fusion, deletion and secure-delete order, rebuild, the Korean evaluation and measured recall, and the volume export, import, quiesce, key contract and `delete_user` step machine |
-| | [`EDIT_DIAGNOSTICS.md`](/reference/runtime/edit-diagnostics) | Proposed post-edit language diagnostics |
-| | [`TOOL_SCHEDULING.md`](/reference/runtime/tool-scheduling) | Tool scheduling and loop prevention |
-| | [`TURNS.md`](/reference/runtime/turns) | Turn recovery, mid-run message insertion, the `[prewalk]` plan-to-execution model handoff, goal continuation and its token budget, runtime commands, `--resume` |
-| | [`IRC.md`](/reference/runtime/irc) | Inter-agent IRC mailbox bus, the `irc` tool, configuration, performance gate |
-| | [`TUI.md`](/reference/runtime/tui) | The `horon-tui` terminal client: the handoff from bare `horon`, user files (`tui.toml`, themes, key bindings, command files, status line), keys, the multi-line editor, the transcript and its scrollback, turn state, prompts, the slash popup, the model and session pickers, commands, the settings screen, installing the optional asset, limits |
-| | [`PROMPT.md`](/reference/runtime/prompt) | System prompt composition, native Markdown rules (`.horon/rules`, `.agents/rules`, `RULES.md`, `rule://`), skill sources and invocation, token estimates |
-| | [`HOOKS.md`](/reference/runtime/hooks) | Lifecycle hooks |
-| | [`PACKAGES.md`](/reference/runtime/packages) | User-installed Rust packages: the author SDK, the declaration and its digest, both layouts, targets, signing, installation, and the slash commands a package supplies |
-| | [`SWARM_TASK_GRAPH.md`](/reference/runtime/swarm-task-graph) | Swarm task DAG design (a feature that is off by default, and the design rationale of the `horon-agent-plan` crate) |
-| `provider/` | [`MODEL.md`](/reference/provider/model) | Direct calls to the endpoint of the wire a profile's `type` names (Chat Completions, Responses, Anthropic Messages, Gemini generateContent), provider profiles and API keys, model roles and their fallback order, the one-shot `[prewalk]` handoff, model usage metadata |
-| | [`LOCAL_HELPERS.md`](/reference/provider/local-helpers) | Proposed offline local model helper |
-| | [`INTEGRATIONS.md`](/reference/provider/integrations) | Remote MCP, user-defined web search |
-| | [`VISION_POLICY.md`](/reference/provider/vision-policy) | Proposed image input routing policy |
-| | [`DIAGNOSTICS.md`](/reference/provider/diagnostics) | Proposed bounded provider-stream diagnostic |
-| | [`SAMPLING.md`](/reference/provider/sampling) | Proposed typed model sampling |
-| | [`QUOTA_FALLBACK.md`](/reference/provider/quota-fallback) | Proposed quota-aware route fallback |
-| `safety/` | [`SAFETY.md`](/reference/safety/safety) | Safety system, unattended approval and automatic switching |
-| | [`SECURITY.md`](/reference/safety/security) | Workspace trust, crash bundles, dependency security classification |
-| `performance/` | [`BENCHMARK.md`](/reference/performance/benchmark) | The goal of beating jcode and the measurement standard, per-OS benchmarks (Linux, macOS, Windows), the structural gate, A/B measurement, skill and MCP config loading A/B |
-| | [`EVAL.md`](/reference/performance/eval) | Proposed fixture-backed instruction-following evaluation |
-| | [`RESULTS.md`](/reference/performance/results) | Measured results and their limits |
-| | [`MEMORY.md`](/reference/performance/memory) | Memory regression budgets, idle session derived-cache release, incident response procedure |
-| `release/` | [`INSTALL.md`](/reference/release/install) | Release asset verification and `install-release`, installing from npm, running on a Linux server, the TLS trust set |
-| | [`NPM.md`](/reference/release/npm) | The npm packages of the CLI, installing and running them, versioning, the publish workflow, the one-time trusted publisher setup, provenance |
-| | [`WINDOWS.md`](/reference/release/windows) | Windows build and signing |
+| `diagram/` | [`index.mdx`](/reference/diagram/index) | Eight hand-written SVG diagrams with the code paths each one draws: system overview, run modes, turn lifecycle, provider wires, ACP negotiation, session storage, tool loading, branch and release flow |
+| `architecture/` | [`server.mdx`](/reference/architecture/server) | Server, session, and socket structure |
+| | [`crates.mdx`](/reference/architecture/crates) | Crate ownership boundaries, platform adapters, storage durability, and the TLS trust set |
+| | [`hosting.mdx`](/reference/architecture/hosting) | The per-user hosting boundary: the `HORON_AGENT_HOSTING_MODE` contract, the container image and volume layout, the control-plane routing contract, the Fly Machines and Volume lifecycle with the quiesce requirement, suspend and wake, and tenant deletion |
+| `protocol/` | [`acp.mdx`](/reference/protocol/acp) | ACP v1 and v2 adapters, editor connections, and the stdio contract |
+| | [`harness-api.mdx`](/reference/protocol/harness-api) | Harness API credential setup, the optional authenticated TCP exposure, and the request and event surface |
+| | [`session-store.mdx`](/reference/protocol/session-store) | Session event storage format, delivery contract, writer pool, durable runtime journal |
+| | [`collaboration.mdx`](/reference/protocol/collaboration) | Proposed live session invitations and participant permissions |
+| | [`rpc.mdx`](/reference/protocol/rpc) | stdio JSONL RPC mode: commands, frames, and the omp conformance table |
+| | [`sharing.mdx`](/reference/protocol/sharing) | Proposed encrypted session sharing and revocation |
+| `runtime/` | [`tools.mdx`](/reference/runtime/tools) | Tool loading, effect and approval tiers, `task` independent child task delegation, edit safety devices, parent `AGENTS.md`, `skill://`, `rule://`, and `memory://` reads, MCP config sources, and auxiliary calls |
+| | [`memory.mdx`](/reference/runtime/memory) | Pluggable memory backends (`off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki`), the markdown wiki store and derived SQLite index, search streams and fusion, deletion and secure-delete order, rebuild, the Korean evaluation and measured recall, and the volume export, import, quiesce, key contract and `delete_user` step machine |
+| | [`edit-diagnostics.mdx`](/reference/runtime/edit-diagnostics) | Proposed post-edit language diagnostics |
+| | [`tool-scheduling.mdx`](/reference/runtime/tool-scheduling) | Tool scheduling and loop prevention |
+| | [`turns.mdx`](/reference/runtime/turns) | Turn recovery, mid-run message insertion, the `[prewalk]` plan-to-execution model handoff, goal continuation and its token budget, runtime commands, `--resume` |
+| | [`irc.mdx`](/reference/runtime/irc) | Inter-agent IRC mailbox bus, the `irc` tool, configuration, performance gate |
+| | [`tui.mdx`](/reference/runtime/tui) | The `horon-tui` terminal client: the handoff from bare `horon`, user files (`tui.toml`, themes, key bindings, command files, status line), keys, the multi-line editor, the transcript and its scrollback, turn state, prompts, the slash popup, the model and session pickers, commands, the settings screen, installing the optional asset, limits |
+| | [`prompt.mdx`](/reference/runtime/prompt) | System prompt composition, native Markdown rules (`.horon/rules`, `.agents/rules`, `RULES.md`, `rule://`), skill sources and invocation, token estimates |
+| | [`hooks.mdx`](/reference/runtime/hooks) | Lifecycle hooks |
+| | [`packages.mdx`](/reference/runtime/packages) | User-installed Rust packages: the author SDK, the declaration and its digest, both layouts, targets, signing, installation, and the slash commands a package supplies |
+| | [`swarm-task-graph.mdx`](/reference/runtime/swarm-task-graph) | Swarm task DAG design (a feature that is off by default, and the design rationale of the `horon-agent-plan` crate) |
+| `provider/` | [`model.mdx`](/reference/provider/model) | Direct calls to the endpoint of the wire a profile's `type` names (Chat Completions, Responses, Anthropic Messages, Gemini generateContent), provider profiles and API keys, model roles and their fallback order, the one-shot `[prewalk]` handoff, model usage metadata |
+| | [`local-helpers.mdx`](/reference/provider/local-helpers) | Proposed offline local model helper |
+| | [`integrations.mdx`](/reference/provider/integrations) | Remote MCP, user-defined web search |
+| | [`vision-policy.mdx`](/reference/provider/vision-policy) | Proposed image input routing policy |
+| | [`diagnostics.mdx`](/reference/provider/diagnostics) | Proposed bounded provider-stream diagnostic |
+| | [`sampling.mdx`](/reference/provider/sampling) | Proposed typed model sampling |
+| | [`quota-fallback.mdx`](/reference/provider/quota-fallback) | Proposed quota-aware route fallback |
+| `safety/` | [`safety.mdx`](/reference/safety/safety) | Safety system, unattended approval and automatic switching |
+| | [`security.mdx`](/reference/safety/security) | Workspace trust, crash bundles, dependency security classification |
+| `performance/` | [`benchmark.mdx`](/reference/performance/benchmark) | The goal of beating jcode and the measurement standard, per-OS benchmarks (Linux, macOS, Windows), the structural gate, A/B measurement, skill and MCP config loading A/B |
+| | [`eval.mdx`](/reference/performance/eval) | Proposed fixture-backed instruction-following evaluation |
+| | [`results.mdx`](/reference/performance/results) | Measured results and their limits |
+| | [`memory.mdx`](/reference/performance/memory) | Memory regression budgets, idle session derived-cache release, incident response procedure |
+| `release/` | [`install.mdx`](/reference/release/install) | Release asset verification and `install-release`, installing from npm, running on a Linux server, the TLS trust set |
+| | [`npm.mdx`](/reference/release/npm) | The npm packages of the CLI, installing and running them, versioning, the publish workflow, the one-time trusted publisher setup, provenance |
+| | [`windows.mdx`](/reference/release/windows) | Windows build and signing |
 
 ## Update rules
 
@@ -73,6 +75,6 @@ Every change keeps the three rules below. The source of truth is `AGENTS.md` at 
 | You want a new document | First consider adding a section to an existing document in the right folder. A new file gets a lowercase `.mdx` page in `reference/` and `ko/reference/`, listed in `docs.json` and this table. |
 | A document moves or is deleted | Fix this table and the paths in code, scripts, and tests in the same change. |
 | The same content appears in two documents | Make one the source of truth and have the other point at it. |
-| You want to record a measurement, acceptance note, or plan | Do not create a document; write it in the PR body or an issue. Performance numbers go only in `performance/RESULTS.md`. |
-| You edit any page | Keep the pair in step: every `reference/<path>.mdx` has a Korean `ko/reference/<path>.mdx`, and `python3 scripts/ci/check_docs_pairs.py` verifies that both exist and that headings, table rows, code fences, and links match. |
+| You want to record a measurement, acceptance note, or plan | Do not create a document; write it in the PR body or an issue. Performance numbers go only in `performance/results.mdx`. |
+| You edit a reference page | Update both languages except for the English-only `reference/sdk/` pages. Run `python3 scripts/ci/check_docs_pairs.py` to check pairs, headings, tables, code fences and links. |
 | You change `PHILOSOPHY.md` or an SDK or npm README | Run `python3 scripts/ci/sync_docs_site.py` and commit the regenerated `philosophy` or `sdk/` page; `--check` in CI fails while one is stale. |

@@ -41,6 +41,7 @@ These flags apply across commands (including bare `horon`, `run`, `repl`, `serve
 | Flag | What it sets |
 | --- | --- |
 | `-m/--model <ID>`, `--provider-profile <NAME>`, `-p/--provider <ID>` | Model id, `[providers.<name>]` profile, or built-in provider id. |
+| `--language <CODE>`, `--timezone <IANA>` (alias `--tz`) | Set response language and timezone for this launch. Both accept `auto`. See [configuration](/configuration#language-and-timezone). |
 | `--tool-profile <PROFILE>`, `--tools <LIST>`, `--disabled-tools <LIST>`, `--disable-base-tools`, `--mcp-tools <auto\|eager\|deferred>` | Tool profile (`core`, `full`, `acp`, `minimal`/`lite`, `none`), per-launch tool allow/deny lists, and MCP exposure mode. |
 | `--role <NAME=MODEL>`, `--prewalk <INTO>`, `--no-prewalk` | Override a model role (`plan`, `aux`, `judge`, `image`, `default`) or one-shot prewalk target for this launch. |
 | `--rules <PATTERNS>`, `--no-rules`, `--skills <PATTERNS>`, `--no-skills`, `--no-context-files` | Filter or disable native Markdown rules, skills, or project context files. |
@@ -122,7 +123,7 @@ and a session a running daemon has open is refused.
 | `horon memory list\|search\|export\|import\|stats\|migrate [--dry-run]` | Stored memories: list them by scope and tag, search, export (masking recognizable credentials and writing `0o600` with `O_NOFOLLOW`), import a JSON file, print statistics, or migrate legacy memory files. |
 | `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only built-in locally without a model or session. |
 | `horon diagnostics <files...>` | List language-server diagnostics before edits, or delegate selected ones (`--select` with `--delegate`). |
-| `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, or an unknown `[provider] default_provider`. `get` reads one allow-listed effective key; `set` persists a writable key such as `memory.backend` in `config.toml`. |
+| `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, invalid language or timezone, or an unknown `[provider] default_provider`. `get` reads one allow-listed effective key; `set` persists a writable key such as `language`, `timezone` or `memory.backend` in `config.toml`. |
 | `horon images ...` | List generated images of a session or copy one (read-only). |
 | `horon volume ...` | Back up, restore, and delete this user's data volume. |
 | `horon agents` | Inspect named agent definitions without starting a session. |

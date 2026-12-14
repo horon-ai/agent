@@ -12,7 +12,7 @@ horon's performance is read through three devices. Each asks a different questio
 | [Structural gate](#structural-gate) | Are the queues, buffers, and resources still inside their bounds | `dev` and `main` PRs and pushes | A counter crosses its bound | CI result |
 | [A/B measurement](#a/b-measurement) | How much did this change actually save | By hand when making a performance change | The runner decides | PR body, `RESULTS.md` |
 
-Measured results and their limits are in [`RESULTS.md`](/reference/performance/results).
+Measured results and their limits are in [`results.mdx`](/reference/performance/results).
 
 ## Benchmarks
 
@@ -538,7 +538,7 @@ The same job builds the `dev` baseline (`horon-base`) and the candidate together
 
 **Optimizations we do not make.**
 
-- Getting faster by dropping the flush of an original (event log, blobs, local state files, runtime journal). The only exception is when a test proves nothing is lost after a crash (the `.catalog.dirty` marker, [`../protocol/SESSION_STORE.md`](/reference/protocol/session-store)).
+- Getting faster by dropping the flush of an original (event log, blobs, local state files, runtime journal). The only exception is when a test proves nothing is lost after a crash (the `.catalog.dirty` marker, [`session-store.mdx`](/reference/protocol/session-store)).
 - Speed bought with skipped validation, weakened defaults, or removed features.
 - Branches that detect benchmarks, or fixtures and a fake model tuned to favor horon.
 
