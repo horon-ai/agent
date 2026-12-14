@@ -1,9 +1,9 @@
 ---
 title: "Security"
-description: "Workspace trust gates, hosted MCP and extension isolation, local crash bundles, and dependency security classification."
+description: "Workspace trust gates, hosted MCP and extension isolation, local crash bundles and the error log, and dependency security classification."
 ---
 
-Workspace trust gates, hosted MCP and extension isolation, local crash bundles, and dependency security classification.
+Workspace trust gates, hosted MCP and extension isolation, local crash bundles and the error log, and dependency security classification.
 
 ## Workspace trust
 
@@ -117,11 +117,11 @@ A Python cell takes the same approval tier as `bash`. The tool declares process,
 
 ## Crash bundles
 
-When a process panics, horon agent leaves a local diagnostic bundle. The bundle is written to disk only and sent nowhere. This document explains the location, contents, redaction, and the no-transmission guarantee in the current tree.
+When a process panics, horon agent leaves a local diagnostic bundle and one `PANIC` line in the error log. Both are written to disk only and sent nowhere. This document explains the location, contents, redaction, and the no-transmission guarantee in the current tree, then the error log that collects every error line.
 
 ### Location
 
-The bundle is written under `crashes/` below the agent directory (`crates/base/src/crash.rs:180` `crash_root`). The agent directory defaults to `~/.horon` and can be changed with `HORON_HOME`.
+The bundle is written under `crashes/` below the agent directory (`crates/base/src/crash.rs:211` `crash_root`). The agent directory defaults to `~/.horon` and can be changed with `HORON_HOME`.
 
 One bundle is one directory.
 
@@ -131,7 +131,7 @@ One bundle is one directory.
   report.txt
 ```
 
-The time format is `YYYYMMDDTHHMMSS.mmmZ` with the PID appended (`crash.rs:217` `bundle_stamp`). If the same name already exists, a new directory gets a suffix such as `-1` or `-2` (`crash.rs:225` `create_bundle_dir`).
+The time format is `YYYYMMDDTHHMMSS.mmmZ` with the PID appended (`crash.rs:248` `bundle_stamp`). If the same name already exists, a new directory gets a suffix such as `-1` or `-2` (`crash.rs:256` `create_bundle_dir`).
 
 ### Contents
 
@@ -147,35 +147,60 @@ The time format is `YYYYMMDDTHHMMSS.mmmZ` with the PID appended (`crash.rs:217` 
 | `panic.thread` | The name or ID of the thread that panicked. |
 | `operations` | Up to the last 64 tool dispatches, oldest first. |
 
-`operations` is a process-wide ring buffer (`crash.rs:26` `OPERATION_RING_CAPACITY`). Each entry carries an increasing `seq`, the tool name, and the input text after redaction and truncation (`crash.rs:61` `OperationRecord`). When the feature is off, dispatches are not recorded at all.
+`operations` is a process-wide ring buffer (`crash.rs:31` `OPERATION_RING_CAPACITY`). Each entry carries an increasing `seq`, the tool name, and the input text after redaction and truncation (`crash.rs:66` `OperationRecord`). When the feature is off, dispatches are not recorded at all.
 
-`report.txt` lays out the same contents for humans. Its first line is `horon-agent crash bundle (local only; nothing was transmitted)` (`crash.rs:264` `render_report`).
+`report.txt` lays out the same contents for humans. Its first line is `horon-agent crash bundle (local only; nothing was transmitted)` (`crash.rs:295` `render_report`).
 
 ### Redaction
 
 Every string that goes into a bundle passes through `redact_secrets`, the existing secret-removal pass (`crates/base/src/message.rs:45`).
 
 - The same pass applies to the panic message, location, thread name, tool names, and tool input JSON.
-- Fields are truncated at 2048 characters with `[truncated]` appended. Tool names are truncated at 128 characters (`crash.rs:318` `truncate_chars`).
+- Fields are truncated at 2048 characters with `[truncated]` appended. Tool names are truncated at 128 characters (`crash.rs:349` `truncate_chars`).
 - Tool input is treated as text an attacker can influence. It is written into the bundle as inert data only and is never read back to be executed or interpreted.
 
 Redaction is a defense that removes known secret shapes, not a complete guarantee. Bundles are better treated as sensitive material.
 
 ### Nothing is transmitted
 
-The bundle is written to a local directory with `std::fs::write` only. There are no network calls, uploads, or telemetry sends. The first line of `report.txt` records that fact too.
+The bundle is written to a local directory with `std::fs::write` only, and the panic line goes to the local log files. There are no network calls, uploads, or telemetry sends. The first line of `report.txt` records that fact too.
 
 ### Turning it on and off
 
-`[features] crash_bundles` defaults to `true` (`crates/config-types/src/feature.rs:54`). Setting it to `false` means the panic hook writes no bundle and tool dispatches are not recorded either.
+`[features] crash_bundles` defaults to `true` (`crates/config-types/src/feature.rs:94`). Setting it to `false` means the panic hook writes no bundle and tool dispatches are not recorded either. The hook still writes the redacted `PANIC` line to the log and the error log, because that line belongs to the log, not to the bundle (`crash.rs:112` `panic_report`).
 
-The hook is installed once at startup (`src/cli/startup.rs:143`). Later calls only update the enabled flag (`crash.rs:86` `install_panic_hook`). So re-reading configuration and turning the feature on or off still leaves the already installed hook following that flag.
+The hook is installed once at startup (`src/cli/startup.rs:143`). Later calls only update the enabled flag (`crash.rs:91` `install_panic_hook`). So re-reading configuration and turning the feature on or off still leaves the already installed hook following that flag.
 
 ### Limits
 
 - Writes are best effort. If creating the directory or writing a file fails, panic handling itself still continues.
 - Stack traces, full environment variables, and session transcripts are not included. Only the panic location and recent tool calls are.
 - Bundles stay local, so the user has to clean them up.
+
+### Error log
+
+Every error line an agent-binary process (`serve`, `run`, `repl`, `acp`, `rpc`, `api-bridge`) writes is also copied to a separate daily file, so the failures of a day can be read without the rest of the log (`crates/logging/src/error_log.rs:36` `ErrorLog`). `horon-tui` keeps no log file and reports on stderr.
+
+```text
+<agent dir>/logs/errors/horon-agent-errors-<YYYY-MM-DD>.log
+```
+
+| Level | Written by | In the error log |
+| --- | --- | --- |
+| `ERROR` | `logging::error`, `event_error`, and `event` or `event_rate_limited` at `LogLevel::Error` | Yes, with `[at <file>:<line>]` |
+| `ERROR` | A platform adapter report through the platform log sink | Yes, without a location |
+| `CRASH` | `logging::crash` | Yes, with `[at <file>:<line>]` |
+| `PANIC` | The panic hook | Yes; the panic location is part of the message |
+| Any other level | `INFO`, `WARN`, `DEBUG`, `AUTH`, `TOOL`, and the rest | No |
+
+- The copy is the main-log line with `[at <file>:<line>] ` inserted right after the context prefix (`crates/logging/src/lib.rs:352` `write_with`). The main-log line itself is unchanged.
+- `<file>:<line>` is the nearest call of the logging function, recorded with `#[track_caller]` (`crates/logging/src/lib.rs:450` `error`). A helper that forwards its level to `logging::event` shows its own line, as `crates/app-core/src/agent.rs:297` does for provider stream events.
+- The `PANIC` line reads `thread '<thread>' panicked at <file>:<line>:<col>: <message>`, followed by ` (crash bundle: <dir>)` when a bundle was written (`crash.rs:119` `panic_line`). Thread, location, and message pass through the same `redact_secrets` pass and 2048-character cut as the bundle, and line breaks are escaped so one panic stays one line.
+- Writing the panic line does not wait on the logger lock without bound: the lock is tried at most 50 times, 2 ms apart, and the context prefix is left out when its state is busy (`crates/logging/src/lib.rs:468` `panic_report`). Redaction still logs through the ordinary, blocking logger lock, as it already did for the bundle: an info line whenever it removes a secret shape (`crates/base/src/message.rs:79` `info`), and debug lines when `HORON_AGENT_TRACE` is set. So a panic raised while its own thread holds the logger lock stops in the hook when the panic text holds a secret shape or tracing is on.
+- The `errors/` directory and the day's file are created owner-only at the first error line of that day, never at startup, so a process that logs no error creates nothing (`error_log.rs:92` `file_for`). The file name uses the local date of each line, so a daemon that runs past midnight starts the next day's file.
+- When a process starts, error files older than 7 days are removed together with the main log files (`crates/logging/src/lib.rs:794` `cleanup_old_logs_in`). A daemon that runs for weeks prunes again only at its next start.
+- If the error file cannot be opened, one note per day goes to stderr and the main log is written as before.
+- A panic before the crash hook is installed (`src/cli/startup.rs:143`) leaves no line.
 
 ## API exposure and credentials
 
