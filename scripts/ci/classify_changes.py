@@ -113,9 +113,12 @@ PY_SDK_PATTERNS = (
     "scripts/sdk/*",
 )
 
+# `packages/magpie-plugins/` holds Bun-tested magpie plugins; the npm lane's
+# `TypeScript SDK` job runs their tests.
 NPM_PKG_PATTERNS = (
     "Cargo.toml",
     "packages/npm/*",
+    "packages/magpie-plugins/*",
     "scripts/npm/*",
 )
 
@@ -151,6 +154,7 @@ NON_RUST_CODE_PATTERNS = (
     "packages/sdk/typescript/*",
     "packages/sdk/python/*",
     "packages/npm/*",
+    "packages/magpie-plugins/*",
     "scripts/npm/prepare_*",
     "scripts/npm/release_npm_version.py",
     "scripts/npm/test_*",

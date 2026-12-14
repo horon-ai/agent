@@ -149,6 +149,10 @@ class ClassifyChangesTests(unittest.TestCase):
         self.assertTrue(ts_only["ts_sdk"])
         self.assertFalse(ts_only["py_sdk"])
 
+        magpie_plugin = pr("packages/magpie-plugins/agent-horon/horon.agent.js")
+        self.assertFalse(magpie_plugin["rust"])
+        self.assertTrue(magpie_plugin["npm_pkg"])
+
         py_only = pr("packages/sdk/python/src/horon_agent_sdk/client.py")
         self.assertFalse(py_only["rust"])
         self.assertTrue(py_only["py_sdk"])

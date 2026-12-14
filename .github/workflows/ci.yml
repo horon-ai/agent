@@ -2804,6 +2804,12 @@ jobs:
         run: bun run check
         working-directory: packages/sdk/typescript
 
+      # The magpie plugins under packages/magpie-plugins have no dependencies
+      # and no lockfile; Bun runs their tests as they are.
+      - name: Magpie plugins
+        run: bun test
+        working-directory: packages/magpie-plugins
+
       # `npm run check` proves the source compiles; it says nothing about what
       # a consumer actually receives. The published tarball is a separate
       # artifact (`files`, `exports`, `prepack`), and getting it wrong ships a
