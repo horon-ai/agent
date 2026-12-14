@@ -18,6 +18,7 @@ fn session(id: &str) -> SessionInfo {
     SessionInfo {
         edit_stats: None,
         user_connected: false,
+        has_parent: id == "persisted-2",
         parent_session_id: (id == "persisted-2").then(|| "persisted-1".into()),
         agent_label: (id == "persisted-2").then(|| "API reviewer".into()),
         swarm_status: (id == "persisted-2").then(|| "running".into()),

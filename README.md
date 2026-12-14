@@ -172,7 +172,7 @@ Headless mode covers every subcommand below except bare `horon`, which opens TUI
 
 It starts when you run bare `horon`, `hrn` or `horon-agent` on a terminal. Three conditions are checked first (before starting any daemon): stdin and stdout are both terminals, `HORON_NO_TUI` is unset, and `horon-tui` sits next to the running executable. When all three hold, the command starts the server if none is running and replaces itself with `horon-tui`, handing over the working directory so the new session belongs to the directory you ran it from, and the session id when you passed `--resume <id>` (a bare `--resume` opens the client's session list for that directory instead). When a condition fails, it starts no daemon, names the condition and its remedy (printing the install hint only when `horon-tui` is missing), and exits `1`, so scripts and CI get the reason rather than a client or orphan daemon.
 
-Run `horon --continue` to reopen the most recently active saved session in the current working directory. Use `--resume <id>` to pick a specific session, or bare `horon --resume` to choose one from this directory's sessions (piped, it prints the list). Leaving the client prints `horon --resume <id>` for the session you were in.
+Run `horon --continue` to reopen the most recently active saved session in the current working directory. Use `--resume <id>` to pick a specific session, or bare `horon --resume` to choose a main session in this directory (a pipe prints the full list). Leaving the client prints `horon --resume <id>` for the session you were in.
 
 In Orca, load the [Horon plugin](packages/orca-plugin/README.md) to start or continue a session in the active workspace from the command palette.
 

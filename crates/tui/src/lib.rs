@@ -346,7 +346,7 @@ where
 struct Launch {
     /// `--hide-thinking`: start with the model's reasoning hidden.
     hide_thinking: bool,
-    /// `--resume`: open the list of this directory's stored sessions.
+    /// `--resume`: open the list of this directory's main sessions.
     pick_session: bool,
 }
 

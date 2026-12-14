@@ -927,7 +927,7 @@ fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
                 Ok(Some("session archived; open /archived to restore it".to_owned()))
             } else {
                 client.restore_session(&session_id)?;
-                Ok(Some("session restored to the recent list".to_owned()))
+                Ok(Some("session restored".to_owned()))
             }
         }
         // Answered before they reach this point: they carry a structure rather
@@ -991,11 +991,17 @@ fn context_report(command: RuntimeCommand, data: &serde_json::Value) -> Option<C
 /// How much of a derived label a row keeps.
 const LABEL_CHARS: usize = 80;
 
-/// One row per stored session in the client's directory, newest first.
-///
-/// The stored history is read once per session: a row's label, when the record
-/// carries no title, and its preview both come from those messages, so the list
-/// costs one read per row rather than one per thing a row shows.
+fn picker_sessions(sessions: &mut Vec<SessionInfo>, working_dir: Option<&str>, archived: bool) {
+    // A swarm coordinator also has a status. Older bridges only identify workers by their owner.
+    sessions.retain(|session| {
+        session.archived == archived
+            && (archived || (!session.has_parent && session.parent_session_id.is_none()))
+            && in_directory(session, working_dir)
+    });
+    sessions.sort_by_key(|session| std::cmp::Reverse(activity(session)));
+}
+
+/// Read each visible session once for both its fallback label and preview.
 fn session_rows(
     client: &HoronAgentClient,
     current: &str,
@@ -1024,8 +1030,7 @@ fn session_rows(
     } else {
         client.list_sessions()?
     };
-    sessions.retain(|session| session.archived == archived && in_directory(session, working_dir));
-    sessions.sort_by_key(|session| std::cmp::Reverse(activity(session)));
+    picker_sessions(&mut sessions, working_dir, archived);
     let mut rows = Vec::with_capacity(sessions.len());
     for session in &sessions {
         let messages = sessions::peek(client, &session.session_id);

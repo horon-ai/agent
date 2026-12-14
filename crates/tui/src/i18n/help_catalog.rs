@@ -179,11 +179,11 @@ pub fn lookup_local(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "replay") => "回放已录制的对话或最新录制 (path, stop)",
         (L::Es, "replay") => "reproduce una conversación grabada (path, stop)",
 
-        (L::En, "resume") => "replay a stored session, or pick one from the list",
-        (L::Ko, "resume") => "저장된 세션을 이어서 열거나 목록에서 선택합니다",
-        (L::Jp, "resume") => "保存済みセッションを再開するか一覧から選択します",
-        (L::Zh, "resume") => "恢复已保存会话或从列表选择",
-        (L::Es, "resume") => "reanuda una sesión guardada o elige una de la lista",
+        (L::En, "resume") => "pick a main session or resume any session by ID",
+        (L::Ko, "resume") => "메인 세션을 선택하거나 ID로 세션을 다시 엽니다",
+        (L::Jp, "resume") => "メインセッションを選ぶか、ID でセッションを再開します",
+        (L::Zh, "resume") => "选择主会话，或通过 ID 恢复会话",
+        (L::Es, "resume") => "elige una sesión principal o reanuda una sesión por ID",
 
         (L::En, "retry") => "continue the last failed turn of this session, keeping its one prompt",
         (L::Ko, "retry") => "이 세션에서 마지막으로 실패한 턴을 다시 시도합니다",

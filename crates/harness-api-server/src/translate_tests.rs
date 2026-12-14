@@ -222,10 +222,9 @@ fn task7_event_save_list_todo_titles_archive_and_edit_stats_survive_restart() {
     session.save().unwrap();
     let original_path = session.event_log_path().unwrap();
     let original = std::fs::read(&original_path).unwrap();
-    assert_eq!(
-        task7_list(false, None)[0].title.as_deref(),
-        Some("first generated prompt")
-    );
+    let main = task7_list(false, None).remove(0);
+    assert_eq!(main.title.as_deref(), Some("first generated prompt"));
+    assert!(!main.has_parent);
 
     let todos = serde_json::from_value::<Vec<todo::TodoItem>>(
         json!([{"content":"todo title","status":"in_progress","priority":"medium","id":"task7-todo"}]),
@@ -259,10 +258,7 @@ fn task7_event_save_list_todo_titles_archive_and_edit_stats_survive_restart() {
     assert_eq!(task7_list(false, None)[0].edit_stats, Some(stats));
     assert!(home.path.join("sessions/edit-stats/task7_lifecycle.lock").is_file());
 
-    // The archive takes the exclusive session writer, so this process must not be
-    // holding one. A bridge is a separate process from the daemon that owns the
-    // session, and this test stands in for that bridge: release the live writer
-    // before asking, then reload the session afterwards.
+    // Release the writer so the bridge can take it for the archive.
     let session_id = session.id.clone();
     drop(session);
     let mut bridge = BridgeState::default();
@@ -287,13 +283,18 @@ fn task7_event_save_list_todo_titles_archive_and_edit_stats_survive_restart() {
     session.save().unwrap();
     assert_eq!(task7_list(false, None)[0].title.as_deref(), Some("todo title"));
     todo::save_todos(&session.id, &[]).unwrap();
-    assert_eq!(
-        task7_list(false, None)[0].title.as_deref(),
-        Some("first generated prompt")
-    );
+    let row = task7_list(false, None).remove(0);
+    assert_eq!(row.title.as_deref(), Some("first generated prompt"));
     drop(session);
     let restored = Session::load("task7_lifecycle").unwrap();
     assert_eq!(restored.history_messages().unwrap().len(), 1);
+    let mut task = Session::create_with_id("worker".into(), Some(session_id), Some("task".into()));
+    task.save().unwrap();
+    let worker = task7_list(false, None)
+        .into_iter()
+        .find(|s| s.session_id == "worker")
+        .unwrap();
+    assert!(worker.has_parent && worker.parent_session_id.is_none());
     assert!(std::fs::read(original_path).unwrap().starts_with(&original));
     for suffix in ["", "-wal", "-shm"] {
         assert!(!home.path.join(format!("session-metadata-v1.sqlite3{suffix}")).exists());
@@ -3333,15 +3334,9 @@ fn list_and_attach_expose_swarm_ownership_without_nesting_forks() {
     );
     std::fs::write(&snapshot_path, snapshot("completed").to_string()).unwrap();
     let sessions = list(&mut state);
-    assert_eq!(
-        sessions
-            .iter()
-            .find(|s| s.session_id == "child")
-            .unwrap()
-            .swarm_status
-            .as_deref(),
-        Some("completed")
-    );
+    let child = sessions.iter().find(|s| s.session_id == "child").unwrap();
+    assert_eq!(child.swarm_status.as_deref(), Some("completed"));
+    assert!(sessions.iter().find(|s| s.session_id == "fork").unwrap().has_parent);
 
     let out = state.api_request_to_legacy(&json!({"req": "attach_session", "id": 2, "session_id": "child"}));
     let Outbound::Legacy(probe) = &out[1] else {

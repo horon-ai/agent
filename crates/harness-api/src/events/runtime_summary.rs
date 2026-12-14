@@ -153,6 +153,10 @@ pub struct SessionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_stats: Option<crate::SessionEditStats>,
     pub session_id: String,
+    /// The stored session has a parent (including tasks and forks). Older
+    /// bridges omit this even for children. Swarm ownership is independent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_parent: bool,
     /// Swarm owner this agent reports to, not the transcript's fork parent.
     /// Absent for ordinary sessions and user-created forks.
     #[serde(default, skip_serializing_if = "Option::is_none")]

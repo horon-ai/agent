@@ -290,12 +290,28 @@ fn a_blank_title_is_no_title_and_a_long_one_is_cut() {
 #[test]
 fn the_newest_session_comes_first_and_undated_ones_last() {
     let older = record(r#"{"session_id":"older","status":"idle","updated_at_ms":1000}"#);
-    let newer = record(r#"{"session_id":"newer","status":"idle","last_active_at_ms":2000}"#);
+    let newer = record(r#"{"session_id":"newer","status":"idle","last_active_at_ms":2000,"swarm_status":"ready"}"#);
     let bare = record(r#"{"session_id":"bare","status":"idle"}"#);
-    let mut sessions = [bare.clone(), older.clone(), newer.clone()];
-    sessions.sort_by_key(|session| std::cmp::Reverse(activity(session)));
+    let task = record(r#"{"session_id":"task","status":"idle","has_parent":true,"saved":true}"#);
+    let worker =
+        record(r#"{"session_id":"worker","status":"idle","parent_session_id":"newer","swarm_status":"completed"}"#);
+    let mut sessions = vec![bare, task, older, worker, newer];
+    picker_sessions(&mut sessions, None, false);
     let order: Vec<&str> = sessions.iter().map(|session| session.session_id.as_str()).collect();
     assert_eq!(order, vec!["newer", "older", "bare"]);
+}
+
+#[test]
+fn archived_children_remain_available_for_restore() {
+    let mut sessions = vec![
+        record(r#"{"session_id":"main","status":"idle"}"#),
+        record(
+            r#"{"session_id":"child","status":"idle","archived":true,"has_parent":true,"parent_session_id":"main"}"#,
+        ),
+    ];
+    picker_sessions(&mut sessions, None, true);
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].session_id, "child");
 }
 
 #[test]

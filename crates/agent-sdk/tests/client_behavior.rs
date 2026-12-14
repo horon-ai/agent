@@ -18,8 +18,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-/// A socket-pair transport, so the test drives the client over the same code
-/// path a real connection uses.
+/// Exercise the real client transport over a socket pair.
 struct PairTransport(UnixStream);
 
 impl Transport for PairTransport {
@@ -33,6 +32,7 @@ fn session(id: &str) -> SessionInfo {
     SessionInfo {
         edit_stats: None,
         user_connected: false,
+        has_parent: false,
         parent_session_id: None,
         agent_label: None,
         swarm_status: None,

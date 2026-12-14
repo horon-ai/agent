@@ -282,6 +282,8 @@ impl ArchiveState {
 #[derive(Debug, Default, Deserialize)]
 struct PersistedSessionMetadata {
     #[serde(default)]
+    has_parent: bool,
+    #[serde(default)]
     working_dir: Option<String>,
     /// Generated or imported title.
     #[serde(default)]
@@ -327,6 +329,7 @@ impl PersistedSessionMetadata {
 #[derive(Clone, Debug)]
 struct RecentSessionIndexEntry {
     session_id: String,
+    has_parent: bool,
     working_dir: Option<String>,
     generated_title: Option<String>,
     custom_title: Option<String>,
@@ -341,6 +344,7 @@ struct RecentSessionIndexEntry {
 impl From<&RecentSessionIndexEntry> for PersistedSessionMetadata {
     fn from(entry: &RecentSessionIndexEntry) -> Self {
         Self {
+            has_parent: entry.has_parent,
             working_dir: entry.working_dir.clone(),
             title: entry.generated_title.clone(),
             custom_title: entry.custom_title.clone(),
@@ -878,6 +882,7 @@ impl BridgeState {
                             )
                     })
                     .map(|session_id| SessionInfo {
+                        has_parent: metadata.get(&session_id).is_some_and(|value| value.has_parent),
                         user_connected: self.user_connected_sessions.contains(&session_id),
                         edit_stats: None,
                         parent_session_id: None,
@@ -1787,6 +1792,7 @@ impl BridgeState {
                         api_id,
                         ApiEvent::Attached {
                             session: SessionInfo {
+                                has_parent: metadata.as_ref().is_some_and(|value| value.has_parent),
                                 user_connected: self.user_connected_sessions.contains(&session_id),
                                 edit_stats: None,
                                 parent_session_id: None,
@@ -2064,6 +2070,7 @@ impl BridgeState {
                     api_id,
                     ApiEvent::SessionForked {
                         session: SessionInfo {
+                            has_parent: true,
                             user_connected: self.user_connected_sessions.contains(&session_id),
                             edit_stats: None,
                             parent_session_id: None,
@@ -2904,6 +2911,7 @@ impl BridgeState {
             Vec::new()
         };
         Some(PersistedSessionMetadata {
+            has_parent: Self::metadata_string(&head, "parent_id", false).is_some(),
             title: Self::metadata_string(&head, "title", false),
             custom_title: Self::metadata_string(&tail, "custom_title", true)
                 .or_else(|| Self::metadata_string(&head, "custom_title", true)),
@@ -3142,6 +3150,7 @@ impl BridgeState {
                 };
                 RecentSessionIndexEntry {
                     session_id: id.to_owned(),
+                    has_parent: row.has_parent,
                     working_dir: row.working_dir,
                     generated_title: row.generated_title,
                     custom_title: row.custom_title,

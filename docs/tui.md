@@ -57,7 +57,8 @@ To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TE
 | Effort | `/effort [level]` |
 | Session details panel (id, session file, folder, model, messages, tokens) | `/session` (drag then `ctrl+c` copies a selection, `c` copies the whole report, `esc` closes it) |
 | Delete this session and start a new one | `/session delete` |
-| Other sessions | `/resume [id]`, `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
+| Resume a session | `/resume` lists main sessions only. Use `/swarm` for swarm workers or `/resume <id>` to open a child directly. |
+| Other sessions | `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
 | Context | `/compact`, `/clear-context`, `/clear` (pane only) |
 | Retry a failed turn | `/retry` |
 | Install the latest release while keeping sessions connected. Restart the client to use the new TUI. | `/update` |

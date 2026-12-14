@@ -203,6 +203,8 @@ export interface SessionEditStats {
 export interface SessionInfo {
   edit_stats?: SessionEditStats;
   session_id: string;
+  /** The stored session has a parent, including tasks and forks. */
+  has_parent?: boolean;
   /** Swarm owner, never the transcript's ordinary fork parent. */
   parent_session_id?: string;
   /** Stable task/role label, separate from the canonical display title. */
