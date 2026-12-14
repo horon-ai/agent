@@ -38,6 +38,8 @@ pub enum Kind {
     Models,
     /// The reasoning-effort levels the client offers.
     Efforts,
+    /// The IANA timezones (plus `auto`) the client offers.
+    Timezones,
     /// The sessions stored for this working directory.
     Sessions,
     /// The recorded message boundaries this session can fork from.

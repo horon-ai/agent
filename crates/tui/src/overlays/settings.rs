@@ -690,7 +690,7 @@ impl SettingsOverlay {
                 }
                 SettingKind::Text | SettingKind::Number | SettingKind::Array => {
                     self.mode = Mode::Edit {
-                        buffer: text,
+                        buffer: if id == "timezone" { raw_text(&current) } else { text },
                         error: None,
                     };
                     Outcome::Handled
@@ -703,16 +703,30 @@ impl SettingsOverlay {
                     Outcome::Handled
                 }
             },
-            Mode::Edit { buffer, .. } => match edit_value(spec, &buffer) {
-                Some(value) => self.settle(id, spec, value),
-                None => {
-                    self.mode = Mode::Edit {
-                        buffer,
-                        error: Some(edit_error(spec)),
+            Mode::Edit { buffer, .. } => {
+                if id == "timezone" {
+                    return match crate::timezone::parse_setting_input(&buffer) {
+                        Ok(parsed) => self.settle(id, spec, SettingValue::Str(parsed.as_str().to_string())),
+                        Err(err) => {
+                            self.mode = Mode::Edit {
+                                buffer,
+                                error: Some(err.to_string()),
+                            };
+                            Outcome::Handled
+                        }
                     };
-                    Outcome::Handled
                 }
-            },
+                match edit_value(spec, &buffer) {
+                    Some(value) => self.settle(id, spec, value),
+                    None => {
+                        self.mode = Mode::Edit {
+                            buffer,
+                            error: Some(edit_error(spec)),
+                        };
+                        Outcome::Handled
+                    }
+                }
+            }
             // Handled above, before a row is read at all.
             Mode::Search => Outcome::Handled,
         }

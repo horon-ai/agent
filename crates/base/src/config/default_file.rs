@@ -39,6 +39,12 @@ impl Config {
 # An explicit value always overrides OS detection. Env override: HORON_AGENT_LANGUAGE.
 language = "auto"
 
+# IANA timezone for prompts, schedules, logs, and UI display (default: "auto").
+# "auto" detects the host OS timezone (fallback: UTC). Set an explicit IANA
+# timezone name (for example "Asia/Seoul", "America/New_York", "Europe/London")
+# to override OS detection. Env override: HORON_AGENT_TIMEZONE.
+timezone = "auto"
+
 # Enable debug socket for external control/testing (default: false)
 debug_socket = false
 

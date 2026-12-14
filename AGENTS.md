@@ -266,6 +266,7 @@ Boundaries, each with the gate that enforces it:
 |Setting|Default|Other values|
 |---|---|---|
 |Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`)|`core`|`full`, `acp`, `minimal`/`lite`, `none`|
+|Timezone (`--timezone` / `--tz`, `HORON_AGENT_TIMEZONE`, `[display] timezone` or top-level `timezone`)|`auto` (detects host OS timezone; falls back to `UTC`)|Any valid IANA timezone name (e.g. `Asia/Seoul`, `America/New_York`, `UTC`); explicit configuration always overrides OS detection, and stored/wire timestamps stay UTC|
 |`[acp] profile`|`standard`|`extended`, `full`|
 |`[tools] redo`|`true`|`false` removes the tool|
 |`[tools] edit_mode`|`hashline` (`edit` advertises anchored `ops`; `read` prints anchors by default)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE` overrides it for one process. With `edit_mode` unset, a legacy `hashline_edit = false`, `disabled = ["hashline_edit"]` or `load_mode` `off` selects `replace`. `edit` accepts both forms in either mode|

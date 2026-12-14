@@ -55,6 +55,12 @@ pub fn lookup_group(lang: Language, group: &str) -> Option<&'static str> {
         (L::Zh, "Language") => "语言",
         (L::Es, "Language") => "Idioma",
 
+        (L::En, "Timezone") => "Timezone",
+        (L::Ko, "Timezone") => "시간대",
+        (L::Jp, "Timezone") => "タイムゾーン",
+        (L::Zh, "Timezone") => "时区",
+        (L::Es, "Timezone") => "Zona horaria",
+
         (L::En, "Theme") => "Theme",
         (L::Ko, "Theme") => "테마",
         (L::Jp, "Theme") => "テーマ",
@@ -158,6 +164,12 @@ pub fn lookup_label(lang: Language, id: &str) -> Option<&'static str> {
         (L::Jp, "language") => "言語",
         (L::Zh, "language") => "语言",
         (L::Es, "language") => "Idioma",
+
+        (L::En, "timezone") => "Timezone",
+        (L::Ko, "timezone") => "시간대",
+        (L::Jp, "timezone") => "タイムゾーン",
+        (L::Zh, "timezone") => "时区",
+        (L::Es, "timezone") => "Zona horaria",
 
         (L::En, "theme") => "Theme",
         (L::Ko, "theme") => "테마",
@@ -403,6 +415,22 @@ pub fn lookup_description(lang: Language, id: &str) -> Option<&'static str> {
         }
         (L::Es, "language") => {
             "Idioma de la UI y respuestas: auto detecta el idioma del dispositivo (respaldo en); elegir en, ko, jp, zh o es siempre tiene prioridad."
+        }
+
+        (L::En, "timezone") => {
+            "IANA timezone for prompts, schedules, logs, and timestamps: auto detects device timezone (fallback UTC); explicit zone always wins."
+        }
+        (L::Ko, "timezone") => {
+            "프롬프트·예약·로그·시각 표시에 쓰는 IANA 시간대: auto는 기기 시간대를 자동 감지(실패 시 UTC), 직접 지정 시 항상 우선합니다."
+        }
+        (L::Jp, "timezone") => {
+            "プロンプト・予約・ログ・時刻表示の IANA タイムゾーン: auto は端末の設定を自動検出(失敗時は UTC)、明示指定は常に優先されます。"
+        }
+        (L::Zh, "timezone") => {
+            "用于提示词、定时任务、日志与时间显示的 IANA 时区：auto 自动检测设备时区（回退 UTC），显式指定始终优先。"
+        }
+        (L::Es, "timezone") => {
+            "Zona horaria IANA para prompts, tareas programadas, logs y marcas de tiempo: auto detecta la del dispositivo (UTC de respaldo); un valor explícito siempre prevalece."
         }
 
         (L::En, "theme") => "Colour theme: dark, light, or a file in $HORON_HOME/themes.",

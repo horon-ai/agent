@@ -63,6 +63,7 @@ pub mod session_export;
 pub mod session_export_html;
 pub mod session_rebuild;
 pub mod startup_profile;
+pub mod timezone;
 pub mod tool;
 pub mod tool_cancel_registry;
 pub mod turn_cancel_registry;

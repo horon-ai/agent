@@ -99,6 +99,19 @@ pub(super) async fn run_repl_with_io<R: BufRead, W: Write>(
             continue;
         }
 
+        if input == "/timezone" || input.starts_with("/timezone ") || input == "/tz" || input.starts_with("/tz ") {
+            let rest = input
+                .strip_prefix("/timezone")
+                .or_else(|| input.strip_prefix("/tz"))
+                .unwrap_or("");
+            let args: Vec<String> = rest.split_whitespace().map(ToString::to_string).collect();
+            match crate::timezone::execute_command(agent.session_id(), &args) {
+                Ok((_, message)) => println!("{message}"),
+                Err(err) => eprintln!("Timezone command error: {err}"),
+            }
+            continue;
+        }
+
         // Check for skill invocation. Resolve against the registry (not
         // the bare tokenizer) so a `SKILL.md` `name:` field containing
         // spaces, e.g. "My Custom Skill", can still be matched: the

@@ -262,17 +262,15 @@ pub fn build_ambient_system_prompt(
 
     // --- Current State ---
     prompt.push_str("## Current State\n");
+    let tz = crate::config::config().effective_timezone();
+    let now = Timestamp::now();
+    prompt.push_str(&format!("- Current time: {}\n", tz.format_wall_clock(now)));
     if let Some(last_run) = state.last_run {
-        let ago = Timestamp::now() - last_run;
+        let ago = now - last_run;
         let ago_str = format_duration_rough(ago);
-        // A stored record's calendar, not the folded instant: a cycle that
-        // ended on a leap second still names the `:60` second's date.
-        let utc = last_run.calendar_utc();
         prompt.push_str(&format!(
-            "- Last ambient cycle: {} {:02}:{:02} UTC ({} ago)\n",
-            utc.date(),
-            utc.hour,
-            utc.minute,
+            "- Last ambient cycle: {} ({} ago)\n",
+            tz.format_wall_clock(last_run),
             ago_str,
         ));
     } else {

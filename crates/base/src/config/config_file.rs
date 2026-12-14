@@ -25,6 +25,7 @@ impl Config {
     pub fn load() -> Self {
         let mut config = Self::load_from_file().unwrap_or_default();
         config.apply_env_overrides();
+        timezone::sync_process_timezone(&config);
         config
     }
 
@@ -35,6 +36,7 @@ impl Config {
     pub fn load_strict() -> anyhow::Result<Self> {
         let mut config = Self::load_from_file_strict()?.unwrap_or_default();
         config.apply_env_overrides();
+        timezone::sync_process_timezone(&config);
         Ok(config)
     }
 
@@ -56,6 +58,7 @@ impl Config {
         if !unknown.is_empty() {
             anyhow::bail!("Unknown configuration key(s) in {path_display}: {}", unknown.join(", "));
         }
+        timezone::validate_document_timezone(&document, &path_display, true)?;
         config.apply_env_overrides();
         Self::validate_default_provider(&config)?;
         Ok(config)
@@ -157,6 +160,12 @@ impl Config {
             .map_err(|e| anyhow::anyhow!("Failed to read config file {}: {}", path.display(), e))?;
         let config = toml::from_str::<Self>(&content)
             .map_err(|e| anyhow::anyhow!("Failed to parse config file {}: {}", path.display(), e))?;
+        if content.contains("timezone")
+            && let Ok(document) = toml::from_str::<toml::Value>(&content)
+            && let Err(err) = timezone::validate_document_timezone(&document, &path.display().to_string(), false)
+        {
+            crate::logging::warn(&format!("Config timezone check warning: {err}"));
+        }
         config
             .prewalk
             .validate()

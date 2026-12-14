@@ -27,7 +27,7 @@ use std::borrow::Cow;
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use time::{OffsetDateTime, Time, UtcOffset};
+use time::{OffsetDateTime, Time};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::settings::Settings;
@@ -475,10 +475,8 @@ fn named_segments(settings: &Settings, key: &str, warnings: &mut Vec<String>) ->
 /// The local wall-clock time, read once per frame by the renderer.
 pub fn local_now() -> Time {
     let now = OffsetDateTime::now_utc();
-    // A host with no usable time zone falls back to UTC rather than drawing
-    // nothing; the clock segment still shows a moving time.
-    let offset = UtcOffset::local_offset_at(now).unwrap_or(UtcOffset::UTC);
-    now.to_offset(offset).time()
+    let tz = horon_agent_tool_types::active_timezone();
+    now.to_offset(tz.offset_at(now)).time()
 }
 
 /// The clock the status line shows, to the minute.

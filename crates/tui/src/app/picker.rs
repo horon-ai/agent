@@ -452,6 +452,7 @@ impl App {
                 // the stream; the app decides that, not the list.
                 Kind::Models => self.ask_model(&value),
                 Kind::Efforts => self.ask_effort(&value),
+                Kind::Timezones => self.apply_timezone_choice(&value),
                 Kind::Sessions => {
                     let label = picker.selected_label().unwrap_or(value.as_str()).to_string();
                     self.transcript.push_notice(format!("attaching to {label}"));

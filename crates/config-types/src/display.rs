@@ -1,6 +1,6 @@
 //! `[display]` section of the config: headless presentation settings.
 
-use crate::{LanguageSetting, ReasoningDisplayMode};
+use crate::{LanguageSetting, ReasoningDisplayMode, TimezoneSetting};
 use serde::{Deserialize, Serialize};
 
 /// Display configuration that headless clients and the server both consume.
@@ -10,6 +10,11 @@ pub struct DisplayConfig {
     /// UI and agent response language (`auto` detects OS locale with `en`
     /// fallback; explicit `en`, `ko`, `jp`, `zh`, `es` always override).
     pub language: LanguageSetting,
+    /// IANA timezone preference (`auto` detects the host OS timezone with `UTC`
+    /// fallback; explicit names like `Asia/Seoul` or `America/New_York` always
+    /// override OS detection).
+    #[serde(default, deserialize_with = "crate::serde_lenient::lenient_default")]
+    pub timezone: TimezoneSetting,
     /// Enable debug socket for external control (default: false)
     pub debug_socket: bool,
     /// Render emoji in server-rendered output (default: true)
@@ -26,6 +31,7 @@ impl Default for DisplayConfig {
     fn default() -> Self {
         Self {
             language: LanguageSetting::Auto,
+            timezone: TimezoneSetting::Auto,
             debug_socket: false,
             emoji: true,
             show_thinking: true,
@@ -83,5 +89,23 @@ mod tests {
         let parsed: DisplayConfig =
             serde_json::from_str(r#"{"diff_mode":"inline","centered":true,"emoji":false}"#).expect("display config");
         assert!(!parsed.emoji, "a kept field must still apply");
+    }
+
+    #[test]
+    fn timezone_defaults_to_auto_and_degrades_invalid_values_without_losing_other_fields() {
+        use crate::{Timezone, TimezoneSetting};
+
+        assert_eq!(DisplayConfig::default().timezone, TimezoneSetting::Auto);
+
+        let valid: DisplayConfig = serde_json::from_str(r#"{"timezone":"asia/seoul"}"#).expect("valid timezone");
+        assert_eq!(
+            valid.timezone,
+            TimezoneSetting::Explicit(Timezone::parse_strict("Asia/Seoul").expect("seoul"))
+        );
+
+        let invalid: DisplayConfig =
+            serde_json::from_str(r#"{"emoji":false,"timezone":"Mars/Olympus"}"#).expect("invalid timezone degrades");
+        assert!(!invalid.emoji);
+        assert_eq!(invalid.timezone, TimezoneSetting::Auto);
     }
 }

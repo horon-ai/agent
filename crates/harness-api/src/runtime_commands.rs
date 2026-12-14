@@ -79,6 +79,11 @@ pub enum RuntimeCommand {
     /// Answered lock-free so language changes take effect immediately from the
     /// next turn without waiting for an active turn to finish.
     Language,
+    /// Inspect or change the IANA timezone (`auto` or e.g. `Asia/Seoul`).
+    ///
+    /// Answered lock-free so timezone changes take effect immediately from the
+    /// next turn without waiting for an active turn to finish.
+    Timezone,
 }
 
 /// How one package command runs.

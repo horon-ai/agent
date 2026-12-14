@@ -12,6 +12,7 @@ mod process_usage;
 mod resources;
 pub mod signal;
 pub mod term;
+mod timezone;
 mod tls;
 mod unix;
 mod unix_fs;
@@ -239,6 +240,10 @@ impl PlatformAdapter for Adapter {
 
     fn system_locale() -> Option<String> {
         locale::system_locale()
+    }
+
+    fn system_timezone() -> Option<String> {
+        timezone::system_timezone()
     }
 
     fn atomic_replace(from: &Path, to: &Path) -> io::Result<()> {

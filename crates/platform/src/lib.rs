@@ -78,6 +78,12 @@ pub fn system_locale() -> Option<String> {
     SYSTEM_LOCALE.get_or_init(Current::system_locale).clone()
 }
 
+/// This host's native IANA timezone identifier (for example `"Asia/Seoul"`),
+/// read directly from the operating system without spawning a subprocess.
+pub fn system_timezone() -> Option<String> {
+    Current::system_timezone()
+}
+
 /// The process-wide client TLS configuration.
 ///
 /// The trust set is the bundled webpki roots plus the roots the operating
@@ -332,5 +338,12 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(tls_config_builds(), 1);
         assert_eq!(first.alpn_protocols, vec![b"h2".to_vec(), b"http/1.1".to_vec()]);
+    }
+
+    #[test]
+    fn system_timezone_returns_non_empty_identifier_when_present() {
+        if let Some(zone) = system_timezone() {
+            assert!(!zone.trim().is_empty(), "detected timezone must not be blank");
+        }
     }
 }

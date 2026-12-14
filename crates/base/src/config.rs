@@ -17,7 +17,10 @@ pub use horon_agent_config_types::{
     StreamRuleRepeat, SwarmDelegationMode, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel, WebSearchConfig,
     WebSearchEngine, parse_model_reference, resolve_memory_backend_kind, rewind_summary,
 };
-pub use horon_agent_tool_types::{AskPolicy, Language, LanguageSetting, ParseLanguageError};
+pub use horon_agent_tool_types::{
+    AskPolicy, Language, LanguageSetting, ParseLanguageError, ParseTimezoneError, Timezone, TimezoneSetting,
+    TimezoneSource,
+};
 pub use mcp::McpSourcesConfig;
 pub use messages::{InterruptMode, MessageDeliveryMode, MessagesConfig};
 pub use rules::RulesConfig;
@@ -242,6 +245,16 @@ pub struct Config {
     /// accepted so operators can place it at the root of `config.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<LanguageSetting>,
+
+    /// Optional top-level timezone shorthand (`auto` or an IANA timezone name).
+    /// Canonical storage is `[display] timezone`; top-level `timezone` is
+    /// accepted so operators can place it at the root of `config.toml`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "timezone::deserialize_optional_timezone"
+    )]
+    pub timezone: Option<TimezoneSetting>,
 
     /// Daemon behavior for autonomous wake requests.
     pub server: ServerConfig,
@@ -1174,9 +1187,11 @@ mod messages;
 mod rules;
 mod server;
 mod skills;
+mod timezone;
 mod tool_selection;
 
 pub use self::server::{DEFAULT_IDLE_HIBERNATION_SECS, ServerConfig};
+pub use self::timezone::{detected_system_timezone, detected_system_timezone_with_tag};
 
 #[cfg(test)]
 #[path = "config_channel_compat_tests.rs"]

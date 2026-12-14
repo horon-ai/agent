@@ -429,6 +429,10 @@ fn apply_tool_launch_flags(args: &Args) {
         crate::env::set_var("HORON_AGENT_LANGUAGE", language.as_str());
         crate::effective_settings::record_launch_flag("HORON_AGENT_LANGUAGE", "--language");
     }
+    if let Some(timezone) = args.timezone {
+        crate::env::set_var("HORON_AGENT_TIMEZONE", timezone.as_str());
+        crate::effective_settings::record_launch_flag("HORON_AGENT_TIMEZONE", "--timezone");
+    }
     if args.tool_profile.is_some()
         || args.tools.is_some()
         || args.disabled_tools.is_some()
@@ -436,6 +440,7 @@ fn apply_tool_launch_flags(args: &Args) {
         || args.mcp_tools.is_some()
         || args.mcp_tools_token_threshold.is_some()
         || args.language.is_some()
+        || args.timezone.is_some()
     {
         crate::config::invalidate_config_cache();
     }
@@ -580,6 +585,7 @@ async fn run_default_command(args: Args) -> Result<()> {
             &args.add_dir,
             args.plan,
             args.language,
+            args.timezone,
         );
     }
 
@@ -643,6 +649,7 @@ async fn run_default_command(args: Args) -> Result<()> {
         &args.add_dir,
         args.plan,
         args.language,
+        args.timezone,
     )
 }
 

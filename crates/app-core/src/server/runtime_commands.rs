@@ -219,6 +219,9 @@ pub(super) async fn execute(
         RuntimeCommand::Language => {
             return crate::i18n::command_language(agent.session_id(), args);
         }
+        RuntimeCommand::Timezone => {
+            return crate::timezone::execute_command(agent.session_id(), args);
+        }
         RuntimeCommand::Goal => {
             let [budget, title @ ..] = args else {
                 bail!("Usage: /goal <token-budget> <objective>");

@@ -219,14 +219,14 @@ fn commands_server_names_follow_the_protocol() {
     // the ones the built-in list took over are simply absent.
     let names = server_commands();
     assert_eq!(
-        names.len() + 4,
+        names.len() + 5,
         SERVER_VARIANTS.len(),
-        "the built-in `/skills`, `/mcp`, `/swarm` and `/language` own exactly four harness names"
+        "the built-in `/skills`, `/mcp`, `/swarm`, `/language` and `/timezone` own exactly five harness names"
     );
     assert!(
         !names
             .iter()
-            .any(|(name, _)| matches!(name.as_str(), "skills" | "mcp" | "swarm" | "language"))
+            .any(|(name, _)| matches!(name.as_str(), "skills" | "mcp" | "swarm" | "language" | "timezone"))
     );
     let mut unique: Vec<&str> = names.iter().map(|(name, _)| name.as_str()).collect();
     unique.sort_unstable();

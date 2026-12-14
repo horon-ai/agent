@@ -124,8 +124,22 @@ impl App {
                     {
                         self.pending_language_sync = Some(code.clone());
                     }
+                    let sync_action = if change.id == "timezone"
+                        && let crate::settings::SettingValue::Str(raw) = &change.value
+                    {
+                        if let Ok(parsed) = horon_agent_tool_types::TimezoneSetting::parse_strict(raw) {
+                            horon_agent_tool_types::set_active_timezone_setting(Some(parsed));
+                        }
+                        (!self.disconnected).then(|| Action::Runtime {
+                            command: horon_agent_sdk::RuntimeCommand::Timezone,
+                            arguments: vec![raw.clone()],
+                        })
+                    } else {
+                        None
+                    };
                     self.pending_change = Some(change);
                     self.overlay = Some(overlay);
+                    return sync_action;
                 }
                 // A daemon-owned value is not written by this client: it asks the
                 // daemon to change it, and the row shows the choice until a

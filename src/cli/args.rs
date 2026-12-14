@@ -177,6 +177,16 @@ pub(crate) struct Args {
     #[arg(long, global = true, value_name = "LANG", value_parser = crate::config::LanguageSetting::parse_strict)]
     pub(crate) language: Option<crate::config::LanguageSetting>,
 
+    /// IANA timezone: auto (detect host OS timezone; fallback UTC) or e.g. Asia/Seoul, America/New_York, UTC.
+    #[arg(
+        long,
+        visible_alias = "tz",
+        global = true,
+        value_name = "TZ",
+        value_parser = crate::config::TimezoneSetting::parse_strict
+    )]
+    pub(crate) timezone: Option<crate::config::TimezoneSetting>,
+
     #[command(flatten)]
     pub(crate) launch: super::launch_overrides::LaunchOverrideArgs,
 

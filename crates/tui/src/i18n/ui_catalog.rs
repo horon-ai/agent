@@ -56,6 +56,7 @@ pub enum UiKey {
     PickerFooterRestore,
     PickerFooterSelect,
     PickerTitleLanguage,
+    PickerTitleTimezone,
     PickerTitleModels,
     PickerTitleResume,
     PickerTitleArchived,
@@ -174,6 +175,7 @@ impl UiKey {
         Self::PickerFooterRestore,
         Self::PickerFooterSelect,
         Self::PickerTitleLanguage,
+        Self::PickerTitleTimezone,
         Self::PickerTitleModels,
         Self::PickerTitleResume,
         Self::PickerTitleArchived,
@@ -552,6 +554,12 @@ pub const fn lookup(lang: Language, key: UiKey) -> Option<&'static str> {
         (L::Jp, K::PickerTitleLanguage) => "言語を選択",
         (L::Zh, K::PickerTitleLanguage) => "选择语言",
         (L::Es, K::PickerTitleLanguage) => "Seleccionar idioma",
+
+        (L::En, K::PickerTitleTimezone) => "Select timezone",
+        (L::Ko, K::PickerTitleTimezone) => "시간대 선택",
+        (L::Jp, K::PickerTitleTimezone) => "タイムゾーンを選択",
+        (L::Zh, K::PickerTitleTimezone) => "选择时区",
+        (L::Es, K::PickerTitleTimezone) => "Seleccionar zona horaria",
 
         (L::En, K::PickerTitleModels) => "Select model",
         (L::Ko, K::PickerTitleModels) => "모델 선택",

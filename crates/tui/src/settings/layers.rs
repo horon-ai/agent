@@ -363,6 +363,16 @@ impl LayerSet {
                     &raw,
                     &mut warnings,
                 );
+            } else if setting.id == "timezone"
+                && let Some(raw) = env("HORON_AGENT_TIMEZONE")
+            {
+                apply_env(
+                    &mut settings.entries,
+                    setting,
+                    "HORON_AGENT_TIMEZONE",
+                    &raw,
+                    &mut warnings,
+                );
             }
         }
         (settings, warnings)
@@ -609,7 +619,15 @@ fn convert(setting: &SettingSpec, value: &Value) -> Result<SettingValue, String>
     };
     match (setting.kind, value) {
         (SettingKind::Bool, Value::Boolean(value)) => Ok(SettingValue::Bool(*value)),
-        (SettingKind::Text, Value::String(value)) => Ok(SettingValue::Str(value.clone())),
+        (SettingKind::Text, Value::String(value)) => {
+            if setting.id == "timezone" {
+                horon_agent_tool_types::TimezoneSetting::parse_strict(value)
+                    .map(|parsed| SettingValue::Str(parsed.as_str().to_string()))
+                    .map_err(|err| format!("{} {err}", setting.id))
+            } else {
+                Ok(SettingValue::Str(value.clone()))
+            }
+        }
         (SettingKind::Number, Value::Integer(value)) => Ok(SettingValue::Number(*value)),
         (SettingKind::Enum(values), Value::String(value)) => {
             if setting.id == "language" {
@@ -676,7 +694,15 @@ fn parse_env(setting: &SettingSpec, raw: &str) -> Result<SettingValue, String> {
             "0" | "false" | "no" | "off" => Ok(SettingValue::Bool(false)),
             other => Err(format!("{} expects a boolean, found `{other}`", setting.id)),
         },
-        SettingKind::Text => Ok(SettingValue::Str(raw.to_string())),
+        SettingKind::Text => {
+            if setting.id == "timezone" {
+                horon_agent_tool_types::TimezoneSetting::parse_strict(raw)
+                    .map(|parsed| SettingValue::Str(parsed.as_str().to_string()))
+                    .map_err(|err| format!("{} {err}", setting.id))
+            } else {
+                Ok(SettingValue::Str(raw.to_string()))
+            }
+        }
         SettingKind::Enum(values) => {
             let value = raw.trim();
             if setting.id == "language" {

@@ -556,4 +556,12 @@ pub trait PlatformAdapter {
     /// evaluated separately by callers; this reports the host OS preference
     /// when those variables are absent or neutral.
     fn system_locale() -> Option<String>;
+
+    /// The operating system's native IANA timezone identifier (for example
+    /// `"Asia/Seoul"` or `"America/New_York"`), read without spawning a
+    /// subprocess.
+    ///
+    /// Environment overrides (`HORON_AGENT_TIMEZONE`, `TZ`) are evaluated
+    /// separately by callers; this reports the host OS timezone directly.
+    fn system_timezone() -> Option<String>;
 }

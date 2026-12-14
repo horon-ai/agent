@@ -19,7 +19,7 @@ use horon_agent_sdk::api::{ApiEvent, ApiRequest, HandoffCompaction, PermissionDe
 use horon_agent_sdk::{
     ConnectOptions, Error, ErrorKind, EventStream, HistoryMessage, HoronAgentClient, RuntimeCommand, SessionInfo,
 };
-use time::{OffsetDateTime, UtcOffset};
+use time::OffsetDateTime;
 
 use crate::context::ContextReport;
 
@@ -1121,13 +1121,10 @@ fn moment(ms: i64) -> Option<String> {
         // Out of the calendar the clock can name: no time, as the old lookup did.
         return None;
     };
-    // The offset is read for that instant, so a past daylight-saving period
-    // keeps its own wall clock; a host with no zone leaves the record in UTC.
-    let offset = match UtcOffset::local_offset_at(at) {
-        Ok(offset) => offset,
-        Err(_) => UtcOffset::UTC,
-    };
-    let local = at.to_offset(offset);
+    // The offset is read for that instant in the active timezone, so a past
+    // daylight-saving period keeps its own wall clock.
+    let tz = horon_agent_tool_types::active_timezone();
+    let local = at.to_offset(tz.offset_at(at));
     let (month, day, hour, minute) = (u8::from(local.month()), local.day(), local.hour(), local.minute());
     Some(format!("{month:02}-{day:02} {hour:02}:{minute:02}"))
 }

@@ -224,6 +224,48 @@ impl Agent {
         split.dynamic_part.push_str(&reminder);
     }
 
+    /// Append the day-stable active timezone directive to `dynamic_part` only
+    /// when `# Session Context` does not already carry the active IANA zone,
+    /// UTC offset, and local date (or when an earlier `# Timezone` directive in
+    /// the transcript must be superseded). Unchanged same-day sessions keep
+    /// zero turn-context overhead while mid-session switches, inherited
+    /// overrides, midnight rollovers, and DST transitions update immediately.
+    fn append_timezone_directive(&self, split: &mut crate::prompt::SplitSystemPrompt) {
+        let mut has_prior_directive = false;
+        let mut session_context: Option<&str> = None;
+        for message in self.session.active_context() {
+            for block in &message.content {
+                if let crate::message::ContentBlock::Text { text, .. } = block {
+                    if text.contains("# Timezone\nActive timezone:") {
+                        has_prior_directive = true;
+                    }
+                    if session_context.is_none() && text.starts_with("<system-reminder>\n# Session Context") {
+                        session_context = Some(text.as_str());
+                    }
+                }
+            }
+        }
+
+        let (setting, effective, _) = crate::timezone::effective_session_timezone_with_source(&self.session.id);
+        let now_utc = horon_agent_time::OffsetDateTime::now_utc();
+        let should_emit = if has_prior_directive {
+            true
+        } else if let Some(ctx) = session_context {
+            !crate::timezone::session_context_matches_at(ctx, effective, now_utc)
+        } else {
+            !setting.is_auto() || crate::timezone::session_timezone_override(&self.session.id).is_some()
+        };
+        if !should_emit {
+            return;
+        }
+
+        let directive = crate::timezone::prompt_directive_at(setting, effective, now_utc);
+        if !split.dynamic_part.is_empty() {
+            split.dynamic_part.push_str("\n\n");
+        }
+        split.dynamic_part.push_str(&directive);
+    }
+
     /// Append this session's working notes to the turn context.
     ///
     /// They live in the dynamic part, never the cached prefix: the model
@@ -352,6 +394,7 @@ impl Agent {
         }
 
         self.append_current_turn_system_reminder(&mut split);
+        self.append_timezone_directive(&mut split);
         self.append_context_notes(&mut split);
         self.append_pinned_plan(&mut split);
         crate::prompt::append_swarm_effort_directive(&mut split, self.provider.reasoning_effort().as_deref());
@@ -844,6 +887,66 @@ mod tests {
                 .build_request_system_prompt(&tools)
                 .static_part
                 .contains("# Sub-agents (`swarm`)")
+        );
+    }
+
+    #[test]
+    fn timezone_directive_omits_matching_session_context_and_emits_on_switch_or_revert() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        crate::config::invalidate_config_cache();
+        let log = SystemLog::default();
+        let sid = "tz-directive-gate-test";
+        crate::timezone::clear_session_timezone(sid);
+
+        let mut session = crate::session::Session::create_with_id(sid.to_string(), None, None);
+        session.ensure_initial_session_context_message();
+        let mut agent = agent_for(&log, session);
+
+        let initial = agent.build_system_prompt_split(None);
+        assert!(
+            !initial.dynamic_part.contains("# Timezone"),
+            "matching Session Context must not emit duplicate turn context: {}",
+            initial.dynamic_part
+        );
+
+        let initial_tz = crate::timezone::effective_session_timezone(sid);
+        let alternate = if initial_tz.as_str() == "Asia/Seoul" {
+            horon_agent_time::Timezone::parse_strict("America/New_York").expect("ny")
+        } else {
+            horon_agent_time::Timezone::parse_strict("Asia/Seoul").expect("seoul")
+        };
+        crate::timezone::set_session_timezone_override(
+            sid,
+            Some(horon_agent_time::TimezoneSetting::Explicit(alternate)),
+        );
+        let switched = agent.build_system_prompt_split(None);
+        assert!(
+            switched
+                .dynamic_part
+                .contains(&format!("Active timezone: {}", alternate.as_str())),
+            "mid-session switch must emit # Timezone: {}",
+            switched.dynamic_part
+        );
+
+        agent.add_message_with_display_role(
+            crate::message::Role::User,
+            vec![crate::message::ContentBlock::Text {
+                text: format!(
+                    "<system-reminder>\n# Turn context\n\n{}\n</system-reminder>",
+                    switched.dynamic_part
+                ),
+                cache_control: None,
+            }],
+            Some(crate::session::StoredDisplayRole::System),
+        );
+        crate::timezone::clear_session_timezone(sid);
+        let reverted = agent.build_system_prompt_split(None);
+        assert!(
+            reverted
+                .dynamic_part
+                .contains(&format!("Active timezone: {}", initial_tz.as_str())),
+            "switching back after an earlier # Timezone reminder must supersede it: {}",
+            reverted.dynamic_part
         );
     }
 }

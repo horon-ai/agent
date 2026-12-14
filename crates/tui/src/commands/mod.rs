@@ -179,6 +179,8 @@ pub enum Local {
     Update,
     /// Switch the UI and agent response language (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
     Language,
+    /// Inspect or change the active IANA timezone (`auto` or e.g. `Asia/Seoul`).
+    Timezone,
 }
 
 impl Local {
@@ -232,6 +234,7 @@ impl Local {
             "live" => Some(Self::Live),
             "update" => Some(Self::Update),
             "language" => Some(Self::Language),
+            "timezone" | "tz" => Some(Self::Timezone),
             _ => None,
         }
     }
@@ -285,6 +288,7 @@ impl Local {
             Self::Live => "live",
             Self::Update => "update",
             Self::Language => "language",
+            Self::Timezone => "timezone",
         }
     }
 }
@@ -949,6 +953,7 @@ const LOCAL_NAMES: &[&str] = &[
     "stats",
     "swarm",
     "switch",
+    "timezone",
     "todo",
     "tools",
     "unpin",
@@ -993,6 +998,7 @@ const SERVER_VARIANTS: &[RuntimeCommand] = &[
     RuntimeCommand::Resources,
     RuntimeCommand::Irc,
     RuntimeCommand::Language,
+    RuntimeCommand::Timezone,
 ];
 
 /// Every runtime command under the name the protocol serialises it to.
@@ -1019,7 +1025,11 @@ fn server_catalog() -> &'static ServerCatalog {
             // status` forwards what is typed after it.
             if matches!(
                 command,
-                RuntimeCommand::Skills | RuntimeCommand::Mcp | RuntimeCommand::Swarm | RuntimeCommand::Language
+                RuntimeCommand::Skills
+                    | RuntimeCommand::Mcp
+                    | RuntimeCommand::Swarm
+                    | RuntimeCommand::Language
+                    | RuntimeCommand::Timezone
             ) {
                 continue;
             }

@@ -353,14 +353,11 @@ impl Tool for ScheduleAmbientTool {
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let params: ScheduleInput = serde_json::from_value(input)?;
 
-        let wake_at = if let Some(ref ts) = params.wake_at {
-            Some(
-                ts.parse::<Timestamp>()
-                    .map_err(|e| anyhow::anyhow!("Invalid wake_at timestamp: {}", e))?,
-            )
-        } else {
-            None
-        };
+        let wake_at = params
+            .wake_at
+            .as_deref()
+            .map(|ts| timezone::parse_wake_at_for_session(ts, &ctx.session_id))
+            .transpose()?;
 
         let request = ScheduleRequest {
             wake_in_minutes: params.wake_in_minutes,
@@ -368,7 +365,7 @@ impl Tool for ScheduleAmbientTool {
             context: params.context.clone(),
             priority: parse_priority(params.priority.as_deref()),
             target: ScheduleTarget::Ambient,
-            created_by_session: ctx.session_id,
+            created_by_session: ctx.session_id.clone(),
             working_dir: None,
             task_description: None,
             relevant_files: Vec::new(),
@@ -380,8 +377,8 @@ impl Tool for ScheduleAmbientTool {
         let id = manager.schedule(request)?;
         nudge_schedule_runner();
 
-        let when = if let Some(ref ts) = params.wake_at {
-            ts.clone()
+        let when = if let Some(ts) = wake_at {
+            timezone::format_scheduled_time(ts, Some(&ctx.session_id))
         } else if let Some(mins) = params.wake_in_minutes {
             format!("in {}", crate::ambient::format_minutes_human(mins))
         } else {
@@ -1287,14 +1284,11 @@ impl ScheduleTool {
             );
         }
 
-        let wake_at = if let Some(ref ts) = params.wake_at {
-            Some(
-                ts.parse::<Timestamp>()
-                    .map_err(|e| anyhow::anyhow!("Invalid wake_at timestamp: {}", e))?,
-            )
-        } else {
-            None
-        };
+        let wake_at = params
+            .wake_at
+            .as_deref()
+            .map(|ts| timezone::parse_wake_at_for_session(ts, &ctx.session_id))
+            .transpose()?;
 
         let working_dir = ctx.working_dir.as_ref().map(|p| p.display().to_string());
 
@@ -1347,8 +1341,8 @@ impl ScheduleTool {
         let id = manager.schedule(request)?;
         nudge_schedule_runner();
 
-        let when = if let Some(ref ts) = params.wake_at {
-            ts.clone()
+        let when = if let Some(ts) = wake_at {
+            timezone::format_scheduled_time(ts, Some(&ctx.session_id))
         } else if let Some(mins) = params.wake_in_minutes {
             format!("in {}", crate::ambient::format_minutes_human(mins))
         } else {
@@ -1400,7 +1394,7 @@ impl ScheduleTool {
         Ok(ToolOutput::new(format!(
             "Cancelled scheduled task '{}' for {} (id: {})",
             item.task_description.as_deref().unwrap_or(&item.context),
-            item.scheduled_for,
+            timezone::format_scheduled_time(item.scheduled_for, None),
             item.id
         ))
         .with_title(format!("cancelled: {}", item.id)))
@@ -1446,7 +1440,7 @@ fn format_scheduled_item(item: &ScheduledItem) -> String {
     format!(
         "- {} | {} | {:?} | {} | {}",
         item.id,
-        item.scheduled_for,
+        timezone::format_scheduled_time(item.scheduled_for, None),
         item.priority,
         format_schedule_target(&item.target),
         item.task_description.as_deref().unwrap_or(&item.context)
@@ -1463,6 +1457,9 @@ fn nudge_schedule_runner() {
         runner.nudge();
     }
 }
+
+#[path = "ambient/timezone.rs"]
+mod timezone;
 
 // ===========================================================================
 // Tests

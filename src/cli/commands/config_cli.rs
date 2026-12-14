@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::config::{Config, LanguageSetting, MemoryBackendKind};
+use crate::config::{Config, LanguageSetting, MemoryBackendKind, TimezoneSetting};
 use crate::effective_settings::{EffectiveSource, effective_settings};
 use clap::Subcommand;
 
@@ -64,6 +64,7 @@ fn get(key: &str) -> Result<()> {
     Config::load_strict()?;
     let needle = match key.trim() {
         "display.language" => "language",
+        "display.timezone" | "tz" => "timezone",
         other => other,
     };
     if let Some(row) = effective_settings().into_iter().find(|row| row.key == needle) {
@@ -85,6 +86,16 @@ fn set(key: &str, value: &str) -> Result<()> {
             };
             Config::set_language_setting(setting)?;
             println!("language\t{}", setting.as_str());
+            Ok(())
+        }
+        "timezone" | "display.timezone" | "tz" => {
+            let setting = if value.eq_ignore_ascii_case("default") || value.is_empty() {
+                TimezoneSetting::Auto
+            } else {
+                TimezoneSetting::parse_strict(value).map_err(anyhow::Error::new)?
+            };
+            Config::set_timezone_setting(setting)?;
+            println!("timezone\t{}", setting.as_str());
             Ok(())
         }
         "memory.backend" => {

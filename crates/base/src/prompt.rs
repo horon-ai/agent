@@ -947,11 +947,27 @@ pub fn build_session_context(working_dir: Option<&Path>, additional_directories:
 
 fn session_datetime_lines() -> [String; 3] {
     let utc = time::OffsetDateTime::now_utc();
-    format_session_datetime(utc, time::UtcOffset::local_offset_at(utc))
+    let tz = crate::config::config().effective_timezone();
+    format_session_datetime_in(utc, tz)
+}
+
+fn format_session_datetime_in(utc: time::OffsetDateTime, tz: crate::config::Timezone) -> [String; 3] {
+    let offset = tz.offset_at(utc);
+    let now = utc.to_offset(offset);
+    [
+        format!("Date: {}", now.date()),
+        format!("Time: {:02}:{:02}:{:02}", now.hour(), now.minute(), now.second()),
+        format!(
+            "Timezone: {} ({})",
+            tz.as_str(),
+            crate::config::Timezone::format_offset(offset)
+        ),
+    ]
 }
 
 /// A resolved local zone uses its numeric offset, including `+00:00`. Only
 /// the fallback for an unavailable local zone uses the name `UTC`.
+#[cfg(test)]
 fn format_session_datetime(
     utc: time::OffsetDateTime,
     local_offset: Result<time::UtcOffset, time::error::IndeterminateOffset>,
@@ -967,6 +983,7 @@ fn format_session_datetime(
     ]
 }
 
+#[cfg(test)]
 fn timezone_line(offset: time::UtcOffset) -> String {
     let seconds = offset.whole_seconds();
     let sign = if seconds < 0 { '-' } else { '+' };

@@ -20,7 +20,7 @@ horon-agent는 여러 계층으로 시스템 프롬프트를 만든다. 그중 �
 4. 네이티브 마크다운 규칙: 세션 경계에 `StaticPromptSources`로 캡처하는 `# Rules`(상시 적용 본문)와 `# Available Rules`(조건부 규칙 요약 색인)다(아래 "규칙" 절 참고).
 5. 프롬프트 오버레이: `./.horon/prompt-overlay.md`와 `~/.horon/prompt-overlay.md`.
 6. 선호 도구: `./.horon/preferred-tools.md`와 `~/.horon/preferred-tools.md`.
-7. 메모리, 활성 스킬 프롬프트, `# Response Language`. 정적 시스템 프롬프트에 들어가지 않고 대화 끝에 덧붙는 추가 전용 알림으로 모델에 간다(턴 문맥과 기억 요약, [요청은 늘어나기만 한다](/ko/reference/runtime/turns#요청은-늘어나기만-한다-턴-문맥) 참고). 그래서 세션 도중 언어를 바꿔도 정적 프리픽스 캐시가 깨지지 않는다. 스킬 목록이 어디서 오는지는 아래 "스킬" 절에 있다.
+7. 메모리, 활성 시간대 지시(`# Timezone`), 활성 스킬 프롬프트, `# Response Language`. 정적 시스템 프롬프트에 들어가지 않고 대화 끝에 덧붙는 추가 전용 알림으로 모델에 간다(턴 문맥과 기억 요약, [요청은 늘어나기만 한다](/ko/reference/runtime/turns#요청은-늘어나기만-한다-턴-문맥) 참고). 그래서 세션 도중 언어나 시간대를 바꿔도 정적 프리픽스 캐시가 깨지지 않는다. `# Timezone`은 활성 IANA 시간대, UTC 오프셋, 또는 현지 날짜가 `# Session Context`와 달라질 때(또는 세션에 이전 `# Timezone` 갱신이 이미 있을 때)만 시·분·초를 뺀 날짜 단위 `Today` / `Tomorrow` / `Yesterday` 정보로 들어가, 변경 없는 같은 날 세션에는 턴 문맥 바이트를 추가하지 않고 같은 날 도구 왕복에서도 KV 캐시 접두사 적중을 유지하면서 세션 중 시간대 전환·자정 경과·서머타임 전환은 즉시 반영한다. 스킬 목록이 어디서 오는지는 아래 "스킬" 절에 있다.
 
 ### 응답 언어 (`# Response Language`)
 

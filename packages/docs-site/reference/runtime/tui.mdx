@@ -29,7 +29,7 @@ The client takes its own arguments:
 
 ```text
 horon-tui [--socket <path>] [--session <id>] [--cwd <dir>] [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]]
-           [--language <auto|en|ko|jp|zh|es>] [--motion <mode>] [--spinner-interval <ms>] [--max-fps <n>] [--hide-thinking] [--no-title]
+           [--language <auto|en|ko|jp|zh|es>] [--timezone <auto|IANA>] [--motion <mode>] [--spinner-interval <ms>] [--max-fps <n>] [--hide-thinking] [--no-title]
 ```
 
 The three motion flags are per-launch overrides: they outrank every settings file and the environment, are shown as `command line` in the settings screen, and survive a reload of the files under them. A flag outside its range is an argument error, not a warning: `--max-fps 0` prints the expected range and exits with code 2.
@@ -41,6 +41,7 @@ The three motion flags are per-launch overrides: they outrank every settings fil
 | `--cwd <dir>` | Working directory for a session this client creates |
 | `--add-dir <dir>` | Extra workspace directory for the session, repeatable; each must exist and is resolved and de-duplicated, and `/dirs` lists them |
 | `--config <file>` | Extra settings file, repeatable |
+| `--timezone`, `--tz <tz>` | IANA timezone for this launch (`auto` or e.g. `Asia/Seoul`, `America/New_York`, `UTC`) |
 | `--gallery[=<scene>]` | Open an offline preview of the terminal renderer |
 | `--language <lang>` | Override UI and agent language for this launch: `auto` (detect OS locale; fallback `en`) or `en`, `ko`, `jp`, `zh`, `es` (aliases `ja -> jp`, `cn -> zh`) |
 | `--motion <mode>` | `full`, `reduced` or `static` for this launch, over `motion.preset` |
@@ -89,6 +90,7 @@ The settings of one process are the registry defaults, then the global file, the
 | Key | Type | Default | Environment variable |
 | --- | --- | --- | --- |
 | `language` | `auto`, `en`, `ko`, `jp`, `zh`, `es` | `auto` (OS locale; fallback `en`) | `HORON_TUI_LANGUAGE` (falls back to `HORON_AGENT_LANGUAGE`) |
+| `timezone` | IANA timezone or `auto` | `auto` (OS timezone; fallback `UTC`) | `HORON_TUI_TIMEZONE` (falls back to `HORON_AGENT_TIMEZONE`) |
 | `theme` | text | `dark` | `HORON_TUI_THEME` |
 | `symbols` | `unicode`, `nerd`, `ascii` | `unicode` | `HORON_TUI_SYMBOLS` |
 | `motion.preset` | `full`, `reduced`, `static` | `full` | `HORON_TUI_MOTION_PRESET` |
@@ -537,6 +539,7 @@ The child-task panel shows up to three `task` children. A row shows the name and
 | `/resume [id]` | Replay a stored session, or pick one from the list |
 | `/retry` | Continue the latest eligible failed turn in the attached session |
 | `/settings` | Open the settings screen |
+| `/timezone [value]` | Pick or set the active IANA timezone (`auto` detects device timezone; alias `/tz`) |
 | `/side <question>` | Ask a separate read-only session a question |
 | `/skills` | List the skills the harness reports, and put one in the draft |
 | `/stats` | Show the attached session's recorded token usage |

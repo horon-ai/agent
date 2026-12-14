@@ -55,6 +55,7 @@ mod subagent;
 mod suggestions;
 mod terminal;
 pub mod theme;
+pub mod timezone;
 mod title;
 pub mod todo_panel;
 mod tool_expand;
@@ -231,6 +232,7 @@ where
     }
     // A launch flag outranks every file, so it rides with the reloader and is
     // reapplied after each resolve instead of being written anywhere.
+    timezone::init_os_detector();
     let mut overrides = settings::motion::launch_overrides(args.motion, args.spinner_interval, args.max_fps);
     if args.no_title {
         overrides.push(("title.enabled", settings::SettingValue::Bool(false)));
@@ -238,7 +240,11 @@ where
     if let Some(language) = args.language {
         overrides.push(("language", settings::SettingValue::Str(language.as_str().to_string())));
     }
+    if let Some(tz) = args.timezone {
+        overrides.push(("timezone", settings::SettingValue::Str(tz.as_str().to_string())));
+    }
     let mut reloader = settings::Reloader::with_overrides(sources, std::time::Duration::from_secs(1), overrides);
+    timezone::sync_from_settings(reloader.settings());
     for warning in reloader.warnings() {
         eprintln!("horon-tui: settings: {warning}");
     }
@@ -300,6 +306,15 @@ where
                 })
             {
                 show_failure(&format!("could not queue language override: {error}"));
+                return 1;
+            }
+            if let Some(tz) = args.timezone
+                && let Err(error) = runtime.commands.send(Command::Runtime {
+                    command: horon_agent_sdk::RuntimeCommand::Timezone,
+                    arguments: vec!["session".into(), tz.as_str().into()],
+                })
+            {
+                show_failure(&format!("could not apply launch timezone: {error}"));
                 return 1;
             }
             run_interactive(runtime, &mut reloader, &mut keys, launch_dir, args.hide_thinking)
@@ -475,6 +490,7 @@ pub(crate) fn apply_settings(app: &mut App, settings: &settings::Settings, theme
     for warning in layout_warnings {
         app.warn(format!("statusline: {warning}"));
     }
+    timezone::sync_from_settings(settings);
     app.refresh_settings(settings);
     // Apply the palette to a copy so reloading can restore the theme exactly.
     app.theme = changes::apply(themes.theme(), ChangePalette::from_settings(settings));

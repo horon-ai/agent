@@ -928,7 +928,7 @@ pub fn format_session_search_no_results(query: &str, options: &SessionSearchRend
 }
 
 pub fn session_search_format_datetime(ts: Timestamp) -> String {
-    ts.to_rfc3339_opts(Precision::Seconds, true)
+    horon_agent_time::active_timezone().format_rfc3339(ts, Precision::Seconds)
 }
 
 pub fn longest_repeated_char_run(text: &str, needle: char) -> usize {

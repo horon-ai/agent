@@ -51,6 +51,7 @@ impl Drop for Running {
         run_approval::clear_floor(self.0.session_id());
         Agent::clear_appended_system_text(self.0.session_id());
         yield_result::discard(self.0.session_id());
+        crate::timezone::clear_session_timezone(self.0.session_id());
     }
 }
 
@@ -196,6 +197,7 @@ impl Child {
         let registry = launch.registry.with_isolated_tool_subset(&names).await;
         let allowed = self.plan.allowed.iter().cloned().collect();
         crate::i18n::inherit_session_language(&launch.parent, &self.session_id);
+        crate::timezone::inherit_session_timezone(&launch.parent, &self.session_id);
         let mut child = Running(Agent::new_with_session(provider, registry, session, Some(allowed)));
         child.0.set_soft_interrupt_queue(self.child_queue.clone());
         run_approval::set_floor(&self.session_id, launch.approval);

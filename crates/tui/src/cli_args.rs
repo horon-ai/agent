@@ -1,6 +1,6 @@
 //! Command-line argument parsing and SDK connection defaults for `horon-tui`.
 
-use horon_agent_tool_types::LanguageSetting;
+use horon_agent_tool_types::{LanguageSetting, TimezoneSetting};
 
 use crate::{gallery, settings};
 
@@ -24,6 +24,8 @@ pub struct Args {
     pub config: Vec<std::path::PathBuf>,
     /// Interface and agent response language override for this launch.
     pub language: Option<LanguageSetting>,
+    /// IANA timezone override for this launch (`auto` or canonical IANA name).
+    pub timezone: Option<TimezoneSetting>,
     /// Gallery scene to preview instead of connecting, if the flag was given.
     ///
     /// `--gallery` alone resolves to [`gallery::FIRST`], so the field carries
@@ -101,6 +103,13 @@ impl Args {
                     }
                     _ => return Err("--language needs a language code (auto, en, ko, jp, zh, es)".to_string()),
                 },
+                "--timezone" | "--tz" => match arguments.next() {
+                    Some(raw) => {
+                        parsed.timezone =
+                            Some(TimezoneSetting::parse_strict(&raw).map_err(|err| format!("{argument}: {err}"))?);
+                    }
+                    None => return Err(format!("{argument} needs an IANA timezone or auto")),
+                },
                 other => match other.split_once('=') {
                     Some(("--socket" | "--session" | "--cwd" | "--config", "")) => {
                         return Err(format!("{} needs a value", other.trim_end_matches('=')));
@@ -110,6 +119,18 @@ impl Args {
                     }
                     Some(("--language", value)) => {
                         parsed.language = Some(LanguageSetting::parse_strict(value).map_err(|err| err.to_string())?);
+                    }
+                    Some(("--timezone" | "--tz", "")) => {
+                        return Err(format!(
+                            "{} needs an IANA timezone or auto",
+                            other.trim_end_matches('=')
+                        ));
+                    }
+                    Some(("--timezone" | "--tz", raw)) => {
+                        parsed.timezone =
+                            Some(TimezoneSetting::parse_strict(raw).map_err(|err| {
+                                format!("{}: {err}", other.split('=').next().unwrap_or("--timezone"))
+                            })?);
                     }
                     Some(("--gallery", "")) => {
                         return Err("--gallery needs a scene name after '='".to_string());

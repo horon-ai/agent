@@ -22,6 +22,16 @@ where
     Ok(T::deserialize(value).ok())
 }
 
+/// Defaulting variant of a lenient string-valued parse: an unrecognized value
+/// falls back to `T::default()` instead of aborting the whole `config.toml`.
+pub(crate) fn lenient_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(lenient_optional_enum(deserializer)?.unwrap_or_else(T::default))
+}
+
 /// Regression tests for issue #689: an unrecognized value in one `[display]`
 /// enum field must not discard the rest of the user's configuration.
 #[cfg(test)]

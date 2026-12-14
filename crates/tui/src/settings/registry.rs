@@ -96,7 +96,13 @@ impl SettingSpec {
     pub fn accepts(&self, value: &SettingValue) -> bool {
         match (self.kind, value) {
             (SettingKind::Bool, SettingValue::Bool(_)) => true,
-            (SettingKind::Text, SettingValue::Str(_)) => true,
+            (SettingKind::Text, SettingValue::Str(raw)) => {
+                if self.id == "timezone" {
+                    horon_agent_tool_types::TimezoneSetting::parse_strict(raw).is_ok()
+                } else {
+                    true
+                }
+            }
             (SettingKind::Enum(values), SettingValue::Str(value)) => values.contains(&value.as_str()),
             (SettingKind::Number, SettingValue::Number(_)) => true,
             (SettingKind::Array, SettingValue::List(_)) => true,
@@ -129,6 +135,18 @@ pub const REGISTRY: &[SettingSpec] = &[
             group: "Language",
             label: "Language",
             description: "Interface and agent response language: auto detects from this device (fallback en), or pin en, ko, jp, zh, es.",
+        },
+    },
+    SettingSpec {
+        id: "timezone",
+        kind: SettingKind::Text,
+        env: "HORON_TUI_TIMEZONE",
+        default: DefaultValue::Text("auto"),
+        ui: UiMeta {
+            tab: "Appearance",
+            group: "Timezone",
+            label: "Timezone",
+            description: "IANA timezone for clocks, timestamps, prompts, and schedules: auto detects from this device (fallback UTC), or pin e.g. Asia/Seoul, America/New_York, UTC.",
         },
     },
     SettingSpec {

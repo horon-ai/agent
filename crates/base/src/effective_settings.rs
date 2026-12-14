@@ -19,7 +19,7 @@ use std::sync::Mutex;
 
 use crate::config::{
     ApprovalMode, Config, HindsightScoping, LanguageSetting, McpToolsMode, MemoryBackendKind, MnemopiScoping,
-    SecretsMode,
+    SecretsMode, TimezoneSetting,
 };
 
 /// Where one reported value came from.
@@ -82,6 +82,13 @@ const SPECS: &[Spec] = &[
         env: Some(("HORON_AGENT_LANGUAGE", valid_language)),
         file_value: language_value,
         value: |config| config.language_setting().effective_display(config.effective_language()),
+    },
+    Spec {
+        key: "timezone",
+        label: "Timezone",
+        env: Some(("HORON_AGENT_TIMEZONE", valid_timezone)),
+        file_value: timezone_value,
+        value: |config| config.timezone_setting().effective_display(config.effective_timezone()),
     },
     Spec {
         key: "provider.openai_reasoning_effort",
@@ -395,6 +402,13 @@ impl FileLayer {
                 .and_then(|display| display.get("language"))
                 .or_else(|| self.document.get("language"));
         }
+        if key == "timezone" {
+            return self
+                .document
+                .get("display")
+                .and_then(|display| display.get("timezone"))
+                .or_else(|| self.document.get("timezone"));
+        }
         let mut cursor = &self.document;
         for part in key.split('.') {
             cursor = cursor.get(part)?;
@@ -506,6 +520,14 @@ fn valid_language(raw: &str) -> bool {
 
 fn language_value(raw: &toml::Value) -> bool {
     raw.as_str().is_some_and(valid_language)
+}
+
+fn valid_timezone(raw: &str) -> bool {
+    TimezoneSetting::parse_strict(raw).is_ok()
+}
+
+fn timezone_value(raw: &toml::Value) -> bool {
+    raw.as_str().is_some_and(valid_timezone)
 }
 
 fn valid_bool_env(raw: &str) -> bool {

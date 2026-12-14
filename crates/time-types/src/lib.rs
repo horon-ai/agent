@@ -27,9 +27,18 @@
 mod naive;
 mod rfc3339;
 mod timestamp;
+pub mod timezone;
+mod tzdb_data;
+mod tzif;
 
 pub use crate::rfc3339::{ParseError, Precision};
 pub use crate::timestamp::{Calendar, Timestamp};
+pub use crate::timezone::{
+    ParseTimezoneError, Timezone, TimezoneSetting, TimezoneSource, active_timezone, active_timezone_setting,
+    active_timezone_source, detect_system_timezone, detect_timezone_from_sources, register_os_timezone_detector,
+    set_active_timezone_setting,
+};
+pub use crate::tzif::LocalTimeResolution;
 
 pub use time::{
     Date, Duration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset, Weekday, format_description, macros,
@@ -37,3 +46,6 @@ pub use time::{
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod timezone_tests;

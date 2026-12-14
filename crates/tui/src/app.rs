@@ -58,6 +58,7 @@ mod skills;
 pub(crate) mod state_file;
 mod status;
 mod terminal_signals;
+mod timezone;
 
 #[cfg(test)]
 mod boundary_tests;

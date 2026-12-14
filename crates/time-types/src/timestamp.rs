@@ -146,10 +146,7 @@ impl Timestamp {
     /// written with.
     pub fn local(self) -> OffsetDateTime {
         let utc = self.utc();
-        match UtcOffset::local_offset_at(utc) {
-            Ok(offset) => utc.to_offset(offset),
-            Err(_) => utc,
-        }
+        utc.to_offset(crate::timezone::active_offset_at(utc))
     }
 
     /// The stored instant's UTC calendar fields, with a leap second still on
@@ -174,7 +171,7 @@ impl Timestamp {
     /// the offset of the second it belongs to.
     pub fn calendar_local(self) -> (Calendar, UtcOffset) {
         let stored = self.stored_utc();
-        let offset = UtcOffset::local_offset_at(stored).unwrap_or(UtcOffset::UTC);
+        let offset = crate::timezone::active_offset_at(stored);
         let at = stored.checked_to_offset(offset).unwrap_or(stored);
         (Calendar::of(at, self.nanos), offset)
     }
@@ -336,7 +333,8 @@ pub struct Calendar {
 impl Calendar {
     /// Read `at`'s fields, carrying the leap second from a stored nanosecond
     /// field at or above one billion.
-    fn of(at: OffsetDateTime, stored_nanos: u32) -> Self {
+    /// Build a [`Calendar`] from a decomposed instant and stored nanosecond field.
+    pub(crate) fn of(at: OffsetDateTime, stored_nanos: u32) -> Self {
         let leap = stored_nanos >= 1_000_000_000;
         Self {
             year: at.year(),

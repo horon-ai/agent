@@ -1716,6 +1716,7 @@ pub(super) async fn run_swarm_task(
 
     let allowed = super::swarm_tools::worker_allow_list(&registry).await;
     crate::i18n::inherit_session_language(&parent_session_id, &child_session_id);
+    crate::timezone::inherit_session_timezone(&parent_session_id, &child_session_id);
 
     let mut worker = Agent::new_with_session(provider, registry, session, Some(allowed));
     crate::agent_result_cache::publish_running(&child_session_id, &parent_session_id, "running");

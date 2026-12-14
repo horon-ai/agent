@@ -432,5 +432,6 @@ fn title(command: RuntimeCommand) -> &'static str {
         RuntimeCommand::Resources => "tool resources",
         RuntimeCommand::Irc => "IRC",
         RuntimeCommand::Language => "language",
+        RuntimeCommand::Timezone => "timezone",
     }
 }

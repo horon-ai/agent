@@ -19,7 +19,7 @@
 
 ## Validate before launch
 
-`horon config check [--json]` exits `1` on malformed TOML, an unknown key, or a `[provider] default_provider` that names no profile. `horon config show [--json]` prints the effective configuration, `horon config get <key>` reads one allow-listed effective key, and `horon config set <key> <value>` persists writable settings such as `language` (`auto`, `en`, `ko`, `jp`, `zh`, `es`) or `memory.backend`. A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
+`horon config check [--json]` exits `1` on malformed TOML, an unknown key, an invalid language or timezone, or a `[provider] default_provider` that names no profile. `horon config show [--json]` prints the effective configuration, `horon config get <key>` reads one allow-listed effective key (including `language` and `timezone`), and `horon config set <key> <value>` persists writable settings such as `language` (`auto`, `en`, `ko`, `jp`, `zh`, `es`), `timezone` (`auto` or an IANA zone), or `memory.backend`. A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
 
 ## Defaults that matter
 
@@ -27,6 +27,7 @@
 | --- | --- | --- |
 | Language (`--language`, `HORON_AGENT_LANGUAGE`, `[display] language` / top-level `language`) | `auto` (reads the host OS/device locale and falls back to `en` when unsupported) | `en`, `ko`, `jp`, `zh`, `es` (aliases `ja -> jp`, `cn -> zh` and regional tags normalize to canonical codes; an explicit setting always overrides OS detection) |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
+| Timezone (`--timezone` / `--tz`, `HORON_AGENT_TIMEZONE`, `[display] timezone`) | `auto` (detects host OS timezone; falls back to `UTC`) | Any valid IANA timezone name (e.g. `Asia/Seoul`, `America/New_York`, `Europe/London`, `UTC`); stored/wire timestamps stay UTC while prompts, schedules, logs, and UI apply the active timezone |
 | `[acp] profile` | `standard` | `extended`, `full` |
 | `[tools] redo`, `codemode`, `lsp`, `ast_tools`, `context_notes`, `managed_skills`, `checkpoint`, `generate_image` | `true` (`generate_image` registers only when the active profile defines `roles.image`) | `false` removes the tool |
 | `[tools] edit_mode` | `hashline`: `edit` takes anchored `ops`, and `read` prints anchors unless a call passes `hashline: false` | `replace`: `edit` takes `old_string`/`new_string`. `HORON_AGENT_EDIT_MODE` overrides it for one process; `edit` accepts both forms either way |

@@ -93,7 +93,8 @@ export type RuntimeCommand =
   | "package_command"
   | "resources"
   | "irc"
-  | "language";
+  | "language"
+  | "timezone";
 
 /** How one package command runs: a Markdown template or a child process. */
 export type PackageCommandKind = "template" | "executable";

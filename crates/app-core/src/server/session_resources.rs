@@ -24,6 +24,7 @@ pub(super) async fn lock_free(
         RuntimeCommand::Resources => Some(command_resources(session_id, args).await),
         RuntimeCommand::Irc => Some(super::irc::command::execute(session_id, args).await),
         RuntimeCommand::Language => Some(crate::i18n::command_language(session_id, args)),
+        RuntimeCommand::Timezone => Some(crate::timezone::execute_command(session_id, args)),
         _ => None,
     }
 }

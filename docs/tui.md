@@ -6,7 +6,7 @@
 
 | File | Purpose |
 | --- | --- |
-| `<home>/tui.toml` | Settings (`language`, `theme`, `symbols`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
+| `<home>/tui.toml` | Settings (`language`, `timezone`, `theme`, `symbols`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
 | `<home>/themes/<name>.json` | Colour themes |
 | `<home>/keybindings.toml` | Remapped keys |
 | `<home>/commands/<name>.md`, `<cwd>/.horon/commands/<name>.md` | Your own slash commands (`$1`..`$9`, `$ARGUMENTS`) |
@@ -62,6 +62,7 @@
 | Literal slash or local shell | `//text` sends literal `/text`; `!command` runs a local shell command and keeps output in the transcript; `!!command` runs locally without keeping output and stops after 10 s (neither `!` form is sent to the model or daemon) |
 | Language | `/language [auto\|en\|ko\|jp\|zh\|es]` (switches UI and agent responses immediately; aliases `ja -> jp`, `cn -> zh`; `auto` detects OS locale with `en` fallback) |
 | Help | `/help [command]`, `/settings` |
+| Timezone | `/timezone [auto\|<IANA>\|status\|reset]` (alias `/tz`; bare opens the searchable picker; syncs with the daemon immediately) |
 | Leave | `/quit`, `/exit` |
 
 A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills: each one taken from the popup becomes a `✦ name` block on the first line, and `/skill:` typed anywhere in the draft opens the skill list. `/skill:a /skill:b <task>` reads both skills.

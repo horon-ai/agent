@@ -23,7 +23,7 @@ horon-tui - terminal client for the horon-agent harness
 
 Usage: horon-tui [--socket <path>] [--session <id>] [--cwd <dir>]
                  [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]]
-                 [--language <auto|en|ko|jp|zh|es>]
+                 [--language <auto|en|ko|jp|zh|es>] [--timezone <tz>]
                  [--plan] [--goal <objective> --goal-budget <tokens>]
                  [--motion <full|reduced|static>]
                  [--spinner-interval <ms>] [--max-fps <n>]
@@ -45,6 +45,8 @@ Options:
   --language <code|auto>    UI and agent response language for this launch:
                             auto (device default, fallback en), en, ko, jp,
                             zh or es (aliases: ja -> jp, cn -> zh)
+  --timezone, --tz <tz>     IANA timezone for this launch (auto or e.g.
+                            Asia/Seoul, America/New_York, UTC)
   --gallery[=<scene>]       Draw the built-in fixtures through the renderer and
                             leave; no socket is opened and no session is read.
                             Scenes: conversation, tools, error, prompt,

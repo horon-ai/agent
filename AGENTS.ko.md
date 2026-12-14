@@ -96,6 +96,7 @@
 |설정|기본값|다른 값|
 |---|---|---|
 |도구 프로필(`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`)|`core`|`full`, `acp`, `minimal`/`lite`, `none`|
+|시간대(`--timezone` / `--tz`, `HORON_AGENT_TIMEZONE`, `[display] timezone` 또는 최상위 `timezone`)|`auto` (호스트 OS 시간대 자동 감지, 실패 시 `UTC`)|유효한 IANA 시간대 이름(예: `Asia/Seoul`, `America/New_York`, `UTC`). 직접 지정한 값이 항상 OS 감지보다 우선하며, 저장·전송 타임스탬프는 UTC로 유지|
 |`[acp] profile`|`standard`|`extended`, `full`|
 |`[tools] redo`|`true`|`false`면 도구가 빠진다|
 |`[tools] edit_mode`|`hashline` (`edit`이 앵커 기반 `ops`를 광고하고, `read`가 기본으로 앵커를 출력)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE`가 한 프로세스에서 우선한다. 값이 없을 때 예전 `hashline_edit = false`, `disabled = ["hashline_edit"]`, `load_mode` `off`는 `replace`를 고른다. `edit`은 어느 mode에서든 두 형식을 모두 받는다|

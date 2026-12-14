@@ -111,6 +111,20 @@ impl Config {
                 }
             }
         }
+        if let Ok(v) = std::env::var("HORON_AGENT_TIMEZONE") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                match TimezoneSetting::parse_strict(trimmed) {
+                    Ok(setting) => {
+                        self.display.timezone = setting;
+                        self.timezone = None;
+                    }
+                    Err(err) => {
+                        crate::logging::warn(&format!("Ignoring invalid HORON_AGENT_TIMEZONE: {err}"));
+                    }
+                }
+            }
+        }
         if let Ok(v) = std::env::var("HORON_AGENT_DEBUG_SOCKET")
             && let Some(parsed) = parse_env_bool(&v)
         {

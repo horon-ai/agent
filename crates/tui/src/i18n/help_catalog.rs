@@ -241,6 +241,12 @@ pub fn lookup_local(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "switch") => "切换模型或从列表选择（与 /model 相同）",
         (L::Es, "switch") => "cambia el modelo o elige uno de la lista (igual que /model)",
 
+        (L::En, "timezone") => "switch timezone (auto or IANA name like Asia/Seoul), or pick one from the catalog",
+        (L::Ko, "timezone") => "시간대를 전환하거나(auto 또는 Asia/Seoul 같은 IANA 이름) 목록에서 선택합니다",
+        (L::Jp, "timezone") => "タイムゾーンを切り替えるか (auto または Asia/Seoul などの IANA 名)、一覧から選択します",
+        (L::Zh, "timezone") => "切换时区（auto 或 Asia/Seoul 等 IANA 名称），或从列表中选择",
+        (L::Es, "timezone") => "cambia la zona horaria (auto o nombre IANA como Asia/Seoul) o elige una de la lista",
+
         (L::En, "todo") => "show every todo in the session and mark one done, open or cancelled",
         (L::Ko, "todo") => "세션의 모든 할 일을 보고 완료·진행·취소로 표시합니다",
         (L::Jp, "todo") => "セッション内の Todo を一覧表示し、完了・再開・キャンセルを切り替えます",
@@ -466,6 +472,12 @@ pub fn lookup_harness(lang: Language, name: &str) -> Option<&'static str> {
         (L::Jp, "swarm") => "swarm とそのメンバーを表示します",
         (L::Zh, "swarm") => "显示 swarm 及其成员",
         (L::Es, "swarm") => "muestra el swarm y sus miembros",
+
+        (L::En, "timezone") => "show or set the active IANA timezone (auto or e.g. Asia/Seoul)",
+        (L::Ko, "timezone") => "활성 IANA 시간대를 확인하거나 설정합니다 (auto 또는 Asia/Seoul 등)",
+        (L::Jp, "timezone") => "有効な IANA タイムゾーンを表示または設定します (auto または Asia/Seoul など)",
+        (L::Zh, "timezone") => "查看或设置当前 IANA 时区（auto 或 Asia/Seoul 等）",
+        (L::Es, "timezone") => "muestra o define la zona horaria IANA activa (auto o p. ej. Asia/Seoul)",
 
         (L::En, "transport") => "show or set the provider transport",
         (L::Ko, "transport") => "프로바이더 전송 방식을 확인하거나 설정합니다",

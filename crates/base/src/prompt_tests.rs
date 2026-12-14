@@ -473,6 +473,26 @@ fn session_datetime_formats_utc_fallback_deterministically() {
 }
 
 #[test]
+fn session_datetime_in_formats_iana_timezone_and_rolls_over_midnight() {
+    let utc = time::macros::datetime!(2026-06-15 16:30:00 UTC);
+    let seoul = crate::config::Timezone::parse_strict("Asia/Seoul").expect("seoul");
+    let ny = crate::config::Timezone::parse_strict("America/New_York").expect("ny");
+
+    assert_eq!(
+        format_session_datetime_in(utc, seoul),
+        ["Date: 2026-06-16", "Time: 01:30:00", "Timezone: Asia/Seoul (+09:00)",]
+    );
+    assert_eq!(
+        format_session_datetime_in(utc, ny),
+        [
+            "Date: 2026-06-15",
+            "Time: 12:30:00",
+            "Timezone: America/New_York (-04:00)",
+        ]
+    );
+}
+
+#[test]
 fn test_split_prompt_does_not_inject_session_context_per_turn() {
     let (split, _info) = build_system_prompt_split(None, &[], None, None);
     assert!(!split.dynamic_part.contains("# Session Context"));

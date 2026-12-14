@@ -333,6 +333,9 @@ fn display_value<'a>(row: &'a Row, _lang: Language, detected: Language) -> Cow<'
     if row.id == "language" {
         return Cow::Owned(i18n::format_language_value(&row.text(), detected));
     }
+    if row.id == "timezone" {
+        return Cow::Owned(crate::timezone::format_setting_value(&row.text()));
+    }
     row.value_cow()
 }
 
@@ -341,6 +344,12 @@ fn display_source(row: &Row, lang: Language) -> Cow<'static, str> {
         return Cow::Owned(format!(
             "  {}",
             i18n::format_language_source(lang, &row.text(), &row.provenance)
+        ));
+    }
+    if row.id == "timezone" {
+        return Cow::Owned(format!(
+            "  {}",
+            crate::timezone::format_setting_source_in(lang, &row.text(), &row.provenance)
         ));
     }
     if lang == Language::En {

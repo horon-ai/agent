@@ -111,6 +111,7 @@ impl App {
                 })
             }
             Local::Settings => self.open_settings(),
+            Local::Timezone => self.run_timezone(arguments),
             // `/side` asks a read-only child of this conversation a question.
             // Nothing leaves the client until the question is non-empty.
             Local::Side => self.run_side(arguments),

@@ -248,6 +248,7 @@ pub(crate) fn list_sessions_for_resume() -> Result<()> {
         println!("No saved sessions.");
         return Ok(());
     }
+    let tz = crate::config::config().effective_timezone();
     for row in rows {
         let title = row
             .title
@@ -256,7 +257,8 @@ pub(crate) fn list_sessions_for_resume() -> Result<()> {
             .filter(|value| !value.is_empty())
             .unwrap_or("(untitled)");
         let dir = row.working_dir.as_deref().unwrap_or("-");
-        println!("{}\t{}\t{}\t{}", row.session_id.as_str(), title, dir, row.updated_at);
+        let updated = tz.format_wall_clock(row.updated_at);
+        println!("{}\t{}\t{}\t{}", row.session_id.as_str(), title, dir, updated);
     }
     Ok(())
 }

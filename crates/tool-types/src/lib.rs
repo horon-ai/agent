@@ -3,6 +3,11 @@ pub mod i18n;
 pub mod language;
 mod verdict;
 
+pub use horon_agent_time::{
+    LocalTimeResolution, ParseTimezoneError, Timezone, TimezoneSetting, TimezoneSource, active_timezone,
+    active_timezone_setting, active_timezone_source, detect_system_timezone, detect_timezone_from_sources,
+    register_os_timezone_detector, set_active_timezone_setting,
+};
 pub use language::{Language, LanguageSetting, ParseLanguageError, detect_language_from_sources};
 pub use verdict::{ToolRejected, ToolVerdict};
 

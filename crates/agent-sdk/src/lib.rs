@@ -251,6 +251,13 @@ pub mod private_fs {
     };
 }
 
+/// Detect the host OS native IANA timezone identifier without spawning a
+/// subprocess, re-exported from the platform crate so `horon-tui` keeps its
+/// minimal workspace dependency surface.
+pub fn system_timezone() -> Option<String> {
+    horon_agent_platform::system_timezone()
+}
+
 /// The daemon's reasoning markup, re-exported so a client reads a stored
 /// transcript back with the same helpers the daemon wrote it with.
 ///
