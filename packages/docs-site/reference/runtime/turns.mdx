@@ -255,7 +255,7 @@ The queue is kept in a per-session file at `<agent data directory>/pending-soft-
 
 - When the server queues a message it also appends it to disk (`crates/app-core/src/server/state.rs:1377-1434`).
 - A cancel request removes only the entries matching `client_ids` from disk (`crates/app-core/src/server/client_lifecycle.rs:4292`). A full cancel empties the file (`:4328`).
-- The agent rewrites the snapshot on every state change (`crates/app-core/src/agent.rs:1642`, `:1648` → `crates/app-core/src/agent/interrupts.rs:264-287`).
+- The agent rewrites the snapshot on every state change (`crates/app-core/src/agent.rs:1557`, `:1564` → `crates/app-core/src/agent/interrupts.rs:264-287`).
 
 Restoring a session reads the on-disk queue into memory (`crates/app-core/src/agent/turn_execution.rs:1393` → `crates/app-core/src/agent/interrupts.rs:192-262`). That read is not destructive. The disk copy is not removed until the first turn commits successfully, so messages are injected exactly once across restarts and retries.
 

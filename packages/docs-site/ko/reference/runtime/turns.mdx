@@ -251,7 +251,7 @@ CancelSoftInterrupts {
 
 - 서버가 메시지를 대기열에 넣을 때 디스크에도 덧붙인다(`crates/app-core/src/server/state.rs:1377-1434`).
 - 취소 요청은 `client_ids`에 해당하는 항목만 디스크에서 지운다(`crates/app-core/src/server/client_lifecycle.rs:4292`). 전체 취소는 파일을 비운다(`:4328`).
-- 에이전트는 상태를 바꿀 때마다 스냅숏을 다시 쓴다(`crates/app-core/src/agent.rs:1642`, `:1648` → `crates/app-core/src/agent/interrupts.rs:264-287`).
+- 에이전트는 상태를 바꿀 때마다 스냅숏을 다시 쓴다(`crates/app-core/src/agent.rs:1557`, `:1564` → `crates/app-core/src/agent/interrupts.rs:264-287`).
 
 세션을 복원하면 디스크의 대기열을 메모리로 읽어 들인다(`crates/app-core/src/agent/turn_execution.rs:1393` → `crates/app-core/src/agent/interrupts.rs:192-262`). 이 읽기는 파괴적이지 않다. 첫 턴이 성공적으로 커밋되기 전에는 디스크 사본을 지우지 않으므로, 재시작과 재시도에서도 메시지가 한 번만 주입된다.
 
