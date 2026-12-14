@@ -373,7 +373,7 @@ jobs:
             esac
           done
           sdk="$(cargo tree --locked -p horon-agent-extension-sdk -e normal,build,dev --prefix none)"
-          if grep -Eq '^(horon-agent-(app-core|base)|horon-tui) v' <<<"$sdk"; then
+          if grep -Eq '^(horon-agent-(app-core|base)|horon-tui) v' <<< "$sdk"; then
             echo "::error::the author SDK reaches the agent runtime"
             exit 1
           fi
