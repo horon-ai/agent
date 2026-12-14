@@ -670,14 +670,14 @@ fn a_finished_call_grows_a_held_view_by_the_rows_it_gained() {
     assert!(before > 0, "the view did not hold:\n{held}");
     assert!(!held.contains("new output"), "{held}");
 
-    // The running line gains its head, three preview rows and its marker: four
-    // rows the held view has to be pushed down by, so the rows on screen stay
-    // where the reader left them.
+    // The one-row running line becomes the card: its head, three preview rows,
+    // its marker and its closing row, five rows the held view has to be pushed
+    // down by, so the rows on screen stay where the reader left them.
     app.apply_event(&tool_done("c2", &big_output()));
     let after = draw_at(&mut app, 40, 12);
     assert_eq!(
         app.scroll.offset(),
-        before + 4,
+        before + 5,
         "the rows the finished call gained did not move the held view:\n{after}"
     );
     assert_eq!(

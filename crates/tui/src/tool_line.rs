@@ -147,6 +147,7 @@ const TOOLBOX: &str = "toolbox";
 /// A skill read is drawn as `✓ Read skill://name`: `read` names the address
 /// itself; `manage_skill` (`skill_manage` in sessions recorded before the
 /// rename) loads by name, and `load` is its default action.
+#[derive(Clone)]
 struct CardMeta<'a> {
     name: Cow<'a, str>,
     intent: Option<String>,
@@ -671,6 +672,9 @@ impl Card {
 /// what the call returned. A failure puts its message on the rows below the
 /// title: the message is usually longer than the pane. The closing row says
 /// what became of the call and how long it took.
+///
+/// A running call with nothing to show inside the card yet is the exception:
+/// it is one status line, `◐ title · running`, until it has.
 pub(crate) fn rows_with<'a>(
     call: &ToolCall,
     theme: &Theme,
@@ -718,61 +722,45 @@ pub(crate) fn rows_with<'a>(
         // it even where the marker's key label does not fit on one row.
         name = name.add_modifier(Modifier::UNDERLINED);
     }
-    let budget = card.label_budget();
-    let lead = glyph.width() + 1;
+    let look = TitleLook {
+        glyph,
+        glyph_style: Style::default().fg(color),
+        name,
+        muted,
+        address: Style::default().fg(theme.core.warning),
+    };
     let meta = CardMeta::of(call);
-    let mut title = Vec::with_capacity(6);
-    title.push(Span::styled(glyph, Style::default().fg(color)));
-    title.push(Span::raw(" "));
-    let mut used = lead;
-    let mut below = None;
-    if let Some(address) = &meta.skill {
-        // `✓ Read skill://name`, the verb in the title style and the address
-        // in the warm colour a path gets.
-        let verb = "Read";
-        title.push(Span::styled(verb, name));
-        used += verb.width();
-        let address = truncate_cells(address, budget.saturating_sub(used + 1));
-        title.push(Span::raw(" "));
-        title.push(Span::styled(address, Style::default().fg(theme.core.warning)));
-    } else if let Some(intent) = &meta.intent {
-        // The purpose leads the title, as a heading: it says what the call was
-        // for, and the tool name after it says how.
-        let heading = truncate_cells(intent, budget.saturating_sub(used));
-        used += heading.width();
-        title.push(Span::styled(heading, name));
-        let name_width = meta.name.width();
-        if used + 3 + name_width <= budget {
-            title.push(Span::styled(" · ", muted));
-            title.push(Span::styled(meta.name.into_owned(), muted.add_modifier(Modifier::BOLD)));
-            used += 3 + name_width;
+    // A running call with nothing inside its card yet (a `wait`, or a call whose
+    // argument fits the title) is one status line rather than a box with nothing
+    // between its edges, the way a pending call reads in omp. The glyph keeps the
+    // column a card's glyph sits in, so titles still line up down the pane, and
+    // the line becomes the card once the call has something to show.
+    let mut force_below = false;
+    if running && call.output.is_none() && retained.text.is_none() {
+        let mut status = tool_state_label(&call.state, retained.language).to_string();
+        if let Some(millis) = call.duration_ms {
+            status.push(' ');
+            push_elapsed(&mut status, millis);
         }
-    } else {
-        let shown_name = truncate_cells(&meta.name, budget.saturating_sub(used));
-        used += shown_name.width();
-        title.push(Span::styled(shown_name, name));
-    }
-    // The argument stays in the title only when all of it fits there: a cut
-    // command reads as a different command, so one that does not fit is
-    // drawn whole under the title instead.
-    let room = budget.saturating_sub(used + 1);
-    if meta.skill.is_none()
-        && let Some((key, value)) = meta.primary
-    {
-        // A multi-line argument always goes below, so its one-line form is
-        // never built, and so does a running shell command: it is drawn
-        // highlighted under the title while the call is at work.
-        let summary = (!value.contains('\n') && !(running && key == COMMAND_KEY))
-            .then(|| one_line(&value))
-            .filter(|summary| summary.width() <= room);
-        match summary {
-            Some(summary) => {
-                title.push(Span::raw(" "));
-                title.push(Span::styled(summary, muted));
+        let pad = card.border.top_left.width() + card.border.horizontal.width() + 1;
+        let budget = card.width.saturating_sub(pad + 3 + status.width());
+        if budget > look.glyph.width() + 1 {
+            let (title, below) = title_spans(meta.clone(), &look, budget, running, false);
+            if below.is_none() {
+                let mut spans = Vec::with_capacity(title.len() + 3);
+                spans.push(Span::raw(" ".repeat(pad)));
+                spans.extend(title);
+                spans.push(Span::styled(" · ", muted));
+                spans.push(Span::styled(status, look.glyph_style));
+                return CallRows::Built(vec![Indented::plain(Line::from(spans))]);
             }
-            None => below = Some((key, value)),
+            // The argument needs a row of its own, so the card is drawn, and
+            // the argument stays below the title even where the card's wider
+            // title would hold it: a box around nothing is what this avoids.
+            force_below = true;
         }
     }
+    let (title, below) = title_spans(meta, &look, card.label_budget(), running, force_below);
     let mut rows = vec![card.rule(card.border.top_left, card.border.top_right, title)];
 
     if let Some((key, value)) = &below {
@@ -822,6 +810,7 @@ pub(crate) fn rows_with<'a>(
         }
     };
     // A status that already fits is drawn as it is, without a second copy.
+    let budget = card.label_budget();
     let status = if status.width() <= budget.max(1) {
         status
     } else {
@@ -908,6 +897,92 @@ pub(crate) fn rows_with<'a>(
     }
     rows.push(foot);
     CallRows::Built(rows)
+}
+
+/// The styles a title row is drawn in.
+struct TitleLook {
+    /// The outcome's glyph, which leads the title.
+    glyph: &'static str,
+    /// The glyph's colour, which is also the colour of a running line's state.
+    glyph_style: Style,
+    /// The heading: the intent, the tool name, or a skill read's verb.
+    name: Style,
+    /// The tool name after an intent, and the argument summary.
+    muted: Style,
+    /// A skill's address.
+    address: Style,
+}
+
+/// A call's title within `budget` columns, and the argument the title had no
+/// room for.
+///
+/// The title is the glyph, then the skill read, the intent and the tool name,
+/// or the name alone, and the argument after it when all of it fits. A
+/// multi-line argument, a running shell command and, under `force_below`, any
+/// argument comes back to be drawn under the title instead.
+fn title_spans(
+    meta: CardMeta<'_>,
+    look: &TitleLook,
+    budget: usize,
+    running: bool,
+    force_below: bool,
+) -> (Vec<Span<'static>>, Option<(&'static str, String)>) {
+    let mut title = Vec::with_capacity(6);
+    title.push(Span::styled(look.glyph, look.glyph_style));
+    title.push(Span::raw(" "));
+    let mut used = look.glyph.width() + 1;
+    let mut below = None;
+    if let Some(address) = &meta.skill {
+        // `✓ Read skill://name`, the verb in the title style and the address
+        // in the warm colour a path gets.
+        let verb = "Read";
+        title.push(Span::styled(verb, look.name));
+        used += verb.width();
+        let address = truncate_cells(address, budget.saturating_sub(used + 1));
+        title.push(Span::raw(" "));
+        title.push(Span::styled(address, look.address));
+    } else if let Some(intent) = &meta.intent {
+        // The purpose leads the title, as a heading: it says what the call was
+        // for, and the tool name after it says how.
+        let heading = truncate_cells(intent, budget.saturating_sub(used));
+        used += heading.width();
+        title.push(Span::styled(heading, look.name));
+        let name_width = meta.name.width();
+        if used + 3 + name_width <= budget {
+            title.push(Span::styled(" · ", look.muted));
+            title.push(Span::styled(
+                meta.name.into_owned(),
+                look.muted.add_modifier(Modifier::BOLD),
+            ));
+            used += 3 + name_width;
+        }
+    } else {
+        let shown_name = truncate_cells(&meta.name, budget.saturating_sub(used));
+        used += shown_name.width();
+        title.push(Span::styled(shown_name, look.name));
+    }
+    // The argument stays in the title only when all of it fits there: a cut
+    // command reads as a different command, so one that does not fit is
+    // drawn whole under the title instead.
+    let room = budget.saturating_sub(used + 1);
+    if meta.skill.is_none()
+        && let Some((key, value)) = meta.primary
+    {
+        // A multi-line argument always goes below, so its one-line form is
+        // never built, and so does a running shell command: it is drawn
+        // highlighted under the title while the call is at work.
+        let summary = (!force_below && !value.contains('\n') && !(running && key == COMMAND_KEY))
+            .then(|| one_line(&value))
+            .filter(|summary| summary.width() <= room);
+        match summary {
+            Some(summary) => {
+                title.push(Span::raw(" "));
+                title.push(Span::styled(summary, look.muted));
+            }
+            None => below = Some((key, value)),
+        }
+    }
+    (title, below)
 }
 
 /// The rows of an argument the title had no room for.

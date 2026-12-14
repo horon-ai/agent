@@ -623,10 +623,13 @@ fn a_toolbox_run_is_drawn_as_the_tool_it_ran_under_its_intent() {
         "{title:?}"
     );
 
-    // A listing call names no tool and stays a toolbox card.
+    // A listing call names no tool and stays a toolbox line.
     let mut listing = call(r#"{"action":"list"}"#);
     listing.name = "toolbox".to_string();
-    assert!(row_text(&lines(&listing, &theme, symbols, 80)[0]).starts_with("╭─ ◐ toolbox"));
+    assert_eq!(
+        row_text(&lines(&listing, &theme, symbols, 80)[0]),
+        "   ◐ toolbox · running"
+    );
 }
 
 #[test]
@@ -649,10 +652,62 @@ fn a_skill_read_is_drawn_as_read_and_its_address() {
     // Loading by name through manage_skill, even through toolbox, reads the same.
     let mut loaded = call(r#"{"action":"run","tool":"manage_skill","args":{"name":"hyper-deploy"}}"#);
     loaded.name = "toolbox".to_string();
-    assert!(row_text(&lines(&loaded, &theme, symbols, 80)[0]).starts_with("╭─ ◐ Read skill://hyper-deploy "));
+    assert_eq!(
+        row_text(&lines(&loaded, &theme, symbols, 80)[0]),
+        "   ◐ Read skill://hyper-deploy · running"
+    );
 
-    // A plain file read keeps the ordinary card.
+    // A plain file read keeps the ordinary title.
     let mut file = call(r#"{"file_path":"src/main.rs"}"#);
     file.name = "read".to_string();
-    assert!(row_text(&lines(&file, &theme, symbols, 80)[0]).starts_with("╭─ ◐ read src/main.rs "));
+    assert_eq!(
+        row_text(&lines(&file, &theme, symbols, 80)[0]),
+        "   ◐ read src/main.rs · running"
+    );
+}
+
+#[test]
+fn a_running_call_with_nothing_inside_is_one_status_line() {
+    let theme = Theme::default();
+    let symbols = Symbols::default();
+    let mut waiting = call(r#"{"intent":"Waiting for the dev checks","timeout":600}"#);
+    waiting.name = "wait".to_string();
+    let rows = lines(&waiting, &theme, symbols, 80);
+    assert_eq!(
+        drawn(&rows),
+        "   ◐ Waiting for the dev checks · wait · running",
+        "a running call with nothing to show is not an empty box"
+    );
+    let state = rows[0].spans.last().expect("the state closes the line");
+    assert_eq!(state.style.fg, Some(theme.transcript.tool_running));
+
+    // A long intent is cut so the state still fits on the one row.
+    waiting.input = format!(r#"{{"intent":"{}"}}"#, "대기 ".repeat(40));
+    let rows = lines(&waiting, &theme, symbols, 40);
+    assert_eq!(rows.len(), 1, "{}", drawn(&rows));
+    let text = row_text(&rows[0]);
+    assert!(text.ends_with(" · running"), "{text:?}");
+    assert!(text.width() <= 40, "{text:?}");
+
+    // Once it finishes, the same call is a card again.
+    waiting.state = ToolState::Done;
+    waiting.duration_ms = Some(2_000);
+    let rows = lines(&waiting, &theme, symbols, 80);
+    assert!(row_text(&rows[0]).starts_with("╭─ ✓ "), "{}", drawn(&rows));
+    assert!(row_text(&rows[1]).starts_with("╰─ 2.0s "), "{}", drawn(&rows));
+}
+
+#[test]
+fn a_running_argument_with_no_room_beside_the_state_is_drawn_inside_the_card() {
+    let theme = Theme::default();
+    let symbols = Symbols::default();
+    // 23 columns: room in a 40-column card's title, none beside ` · running`.
+    let mut read = call(r#"{"file_path":"src/some/longer/file.rs"}"#);
+    read.name = "read".to_string();
+    let rows = lines(&read, &theme, symbols, 40);
+    let text: Vec<String> = rows.iter().map(row_text).collect();
+    assert_eq!(text.len(), 3, "{text:#?}");
+    assert_eq!(text[0].trim_end_matches(['─', '╮']), "╭─ ◐ read ", "{text:#?}");
+    assert_eq!(card_text(&rows[1]), "src/some/longer/file.rs", "{text:#?}");
+    assert!(text[2].starts_with("╰─ running "), "{text:#?}");
 }
