@@ -221,9 +221,7 @@ impl Selection {
                 continue;
             }
             let from = from.saturating_add(geometry.left);
-            let to = to
-                .saturating_add(geometry.left)
-                .min(area.right().saturating_sub(1));
+            let to = to.saturating_add(geometry.left).min(area.right().saturating_sub(1));
             for column in from..=to {
                 buffer[(column, row)].modifier.insert(Modifier::REVERSED);
             }

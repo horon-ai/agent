@@ -61,6 +61,11 @@ impl App {
                 // `transcript.tool_output_lines`), and a fresh one would put
                 // the defaults back while /settings kept showing the saved
                 // values. Picking a session already clears it this way.
+                // The session itself still holds what the pane drops, which
+                // the exit line that reopens it has to know.
+                if crate::resume_hint::holds_conversation(self.transcript.items()) {
+                    self.cleared_conversation.clone_from(&self.session_id);
+                }
                 self.transcript.clear();
                 self.scroll = Default::default();
                 None

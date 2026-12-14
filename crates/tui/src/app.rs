@@ -461,6 +461,11 @@ pub struct App {
     /// app keeps knowing nothing about a terminal: the loop that owns standard
     /// output is the one place a sequence is written.
     pending_copy: Option<CopyRequest>,
+    /// The session whose conversation `/clear` took off the screen.
+    ///
+    /// `/clear` empties the pane, not the stored session, so the exit line
+    /// that names the session's resume command still owes it one.
+    pub(crate) cleared_conversation: Option<String>,
     /// The recording the user turned on with `/record`.
     ///
     /// Off until asked for: nothing is written to disk unless a recording was
@@ -591,6 +596,7 @@ impl App {
             outcome: None,
             commit_review: None,
             pending_copy: None,
+            cleared_conversation: None,
             recorder: None,
             voice: crate::voice::Voice::new(),
             replay: None,

@@ -5,7 +5,8 @@ use ratatui::style::Modifier;
 
 use crate::app::App;
 
-const REPORT: &str = "ID: session_a\nTitle: demo\nFile: /home/u/.horon/sessions/session_a/events.jsonl\n\nProvider\nName: magpie";
+const REPORT: &str =
+    "ID: session_a\nTitle: demo\nFile: /home/u/.horon/sessions/session_a/events.jsonl\n\nProvider\nName: magpie";
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     KeyEvent::new(code, modifiers)
@@ -63,7 +64,11 @@ fn a_drag_over_the_session_panel_marks_and_copies_the_text_under_it() {
     drag(&mut app, (x + 4, y), (x + 12, y));
     crate::draw(&mut terminal, &mut app).expect("draw");
     let buffer = terminal.backend().buffer();
-    assert!(buffer[(x + 4, y)].modifier.contains(Modifier::REVERSED), "{}", terminal.backend());
+    assert!(
+        buffer[(x + 4, y)].modifier.contains(Modifier::REVERSED),
+        "{}",
+        terminal.backend()
+    );
     assert!(buffer[(x + 12, y)].modifier.contains(Modifier::REVERSED));
     assert!(!buffer[(x + 3, y)].modifier.contains(Modifier::REVERSED));
 
@@ -81,7 +86,10 @@ fn a_drag_across_rows_copies_each_row_it_covers() {
     let (_, title_row) = find(&terminal, "Title: demo");
     drag(&mut app, (x, y), (x + 10, title_row));
     app.on_key(key(KeyCode::Char('c'), KeyModifiers::SUPER));
-    assert_eq!(app.take_copy().expect("cmd+c copies").text, "ID: session_a\nTitle: demo");
+    assert_eq!(
+        app.take_copy().expect("cmd+c copies").text,
+        "ID: session_a\nTitle: demo"
+    );
 }
 
 #[test]
@@ -118,7 +126,10 @@ fn the_footer_reports_the_copy_while_the_panel_hides_the_conversation() {
     assert!(!written.is_empty(), "the copy sequence was not written");
     crate::draw(&mut terminal, &mut app).expect("draw");
     let screen = format!("{}", terminal.backend());
-    assert!(screen.contains("asked the terminal to copy the session report"), "{screen}");
+    assert!(
+        screen.contains("asked the terminal to copy the session report"),
+        "{screen}"
+    );
 
     // The next key returns the footer to the key list.
     app.on_key(key(KeyCode::Down, KeyModifiers::NONE));
@@ -144,7 +155,10 @@ fn opening_the_panel_drops_a_range_marked_in_the_conversation() {
 
 #[test]
 fn a_drag_in_a_scrolled_report_copies_the_rows_on_screen_and_keeps_the_position_visible() {
-    let report = (1..=60).map(|n| format!("Row {n:02}: value {n:02}")).collect::<Vec<_>>().join("\n");
+    let report = (1..=60)
+        .map(|n| format!("Row {n:02}: value {n:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let (sender, receiver) = std::sync::mpsc::channel();
     let mut app = App::new("socket · session_a".to_string(), receiver);
     app.mouse_scroll = true;
@@ -160,7 +174,10 @@ fn a_drag_in_a_scrolled_report_copies_the_rows_on_screen_and_keeps_the_position_
     crate::draw(&mut terminal, &mut app).expect("draw");
     let screen = format!("{}", terminal.backend());
     assert!(!screen.contains("Row 10:"), "the report did not scroll:\n{screen}");
-    assert!(screen.contains(" of 60 ·"), "the scroll position was cut from the footer:\n{screen}");
+    assert!(
+        screen.contains(" of 60 ·"),
+        "the scroll position was cut from the footer:\n{screen}"
+    );
     let (x, y) = find(&terminal, "Row 11: value 11");
     let (_, next) = find(&terminal, "Row 12: value 12");
     drag(&mut app, (x, y), (x + 15, next));

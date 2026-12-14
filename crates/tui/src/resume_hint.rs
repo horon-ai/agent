@@ -15,15 +15,13 @@ use crate::transcript::Item;
 const COMMAND: &str = "horon";
 
 /// The lines to print on exit, ending in a newline, or `None` when there is
-/// nothing to resume.
+/// nothing to resume: no session, or one that holds no conversation (see
+/// [`holds_conversation`], plus a conversation `/clear` took off the screen).
 ///
 /// `color` dims them, as a note under the shell's own output; it is off when
 /// `NO_COLOR` is set.
-pub(crate) fn lines(session_id: Option<&str>, items: &[Item], language: Language, color: bool) -> Option<String> {
+pub(crate) fn lines(session_id: Option<&str>, conversation: bool, language: Language, color: bool) -> Option<String> {
     let session_id = session_id.filter(|id| !id.trim().is_empty())?;
-    let conversation = items
-        .iter()
-        .any(|item| matches!(item, Item::User(_) | Item::Assistant(_)));
     if !conversation {
         return None;
     }
@@ -36,10 +34,32 @@ pub(crate) fn lines(session_id: Option<&str>, items: &[Item], language: Language
     })
 }
 
+/// Whether the pane shows a message the session stored: a user or an
+/// assistant message. Notices, warnings and tool cards alone are not stored.
+pub(crate) fn holds_conversation(items: &[Item]) -> bool {
+    items
+        .iter()
+        .any(|item| matches!(item, Item::User(_) | Item::Assistant(_)))
+}
+
 /// Whether the exit lines may carry colour, per the `NO_COLOR` convention:
 /// any non-empty value turns it off.
 pub(crate) fn color_allowed(no_color: Option<&std::ffi::OsStr>) -> bool {
     no_color.is_none_or(|value| value.is_empty())
+}
+
+impl crate::app::App {
+    /// The exit lines for the session on screen: its pane holds a
+    /// conversation, or `/clear` took one of this same session off it.
+    pub(crate) fn resume_lines(&self, color: bool) -> Option<String> {
+        let cleared = self.cleared_conversation.is_some() && self.cleared_conversation == self.session_id;
+        lines(
+            self.session_id.as_deref(),
+            cleared || holds_conversation(self.transcript.items()),
+            self.language,
+            color,
+        )
+    }
 }
 
 #[cfg(test)]

@@ -509,10 +509,7 @@ fn run_interactive(
     }
     // Back on the shell's own screen: leave the command that reopens this
     // session, as the last thing the client prints.
-    if let Some(hint) = resume_hint::lines(
-        app.session_id.as_deref(),
-        app.transcript.items(),
-        app.language,
+    if let Some(hint) = app.resume_lines(
         std::io::IsTerminal::is_terminal(&std::io::stdout())
             && resume_hint::color_allowed(std::env::var_os("NO_COLOR").as_deref()),
     ) {

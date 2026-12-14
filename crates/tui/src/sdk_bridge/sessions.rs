@@ -245,7 +245,9 @@ pub(super) fn resumed(
 /// that fails is never the attach's failure: the attach already moved the
 /// connection to this session.
 pub(super) fn conversation(client: &HoronAgentClient, session_id: &str) -> Vec<HistoryMessage> {
-    messages(client.get_history(session_id), || Ok::<_, Error>(peek(client, session_id)))
+    messages(client.get_history(session_id), || {
+        Ok::<_, Error>(peek(client, session_id))
+    })
 }
 
 /// Move the worker to the session a change answered with.
