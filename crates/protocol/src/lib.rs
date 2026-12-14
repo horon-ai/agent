@@ -686,6 +686,7 @@ impl Request {
         matches!(
             self,
             Request::Ping { .. }
+                | Request::Reload { when_idle: true, .. }
                 // Usage invalidation only touches process-wide caches, so a
                 // one-shot client can send it without subscribing to a session.
                 | Request::InvalidateOpenAiUsage { .. }

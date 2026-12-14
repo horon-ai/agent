@@ -1036,19 +1036,10 @@ try {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# Gracefully reload any running background server onto the freshly installed
-# binary (issue #291). `server reload` only reloads a genuinely-older daemon,
-# hands its live sessions to the new process, and is a no-op when nothing is
-# running, so it is safe to call unconditionally. Best-effort: never fail the
-# install over it.
+# Leave the daemon running if it cannot defer the upgrade safely.
 if ($env:HORON_AGENT_SKIP_SERVER_RELOAD -ne "1") {
     try {
-        # `--when-idle` lets running turns finish before the handoff; a release
-        # that predates the flag refuses it and takes the plain reload instead.
-        & $LauncherPath server reload --when-idle 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            & $LauncherPath server reload 2>$null | Out-Null
-        }
+        & $LauncherPath server reload --when-disconnected 2>$null | Out-Null
     } catch {
     }
 }

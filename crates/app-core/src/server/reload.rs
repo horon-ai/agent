@@ -69,6 +69,7 @@ async fn receive_reload_signal(
 }
 
 pub(super) async fn await_reload_signal(
+    clients: Arc<RwLock<usize>>,
     sessions: Arc<RwLock<HashMap<String, Arc<Mutex<Agent>>>>>,
     swarm_members: Arc<RwLock<HashMap<String, SwarmMember>>>,
     shutdown_signals: Arc<RwLock<HashMap<String, InterruptSignal>>>,
@@ -86,9 +87,22 @@ pub(super) async fn await_reload_signal(
     let mut last_request_id: Option<String> = rx.borrow_and_update().as_ref().map(|signal| signal.request_id.clone());
 
     loop {
-        let signal = match receive_reload_signal(&mut rx, &mut last_request_id).await {
-            Some(signal) => signal,
-            None => return,
+        // An explicit reload remains immediate even with an update pending.
+        // For an update keep the admission guards until the image is replaced.
+        let (signal, idle) = tokio::select! {
+            biased;
+            signal = receive_reload_signal(&mut rx, &mut last_request_id) => {
+                let Some(signal) = signal else { return };
+                (signal, None)
+            }
+            guard = super::reload_when_idle::wait_for_update(
+                &super::reload_when_idle::UPDATE, &clients, &sessions, &swarm_members,
+                crate::background::global(), &crate::ambient::runner::ACTIVE_WORK,
+            ) => (super::ReloadSignal {
+                request_id: crate::id::new_id("reload"),
+                hash: horon_agent_build_meta::git_hash().to_string(),
+                triggering_session: None,
+            }, Some(guard)),
         };
 
         crate::logging::info(&format!(
@@ -123,52 +137,57 @@ pub(super) async fn await_reload_signal(
             continue;
         }
 
-        persist_reload_recovery_intents(&signal.request_id, &swarm_members, signal.triggering_session.as_deref()).await;
-        super::reload_trace::record_value(&signal.request_id, "intent_persistence_complete", serde_json::json!({}));
+        // Updates require empty registries and must never interrupt a task.
+        // Only an explicit immediate reload needs checkpoint and cancellation.
+        if idle.is_none() {
+            persist_reload_recovery_intents(&signal.request_id, &swarm_members, signal.triggering_session.as_deref())
+                .await;
+            super::reload_trace::record_value(&signal.request_id, "intent_persistence_complete", serde_json::json!({}));
 
-        graceful_shutdown_sessions(
-            &signal.request_id,
-            &sessions,
-            &swarm_members,
-            &shutdown_signals,
-            &swarm_event_tx,
-            signal.triggering_session.as_deref(),
-        )
-        .await;
-        crate::logging::info(&format!(
-            "Server: graceful shutdown completed for reload request={} after {}ms state={}",
-            signal.request_id,
-            reload_started.elapsed().as_millis(),
-            crate::server::reload_state_summary(std::time::Duration::from_secs(60))
-        ));
-        super::reload_trace::record_value(
-            &signal.request_id,
-            "graceful_shutdown_complete",
-            serde_json::json!({
-                "elapsed_ms": reload_started.elapsed().as_millis(),
-                "state": crate::server::reload_state_summary(std::time::Duration::from_secs(60)),
-            }),
-        );
-
-        // Finalize in-process background tasks (bash tasks, run_plan drivers)
-        // before exec replaces this process image.
-        // exec runs no destructors, so without this the task futures vanish:
-        // kill_on_drop build children leak, and their status files read
-        // Running until the next process's orphan sweep. Aborting here kills
-        // the children and persists a deterministic Failed(interrupted by
-        // reload) status the agent sees immediately after reload.
-        let aborted = crate::background::global().abort_live_tasks_for_reload().await;
-        if aborted > 0 {
+            graceful_shutdown_sessions(
+                &signal.request_id,
+                &sessions,
+                &swarm_members,
+                &shutdown_signals,
+                &swarm_event_tx,
+                signal.triggering_session.as_deref(),
+            )
+            .await;
             crate::logging::info(&format!(
-                "Server: finalized {} in-process background task(s) before reload exec",
-                aborted
+                "Server: graceful shutdown completed for reload request={} after {}ms state={}",
+                signal.request_id,
+                reload_started.elapsed().as_millis(),
+                crate::server::reload_state_summary(std::time::Duration::from_secs(60))
             ));
+            super::reload_trace::record_value(
+                &signal.request_id,
+                "graceful_shutdown_complete",
+                serde_json::json!({
+                    "elapsed_ms": reload_started.elapsed().as_millis(),
+                    "state": crate::server::reload_state_summary(std::time::Duration::from_secs(60)),
+                }),
+            );
+
+            // Finalize in-process background tasks (bash tasks, run_plan drivers)
+            // before exec replaces this process image.
+            // exec runs no destructors, so without this the task futures vanish:
+            // kill_on_drop build children leak, and their status files read
+            // Running until the next process's orphan sweep. Aborting here kills
+            // the children and persists a deterministic Failed(interrupted by
+            // reload) status the agent sees immediately after reload.
+            let aborted = crate::background::global().abort_live_tasks_for_reload().await;
+            if aborted > 0 {
+                crate::logging::info(&format!(
+                    "Server: finalized {} in-process background task(s) before reload exec",
+                    aborted
+                ));
+            }
+            super::reload_trace::record_value(
+                &signal.request_id,
+                "background_tasks_finalized",
+                serde_json::json!({ "count": aborted }),
+            );
         }
-        super::reload_trace::record_value(
-            &signal.request_id,
-            "background_tasks_finalized",
-            serde_json::json!({ "count": aborted }),
-        );
 
         if let Some((binary, label)) = super::reload_exec_target() {
             if binary.exists() {

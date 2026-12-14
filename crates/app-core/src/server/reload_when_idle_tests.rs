@@ -1,7 +1,6 @@
 use super::*;
 use crate::server::SwarmMember;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{RwLock, mpsc};
 
@@ -31,77 +30,145 @@ fn member(session_id: &str, status: &str) -> SwarmMember {
     }
 }
 
-fn members(entries: &[(&str, &str)]) -> Members {
-    Arc::new(RwLock::new(
-        entries
-            .iter()
-            .map(|(id, status)| (id.to_string(), member(id, status)))
-            .collect(),
-    ))
+struct Server {
+    update: Notify,
+    clients: RwLock<usize>,
+    sessions: RwLock<HashMap<String, ()>>,
+    members: RwLock<HashMap<String, SwarmMember>>,
+    jobs: BackgroundTaskManager,
+    ambient_work: RwLock<()>,
+    _dir: tempfile::TempDir,
 }
 
-async fn set_status(members: &Members, session_id: &str, status: &str) {
-    if let Some(member) = members.write().await.get_mut(session_id) {
-        member.status = status.to_string();
+impl Server {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        Self {
+            update: Notify::new(),
+            clients: RwLock::new(0),
+            sessions: RwLock::default(),
+            members: RwLock::default(),
+            ambient_work: RwLock::new(()),
+            jobs: BackgroundTaskManager::with_output_dir(dir.path().to_path_buf()),
+            _dir: dir,
+        }
+    }
+
+    fn idle(&self) -> bool {
+        try_idle(
+            &self.clients,
+            &self.sessions,
+            &self.members,
+            &self.jobs,
+            &self.ambient_work,
+        )
+        .is_some()
+    }
+
+    async fn wait(&self) -> impl Send + '_ {
+        wait_for_update(
+            &self.update,
+            &self.clients,
+            &self.sessions,
+            &self.members,
+            &self.jobs,
+            &self.ambient_work,
+        )
+        .await
     }
 }
 
-const SETTLE: Duration = Duration::from_millis(60);
-const POLL: Duration = Duration::from_millis(10);
-
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn reload_when_idle_waits_for_the_running_turn_to_end() {
-    let table = members(&[("a", "running"), ("b", "ready")]);
-    let waiter = {
-        let table = Arc::clone(&table);
-        tokio::spawn(async move { wait_until_idle(&table, SETTLE, POLL, Duration::from_secs(10)).await })
-    };
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(!waiter.is_finished(), "a running turn must hold the reload back");
-    set_status(&table, "a", "ready").await;
-    let idle = tokio::time::timeout(Duration::from_secs(5), waiter)
-        .await
-        .expect("the wait ends once the turn finished")
-        .expect("waiter task");
-    assert!(idle);
+    let server = Server::new();
+    server.members.write().await.insert("a".into(), member("a", "running"));
+    server.update.notify_one();
+    let wait = server.wait();
+    tokio::pin!(wait);
+    assert!(tokio::time::timeout(Duration::from_secs(5), &mut wait).await.is_err());
+    server.members.write().await.clear();
+    let _idle = tokio::time::timeout(Duration::from_secs(4), wait).await.unwrap();
 }
 
-/// A queued message starts its turn right after the previous one ends; a
-/// reload in that gap would interrupt the next turn, so a short idle blip does
-/// not count.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn reload_when_idle_ignores_an_idle_gap_shorter_than_the_settle_window() {
-    let table = members(&[("a", "running")]);
-    let waiter = {
-        let table = Arc::clone(&table);
-        tokio::spawn(
-            async move { wait_until_idle(&table, Duration::from_millis(300), POLL, Duration::from_secs(10)).await },
-        )
-    };
-    set_status(&table, "a", "ready").await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    set_status(&table, "a", "running").await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    let server = Server::new();
+    server.update.notify_one();
+    let wait = server.wait();
+    tokio::pin!(wait);
+    assert!(tokio::time::timeout(Duration::from_secs(2), &mut wait).await.is_err());
+    *server.clients.write().await = 1;
+    assert!(tokio::time::timeout(Duration::from_secs(5), &mut wait).await.is_err());
+    *server.clients.write().await = 0;
+    assert!(tokio::time::timeout(Duration::from_secs(2), &mut wait).await.is_err());
+    let _idle = tokio::time::timeout(Duration::from_secs(2), wait).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unattended_session_blocks_reload_and_new_admission_waits_for_handoff() {
+    let server = Server::new();
+    server.sessions.write().await.insert("worker".into(), ());
+    server.update.notify_one();
+    let wait = server.wait();
+    tokio::pin!(wait);
+    assert!(tokio::time::timeout(Duration::from_secs(5), &mut wait).await.is_err());
+    server.sessions.write().await.clear();
+    let idle = tokio::time::timeout(Duration::from_secs(4), wait).await.unwrap();
+    assert!(server.clients.try_write().is_err());
+    assert!(server.sessions.try_write().is_err());
+    drop(idle);
+    assert!(server.clients.try_write().is_ok());
+    assert!(server.sessions.try_write().is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn long_running_jobs_block_idle_exit_and_reload_without_a_deadline() {
+    let server = Server::new();
+    let (finish, finished) = tokio::sync::oneshot::channel();
+    server
+        .jobs
+        .spawn("bash", "detached", move |_| async move {
+            finished.await?;
+            Ok(crate::background::TaskResult::completed(Some(0)))
+        })
+        .await
+        .unwrap();
+    server.update.notify_one();
+    let wait = server.wait();
+    tokio::pin!(wait);
+    assert!(tokio::time::timeout(Duration::from_secs(1), &mut wait).await.is_err());
+    tokio::time::advance(Duration::from_secs(7201)).await;
+    assert!(!server.idle());
+    assert!(tokio::time::timeout(Duration::from_secs(5), &mut wait).await.is_err());
+    finish.send(()).unwrap();
+    // Finalization includes real filesystem I/O, which needs wall time.
+    tokio::time::resume();
+    let _idle = tokio::time::timeout(Duration::from_secs(10), wait).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn scheduled_work_outside_the_session_table_keeps_the_daemon_alive() {
+    let server = Server::new();
+    let work = server.ambient_work.read().await;
+    assert!(!server.idle());
+    drop(work);
+    assert!(server.idle());
+}
+
+#[tokio::test(start_paused = true)]
+async fn repeated_requests_activate_once_after_the_last_client_leaves() {
+    let server = Server::new();
+    *server.clients.write().await = 1;
+    server.update.notify_one();
+    let wait = server.wait();
+    tokio::pin!(wait);
+    assert!(tokio::time::timeout(Duration::from_secs(4), &mut wait).await.is_err());
+    server.update.notify_one();
+    *server.clients.write().await = 0;
+    drop(tokio::time::timeout(Duration::from_secs(4), wait).await.unwrap());
     assert!(
-        !waiter.is_finished(),
-        "the turn that followed the gap must still hold the reload"
+        tokio::time::timeout(Duration::from_secs(5), server.wait())
+            .await
+            .is_err()
     );
-    set_status(&table, "a", "ready").await;
-    assert!(waiter.await.expect("waiter task"));
-}
-
-#[tokio::test]
-async fn reload_when_idle_gives_up_after_the_longest_wait() {
-    let table = members(&[("a", "running")]);
-    assert!(!wait_until_idle(&table, SETTLE, POLL, Duration::from_millis(80)).await);
-}
-
-/// With nothing running, the caller reloads at once and the requester hears
-/// nothing from the deferral.
-#[tokio::test]
-async fn reload_when_idle_does_not_defer_an_idle_daemon() {
-    let table = members(&[("a", "ready")]);
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    assert!(!defer_if_busy(1, &table, &tx).await);
-    assert!(rx.try_recv().is_err());
 }

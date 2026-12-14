@@ -488,6 +488,15 @@ impl BackgroundTaskManager {
         .await
     }
 
+    /// Hold off registration while an idle daemon exits or switches binaries.
+    /// A contended registry may be publishing a task, so it counts as busy.
+    pub fn try_idle_guard(&self) -> Option<impl Send + '_> {
+        let Ok(tasks) = self.tasks.try_read() else {
+            return None;
+        };
+        tasks.values().all(|task| task.handle.is_finished()).then_some(tasks)
+    }
+
     /// Get status of a specific task
     pub async fn status(&self, task_id: &str) -> Option<TaskStatusFile> {
         let status_path = self.status_path_for(task_id);

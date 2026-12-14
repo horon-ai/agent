@@ -286,6 +286,13 @@ pub(super) async fn handle_lightweight_control_request(
     }
 
     match request {
+        Request::Reload {
+            id,
+            force,
+            when_idle: true,
+        } => {
+            super::reload_when_idle::request(id, force, &client_event_tx);
+        }
         // Scheduled delivery opens a one-shot connection and names the target
         // session explicitly. Reuse its live agent, not a new subscribed agent.
         Request::InvalidateOpenAiUsage { id, account_label } => {

@@ -1,141 +1,102 @@
-//! A reload that waits for every running turn to finish.
-//!
-//! An ordinary reload fires the shutdown signal of each session that is
-//! generating, so the turn stops at its next checkpoint and resumes after the
-//! exec. That keeps the conversation, but it still cuts the turn short. An
-//! update has no reason to: the new binary is already on disk, and the old one
-//! can keep serving until nothing is running. `horon update` therefore asks
-//! for a reload `when_idle`, and the daemon answers at once, then waits here
-//! until no session is running a turn and only then starts the reload.
-//!
-//! "Idle" has to hold for [`SETTLE`]: a queued message starts its turn a moment
-//! after the previous one ends, and reloading in that gap would interrupt it.
-//! If the daemon never becomes idle, the wait ends after [`MAX_WAIT`] and the
-//! ordinary reload runs, which checkpoints the turns still running and resumes
-//! them after the exec, so nothing is lost either way.
+//! Update the shared daemon only after the last client and all work leave.
+//! The reload listener owns the wait, so an explicit immediate reload stays
+//! available and a second update simply selects the latest installed target.
 
 use super::SwarmMember;
+use crate::background::BackgroundTaskManager;
 use crate::protocol::ServerEvent;
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
-use tokio::sync::{RwLock, mpsc};
+use std::time::Duration;
+use tokio::sync::{Notify, RwLock, mpsc};
+use tokio::time::Instant;
 
-/// How long no session may be running before the reload starts.
+pub(super) const CAPABILITY: &str = "idle_reload_v1";
 const SETTLE: Duration = Duration::from_secs(3);
-
-/// How often the session table is read while waiting.
 const POLL: Duration = Duration::from_millis(500);
 
-/// The longest a deferred reload waits before it checkpoints what still runs.
-const MAX_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
+/// Like the immediate reload channel, this targets the process that will exec.
+/// A single pending permit is enough, even when several installers finish.
+pub(super) static UPDATE: Notify = Notify::const_new();
 
-/// Whether a deferred reload is already waiting, so a second update while one
-/// waits does not schedule a second reload behind it.
-static WAITING: AtomicBool = AtomicBool::new(false);
-
-type Members = Arc<RwLock<HashMap<String, SwarmMember>>>;
-
-struct WaitingGuard;
-
-impl Drop for WaitingGuard {
-    fn drop(&mut self) {
-        WAITING.store(false, Ordering::Release);
-    }
-}
-
-/// Whether any session is running a turn right now.
-async fn any_generating(members: &Members) -> bool {
-    members.read().await.values().any(|member| member.status == "running")
-}
-
-/// The sessions that are running a turn right now, sorted.
-async fn generating(members: &Members) -> Vec<String> {
-    let members = members.read().await;
-    let mut running: Vec<String> = members
-        .iter()
-        .filter(|(_, member)| member.status == "running")
-        .map(|(id, _)| id.clone())
-        .collect();
-    running.sort();
-    running
-}
-
-/// Wait until no session has been running for `settle`, or until `max_wait`
-/// passes. Answers whether the daemon became idle.
-async fn wait_until_idle(members: &Members, settle: Duration, poll: Duration, max_wait: Duration) -> bool {
-    let deadline = Instant::now() + max_wait;
-    let mut idle_since: Option<Instant> = None;
-    loop {
-        let now = Instant::now();
-        if !any_generating(members).await {
-            let since = *idle_since.get_or_insert(now);
-            if now.duration_since(since) >= settle {
-                return true;
-            }
-        } else {
-            idle_since = None;
-        }
-        if now >= deadline {
-            return false;
-        }
-        tokio::time::sleep(poll.min(deadline.saturating_duration_since(now))).await;
-    }
-}
-
-/// Defer the reload when a session is running a turn.
-///
-/// Answers `false` when nothing is running, and the caller reloads at once as
-/// before. Otherwise the requester hears a `deferred` progress line and `Done`,
-/// and a task starts the reload once the daemon is idle.
-pub(super) async fn defer_if_busy(id: u64, members: &Members, requester: &mpsc::UnboundedSender<ServerEvent>) -> bool {
-    let running = generating(members).await;
-    if running.is_empty() && !WAITING.load(Ordering::Acquire) {
-        return false;
-    }
-    let scheduled = !WAITING.swap(true, Ordering::AcqRel);
-    let message = if scheduled {
-        format!(
-            "{} session(s) are running a turn; the server reloads onto the new binary once they finish.",
-            running.len()
+pub(super) fn request(id: u64, force: bool, requester: &mpsc::UnboundedSender<ServerEvent>) {
+    let (step, message) = if force || super::server_has_newer_binary() {
+        UPDATE.notify_one();
+        (
+            "deferred",
+            "The server will switch versions after all clients disconnect and background work finishes.",
         )
     } else {
-        "A reload is already waiting for the running turns to finish.".to_string()
+        ("skip", "Server already running the newest binary. No reload needed.")
     };
-    crate::logging::info(&format!(
-        "handle_reload: deferring reload until idle (request={id}, scheduled={scheduled}, running={running:?})"
-    ));
-    // A requester that already left (an installer that does not wait for the
-    // answer) changes nothing: the reload is scheduled either way.
     let progress = requester.send(ServerEvent::ReloadProgress {
-        step: "deferred".to_string(),
-        message,
+        step: step.into(),
+        message: message.into(),
         success: Some(true),
         output: None,
     });
     let done = requester.send(ServerEvent::Done { id });
     if progress.is_err() || done.is_err() {
-        crate::logging::info(&format!(
-            "handle_reload: requester of reload {id} left before the deferral was answered"
-        ));
+        crate::logging::info(&format!("Reload requester {id} left before the reply"));
     }
-    if scheduled {
-        let guard = WaitingGuard;
-        let members = Arc::clone(members);
-        tokio::spawn(async move {
-            let _guard = guard;
-            let idle = wait_until_idle(&members, SETTLE, POLL, MAX_WAIT).await;
-            if !idle {
-                crate::logging::warn(&format!(
-                    "handle_reload: sessions still running after {}s; reloading with checkpoint and resume",
-                    MAX_WAIT.as_secs()
-                ));
+}
+
+/// Client admission takes the count's write lock before starting a handler.
+/// Unattended agents and local jobs also register under write locks. Keep
+/// these read guards through exec to close the gap after the final check.
+/// Never wait on a lock while holding another one. Contention counts as busy.
+pub(super) fn try_idle<'a, T: Send + Sync>(
+    clients: &'a RwLock<usize>,
+    sessions: &'a RwLock<HashMap<String, T>>,
+    members: &'a RwLock<HashMap<String, SwarmMember>>,
+    jobs: &'a BackgroundTaskManager,
+    ambient_work: &'a RwLock<()>,
+) -> Option<impl Send + 'a> {
+    let Ok(clients) = clients.try_read() else {
+        return None;
+    };
+    let Ok(sessions) = sessions.try_read() else {
+        return None;
+    };
+    if !super::idle_monitor_should_start(*clients, !sessions.is_empty()) {
+        return None;
+    }
+    let Ok(members) = members.try_read() else {
+        return None;
+    };
+    if members.values().any(|member| member.status == "running") {
+        return None;
+    }
+    let Ok(ambient) = ambient_work.try_write() else {
+        return None;
+    };
+    Some((clients, sessions, members, ambient, jobs.try_idle_guard()?))
+}
+
+/// No deadline. A busy daemon can keep serving the installed version for as
+/// long as needed. Hold no locks while sleeping or waiting for a request.
+pub(super) async fn wait_for_update<'a, T: Send + Sync>(
+    update: &Notify,
+    clients: &'a RwLock<usize>,
+    sessions: &'a RwLock<HashMap<String, T>>,
+    members: &'a RwLock<HashMap<String, SwarmMember>>,
+    jobs: &'a BackgroundTaskManager,
+    ambient_work: &'a RwLock<()>,
+) -> impl Send + 'a {
+    update.notified().await;
+    let mut idle_since = None;
+    loop {
+        if let Some(guard) = try_idle(clients, sessions, members, jobs, ambient_work) {
+            if idle_since.get_or_insert_with(Instant::now).elapsed() >= SETTLE {
+                return guard;
             }
-            super::client_session::start_reload(None, &members, None).await;
-        });
+        } else {
+            idle_since = None;
+        }
+        tokio::select! {
+            _ = update.notified() => idle_since = None,
+            _ = tokio::time::sleep(POLL) => {}
+        }
     }
-    true
 }
 
 #[cfg(test)]

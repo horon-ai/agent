@@ -70,6 +70,99 @@ async fn subscribe_new_session(socket_path: &std::path::Path) -> Result<(server:
     Ok((client, session_id))
 }
 
+/// An old daemon can ignore an unrecognized field and immediately reload.
+/// Its lack of a capability must be enough to keep even --force safe.
+#[tokio::test]
+async fn update_leaves_a_legacy_daemon_untouched() -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let _env = setup_test_env()?;
+    let dir = tempfile::Builder::new()
+        .prefix("old-")
+        .tempdir_in(short_runtime_dir(String::new()))?;
+    let socket = dir.path().join("agent.sock");
+    let mut listener = horon_agent::transport::Listener::bind(&socket)?;
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_horon-agent"));
+    command.env("HORON_AGENT_SOCKET", &socket).kill_on_drop(true).args([
+        "--no-update",
+        "server",
+        "reload",
+        "--force",
+        "--when-disconnected",
+        "--json",
+    ]);
+    let legacy = async {
+        loop {
+            let (stream, _) = listener.accept().await?;
+            let (reader, mut writer) = stream.into_split();
+            let mut lines = BufReader::new(reader).lines();
+            let Some(line) = lines.next_line().await? else { continue };
+            let request: serde_json::Value = serde_json::from_str(&line)?;
+            assert_eq!(request["type"], "ping");
+            let pong = serde_json::json!({"type": "pong", "id": request["id"]});
+            writer.write_all(format!("{pong}\n").as_bytes()).await?;
+            assert_eq!(
+                lines.next_line().await?,
+                None,
+                "legacy server received a second request"
+            );
+            return Ok::<_, anyhow::Error>(());
+        }
+    };
+    let (output, reply) = timeout(Duration::from_secs(15), async {
+        tokio::join!(command.output(), legacy)
+    })
+    .await?;
+    reply?;
+    let output = output?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["reloaded"], false);
+    assert_eq!(report["deferred"], true);
+    assert!(report["detail"].as_str().unwrap().contains("next start"));
+    Ok(())
+}
+
+/// An update is a one-shot control request. It must neither create a new
+/// session nor ask idle clients to reconnect, even after the settle window.
+#[tokio::test]
+async fn update_keeps_independent_sessions_connected() -> Result<()> {
+    let _env = setup_test_env()?;
+    let (socket_path, debug_socket_path, server_handle) =
+        start_inprocess_server("update", Arc::new(MockProvider::new())).await?;
+    let result = async {
+        let (mut first, first_id) = subscribe_new_session(&socket_path).await?;
+        let (mut second, second_id) = subscribe_new_session(&socket_path).await?;
+        assert_ne!(first_id, second_id);
+        let mut updater = server::Client::connect_with_path(socket_path.clone()).await?;
+        assert!(updater.supports_idle_reload().await?);
+        let id = updater.reload_with_options(true, true).await?;
+        let events = collect_until_done_unix(&mut updater, id).await?;
+        assert!(
+            events.iter().any(|event| matches!(event,
+                ServerEvent::ReloadProgress { step, .. } if step == "deferred"
+            )),
+            "expected a deferred reload, got {events:?}"
+        );
+        drop(updater);
+
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let (a, b) = tokio::join!(
+            read_until_reloading(&mut first, deadline),
+            read_until_reloading(&mut second, deadline)
+        );
+        assert!(!a?.0 && !b?.0, "an update must not trigger reconnect");
+        for (client, expected) in [(&mut first, first_id), (&mut second, second_id)] {
+            let history = client.get_history_event().await?;
+            assert!(matches!(history, ServerEvent::History { session_id, .. } if session_id == expected));
+        }
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    abort_server_and_cleanup(&server_handle, &socket_path, &debug_socket_path);
+    result
+}
+
 /// Clients attached to MULTIPLE independent sessions must each be notified when
 /// any client triggers a reload, because a reload restarts the whole server.
 /// This exercises `handle_reload`'s fan-out across every live session's

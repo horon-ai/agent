@@ -525,9 +525,8 @@ struct ServerReloadReport {
     reloaded: bool,
     already_current: bool,
     handoff_ready: bool,
-    /// The daemon accepted a `--when-idle` reload and will run it once no
-    /// session is generating. Omitted when false, so existing JSON readers see
-    /// the report they always parsed.
+    /// Activation waits for clients and work to finish, or for the next
+    /// startup on a legacy daemon. Omitted for immediate reloads.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     deferred: bool,
     detail: String,
@@ -570,12 +569,17 @@ fn validate_server_reload_report(report: &ServerReloadReport) -> Result<()> {
 /// - If no server is running, this is a successful no-op so installers can call
 ///   it unconditionally.
 ///
-/// With `when_idle`, a daemon that has a session generating answers at once and
-/// reloads after the running turns end, so nothing is interrupted; the report
-/// then says `deferred`.
+/// `when_idle` never sends an interrupting request. A server without safe
+/// deferral keeps running until its next natural start.
 pub async fn run_server_reload_command(force: bool, when_idle: bool, emit_json: bool) -> Result<()> {
     let mut stdout = std::io::stdout().lock();
-    run_server_reload_command_to(force, when_idle, emit_json, &mut stdout).await
+    let reload = run_server_reload_command_to(force, when_idle, emit_json, &mut stdout);
+    if when_idle {
+        return tokio::time::timeout(std::time::Duration::from_secs(5), reload)
+            .await
+            .map_err(|_| anyhow::anyhow!("Timed out requesting an idle reload. The server may still be running."))?;
+    }
+    reload.await
 }
 
 async fn run_server_reload_command_to(
@@ -627,12 +631,6 @@ async fn run_server_reload_command_to(
 
     let mut client = crate::server::Client::connect().await?;
 
-    // The server requires `Subscribe` as the first frame and rejects any other
-    // opening request with "Client must Subscribe with a working_dir before
-    // sending stateful requests", so `reload` alone always failed (issue #648).
-    // `subscribe()` defaults `working_dir` to the current directory.
-    client.subscribe().await?;
-
     // Before asking the (possibly older) daemon to reload, repair a stale
     // `shared-server` channel from the client side. The running server resolves
     // its reload target from that channel; if it still points at the server's
@@ -657,6 +655,26 @@ async fn run_server_reload_command_to(
         }
     }
 
+    if when_idle {
+        // Probe the same connection. Older servers can silently ignore the
+        // when_idle field or checkpoint a turn after a fixed deadline.
+        if !client.supports_idle_reload().await? {
+            return emit(ServerReloadReport {
+                socket: socket.display().to_string(),
+                had_listener: true,
+                forced: force,
+                reloaded: false,
+                already_current: false,
+                handoff_ready: false,
+                deferred: true,
+                detail: "This server lacks safe reload support. It will use the installed version on its next start."
+                    .into(),
+            });
+        }
+    } else {
+        // Immediate reload is a session request and needs Subscribe (#648).
+        client.subscribe().await?;
+    }
     let request_id = client.reload_with_options(force, when_idle).await?;
 
     let mut reloading = false;

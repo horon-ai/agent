@@ -741,23 +741,12 @@ if [ "$OS" = "Darwin" ]; then
   xattr -d com.apple.quarantine "$launcher_path" 2>/dev/null || true
 fi
 
-# Retire any background server still running the old binary so the freshly
-# installed version is picked up without the user having to kill a daemon by
-# hand (issue #291). We use the graceful `server reload` path, which hands live
-# headless/swarm sessions to a newly-exec'd server instead of dropping them, and
-# only reloads when the running server is genuinely older than what we just
-# installed (so a newer/dev daemon is never downgraded). This is best-effort:
-# it must never fail the install, and it is skipped when no server is running.
+# A failed or unsupported idle reload must leave live sessions alone.
 if [ "${HORON_AGENT_SKIP_SERVER_RELOAD:-}" != "1" ]; then
   reload_bin="$launcher_path"
   [ -x "$reload_bin" ] || reload_bin="$builds_dir/current/$bin_name"
   if [ -x "$reload_bin" ]; then
-    # `--when-idle` lets running turns finish before the handoff; a release
-    # that predates the flag refuses it and takes the plain reload instead.
-    if "$reload_bin" server reload --when-idle </dev/null >/dev/null 2>&1 \
-      || "$reload_bin" server reload </dev/null >/dev/null 2>&1; then
-      info "Reloaded the running horon-agent server onto $VERSION (if one was active)."
-    fi
+    "$reload_bin" server reload --when-disconnected </dev/null 2>/dev/null || true
   fi
 fi
 

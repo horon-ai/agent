@@ -373,7 +373,7 @@ jobs:
             esac
           done
           sdk="$(cargo tree --locked -p horon-agent-extension-sdk -e normal,build,dev --prefix none)"
-          if printf '%s\n' "$sdk" | grep -Eq '^(horon-agent-(app-core|base)|horon-tui) v'; then
+          if grep -Eq '^(horon-agent-(app-core|base)|horon-tui) v' <<<"$sdk"; then
             echo "::error::the author SDK reaches the agent runtime"
             exit 1
           fi
@@ -1175,14 +1175,12 @@ jobs:
 
       - name: Run deferred reload cohort
         shell: bash
-        # `server::reload_when_idle` holds the reload an update asks for until
-        # no session is running a turn. Its four cases: the wait itself, an idle
-        # gap shorter than the settle window, the longest-wait bound, and an
-        # idle daemon that reloads at once.
+        # Check running turns, late connections, unattended sessions,
+        # long-running jobs and repeated updates before daemon replacement.
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 6 \
             -- server::reload_when_idle --nocapture
 
       - name: Run session MCP cohort

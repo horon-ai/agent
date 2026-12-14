@@ -171,16 +171,6 @@ fn reload_marker_policy(socket_path: &std::path::Path) -> reload_state::ForeignM
     }
 }
 
-async fn has_live_headless_worker(sessions: &SessionAgents, swarm_state: &SwarmState) -> bool {
-    let live_sessions: HashSet<String> = sessions.read().await.keys().cloned().collect();
-    swarm_state
-        .members
-        .read()
-        .await
-        .values()
-        .any(|member| member.is_headless && live_sessions.contains(&member.session_id))
-}
-
 /// Remove a live server session and its process-presence marker as one
 /// lifecycle operation. Server-owned sessions all share the long-running
 /// server PID, so leaving the marker behind makes presence UIs count the
@@ -1308,12 +1298,14 @@ impl Server {
         // Spawn reload monitor (event-driven via in-process channel).
         // In the unified server design, self-dev sessions share the main server,
         // so the shared server must always listen for reload signals.
+        let signal_clients = Arc::clone(&self.client_count);
         let signal_sessions = Arc::clone(&self.sessions);
         let signal_swarm_members = Arc::clone(&self.swarm_state.members);
         let signal_shutdown_signals = Arc::clone(&self.shutdown_signals);
         let signal_swarm_event_tx = self.swarm_event_tx.clone();
         tokio::spawn(async move {
             await_reload_signal(
+                signal_clients,
                 signal_sessions,
                 signal_swarm_members,
                 signal_shutdown_signals,
@@ -1807,11 +1799,13 @@ impl Server {
                 loop {
                     check_interval.tick().await;
 
-                    let count = *idle_client_count.read().await;
-                    let has_live_headless_worker = has_live_headless_worker(&idle_sessions, &idle_swarm_state).await;
-
-                    if idle_monitor_should_start(count, has_live_headless_worker) {
-                        // No clients connected
+                    if let Some(_idle) = reload_when_idle::try_idle(
+                        &idle_client_count,
+                        &idle_sessions,
+                        &idle_swarm_state.members,
+                        crate::background::global(),
+                        &crate::ambient::runner::ACTIVE_WORK,
+                    ) {
                         if idle_since.is_none() {
                             idle_since = Some(std::time::Instant::now());
                             crate::logging::info(&format!(
@@ -1832,10 +1826,6 @@ impl Server {
                             }
                         }
                     } else {
-                        // Clients connected - reset idle timer
-                        if idle_since.is_some() {
-                            crate::logging::info("Client connected. Idle timer cancelled.");
-                        }
                         idle_since = None;
                     }
                 }

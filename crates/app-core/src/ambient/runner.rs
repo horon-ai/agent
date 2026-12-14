@@ -28,6 +28,10 @@ use tokio::sync::{Notify, RwLock};
 
 const MAX_IDLE_POLL_SECS: u64 = 30;
 
+/// Ambient turns do not register in the daemon's session table. Hold a read
+/// guard from claiming work through its durable result, never while asleep.
+pub(crate) static ACTIVE_WORK: RwLock<()> = RwLock::const_new(());
+
 /// The ID stamp (`YYYYMMDD_HHMMSS`, in UTC) an ambient transcript is named
 /// after, the same text the previous clock formatter produced.
 fn ambient_session_stamp() -> String {
@@ -488,12 +492,18 @@ impl AmbientRunnerHandle {
 
         // One startup sweep: rebuild wait records a corrupt-store recovery may
         // have dropped, and replay events a client still owes an ack for.
-        self.reconcile_blocked_approvals().await;
+        {
+            let _work = ACTIVE_WORK.read().await;
+            self.reconcile_blocked_approvals().await;
+        }
 
         loop {
             // Resume runs whose approval landed while nobody was watching. This
             // runs on every iteration, including the ones that only sleep.
-            self.resume_blocked_approvals(&provider).await;
+            {
+                let _work = ACTIVE_WORK.read().await;
+                self.resume_blocked_approvals(&provider).await;
+            }
 
             // Check state
             let state = { self.inner.state.read().await.clone() };
@@ -539,6 +549,7 @@ impl AmbientRunnerHandle {
                 }
             }
 
+            let delivery = ACTIVE_WORK.read().await;
             // Load manager to check should_run and update queue info
             let (should_run, ready_direct_items, next_direct_due) = match AmbientManager::new() {
                 Ok(mut mgr) => {
@@ -571,6 +582,7 @@ impl AmbientRunnerHandle {
                 self.deliver_ready_direct_items(&provider, ready_direct_items).await;
             }
 
+            drop(delivery);
             if !should_run {
                 let sleep_secs = if ambient_allowed {
                     let interval = scheduler.calculate_interval(None).as_secs().max(MAX_IDLE_POLL_SECS);
@@ -611,6 +623,7 @@ impl AmbientRunnerHandle {
                 }
             };
 
+            let cycle = ACTIVE_WORK.read().await;
             // Run a cycle
             logging::info("Ambient runner: starting ambient cycle");
             self.set_running_detail("starting cycle").await;
@@ -695,6 +708,7 @@ impl AmbientRunnerHandle {
                 }
             }
 
+            drop(cycle);
             logging::info(&format!("Ambient runner: next cycle in {}s", sleep_secs));
 
             tokio::select! {

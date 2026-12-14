@@ -937,6 +937,11 @@ pub(super) async fn handle_reload(
     swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
 ) {
+    if when_idle {
+        super::reload_when_idle::request(id, force, client_event_tx);
+        return;
+    }
+
     // A non-forced reload (e.g. `horon-agent server reload`) is a graceful upgrade
     // request: only reload when this server is provably running older code than
     // an available reload candidate. This keeps us from downgrading a newer
@@ -961,12 +966,6 @@ pub(super) async fn handle_reload(
         return;
     }
 
-    // An update asks for this: a session in the middle of a turn finishes it
-    // first, and the reload happens once nothing is generating.
-    if when_idle && super::reload_when_idle::defer_if_busy(id, swarm_members, client_event_tx).await {
-        return;
-    }
-
     let triggering_session = match agent.try_lock() {
         Ok(agent_guard) => Some(agent_guard.session_id().to_string()),
         Err(_) => {
@@ -977,7 +976,7 @@ pub(super) async fn handle_reload(
             Some(client_session_id.to_string())
         }
     };
-    start_reload(triggering_session, swarm_members, Some(client_event_tx)).await;
+    start_reload(triggering_session, swarm_members, client_event_tx).await;
     let _ = client_event_tx.send(ServerEvent::Done { id });
 }
 
@@ -985,10 +984,10 @@ pub(super) async fn handle_reload(
 ///
 /// `requester` hears `Reloading` when no attached client did, so a caller with
 /// no session of its own still sees the handoff begin.
-pub(super) async fn start_reload(
+async fn start_reload(
     triggering_session: Option<String>,
     swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
-    requester: Option<&mpsc::UnboundedSender<ServerEvent>>,
+    requester: &mpsc::UnboundedSender<ServerEvent>,
 ) {
     let request_id = crate::id::new_id("reload");
     mark_remote_reload_started(&request_id);
@@ -1011,9 +1010,7 @@ pub(super) async fn start_reload(
         delivered +=
             fanout_live_client_event(swarm_members, session_id, ServerEvent::Reloading { new_socket: None }).await;
     }
-    if delivered == 0
-        && let Some(requester) = requester
-    {
+    if delivered == 0 {
         let _ = requester.send(ServerEvent::Reloading { new_socket: None });
     }
 

@@ -15,10 +15,10 @@ static TERMINATION_SHUTDOWN_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Whether the idle monitor may start counting idle time.
 ///
-/// A live headless worker keeps the server up even with no client attached: it
-/// has work of its own and no surface to reconnect from.
-pub(crate) fn idle_monitor_should_start(client_count: usize, has_live_headless_worker: bool) -> bool {
-    client_count == 0 && !has_live_headless_worker
+/// Keep unattended agents and sessions in their reconnect grace alive even
+/// when no client is attached.
+pub(crate) fn idle_monitor_should_start(client_count: usize, has_live_sessions: bool) -> bool {
+    client_count == 0 && !has_live_sessions
 }
 
 /// Wait (bounded) for an in-flight session save before the process exits.
@@ -250,9 +250,13 @@ pub(crate) fn spawn_temporary_lifecycle_monitor(
                 shutdown_temporary_server(&server_name, &socket_path, &debug_socket_path).await;
             }
 
-            let count = *client_count.read().await;
-            let has_live_headless_worker = super::has_live_headless_worker(&sessions, &swarm_state).await;
-            if idle_monitor_should_start(count, has_live_headless_worker) {
+            if let Some(_idle) = super::reload_when_idle::try_idle(
+                &client_count,
+                &sessions,
+                &swarm_state.members,
+                crate::background::global(),
+                &crate::ambient::runner::ACTIVE_WORK,
+            ) {
                 if idle_since.is_none() {
                     idle_since = Some(Instant::now());
                     crate::logging::info(&format!(

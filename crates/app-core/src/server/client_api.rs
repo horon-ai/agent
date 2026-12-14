@@ -116,6 +116,20 @@ impl Client {
     }
 
     pub async fn ping(&mut self) -> Result<bool> {
+        Ok(self.ping_capabilities().await?.is_some())
+    }
+
+    /// Probe on the connection that will carry the reload. A legacy daemon
+    /// can accept `reload` and silently ignore `when_idle`.
+    pub async fn supports_idle_reload(&mut self) -> Result<bool> {
+        Ok(self.ping_capabilities().await?.is_some_and(|capabilities| {
+            capabilities
+                .iter()
+                .any(|cap| cap == super::reload_when_idle::CAPABILITY)
+        }))
+    }
+
+    async fn ping_capabilities(&mut self) -> Result<Option<Vec<String>>> {
         let id = self.next_id;
         self.next_id += 1;
 
@@ -124,18 +138,14 @@ impl Client {
         self.writer.write_all(json.as_bytes()).await?;
 
         loop {
-            let mut line = String::new();
-            let n = self.reader.read_line(&mut line).await?;
-            if n == 0 {
-                anyhow::bail!("Server disconnected");
-            }
-            let event: ServerEvent = serde_json::from_str(&line)?;
-
-            match event {
-                ServerEvent::Pong { id: pong_id, .. } => return Ok(pong_id == id),
+            match self.read_event().await? {
+                ServerEvent::Pong {
+                    id: pong_id,
+                    capabilities,
+                    ..
+                } if pong_id == id => return Ok(Some(capabilities)),
                 ServerEvent::Ack { id: ack_id } if ack_id == id => continue,
-                ServerEvent::Error { id: error_id, .. } if error_id == id => return Ok(false),
-                _ => return Ok(false),
+                _ => return Ok(None),
             }
         }
     }
@@ -271,8 +281,8 @@ impl Client {
         self.reload_with_options(force, false).await
     }
 
-    /// [`Self::reload_with_force`], optionally deferred until no session is
-    /// running a turn (`when_idle`), so an update never interrupts one.
+    /// [`Self::reload_with_force`], optionally deferred until clients and
+    /// work have left. Check [`Self::supports_idle_reload`] on older servers.
     pub async fn reload_with_options(&mut self, force: bool, when_idle: bool) -> Result<u64> {
         let id = self.next_id;
         self.next_id += 1;

@@ -717,9 +717,11 @@ pub(crate) enum ServerCommand {
         #[arg(long)]
         force: bool,
 
-        /// Let every running turn finish first: the server answers at once and
-        /// reloads once no session is generating. `horon update` uses this.
-        #[arg(long)]
+        /// Wait for clients to disconnect and background work to finish.
+        /// Return immediately. Older servers update on their next start.
+        // Installers use the alias so a pinned, older CLI rejects the request
+        // instead of treating an idle but connected session as safe to reload.
+        #[arg(long, alias = "when-disconnected")]
         when_idle: bool,
 
         /// Emit JSON instead of human-readable text
