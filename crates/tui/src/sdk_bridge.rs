@@ -375,7 +375,6 @@ fn run_worker(
                 return;
             }
         }
-        // Steer and withdraw answers wait for the events ahead of them.
         if !held.release(&events, step) {
             return;
         }
@@ -389,12 +388,9 @@ fn run_worker(
                     return;
                 }
             }
-            flowing => match take_command(&commands, flowing == Step::Flowing) {
+            // A steer and a withdraw are answered apart and held (`steer::Held`).
+            flowing => match held.serve(&client, &session_id, take_command(&commands, flowing == Step::Flowing)) {
                 CommandPoll::Command(command) => {
-                    // A steer and a withdraw are answered apart (`steer::Held`).
-                    let Some(command) = held.serve(&client, &session_id, command) else {
-                        continue;
-                    };
                     // The text is captured before the command is moved, so a
                     // failure can hand it back to the client.
                     let mut sent_text = match &command {

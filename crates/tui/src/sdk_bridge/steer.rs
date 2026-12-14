@@ -15,7 +15,7 @@ use std::sync::mpsc::Sender;
 
 use horon_agent_sdk::{Error, HoronAgentClient};
 
-use super::{Command, Incoming, Step, WithdrawPurpose};
+use super::{Command, CommandPoll, Incoming, Step, WithdrawPurpose};
 
 /// The capability a daemon advertises when it carries soft-interrupt ids.
 const IDS: &str = "soft_interrupt_ids";
@@ -49,12 +49,15 @@ pub(super) struct Held {
 }
 
 impl Held {
-    /// Answer a steer or a withdraw and hold the answer; any other command is
-    /// handed back for the worker's general path.
+    /// Answer a steer or a withdraw and hold the answer, so the pass reads as
+    /// idle; any other poll is handed back for the worker's general path.
     ///
     /// A command made for a session the worker has left is refused rather than
     /// sent to the one it follows now.
-    pub(super) fn serve(&mut self, client: &HoronAgentClient, session_id: &str, command: Command) -> Option<Command> {
+    pub(super) fn serve(&mut self, client: &HoronAgentClient, session_id: &str, poll: CommandPoll) -> CommandPoll {
+        let CommandPoll::Command(command) = poll else {
+            return poll;
+        };
         let moved = |owner: Option<String>| owner.is_some_and(|owner| owner != session_id);
         let answer = match command {
             Command::Steer {
@@ -88,10 +91,10 @@ impl Held {
                     withdraw(client, session_id, ids, purpose)
                 }
             }
-            other => return Some(other),
+            other => return CommandPoll::Command(other),
         };
         self.answers.push(answer);
-        None
+        CommandPoll::Idle
     }
 
     /// Send the answers this pump pass releases; `false` once the client is
