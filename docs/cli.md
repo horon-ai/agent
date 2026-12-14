@@ -6,6 +6,7 @@
 
 | Need | Command | Notes |
 | --- | --- | --- |
+| Check and install what Horon needs | `horon setup` | Reports the interactive client, a model provider, git, Python 3.10+ and the Linux clipboard reader, then installs missing packages after one confirmation. `--check` (exit `1` when a required item is missing), `--json`, `--yes`, `--lsp` (language servers). See [install.md](install.md#after-installing-horon-setup) |
 | Terminal client | `horon` | Hands off to `horon-tui`; see [overview.md](overview.md) for the conditions |
 | One task, then exit | `horon run "<message>"` | Exits `1` on a guardrail stop, `length`, or an empty turn. Up to 6 follow-up turns continue unfinished todos (`HORON_AGENT_RUN_AUTO_POKE=0` disables). Supports `--thinking`, `--service-tier`, `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--advisor <on\|off>`, `--config <FILE>`, `--system-prompt` / `--append-system-prompt` / `--system-template`, `--approve-plan`, `--print-thoughts`, `--no-pty`, `--max-cost <USD>`, `--warn-cost <USD>` |
 | Line prompt | `horon repl` | No full-screen client |

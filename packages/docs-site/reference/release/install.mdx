@@ -75,6 +75,8 @@ A log from a cross-compiled build is not execution evidence: a report whose `cro
 
 The PowerShell installer hides progress while downloading release files. A caller that pipes the script into `iex` keeps its own `$ProgressPreference` setting.
 
+After a first install (no launcher was there before, and `$HORON_HOME/setup.json` is absent) both scripts run `horon setup` (`src/cli/startup/setup.rs`) when the session is interactive: `install.sh` needs stdout on a terminal and an openable `/dev/tty`, and feeds setup's prompts from `/dev/tty` because `curl | bash` leaves stdin on the pipe; `install.ps1` needs an interactive console with neither stream redirected. `CI`, `HORON_NO_SETUP=1`, `install.ps1 -NoSetup` and Git Bash on Windows print the hint instead. `scripts/install/test_install.sh` runs the first-install, update and opt-out cases under a real pseudo-terminal (`script`). Bare `horon` runs the same command once on a terminal when the marker is absent and no provider is configured, so installs that never run these scripts (npm, containers) reach it too.
+
 The Windows install locations and signing procedure are in [`windows.mdx`](/reference/release/windows).
 
 ## Release download cache

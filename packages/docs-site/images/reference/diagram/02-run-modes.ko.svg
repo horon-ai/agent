@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 580" width="960" height="580" role="img" aria-labelledby="t d">
-<title id="t">horon-agent 실행 방식</title><desc id="d">서브커맨드 없이 horon을 실행하면 데몬을 띄우기 전에 먼저 tui_handoff::decide_for_process()로 대화형 클라이언트와 헤드리스 경로를 가른다. stdin과 stdout이 모두 터미널이고, HORON_NO_TUI가 설정돼 있지 않고, 실행 중인 바이너리 옆에 horon-tui 파일이 있어야만 데몬 생존 확인·기동을 거쳐 horon-tui로 프로세스를 대체하며 --cwd와 --session을 넘긴다. 조건이 하나라도 어긋나면 데몬을 띄우지 않고 이유와 해결책(설치 안내는 바이너리 부재 시에만)을 출력한 뒤 종료 코드 1로 끝난다. horon-tui를 직접 실행하면 대체 화면에 들어가기 전에 stdin과 stdout이 터미널인지 확인하고 아니면 코드 1로 끝난다. serve, run, api-bridge, acp, rpc 서브커맨드는 이 판정을 건너뛰는 헤드리스 진입점이고, 서브커맨드 없이 준 --mode rpc는 rpc 서브커맨드로 승격된다.</desc>
+<title id="t">horon-agent 실행 방식</title><desc id="d">서브커맨드 없이 터미널에서 horon을 실행하면, 한 번도 설정하지 않았고 프로바이더도 없는 홈에서는 horon setup을 한 번 실행하고(HORON_NO_SETUP이면 건너뜀), 데몬을 띄우기 전에 먼저 tui_handoff::decide_for_process()로 대화형 클라이언트와 헤드리스 경로를 가른다. stdin과 stdout이 모두 터미널이고, HORON_NO_TUI가 설정돼 있지 않고, 실행 중인 바이너리 옆에 horon-tui 파일이 있어야만 데몬 생존 확인·기동을 거쳐 horon-tui로 프로세스를 대체하며 --cwd와 --session을 넘긴다. 조건이 하나라도 어긋나면 데몬을 띄우지 않고 이유와 해결책(설치 안내는 바이너리 부재 시에만)을 출력한 뒤 종료 코드 1로 끝난다. horon-tui를 직접 실행하면 대체 화면에 들어가기 전에 stdin과 stdout이 터미널인지 확인하고 아니면 코드 1로 끝난다. serve, run, api-bridge, acp, rpc 서브커맨드는 이 판정을 건너뛰는 헤드리스 진입점이고, 서브커맨드 없이 준 --mode rpc는 rpc 서브커맨드로 승격된다.</desc>
 <style>
 :root{--bg:#ffffff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--a:#0b6bcb;--b:#c2410c;--ok:#1a7f37}
 @media (prefers-color-scheme: dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--panel:#151b23;--a:#58a6ff;--b:#ffa657;--ok:#3fb950}}
@@ -17,7 +17,8 @@ text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,san
 <text x="270" y="109" font-size="11" class="m mono" text-anchor="middle">--continue는 작업 디렉터리의 최근 세션 선택</text>
 <line x1="132" y1="116" x2="132" y2="146" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#ah)"/>
 
-<text x="496" y="135" font-size="11" class="m mono" text-anchor="end">tui_handoff::decide_for_process()</text>
+<text x="496" y="126" font-size="10" class="m mono" text-anchor="end">설정 기록·프로바이더 없음: horon setup 1회</text>
+<text x="496" y="139" font-size="11" class="m mono" text-anchor="end">tui_handoff::decide_for_process()</text>
 
 <rect x="44" y="146" width="176" height="46" rx="8" fill="var(--bg)" stroke="var(--a)" stroke-width="1.5"/>
 <text x="132" y="165" font-size="12" text-anchor="middle">stdin과 stdout이</text>

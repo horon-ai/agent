@@ -75,6 +75,8 @@ It links three launchers: `horon`, the command every example here uses; `hrn`, t
 
 Release assets cover Linux (x86_64, aarch64), macOS (aarch64, x86_64), Windows (x86_64, aarch64) and FreeBSD (x86_64).
 
+A first install on a terminal ends with `horon setup`, which checks the interactive client, a model provider, git, Python 3.10+ (for `eval`) and, on a Linux desktop, the clipboard reader, and installs the missing packages with Homebrew, apt-get, dnf, pacman, zypper, apk, pkg, winget or Scoop after one confirmation. `HORON_NO_SETUP=1` skips it; run `horon setup` any time, or `horon setup --check` to only report.
+
 ## Quick start
 
 Point the agent at an endpoint. The profile's `type` picks the wire; this one is a local Chat Completions server and needs no key.

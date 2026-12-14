@@ -35,6 +35,28 @@ and `horon-agent` (the executable's own name). A different program with the same
 name is never overwritten, and uninstall removes only links that point at this
 installation.
 
+## horon setup
+
+A first install on a terminal ends by running `horon setup`, which checks what
+Horon needs and installs the missing system packages after one confirmation:
+
+| Item | Kind | Used for |
+| --- | --- | --- |
+| `horon-tui` | required | the terminal client (reinstall to get it; none on FreeBSD) |
+| model provider | required | `horon provider add ...` adds one; setup prints the command |
+| `git` | recommended | worktree isolation and git review |
+| Python 3.10+ | recommended | the `eval` tool |
+| `wl-paste` or `xclip` | recommended on a Linux desktop | pasting images in the TUI |
+| language servers | optional (`--lsp`) | the `lsp` tool, installed with `rustup`, `npm` or `go` |
+
+Packages come from Homebrew on macOS; apt-get, dnf, pacman, zypper or apk on
+Linux; pkg on FreeBSD; and winget or Scoop on Windows. A system package manager
+runs behind `sudo` when you are not root. An update, a piped or CI install, Git
+Bash on Windows, `HORON_NO_SETUP=1` and `install.ps1 -NoSetup` print the hint
+instead. Installs that skip the installer, such as npm, run it on the first bare
+`horon` in a terminal when no provider is configured yet. Run it again any time
+with `horon setup`; `--check` and `--json` only report.
+
 ## npm
 
 Every release is published to npm, starting with `v0.1.16`, as a launcher and

@@ -19,6 +19,7 @@ Release assets cover Linux (x86_64, aarch64), macOS (aarch64, x86_64), Windows (
 2. `horon install-release` verifies the checksum, stages an immutable version directory under `<home>/builds/versions/<version>/`, and switches the `stable` and `current` links.
 3. Links three launchers: `horon`, `hrn`, `horon-agent`. A different program with the same name is never overwritten.
 4. Fetches `horon-tui` from the same release when one exists. A client that cannot be verified prints one line and the agent installs alone.
+5. On a first install in a terminal, runs `horon setup` (below). An update, a piped or CI run, Git Bash on Windows and `HORON_NO_SETUP=1` (or `-NoSetup` for `install.ps1`) print the hint instead.
 
 | Case | Result |
 | --- | --- |
@@ -26,6 +27,31 @@ Release assets cover Linux (x86_64, aarch64), macOS (aarch64, x86_64), Windows (
 | It holds different bytes | Refused, never overwritten |
 | The archive has links, absolute paths, `..`, duplicates, or exceeds 512 MiB per file / 2 GiB total | Refused |
 | Same release reinstalled with `install.sh` | Uses the cached archive when this run's `SHA256SUMS` lists the same digest; `HORON_AGENT_NO_DOWNLOAD_CACHE=1` disables the cache |
+
+## After installing: `horon setup`
+
+`horon setup` checks what this machine needs and installs the missing system packages with the platform's package manager after one confirmation.
+
+| Item | Kind | Why | Installed with |
+| --- | --- | --- | --- |
+| `horon-tui` | required | the terminal client | not installed by setup; reinstall with the installer or `npm i -g @horon-ai/horon` (none on FreeBSD) |
+| provider | required | a model to talk to | not installed by setup; `horon provider add <name> --base-url <url> --model <id> --api-key-stdin` ([providers.md](providers.md)) |
+| `git` | recommended | worktree isolation, git review | package manager (`xcode-select --install` on macOS without Homebrew) |
+| Python 3.10+ | recommended | the `eval` tool | package manager |
+| `wl-paste` or `xclip` | recommended, Linux desktop only | pasting images in the TUI | package manager (`wl-clipboard` on Wayland, `xclip` on X11) |
+| `rust-analyzer`, `typescript-language-server`, `pyright-langserver`, `gopls` | optional | the `lsp` tool | `rustup`, `npm`, `go`, only when that toolchain exists |
+
+| Case | What happens |
+| --- | --- |
+| Package manager | Homebrew on macOS; apt-get, dnf, pacman, zypper, apk (then Homebrew) on Linux; pkg on FreeBSD; winget, then Scoop, on Windows |
+| A system package manager needs root | The command runs behind `sudo` when you are not root; without `sudo` it is printed for you to run as root |
+| No package manager | The missing items are listed with what to install |
+| Not on a terminal | Nothing is installed; `horon setup --yes` installs without asking |
+| Language servers | Asked separately (default no); `--lsp` installs them |
+| `--check` / `--json` | Report only; exit `1` when a required item is missing |
+| First bare `horon` on a terminal | Runs setup once when `$HORON_HOME/setup.json` is absent and no provider is configured, which covers npm and copied binaries. The marker is written first, so an interrupted run is not offered again, and a home with a provider is only marked. `HORON_NO_SETUP=1`, `HORON_NO_TUI`, `--resume`, `--goal` and a hosted process skip it |
+
+Every run writes `$HORON_HOME/setup.json`; delete it to have the installer or the first launch run setup again.
 
 ## Update
 

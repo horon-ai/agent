@@ -108,6 +108,7 @@ and a session a running daemon has open is refused.
 
 | Command | What it does |
 | --- | --- |
+| `horon setup [--check] [--json] [--yes] [--lsp]` | Check the interactive client, a model provider, git, Python 3.10+ and the Linux clipboard reader, and install missing packages with the platform package manager after one confirmation. `--lsp` adds language servers; `--check` and `--json` only report and exit `1` when a required item is missing. See [Install](/install#horon-setup). |
 | `horon install-release --assets <dir> --agent-version <version>` | Verify and install a downloaded release. `--source-binary <path>` installs a local build through the same path. |
 | `horon update` | Update horon-agent to the latest version. |
 | `horon version [--json]` | Build and version information. |

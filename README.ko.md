@@ -75,6 +75,8 @@ cargo build --release -p horon-agent
 
 릴리스 자산은 Linux(x86_64, aarch64), macOS(aarch64, x86_64), Windows(x86_64, aarch64), FreeBSD(x86_64)를 담는다.
 
+터미널에서 처음 설치하면 마지막에 `horon setup`이 실행된다. 대화형 클라이언트, 모델 프로바이더, git, `eval`용 Python 3.10 이상, Linux 데스크톱의 클립보드 도구를 확인하고, 빠진 패키지는 한 번 확인을 받은 뒤 Homebrew, apt-get, dnf, pacman, zypper, apk, pkg, winget, Scoop 중 쓸 수 있는 것으로 설치한다. `HORON_NO_SETUP=1`이면 건너뛴다. 언제든 `horon setup`으로 다시 실행할 수 있고, `horon setup --check`는 확인만 한다.
+
 ## 빠른 시작
 
 에이전트가 쓸 엔드포인트를 정한다. 방식은 프로파일의 `type`이 고르며, 아래는 키가 필요 없는 로컬 Chat Completions 서버 예시다.

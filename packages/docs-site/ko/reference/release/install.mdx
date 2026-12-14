@@ -75,6 +75,8 @@ FreeBSD만 대화형 클라이언트가 없다. 릴리스는 에이전트만 내
 
 PowerShell 설치기는 릴리스 파일을 받는 동안만 진행 표시를 끈다. 스크립트를 `iex`로 실행해도 호출자의 `$ProgressPreference` 설정은 유지된다.
 
+첫 설치(이전 런처가 없고 `$HORON_HOME/setup.json`도 없음)이고 대화형 세션이면 두 스크립트 모두 마지막에 `horon setup`(`src/cli/startup/setup.rs`)을 실행한다. `install.sh`는 stdout이 터미널이고 `/dev/tty`를 열 수 있어야 하며, `curl | bash`에서는 stdin이 파이프로 남으므로 setup의 질문은 `/dev/tty`에서 읽는다. `install.ps1`은 입출력 모두 리디렉션되지 않은 대화형 콘솔이어야 한다. `CI`, `HORON_NO_SETUP=1`, `install.ps1 -NoSetup`, Windows의 Git Bash에서는 안내 문구만 출력한다. `scripts/install/test_install.sh`는 첫 설치, 업데이트, 끄기 경우를 실제 의사 터미널(`script`)에서 확인한다. 이 스크립트를 거치지 않는 설치(npm, 컨테이너)도 놓치지 않도록, 표시 파일이 없고 프로바이더도 설정되지 않았으면 터미널에서 처음 실행한 `horon`이 같은 명령을 한 번 실행한다.
+
 Windows 설치 경로와 서명 절차는 [`windows.mdx`](/ko/reference/release/windows)에 있다.
 
 ## 릴리스 다운로드 캐시
