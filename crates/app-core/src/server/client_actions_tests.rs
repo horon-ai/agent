@@ -38,6 +38,9 @@ fn empty_swarm_status_state() -> (
 
 struct MockProvider;
 
+#[path = "initial_title_tests.rs"]
+mod initial_title_tests;
+
 #[derive(Clone, Default)]
 struct StreamingMockProvider {
     responses: Arc<StdMutex<VecDeque<Vec<StreamEvent>>>>,
@@ -585,7 +588,7 @@ async fn rename_session_event_uses_agent_session_id_even_when_client_id_is_stale
 
     handle_rename_session(
         99,
-        Some("Release planning".to_string()),
+        super::TitleChange::Manual(Some("Release planning".to_string())),
         &agent,
         stale_client_session_id,
         &swarm_members,

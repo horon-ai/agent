@@ -91,6 +91,7 @@ const LEDGER: &[(&str, Disposition)] = &[
     ("Rewind", Covered),
     ("RewindUndo", Covered),
     ("RuntimeCommand", Covered),
+    ("SetInitialTitle", Covered),
     ("SetModel", Covered),
     ("SetReasoningEffort", Covered),
     // ACP's session/set_mode; API clients answer prompts, not sessions.

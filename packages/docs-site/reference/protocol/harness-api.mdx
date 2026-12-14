@@ -7,7 +7,7 @@ The local harness API uses the same frames on Unix sockets and Windows named pip
 
 A client may read and write at the same time: the SDK client parks one thread in a read for the next frame while another writes a request, and the Windows pipe is opened for overlapped I/O so the pending read never holds the write behind it.
 
-The harness API is at **1.32** (`crates/harness-api/src/lib.rs`). Send one JSON object per line (64 MiB maximum including the newline), after the authorization line on TCP. Use major version `1` for `min_version` and `max_version` in `hello` and `v: 1` on every frame. Check `hello_ok.capabilities` on each connection before using optional features. Match replies by `reply_to` and skip unknown fields and event kinds.
+The harness API is at **1.33** (`crates/harness-api/src/lib.rs`). Send one JSON object per line (64 MiB maximum including the newline), after the authorization line on TCP. Use major version `1` for `min_version` and `max_version` in `hello` and `v: 1` on every frame. Check `hello_ok.capabilities` on each connection before using optional features. Match replies by `reply_to` and skip unknown fields and event kinds.
 
 ## Contents
 
@@ -872,6 +872,16 @@ same frames it did before.
 
 `todo_edit_v1` adds a revision to `todo_state` and enables `set_todo_status` for the attached session. Send `session_id`, `todo_id`, `expected_revision` and the requested `status`. The daemon saves the update only if the revision still matches. `todo_edit_result` includes `applied`, the current list and its revision, and `stale_revision` when a newer list takes precedence. Successful writes notify clients with the existing `todo_changed` event.
 
+## Suggest an initial title (protocol 1.33)
+
+Send this wire request for an attached session. Both strings are required and `title` must contain non-whitespace text.
+
+```json
+{"v":1,"id":17,"req":"set_initial_title","session_id":"s1","title":"Release planning"}
+```
+
+The daemon checks the session and saves the trimmed custom title under the same agent lock. It preserves the generated title for a later manual clear. A custom title, a saved bookmark label, a parent session ID or an inline worker makes the request a no-op. Both a change and a no-op reply with `ok`. Only a change broadcasts `session_renamed`. If an older bridge replies `unknown_request`, skip the suggestion. Never fall back to `rename_session`, which can overwrite a manual title.
+
 ## A2UI v1.0 surfaces (protocol 1.32)
 
 The harness API keeps major version 1 and advances to minor version 32. Everything here is **additive and opt-in**: a client that never negotiates `a2ui_v1` keeps the exact same tool catalog, system prompt bytes, and wire frames as before.
@@ -1289,7 +1299,7 @@ The four surfaces added by protocol minor 14. All four are **additive**, so a cl
 - Event definitions: `SnapshotMarker`, `Snapshot`, `RuntimeStateSummary` and `ControlReceipt` in `crates/harness-api/src/events.rs`, and the typed `approval_ack` and `failover_ack` events in the same file
 - Implementation: `crates/app-core/src/server/control_receipts.rs`, `crates/app-core/src/server/session_observation.rs`, `crates/base/src/durable_runtime/`
 - Capability constants: `CAPABILITY_DURABLE_RUNTIME_V1`, `CAPABILITY_MONITOR_V1`, `CAPABILITY_SNAPSHOT_MARKER_V1`, `CAPABILITY_ASK_RECEIPTS_V1` and `CAPABILITY_A2UI_V1` in `crates/harness-api/src/lib.rs`
-- Protocol version: `API_VERSION_MAJOR = 1`, `API_VERSION_MINOR = 32`
+- Protocol version: `API_VERSION_MAJOR = 1`, `API_VERSION_MINOR = 33`
 - A2UI surface & bridge translation: `ConfigureA2ui` and `A2uiEvent` in `crates/harness-api/src/requests.rs`, `A2uiEnvelope` in `crates/harness-api/src/events.rs`, `A2uiSessionCapabilities` in `crates/tool-types/src/a2ui.rs`, translated by `crates/harness-api-server/src/translate/a2ui.rs`
 - `[messages]` modes: `GetMessageModes` in `crates/harness-api/src/requests.rs`, the `MessageModes` reply in `crates/harness-api/src/events.rs`, answered by the bridge itself in `crates/harness-api-server/src/message_modes.rs`
 - Effective settings: `GetEffectiveSettings` in `crates/harness-api/src/requests.rs`, the `EffectiveSettings` reply and `EffectiveSetting` row in `crates/harness-api/src/effective_settings.rs`, answered by the daemon in `crates/base/src/effective_settings.rs` and `crates/app-core/src/server/effective_settings.rs`, forwarded by the bridge in `crates/harness-api-server/src/translate.rs`, gated by `CAPABILITY_EFFECTIVE_SETTINGS_V1` in `crates/harness-api/src/lib.rs`

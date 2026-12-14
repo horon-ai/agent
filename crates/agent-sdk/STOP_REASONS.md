@@ -1,6 +1,6 @@
 # Abnormal turn outcomes
 
-Harness API minor 8 introduced `turn_stop_reasons` (current minor `32`
+Harness API minor 8 introduced `turn_stop_reasons` (current minor `33`
 continues to advertise it). Rust consumers can import `ApiEvent` and
 `TurnStopReason` directly from `horon_agent_sdk`.
 

@@ -13,6 +13,7 @@ mod runtime_identity;
 mod search_artifacts;
 mod session_delete;
 mod session_fork;
+mod session_title;
 mod simple_kind;
 mod support;
 mod todo;
@@ -70,6 +71,7 @@ const REQUIRES_ATTACH: &[&str] = &[
     "set_reasoning_effort",
     "compact",
     "rename_session",
+    "set_initial_title",
     "set_session_saved",
     "get_effective_settings",
     "get_runtime_info",
@@ -1166,17 +1168,7 @@ impl BridgeState {
                 self.pending_simple.push((id, api_id, SimpleKind::Compact));
                 vec![Outbound::Legacy(compact_handoff::request(id, request))]
             }
-            "rename_session" => {
-                let id = self.legacy_id();
-                self.pending_simple.push((id, api_id, SimpleKind::Ok));
-                let mut rename = json!({"type": "rename_session", "id": id});
-                // An absent title clears it and restores the generated one, so
-                // null and "" must stay distinguishable on the wire.
-                if let Some(title) = request["title"].as_str() {
-                    rename["title"] = json!(title);
-                }
-                vec![Outbound::Legacy(rename)]
-            }
+            "rename_session" | "set_initial_title" => self.translate_title(api_id, request),
             "set_session_saved" => {
                 let id = self.legacy_id();
                 self.pending_simple.push((id, api_id, SimpleKind::Ok));

@@ -15,7 +15,7 @@
 
 For a local client, start `horon api-bridge` or use the SDK’s `launch` entry point. A local `connect` expects a listening bridge. Use `--api-socket` for the bridge endpoint. The global `--socket` selects the daemon behind it. For a host that needs the separate `horon rpc` protocol, see [rpc.md](rpc.md).
 
-The SDK handles framing. A raw client sends one JSON object per line (64 MiB maximum including the newline). On TCP, send the bearer line first. For protocol 1.32, negotiate major version `1` and check `hello_ok.capabilities` before using optional features.
+The SDK handles framing. A raw client sends one JSON object per line (64 MiB maximum including the newline). On TCP, send the bearer line first. For protocol 1.33, negotiate major version `1` and check `hello_ok.capabilities` before using optional features.
 
 ```json
 {"v":1,"id":1,"req":"hello","min_version":1,"max_version":1,"client":"example/1"}
@@ -50,6 +50,8 @@ Create, resume and delete sessions; send messages and soft interrupts; receive s
 | `runtime_command` `resources` | The processes this session's tools started, each with its CPU and memory share of the machine; answered during a turn, an error from an older daemon |
 
 ## Change only the attached session
+
+To suggest a title, send `set_initial_title` with `session_id` and a nonblank `title`. The daemon leaves custom titles, saved labels, child sessions and workers alone. Only a change emits `session_renamed`. If an older bridge rejects the request, skip the suggestion. Retrying with `rename_session` could overwrite the user's title.
 
 Check for `runtime_commands`, then send `runtime_command` with the session ID and the following `command` and `args` values. A single value such as `["ko"]` or `["Asia/Seoul"]` saves a global default.
 

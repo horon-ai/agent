@@ -427,15 +427,24 @@ pub(super) async fn handle_archive_session(
     }
 }
 
+pub(super) enum TitleChange {
+    Manual(Option<String>),
+    Initial(String),
+}
+
 pub(super) async fn handle_rename_session(
     id: u64,
-    title: Option<String>,
+    change: TitleChange,
     agent: &Arc<Mutex<Agent>>,
     client_session_id: &str,
     swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
 ) {
     let started = Instant::now();
+    let (title, initial) = match change {
+        TitleChange::Manual(title) => (title, false),
+        TitleChange::Initial(title) => (Some(title), true),
+    };
     let normalized_title = title
         .as_deref()
         .map(str::trim)
@@ -459,6 +468,16 @@ pub(super) async fn handle_rename_session(
 
     let (renamed_session_id, display_title) = {
         let mut agent_guard = agent.lock().await;
+        // A manual rename or bookmark can arrive while the suggestion is generated.
+        // Keep the decision and the write in the same critical section.
+        if initial
+            && (normalized_title.is_none()
+                || agent_guard.session_id() != client_session_id
+                || !agent_guard.accepts_initial_title())
+        {
+            drop(client_event_tx.send(ServerEvent::Done { id }));
+            return;
+        }
         match agent_guard.rename_session_title(normalized_title.clone()) {
             Ok(display_title) => (agent_guard.session_id().to_string(), display_title),
             Err(error) => {

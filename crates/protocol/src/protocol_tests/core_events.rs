@@ -304,6 +304,16 @@ fn test_rewind_undo_request_roundtrip() -> Result<()> {
 }
 
 #[test]
+fn initial_title_requires_a_string_and_preserves_request_id() -> Result<()> {
+    let frame = r#"{"type":"set_initial_title","id":17,"title":"Planning"}"#;
+    let request = parse_request_json(frame)?;
+    assert_eq!(request.id(), 17);
+    assert!(matches!(request, Request::SetInitialTitle { title, .. } if title == "Planning"));
+    assert!(parse_request_json(r#"{"type":"set_initial_title","id":17}"#).is_err());
+    Ok(())
+}
+
+#[test]
 fn test_rename_session_request_roundtrip() -> Result<()> {
     let req = Request::RenameSession {
         id: 10,

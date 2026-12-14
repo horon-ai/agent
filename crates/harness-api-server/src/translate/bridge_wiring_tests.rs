@@ -25,6 +25,50 @@ fn reply_event(outbound: Vec<Outbound>) -> ApiEvent {
     }
 }
 
+#[test]
+fn initial_title_uses_a_distinct_attached_request_and_replies_ok() {
+    let request = ApiRequest::SetInitialTitle {
+        session_id: "s1".into(),
+        title: "Planning".into(),
+    };
+    assert_eq!(request.session_id(), Some("s1"));
+    let frame = json!(horon_agent_harness_api::ClientFrame::new(55, request));
+    assert_eq!(frame["req"], "set_initial_title");
+    assert!(matches!(
+        reply_event(BridgeState::default().api_request_to_legacy(&frame)),
+        ApiEvent::Error {
+            code: ErrorCode::UnknownSession,
+            ..
+        }
+    ));
+    let mut state = attached();
+    let outbound = state.api_request_to_legacy(&frame);
+    let [Outbound::Legacy(daemon)] = &outbound[..] else {
+        panic!("expected one daemon request, got {outbound:?}");
+    };
+    assert_eq!(daemon["type"], "set_initial_title");
+    assert_eq!(daemon["title"], "Planning");
+    let replies = state.legacy_event_to_api(&json!({"type": "done", "id": daemon["id"]}));
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].reply_to, Some(55));
+    assert!(matches!(replies[0].event, ApiEvent::Ok));
+}
+
+#[test]
+fn initial_title_cannot_clear_a_title_or_target_a_different_session() {
+    for (session_id, title, expected) in [
+        ("s1", json!(null), ErrorCode::InvalidRequest),
+        ("s1", json!("  "), ErrorCode::InvalidRequest),
+        ("", json!("Planning"), ErrorCode::InvalidRequest),
+        ("s2", json!("Planning"), ErrorCode::UnknownSession),
+    ] {
+        let event = reply_event(attached().api_request_to_legacy(&json!({
+            "id": 1, "req": "set_initial_title", "session_id": session_id, "title": title,
+        })));
+        assert!(matches!(event, ApiEvent::Error { code, .. } if code == expected));
+    }
+}
+
 /// (a) Every capability a gated request needs is advertised, and the four
 /// durable-runtime strings are among them.
 #[test]

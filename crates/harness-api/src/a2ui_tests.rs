@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 #[test]
 fn hello_create_and_attach_omit_a2ui_when_unset() {
-    assert_eq!(API_VERSION_MINOR, 32);
+    assert_eq!(API_VERSION_MINOR, 33);
 
     let hello = ClientFrame::new(
         1,

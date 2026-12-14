@@ -505,6 +505,13 @@ impl Agent {
         self.session.archived_state()
     }
 
+    pub(crate) fn accepts_initial_title(&self) -> bool {
+        self.session.parent_id.is_none()
+            && !self.inline_output_tap
+            && self.session.custom_title.is_none()
+            && !(self.session.saved && self.session.save_label.is_some())
+    }
+
     pub fn rename_session_title(&mut self, title: Option<String>) -> Result<String> {
         self.session.rename_title(title);
         self.log_env_snapshot("rename_session");

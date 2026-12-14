@@ -631,6 +631,7 @@ impl Request {
             Request::SetModel { id, .. } => *id,
             Request::SetReasoningEffort { id, .. } => *id,
             Request::RenameSession { id, .. } => *id,
+            Request::SetInitialTitle { id, .. } => *id,
             Request::ArchiveSession { id, .. } => *id,
             Request::DeleteSession { id, .. } => *id,
             Request::SetSessionSaved { id, .. } => *id,

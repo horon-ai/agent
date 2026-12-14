@@ -493,6 +493,9 @@ pub enum ApiRequest {
         title: Option<String>,
     },
 
+    /// Name a root session only if it has no custom title or saved label.
+    SetInitialTitle { session_id: String, title: String },
+
     /// Bookmark (`saved: true`) or unbookmark a session. A non-empty `label`
     /// also becomes the session's title, announced with `SessionRenamed`.
     SetSessionSaved {
@@ -810,6 +813,7 @@ impl ApiRequest {
             Self::SetReasoningEffort { session_id, .. } => Some(session_id.as_str()),
             Self::Compact { session_id, .. } => Some(session_id.as_str()),
             Self::RenameSession { session_id, .. } => Some(session_id.as_str()),
+            Self::SetInitialTitle { session_id, .. } => Some(session_id.as_str()),
             Self::SetSessionSaved { session_id, .. } => Some(session_id.as_str()),
             Self::RewindUndo { session_id, .. } => Some(session_id.as_str()),
             Self::CancelSoftInterrupts { session_id, .. } => Some(session_id.as_str()),

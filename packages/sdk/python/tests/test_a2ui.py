@@ -26,7 +26,7 @@ DEFAULT_CAPS: A2uiSessionCapabilities = {
 
 
 async def test_a2ui_defaults_omit_wire_fields() -> None:
-    assert API_VERSION_MINOR == 32
+    assert API_VERSION_MINOR == 33
     assert "a2ui_v1" in ADVERTISED_CAPABILITIES
     assert "a2ui_v1" in EVENT_CAPABILITIES
     assert ConnectOptions().a2ui is None

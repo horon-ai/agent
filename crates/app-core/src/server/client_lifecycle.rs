@@ -1,5 +1,5 @@
 use super::client_actions::{
-    NotifySessionContext, dispatch_split, handle_archive_session, handle_compact, handle_notify_session,
+    NotifySessionContext, TitleChange, dispatch_split, handle_archive_session, handle_compact, handle_notify_session,
     handle_rename_session, handle_set_feature, handle_set_session_saved, handle_set_todo_status, handle_transfer,
 };
 use super::client_ask::{
@@ -1306,6 +1306,21 @@ pub(super) async fn handle_client(
             continue;
         }
         let sdk_session_before_request = client_session_id.clone();
+        let metadata_edit = match &request {
+            Request::SetSessionSaved { .. } => Some("set_session_saved"),
+            Request::ArchiveSession { .. } => Some("archive_session"),
+            Request::RenameSession { .. } => Some("rename_session"),
+            Request::SetInitialTitle { .. } => Some("set_initial_title"),
+            _ => None,
+        };
+        if let Some(kind) = metadata_edit
+            && reject_if_agent_busy_for_request(
+                request_id, kind, &client_session_id, client_is_processing, &agent, &client_event_tx,
+            ).await
+        {
+            continue;
+        }
+
         match request {
             Request::ConfigureTools { .. } | Request::ListTools { .. } | Request::ToolResult { .. } => unreachable!("SDK controls dispatched before acknowledgment"),
             Request::ClientResponse { .. }
@@ -2307,16 +2322,6 @@ pub(super) async fn handle_client(
             }
 
             Request::SetSessionSaved { id, saved, label } => {
-                if reject_if_agent_busy_for_request(
-                    id,
-                    "set_session_saved",
-                    &client_session_id,
-                    client_is_processing,
-                    &agent,
-                    &client_event_tx,
-                ).await {
-                    continue;
-                }
                 handle_set_session_saved(
                     id,
                     saved,
@@ -2338,16 +2343,6 @@ pub(super) async fn handle_client(
                 archived,
                 reason,
             } => {
-                if reject_if_agent_busy_for_request(
-                    id,
-                    "archive_session",
-                    &client_session_id,
-                    client_is_processing,
-                    &agent,
-                    &client_event_tx,
-                ).await {
-                    continue;
-                }
                 handle_archive_session(
                     id,
                     archived,
@@ -2359,20 +2354,22 @@ pub(super) async fn handle_client(
                 .await;
             }
 
-            Request::RenameSession { id, title } => {
-                if reject_if_agent_busy_for_request(
-                    id,
-                    "rename_session",
-                    &client_session_id,
-                    client_is_processing,
-                    &agent,
-                    &client_event_tx,
-                ).await {
-                    continue;
-                }
+            Request::SetInitialTitle { id, title } => {
                 handle_rename_session(
                     id,
-                    title,
+                    TitleChange::Initial(title),
+                    &agent,
+                    &client_session_id,
+                    &swarm_members,
+                    &client_event_tx,
+                )
+                .await;
+            }
+
+            Request::RenameSession { id, title } => {
+                handle_rename_session(
+                    id,
+                    TitleChange::Manual(title),
                     &agent,
                     &client_session_id,
                     &swarm_members,

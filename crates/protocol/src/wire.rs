@@ -457,6 +457,10 @@ pub enum Request {
         title: Option<String>,
     },
 
+    /// Set a root session's first custom title without replacing a user's label.
+    #[serde(rename = "set_initial_title")]
+    SetInitialTitle { id: u64, title: String },
+
     /// Bookmark (`saved: true`, optional label) or unbookmark the active
     /// session. Routed through the daemon so its in-memory session, which
     /// owns later writes, does not overwrite the flag.
