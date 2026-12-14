@@ -27,6 +27,9 @@
     Install Alacritty through winget when it is not already available.
 .PARAMETER SkipAlacrittySetup
     Deprecated compatibility switch. Alacritty setup is opt-in by default.
+.PARAMETER NoSetup
+    Do not run `horon setup` after a first install; only print the hint.
+    HORON_NO_SETUP=1 does the same.
 #>
 param(
     [string]$InstallDir,
@@ -36,7 +39,8 @@ param(
     [string]$ReleaseAssetsDir,
     [switch]$BuildFromSource,
     [switch]$ConfigureAlacritty,
-    [switch]$SkipAlacrittySetup
+    [switch]$SkipAlacrittySetup,
+    [switch]$NoSetup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -827,6 +831,8 @@ $LauncherPath = Join-Path $InstallDir "horon-agent.exe"
 $Existing = ""
 if (Test-Path $LauncherPath) {
     try { $Existing = & $LauncherPath --version 2>$null | Select-Object -First 1 } catch {}
+    # A launcher that cannot report its version is still an earlier install.
+    if (-not $Existing) { $Existing = "unknown" }
 }
 
 if ($Existing) {
@@ -1093,6 +1099,27 @@ if (Get-Command horon-agent -ErrorAction SilentlyContinue) {
     Write-Host "  Open a new terminal window, then run:"
     Write-Host ""
     Write-Host "    horon-agent" -ForegroundColor Green
+}
+
+# A first install on an interactive console runs `horon setup`, which checks
+# what Horon needs (the interactive client, a model provider, git, Python
+# 3.10+) and offers to install the missing packages with winget or Scoop. An
+# update, a home that was already set up, a redirected console, CI, -NoSetup
+# and HORON_NO_SETUP=1 only print the hint.
+$setupHint = "Run 'horon setup' to check and install what Horon needs (git, Python 3.10+, a model provider)."
+$alreadySetUp = $Existing -or (Test-Path -LiteralPath (Join-Path $HoronAgentHome "setup.json"))
+$interactiveConsole = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected
+if ($alreadySetUp) {
+    # Nothing to do on an update.
+} elseif ($NoSetup -or $env:HORON_NO_SETUP -or $env:CI -or -not $interactiveConsole) {
+    Write-Info $setupHint
+} else {
+    Write-Host ""
+    Write-Info "Running 'horon setup' (set HORON_NO_SETUP=1 to skip it next time)..."
+    & $LauncherPath setup
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn "horon setup did not finish; run 'horon setup' again any time"
+    }
 }
 }
 

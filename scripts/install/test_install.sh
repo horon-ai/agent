@@ -115,9 +115,15 @@ if [ "${1:-}" = "install-release" ]; then
   chmod +x "$install_dir/horon-agent"
   exit 0
 fi
+# `horon setup` is the one verb a first install on a terminal runs; it has its
+# own log so the cases below can tell it apart.
+if [ "${1:-}" = "setup" ]; then
+  [ -z "${SETUP_LOG:-}" ] || printf "%s\n" "$*" >> "$SETUP_LOG"
+  exit 0
+fi
 # Desktop setup verbs (hotkeys, launchers) are no longer part of installation.
-# Anything other than `install-release` is recorded so the test can assert the
-# installer never asks the binary to configure the desktop again.
+# Anything else is recorded so the test can assert the installer never asks
+# the binary to configure the desktop again.
 if [ -n "${1:-}" ]; then
   [ -z "${DESKTOP_SETUP_LOG:-}" ] || printf "%s\n" "$*" >> "$DESKTOP_SETUP_LOG"
   exit 0
@@ -194,6 +200,7 @@ run_install() {
     DESKTOP_SETUP_LOG="$desktop_setup_log" \
     DOWNLOAD_URL_LOG="$url_log" \
     HORON_AGENT_SKIP_SERVER_RELOAD=1 \
+    HORON_NO_SETUP=1 \
     bash "$repo_dir/scripts/install/install.sh"
 }
 
@@ -203,6 +210,7 @@ PATH="$tmp/bin:$PATH" \
   HORON_AGENT_INSTALL_DIR="$tmp/install" \
   ASSET_SOURCE_DIR="$assets" \
   CLI_ARG_LOG="$cli_arg_log" \
+  SETUP_LOG="$tmp/full-setup.log" \
   CLI_CACHE_PROBE="$tmp/home/.cache/horon-agent/release" \
   DESKTOP_SETUP_LOG="$desktop_setup_log" \
   DOWNLOAD_URL_LOG="$url_log" \
@@ -223,11 +231,61 @@ run_install_home() {
     HORON_AGENT_INSTALL_DIR="$tmp/install-scenarios" \
     ASSET_SOURCE_DIR="$assets" \
     HORON_AGENT_SKIP_SERVER_RELOAD=1 \
+    HORON_NO_SETUP=1 \
     "$@" \
     bash "$repo_dir/scripts/install/install.sh"
 }
 
 test ! -e "$desktop_setup_log"
+# A first install whose output is not a terminal only names `horon setup`.
+test ! -e "$tmp/full-setup.log"
+grep -Fq "Run 'horon setup'" "$tmp/full.out" \
+  || { echo "a non-interactive first install did not print the setup hint" >&2; exit 1; }
+
+# On a terminal a first install runs `horon setup`, and HORON_NO_SETUP=1 keeps
+# it to the hint. `script` gives the installer a real pseudo-terminal; the
+# util-linux and BSD versions take their arguments differently.
+run_in_tty() {
+  if script --version 2>/dev/null | grep -q util-linux; then
+    script -qec "$(printf '%q ' "$@")" /dev/null
+  else
+    script -q /dev/null "$@"
+  fi
+}
+
+run_tty_install() {
+  tty_home="$1"
+  shift
+  run_in_tty env -u CI \
+    PATH="$tmp/bin:$PATH" \
+    HOME="$tty_home" \
+    HORON_HOME="$tty_home/.horon" \
+    HORON_AGENT_INSTALL_DIR="$tty_home/bin" \
+    ASSET_SOURCE_DIR="$assets" \
+    CLI_ARG_LOG="$tty_home/cli-args.log" \
+    SETUP_LOG="$tty_home/setup.log" \
+    HORON_AGENT_SKIP_SERVER_RELOAD=1 \
+    "$@" \
+    bash "$repo_dir/scripts/install/install.sh" </dev/null >"$tty_home.out" 2>&1
+}
+
+if command -v script >/dev/null 2>&1; then
+  mkdir -p "$tmp/tty-first" "$tmp/tty-opt-out"
+  run_tty_install "$tmp/tty-first"
+  grep -qx 'setup' "$tmp/tty-first/setup.log" 2>/dev/null \
+    || { echo "a first install on a terminal did not run horon setup" >&2; cat "$tmp/tty-first.out" >&2; exit 1; }
+  # Reinstalling over that install is an update and runs nothing again.
+  run_tty_install "$tmp/tty-first"
+  test "$(grep -c . "$tmp/tty-first/setup.log")" = 1 \
+    || { echo "an update ran horon setup again" >&2; exit 1; }
+  run_tty_install "$tmp/tty-opt-out" HORON_NO_SETUP=1
+  test ! -e "$tmp/tty-opt-out/setup.log" \
+    || { echo "HORON_NO_SETUP=1 did not stop horon setup" >&2; exit 1; }
+  grep -Fq "Run 'horon setup'" "$tmp/tty-opt-out.out" \
+    || { echo "HORON_NO_SETUP=1 dropped the setup hint" >&2; exit 1; }
+else
+  echo "skip: no script(1) for the terminal install cases"
+fi
 test "$(cat "$tmp/home/.horon/builds/current-version")" = "1.2.3"
 
 # The installer hands the executable a local asset directory holding exactly the

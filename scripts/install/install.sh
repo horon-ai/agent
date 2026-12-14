@@ -912,3 +912,25 @@ else
   fi
 fi
 
+# A first install on a terminal runs `horon setup`, which checks what Horon
+# needs (the interactive client, a model provider, git, Python 3.10+, the Linux
+# clipboard reader) and offers to install the missing packages. Its prompts read
+# /dev/tty because `curl | bash` gives this script a pipe on stdin. An update,
+# a home that was already set up, a pipe on stdout, CI, Git Bash on Windows (the
+# native binary does not read the mintty terminal) and HORON_NO_SETUP=1 only
+# print the hint.
+data_home="${HORON_HOME:-$HOME/.horon}"
+setup_hint="Run 'horon setup' to check and install what Horon needs (git, Python 3.10+, a model provider)."
+if [ -n "$EXISTING" ] || [ -e "$data_home/setup.json" ]; then
+  :
+elif [ -n "${HORON_NO_SETUP:-}" ] || [ -n "${CI:-}" ] || [ "$IS_WINDOWS" = true ]; then
+  info "$setup_hint"
+elif [ -t 1 ] && { : </dev/tty; } 2>/dev/null; then
+  echo ""
+  info "Running 'horon setup' (set HORON_NO_SETUP=1 to skip it next time)..."
+  "$launcher_path" setup </dev/tty \
+    || warn "horon setup did not finish; run 'horon setup' again any time"
+else
+  info "$setup_hint"
+fi
+
