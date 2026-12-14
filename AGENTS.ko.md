@@ -79,6 +79,7 @@
 |`docs/`|에이전트용 문서. 영어로만 쓰고 주제별 평평한 페이지로 둔다. 에이전트 바이너리에 컴파일되어 `horon://<페이지>`와 `horon` 도구로 제공된다|
 |`packages/sdk/typescript`, `packages/sdk/python`|TypeScript 및 Python SDK|
 |`packages/npm/horon`|`@horon-ai/horon` 런처|
+|`packages/magpie-plugins`|magpie 플러그인(Bun, 의존성 없음). `agent-horon`은 Horon을 magpie 에이전트 화면에 올리고 `[providers.magpie-plugin]` 프로필을 써 준다|
 |`packages/docs-site`|agent.horon.ai 사이트(Mintlify 프로젝트)이자 개발자 레퍼런스의 원본. `reference/`(영어), `ko/reference/`(한국어, 같은 경로), `images/reference/`를 직접 고친다. 생성되는 페이지는 `reference/philosophy`, `ko/reference/philosophy`, `reference/sdk/*`뿐이며 `scripts/ci/sync_docs_site.py`가 `PHILOSOPHY*.md`와 SDK·npm README에서 만든다. Mintlify는 `deploy/docs` 브랜치만 배포하고, `main`에서 이 폴더가 바뀌면 `docs-site-deploy.yml`만 그 브랜치를 `main`으로 앞당긴다(`packages/docs-site/README.md`)|
 |`scripts/ci`, `scripts/perf`, `scripts/release`, `scripts/install`, `scripts/npm`|게이트, 벤치마크, 릴리스, 설치, 패키징 스크립트|
 
@@ -276,6 +277,7 @@ python3 scripts/ci/check_headless_graph.py
 |`.github/workflows/`, `scripts/ci/classify_changes.py`, `scripts/release/`|위 "변경 유형별 CI 게이트"와 "릴리스와 브랜치 동기화", `packages/docs-site/reference/release/`, `packages/docs-site/images/reference/diagram/08-branch-release-flow.svg`|
 |`scripts/perf/`, `benchmark*.yml`, `scripts/perf/structural_budget.json`|`packages/docs-site/reference/performance/benchmark.mdx`, `packages/docs-site/reference/performance/memory.mdx`|
 |`packages/npm/`, `publish-*.yml`|`packages/docs-site/reference/release/npm.mdx`, `packages/docs-site/reference/release/install.mdx`|
+|`packages/magpie-plugins/`|그 안의 `README.md`, `packages/docs-site/reference/provider/integrations.mdx`, `docs/providers.md`|
 |"기본값을 유지해야 하는 설정"의 값|그 표와 해당 설정을 설명하는 페이지|
 
 영역마다 `docs/`에 에이전트용 페이지도 있다(`docs/README.md` 목차가 이름을 적는다). 사용자에게 보이는 변경은 그 페이지도 고친다. 같은 규칙이 `README.md`, 이 파일, `packages/docs-site`의 손으로 쓴 가이드에도 적용된다. 문서 수정이 필요 없는 코드 PR은 본문에 그 이유를 적는다.

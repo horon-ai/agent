@@ -342,3 +342,26 @@ string, or is empty is skipped. When the title is missing, not a string, or empt
 a snippet that is missing or not a string becomes empty. Broken JSON, a malformed pointer
 expression, a missing result mapping, or a mapping that is not an array fails clearly and the configured fallback
 engine is used. A valid empty array means no results.
+
+## magpie agent plugin
+
+`packages/magpie-plugins/agent-horon` is a magpie agent plugin
+([contract](https://usemagpie.ai/docs/plugins#agents)) in the shape of
+`magpie-community/plugins`. magpie loads `horon.agent.js`, which declares
+`~/.horon/config.toml` as a TOML config with the model at
+`provider.default_model`, and whose `connect` returns two key paths:
+
+| Key path | Value |
+| --- | --- |
+| `provider.default_provider` | `"magpie-plugin"` |
+| `providers.magpie-plugin` | `type = "openai-compatible"`, `base_url` = the gateway's `/v1`, `api_key` = Horon's gateway key, `session_header = "x-session-affinity"`, `default_model`, and `models` with `context_window` (only when positive), `input` (image models) and `reasoning` (models with effort levels) |
+
+The profile's `default_model` is written beside `[provider] default_model`
+because the profile value wins (`crates/config-types/src/model_roles.rs`). The
+profile is not named `magpie`: a hand-written `[providers.magpie]` keeps its
+models as `[[providers.magpie.models]]` array tables, and magpie's TOML writer
+refuses to replace those with an inline array. magpie keeps each key's previous
+value and restores it when Horon is switched off. The `library` declaration sends instructions to `~/.horon/RULES.md` (a
+sticky rule, `crates/base/src/rules/sources.rs`), MCP servers to
+`~/.horon/mcp.json` in the `mcpServers` shape, and skills to `~/.horon/skills`.
+The plugin's tests run with `bun test` in the `TypeScript SDK` CI job.

@@ -333,3 +333,25 @@ body = { options = { safe = true } }
 쓰고, 스니펫이 없거나 문자열이 아니면 빈 값이 된다. JSON이 깨졌거나 포인터 문법이
 틀렸거나 결과 매핑이 없거나 배열이 아니면 분명하게 실패하고 설정한 대체 엔진을 쓴다.
 유효한 빈 배열은 결과 없음이다.
+
+## magpie agent plugin
+
+`packages/magpie-plugins/agent-horon`은 `magpie-community/plugins` 형식을 따르는
+magpie 에이전트 플러그인이다([규격](https://usemagpie.ai/docs/plugins#agents)).
+magpie는 `horon.agent.js`를 읽는다. 이 파일은 `~/.horon/config.toml`을 TOML
+설정으로, 모델 위치를 `provider.default_model`로 선언하고, `connect`는 키 경로 두
+개를 돌려준다.
+
+| 키 경로 | 값 |
+| --- | --- |
+| `provider.default_provider` | `"magpie-plugin"` |
+| `providers.magpie-plugin` | `type = "openai-compatible"`, `base_url` = 게이트웨이의 `/v1`, `api_key` = Horon 전용 게이트웨이 키, `session_header = "x-session-affinity"`, `default_model`, 그리고 `context_window`(양수일 때만), `input`(이미지 모델), `reasoning`(effort 단계가 있는 모델)을 담은 `models` |
+
+프로필 값이 우선하므로(`crates/config-types/src/model_roles.rs`) 프로필의
+`default_model`을 `[provider] default_model`과 함께 쓴다. 프로필 이름은 `magpie`가
+아니다. 손으로 쓴 `[providers.magpie]`는 모델을 `[[providers.magpie.models]]` 배열
+표로 두는데, magpie의 TOML 쓰기는 이를 인라인 배열로 바꾸지 못해 수정을 거부한다.
+magpie는 각 키의 이전 값을 보관했다가 Horon 연결을 끄면 되돌린다. `library` 선언은 지시문을
+`~/.horon/RULES.md`(항상 적용되는 규칙, `crates/base/src/rules/sources.rs`)로, MCP
+서버를 `mcpServers` 형식의 `~/.horon/mcp.json`으로, 스킬을 `~/.horon/skills`로
+보낸다. 플러그인 테스트는 CI의 `TypeScript SDK` 작업에서 `bun test`로 돈다.

@@ -85,6 +85,17 @@ image = "my-image-model"    # registers generate_image
 
 Effort maps per wire: `reasoning_effort` (Chat Completions), `reasoning.effort` (Responses), `output_config.effort` or `thinking.budget_tokens` (Anthropic), `generationConfig.thinkingConfig` (Gemini). In the TUI, `shift+tab` cycles the session's effort and the status line shows the chosen level at once. Words such as "think hard" in a prompt raise effort for that turn when `[features] effort_keywords` is on.
 
+## Through magpie
+
+[magpie](https://usemagpie.ai) pools subscriptions and keys behind one local gateway. Its agent plugin in this repository, `packages/magpie-plugins/agent-horon`, puts Horon on magpie's Agents page:
+
+```sh
+magpie plugin add ./packages/magpie-plugins/agent-horon
+magpie horon <provider/model>
+```
+
+Picking a model writes a `magpie-plugin` profile (`openai-compatible`, the gateway's `/v1`, Horon's own gateway key, `session_header = "x-session-affinity"`, every model magpie offers) and makes it `default_provider`; a hand-written `[providers.magpie]` stays as it is. Switching it off restores the previous `config.toml`. magpie's Library then reaches Horon through `~/.horon/RULES.md`, `~/.horon/mcp.json` and `~/.horon/skills`. The next session uses the change.
+
 ## Built-in profiles
 
 43 OpenAI-compatible profiles are built in (`openrouter`, `zai`, `kimi`, `cerebras`, `ollama`, `lmstudio`, `nvidia-nim`, ...). `horon provider list` names them.
