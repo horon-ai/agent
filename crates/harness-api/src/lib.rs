@@ -48,10 +48,7 @@ pub use horon_agent_tool_types::{Language, LanguageSetting, ParseLanguageError, 
 /// environment variables and the platform adapter, falling back to `en`.
 pub fn detect_system_language_with_tag() -> (Language, Option<String>) {
     horon_agent_tool_types::detect_language_from_sources(
-        |key| match std::env::var(key) {
-            Ok(value) => Some(value),
-            Err(_) => None,
-        },
+        |key| std::env::var_os(key).and_then(|value| value.to_str().map(str::to_owned)),
         horon_agent_platform::system_locale,
     )
 }

@@ -93,7 +93,7 @@ pub fn draw(
             Style::default().fg(theme.core.muted)
         };
         tabs.push(Span::styled(" ", style));
-        tabs.push(Span::styled(i18n::settings_tab(lang, *tab), style));
+        tabs.push(Span::styled(i18n::settings_tab(lang, tab), style));
         tabs.push(Span::styled(" ", style));
         tabs.push(Span::raw(" "));
     }

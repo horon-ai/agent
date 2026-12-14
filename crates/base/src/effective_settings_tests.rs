@@ -294,8 +294,10 @@ fn language_reports_auto_detected_default_and_explicit_file_or_env_sources() {
     assert_eq!(row.source, EffectiveSource::File);
     assert_eq!(row.origin.as_deref(), Some("/home/u/config.toml"));
 
-    let mut top_level_cfg = Config::default();
-    top_level_cfg.language = Some(LanguageSetting::Explicit(Language::Jp));
+    let top_level_cfg = Config {
+        language: Some(LanguageSetting::Explicit(Language::Jp)),
+        ..Config::default()
+    };
     let rows = report(
         &top_level_cfg,
         Some(&file_layer("language = \"ja\"\n")),

@@ -9,9 +9,11 @@ use crate::session::Session;
 use crate::tool::Registry;
 use std::sync::{Arc, Mutex};
 
+type RecordedRequest = (String, Vec<String>);
+
 #[derive(Clone, Default)]
 struct RecordingProvider {
-    requests: Arc<Mutex<Vec<(String, Vec<String>)>>>,
+    requests: Arc<Mutex<Vec<RecordedRequest>>>,
 }
 
 #[async_trait::async_trait]
