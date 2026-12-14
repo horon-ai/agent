@@ -1,9 +1,11 @@
 //! Logging infrastructure for horon-agent
 //!
-//! Logs to ~/.horon/logs/ with automatic rotation
+//! Logs to ~/.horon/logs/ with automatic rotation, and copies every error line
+//! to ~/.horon/logs/errors/ (see [`error_log`]).
 //!
 //! Supports thread-local context for server, session, provider, and model info.
 
+mod error_log;
 mod event_buffer;
 pub mod watchdog;
 
@@ -14,10 +16,13 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::PathBuf;
+use std::panic::Location;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
+
+use error_log::{ErrorLog, is_error_level};
 
 static LOGGER: Mutex<Option<Logger>> = Mutex::new(None);
 static CLEANUP_STARTED: AtomicBool = AtomicBool::new(false);
@@ -122,6 +127,32 @@ fn push_context_prefix(line: &mut String) {
     }
 
     LOG_CONTEXT.with(|c| push_context_prefix_for(line, &c.borrow()));
+}
+
+/// [`push_context_prefix`] for a panic hook, where the panicking thread may
+/// already hold the task-context lock or the thread context's borrow. Both are
+/// only tried, and the prefix is left out when either is busy.
+fn try_push_context_prefix(line: &mut String) {
+    if let Some(task_id) = tokio::task::try_id()
+        && let Some(store) = TASK_LOG_CONTEXTS.get()
+    {
+        let Ok(contexts) = store.try_lock() else {
+            return;
+        };
+        if let Some(entry) = contexts.get(&task_id) {
+            push_context_prefix_for(line, &entry.context);
+            return;
+        }
+    }
+
+    let pushed = LOG_CONTEXT.try_with(|c| {
+        if let Ok(context) = c.try_borrow() {
+            push_context_prefix_for(line, &context);
+        }
+    });
+    if pushed.is_err() {
+        // The thread is shutting down and its context is gone: no prefix.
+    }
 }
 
 fn with_task_context_mut(update: impl FnOnce(&mut LogContext)) -> bool {
@@ -281,6 +312,8 @@ pub struct Logger {
     file: File,
     /// The line being written, kept between writes.
     line: String,
+    /// The errors-only copy, opened at the first error line of a day.
+    errors: ErrorLog,
 }
 
 fn log_dir() -> Option<PathBuf> {
@@ -289,8 +322,13 @@ fn log_dir() -> Option<PathBuf> {
 
 impl Logger {
     fn new() -> Option<Self> {
-        let log_dir = log_dir()?;
-        horon_agent_storage::ensure_dir(&log_dir).ok()?;
+        Self::open_in(&log_dir()?)
+    }
+
+    /// Open today's log file in `log_dir`. The error log below it is opened
+    /// only when the first error line arrives.
+    fn open_in(log_dir: &Path) -> Option<Self> {
+        horon_agent_storage::ensure_dir(log_dir).ok()?;
 
         // Use date-based log file
         let date = log_date_stamp(Timestamp::now())?;
@@ -301,30 +339,48 @@ impl Logger {
         Some(Self {
             file,
             line: String::new(),
+            errors: ErrorLog::new(log_dir),
         })
     }
 
     fn write(&mut self, level: &str, message: &str) {
+        self.write_with(level, message, None, push_context_prefix);
+    }
+
+    /// Write one line. An error-level line is also copied to the error log,
+    /// with `location`, the code that logged it, when that is known.
+    fn write_with(
+        &mut self,
+        level: &str,
+        message: &str,
+        location: Option<&Location<'_>>,
+        context_prefix: fn(&mut String),
+    ) {
         let mut line = std::mem::take(&mut self.line);
         line.clear();
+        let calendar = Timestamp::now().calendar_local().0;
         line.push('[');
-        push_timestamp(&mut line, &Timestamp::now().calendar_local().0);
+        push_timestamp(&mut line, &calendar);
         line.push_str("] [");
         line.push_str(level);
         line.push_str("] ");
-        push_context_prefix(&mut line);
+        context_prefix(&mut line);
+        let message_start = line.len();
         line.push_str(message);
         line.push('\n');
         let written = self.file.write_all(line.as_bytes());
+        if is_error_level(level) {
+            self.errors.append(&calendar, &line, message_start, location);
+        }
         if line.capacity() <= event_buffer::MAX_KEPT_BYTES {
             self.line = line;
         }
         if let Err(err) = written {
-            eprintln!("horon-agent logger write failed: {err}");
+            error_log::report(format_args!("horon-agent logger write failed: {err}"));
             return;
         }
         if let Err(err) = self.file.flush() {
-            eprintln!("horon-agent logger flush failed: {err}");
+            error_log::report(format_args!("horon-agent logger flush failed: {err}"));
         }
     }
 }
@@ -339,7 +395,9 @@ fn platform_log_sink(level: horon_agent_platform_api::log::PlatformLogLevel, mes
     use horon_agent_platform_api::log::PlatformLogLevel;
 
     match level {
-        PlatformLogLevel::Error => error(message),
+        // The sink's own line would be the location, which tells the reader
+        // nothing, so platform errors are copied without one.
+        PlatformLogLevel::Error => write_level(LogLevel::Error, message, None),
         PlatformLogLevel::Warn => warn(message),
         PlatformLogLevel::Info => info(message),
         PlatformLogLevel::Debug => debug(message),
@@ -387,16 +445,40 @@ pub fn info(message: &str) {
     }
 }
 
-/// Log an error message
-#[expect(
-    clippy::collapsible_if,
-    reason = "Logger lock + optional logger branching is intentionally straightforward"
-)]
+/// Log an error message. The error log copy names the caller as `[at file:line]`.
+#[track_caller]
 pub fn error(message: &str) {
-    if let Ok(mut guard) = LOGGER.lock() {
+    write_level(LogLevel::Error, message, Some(Location::caller()));
+}
+
+/// How often [`panic_report`] tries the logger lock before giving up.
+const PANIC_LOCK_ATTEMPTS: u32 = 50;
+/// The pause between two of those tries.
+const PANIC_LOCK_RETRY: Duration = Duration::from_millis(2);
+
+/// Record a panic as one `PANIC` line in the log and in the error log.
+///
+/// This runs inside a panic hook, where the panicking thread may already hold
+/// the logger lock, the task-context lock or the thread context's borrow, so
+/// nothing here waits without bound: the logger lock is tried at most
+/// [`PANIC_LOCK_ATTEMPTS`] times, [`PANIC_LOCK_RETRY`] apart, and the context
+/// prefix is left out when its lock or borrow is busy. A poisoned logger lock
+/// is taken over, since the line is still worth writing. The message should
+/// carry the panic location itself, so no `[at file:line]` is added.
+pub fn panic_report(message: &str) {
+    for _ in 0..PANIC_LOCK_ATTEMPTS {
+        let mut guard = match LOGGER.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(PANIC_LOCK_RETRY);
+                continue;
+            }
+        };
         if let Some(logger) = guard.as_mut() {
-            logger.write("ERROR", message);
+            logger.write_with("PANIC", message, None, try_push_context_prefix);
         }
+        return;
     }
 }
 
@@ -458,6 +540,7 @@ where
     event(LogLevel::Warn, event_name, fields);
 }
 
+#[track_caller]
 pub fn event_error<K, V, I>(event_name: &str, fields: I)
 where
     K: AsRef<str>,
@@ -476,6 +559,9 @@ where
     event(LogLevel::Debug, event_name, fields);
 }
 
+/// Log a structured event. At an error level the error log copy names the
+/// caller as `[at file:line]`.
+#[track_caller]
 pub fn event<K, V, I>(level: LogLevel, event: &str, fields: I)
 where
     K: AsRef<str>,
@@ -485,9 +571,10 @@ where
     if !level.is_enabled() {
         return;
     }
-    write_event(level, event, fields);
+    write_event(level, event, fields, Location::caller());
 }
 
+#[track_caller]
 pub fn event_rate_limited<K, V, I>(level: LogLevel, rate_key: &str, min_interval: Duration, event: &str, fields: I)
 where
     K: AsRef<str>,
@@ -538,19 +625,21 @@ where
     if suppressed > 0 {
         fields.push(("suppressed".to_string(), suppressed.to_string()));
     }
-    write_event(level, event, fields);
+    write_event(level, event, fields, Location::caller());
 }
 
-fn write_level(level: LogLevel, message: &str) {
+/// Write one line at `level`; `location` is the code that logged it, kept for
+/// the error log copy of an error-level line.
+fn write_level(level: LogLevel, message: &str, location: Option<&Location<'_>>) {
     if let Ok(mut guard) = LOGGER.lock()
         && let Some(logger) = guard.as_mut()
     {
-        logger.write(level.as_str(), message);
+        logger.write_with(level.as_str(), message, location, push_context_prefix);
     }
 }
 
 /// Assemble one structured line in this thread's kept buffers and write it.
-fn write_event<K, V, I>(level: LogLevel, event: &str, fields: I)
+fn write_event<K, V, I>(level: LogLevel, event: &str, fields: I, location: &Location<'_>)
 where
     K: AsRef<str>,
     V: Display,
@@ -558,7 +647,7 @@ where
 {
     event_buffer::with_event_buffers(|buffers| {
         buffers.compose(structured_json_enabled(), event, fields);
-        write_level(level, buffers.message());
+        write_level(level, buffers.message(), Some(location));
     });
 }
 
@@ -660,17 +749,16 @@ pub fn tool_call(name: &str, input: &str, output: &str) {
     }
 }
 
-/// Log a crash/panic for auto-debug
-#[expect(
-    clippy::collapsible_if,
-    reason = "Logger lock + optional logger branching is intentionally straightforward"
-)]
+/// Log a crash/panic for auto-debug. The error log copy names the caller as
+/// `[at file:line]`.
+#[track_caller]
 pub fn crash(error: &str, context: &str) {
     let msg = format!("CRASH: {} | Context: {}", error, context);
-    if let Ok(mut guard) = LOGGER.lock() {
-        if let Some(logger) = guard.as_mut() {
-            logger.write("CRASH", &msg);
-        }
+    let location = Location::caller();
+    if let Ok(mut guard) = LOGGER.lock()
+        && let Some(logger) = guard.as_mut()
+    {
+        logger.write_with("CRASH", &msg, Some(location), push_context_prefix);
     }
 }
 
@@ -689,7 +777,8 @@ pub fn log_path() -> Option<PathBuf> {
     Some(log_dir.join(format!("horon-agent-{}.log", date)))
 }
 
-/// Remove daily `horon-agent-*.log` / `horon-agent-desktop-*.log` files older than 7 days.
+/// Remove daily `horon-agent-*.log` / `horon-agent-desktop-*.log` files older
+/// than 7 days, in the log directory and in its `errors/` directory.
 ///
 /// Scoped deliberately to the date-stamped log files this logger produces. The
 /// log directory also holds non-log data (e.g. `memory/`, `memory-events-*.jsonl`)
@@ -702,11 +791,18 @@ pub fn cleanup_old_logs() {
 
 /// Core of [`cleanup_old_logs`], parameterized on the directory and "now" so it
 /// can be unit-tested without touching the real log directory or process env.
-fn cleanup_old_logs_in(log_dir: &std::path::Path, now: Timestamp) {
-    let Ok(entries) = fs::read_dir(log_dir) else {
+fn cleanup_old_logs_in(log_dir: &Path, now: Timestamp) {
+    let cutoff = now - horon_agent_time::Duration::days(7);
+    prune_dated_logs(log_dir, cutoff);
+    prune_dated_logs(&log_dir.join(error_log::ERRORS_DIR), cutoff);
+}
+
+/// Remove this logger's date-stamped files in `dir` last modified before
+/// `cutoff`. Directories and every other file are left alone.
+fn prune_dated_logs(dir: &Path, cutoff: Timestamp) {
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let cutoff = now - horon_agent_time::Duration::days(7);
     for entry in entries.flatten() {
         // Only consider our own date-stamped log files.
         let name = entry.file_name();
@@ -937,6 +1033,12 @@ mod tests {
         // A subdirectory (e.g. `memory/`) must never be removed.
         let subdir = dir.join("memory");
         fs::create_dir_all(&subdir).expect("create subdir");
+        // The error log directory is pruned by the same rule and kept itself.
+        let errors_dir = dir.join("errors");
+        fs::create_dir_all(&errors_dir).expect("create errors dir");
+        let old_error_log = write("errors/horon-agent-errors-2000-01-01.log", true);
+        let new_error_log = write("errors/horon-agent-errors-2099-01-01.log", false);
+        let old_error_note = write("errors/notes-2000-01-01.txt", true);
 
         cleanup_old_logs_in(&dir, Timestamp::now());
 
@@ -946,6 +1048,10 @@ mod tests {
         assert!(old_memory.exists(), "memory-events jsonl must survive");
         assert!(old_other.exists(), "unrelated files must survive");
         assert!(subdir.is_dir(), "subdirectories must survive");
+        assert!(!old_error_log.exists(), "old error log should be deleted");
+        assert!(new_error_log.exists(), "recent error log must survive");
+        assert!(old_error_note.exists(), "unrelated files in errors/ must survive");
+        assert!(errors_dir.is_dir(), "the errors directory must survive");
 
         fs::remove_dir_all(&dir).ok();
     }
@@ -1025,3 +1131,7 @@ mod tests {
 #[cfg(test)]
 #[path = "structured_line_tests.rs"]
 mod structured_line_tests;
+
+#[cfg(test)]
+#[path = "error_log_tests.rs"]
+mod error_log_tests;
