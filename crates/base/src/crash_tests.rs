@@ -159,3 +159,110 @@ fn crash_bundles_do_not_overwrite_each_other() {
         }
     });
 }
+
+/// The panic line goes through the process-wide logger, whose file is fixed
+/// when it initialises, so the panics are raised in a child of this test
+/// binary whose `HORON_HOME` is a fresh directory.
+#[test]
+fn panics_leave_a_panic_line_in_the_error_log() {
+    const CHILD: &str = "crash::crash_tests::panics_leave_a_panic_line_in_the_error_log_child";
+    let home = tempfile::TempDir::new().expect("create temp agent home");
+    let output = std::process::Command::new(std::env::current_exe().expect("the test binary path"))
+        .args(["--exact", CHILD, "--ignored", "--nocapture"])
+        .env("HORON_HOME", home.path())
+        .output()
+        .expect("spawn the isolated child");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the isolated child must pass, got {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status
+    );
+    assert!(
+        stdout.contains("1 passed"),
+        "the child must run exactly one test; a name mismatch reports zero tests\n{stdout}"
+    );
+}
+
+/// The files directly inside `dir` whose names start with `prefix`.
+fn log_files(dir: &Path, prefix: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with(prefix))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+#[test]
+#[ignore = "spawned by panics_leave_a_panic_line_in_the_error_log so the process-global logger is fresh"]
+fn panics_leave_a_panic_line_in_the_error_log_child() {
+    let home = PathBuf::from(std::env::var_os("HORON_HOME").expect("the parent sets HORON_HOME"));
+    crate::logging::init();
+
+    install_panic_hook_with_enabled(true);
+    panic_on_thread("panic line marker 7b3e ghp_FAKEKEYFAKEKEYFAKEKEYFAKEKEY12");
+    install_panic_hook_with_enabled(false);
+    panic_on_thread("panic line marker 9d4a\nsecond line");
+    BUNDLES_ENABLED.store(false, Ordering::SeqCst);
+
+    let error_logs = log_files(&home.join("logs").join("errors"), "horon-agent-errors-");
+    assert_eq!(
+        error_logs.len(),
+        1,
+        "expected exactly one error log, got {error_logs:?}"
+    );
+    let errors = std::fs::read_to_string(&error_logs[0]).expect("read the error log");
+    let panics: Vec<&str> = errors.lines().filter(|line| line.contains("] [PANIC] ")).collect();
+    assert_eq!(panics.len(), 2, "one line per panic:\n{errors}");
+
+    let panicked_at = format!("] [PANIC] thread 'crash-bundle-test' panicked at {}:", file!());
+    for line in &panics {
+        assert!(line.contains(&panicked_at), "{line}");
+    }
+    assert!(
+        !errors.contains("ghp_FAKEKEY"),
+        "the error log leaked the token:\n{errors}"
+    );
+    assert!(
+        panics[0].contains(": panic line marker 7b3e [REDACTED_SECRET] (crash bundle: "),
+        "{}",
+        panics[0]
+    );
+    let bundle = panics[0]
+        .split_once(" (crash bundle: ")
+        .and_then(|(_, rest)| rest.strip_suffix(')'))
+        .map(PathBuf::from)
+        .expect("the line names the bundle directory");
+    assert!(
+        bundle.starts_with(home.join("crashes")) && bundle.join("bundle.json").is_file(),
+        "the named bundle exists: {}",
+        bundle.display()
+    );
+    assert!(
+        panics[1].ends_with(": panic line marker 9d4a\\nsecond line"),
+        "with bundles off the line names no bundle and stays one line: {}",
+        panics[1]
+    );
+
+    let main_logs = log_files(&home.join("logs"), "horon-agent-");
+    assert_eq!(main_logs.len(), 1, "expected exactly one main log, got {main_logs:?}");
+    let main = std::fs::read_to_string(&main_logs[0]).expect("read the main log");
+    for line in &panics {
+        assert!(
+            main.lines().any(|main_line| main_line == *line),
+            "the main log has {line}"
+        );
+    }
+}

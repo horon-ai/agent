@@ -7,6 +7,11 @@
 //! values are redacted and long fields truncated before the write, and nothing
 //! is transmitted anywhere.
 //!
+//! With bundles on or off, the hook also leaves one `PANIC` line in the log
+//! and in the error log under `<agent dir>/logs/errors/`: thread, location and
+//! message, redacted and cut the same way, plus the bundle directory when one
+//! was written.
+//!
 //! What this module does NOT do: it does not capture a backtrace beyond what
 //! the panic hook reports, does not deduplicate panics (each one gets a new
 //! bundle), and cannot write a bundle for a panic that happens before
@@ -97,10 +102,36 @@ pub fn install_panic_hook_with_enabled(enabled: bool) {
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         previous(info);
-        if BUNDLES_ENABLED.load(Ordering::Relaxed) {
-            let _ = write_bundle(info);
-        }
+        let bundle = if BUNDLES_ENABLED.load(Ordering::Relaxed) {
+            write_bundle(info).ok()
+        } else {
+            None
+        };
+        // The log line is written whether or not bundles are on: it is an
+        // error like any other, and the error log is where it is looked for.
+        crate::logging::panic_report(&panic_line(info, bundle.as_deref()));
     }));
+}
+
+/// The one log line a panic leaves: thread, location and message, redacted
+/// and cut as the bundle fields are, then the bundle directory when one was
+/// written. Line breaks in the message are escaped so it stays one line.
+fn panic_line(info: &PanicHookInfo<'_>, bundle: Option<&Path>) -> String {
+    let location = info
+        .location()
+        .map(|location| format!("{}:{}:{}", location.file(), location.line(), location.column()));
+    let mut line = format!(
+        "thread '{}' panicked at {}: {}",
+        single_line(&redact_field(&thread_name(info))),
+        single_line(&redact_field(location.as_deref().unwrap_or("<unknown>"))),
+        single_line(&redact_field(&panic_message(info))),
+    );
+    if let Some(directory) = bundle {
+        line.push_str(" (crash bundle: ");
+        line.push_str(&directory.display().to_string());
+        line.push(')');
+    }
+    line
 }
 
 /// Record one tool dispatch in the process-wide ring.
