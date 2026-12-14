@@ -251,6 +251,13 @@ jobs:
           & python @installArgs *>&1 | Tee-Object -FilePath "$env:RESULTS/install-$env:PLATFORM.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Remember the FreeBSD guest host key for this job
+        # A historical harness_ref may predate the helper.
+        if: ${{ matrix.platform == 'freebsd-x86_64' && hashFiles('scripts/ci/freebsd_host_key.sh') != '' }}
+        run: |
+          cp scripts/ci/freebsd_host_key.sh "$RUNNER_TEMP/"
+          bash "$RUNNER_TEMP/freebsd_host_key.sh"
+
       - name: Measure install and first version in the FreeBSD VM
         if: ${{ matrix.platform == 'freebsd-x86_64' }}
         uses: vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # v1

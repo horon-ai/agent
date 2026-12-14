@@ -200,6 +200,8 @@ jobs:
         # Every later step runs in Git Bash, whose /usr/bin/link.exe (coreutils)
         # comes before MSVC's in PATH, so cargo would call the wrong `link.exe`.
         # Naming the MSVC linker by its full path makes the PATH order irrelevant.
+        # These executables are never linked into another program. Do not emit
+        # unused import libraries or export files for their exported symbols.
         if: ${{ runner.os == 'Windows' }}
         shell: pwsh
         run: |
@@ -207,6 +209,7 @@ jobs:
           if (-not $link) { throw 'MSVC link.exe not found on PATH after msvc-dev-cmd' }
           Write-Output "MSVC linker: $link"
           "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$link" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C link-arg=/NOIMPLIB -C link-arg=/NOEXP" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:

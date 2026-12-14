@@ -415,7 +415,7 @@ class WorkflowGuardTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/benchmark-docs.yml').read_text()
         docs = workflow.split('\n  docs:\n', 1)[1]
         self.assertIn('uses: actions/create-github-app-token@', docs)
-        self.assertIn('app-id: ${{ secrets.HORON_AI_BOT_APP_ID }}', docs)
+        self.assertIn('client-id: Iv23liRwbQXSlHeH7UnM', docs)
         self.assertIn('private-key: ${{ secrets.HORON_AI_BOT_PRIVATE_KEY }}', docs)
         self.assertIn('token: ${{ steps.bot.outputs.token }}', docs)
         self.assertLess(docs.index('id: bot'), docs.index('actions/checkout@'))

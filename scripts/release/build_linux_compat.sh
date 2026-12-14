@@ -58,8 +58,15 @@ else
   echo "warning: git metadata unavailable on host; embedded changelog and version may be empty" >&2
 fi
 
-metadata_file="$(mktemp)"
-trap 'rm -f "$metadata_file"' EXIT
+build_tmp="$(mktemp -d)"
+trap 'rm -rf "$build_tmp"' EXIT
+metadata_file="$build_tmp/metadata"
+# The CentOS 7 curl backend cannot enforce rustup.sh's TLS cipher policy.
+# Fetch on the host and verify the archived Linux installer before executing it.
+curl --proto '=https' --tlsv1.2 -fsS --retry 3 -o "$build_tmp/rustup-init" \
+  "https://static.rust-lang.org/rustup/archive/1.29.3/$target/rustup-init"
+toolchain=$(awk -F '"' '/^channel *=/ {print $2; exit}' "$repo_root/rust-toolchain.toml")
+: "${toolchain:?missing channel in rust-toolchain.toml}"
 {
   printf 'git_hash=%s\n' "$git_hash"
   printf 'git_date=%s\n' "$git_date"
@@ -74,6 +81,9 @@ echo "Embedding git metadata: hash=${git_hash:-<none>} tag=${git_tag:-<none>} di
 
 docker run --rm \
   -e CARGO_TERM_COLOR=always \
+  -e CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}" \
+  -e COMPAT_TOOLCHAIN="$toolchain" \
+  -v "$build_tmp/rustup-init:/tmp/rustup-init:ro" \
   -e CARGO_PROFILE_RELEASE_OPT_LEVEL \
   -e HORON_AGENT_CI_BUILD \
   -e HORON_AGENT_RELEASE_BUILD="${HORON_AGENT_RELEASE_BUILD:-1}" \
@@ -126,10 +136,10 @@ docker run --rm \
       exit 1
     fi
 
-    if [[ ! -x /root/.cargo/bin/cargo ]]; then
-      curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal --default-toolchain stable
-    fi
-	    source /root/.cargo/env
+    echo "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55  /tmp/rustup-init" | sha256sum -c -
+    install -m 0755 /tmp/rustup-init /usr/local/bin/rustup-init
+    rustup-init -y --profile minimal --default-toolchain "$COMPAT_TOOLCHAIN"
+    source /root/.cargo/env
 
 	    # Belt-and-suspenders: the host-computed metadata file
 	    # (HORON_AGENT_BUILD_METADATA_FILE=/horon-agent-build-meta) is the primary source of
@@ -208,6 +218,10 @@ WRAPPER
 	    cp "$CARGO_TARGET_DIR/$HORON_AGENT_COMPAT_TARGET/$HORON_AGENT_COMPAT_PROFILE/horon-tui" "/out/${HORON_AGENT_COMPAT_TUI_ARTIFACT}.bin"
 	    chmod +x "/out/${HORON_AGENT_COMPAT_TUI_ARTIFACT}.bin"
 	    package_binary "$HORON_AGENT_COMPAT_TUI_ARTIFACT"
+
+    # The runner archives this bind mount after Docker exits. Even private
+    # Cargo lockfiles must belong to the runner, without broadening their mode.
+    chown -R "$HOST_UID:$HOST_GID" "$CARGO_TARGET_DIR"
 		  '
 
 # A failed docker run can leave a previous build's binary in out_dir, and

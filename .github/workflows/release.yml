@@ -905,11 +905,17 @@ jobs:
           git show "$WORKFLOW_SHA:scripts/release/prepare_source.py" > "$RUNNER_TEMP/prepare-source.py"
           python3 "$RUNNER_TEMP/prepare-source.py" "$RELEASE_TAG" "$WORKFLOW_SHA"
 
+      - name: Remember the FreeBSD guest host key for this job
+        if: ${{ inputs.package_only != true }}
+        run: |
+          git show "$GITHUB_SHA:scripts/ci/freebsd_host_key.sh" > "$RUNNER_TEMP/freebsd_host_key.sh"
+          bash "$RUNNER_TEMP/freebsd_host_key.sh"
+
       # FreeBSD keeps shipping horon-agent only, and a package_only run skips it
       # entirely: no FreeBSD TUI asset exists to upload.
       - name: Build release binary in FreeBSD VM
         if: ${{ inputs.package_only != true }}
-        uses: vmactions/freebsd-vm@v1
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1
         with:
           release: "15.1"
           usesh: true

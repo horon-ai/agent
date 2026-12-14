@@ -94,6 +94,11 @@ jobs:
           fi
           echo "tag=$REQUESTED" >> "$GITHUB_OUTPUT"
 
+      - name: Remember the FreeBSD guest host key for this job
+        run: |
+          cp scripts/ci/freebsd_host_key.sh "$RUNNER_TEMP/"
+          bash "$RUNNER_TEMP/freebsd_host_key.sh"
+
       - name: Build and test in FreeBSD VM
         uses: vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # v1
         env:
