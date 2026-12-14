@@ -373,7 +373,7 @@ jobs:
             esac
           done
           sdk="$(cargo tree --locked -p horon-agent-extension-sdk -e normal,build,dev --prefix none)"
-          if printf '%s\n' "$sdk" | grep -Eq '^(horon-agent-(app-core|base)|horon-tui) v'; then
+          if grep -Eq '^(horon-agent-(app-core|base)|horon-tui) v' <<< "$sdk"; then
             echo "::error::the author SDK reaches the agent runtime"
             exit 1
           fi
@@ -1241,6 +1241,14 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
             --timeout 600 --min-passed 3 \
             -- cli::hot_exec::tests:: --nocapture
+
+      - name: Run initial session title tests
+        shell: bash
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- server::client_actions::tests::initial_title_tests:: --test-threads=1
 
       - name: Run session forget cleanup cohort
         shell: bash
