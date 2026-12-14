@@ -445,7 +445,7 @@ fn run_interactive(
         app.warn(format!("title: {error}"));
     }
     // Writes nothing until a different state reaches the terminal.
-    let mut signals = progress::Signals::stdout();
+    let mut signals = progress::Signals::stdout(|message| app.warn(message));
     // Installed once the modes it restores are on: a signal before this point
     // had nothing to undo. A refusal is reported and the client keeps running.
     if let Err(error) = terminal::guard_signals(state_supported) {

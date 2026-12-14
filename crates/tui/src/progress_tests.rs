@@ -367,6 +367,15 @@ fn a_cancel_is_the_user_watching_so_it_leaves_no_mark() {
         State::Idle,
         "the user's own cancel was reported as a failure"
     );
+    app.apply_event(&horon_agent_sdk::api::ApiEvent::TurnDone {
+        session_id: "session_a".into(),
+        pending_soft_interrupts: None,
+    });
+    assert_eq!(
+        app.terminal_signal().state,
+        State::Idle,
+        "cancel triggered a completion alert"
+    );
 }
 
 #[test]

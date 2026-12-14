@@ -54,6 +54,8 @@ impl Kind {
 /// for it and the mark stays until the user looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
+    /// A cancellation stays idle through the trailing turn boundary.
+    Interrupted,
     /// The turn finished normally.
     Done,
     /// The turn stopped without finishing: a provider failure, a crash, a
@@ -67,6 +69,7 @@ impl Outcome {
         match self {
             Self::Done => Signal::done(),
             Self::Failed => Signal::error(),
+            Self::Interrupted => Signal::idle(),
         }
     }
 }
@@ -337,12 +340,21 @@ impl Signals<Stdout> {
     /// A redirected stdout writes a file, not a window, so nothing goes through
     /// it: the capability decides the bytes, and this decides whether there is
     /// anywhere to put them.
-    pub(crate) fn stdout() -> Self {
+    pub(crate) fn stdout(mut warn: impl FnMut(String)) -> Self {
         let output = std::io::stdout();
         let terminal = output.is_terminal();
         let environment = Environment::current();
         let capabilities = environment.capabilities();
-        let pane = environment.host.and_then(Reporter::new);
+        let pane = match environment.host {
+            Some(Host::Pane { socket, id }) if terminal => match Reporter::new(socket, id) {
+                Ok(reporter) => Some(reporter),
+                Err(error) => {
+                    warn(format!("Herdr status worker: {error}"));
+                    None
+                }
+            },
+            _ => None,
+        };
         Self {
             output,
             terminal,
@@ -407,9 +419,9 @@ impl<W: Write> Signals<W> {
     /// channels it put bytes on, so it writes only those. The panic and signal
     /// paths have no writer left and go through [`clear_stdout`] instead.
     pub(crate) fn clear(&mut self) -> std::io::Result<()> {
-        self.pane.take();
+        let release = self.pane.take().map_or(Ok(()), Reporter::finish);
         if self.broken || !self.terminal {
-            return Ok(());
+            return release;
         }
         if let Err(error) = self.retract_status() {
             self.broken = true;
@@ -419,7 +431,7 @@ impl<W: Write> Signals<W> {
             self.broken = true;
             return Err(error);
         }
-        Ok(())
+        release
     }
 
     /// Write the record, unless the terminal already holds what `signal` means.

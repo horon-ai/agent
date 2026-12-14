@@ -55,40 +55,22 @@ impl From<State> for Report {
 /// A bounded queue keeps socket latency off the render thread. Closing the
 /// sender drains queued transitions before the worker releases this source.
 pub(crate) struct Reporter {
-    sender: Option<SyncSender<Option<Report>>>,
-    finished: Receiver<()>,
+    sender: SyncSender<Option<State>>,
+    finished: Receiver<bool>,
     last: Option<Report>,
 }
 
 impl Reporter {
-    pub(crate) fn new(host: Host) -> Option<Self> {
-        let Host::Pane { socket, id } = host else { return None };
-        let (sender, queue) = mpsc::sync_channel::<Option<Report>>(16);
+    pub(crate) fn new(socket: String, id: String) -> std::io::Result<Self> {
+        let (sender, queue) = mpsc::sync_channel(16);
         let (done, finished) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("herdr-status".into())
-            .spawn(move || {
-                let mut active = false;
-                let mut seq = 0_u64;
-                let mut send = |report| {
-                    // Herdr discards out-of-order reports arriving on separate connections.
-                    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-                    seq = (seq + 1).max(now.as_micros() as u64);
-                    let line = request(&id, seq, report);
-                    write_request(&socket, &line);
-                };
-                for report in queue {
-                    active = report.is_some();
-                    send(report);
-                }
-                if active {
-                    send(None);
-                }
-                let _ = done.send(());
-            })
-            .ok()?;
-        Some(Self {
-            sender: Some(sender),
+        std::thread::Builder::new().name("herdr-status".into()).spawn(move || {
+            let released = deliver(queue, |report| write_request(&socket, &report), &id);
+            // The receiver is gone if the exit deadline elapsed.
+            drop(done.send(released));
+        })?;
+        Ok(Self {
+            sender,
             finished,
             last: None,
         })
@@ -96,20 +78,59 @@ impl Reporter {
 
     pub(crate) fn sync(&mut self, state: Option<State>) {
         let next = state.map(Report::from);
-        if next != self.last
-            && let Some(sender) = &self.sender
-            && sender.try_send(next).is_ok()
-        {
+        if next != self.last && self.sender.try_send(state).is_ok() {
             self.last = next;
+        }
+    }
+
+    pub(crate) fn finish(self) -> std::io::Result<()> {
+        drop(self.sender);
+        match self.finished.recv_timeout(Duration::from_millis(200)) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(std::io::Error::other("could not release Herdr pane status")),
+            Err(error) => Err(std::io::Error::other(format!("Herdr status worker: {error}"))),
         }
     }
 }
 
-impl Drop for Reporter {
-    fn drop(&mut self) {
-        self.sender.take();
-        let _ = self.finished.recv_timeout(Duration::from_millis(200));
+// Retry only the latest state after a failed write. A new turn or an opt-out
+// supersedes a pending retry immediately, even during the longest backoff.
+fn deliver(queue: Receiver<Option<State>>, mut write: impl FnMut(String) -> bool, id: &str) -> bool {
+    let mut seq = 0_u64;
+    let mut send = |report| {
+        seq += 1;
+        if let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) {
+            seq = seq.max(now.as_micros() as u64);
+        }
+        write(request(id, seq, report))
+    };
+    let mut active = false;
+    let mut pending = queue.recv();
+    let mut delay = Duration::from_millis(50);
+    while let Ok(state) = pending {
+        // Herdr marks working/blocked -> idle as done. A cancellation or
+        // dismissal must start a fresh idle record without a completion alert.
+        if active && state == Some(State::Idle) && send(None) {
+            active = false;
+        }
+        let reset_pending = active && state == Some(State::Idle);
+        if !reset_pending && send(state.map(Report::from)) {
+            active = state.is_some();
+            delay = Duration::from_millis(50);
+            pending = queue.recv();
+        } else {
+            match queue.recv_timeout(delay) {
+                Ok(next) => pending = Ok(next),
+                Err(mpsc::RecvTimeoutError::Timeout) => delay = (delay * 2).min(Duration::from_secs(2)),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
     }
+    if active && !send(None) {
+        std::thread::sleep(Duration::from_millis(50));
+        return send(None);
+    }
+    true
 }
 
 fn request(id: &str, seq: u64, report: Option<Report>) -> String {
@@ -127,7 +148,7 @@ fn request(id: &str, seq: u64, report: Option<Report>) -> String {
     format!("{frame}\n")
 }
 
-fn write_request(socket: &str, line: &str) {
+fn write_request(socket: &str, line: &str) -> bool {
     // Herdr supplies a literal pipe name. The SDK's Windows transport hashes
     // logical Horon paths, so it cannot address a third-party pipe by name.
     if std::env::consts::FAMILY == "windows" {
@@ -137,18 +158,59 @@ fn write_request(socket: &str, line: &str) {
                 .write(true)
                 .open(format!(r"\\.\pipe\{socket}"))
         {
-            let _ = pipe.write_all(line.as_bytes());
+            return pipe.write_all(line.as_bytes()).is_ok();
         }
     } else if let Ok(stream) = UnixTransport::connect(Path::new(socket))
         && let Ok((_reader, mut writer)) = Box::new(stream).split()
     {
-        let _ = writer.write_all(line.as_bytes());
+        return writer.write_all(line.as_bytes()).is_ok();
     }
+    false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn herdr_retries_failed_writes_and_resets_cancel_without_completion() {
+        let (sender, queue) = mpsc::sync_channel(4);
+        let (events, observed) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut offline = true;
+            let mut fail_release = false;
+            deliver(
+                queue,
+                |line| {
+                    let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let state = frame["params"]["state"].as_str().unwrap_or("release");
+                    if offline {
+                        offline = false;
+                        return false;
+                    }
+                    if state == "idle" {
+                        fail_release = true;
+                    } else if state == "release" && fail_release {
+                        fail_release = false;
+                        return false;
+                    }
+                    events.send(state.to_owned()).is_ok()
+                },
+                "w1:p1",
+            )
+        });
+        let read = || observed.recv_timeout(Duration::from_secs(3)).unwrap();
+        sender.send(Some(State::Working)).unwrap();
+        assert_eq!(read(), "working");
+        sender.send(Some(State::Idle)).unwrap();
+        assert_eq!(read(), "release");
+        assert_eq!(read(), "idle");
+        sender.send(None).unwrap();
+        assert_eq!(read(), "release");
+        drop(sender);
+        assert!(worker.join().unwrap());
+        assert!(observed.try_recv().is_err());
+    }
 
     #[test]
     fn herdr_pane_reports_completion_and_attention_then_releases_its_source() {

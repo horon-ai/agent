@@ -803,13 +803,9 @@ impl App {
                 self.transcript.end_running_tools();
                 self.pending_turn = false;
                 self.resend_held = false;
-                // The turn finished; the tab carries the mark until the user
-                // looks at the client again. A failed turn sends `TurnStopped`
-                // before this event, so a failure already on record wins: the
-                // tab must not say the turn finished when it broke.
-                if self.outcome != Some(crate::progress::Outcome::Failed) {
-                    self.outcome = Some(crate::progress::Outcome::Done);
-                }
+                // TurnDone also closes interrupted and failed turns. Preserve
+                // the preceding TurnStopped so neither triggers a success alert.
+                self.outcome.get_or_insert(crate::progress::Outcome::Done);
                 self.session_status = Some("idle".to_string());
                 // An approval outlives the turn that asked for it: the request
                 // stays queued in the daemon (with its own deadline) and the
@@ -857,8 +853,11 @@ impl App {
                 // A cancel is also the user looking at the client, so the tab
                 // has nothing to flag and no mark is left; every other stop is
                 // a failure the user may not have seen yet.
-                self.outcome =
-                    (!matches!(reason, TurnStopReason::Interrupted)).then_some(crate::progress::Outcome::Failed);
+                self.outcome = Some(if matches!(reason, TurnStopReason::Interrupted) {
+                    crate::progress::Outcome::Interrupted
+                } else {
+                    crate::progress::Outcome::Failed
+                });
                 if matches!(reason, TurnStopReason::Interrupted) {
                     self.transcript.push_notice(message.clone());
                 } else if !matches!(self.transcript.items().last(), Some(crate::transcript::Item::Warning(previous)) if previous == message)
