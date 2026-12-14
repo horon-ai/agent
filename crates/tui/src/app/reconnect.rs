@@ -1,6 +1,6 @@
 //! The connection coming back after the server restarted.
 //!
-//! A reload (an update moving the daemon onto a new binary) closes the socket
+//! An explicit server reload closes the socket
 //! for the handoff, and the client first reports that as a lost connection.
 //! When the bridge has attached to the same session again, the client takes
 //! that back: the banner and the failure exit code go, the stored conversation
@@ -11,8 +11,7 @@ use super::App;
 use crate::sdk_bridge::AttachedSession;
 
 /// The line the transcript keeps for the return.
-pub(crate) const RECONNECTED: &str =
-    "reconnected: the server restarted (an update reloads it onto the new binary) and this session continues";
+pub(crate) const RECONNECTED: &str = "reconnected: the server restarted and this session continues";
 
 /// The line for a session the restarted server no longer knew.
 pub(crate) const REPLACED: &str =

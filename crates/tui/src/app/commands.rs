@@ -198,8 +198,7 @@ impl App {
                 self.run_live_voice(arguments);
                 None
             }
-            // `/update` runs `horon-agent update` beside this client; the
-            // server reloads once idle and the bridge reconnects by itself.
+            // Install in the background without leaving this session.
             Local::Update => {
                 self.run_update();
                 None

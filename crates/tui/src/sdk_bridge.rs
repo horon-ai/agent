@@ -399,8 +399,8 @@ fn run_worker(
         }
         match step {
             Step::UiGone => return,
-            // A reload (an update, say) closes the socket for the handoff;
-            // the session survives it, so the worker attaches to it again.
+            // A manual reload closes the socket for the handoff.
+            // The session survives it, so the worker attaches to it again.
             Step::Closed => {
                 let followed = (&mut client, &mut stream, &mut session_id, &mut working_dir);
                 if !reconnect::recover(&dial, &socket, &events, followed) {

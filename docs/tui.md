@@ -56,7 +56,7 @@ To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TE
 | Other sessions | `/resume [id]`, `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
 | Context | `/compact`, `/clear-context`, `/clear` (pane only) |
 | Retry a failed turn | `/retry` |
-| Update horon without leaving (running turns finish first; the client reconnects) | `/update` |
+| Install the latest release while keeping sessions connected. Restart the client to use the new TUI. | `/update` |
 | Background work, children, IRC, todos, resources | `/jobs`, `/swarm`, `/irc [status\|peers\|allow\|deny\|revoke\|policy]`, `/todo`, `/resources` (tool-spawned processes with CPU and resident memory) |
 | Queue, artifacts, notes, links | `/queue` (edit, remove, or reorder queued messages), `/artifact [id]` (list or open in `$VISUAL`/`$EDITOR`), `/note [action]`, `/links` |
 | A side question that does not touch the session | `/side <question>` (alias `/btw`, supports `--at <id>`) |

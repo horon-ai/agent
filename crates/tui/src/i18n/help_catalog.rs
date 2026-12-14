@@ -265,13 +265,11 @@ pub fn lookup_local(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "unpin") => "取消会话置顶",
         (L::Es, "unpin") => "desfija una sesión del grupo fijado",
 
-        (L::En, "update") => {
-            "install the newest release; the server reloads once no turn runs and this client reconnects"
-        }
-        (L::Ko, "update") => "최신 릴리스를 설치하고 실행 중인 턴이 끝나면 서버를 재로드해 다시 연결합니다",
-        (L::Jp, "update") => "最新リリースをインストールし、実行中ターン完了後に再接続します",
-        (L::Zh, "update") => "安装最新版本；当前回合结束后自动重载服务端并重连",
-        (L::Es, "update") => "instala la última versión; el servidor recarga al terminar el turno",
+        (L::En, "update") => "install the latest release and keep open sessions connected",
+        (L::Ko, "update") => "열린 세션의 연결을 유지하면서 최신 버전을 설치합니다",
+        (L::Jp, "update") => "接続中のセッションを維持したまま最新版をインストールします",
+        (L::Zh, "update") => "安装最新版本并保持现有会话的连接",
+        (L::Es, "update") => "instala la última versión sin desconectar las sesiones abiertas",
 
         (L::En, "voice") => "on-device speech input and playback (consent, stop, cancel, say, read, status)",
         (L::Ko, "voice") => "온디바이스 음성 입력 및 재생 (consent, stop, cancel, say, read, status)",

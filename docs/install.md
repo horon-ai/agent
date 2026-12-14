@@ -35,7 +35,11 @@ Release assets cover Linux (x86_64, aarch64), macOS (aarch64, x86_64), Windows (
 | npm | `npm i -g @horon-ai/horon`; the launcher sets `HORON_AGENT_NO_AUTO_UPDATE=1` so the agent's own updater stays off |
 | Container | Pull a newer image tag |
 
-`horon update`, from any terminal, an agent's shell or `/update` in the TUI, interrupts nothing: it installs the new binaries and runs `horon server reload --when-idle`, so the background server waits until no session is running a turn (at most two hours), then moves every session to the new binary. Open TUI clients reconnect to their session on their own; a running `horon-tui` keeps its own version until restarted. After installing some other way, run `horon server reload --when-idle` yourself. `horon changelog [VERSION]` shows release notes without updating. `horon serve` checks for updates only when asked; `--no-update` skips it everywhere.
+`horon update` and `/update` in the TUI install the release immediately. Keep working in open sessions. Even between turns, clients stay connected to the same server. New clients also use it while the update is pending. Restart `horon-tui` when you want the new client.
+
+The shared server switches versions automatically after the last client disconnects, the reconnect grace expires and all work finishes. There is no forced timeout. A server without safe reload support picks up the installed version on its next start. After a separate installation, `horon server reload --when-idle` requests the same behavior. A plain `horon server reload` restarts the server immediately and clients have to reconnect.
+
+`horon changelog [VERSION]` shows release notes without updating. `horon serve` checks for updates only when asked. `--no-update` skips the check everywhere.
 
 ## Linux servers
 

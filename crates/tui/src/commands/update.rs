@@ -1,14 +1,8 @@
 //! `/update`: install the newest release without leaving the client.
 //!
-//! The client runs `horon-agent update`, the same command a terminal would,
-//! on a worker thread so the interface keeps drawing while it downloads. That
-//! command installs the new binaries and asks the background server to reload
-//! onto them once no session is running a turn, so the turn on screen is
-//! never cut short. When the server does reload, its socket closes for the
-//! handoff and the bridge reconnects to this same session by itself.
-//!
-//! This client is the one binary an update cannot swap underneath itself: it
-//! keeps running the version it started as, and the result says so.
+//! A worker runs `horon-agent update` while this client keeps drawing.
+//! The server keeps its existing connections until all clients disconnect
+//! and background work finishes. Restart the TUI to use the new client.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

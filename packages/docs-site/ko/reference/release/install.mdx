@@ -28,6 +28,8 @@ horon install-release --assets <디렉터리> --agent-version <버전>
 
 검증이 끝나면 `stable`, `current`, 런처 링크와 업데이트 메타데이터를 함께 바꾼다. 중간 단계가 실패하면 롤백하므로 이전 설치가 그대로 남는다 (`crates/app-core/src/update/activation.rs`). 명령은 네트워크에서 아무것도 내려받지 않는다. 자산을 준비하는 일은 호출자 몫이다.
 
+설치 후 `horon update`는 열린 연결을 유지하면서 공유 서버에 버전 전환을 예약한다. 설치 스크립트는 `server reload --when-idle`의 별칭인 `server reload --when-disconnected`를 쓴다. 이 별칭을 모르는 구형 CLI를 설치하면 요청만 거부하고 기존 서버는 계속 실행된다. 무중단 전환을 지원하지 않는 데몬은 다음 시작 때 새 버전을 쓴다.
+
 ## 압축 형식
 
 FreeBSD x64 압축 파일은 POSIX ustar 형식을 쓴다. FreeBSD `tar`와 `install-release`는 모두 최상위에서 일반 파일 `horon-agent-freebsd-x86_64`와 `LICENSE`를 읽는다. 업로드 전에 `scripts/release/agent_archive.sh pack <dist-dir> <binary>`로 압축 형식, 파일 이름, 실행 권한과 원본 바이트를 확인한다. 이어서 릴리스 작업은 압축 파일로 설치한 실행 파일이 빌드 결과와 일치하는지 확인하고 런처를 실행한다.

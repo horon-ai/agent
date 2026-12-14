@@ -28,6 +28,8 @@ horon install-release --assets <directory> --agent-version <version>
 
 Once verification passes, `stable`, `current`, the launcher links and the update metadata are swapped together. A failure midway rolls back, so the previous installation stays in place (`crates/app-core/src/update/activation.rs`). The command downloads nothing from the network. Preparing the assets is the caller's job.
 
+After installation, `horon update` schedules a switch on the shared server while keeping clients connected. Installers use `server reload --when-disconnected`, an alias for `server reload --when-idle`. A pinned CLI that predates the alias rejects the request and leaves the running server alone. A daemon without safe reload support picks up the new version on its next start.
+
 ## Archive format
 
 The FreeBSD x64 archive uses POSIX ustar so FreeBSD `tar` and `install-release` read the same two top-level regular files, `horon-agent-freebsd-x86_64` and `LICENSE`. Before upload, `scripts/release/agent_archive.sh pack <dist-dir> <binary>` checks the format, names, executable permission and bytes. The release job then installs the archive, compares the installed executable with the build output and runs the launcher.

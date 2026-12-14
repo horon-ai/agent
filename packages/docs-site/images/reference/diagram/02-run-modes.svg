@@ -74,7 +74,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,san
 <rect x="544" y="78" width="372" height="74" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
 <text x="556" y="99" font-size="13" font-weight="600" class="mono">serve</text>
 <text x="556" y="118" font-size="11.5" class="m">background daemon on the shared socket, many sessions;</text>
-<text x="556" y="136" font-size="11.5" class="m">exits after the 300 s idle deadline with no clients</text>
+<text x="556" y="136" font-size="11.5" class="m">exits after 300 s without clients or active work</text>
 
 <rect x="544" y="164" width="372" height="74" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
 <text x="556" y="185" font-size="13" font-weight="600" class="mono">run &lt;message&gt; [--thinking] [--service-tier]</text>

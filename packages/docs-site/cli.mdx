@@ -23,7 +23,7 @@ terminal grows back.
 | `horon api-bridge` | Harness API for SDK clients on a Unix socket or Windows named pipe (`HORON_AGENT_API_SOCKET`), with optional bearer-authenticated `--api-bind <IP:PORT>` TCP listener (`alias: api`). |
 | `horon acp` | ACP v1/v2 adapter on stdio for editors. |
 | `horon rpc` | stdio JSONL RPC adapter for a host program that owns the process: one JSON command per line in, one frame per line out. `--mode rpc` selects the same adapter. |
-| `horon server start\|reload\|stop\|promote` | Manage the daemon. Prefer `reload` after an upgrade: it hands live sessions to a freshly exec'd server instead of dropping them. `stop` requires `--force`. |
+| `horon server start\|reload\|stop\|promote` | Manage the daemon. `reload --when-idle` waits for clients and work to finish. A plain `reload` restarts immediately and clients reconnect. `stop` requires `--force`. |
 
 `api-bridge` listens as `horon-agent-api.sock` in the runtime directory, which is
 `HORON_AGENT_RUNTIME_DIR` when set, else `XDG_RUNTIME_DIR`, else the platform's
@@ -109,7 +109,7 @@ and a session a running daemon has open is refused.
 | Command | What it does |
 | --- | --- |
 | `horon install-release --assets <dir> --agent-version <version>` | Verify and install a downloaded release. `--source-binary <path>` installs a local build through the same path. |
-| `horon update` | Update horon-agent to the latest version. |
+| `horon update` | Install the latest release and keep existing sessions connected. The server switches after all clients and work finish. Older servers pick up the release on their next start. |
 | `horon version [--json]` | Build and version information. |
 | `horon completions bash\|zsh\|fish` | Prints a shell completion script for `horon` on stdout. |
 | `horon changelog [VERSION] [--json]` | Show release notes for a version without updating (read-only). |

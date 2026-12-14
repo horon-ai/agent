@@ -175,8 +175,7 @@ pub enum Local {
     Voice,
     /// Drive an opt-in external real-time voice session adapter (`/live`).
     Live,
-    /// Install the newest release; the server reloads onto it once no turn
-    /// is running, and this client reconnects across the reload.
+    /// Install the newest release while keeping open sessions connected.
     Update,
     /// Switch the UI and agent response language (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
     Language,

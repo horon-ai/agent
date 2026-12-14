@@ -332,7 +332,7 @@ pub enum Incoming {
     /// The connection ended; the string says why.
     Closed(String),
     /// The connection came back after a [`Incoming::Closed`]: the server
-    /// restarted (an update reloading it onto a new binary, say) and the
+    /// restarted during a manual reload and the
     /// bridge attached to the same session again. It carries the session as it
     /// is stored now, so the client redraws what it missed.
     Reconnected {

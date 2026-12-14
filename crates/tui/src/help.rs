@@ -162,7 +162,7 @@ Commands:
   /switch [id]   move to another stored session, or pick one from the list
   /tools         browse the current session's enabled tools
   /unpin [id]    take a session out of the pinned group
-  /update        install the newest release; running turns finish first
+  /update        install the latest release and keep open sessions connected
   /voice [consent|forget|stop|cancel|say <text>|read|status]
                  on-device speech: consent to capture, dictate into the
                  draft (not sent), or speak text locally

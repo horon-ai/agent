@@ -1,10 +1,7 @@
 //! Coming back after the connection to the harness closed.
 //!
-//! The usual reason is a server reload: `horon update`, run here with
-//! `/update` or from any other terminal or agent, installs the new binary and
-//! asks the daemon to exec into it. The daemon keeps every session across the
-//! exec, but the socket closes for the second or two the handoff takes, and a
-//! client that stopped there left the user looking at a dead screen.
+//! An explicit `server reload` closes the socket for the handoff. An
+//! update waits for open sessions to disconnect on their own.
 //!
 //! The worker therefore dials again and attaches to the session it was
 //! following. For the first stretch it only dials: a launch while the old
