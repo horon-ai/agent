@@ -21,7 +21,11 @@ pub(super) async fn try_lock_for_command<T>(
     if command != RuntimeCommand::Skills || is_turn_active() {
         return None;
     }
-    tokio::time::timeout(idle_wait, agent.lock()).await.ok()
+    tokio::select! {
+        biased;
+        guard = agent.lock() => Some(guard),
+        () = tokio::time::sleep(idle_wait) => None,
+    }
 }
 
 pub(super) fn boolean_action(args: &[String], current: bool, toggle_empty: bool) -> Result<Option<bool>> {
