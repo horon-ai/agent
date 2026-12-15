@@ -39,11 +39,19 @@ pub(super) fn send_queued_approval(
     if let Some(approval) = error.downcast_ref::<crate::tool::QueuedToolApproval>()
         && !crate::server::session_has_attached_client(session_id)
     {
-        let _ = event_tx.send(ServerEvent::ApprovalPending {
+        let event = ServerEvent::ApprovalPending {
             request_id: approval.request_id.clone(),
             action: tool_name.to_string(),
             expires_at: None,
-        });
+        };
+        send_cli_report(event_tx, event);
+    }
+}
+
+// A closed receiver means the one-shot consumer has already ended.
+fn send_cli_report(event_tx: &tokio::sync::mpsc::UnboundedSender<ServerEvent>, event: ServerEvent) {
+    if event_tx.send(event).is_err() {
+        tracing::trace!("turn receiver closed before a tool report could be delivered");
     }
 }
 
@@ -241,7 +249,7 @@ pub(super) fn send_tool_exit(
     // The ACP v2 subscriber already receives this through its own channel.
     // Other consumers, including a one-shot NDJSON run, use the turn channel.
     if !crate::tool::acp_session::send_v2(session_id, event.clone()) {
-        let _ = event_tx.send(event);
+        send_cli_report(event_tx, event);
     }
 }
 

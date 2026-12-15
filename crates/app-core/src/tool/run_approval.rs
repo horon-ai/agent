@@ -72,12 +72,18 @@ pub(crate) fn record_receipt(session_id: &str, tool: &str, error: &anyhow::Error
     let Some(approval) = error.downcast_ref::<super::QueuedToolApproval>() else {
         return;
     };
-    let _ = BUFFERED_APPROVALS.try_with(|active| {
-        let mut active = active.borrow_mut();
-        if active.0 == session_id {
-            active.1.insert(approval.request_id.clone(), tool.to_owned());
-        }
-    });
+    if BUFFERED_APPROVALS
+        .try_with(|active| {
+            let mut active = active.borrow_mut();
+            if active.0 == session_id {
+                active.1.insert(approval.request_id.clone(), tool.to_owned());
+            }
+        })
+        .is_err()
+    {
+        // Interactive and streaming runs do not capture buffered receipts.
+        tracing::trace!("no buffered approval receipt collector for this turn");
+    }
 }
 
 #[cfg(test)]

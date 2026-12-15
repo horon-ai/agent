@@ -50,7 +50,7 @@ pub(crate) async fn authorize(session_id: &str, name: &str, input: Value, ctx: &
         bail!("The package command '{name}' is disabled for this session.");
     }
     if let Some(refusal) = approval_refusal(session_id, name, &input, ctx).await {
-        bail!(refusal);
+        return Err(refusal);
     }
     let working_dir = ctx.working_dir.as_ref().map(|dir| dir.display().to_string());
     if !crate::hooks::hook_configured("pre_tool") {
@@ -82,7 +82,7 @@ fn command_disabled(session_id: &str, name: &str) -> bool {
 /// The editor bridge answers inline when one is serving the session, exactly as
 /// it does for a tool call; otherwise the queue opens a request the existing
 /// approval surface resolves, and the command is refused until it is answered.
-async fn approval_refusal(session_id: &str, name: &str, input: &Value, ctx: &ToolContext) -> Option<String> {
+async fn approval_refusal(session_id: &str, name: &str, input: &Value, ctx: &ToolContext) -> Option<anyhow::Error> {
     let mode = approval_override::get(session_id).unwrap_or(crate::config::config().tools.approval_mode);
     let dual_confirm = crate::config::config().tools.dual_confirm_classes.clone();
     let danger = crate::approval::danger_class(name, input, ctx.working_dir.as_deref());
@@ -119,7 +119,9 @@ async fn approval_refusal(session_id: &str, name: &str, input: &Value, ctx: &Too
         input,
     };
     match permission_bridge::for_session(session_id) {
-        Some(bridge) => permission_bridge::await_permission(&bridge, &prompt, ToolEffects::process(), ctx).await,
+        Some(bridge) => permission_bridge::await_permission(&bridge, &prompt, ToolEffects::process(), ctx)
+            .await
+            .map(anyhow::Error::msg),
         None => Registry::approval_refusal(name, &reason, is_dual_confirm, input, ToolEffects::process(), ctx),
     }
 }
