@@ -38,6 +38,8 @@ mod loop_io;
 mod markdown;
 mod mentions;
 pub mod notes;
+#[path = "../../../packages/orca-plugin/mod.rs"]
+mod orca;
 pub mod overlays;
 mod pane;
 pub mod paste;

@@ -10,13 +10,9 @@
 //!   the kind of input it waits for, `done`, `error`), which a terminal that
 //!   hosts other programs can read back.
 //!
-//! Program status defaults on inside Herdr. Both channels reach only a terminal that names
-//! itself as understanding the protocol ([`Environment`]): nothing in either
-//! protocol lets a plain-output client ask first, and an emulator that does not
-//! know the sequence prints its bytes as text or ignores them. A redirected
-//! stdout writes a file. Unsupported terminals therefore receive no bytes at
-//! all, and a terminal that was written to is put back on every way out, because
-//! a record outlives the process that made it.
+//! Program status defaults on inside Herdr and Orca. Channels reach only a
+//! terminal whose support Horon recognizes ([`Environment`]), without probing
+//! or writing to redirected stdout. The exit path clears the terminal record.
 //!
 //! [`Signals::sync`] runs once a frame and writes only what the terminal does not
 //! already hold, so a held state costs nothing on the wire.
@@ -176,6 +172,8 @@ pub(crate) struct Environment {
     pub(crate) wt_session: Option<String>,
     /// `ConEmuANSI`: ConEmu, which defines `OSC 9;4`.
     pub(crate) conemu_ansi: Option<String>,
+    /// Orca reports OSC 7501 in a pane marked by its terminal host.
+    pub(crate) orca_pane: bool,
     /// Core stores OSC 7501. Original Herdr receives reports over its pane socket.
     pub(crate) host: Option<Host>,
 }
@@ -189,6 +187,7 @@ impl Environment {
             term_program: read("TERM_PROGRAM"),
             wt_session: read("WT_SESSION"),
             conemu_ansi: read("ConEmuANSI"),
+            orca_pane: crate::orca::is_pane(read),
             host: Host::detect(read),
         }
     }
@@ -209,8 +208,8 @@ impl Environment {
             .any(|name| named(name))
             || self.wt_session.is_some()
             || self.conemu_ansi.as_deref() == Some("ON");
-        // herdr-core stores the record and Ghostty reads it as the emulator.
-        let keep_idle = matches!(self.host, Some(Host::Core));
+        // An inner Herdr host owns its reporting path. Orca adds no OSC 9;4 support.
+        let keep_idle = matches!(self.host, Some(Host::Core)) || (self.host.is_none() && self.orca_pane);
         let program_status = keep_idle || (self.host.is_none() && named("ghostty"));
         Capabilities {
             progress,

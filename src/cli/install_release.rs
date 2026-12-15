@@ -13,7 +13,10 @@ pub(crate) async fn run(assets: PathBuf, agent_version: String, source_binary: O
     let label = assets.display().to_string();
     // Verification and staging are blocking filesystem work that must not run on a runtime thread.
     let outcome = tokio::task::spawn_blocking(move || {
-        crate::update::install_release_from_directory(&assets, &agent_version, source_binary.as_deref())
+        let installed =
+            crate::update::install_release_from_directory(&assets, &agent_version, source_binary.as_deref())?;
+        super::paseo_plugin::register_after_install();
+        Ok::<_, anyhow::Error>(installed)
     })
     .await?;
     let installed =

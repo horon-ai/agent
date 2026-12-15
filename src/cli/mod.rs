@@ -17,6 +17,8 @@ pub mod mcp;
 mod memory_migrate;
 pub mod output;
 pub mod packages;
+#[path = "../../packages/paseo-plugin/mod.rs"]
+mod paseo_plugin;
 pub mod proctitle;
 pub mod provider_init;
 pub mod rpc;

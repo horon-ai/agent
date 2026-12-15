@@ -67,7 +67,7 @@ impl Fixture {
 }
 
 #[test]
-fn herdr_status_is_a_host_default_below_explicit_settings() {
+fn terminal_status_is_a_host_default_below_explicit_settings() {
     let fixture = Fixture::new();
     let sources = fixture.sources();
     let enabled = |vars: &[(&str, &str)]| {
@@ -81,6 +81,12 @@ fn herdr_status_is_a_host_default_below_explicit_settings() {
         ("HERDR_PANE_ID", "w1:p1"),
         ("HERDR_SOCKET_PATH", "socket"),
     ];
+    let orca = ("ORCA_PANE_KEY", "pane-fixture");
+    assert!(enabled(&[orca]));
+    assert!(!enabled(&[("ORCA_PANE_KEY", " ")]));
+    assert!(!enabled(&[("TERM_PROGRAM", "Orca")]));
+    assert!(!enabled(&[orca, ("TERM", "dumb")]));
+    assert!(!enabled(&[orca, ("HORON_TUI_TERMINAL_PROGRAM_STATUS", "false")]));
     assert!(enabled(&[core]));
     assert!(enabled(&pane));
     assert!(!enabled(&pane[..2]));
@@ -91,6 +97,7 @@ fn herdr_status_is_a_host_default_below_explicit_settings() {
     fixture.write(&fixture.global(), "[terminal]\nprogram_status = false\n");
     assert!(!enabled(&[core]));
     assert!(!enabled(&pane));
+    assert!(!enabled(&[orca]));
     assert!(enabled(&[core, ("HORON_TUI_TERMINAL_PROGRAM_STATUS", "true")]));
 }
 
