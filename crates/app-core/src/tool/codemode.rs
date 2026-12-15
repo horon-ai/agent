@@ -1,7 +1,7 @@
-//! Opt-in `codemode` tool: run model-written JavaScript in an embedded QuickJS
+//! The `codemode` tool: run model-written JavaScript in an embedded QuickJS
 //! sandbox that can call any tool available to the session.
 //!
-//! Enabled with `[tools] codemode = true` (or `HORON_AGENT_CODEMODE=1`). See
+//! On by default on supported builds; disable with `[tools] codemode = false`. See
 //! `horon-agent-codemode` for the sandbox itself. This module is the harness side:
 //! it lists the session's tools, routes calls through [`Registry::execute`]
 //! (so session policy, hooks, and MCP routing all apply), and persists the
@@ -12,6 +12,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use horon_agent_codemode::{Host, Limits, ToolInfo};
+use horon_agent_tool_types::ToolVerdict;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
@@ -23,8 +24,9 @@ use std::time::Duration;
 /// `batch` (pointless inside a script that already has `Promise.all`).
 const EXCLUDED: &[&str] = &["codemode", "batch"];
 
-/// Maximum characters of the final report returned to the model.
-const MAX_REPORT_CHARS: usize = 60_000;
+/// Leave room for the result and summary even when a script logs heavily.
+const MAX_REPORT_BYTES: usize = super::artifacts::GENERIC_CONDENSE_BUDGET_BYTES;
+const MAX_CONSOLE_BYTES: usize = 8 * 1024;
 
 const DESCRIPTION: &str = r#"Run a sandboxed JavaScript program that calls other tools. It can call any of your other tools, including MCP tools. Use it to chain, loop over, filter, or parallelize many tool calls in one step, so intermediate results never enter the conversation. Only what you `return` (plus console output) comes back.
 
@@ -106,7 +108,7 @@ fn call_failed(output: &ToolOutput) -> bool {
             .is_some_and(|code| code != 0)
 }
 
-/// Whether the opt-in codemode tool is enabled in config.
+/// Whether this build and config allow the codemode tool.
 pub(crate) fn enabled() -> bool {
     horon_agent_codemode::AVAILABLE && crate::config::config().tools.codemode
 }
@@ -159,64 +161,76 @@ fn save_store(session_id: &str, store: &Map<String, Value>) {
     }
 }
 
-fn truncate(mut text: String, max: usize) -> String {
-    let Some((byte_idx, _)) = text.char_indices().nth(max) else {
-        return text;
-    };
-    text.truncate(byte_idx);
-    text.push_str("\n...(truncated; return a smaller value or store() the rest)");
-    text
+fn append_with_limit(out: &mut String, text: &str, cap: usize, marker: &str) {
+    if text.len() <= cap {
+        out.push_str(text);
+        return;
+    }
+    let cutoff = text.floor_char_boundary(cap.saturating_sub(marker.len()));
+    out.push_str(&text[..cutoff]);
+    out.push_str(marker);
 }
 
 pub(crate) fn render_report(out: &horon_agent_codemode::RunOutput) -> String {
-    let mut report = String::new();
-    if !out.logs.is_empty() {
-        report.push_str("console:\n");
-        for line in &out.logs {
-            report.push_str(line);
-            report.push('\n');
-        }
-        if out.logs_truncated {
-            report.push_str("...(console output truncated)\n");
-        }
-        report.push('\n');
-    }
-    match (&out.error, &out.result) {
-        (Some(err), _) => {
-            report.push_str("error: ");
-            report.push_str(err);
-            report.push('\n');
-        }
-        (None, Some(value)) => {
-            report.push_str("result:\n");
-            match value {
-                Value::String(s) => report.push_str(s),
-                other => match serde_json::to_string_pretty(other) {
-                    Ok(pretty) => report.push_str(&pretty),
-                    Err(_) => report.push_str(&other.to_string()),
-                },
-            }
-            report.push('\n');
-        }
-        (None, None) => report.push_str("result: undefined\n"),
-    }
-    report.push_str(&format!(
+    let mut footer = format!(
         "\n[{} tool call{}, {:.1}s",
         out.tool_calls,
         if out.tool_calls == 1 { "" } else { "s" },
         out.elapsed.as_secs_f64()
-    ));
+    );
     if !out.store.is_empty() {
-        report.push_str(", stored: ");
+        footer.push_str(", stored: ");
         for (index, key) in out.store.keys().take(20).enumerate() {
             if index > 0 {
-                report.push_str(", ");
+                footer.push_str(", ");
             }
-            report.push_str(key);
+            append_with_limit(&mut footer, key, 64, "…");
         }
     }
-    report.push(']');
-    truncate(report, MAX_REPORT_CHARS)
+    footer.push(']');
+
+    let mut report = String::new();
+    if !out.logs.is_empty() || out.logs_truncated {
+        report.push_str("console:\n");
+        const CONSOLE_CUT: &str = "...(console output truncated)\n";
+        let mut remaining = MAX_CONSOLE_BYTES - CONSOLE_CUT.len();
+        let mut truncated = out.logs_truncated;
+        for line in &out.logs {
+            if line.len() >= remaining {
+                append_with_limit(&mut report, line, remaining, "");
+                report.push('\n');
+                truncated = true;
+                break;
+            }
+            report.push_str(line);
+            report.push('\n');
+            remaining -= line.len() + 1;
+        }
+        if truncated {
+            report.push_str(CONSOLE_CUT);
+        }
+        report.push('\n');
+    }
+    let (label, body) = match (&out.error, &out.result) {
+        (Some(err), _) => ("error: ", std::borrow::Cow::Borrowed(err.as_str())),
+        (None, Some(Value::String(text))) => ("result:\n", std::borrow::Cow::Borrowed(text.as_str())),
+        (None, Some(value)) => (
+            "result:\n",
+            std::borrow::Cow::Owned(serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())),
+        ),
+        (None, None) => ("result: ", std::borrow::Cow::Borrowed("undefined")),
+    };
+    report.push_str(label);
+    let budget = MAX_REPORT_BYTES.saturating_sub(report.len() + footer.len() + 1);
+    append_with_limit(
+        &mut report,
+        &body,
+        budget,
+        "\n...(truncated; return a smaller value or store() the rest)",
+    );
+    report.push('\n');
+    report.push_str(&footer);
+    report
 }
 
 #[async_trait]
@@ -291,11 +305,18 @@ impl Tool for CodemodeTool {
             // Nothing happened: surface as a tool error so the model retries.
             anyhow::bail!("{report}");
         }
-        Ok(ToolOutput::new(report).with_title(format!(
+        let output = ToolOutput::new(report).with_title(format!(
             "codemode: {} call{}",
             out.tool_calls,
             if out.tool_calls == 1 { "" } else { "s" }
-        )))
+        ));
+        // Preserve logs and the call count, but do not advertise an uncaught
+        // error as success after a script has already called another tool.
+        if out.error.is_some() {
+            Ok(output.with_verdict(ToolVerdict::Failed))
+        } else {
+            Ok(output)
+        }
     }
 }
 

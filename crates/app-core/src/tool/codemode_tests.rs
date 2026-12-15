@@ -285,3 +285,45 @@ fn report_renders_strings_raw_and_lists_store_keys() {
     assert!(report.contains("[1 tool call, "), "{report}");
     assert!(report.contains("stored: k]"), "{report}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uncaught_failure_after_a_call_keeps_diagnostics_and_a_failed_verdict() {
+    let registry = registry().await;
+    let out = registry.execute(
+        "codemode",
+        json!({
+            "code": "await tools.lookup({id: 1}); console.log('한글'.repeat(19000)); throw Error('keep this error');"
+        }),
+        ctx("codemode-noisy-failure"),
+    ).await.expect("keep diagnostic output after dispatch");
+    assert_eq!(out.verdict, Some(ToolVerdict::Failed));
+    assert!(out.output.contains("console output truncated"));
+    assert!(out.output.contains("keep this error"));
+    assert!(out.output.contains("[1 tool call,"));
+    assert!(out.output.len() <= MAX_REPORT_BYTES);
+}
+
+#[test]
+fn utf8_report_keeps_the_result_and_call_summary_after_console_truncation() {
+    let out = horon_agent_codemode::RunOutput {
+        logs: vec!["한글".repeat(12_000)],
+        result: Some(json!({"count": 17})),
+        tool_calls: 17,
+        ..Default::default()
+    };
+    let report = render_report(&out);
+    assert!(report.contains("console output truncated"));
+    assert!(report.contains("\"count\": 17"));
+    assert!(report.contains("[17 tool calls,"));
+    assert!(report.len() <= MAX_REPORT_BYTES);
+
+    let large = horon_agent_codemode::RunOutput {
+        result: Some(Value::String("한글".repeat(20_000))),
+        tool_calls: 2,
+        ..Default::default()
+    };
+    let report = render_report(&large);
+    assert!(report.contains("return a smaller value"));
+    assert!(report.contains("[2 tool calls,"));
+    assert!(report.len() <= MAX_REPORT_BYTES);
+}

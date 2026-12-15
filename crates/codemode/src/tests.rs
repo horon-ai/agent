@@ -299,3 +299,33 @@ fn decode_tool_output_parses_json_only_when_structured() {
     assert_eq!(decode_tool_output("plain"), json!("plain"));
     assert_eq!(decode_tool_output("{not json}"), json!("{not json}"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_call_budget_counts_only_valid_dispatched_calls() {
+    let limits = Limits {
+        max_tool_calls: 1,
+        ..Limits::default()
+    };
+    let out = exec_with(
+        r#"
+        let invalid, capped;
+        try { await tools.echo([]); } catch (e) { invalid = e.message; }
+        const valid = await tools.echo({ id: 1 });
+        try { await tools.echo({ id: 2 }); } catch (e) { capped = e.message; }
+        return { invalid, valid, capped };
+        "#,
+        Map::new(),
+        limits,
+    )
+    .await;
+    assert_eq!(out.error, None);
+    assert_eq!(out.tool_calls, 1);
+    assert_eq!(
+        out.result,
+        Some(json!({
+            "invalid": "echo: tool arguments must be an object",
+            "valid": { "echo": { "id": 1 } },
+            "capped": "echo: tool call limit reached (1 per run)"
+        }))
+    );
+}

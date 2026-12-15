@@ -355,6 +355,20 @@ The Codex envelope (`*** Begin Patch`) is preflighted the same way (`crates/app-
 
 The crate never reads the file system, so it cannot detect outside changes by itself. Detection happens when the caller compares current bytes with the recorded state through `BlobId::of`. History never leaves the process and is not shared with another process or a restarted session.
 
+## JavaScript Code Mode
+
+Choose `codemode` for several related tool calls when the model only needs a summary, a selection, or a derived value. Choose a direct tool for one straightforward operation. Choose [Python Eval](#eval) for Python-specific computation or a reusable Python kernel, not as a substitute for the QuickJS execution boundary.
+
+`codemode` is enabled by default on builds with QuickJS (not FreeBSD). `[tools] codemode = false` removes it. If the session lists it as discoverable, use `toolbox describe` and `toolbox run`. The input has a `code` field containing the body of an async JavaScript function.
+
+1. Use `listTools("read")` to find names; use `describeTool(name)` for the exact input schema. Discovery respects the available tool catalog and the same session's policy also applies on each dispatch.
+2. Call a tool with `await tools.read({ file_path: "README.md", limit: 20 })` or with `await callTool(name, args)`. Use `Promise.all` for independent reads, and proceed sequentially when one call depends on the outcome of another. A failed call throws; handle expected errors in the script.
+3. Return the smallest result needed for the next model turn. Avoid logging complete tool results. `store` and `load` let later calls in the same session reuse JSON values; do not use them for secrets.
+
+The sandbox has no direct filesystem, network, or process APIs. Subcalls use the normal tool dispatcher and do not bypass the approval policy. An uncaught script error is reported as a failure even if it follows earlier actions; those actions are not rolled back. Check what happened before retrying a script that could change state.
+
+The runtime allows 64 MiB of QuickJS heap, 300 seconds including tool calls, and at most 2,000 dispatched calls per run. The inline report is capped at 48 KiB, with up to 8 KiB for the console section so that chatty scripts cannot hide results, errors, or the call summary. Larger results can be reduced in the script before returning them.
+
 ## `eval`
 
 `eval` runs one Python cell in a child process. A session reuses its Python state while the kernel is alive and the working directory stays the same. Python 3.10 or later must be available on an absolute `PATH` entry outside the session working directory.

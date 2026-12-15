@@ -226,6 +226,7 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
   `swarm` off unless its `enabled` list names them. `horon-agent acp` is the
   exception to the default: with no explicit profile it applies
   `[acp] tool_profile`, which is `acp`.
+- For scripted tool orchestration and result/approval semantics, read [Code Mode](packages/docs-site/reference/runtime/tools.mdx#javascript-code-mode). Use `codemode` for related tool calls and Python `eval` for Python-specific computation; their permission boundaries differ.
 
 ## Repository layout and crate boundaries
 

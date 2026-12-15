@@ -207,7 +207,6 @@
       "tool::bg::tests",
       "tool::client_bridge::tests",
       "tool::client_fs::tests",
-      "tool::codemode::codemode_tests",
       "tool::communicate::tests",
       "tool::communicate::tests::credential_failures",
       "tool::communicate::transport::tests",

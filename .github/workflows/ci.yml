@@ -2263,6 +2263,12 @@ jobs:
             --timeout 600 --min-passed 4 \
             -- translate::cancellable_work_tests --nocapture
 
+      - name: Run Code Mode runtime and tool tests
+        shell: bash
+        run: |
+          python3 .github/scripts/run_with_timeout.py 300 "$(rustup which cargo)" test --locked --target ${{ matrix.target }} -p horon-agent-codemode --lib
+          python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core --timeout 600 --min-passed 2 -- tool::codemode::codemode_tests:: --nocapture
+
       - name: Run checkpoint tool cohort
         shell: bash
         # `horon-agent-app-core` lib tests only run through filters, so the

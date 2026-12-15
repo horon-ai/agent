@@ -4,8 +4,9 @@
 use super::{Host, Limits, RunOutput, ToolInfo};
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, Function, Promise, Value as JsValue, prelude::Async};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const PRELUDE: &str = r#"
@@ -56,6 +57,8 @@ struct Shared {
     host: Arc<dyn Host>,
     outer: tokio::runtime::Handle,
     tools: Vec<ToolInfo>,
+    tool_index: HashMap<String, usize>,
+    tool_list_json: OnceLock<String>,
     store: Mutex<Map<String, Value>>,
     logs: Mutex<(Vec<String>, usize, bool)>,
     calls: AtomicUsize,
@@ -75,7 +78,7 @@ impl Shared {
         } else {
             format!("[{level}] {line}")
         };
-        if *bytes + line.len() > self.limits.max_log_bytes {
+        if *bytes + line.len() + 1 > self.limits.max_log_bytes {
             *truncated = true;
             return;
         }
@@ -101,10 +104,18 @@ pub(crate) async fn run(
 ) -> RunOutput {
     let cancelled = Arc::new(AtomicBool::new(false));
     let _guard = CancelOnDrop(cancelled.clone());
+    // Keep the ordered catalog for discovery; exact lookups no longer scan it
+    // on each script call. Keep the first entry if a host supplies duplicates.
+    let mut tool_index = HashMap::with_capacity(tools.len());
+    for (index, tool) in tools.iter().enumerate() {
+        tool_index.entry(tool.name.clone()).or_insert(index);
+    }
     let shared = Arc::new(Shared {
         host,
         outer: tokio::runtime::Handle::current(),
         tools,
+        tool_index,
+        tool_list_json: OnceLock::new(),
         store: Mutex::new(store),
         logs: Mutex::new((Vec::new(), 0, false)),
         calls: AtomicUsize::new(0),
@@ -244,12 +255,16 @@ fn install_globals<'js>(ctx: &rquickjs::Ctx<'js>, shared: &Arc<Shared>) -> rquic
     globals.set(
         "__listTools",
         Function::new(ctx.clone(), move || -> String {
-            let list: Vec<Value> = s
-                .tools
-                .iter()
-                .map(|t| json!({ "name": t.name, "description": first_line(&t.description) }))
-                .collect();
-            Value::Array(list).to_string()
+            s.tool_list_json
+                .get_or_init(|| {
+                    let list: Vec<Value> = s
+                        .tools
+                        .iter()
+                        .map(|t| json!({ "name": t.name, "description": first_line(&t.description) }))
+                        .collect();
+                    Value::Array(list).to_string()
+                })
+                .clone()
         })?,
     )?;
 
@@ -257,7 +272,7 @@ fn install_globals<'js>(ctx: &rquickjs::Ctx<'js>, shared: &Arc<Shared>) -> rquic
     globals.set(
         "__hasTool",
         Function::new(ctx.clone(), move |name: String| -> bool {
-            s.tools.iter().any(|t| t.name == name)
+            s.tool_index.contains_key(&name)
         })?,
     )?;
 
@@ -265,9 +280,9 @@ fn install_globals<'js>(ctx: &rquickjs::Ctx<'js>, shared: &Arc<Shared>) -> rquic
     globals.set(
         "__describeTool",
         Function::new(ctx.clone(), move |name: String| -> String {
-            s.tools
-                .iter()
-                .find(|t| t.name == name)
+            s.tool_index
+                .get(&name)
+                .map(|index| &s.tools[*index])
                 .map(|t| {
                     json!({
                         "name": t.name,
@@ -341,7 +356,7 @@ async fn call_tool(shared: &Arc<Shared>, name: String, raw_args: String) -> Stri
     if shared.cancelled.load(Ordering::Relaxed) {
         return envelope(Err("cancelled".into()));
     }
-    if !shared.tools.iter().any(|t| t.name == name) {
+    if !shared.tool_index.contains_key(&name) {
         let mut hint = String::new();
         let lower = name.to_lowercase();
         let similar: Vec<&str> = shared
@@ -358,18 +373,24 @@ async fn call_tool(shared: &Arc<Shared>, name: String, raw_args: String) -> Stri
             "unknown tool '{name}'.{hint} Use listTools() to see available tools."
         )));
     }
-    let count = shared.calls.fetch_add(1, Ordering::SeqCst) + 1;
-    if count > shared.limits.max_tool_calls {
+    let args: Value = match serde_json::from_str(&raw_args) {
+        Ok(Value::Null) => Value::Object(Map::new()),
+        Ok(value @ Value::Object(_)) => value,
+        Ok(_) => return envelope(Err("tool arguments must be an object".into())),
+        Err(err) => return envelope(Err(format!("arguments are not JSON: {err}"))),
+    };
+    if shared
+        .calls
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            (count < shared.limits.max_tool_calls).then(|| count + 1)
+        })
+        .is_err()
+    {
         return envelope(Err(format!(
             "tool call limit reached ({} per run)",
             shared.limits.max_tool_calls
         )));
     }
-    let args: Value = match serde_json::from_str(&raw_args) {
-        Ok(Value::Null) => Value::Object(Map::new()),
-        Ok(value) => value,
-        Err(err) => return envelope(Err(format!("arguments are not JSON: {err}"))),
-    };
     let fut = shared.host.call_tool(name, args);
     // Abort the host call if the script is torn down (timeout or cancel)
     // while this call is still in flight.
