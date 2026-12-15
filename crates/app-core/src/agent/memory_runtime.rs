@@ -656,6 +656,36 @@ impl Agent {
                     "Memory extraction scheduled, not yet completed.".to_string(),
                 ));
             }
+            Some("config") => {
+                let [_, action, key, value] = args else {
+                    bail!("Usage: /memory config set <key> <value>");
+                };
+                if action != "set" {
+                    bail!("Usage: /memory config set <key> <value>");
+                }
+                let was_autolearn = crate::config::config().autolearn.enabled;
+                crate::memory_settings::save(key, value)?;
+                let row = crate::effective_settings::effective_settings()
+                    .into_iter()
+                    .find(|row| row.key == *key)
+                    .ok_or_else(|| anyhow::anyhow!("Saved {key}, but could not read the effective value"))?;
+                if key == "autolearn.enabled" && was_autolearn != crate::config::config().autolearn.enabled {
+                    self.sync_memory_backend_tools().await;
+                }
+                let source = match row.source {
+                    crate::effective_settings::EffectiveSource::Default => "default",
+                    crate::effective_settings::EffectiveSource::File => "file",
+                    crate::effective_settings::EffectiveSource::Env => "env",
+                    crate::effective_settings::EffectiveSource::Cli => "cli",
+                };
+                return Ok((
+                    json!({"key": key, "saved": value, "effective": row.value, "source": source, "origin": row.origin}),
+                    format!(
+                        "Saved {key} = {value} to config.toml. Effective value: {} ({source}). In-flight work is not restarted.",
+                        row.value
+                    ),
+                ));
+            }
             Some("backend") => {
                 let rest = &args[1..];
                 if rest.is_empty() {

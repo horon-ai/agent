@@ -419,6 +419,11 @@ fn run_worker(
                         Command::NewSession { .. } | Command::Attach(_) | Command::Fork(_)
                     );
                     let applies_preset = matches!(&command, Command::Runtime { command: horon_agent_sdk::RuntimeCommand::ModelPreset, arguments } if arguments.first().is_some_and(|action| action == "apply"));
+                    let sets_memory = matches!(
+                        &command,
+                        Command::Runtime { command: horon_agent_sdk::RuntimeCommand::Memory, arguments }
+                            if matches!(arguments.as_slice(), [a, b, ..] if (a == "config" && b == "set") || (a == "backend" && b == "global"))
+                    );
                     let mut delete_left = match &command {
                         Command::NewSession { delete, .. } => delete.clone(),
                         _ => None,
@@ -518,12 +523,26 @@ fn run_worker(
                                 usage_model = session.model.clone();
                                 working_dir = dir.clone();
                             }
+                            let incoming = if sets_memory {
+                                match incoming {
+                                    Incoming::Info(text) => Incoming::MemorySettingsNotice(text),
+                                    other => other,
+                                }
+                            } else {
+                                incoming
+                            };
                             if events.send(incoming).is_err() {
                                 return;
                             }
                             if applies_preset
                                 && let Ok(Some(info)) = runtime::read(&client, &session_id)
                                 && events.send(info).is_err()
+                            {
+                                return;
+                            }
+                            if sets_memory
+                                && let Ok(Some(settings)) = daemon_settings::read(&client, &session_id)
+                                && events.send(settings).is_err()
                             {
                                 return;
                             }
@@ -560,6 +579,7 @@ fn run_worker(
                             let message = format!("{description}: {error}");
                             let failure = match sent_text {
                                 Some(text) => Incoming::SendFailed { text, message, lost },
+                                None if sets_memory => Incoming::MemorySettingsNotice(message),
                                 None => Incoming::RequestFailed(message),
                             };
                             if events.send(failure).is_err() {

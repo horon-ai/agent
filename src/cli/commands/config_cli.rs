@@ -113,6 +113,19 @@ fn set(key: &str, value: &str) -> Result<()> {
             }
             Ok(())
         }
+        key if crate::memory_settings::spec(key).is_some() => {
+            crate::memory_settings::save(key, value)?;
+            let effective = effective_settings()
+                .into_iter()
+                .find(|row| row.key == key)
+                .ok_or_else(|| anyhow::anyhow!("Saved {key}, but could not read the effective value"))?;
+            println!(
+                "{key}\tsaved={value}\teffective={}\tsource={}",
+                effective.value,
+                source_name(effective.source)
+            );
+            Ok(())
+        }
         _ => anyhow::bail!("Setting '{key}' is not writable via `config set`; edit config.toml directly."),
     }
 }

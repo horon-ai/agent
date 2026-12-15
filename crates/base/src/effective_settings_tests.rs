@@ -23,6 +23,7 @@ fn file_layer(text: &str) -> FileLayer {
         path: "/home/u/config.toml".into(),
         config: toml::from_str(text).expect("the fixture loads as config"),
         document: toml::from_str(text).expect("the fixture parses as toml"),
+        overlays: Vec::new(),
     }
 }
 
@@ -253,10 +254,20 @@ fn a_config_file_that_does_not_parse_supplies_no_layer() {
 fn the_report_holds_only_allow_listed_keys() {
     let rows = report(&distinctive_config(), None, no_env, no_launch);
     let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
-    let allowed: Vec<&str> = SPECS.iter().map(|spec| spec.key).collect();
+    let allowed: Vec<&str> = SPECS
+        .iter()
+        .map(|spec| spec.key)
+        .chain(crate::memory_settings::MEMORY_SETTINGS.iter().map(|spec| spec.key))
+        .collect();
     assert_eq!(keys, allowed, "the report is the allow-list, in its order");
     for forbidden in [
         "provider.api_key_env",
+        "hindsight.api_url",
+        "hindsight.api_token",
+        "hindsight.project_ids",
+        "mnemopi.db_path",
+        "mnemopi.embedding_api_key",
+        "mnemopi.llm_api_key",
         "providers",
         "stream_rules",
         "hooks",
@@ -320,4 +331,48 @@ fn language_reports_auto_detected_default_and_explicit_file_or_env_sources() {
     assert_eq!(row.value, "es");
     assert_eq!(row.source, EffectiveSource::Env);
     assert_eq!(row.origin.as_deref(), Some("HORON_AGENT_LANGUAGE"));
+}
+
+#[test]
+fn memory_tuning_reports_an_environment_override_instead_of_the_saved_alias() {
+    let file = file_layer("[mnemopi]\nrecallLimit = 16\n");
+    let mut config = Config::default();
+    config.mnemopi.recall_limit = 16;
+    let rows = report(&config, Some(&file), no_env, no_launch);
+    let value = pick(&rows, "mnemopi.recall_limit");
+    assert_eq!(value.value, "16");
+    assert_eq!(value.source, EffectiveSource::File);
+
+    config.mnemopi.recall_limit = 12;
+    let rows = report(
+        &config,
+        Some(&file),
+        |key| (key == "MNEMOPI_RECALL_LIMIT").then(|| "12".into()),
+        no_launch,
+    );
+    let value = pick(&rows, "mnemopi.recall_limit");
+    assert_eq!(value.value, "12");
+    assert_eq!(value.source, EffectiveSource::Env);
+    assert_eq!(value.origin.as_deref(), Some("MNEMOPI_RECALL_LIMIT"));
+    assert!(rows.iter().all(|row| row.key != "hindsight.api_token"));
+}
+
+#[test]
+fn memory_tuning_reports_the_winning_overlay_path() {
+    let mut file = file_layer("[mnemopi]\nrecall_limit = 19\n");
+    file.overlays = vec![
+        (
+            "/tmp/first.toml".into(),
+            toml::from_str("[mnemopi]\nrecall_limit = 11").unwrap(),
+        ),
+        (
+            "/tmp/last.toml".into(),
+            toml::from_str("[mnemopi]\nrecall_limit = 19").unwrap(),
+        ),
+    ];
+    let rows = report(&file.config, Some(&file), no_env, no_launch);
+    let value = pick(&rows, "mnemopi.recall_limit");
+    assert_eq!(value.value, "19");
+    assert_eq!(value.source, EffectiveSource::File);
+    assert_eq!(value.origin.as_deref(), Some("/tmp/last.toml"));
 }

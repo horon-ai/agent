@@ -279,8 +279,6 @@ impl Config {
 
     /// Persist `[memory] backend = "<kind>"` in `config.toml`, preserving other sections.
     pub fn set_memory_backend(kind: Option<MemoryBackendKind>) -> anyhow::Result<()> {
-        let mut config = Self::load_for_update()?;
-        config.memory.backend = kind;
-        config.save()
+        crate::memory_settings::save_backend(kind)
     }
 }

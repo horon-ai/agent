@@ -66,6 +66,7 @@ impl IsolatedEnv {
             "OMP_MEMORY_BACKEND",
             "HORON_AGENT_PROTOCOL_MODE",
             "MNEMOPI_NO_EMBEDDINGS",
+            "MNEMOPI_RECALL_LIMIT",
             "HORON_AGENT_WORKSPACE_TRUST",
         ];
         let saved: Vec<_> = keys.into_iter().map(|k| (k, std::env::var_os(k))).collect();
@@ -789,4 +790,80 @@ async fn memory_off_on_and_project_moves_are_recorded_as_session_epochs() {
     let resumed_session = Session::load(&session_id).expect("reload restored session");
     assert_eq!(resumed_session.working_dir_epochs().len(), 2, "{resumed_session:?}");
     assert_eq!(resumed_session.memory_off_ranges().len(), 1, "{resumed_session:?}");
+}
+
+#[tokio::test]
+async fn runtime_memory_config_saves_but_does_not_override_environment_or_change_backend() {
+    let env = IsolatedEnv::new(&[("MNEMOPI_RECALL_LIMIT", Some("12"))]);
+    let config = "[memory]\nbackend = \"off\"\n[mnemopi]\nrecallLimit = 8 # keep\n";
+    env.write_config(config);
+    let work = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = new_agent(provider, registry, work.path(), None);
+    let args = |key: &str, value: &str| ["config", "set", key, value].map(String::from);
+
+    let (data, _) = agent
+        .handle_memory_command(&args("mnemopi.recall_limit", "17"))
+        .await
+        .unwrap();
+    assert_eq!(data["saved"], "17");
+    assert_eq!(data["effective"], "12");
+    assert_eq!(data["source"], "env");
+    assert_eq!(agent.effective_memory_backend(), MemoryBackendKind::Off);
+
+    let path = env._dir.path().join("config.toml");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(saved, config.replace("recallLimit = 8", "recallLimit = 17"));
+    assert!(
+        agent
+            .handle_memory_command(&args("mnemopi.recall_limit", "201"))
+            .await
+            .is_err()
+    );
+    assert!(
+        agent
+            .handle_memory_command(&args("hindsight.api_token", "not-a-token"))
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+
+    horon_agent_app_core::env::remove_var("MNEMOPI_RECALL_LIMIT");
+    Config::invalidate_cache();
+    assert_eq!(Config::load_strict().unwrap().mnemopi.recall_limit, 17);
+}
+
+#[tokio::test]
+async fn runtime_memory_config_refuses_alias_collision_without_copying_overlays() {
+    struct ClearOverlay;
+    impl Drop for ClearOverlay {
+        fn drop(&mut self) {
+            Config::set_run_overlays(&[]).expect("clear test overlays");
+        }
+    }
+    let env = IsolatedEnv::new(&[("MNEMOPI_RECALL_LIMIT", None)]);
+    let original = "# Preserve this comment\n[memory]\nbackend = \"off\"\n";
+    env.write_config(original);
+    let overlay = env._dir.path().join("overlay.toml");
+    std::fs::write(&overlay, "[mnemopi]\nrecallLimit = 12\n").unwrap();
+    Config::set_run_overlays(&[overlay]).unwrap();
+    let _clear = ClearOverlay;
+    let work = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = new_agent(provider, registry, work.path(), None);
+
+    let attempt = agent
+        .handle_memory_command(&["config", "set", "mnemopi.recall_limit", "17"].map(String::from))
+        .await;
+    assert!(attempt.is_err());
+    let path = env._dir.path().join("config.toml");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+
+    Config::set_memory_backend(Some(MemoryBackendKind::Local)).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(saved, original.replace("off", "local"));
+    assert!(!saved.contains("recallLimit"));
+    assert_eq!(Config::load_strict().unwrap().mnemopi.recall_limit, 12);
 }

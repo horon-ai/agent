@@ -189,13 +189,6 @@ const SPECS: &[Spec] = &[
         value: |config| config.effective_memory_backend(false, true, None).as_str().to_string(),
     },
     Spec {
-        key: "sharpshooter.interval_minutes",
-        label: "Sharpshooter interval (min)",
-        env: None,
-        file_value: uint64,
-        value: |config| config.sharpshooter.effective_interval_minutes().to_string(),
-    },
-    Spec {
         key: "mnemopi.scoping",
         label: "Mnemopi scoping",
         env: Some(("MNEMOPI_SCOPING", valid_mnemopi_scoping)),
@@ -208,13 +201,6 @@ const SPECS: &[Spec] = &[
         env: Some(("HINDSIGHT_SCOPING", valid_hindsight_scoping)),
         file_value: hindsight_scoping,
         value: |config| config.hindsight.scoping.as_str().to_string(),
-    },
-    Spec {
-        key: "autolearn.enabled",
-        label: "Autolearn enabled",
-        env: Some(("HORON_AGENT_AUTOLEARN_ENABLED", valid_bool_env)),
-        file_value: boolean,
-        value: |config| config.autolearn.enabled.to_string(),
     },
 ];
 
@@ -310,6 +296,42 @@ fn report(
                 origin,
             }
         })
+        .chain(crate::memory_settings::MEMORY_SETTINGS.iter().map(|spec| {
+            let value = spec.value(config);
+            let (source, origin) = if !spec.env.is_empty() {
+                match launch(spec.env) {
+                    Some(LaunchOrigin::Flag(flag)) => Some((EffectiveSource::Cli, Some(flag.to_string()))),
+                    Some(LaunchOrigin::Default) => None,
+                    None if env(spec.env).is_some_and(|raw| spec.env_supplies(&raw)) => {
+                        Some((EffectiveSource::Env, Some(spec.env.to_string())))
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            }
+            .or_else(|| {
+                let file = file?;
+                (spec.file_has(&file.document) && spec.value(&file.config) == value).then(|| {
+                    let origin = file
+                        .overlays
+                        .iter()
+                        .rev()
+                        .find(|(_, layer)| spec.file_has(layer))
+                        .map(|(path, _)| path.as_path().display().to_string())
+                        .unwrap_or_else(|| file.path.clone());
+                    (EffectiveSource::File, Some(origin))
+                })
+            })
+            .unwrap_or((EffectiveSource::Default, None));
+            EffectiveSettingRow {
+                key: spec.key.to_string(),
+                label: spec.label.to_string(),
+                value,
+                source,
+                origin,
+            }
+        }))
         .collect()
 }
 
@@ -352,6 +374,7 @@ struct FileLayer {
     /// in force.
     config: Config,
     document: toml::Value,
+    overlays: Vec<(std::path::PathBuf, toml::Value)>,
 }
 
 impl FileLayer {
@@ -374,6 +397,11 @@ impl FileLayer {
             path: path.display().to_string(),
             config,
             document,
+            overlays: Config::settings_overlay_layers()
+                .ok()?
+                .into_iter()
+                .map(|(path, table)| (path, toml::Value::Table(table)))
+                .collect(),
         })
     }
 
@@ -486,10 +514,6 @@ fn valid_mcp_mode(raw: &str) -> bool {
     McpToolsMode::parse(raw).is_some()
 }
 
-fn boolean(raw: &toml::Value) -> bool {
-    raw.as_bool().is_some()
-}
-
 fn memory_backend(raw: &toml::Value) -> bool {
     raw.as_str().and_then(MemoryBackendKind::parse).is_some()
 }
@@ -528,13 +552,6 @@ fn valid_timezone(raw: &str) -> bool {
 
 fn timezone_value(raw: &toml::Value) -> bool {
     raw.as_str().is_some_and(valid_timezone)
-}
-
-fn valid_bool_env(raw: &str) -> bool {
-    matches!(
-        raw.trim().to_ascii_lowercase().as_str(),
-        "1" | "true" | "yes" | "on" | "0" | "false" | "no" | "off"
-    )
 }
 
 #[cfg(test)]

@@ -193,6 +193,12 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             }
             Incoming::RetryRefused(message) => app.retry_refused(&message),
             Incoming::RequestFailed(message) => app.request_failed(&message),
+            Incoming::MemorySettingsNotice(message) => {
+                if let Some(overlay) = app.overlay.as_mut() {
+                    overlay.notice(message.clone());
+                }
+                app.transcript.push_notice(message);
+            }
             Incoming::SideStarted { id, session_id } => app.side_started(id, session_id),
             Incoming::SideAnswer { id, answer } => app.side_answer(id, answer),
             Incoming::SideProgress { id, line } => app.side_progress(id, line),

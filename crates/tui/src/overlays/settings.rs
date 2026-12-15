@@ -30,6 +30,7 @@ mod draw;
 pub use self::draw::{MIN_HEIGHT, MIN_WIDTH, draw, panel};
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -121,6 +122,8 @@ enum Mode {
     Browse,
     /// Typing the search line, which narrows the rows and edits no value.
     Search,
+    /// Reading the selected setting without entering an editor.
+    Details { top: Cell<usize> },
     /// Choosing from a closed list.
     Pick { choices: Vec<String>, index: usize },
     /// Editing one line of text.
@@ -142,9 +145,8 @@ pub struct SettingsOverlay {
     daemon: DaemonSettings,
     /// The selected row of the daemon tab, which is not a registry row.
     daemon_row: usize,
-    /// Daemon-owned keys the user confirmed, kept on screen until a fresh report
-    /// replaces them. The daemon's own report can lag the save it just accepted.
-    confirmed_daemon: Vec<&'static str>,
+    /// Latest daemon write result, shown inside the overlay.
+    pub(super) notice: Option<String>,
     themes_dir: PathBuf,
     theme_choices: Vec<String>,
     /// Active UI language used when rendering tabs, labels, descriptions and footers.
@@ -172,7 +174,7 @@ impl SettingsOverlay {
             query: String::new(),
             daemon: DaemonSettings::default(),
             daemon_row: 0,
-            confirmed_daemon: Vec::new(),
+            notice: None,
             themes_dir,
             theme_choices: Vec::new(),
             lang: Language::En,
@@ -206,14 +208,6 @@ impl SettingsOverlay {
     /// The selection and an open editor survive, so a reload while the overlay
     /// is open does not move the row the user is looking at.
     pub fn refresh(&mut self, settings: &Settings) {
-        // A confirmed daemon value outlives a client settings reload, which
-        // rebuilds this list but has no newer report to compare against.
-        let confirmed: Vec<(&'static str, SettingValue)> = self
-            .rows
-            .iter()
-            .filter(|row| self.confirmed_daemon.contains(&row.id))
-            .map(|row| (row.id, row.value.clone()))
-            .collect();
         self.rows.clear();
         self.rows.extend(settings::registry::REGISTRY.iter().map(|spec| Row {
             id: spec.id,
@@ -226,13 +220,8 @@ impl SettingsOverlay {
         }));
         let daemon_rows: Vec<Row> = settings::registry::DAEMON_EDITABLE
             .iter()
-            .map(|spec| {
-                let mut row = daemon_row(&self.daemon, spec);
-                if let Some((_, value)) = confirmed.iter().find(|(id, _)| *id == row.id) {
-                    row.value = value.clone();
-                }
-                row
-            })
+            .chain(settings::registry::BACKEND_CONTROLS.iter())
+            .map(|spec| daemon_row(&self.daemon, spec))
             .collect();
         self.rows.extend(daemon_rows);
         self.theme_choices = theme_choices(&self.themes_dir);
@@ -241,13 +230,19 @@ impl SettingsOverlay {
 
     /// Replace the daemon snapshot, keeping the selection where it was.
     pub fn set_daemon(&mut self, daemon: DaemonSettings) {
+        let key = self.selected_daemon().map(|row| row.key.clone());
         self.daemon = daemon;
-        self.daemon_row = 0;
-        self.confirmed_daemon.clear();
+        let retained = key
+            .as_ref()
+            .and_then(|key| self.daemon.rows().iter().position(|row| row.key == *key));
+        self.daemon_row = retained.unwrap_or_default();
+        if key.is_some() && retained.is_none() && matches!(self.mode, Mode::Details { .. }) {
+            self.mode = Mode::Browse;
+        }
         let daemon = &self.daemon;
         for row in &mut self.rows {
             if settings::registry::daemon_editable(row.id).is_some() {
-                (row.value, row.provenance) = daemon_value(daemon, row.id);
+                (row.value, row.provenance) = daemon_value(daemon, row.spec);
             }
         }
         if self.on_daemon_tab() && self.query.is_empty() {
@@ -255,21 +250,9 @@ impl SettingsOverlay {
         }
     }
 
-    /// Show the value a daemon change selected before the next report lands.
-    ///
-    /// The daemon saves the choice and the reply follows, but its own settings
-    /// report can lag the save, so the row keeps what the user picked until a
-    /// fresh report says otherwise.
-    pub fn note_daemon_change(&mut self, id: &str, value: &SettingValue) {
-        if let Some(row) = self.rows.iter_mut().find(|row| row.id == id)
-            && settings::registry::daemon_editable(row.id).is_some()
-        {
-            row.value = value.clone();
-            row.provenance = Provenance::Daemon;
-            if !self.confirmed_daemon.contains(&row.id) {
-                self.confirmed_daemon.push(row.id);
-            }
-        }
+    /// Show a daemon acknowledgement or refusal while Settings still owns the screen.
+    pub(crate) fn notice(&mut self, text: String) {
+        self.notice = Some(text);
     }
 
     /// The tabs: the registry's own, the editable daemon tab, then the read-only one.
@@ -334,7 +317,7 @@ impl SettingsOverlay {
     pub fn error(&self) -> Option<&str> {
         match &self.mode {
             Mode::Edit { error, .. } => error.as_deref(),
-            Mode::Browse | Mode::Search | Mode::Pick { .. } => None,
+            Mode::Browse | Mode::Search | Mode::Pick { .. } | Mode::Details { .. } => None,
         }
     }
 
@@ -342,7 +325,7 @@ impl SettingsOverlay {
     pub fn choices(&self) -> Option<&[String]> {
         match &self.mode {
             Mode::Pick { choices, .. } => Some(choices),
-            Mode::Browse | Mode::Search | Mode::Edit { .. } => None,
+            Mode::Browse | Mode::Search | Mode::Edit { .. } | Mode::Details { .. } => None,
         }
     }
 
@@ -350,7 +333,7 @@ impl SettingsOverlay {
     pub fn pick_index(&self) -> Option<usize> {
         match &self.mode {
             Mode::Pick { index, .. } => Some(*index),
-            Mode::Browse | Mode::Search | Mode::Edit { .. } => None,
+            Mode::Browse | Mode::Search | Mode::Edit { .. } | Mode::Details { .. } => None,
         }
     }
 
@@ -398,6 +381,19 @@ impl SettingsOverlay {
     /// Every key is consumed: the editor under the overlay must not receive a
     /// letter meant for a value or for the search line.
     pub fn on_key(&mut self, key: KeyEvent) -> Outcome {
+        if let Mode::Details { top } = &self.mode {
+            match key.code {
+                KeyCode::Esc | KeyCode::F(1) => self.mode = Mode::Browse,
+                KeyCode::Up => top.set(top.get().saturating_sub(1)),
+                KeyCode::Down => top.set(top.get().saturating_add(1)),
+                KeyCode::PageUp => top.set(top.get().saturating_sub(5)),
+                KeyCode::PageDown => top.set(top.get().saturating_add(5)),
+                KeyCode::Home => top.set(0),
+                KeyCode::End => top.set(usize::MAX),
+                _ => {}
+            }
+            return Outcome::Handled;
+        }
         match key.code {
             KeyCode::Esc => return self.escape(),
             KeyCode::Enter => return self.confirm(),
@@ -436,6 +432,12 @@ impl SettingsOverlay {
             }
         }
         match key.code {
+            KeyCode::F(1)
+                if matches!(self.mode, Mode::Browse)
+                    && (self.selected().is_some() || self.selected_daemon().is_some()) =>
+            {
+                self.mode = Mode::Details { top: Cell::new(0) };
+            }
             KeyCode::Up => self.step(-1),
             KeyCode::Down => self.step(1),
             // `tab` moves forward through the header and `shift+tab` back,
@@ -452,12 +454,10 @@ impl SettingsOverlay {
             {
                 self.mode = Mode::Search;
             }
-            // `r` asks for the daemon's report again, and only on its own tab:
-            // every other tab edits a local file, which `r` would have nothing
-            // to reread. A filter takes the screen off that tab, so it also
-            // takes `r` with it.
+            // Both daemon-owned tabs can ask for a fresh report; a filter
+            // stays in control until it is cleared.
             KeyCode::Char('r')
-                if self.on_daemon_tab()
+                if (self.on_daemon_tab() || self.tab_name() == Some(settings::registry::MEMORY_TAB))
                     && self.query.is_empty()
                     && matches!(self.mode, Mode::Browse)
                     && !key.modifiers.contains(KeyModifiers::CONTROL) =>
@@ -477,7 +477,7 @@ impl SettingsOverlay {
     /// half-typed query from taking the screen with it.
     fn escape(&mut self) -> Outcome {
         match self.mode {
-            Mode::Pick { .. } | Mode::Edit { .. } => {
+            Mode::Pick { .. } | Mode::Edit { .. } | Mode::Details { .. } => {
                 self.mode = Mode::Browse;
                 Outcome::Handled
             }
@@ -538,7 +538,7 @@ impl SettingsOverlay {
         let (length, position) = match &mut self.mode {
             Mode::Browse | Mode::Search => (self.tab_rows.len(), &mut self.row),
             Mode::Pick { choices, index } => (choices.len(), index),
-            Mode::Edit { .. } => return,
+            Mode::Edit { .. } | Mode::Details { .. } => return,
         };
         if length == 0 {
             *position = 0;
@@ -591,6 +591,10 @@ impl SettingsOverlay {
     /// hidden while it is open. A query outranks it, because the filter
     /// searches the registry's rows and none of the daemon's.
     fn rebuild_tab(&mut self) {
+        let pinned = matches!(self.mode, Mode::Pick { .. } | Mode::Edit { .. } | Mode::Details { .. })
+            .then(|| self.selected().map(|row| row.id))
+            .flatten();
+
         if self.on_daemon_tab() && self.query.is_empty() {
             self.tab_rows.clear();
             self.row = 0;
@@ -629,6 +633,13 @@ impl SettingsOverlay {
             0 => 0,
             length => self.row.min(length - 1),
         };
+        if let Some(id) = pinned {
+            if let Some(position) = self.tab_rows.iter().position(|&index| self.rows[index].id == id) {
+                self.row = position;
+            } else {
+                self.mode = Mode::Browse;
+            }
+        }
         self.follow_selection();
     }
 
@@ -668,8 +679,28 @@ impl SettingsOverlay {
         else {
             return Outcome::Handled;
         };
+        let tune = horon_agent_sdk::MEMORY_SETTINGS
+            .iter()
+            .find(|setting| setting.key == id);
+        if tune.is_some()
+            && (!self.daemon.rows().iter().any(|row| row.key == "mnemopi.recall_limit")
+                || !self.daemon.rows().iter().any(|row| row.key == id))
+        {
+            // interval and autolearn were also reported by read-only daemons.
+            // The first writable schema always includes this new-only key.
+            self.notice("This daemon does not support editing the selected memory setting.".into());
+            return Outcome::Handled;
+        }
         match self.mode.clone() {
             Mode::Browse => match spec.kind {
+                SettingKind::Bool if tune.is_some() => {
+                    let choices = vec!["false".to_string(), "true".to_string()];
+                    self.mode = Mode::Pick {
+                        index: usize::from(current == SettingValue::Bool(true)),
+                        choices,
+                    };
+                    Outcome::Handled
+                }
                 SettingKind::Bool => {
                     let value = SettingValue::Bool(!matches!(current, SettingValue::Bool(true)));
                     self.settle(id, spec, value)
@@ -697,6 +728,9 @@ impl SettingsOverlay {
                 }
             },
             Mode::Pick { choices, index } => match choices.get(index).cloned() {
+                Some(choice) if spec.kind == SettingKind::Bool => {
+                    self.settle(id, spec, SettingValue::Bool(choice == "true"))
+                }
                 Some(choice) => self.settle(id, spec, SettingValue::Str(choice)),
                 None => {
                     self.mode = Mode::Browse;
@@ -728,7 +762,7 @@ impl SettingsOverlay {
                 }
             }
             // Handled above, before a row is read at all.
-            Mode::Search => Outcome::Handled,
+            Mode::Search | Mode::Details { .. } => Outcome::Handled,
         }
     }
 
@@ -738,6 +772,21 @@ impl SettingsOverlay {
             self.mode = Mode::Edit {
                 buffer: raw_text(&value),
                 error: Some(format!("{} needs {}", spec.ui.label, spec.kind.label())),
+            };
+            return Outcome::Handled;
+        }
+        if settings::registry::daemon_editable(id).is_some() && self.selected().is_some_and(|row| row.value == value) {
+            self.mode = Mode::Browse;
+            return Outcome::Handled;
+        }
+        if let Some(setting) = horon_agent_sdk::MEMORY_SETTINGS
+            .iter()
+            .find(|setting| setting.key == id)
+            && let Err(error) = setting.validate(&raw_text(&value))
+        {
+            self.mode = Mode::Edit {
+                buffer: raw_text(&value),
+                error: Some(error.to_string()),
             };
             return Outcome::Handled;
         }
@@ -753,7 +802,7 @@ impl SettingsOverlay {
 
 /// One daemon-owned row, valued from the last report.
 fn daemon_row(daemon: &DaemonSettings, spec: &'static SettingSpec) -> Row {
-    let (value, provenance) = daemon_value(daemon, spec.id);
+    let (value, provenance) = daemon_value(daemon, spec);
     Row {
         id: spec.id,
         spec,
@@ -763,9 +812,17 @@ fn daemon_row(daemon: &DaemonSettings, spec: &'static SettingSpec) -> Row {
 }
 
 /// The reported value of a daemon-owned key, or the state that says none arrived.
-fn daemon_value(daemon: &DaemonSettings, id: &str) -> (SettingValue, Provenance) {
-    match daemon.rows().iter().find(|row| row.key == id) {
-        Some(row) => (SettingValue::Str(row.value.clone()), Provenance::Daemon),
+fn daemon_value(daemon: &DaemonSettings, spec: &SettingSpec) -> (SettingValue, Provenance) {
+    match daemon.rows().iter().find(|row| row.key == spec.id) {
+        Some(row) => {
+            let value = match spec.kind {
+                SettingKind::Bool => row.value.parse().ok().map(SettingValue::Bool),
+                SettingKind::Number => row.value.parse().ok().map(SettingValue::Number),
+                _ => None,
+            }
+            .unwrap_or_else(|| SettingValue::Str(row.value.clone()));
+            (value, Provenance::Daemon)
+        }
         // A daemon older than the request cannot name a value; the row says so
         // rather than presenting one backend as the one in force.
         None => (SettingValue::Str("(not reported)".to_string()), Provenance::Daemon),
@@ -787,7 +844,7 @@ fn stepped(position: usize, length: usize, delta: i32) -> usize {
 
 /// How well a lowercased query matches this row, or nothing when it does not.
 ///
-/// A row is searched by its visible label, its key and its description, each as
+/// A row is searched by label, key, description and registry metadata, each as
 /// a case-insensitive substring: the three fields spell out what a reader would
 /// type, so `wheel` finds `Wheel scrolls`, `context` finds
 /// `statusline.context_window`, and a word only a key or a description carries
@@ -819,6 +876,15 @@ fn match_score(needle: &str, row: &Row, lang: Language) -> Option<i32> {
         || contains_case_insensitive(localized_desc, needle)
     {
         Some(1)
+    } else if contains_case_insensitive(row.spec.env, needle)
+        || contains_case_insensitive(row.spec.ui.tab, needle)
+        || contains_case_insensitive(row.spec.ui.group, needle)
+        || contains_case_insensitive(i18n::settings_tab(lang, row.spec.ui.tab), needle)
+        || contains_case_insensitive(i18n::settings_group(lang, row.spec.ui.group), needle)
+        || matches!(row.spec.kind, SettingKind::Enum(choices)
+            if choices.iter().any(|choice| contains_case_insensitive(choice, needle)))
+    {
+        Some(0)
     } else {
         None
     }

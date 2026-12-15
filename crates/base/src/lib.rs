@@ -73,6 +73,7 @@ pub mod memory_jev;
 pub mod memory_judge_metrics;
 pub mod memory_log;
 pub mod memory_rerank;
+pub mod memory_settings;
 pub mod memory_types;
 pub mod message;
 pub mod model_pricing;

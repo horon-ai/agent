@@ -610,9 +610,38 @@ pub const DAEMON_EDITABLE: &[SettingSpec] = &[SettingSpec {
     },
 }];
 
+/// Where the server's existing memory schema maps to standard TUI widgets.
+pub static BACKEND_CONTROLS: std::sync::LazyLock<Vec<SettingSpec>> = std::sync::LazyLock::new(|| {
+    use horon_agent_sdk::{MEMORY_SETTINGS, MemorySettingKind};
+    MEMORY_SETTINGS
+        .iter()
+        .map(|spec| {
+            let (kind, default) = match spec.kind {
+                MemorySettingKind::Bool { default } => (SettingKind::Bool, DefaultValue::Bool(default)),
+                MemorySettingKind::Integer { default, .. } => (SettingKind::Number, DefaultValue::Number(default)),
+            };
+            SettingSpec {
+                id: spec.key,
+                kind,
+                env: spec.env,
+                default,
+                ui: UiMeta {
+                    tab: MEMORY_TAB,
+                    group: spec.group,
+                    label: spec.label,
+                    description: spec.description,
+                },
+            }
+        })
+        .collect()
+});
+
 /// The daemon-owned spec for `id`, or `None` when the client cannot change it.
 pub fn daemon_editable(id: &str) -> Option<&'static SettingSpec> {
-    DAEMON_EDITABLE.iter().find(|setting| setting.id == id)
+    DAEMON_EDITABLE
+        .iter()
+        .chain(BACKEND_CONTROLS.iter())
+        .find(|setting| setting.id == id)
 }
 
 /// The spec for `id`, or `None` when the key is not declared.

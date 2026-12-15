@@ -394,6 +394,7 @@ pub enum Incoming {
     },
     /// A request the harness answered with an error; the client stops waiting.
     RequestFailed(String),
+    MemorySettingsNotice(String),
     /// The side session exists and is read-only; its id is the identity a
     /// later `/switch` reattaches by.
     SideStarted {

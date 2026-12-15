@@ -347,3 +347,67 @@ fn charts_toggle_invalidates_scroll_heights_and_recomputes_rows() {
     crate::draw(&mut terminal, &mut app).expect("draw held frame with charts restored");
     assert_eq!(app.scroll.total_height(), Some(height_with_charts));
 }
+
+#[test]
+fn memory_controls_send_validated_edits_without_optimistic_ui_or_local_save() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use horon_agent_sdk::api::{EffectiveSetting, SettingSource};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    let mut overlay = SettingsOverlay::with_settings(dir.path().into(), &Settings::defaults());
+    overlay.set_daemon(DaemonSettings::from(vec![
+        EffectiveSetting {
+            key: "mnemopi.recall_limit".into(),
+            label: "Recall result limit".into(),
+            value: "8".into(),
+            source: SettingSource::Env,
+            origin: Some("MNEMOPI_RECALL_LIMIT".into()),
+        },
+        EffectiveSetting {
+            key: "hindsight.auto_retain".into(),
+            label: "Automatic remote retention".into(),
+            value: "false".into(),
+            source: SettingSource::File,
+            origin: Some("config.toml".into()),
+        },
+    ]));
+    assert!(overlay.select_id("mnemopi.recall_limit"));
+    app.overlay = Some(overlay);
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    assert!(app.on_key(key(KeyCode::Enter)).is_none());
+    assert!(app.on_key(key(KeyCode::Backspace)).is_none());
+    assert!(app.on_key(key(KeyCode::Char('0'))).is_none());
+    assert!(app.on_key(key(KeyCode::Enter)).is_none());
+    assert!(app.overlay.as_ref().unwrap().error().unwrap().contains("1 to 200"));
+    assert!(app.on_key(key(KeyCode::Backspace)).is_none());
+    assert!(app.on_key(key(KeyCode::Char('9'))).is_none());
+    assert!(matches!(app.on_key(key(KeyCode::Enter)),
+        Some(crate::app::Action::Runtime { command: horon_agent_sdk::RuntimeCommand::Memory, arguments })
+            if arguments == ["config", "set", "mnemopi.recall_limit", "9"]
+    ));
+    assert_eq!(
+        app.overlay.as_ref().unwrap().value("mnemopi.recall_limit"),
+        Some(&crate::settings::SettingValue::Number(8))
+    );
+    assert!(app.take_setting_change().is_none());
+    assert!(matches!(
+        app.on_key(key(KeyCode::Char('r'))),
+        Some(crate::app::Action::DaemonSettings)
+    ));
+
+    // An unreported control on an older daemon cannot produce a write.
+    assert!(app.overlay.as_mut().unwrap().select_id("memories.max_rollout_age_days"));
+    assert!(app.on_key(key(KeyCode::Enter)).is_none());
+    assert!(!app.overlay.as_ref().unwrap().is_editing());
+
+    // Remote retention requires a dedicated choice and an explicit confirmation.
+    assert!(app.overlay.as_mut().unwrap().select_id("hindsight.auto_retain"));
+    assert!(app.on_key(key(KeyCode::Enter)).is_none());
+    assert!(app.on_key(key(KeyCode::Down)).is_none());
+    assert!(app.on_key(key(KeyCode::Esc)).is_none());
+    assert_eq!(
+        app.overlay.as_ref().unwrap().value("hindsight.auto_retain"),
+        Some(&crate::settings::SettingValue::Bool(false))
+    );
+}

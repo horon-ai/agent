@@ -49,6 +49,8 @@ pub fn lookup_tab(lang: Language, tab: &str) -> Option<&'static str> {
 pub fn lookup_group(lang: Language, group: &str) -> Option<&'static str> {
     use Language as L;
     let value = match (lang, group) {
+        (L::Ko, "Shared") => "공통",
+        (L::Ko, "Local") => "로컬",
         (L::En, "Language") => "Language",
         (L::Ko, "Language") => "언어",
         (L::Jp, "Language") => "言語",
@@ -159,6 +161,31 @@ pub fn lookup_group(lang: Language, group: &str) -> Option<&'static str> {
 pub fn lookup_label(lang: Language, id: &str) -> Option<&'static str> {
     use Language as L;
     let value = match (lang, id) {
+        (L::Ko, "sharpshooter.interval_minutes") => "통합 간격(분)",
+        (L::Ko, "sharpshooter.min_prompt_length") => "최소 프롬프트 길이",
+        (L::Ko, "sharpshooter.injection_token_limit") => "주입 토큰 한도",
+        (L::Ko, "mnemopi.auto_recall") => "자동 회상",
+        (L::Ko, "mnemopi.auto_retain") => "자동 보존",
+        (L::Ko, "mnemopi.retain_every_n_turns") => "보존 주기(턴)",
+        (L::Ko, "mnemopi.recall_limit") => "회상 결과 수",
+        (L::Ko, "mnemopi.recall_context_turns") => "회상에 사용할 최근 턴",
+        (L::Ko, "mnemopi.recall_max_query_chars") => "회상 검색어 글자 수",
+        (L::Ko, "mnemopi.injection_token_limit") => "주입 토큰 한도",
+        (L::Ko, "mnemopi.no_embeddings") => "임베딩 사용 안 함",
+        (L::Ko, "memories.max_rollout_age_days") => "최대 세션 나이(일)",
+        (L::Ko, "memories.min_rollout_idle_hours") => "최소 대기 시간(시간)",
+        (L::Ko, "memories.max_rollouts_per_startup") => "시작 시 세션 수 한도",
+        (L::Ko, "memories.max_raw_memories_for_global") => "전역 요약 입력 수",
+        (L::Ko, "memories.summary_injection_token_limit") => "요약 주입 토큰 한도",
+        (L::Ko, "hindsight.auto_recall") => "원격 자동 회상",
+        (L::Ko, "hindsight.auto_retain") => "원격 자동 보존",
+        (L::Ko, "hindsight.retain_every_n_turns") => "원격 보존 주기(턴)",
+        (L::Ko, "hindsight.recall_max_tokens") => "회상 토큰 한도",
+        (L::Ko, "hindsight.mental_models_enabled") => "멘탈 모델",
+        (L::Ko, "hindsight.mental_model_max_tokens") => "멘탈 모델 토큰 한도",
+        (L::Ko, "agents.memory_consolidation_min_new") => "통합에 필요한 새 항목 수",
+        (L::Ko, "agents.memory_consolidation_summary_bytes") => "Wiki 요약 바이트 한도",
+        (L::Ko, "autolearn.enabled") => "자동 학습",
         (L::En, "language") => "Language",
         (L::Ko, "language") => "언어",
         (L::Jp, "language") => "言語",
@@ -401,6 +428,33 @@ pub fn lookup_label(lang: Language, id: &str) -> Option<&'static str> {
 pub fn lookup_description(lang: Language, id: &str) -> Option<&'static str> {
     use Language as L;
     let value = match (lang, id) {
+        (L::Ko, "sharpshooter.interval_minutes") => "메모리 통합 작업 사이의 최소 시간.",
+        (L::Ko, "sharpshooter.min_prompt_length") => "메모리 추출에 필요한 최소 사용자 입력 글자 수.",
+        (L::Ko, "sharpshooter.injection_token_limit") => "결정 기록을 프롬프트에 넣을 때의 대략적인 토큰 한도.",
+        (L::Ko, "mnemopi.auto_recall") => "세션 시작 시 선택한 메모리 저장소에서 회상한다.",
+        (L::Ko, "mnemopi.auto_retain") => "조건을 만족하는 대화를 선택한 저장소에 보존한다.",
+        (L::Ko, "mnemopi.retain_every_n_turns") => "몇 턴마다 자동으로 보존할지 정한다.",
+        (L::Ko, "mnemopi.recall_limit") => "한 번에 가져올 메모리 항목의 최대 개수.",
+        (L::Ko, "mnemopi.recall_context_turns") => "회상 검색어를 만들 때 고려할 최근 턴 수.",
+        (L::Ko, "mnemopi.recall_max_query_chars") => "회상 검색어의 최대 길이.",
+        (L::Ko, "mnemopi.injection_token_limit") => "회상한 메모리를 프롬프트에 넣을 때의 대략적인 토큰 한도.",
+        (L::Ko, "mnemopi.no_embeddings") => "임베딩 호출을 건너뛰고 다른 회상 신호를 사용한다.",
+        (L::Ko, "memories.max_rollout_age_days") => "로컬 요약에 포함할 세션의 최대 나이.",
+        (L::Ko, "memories.min_rollout_idle_hours") => "세션을 요약하기 전에 기다릴 최소 시간.",
+        (L::Ko, "memories.max_rollouts_per_startup") => "시작할 때 검토할 세션의 최대 개수.",
+        (L::Ko, "memories.max_raw_memories_for_global") => "공유 로컬 요약에 사용할 원본 메모리의 최대 개수.",
+        (L::Ko, "memories.summary_injection_token_limit") => "로컬 요약을 프롬프트에 넣을 때의 대략적인 토큰 한도.",
+        (L::Ko, "hindsight.auto_recall") => "이미 설정된 Hindsight 서비스에서 메모리를 가져온다.",
+        (L::Ko, "hindsight.auto_retain") => {
+            "조건을 만족하는 세션 데이터가 기존 Hindsight 서비스에 보존되도록 허용한다."
+        }
+        (L::Ko, "hindsight.retain_every_n_turns") => "몇 턴마다 원격으로 자동 보존할지 정한다.",
+        (L::Ko, "hindsight.recall_max_tokens") => "한 번의 회상 요청에 사용할 최대 토큰 수.",
+        (L::Ko, "hindsight.mental_models_enabled") => "기존 Hindsight 서비스에서 멘탈 모델을 회상한다.",
+        (L::Ko, "hindsight.mental_model_max_tokens") => "멘탈 모델 조회에 사용할 최대 토큰 수.",
+        (L::Ko, "agents.memory_consolidation_min_new") => "Wiki 메모리를 통합하는 데 필요한 최소 새 항목 수.",
+        (L::Ko, "agents.memory_consolidation_summary_bytes") => "Wiki 통합 요약의 최대 크기.",
+        (L::Ko, "autolearn.enabled") => "백엔드와 세션 정책이 허용할 때 learn 도구를 표시한다.",
         (L::En, "language") => {
             "UI and agent response language: auto detects OS language (fallback en); explicit en, ko, jp, zh, es always wins."
         }

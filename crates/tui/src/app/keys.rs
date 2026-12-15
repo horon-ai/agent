@@ -143,11 +143,13 @@ impl App {
                     self.overlay = Some(overlay);
                     return sync_action;
                 }
-                // A daemon-owned value is not written by this client: it asks the
-                // daemon to change it, and the row shows the choice until a
-                // fresh report confirms it.
+                // A daemon-owned value stays authoritative until readback.
                 Outcome::DaemonChange(change) => {
-                    overlay.note_daemon_change(change.id, &change.value);
+                    if self.disconnected {
+                        overlay.notice("Not connected to the daemon; no setting was saved.".into());
+                        self.overlay = Some(overlay);
+                        return None;
+                    }
                     self.overlay = Some(overlay);
                     self.pending_change = None;
                     return daemon_change_action(change);
@@ -806,14 +808,21 @@ fn ask_answer_line(answers: usize) -> String {
 /// writes them: `/memory backend global <kind>` saves the choice and switches
 /// the running session in one step.
 fn daemon_change_action(change: SettingChange) -> Option<Action> {
-    let crate::settings::SettingValue::Str(value) = change.value else {
-        return None;
+    use crate::settings::SettingValue;
+    let arguments = match (change.id, change.value) {
+        ("memory.backend", SettingValue::Str(value)) => vec!["backend".into(), "global".into(), value],
+        (id, value) if horon_agent_sdk::MEMORY_SETTINGS.iter().any(|setting| setting.key == id) => {
+            let value = match value {
+                SettingValue::Bool(value) => value.to_string(),
+                SettingValue::Number(value) => value.to_string(),
+                _ => return None,
+            };
+            vec!["config".into(), "set".into(), id.into(), value]
+        }
+        _ => return None,
     };
-    match change.id {
-        "memory.backend" => Some(Action::Runtime {
-            command: horon_agent_sdk::RuntimeCommand::Memory,
-            arguments: vec!["backend".to_string(), "global".to_string(), value],
-        }),
-        _ => None,
-    }
+    Some(Action::Runtime {
+        command: horon_agent_sdk::RuntimeCommand::Memory,
+        arguments,
+    })
 }

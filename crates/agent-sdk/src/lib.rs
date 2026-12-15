@@ -278,3 +278,6 @@ pub use horon_agent_harness_api::{
     SessionToolDefinition, StoreErrorDetail, TextMatch, ToolConfiguration, TurnStopReason, api_socket_path,
 };
 pub use horon_agent_harness_api::{ModelUsage, RuntimeCommand, RuntimeCommandOutput, compare_model_usage};
+
+/// Non-secret memory tuning grammar shared with the daemon.
+pub use horon_agent_base::memory_settings::{MEMORY_SETTINGS, MemorySettingKind};

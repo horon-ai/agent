@@ -82,6 +82,11 @@ pub fn draw(
     let [tabs_area, body_area, footer_area] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(2)]).areas(inner);
 
+    if let Mode::Details { top } = &overlay.mode {
+        draw_details(frame, inner, overlay, theme, top);
+        return None;
+    }
+
     let searching = !overlay.query.is_empty();
     let mut tabs: Vec<Span<'_>> = Vec::with_capacity(overlay.tabs.len() * 4 + if searching { 2 } else { 0 });
     for (index, tab) in overlay.tabs.iter().enumerate() {
@@ -213,6 +218,7 @@ pub fn draw(
 
     let mut cursor = None;
     match &overlay.mode {
+        Mode::Details { .. } => {} // Rendered before the list layout.
         Mode::Browse => {
             let description = overlay
                 .selected()
@@ -224,6 +230,7 @@ pub fn draw(
                         i18n::ui(lang, UiKey::SettingsNoDeclared)
                     }
                 });
+            let description = overlay.notice.as_deref().unwrap_or(description);
             // A filter that is still in force says so, so a short list reads as
             // the query's result rather than as the whole tab, and `esc` says
             // what it does next: clear the filter, not close the screen.
@@ -357,4 +364,106 @@ fn display_source(row: &Row, lang: Language) -> Cow<'static, str> {
     } else {
         Cow::Owned(format!("  {}", i18n::format_provenance(lang, &row.provenance)))
     }
+}
+
+/// A read-only snapshot of the selected key. Wrap actual terminal cells so
+/// provenance paths and translated descriptions are not cut at the right edge.
+fn draw_details(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    overlay: &SettingsOverlay,
+    theme: &Theme,
+    top: &std::cell::Cell<usize>,
+) {
+    let lang = overlay.language();
+    let [body, footer] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+    let normal = Style::default().fg(theme.core.text);
+    let muted = Style::default().fg(theme.core.muted);
+    let heading = Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD);
+    let mut lines = Vec::new();
+    let mut add = |label: &str, value: &str, style: Style| {
+        for (index, segment) in value.split('\n').enumerate() {
+            let label = if index == 0 { label.to_string() } else { String::new() };
+            let line = Line::from(vec![
+                Span::styled(label, muted),
+                Span::styled(segment.to_string(), style),
+            ]);
+            lines.extend(crate::wrap::wrap_line(&line, usize::from(body.width)));
+        }
+    };
+
+    if let Some(row) = overlay.selected_daemon() {
+        add("", &row.label, heading);
+        add("", &row.key, muted);
+        add(i18n::ui(lang, UiKey::SettingsDetailEffective), &row.value, normal);
+        add(
+            i18n::ui(lang, UiKey::SettingsDetailSource),
+            &row.source_label_in(lang),
+            normal,
+        );
+        add(
+            "",
+            &i18n::ui(lang, UiKey::SettingsDaemonReadOnly).replace("{key}", &row.key),
+            muted,
+        );
+    } else if let Some(row) = overlay.selected() {
+        add("", i18n::setting_label(lang, row.id, row.spec.ui.label), heading);
+        add("", row.id, muted);
+        add(
+            "",
+            i18n::setting_description(lang, row.id, row.spec.ui.description),
+            normal,
+        );
+        add(
+            i18n::ui(lang, UiKey::SettingsDetailEffective),
+            &display_value(row, lang, overlay.detected_language()),
+            normal,
+        );
+        let source = overlay
+            .daemon()
+            .rows()
+            .iter()
+            .find(|item| item.key == row.id)
+            .filter(|_| crate::settings::registry::daemon_editable(row.id).is_some())
+            .map(|item| Cow::Owned(item.source_label_in(lang)))
+            .unwrap_or_else(|| display_source(row, lang));
+        add(i18n::ui(lang, UiKey::SettingsDetailSource), source.trim(), normal);
+        let daemon_owned = crate::settings::registry::daemon_editable(row.id).is_some();
+        let tune = horon_agent_sdk::MEMORY_SETTINGS
+            .iter()
+            .find(|setting| setting.key == row.id);
+        if !daemon_owned || tune.is_some() {
+            let default = Row {
+                value: row.spec.default_value(),
+                ..row.clone()
+            };
+            add(i18n::ui(lang, UiKey::SettingsDetailDefault), &default.text(), normal);
+        }
+        let input = match tune.map(|setting| setting.kind) {
+            Some(horon_agent_sdk::MemorySettingKind::Integer { min, max, .. }) => format!("{min}–{max}"),
+            _ => row.spec.kind.label(),
+        };
+        add(i18n::ui(lang, UiKey::SettingsDetailInput), &input, normal);
+        if !row.spec.env.is_empty() {
+            add(i18n::ui(lang, UiKey::SettingsDetailEnvironment), row.spec.env, normal);
+        }
+        add(
+            i18n::ui(lang, UiKey::SettingsDetailWrites),
+            if daemon_owned {
+                "daemon config.toml"
+            } else {
+                "$HORON_HOME/tui.toml"
+            },
+            normal,
+        );
+    }
+
+    let screen_rows = usize::from(body.height);
+    top.set(top.get().min(lines.len().saturating_sub(screen_rows)));
+    let visible = lines.into_iter().skip(top.get()).take(screen_rows).collect::<Vec<_>>();
+    frame.render_widget(Paragraph::new(visible), body);
+    frame.render_widget(
+        Paragraph::new(i18n::ui(lang, UiKey::SettingsDetailKeys)).style(muted),
+        footer,
+    );
 }

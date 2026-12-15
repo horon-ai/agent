@@ -83,6 +83,35 @@ pub(super) fn active() -> bool {
     !OVERLAYS.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
 }
 
+impl Config {
+    /// Validate an edited base document with the same active overlays the
+    /// running process will load. Keep parse snippets out of caller errors.
+    pub(crate) fn validate_memory_config_edit(base: &str) -> anyhow::Result<()> {
+        let mut table = base
+            .parse::<toml::Table>()
+            .map_err(|_| anyhow::anyhow!("Invalid TOML; no setting saved"))?;
+        for (_, overlay) in Self::settings_overlay_layers()
+            .map_err(|_| anyhow::anyhow!("An active run config could not be read; no setting saved"))?
+        {
+            merge(&mut table, overlay);
+        }
+        let invalid = || anyhow::anyhow!("Invalid configuration after applying run overlays; no setting saved");
+        let config: Config = toml::Value::Table(table).try_into().map_err(|_| invalid())?;
+        validate_merged_config(config).map(|_| ()).map_err(|_| invalid())
+    }
+
+    pub(crate) fn settings_overlay_layers() -> anyhow::Result<Vec<(PathBuf, toml::Table)>> {
+        let paths = OVERLAYS.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        paths
+            .into_iter()
+            .map(|path| {
+                let table = read_table(&path)?;
+                Ok((path, table))
+            })
+            .collect()
+    }
+}
+
 fn read_table(path: &Path) -> anyhow::Result<toml::Table> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| anyhow::anyhow!("Failed to read config overlay {}: {error}", path.display()))?;
