@@ -1018,6 +1018,7 @@ fn run_command_report_omits_a2ui_when_empty_and_preserves_when_present() {
         usage: crate::agent::TokenUsage::default(),
         background_jobs: None,
         a2ui: Vec::new(),
+        approval_requests: std::collections::BTreeMap::new(),
     };
     let empty_json = serde_json::to_value(&base).expect("serialize empty a2ui report");
     assert!(empty_json.get("a2ui").is_none());
@@ -1196,5 +1197,43 @@ fn run_report_provider_name_and_memory_export_privacy() {
     assert!(
         horon_agent_platform::fs::is_private_file(&std::fs::symlink_metadata(&out).expect("meta")),
         "memory export file must stay owner-only"
+    );
+}
+
+#[test]
+fn ndjson_tool_input_preserves_interleaved_ids_and_legacy_unkeyed_shape() {
+    let mut output = Vec::new();
+    let mut state = NdjsonRunState::default();
+    for (id, delta) in [
+        (Some("first"), "{"),
+        (Some("second"), "{"),
+        (Some("first"), "}"),
+        (Some("second"), "}"),
+        (None, "{}"),
+    ] {
+        emit_ndjson_event(
+            &mut output,
+            &mut state,
+            crate::protocol::ServerEvent::ToolInput {
+                id: id.map(str::to_owned),
+                delta: delta.to_owned(),
+            },
+        )
+        .unwrap();
+    }
+    let lines: Vec<serde_json::Value> = std::str::from_utf8(&output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            serde_json::json!({"type": "tool_input", "id": "first", "delta": "{"}),
+            serde_json::json!({"type": "tool_input", "id": "second", "delta": "{"}),
+            serde_json::json!({"type": "tool_input", "id": "first", "delta": "}"}),
+            serde_json::json!({"type": "tool_input", "id": "second", "delta": "}"}),
+            serde_json::json!({"type": "tool_input", "delta": "{}"}),
+        ]
     );
 }

@@ -531,6 +531,8 @@ impl Agent {
         self.reset_a2ui_turn();
         self.last_guardrail_notice = None;
         let mut recovered_partial_prefix = String::new();
+        let mut replay_prefix = None;
+        let mut recovered_usage = None;
 
         loop {
             // Do not start another provider request once a cancel has been
@@ -607,19 +609,22 @@ impl Agent {
             let suffix_len = request_suffix.len();
             let prepared = self.finalize_request(snapshot, request_suffix, suffix_len).await?;
             self.begin_request()?;
-            let completion = self
-                .provider
-                .complete_split_with_context(
-                    prepared.send_messages(),
-                    prepared.tools(),
-                    prepared.static_system_prompt(),
-                    // The turn context already rides in the transcript.
-                    "",
-                    self.provider_session_id.as_deref(),
-                    &self.provider_request_context(),
-                )
-                .await;
-            let mut stream = match completion {
+            let request_context = self.provider_request_context();
+            let complete = self.provider.complete_split_with_context(
+                prepared.send_messages(),
+                prepared.tools(),
+                prepared.static_system_prompt(),
+                // The turn context already rides in the transcript.
+                "",
+                self.provider_session_id.as_deref(),
+                &request_context,
+            );
+            let completion = tokio::select! {
+                biased;
+                _ = self.graceful_shutdown.notified() => break,
+                result = complete => result,
+            };
+            let stream = match completion {
                 Ok(stream) => stream,
                 Err(e) => {
                     self.record_failed_credential_route(&e.to_string());
@@ -649,6 +654,7 @@ impl Agent {
                 }
             };
 
+            let mut stream = super::turn_recovery_wiring::skip_replayed_prefix(stream, replay_prefix.take());
             let (tools, prompt_has_recent_tool_result) = prepared.into_stream_state();
 
             // Successful API call - reset retry counter
@@ -699,12 +705,19 @@ impl Agent {
 
             let mut retry_after_compaction = false;
             let mut retry_after_recovery = false;
+            let mut retry_after_stream_drop = false;
             let mut prose_repeat_stop = false;
             let mut prose_guard = crate::config::config()
                 .features
                 .repeat_guard
                 .then(super::turn_streaming_mpsc::prose_repeat::ProseRepeatGuard::default);
-            while let Some(event) = stream.next().await {
+            loop {
+                let event = tokio::select! {
+                    biased;
+                    _ = self.graceful_shutdown.notified() => break,
+                    event = stream.next() => event,
+                };
+                let Some(event) = event else { break };
                 if self.is_graceful_shutdown() {
                     break;
                 }
@@ -765,11 +778,13 @@ impl Agent {
                         {
                             if !text_content.trim().is_empty() {
                                 recovered_partial_prefix.push_str(&text_content);
+                                replay_prefix = Some(recovered_partial_prefix.clone());
                             }
                             if print_output && !text_content.is_empty() {
                                 println!();
                                 io::stdout().flush()?;
                             }
+                            retry_after_stream_drop = true;
                             retry_after_recovery = true;
                             break;
                         }
@@ -1234,11 +1249,13 @@ impl Agent {
                         {
                             if !text_content.trim().is_empty() {
                                 recovered_partial_prefix.push_str(&text_content);
+                                replay_prefix = Some(recovered_partial_prefix.clone());
                             }
                             if print_output && !text_content.is_empty() {
                                 println!();
                                 io::stdout().flush()?;
                             }
+                            retry_after_stream_drop = true;
                             retry_after_recovery = true;
                             break;
                         }
@@ -1268,7 +1285,25 @@ impl Agent {
                 break;
             }
 
+            let reported_usage = TokenUsage {
+                input_tokens: usage_input.unwrap_or(0),
+                output_tokens: usage_output.unwrap_or(0),
+                cache_read_input_tokens: usage_cache_read,
+                cache_creation_input_tokens: usage_cache_creation,
+            };
+            let provider_reported_usage = usage_input.is_some()
+                || usage_output.is_some()
+                || usage_cache_read.is_some()
+                || usage_cache_creation.is_some();
+
             if retry_after_recovery {
+                if retry_after_stream_drop && provider_reported_usage {
+                    if print_output && !self.is_graceful_shutdown() {
+                        write_blocking_usage(&reported_usage)?;
+                    }
+                    self.set_last_usage(reported_usage.clone());
+                    recovered_usage = Some(reported_usage);
+                }
                 logging::info("Retrying the turn after a provider recovery - resending the request");
                 continue;
             }
@@ -1308,33 +1343,13 @@ impl Agent {
                 ],
             );
 
-            if print_output
-                && !self.is_graceful_shutdown()
-                && (usage_input.is_some()
-                    || usage_output.is_some()
-                    || usage_cache_read.is_some()
-                    || usage_cache_creation.is_some())
-            {
-                let input = usage_input.unwrap_or(0);
-                let output = usage_output.unwrap_or(0);
-                let cache_read = usage_cache_read.unwrap_or(0);
-                let cache_creation = usage_cache_creation.unwrap_or(0);
-                let cache_str = if usage_cache_read.is_some() || usage_cache_creation.is_some() {
-                    format!(" cache_read: {} cache_write: {}", cache_read, cache_creation)
-                } else {
-                    String::new()
-                };
-                print!("\n[Tokens] upload: {} download: {}{}\n", input, output, cache_str);
-                io::stdout().flush()?;
+            if print_output && !self.is_graceful_shutdown() && provider_reported_usage {
+                write_blocking_usage(&reported_usage)?;
             }
-
-            // Store usage for debug queries
-            self.set_last_usage(TokenUsage {
-                input_tokens: usage_input.unwrap_or(0),
-                output_tokens: usage_output.unwrap_or(0),
-                cache_read_input_tokens: usage_cache_read,
-                cache_creation_input_tokens: usage_cache_creation,
-            });
+            if provider_reported_usage {
+                recovered_usage = None;
+            }
+            self.set_last_usage(reported_usage);
 
             let visible_text_is_empty = text_content.trim().is_empty();
 
@@ -1977,6 +1992,7 @@ impl Agent {
                                         title: None,
                                     }));
 
+                                    crate::tool::run_approval::record_receipt(&self.session.id, &tc.name, &e);
                                     let error_msg = format!("Error: {}", e);
                                     self.note_a2ui_round_failure();
                                     if trace {
@@ -2106,8 +2122,31 @@ impl Agent {
             }
         }
 
+        if let Some(usage) = recovered_usage {
+            // The final request omitted usage. Expose the most recent reported
+            // recovery snapshot without charging it a second time.
+            self.last_usage = usage;
+        }
         Ok(self.turn_state.final_text().to_string())
     }
+}
+
+fn write_blocking_usage(usage: &TokenUsage) -> Result<()> {
+    let cache_str = if usage.cache_read_input_tokens.is_some() || usage.cache_creation_input_tokens.is_some() {
+        format!(
+            " cache_read: {} cache_write: {}",
+            usage.cache_read_input_tokens.unwrap_or(0),
+            usage.cache_creation_input_tokens.unwrap_or(0),
+        )
+    } else {
+        String::new()
+    };
+    print!(
+        "\n[Tokens] upload: {} download: {}{}\n",
+        usage.input_tokens, usage.output_tokens, cache_str
+    );
+    io::stdout().flush()?;
+    Ok(())
 }
 
 /// How one call of a tool round is resolved: executed locally, answered by the

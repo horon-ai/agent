@@ -93,6 +93,8 @@ pub(super) struct RunCommandReport {
     pub(super) background_jobs: Option<Vec<run_jobs::JobReport>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) a2ui: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) approval_requests: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Default)]
@@ -120,7 +122,12 @@ pub(in crate::cli) async fn run_single_message_with_agent(
     let run = async {
         if emit_json {
             let msg_start = agent.messages().len();
-            let text = run_single_message_command_capture_with_auto_poke(agent, message).await?;
+            let (text, approval_requests) = crate::tool::run_approval::capture_receipts(
+                agent.session_id().to_string(),
+                run_single_message_command_capture_with_auto_poke(agent, message),
+            )
+            .await;
+            let text = text?;
             if elapsed.load(Ordering::Relaxed) {
                 return Ok(());
             }
@@ -140,6 +147,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
                     None
                 },
                 a2ui,
+                approval_requests,
             };
             if elapsed.load(Ordering::Relaxed) {
                 return Ok(());
@@ -187,13 +195,16 @@ pub(in crate::cli) async fn run_single_message_with_agent(
         .and_then(|error| error.downcast_ref::<RunDeadlineExceeded>())
     {
         if let Some(jobs) = jobs.as_mut() {
-            if jobs.statuses().is_empty() {
-                let _finished =
-                    tokio::time::timeout(Duration::from_millis(100), jobs.refresh(agent.session_id())).await;
-            }
+            // The cancellation grace period may have changed an earlier snapshot.
+            let _finished = tokio::time::timeout(Duration::from_millis(100), jobs.refresh(agent.session_id())).await;
             run_jobs::print_statuses(jobs.statuses());
         }
-        error.report(agent.session_id(), emit_json, emit_ndjson)?;
+        error.report(
+            agent.session_id(),
+            emit_json,
+            emit_ndjson,
+            jobs.as_ref().map(|jobs| jobs.statuses()),
+        )?;
     } else if emit_json && let Err(ref error) = result {
         let report = serde_json::json!({
             "type": "error",

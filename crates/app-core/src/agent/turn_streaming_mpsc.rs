@@ -25,6 +25,23 @@ use run::incomplete_turn_stop;
 use run::incomplete_turn_stop_for_lang;
 
 impl Agent {
+    fn publish_stream_usage(&self, usage: &TokenUsage, event_tx: &mpsc::UnboundedSender<ServerEvent>) {
+        let total = self
+            .effective_context_tokens_from_usage(
+                usage.input_tokens,
+                usage.cache_read_input_tokens,
+                usage.cache_creation_input_tokens,
+            )
+            .saturating_add(usage.output_tokens);
+        crate::session_metrics::record_token_usage(&self.session.id, total, usage.output_tokens);
+        let _ = event_tx.send(ServerEvent::TokenUsage {
+            input: usage.input_tokens,
+            output: usage.output_tokens,
+            cache_read_input: usage.cache_read_input_tokens,
+            cache_creation_input: usage.cache_creation_input_tokens,
+        });
+    }
+
     async fn run_turn_streaming_mpsc_inner(
         &mut self,
         event_tx: mpsc::UnboundedSender<ServerEvent>,
@@ -52,6 +69,7 @@ impl Agent {
         self.reset_a2ui_turn();
         self.last_guardrail_notice = None;
         let mut recovered_partial_prefix = String::new();
+        let mut replay_prefix = None;
 
         loop {
             // Never open a new provider request after a cancel. Several paths
@@ -239,10 +257,11 @@ impl Agent {
                 }
             };
 
-            let Some(mut stream) = stream else {
+            let Some(stream) = stream else {
                 logging::info("Provider recovery applied before the stream opened - resending the turn");
                 continue;
             };
+            let mut stream = super::turn_recovery_wiring::skip_replayed_prefix(stream, replay_prefix.take());
 
             let (tools, prompt_has_recent_tool_result) = prepared.into_stream_state();
 
@@ -312,6 +331,7 @@ impl Agent {
 
             let mut retry_after_compaction = false;
             let mut retry_after_recovery = false;
+            let mut retry_after_stream_drop = false;
             let mut retry_after_stream_rule = false;
             let mut stream_rule_stop = false;
             let mut prose_guard = crate::config::config()
@@ -437,6 +457,8 @@ impl Agent {
                             )
                             .await?
                         {
+                            replay_prefix = Some(recovered_partial_prefix.clone());
+                            retry_after_stream_drop = true;
                             retry_after_recovery = true;
                             break;
                         }
@@ -1084,6 +1106,8 @@ impl Agent {
                             )
                             .await?
                         {
+                            replay_prefix = Some(recovered_partial_prefix.clone());
+                            retry_after_stream_drop = true;
                             retry_after_recovery = true;
                             break;
                         }
@@ -1120,7 +1144,22 @@ impl Agent {
                 continue;
             }
 
+            let reported_usage = TokenUsage {
+                input_tokens: usage_input.unwrap_or(0),
+                output_tokens: usage_output.unwrap_or(0),
+                cache_read_input_tokens: usage_cache_read,
+                cache_creation_input_tokens: usage_cache_creation,
+            };
+            let provider_reported_usage = usage_input.is_some()
+                || usage_output.is_some()
+                || usage_cache_read.is_some()
+                || usage_cache_creation.is_some();
+
             if retry_after_recovery {
+                if retry_after_stream_drop && provider_reported_usage {
+                    self.publish_stream_usage(&reported_usage, &event_tx);
+                    self.set_last_usage(reported_usage);
+                }
                 logging::info("Retrying the turn after a provider recovery - resending the request");
                 continue;
             }
@@ -1161,30 +1200,8 @@ impl Agent {
                 ],
             );
 
-            if usage_input.is_some()
-                || usage_output.is_some()
-                || usage_cache_read.is_some()
-                || usage_cache_creation.is_some()
-            {
-                let input = usage_input.unwrap_or(0);
-                let output = usage_output.unwrap_or(0);
-                let total = self
-                    .effective_context_tokens_from_usage(input, usage_cache_read, usage_cache_creation)
-                    .saturating_add(output);
-                crate::session_metrics::record_token_usage(&self.session.id, total, output);
-            }
-
-            if usage_input.is_some()
-                || usage_output.is_some()
-                || usage_cache_read.is_some()
-                || usage_cache_creation.is_some()
-            {
-                let _ = event_tx.send(ServerEvent::TokenUsage {
-                    input: usage_input.unwrap_or(0),
-                    output: usage_output.unwrap_or(0),
-                    cache_read_input: usage_cache_read,
-                    cache_creation_input: usage_cache_creation,
-                });
+            if provider_reported_usage {
+                self.publish_stream_usage(&reported_usage, &event_tx);
                 if let Some(miss) = self.finish_kv_cache_monitor_request(
                     usage_input.unwrap_or(0),
                     usage_cache_read,
@@ -1194,13 +1211,7 @@ impl Agent {
                 }
             }
 
-            // Store usage for debug queries
-            self.set_last_usage(TokenUsage {
-                input_tokens: usage_input.unwrap_or(0),
-                output_tokens: usage_output.unwrap_or(0),
-                cache_read_input_tokens: usage_cache_read,
-                cache_creation_input_tokens: usage_cache_creation,
-            });
+            self.set_last_usage(reported_usage);
 
             // Detect a transparent mid-request model switch (e.g. Anthropic's
             // retired `claude-fable-5` falling back to `claude-opus-4-8`). The
@@ -1815,7 +1826,7 @@ impl Agent {
                                 // The editor learns what the file holds before it
                                 // hears that the call finished.
                                 send_tool_diff(&self.session.id, &tc.id, &output);
-                                send_tool_exit(&self.session.id, &tc.id, &tc.name, &output);
+                                send_tool_exit(&event_tx, &self.session.id, &tc.id, &tc.name, &output);
                                 let output = cap_tool_output_for_history(&tc.name, &self.session.id, output);
                                 // A one-member group is part of the same round, so
                                 // it spends from the same budget as the concurrent
@@ -1874,6 +1885,7 @@ impl Agent {
                                 let error_msg = format!("Error: {}", e);
                                 self.note_a2ui_round_failure();
                                 let verdict = tool_failure_verdict(&e);
+                                tool_wait::send_queued_approval(&event_tx, &self.session.id, &tc.name, &e);
                                 let _ = event_tx.send(ServerEvent::ToolDone {
                                     id: tc.id.clone(),
                                     name: tc.name.clone(),
@@ -2543,7 +2555,7 @@ impl Agent {
                             // the same order as a lone call: before its
                             // terminal event.
                             send_tool_diff(&self.session.id, &tc.id, &output);
-                            send_tool_exit(&self.session.id, &tc.id, &tc.name, &output);
+                            send_tool_exit(event_tx, &self.session.id, &tc.id, &tc.name, &output);
                             let output = cap_tool_output_for_history(&tc.name, &self.session.id, output);
                             // The tool layer only saw the context size from
                             // before the round; the round's running total is
@@ -2584,6 +2596,7 @@ impl Agent {
                             let error_msg = format!("Error: {}", e);
                             self.note_a2ui_round_failure();
                             let verdict = tool_failure_verdict(&e);
+                            tool_wait::send_queued_approval(event_tx, &self.session.id, &tc.name, &e);
                             let _ = event_tx.send(ServerEvent::ToolDone {
                                 id: tc.id.clone(),
                                 name: tc.name.clone(),

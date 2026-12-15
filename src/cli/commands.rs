@@ -435,6 +435,7 @@ struct NdjsonRunState {
     connection_phase: Option<String>,
     status_detail: Option<String>,
     usage: crate::agent::TokenUsage,
+    approval_requests: std::collections::BTreeMap<String, String>,
 }
 
 pub fn run_provider_list_command(emit_json: bool) -> Result<()> {
@@ -1283,21 +1284,22 @@ async fn run_single_message_command_ndjson(
                     )?;
                 }
             }
-            write_json_line(
-                &mut stdout,
-                &serde_json::json!({
-                    "type": "done",
-                    "session_id": session_id,
-                    "provider": provider_name,
-                    "model": provider.model(),
-                    "text": state.text,
-                    "usage": state.usage,
-                    "upstream_provider": state.upstream_provider,
-                    "connection_type": state.connection_type,
-                    "connection_phase": state.connection_phase,
-                    "status_detail": state.status_detail,
-                }),
-            )?;
+            let mut done = serde_json::json!({
+                "type": "done",
+                "session_id": session_id,
+                "provider": provider_name,
+                "model": provider.model(),
+                "text": state.text,
+                "usage": state.usage,
+                "upstream_provider": state.upstream_provider,
+                "connection_type": state.connection_type,
+                "connection_phase": state.connection_phase,
+                "status_detail": state.status_detail,
+            });
+            if !state.approval_requests.is_empty() {
+                done["approval_requests"] = serde_json::json!(state.approval_requests);
+            }
+            write_json_line(&mut stdout, &done)?;
             Ok(())
         }
         Err(err) => {
@@ -1345,12 +1347,31 @@ fn emit_ndjson_event(
             stdout,
             &serde_json::json!({ "type": "tool_start", "id": id, "name": name }),
         ),
-        ServerEvent::ToolInput { delta, .. } => {
-            write_json_line(stdout, &serde_json::json!({ "type": "tool_input", "delta": delta }))
-        }
+        input @ ServerEvent::ToolInput { .. } => write_json_line(stdout, &serde_json::to_value(input)?),
         ServerEvent::ToolExec { id, name } => write_json_line(
             stdout,
             &serde_json::json!({ "type": "tool_exec", "id": id, "name": name }),
+        ),
+        ServerEvent::ApprovalPending { request_id, action, .. } => {
+            state.approval_requests.insert(request_id.clone(), action.clone());
+            write_json_line(
+                stdout,
+                &serde_json::json!({
+                    "type": "approval_required", "request_id": request_id, "tool": action,
+                }),
+            )
+        }
+        ServerEvent::ToolExit {
+            id,
+            exit_code,
+            signal,
+            backgrounded,
+        } => write_json_line(
+            stdout,
+            &serde_json::json!({
+                "type": "tool_exit", "id": id, "exit_code": exit_code,
+                "signal": signal, "backgrounded": backgrounded,
+            }),
         ),
         ServerEvent::ToolDone {
             id,

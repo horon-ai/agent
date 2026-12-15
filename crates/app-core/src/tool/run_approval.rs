@@ -45,6 +45,41 @@ pub(crate) fn stricter(session_id: &str, current: ApprovalMode) -> ApprovalMode 
     }
 }
 
+/// Approval receipts scoped to the buffered CLI's current session and task.
+type ApprovalReceipts = std::collections::BTreeMap<String, String>;
+
+tokio::task_local! {
+    static BUFFERED_APPROVALS: std::cell::RefCell<(String, ApprovalReceipts)>;
+}
+
+/// Capture approvals encountered by this run. This does not change how the
+/// queue decides, expires or resumes a request.
+pub async fn capture_receipts<T>(
+    session_id: String,
+    run: impl std::future::Future<Output = T>,
+) -> (T, ApprovalReceipts) {
+    BUFFERED_APPROVALS
+        .scope(std::cell::RefCell::new((session_id, ApprovalReceipts::new())), async {
+            let result = run.await;
+            let receipts = BUFFERED_APPROVALS.with(|active| std::mem::take(&mut active.borrow_mut().1));
+            (result, receipts)
+        })
+        .await
+}
+
+/// Blocking turn loops observe the tool error on the original caller's task.
+pub(crate) fn record_receipt(session_id: &str, tool: &str, error: &anyhow::Error) {
+    let Some(approval) = error.downcast_ref::<super::QueuedToolApproval>() else {
+        return;
+    };
+    let _ = BUFFERED_APPROVALS.try_with(|active| {
+        let mut active = active.borrow_mut();
+        if active.0 == session_id {
+            active.1.insert(approval.request_id.clone(), tool.to_owned());
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

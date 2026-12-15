@@ -820,6 +820,24 @@ fn export(home: &Path, session: &str, output: &str, json_output: bool) -> Result
     Ok(())
 }
 
+fn read_bundle_page(bundle: &Path, id: &store::SessionId, index: u64) -> Result<store::replication::SessionEventPage> {
+    let path = bundle.join("pages").join(format!("{index:05}.json"));
+    let data = std::fs::read(&path).with_context(|| format!("cannot read bundle page {index}"))?;
+    let page: store::replication::SessionEventPage =
+        serde_json::from_slice(&data).with_context(|| format!("invalid bundle page {index}"))?;
+    if page.session_id != *id {
+        bail!(
+            "bundle page {index} belongs to {}, not {}",
+            page.session_id.as_str(),
+            id.as_str()
+        );
+    }
+    if page.protocol_version != store::replication::REPLICATION_PROTOCOL_VERSION {
+        bail!("unsupported replication protocol in bundle page {index}");
+    }
+    Ok(page)
+}
+
 fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
     let bundle = resolve_path(input)?;
     if !bundle.is_dir() {
@@ -839,43 +857,96 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
         .as_str()
         .context("bundle manifest has no session_id")?;
     let id = parse_id(session_id)?;
-    let paths = store_paths(home);
-
     let blobs: Vec<store::PayloadRef> = serde_json::from_value(manifest["blobs"].clone())?;
+    let records: Vec<store::record_exchange::CanonicalRecordRef> = serde_json::from_value(manifest["records"].clone())?;
+    let page_count = manifest["pages"]
+        .as_u64()
+        .context("bundle manifest has no page count")?;
+    if page_count == 0 {
+        bail!("bundle manifest declares no event pages");
+    }
+
+    // Validate every declared page before writing anything to the destination.
+    // Re-read one page at a time during import to keep memory bounded even
+    // for large bundles. The store still owns graph, digest and write checks.
+    let declared_heads: std::collections::BTreeSet<store::EventId> =
+        serde_json::from_value(manifest["heads"].clone()).context("invalid bundle manifest heads")?;
+    let mut missing_heads = declared_heads.clone();
+    let mut early_end = None;
+    for index in 0..page_count {
+        let page = read_bundle_page(&bundle, &id, index)?;
+        if !(page.heads.len() == declared_heads.len() && page.heads.iter().all(|head| declared_heads.contains(head))) {
+            bail!("bundle page {index} heads do not match the manifest");
+        }
+        for event in &page.events {
+            missing_heads.remove(&event.event_id);
+        }
+        for reference in &page.record_refs {
+            missing_heads.remove(&reference.event_id);
+        }
+        if index + 1 < page_count && page.next_cursor.is_none() && early_end.is_none() {
+            early_end = Some(index);
+        }
+        if index + 1 == page_count && page.next_cursor.is_some() {
+            bail!("bundle last page still advertises another page");
+        }
+    }
+    if let Some(index) = early_end {
+        bail!("bundle page {index} has no continuation before the last declared page");
+    }
+    if !missing_heads.is_empty() {
+        bail!("bundle is missing {} declared head event(s)", missing_heads.len());
+    }
+    let paths = store_paths(home);
     for reference in &blobs {
         let path = bundle.join("blobs").join(format!("{}.json", reference.sha256));
         let bytes = std::fs::read(&path).with_context(|| format!("bundle is missing blob {}", reference.sha256))?;
         store::blob_exchange::write_blob(&paths, &id, reference, &bytes)?;
     }
-    let records: Vec<store::record_exchange::CanonicalRecordRef> = serde_json::from_value(manifest["records"].clone())?;
     for reference in &records {
         let path = bundle.join("records").join(format!("{}.json", reference.sha256));
         let bytes = std::fs::read(&path).with_context(|| format!("bundle is missing record {}", reference.sha256))?;
         store::record_exchange::write_record_blob(&paths, &id, reference, &bytes)?;
     }
 
-    let page_count = manifest["pages"]
-        .as_u64()
-        .context("bundle manifest has no page count")?;
     let mut accepted = Vec::new();
     let mut heads = Vec::new();
     let mut conflicts = Vec::new();
+    let mut final_conflict = None;
     let mut pages = 0u64;
     for index in 0..page_count {
-        let path = bundle.join("pages").join(format!("{index:05}.json"));
-        let page: store::replication::SessionEventPage = serde_json::from_slice(&std::fs::read(&path)?)?;
-        if page.session_id != id {
-            bail!(
-                "bundle page {index} belongs to {}, not {}",
-                page.session_id.as_str(),
-                id.as_str()
-            );
+        let page = read_bundle_page(&bundle, &id, index)?;
+        match store::replication::import_events(&paths, &page) {
+            Ok(result) => {
+                accepted.extend(result.accepted_ids.into_iter().map(|id| id.as_str().to_owned()));
+                heads = result.heads;
+                conflicts = result.conflict_heads;
+                final_conflict = None;
+            }
+            Err(mut error)
+                if error.code == store::StoreErrorCode::ConflictHeads
+                    && !error.details.conflict_heads.is_empty()
+                    && error.details.retry_cursor.is_none() =>
+            {
+                // The store reports divergence only after it has committed this
+                // page. Later bundle pages must still arrive.
+                accepted.append(&mut error.details.accepted_ids);
+                final_conflict = Some(error);
+            }
+            Err(error) => return Err(error.into()),
         }
-        let result = store::replication::import_events(&paths, &page)?;
-        accepted.extend(result.accepted_ids);
-        heads = result.heads;
-        conflicts = result.conflict_heads;
         pages += 1;
+    }
+    if let Some(mut error) = final_conflict {
+        error.message = format!(
+            "{} after importing {} pages ({} events accepted); heads: {}",
+            error.message,
+            pages,
+            accepted.len(),
+            error.details.conflict_heads.join(", "),
+        );
+        error.details.accepted_ids = accepted;
+        return Err(error.into());
     }
     let report = json!({
         "session_id": id.as_str(),

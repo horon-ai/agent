@@ -19,6 +19,8 @@ A session is the conversation, its todos, goal, artifacts and runtime journal. I
 | Move a session to another machine | `horon session export <id> --output <dir>` then `horon session import <dir>` (original events and blobs) |
 | Check for damage | `horon session inspect <id> [--json]` (read-only), `horon session doctor` |
 
+Before writing an offline session bundle, import checks that every declared event page is readable, uses the supported protocol and belongs to the manifest's session, and verifies that the declared history reaches the expected heads. If source and destination histories diverge, import retains both full histories and reports a conflict after the last valid page. The write phase is not an all-or-nothing transaction; keep the source bundle until verification and do not modify it during import.
+
 ## Deleting
 
 | Case | Result |

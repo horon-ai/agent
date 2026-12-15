@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+use super::run_jobs::JobReport;
+
 const CANCEL_GRACE: Duration = Duration::from_secs(1);
 
 pub(in crate::cli) fn parse_run_duration(raw: &str) -> Result<Duration, &'static str> {
@@ -29,15 +31,24 @@ impl fmt::Display for RunDeadlineExceeded {
 impl std::error::Error for RunDeadlineExceeded {}
 
 impl RunDeadlineExceeded {
-    pub(super) fn report(&self, session_id: &str, json: bool, ndjson: bool) -> io::Result<()> {
+    pub(super) fn report(
+        &self,
+        session_id: &str,
+        json: bool,
+        ndjson: bool,
+        background_jobs: Option<&[JobReport]>,
+    ) -> io::Result<()> {
         if json || ndjson {
-            let report = serde_json::json!({
+            let mut report = serde_json::json!({
                 "type": "error",
                 "code": "deadline_exceeded",
                 "session_id": session_id,
                 "message": self.to_string(),
                 "max_time_seconds": self.0.as_secs_f64(),
             });
+            if let Some(jobs) = background_jobs {
+                report["background_jobs"] = serde_json::json!(jobs);
+            }
             writeln!(io::stdout().lock(), "{report}")
         } else {
             writeln!(io::stderr().lock(), "{self}")

@@ -57,6 +57,70 @@ const CLEAN_STOP_TOKENS: &[&str] = &["stop", "end_turn", "end", "stop_sequence",
 /// token budget.
 const TRUNCATED_STOP_TOKENS: &[&str] = &["length", "max_tokens", "max_output_tokens", "truncated", "incomplete"];
 
+/// Suppress an exact leading replay of the visible prefix on a drop recovery.
+/// The model was asked for a continuation, but can restart from the beginning.
+/// Buffer only while the bytes could be that whole prefix; release the buffer
+/// on divergence or a non-text boundary so genuine continuations are not cut.
+pub(super) fn skip_replayed_prefix<S, E>(
+    stream: S,
+    prefix: Option<String>,
+) -> impl futures::Stream<Item = std::result::Result<StreamEvent, E>> + Unpin
+where
+    S: futures::Stream<Item = std::result::Result<StreamEvent, E>> + Unpin,
+{
+    use futures::StreamExt as _;
+
+    use futures::future::Either;
+
+    let Some(prefix) = prefix.filter(|text| !text.is_empty()) else {
+        return Either::Left(stream);
+    };
+    Either::Right(Box::pin(futures::stream::unfold(
+        (stream.fuse(), Some(prefix), String::new(), None),
+        |(mut stream, mut prefix, mut buffered, mut pending)| async move {
+            loop {
+                let event = match pending.take() {
+                    Some(event) => Some(event),
+                    None => stream.next().await,
+                };
+                let Some(expected) = prefix.as_ref() else {
+                    return event.map(|event| (event, (stream, prefix, buffered, pending)));
+                };
+                match event {
+                    Some(Ok(StreamEvent::TextDelta(text))) => {
+                        buffered.push_str(&text);
+                        if let Some(suffix) = buffered.strip_prefix(expected.as_str()) {
+                            let suffix = suffix.to_owned();
+                            buffered.clear();
+                            prefix = None;
+                            if suffix.is_empty() {
+                                continue;
+                            }
+                            return Some((Ok(StreamEvent::TextDelta(suffix)), (stream, prefix, buffered, pending)));
+                        }
+                        if expected.starts_with(buffered.as_str()) {
+                            continue;
+                        }
+                        prefix = None;
+                        let text = std::mem::take(&mut buffered);
+                        return Some((Ok(StreamEvent::TextDelta(text)), (stream, prefix, buffered, pending)));
+                    }
+                    // Some providers report usage between text deltas. It does
+                    // not mark a text boundary and must not cancel the comparison.
+                    Some(Ok(event @ StreamEvent::TokenUsage { .. })) => {
+                        return Some((Ok(event), (stream, prefix, buffered, pending)));
+                    }
+                    other if !buffered.is_empty() => {
+                        let text = std::mem::take(&mut buffered);
+                        return Some((Ok(StreamEvent::TextDelta(text)), (stream, None, buffered, other)));
+                    }
+                    other => return other.map(|event| (event, (stream, prefix, buffered, pending))),
+                }
+            }
+        },
+    )))
+}
+
 impl Agent {
     /// The configured recovery mode, mapped onto the runtime classifier's mode.
     pub(super) fn configured_recovery_mode() -> RecoveryMode {

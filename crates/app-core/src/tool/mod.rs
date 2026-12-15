@@ -164,6 +164,27 @@ pub(crate) fn forget_session_caches(session_id: &str) {
 use std::sync::{LazyLock, RwLock as StdRwLock};
 use tokio::sync::RwLock;
 
+/// Typed context for a refused tool call that has an actual queued request.
+#[derive(Debug)]
+pub(crate) struct QueuedToolApproval {
+    pub request_id: String,
+    message: String,
+}
+
+impl std::fmt::Display for QueuedToolApproval {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+fn queued_tool_approval(resolved_name: &str, reason: &str, request_id: String) -> anyhow::Error {
+    let message = format!(
+        "Tool '{resolved_name}' needs approval before it runs: {reason}. Request {request_id} \
+         is queued; answer it through the approval surface. Nothing was executed."
+    );
+    anyhow::Error::new(ToolRejected(message.clone())).context(QueuedToolApproval { request_id, message })
+}
+
 /// The four values every approval request is built from.
 ///
 /// The refuse-and-retry path and the ACP permission bridge build the same
@@ -1343,7 +1364,7 @@ impl Registry {
         input: &Value,
         effects: ToolEffects,
         ctx: &ToolContext,
-    ) -> Option<String> {
+    ) -> Option<anyhow::Error> {
         use crate::safety::PermissionResult;
 
         let system = crate::tool::ambient::shared_safety_system();
@@ -1370,10 +1391,13 @@ impl Registry {
             if request_id.is_empty() {
                 // Another thread claimed this key and is queueing the request
                 // right now. Refuse without enqueueing; the next attempt finds it.
-                return Some(format!(
-                    "Tool '{resolved_name}' needs approval before it runs: {reason}. A request for this \
+                return Some(
+                    ToolRejected(format!(
+                        "Tool '{resolved_name}' needs approval before it runs: {reason}. A request for this \
                      call is being queued right now; retry to get its id. Nothing was executed."
-                ));
+                    ))
+                    .into(),
+                );
             }
             if let Some(decision) = system.decision_for(&request_id) {
                 // An approval releases this call once and the key is dropped, so a
@@ -1405,15 +1429,15 @@ impl Registry {
                     crate::logging::event_info("TOOL_LIFECYCLE", fields);
                     return None;
                 }
-                return Some(format!(
-                    "Tool '{resolved_name}' was denied: request {request_id} was answered no. Nothing was executed."
-                ));
+                return Some(
+                    ToolRejected(format!(
+                        "Tool '{resolved_name}' was denied: request {request_id} was answered no. Nothing was executed."
+                    ))
+                    .into(),
+                );
             }
             if system.pending_requests().iter().any(|request| request.id == request_id) {
-                return Some(format!(
-                    "Tool '{resolved_name}' needs approval before it runs: {reason}. Request {request_id} \
-                     is queued; answer it through the approval surface. Nothing was executed."
-                ));
+                return Some(queued_tool_approval(resolved_name, reason, request_id));
             }
         }
 
@@ -1467,10 +1491,7 @@ impl Registry {
                     horon_agent_time::Timestamp::now() + horon_agent_time::Duration::seconds(1800),
                 );
                 crate::safety::dispatch_permission_notification(resolved_name, &description, &request_id);
-                Some(format!(
-                    "Tool '{resolved_name}' needs approval before it runs: {reason}. Request {request_id} \
-                     is queued; answer it through the approval surface. Nothing was executed."
-                ))
+                Some(queued_tool_approval(resolved_name, reason, request_id))
             }
             // Defensive: `request_permission` reports `Queued` unconditionally
             // today and has no failure return. The arm stays so a future failure
@@ -1482,7 +1503,7 @@ impl Registry {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .remove(&key);
-                Some(Self::unqueued_refusal(resolved_name, reason, &other))
+                Some(ToolRejected(Self::unqueued_refusal(resolved_name, reason, &other)).into())
             }
         }
     }
@@ -2061,20 +2082,19 @@ impl Registry {
                 } => match permission_bridge::for_session(&ctx.session_id) {
                     // The editor that started this turn can answer now, so the call
                     // waits for it instead of refusing and asking for a retry.
-                    Some(bridge) => {
-                        permission_bridge::await_permission(
-                            &bridge,
-                            &ApprovalPromptRef {
-                                resolved_name,
-                                reason: &reason,
-                                is_dual_confirm,
-                                input: &input,
-                            },
-                            approval_effects,
-                            &ctx,
-                        )
-                        .await
-                    }
+                    Some(bridge) => permission_bridge::await_permission(
+                        &bridge,
+                        &ApprovalPromptRef {
+                            resolved_name,
+                            reason: &reason,
+                            is_dual_confirm,
+                            input: &input,
+                        },
+                        approval_effects,
+                        &ctx,
+                    )
+                    .await
+                    .map(|message| ToolRejected(message).into()),
                     None => {
                         Self::approval_refusal(resolved_name, &reason, is_dual_confirm, &input, approval_effects, &ctx)
                     }
@@ -2088,7 +2108,7 @@ impl Registry {
             let mut fields = lifecycle::fields("blocked", name, resolved_name, &input, &ctx);
             fields.push(("block_reason", lifecycle::FieldValue::Text("approval")));
             crate::logging::event_warn("TOOL_LIFECYCLE", fields);
-            return Err(ToolRejected(refusal).into());
+            return Err(refusal);
         }
 
         // Review the exact payload this tool will receive. Eval runs the

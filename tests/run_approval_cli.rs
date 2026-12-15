@@ -1,5 +1,6 @@
 //! `horon run --approval`: a stricter approval mode for one run, checked against a real write call.
 
+use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
@@ -115,4 +116,41 @@ fn approval_write_blocks_an_ordinary_write_for_that_run_only() {
         "written",
         "a later run keeps the configured mode"
     );
+}
+
+#[test]
+fn ndjson_reports_the_queued_approval_without_executing_the_tool() {
+    let home = tempfile::tempdir().unwrap();
+    let url = mock();
+    let output = run(home.path(), &url, &["--approval", "write", "--ndjson"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{stdout}");
+    let rows: Vec<Value> = stdout.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let required = rows
+        .iter()
+        .find(|row| row["type"] == "approval_required")
+        .expect("approval record");
+    let id = required["request_id"].as_str().expect("request ID");
+    assert!(id.starts_with("req_"), "{required}");
+    assert_eq!(required["tool"], "write");
+    let done = rows.last().unwrap();
+    assert_eq!(done["type"], "done");
+    assert_eq!(done["approval_requests"][id], "write");
+    assert!(!home.path().join("approval-probe.txt").exists());
+}
+
+#[test]
+fn buffered_json_reports_the_queued_approval_without_executing_the_tool() {
+    let home = tempfile::tempdir().unwrap();
+    let url = mock();
+    let output = run(home.path(), &url, &["--approval", "write", "--json"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{stdout}");
+    let report: Value = serde_json::from_str(&stdout).expect("final JSON result");
+    let jobs = report["approval_requests"].as_object().expect("approval receipts");
+    assert_eq!(jobs.len(), 1, "{report}");
+    let (request_id, tool) = jobs.iter().next().unwrap();
+    assert!(request_id.starts_with("req_"), "{request_id}");
+    assert_eq!(tool, "write");
+    assert!(!home.path().join("approval-probe.txt").exists());
 }
