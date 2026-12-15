@@ -36,7 +36,9 @@ impl MemorySetting {
     }
 
     pub(crate) fn file_has(self, document: &toml::Value) -> bool {
-        let (table, field) = self.key.split_once('.').expect("two-part memory key");
+        let Some((table, field)) = self.key.split_once('.') else {
+            return false;
+        };
         document.get(table).is_some_and(|table| {
             table.get(field).is_some() || self.field_alias.is_some_and(|alias| table.get(alias).is_some())
         })
@@ -67,13 +69,10 @@ impl MemorySetting {
                 "false" => Ok(Value::from(false)),
                 _ => bail!("{} requires true or false", self.key),
             },
-            MemorySettingKind::Integer { min, max, .. } => {
-                let value = raw.parse::<i64>().ok().filter(|value| (min..=max).contains(value));
-                match value {
-                    Some(value) => Ok(Value::from(value)),
-                    None => bail!("{} requires a whole number from {min} to {max}", self.key),
-                }
-            }
+            MemorySettingKind::Integer { min, max, .. } => match raw.parse::<i64>() {
+                Ok(value) if (min..=max).contains(&value) => Ok(Value::from(value)),
+                _ => bail!("{} requires a whole number from {min} to {max}", self.key),
+            },
         }
     }
 }
@@ -520,7 +519,10 @@ fn patch(original: &str, setting: &MemorySetting, value: Value) -> Result<String
     let mut doc = original
         .parse::<Document>()
         .map_err(|_| anyhow::anyhow!("Invalid TOML; no setting saved"))?;
-    let (table, field) = setting.key.split_once('.').expect("two-part memory key");
+    let (table, field) = setting
+        .key
+        .split_once('.')
+        .context("Invalid memory setting schema key")?;
     let section = doc.entry(table).or_insert_with(|| Item::Table(toml_edit::Table::new()));
     let section = section
         .as_table_like_mut()

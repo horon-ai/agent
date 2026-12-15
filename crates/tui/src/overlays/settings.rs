@@ -235,7 +235,7 @@ impl SettingsOverlay {
         let retained = key
             .as_ref()
             .and_then(|key| self.daemon.rows().iter().position(|row| row.key == *key));
-        self.daemon_row = retained.unwrap_or_default();
+        self.daemon_row = retained.unwrap_or(0);
         if key.is_some() && retained.is_none() && matches!(self.mode, Mode::Details { .. }) {
             self.mode = Mode::Browse;
         }
@@ -691,6 +691,10 @@ impl SettingsOverlay {
             self.notice("This daemon does not support editing the selected memory setting.".into());
             return Outcome::Handled;
         }
+        if tune.is_some() && !spec.accepts(&current) {
+            self.notice("The daemon reported an invalid value; no setting was saved.".into());
+            return Outcome::Handled;
+        }
         match self.mode.clone() {
             Mode::Browse => match spec.kind {
                 SettingKind::Bool if tune.is_some() => {
@@ -816,12 +820,14 @@ fn daemon_value(daemon: &DaemonSettings, spec: &SettingSpec) -> (SettingValue, P
     match daemon.rows().iter().find(|row| row.key == spec.id) {
         Some(row) => {
             let value = match spec.kind {
-                SettingKind::Bool => row.value.parse().ok().map(SettingValue::Bool),
-                SettingKind::Number => row.value.parse().ok().map(SettingValue::Number),
-                _ => None,
+                SettingKind::Bool => row.value.parse().map(SettingValue::Bool).map_err(|_| ()),
+                SettingKind::Number => row.value.parse().map(SettingValue::Number).map_err(|_| ()),
+                _ => return (SettingValue::Str(row.value.clone()), Provenance::Daemon),
+            };
+            match value {
+                Ok(value) => (value, Provenance::Daemon),
+                Err(()) => (SettingValue::Str("(invalid daemon value)".into()), Provenance::Daemon),
             }
-            .unwrap_or_else(|| SettingValue::Str(row.value.clone()));
-            (value, Provenance::Daemon)
         }
         // A daemon older than the request cannot name a value; the row says so
         // rather than presenting one backend as the one in force.

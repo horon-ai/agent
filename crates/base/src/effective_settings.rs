@@ -393,12 +393,21 @@ impl FileLayer {
             Ok(None) | Err(_) => return None,
         };
         let path = Config::path()?;
+        let overlays = match Config::settings_overlay_layers() {
+            Ok(layers) => layers,
+            Err(_) => {
+                // Parse diagnostics can quote secret overlay values.
+                crate::logging::debug(
+                    "Config overlay changed while reading effective settings; provenance unavailable",
+                );
+                return None;
+            }
+        };
         Some(Self {
             path: path.display().to_string(),
             config,
             document,
-            overlays: Config::settings_overlay_layers()
-                .ok()?
+            overlays: overlays
                 .into_iter()
                 .map(|(path, table)| (path, toml::Value::Table(table)))
                 .collect(),
