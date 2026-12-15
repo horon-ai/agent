@@ -16,6 +16,8 @@ test("tells magpie where Horon keeps its model and reads the Library", async () 
   })
   const pkg = await Bun.file(new URL("./package.json", import.meta.url)).json()
   expect(pkg.magpie.agent).toBe("./horon.agent.js")
+  expect(pkg.magpie.icon).toBe(agent.icon)
+  expect(new URL(agent.icon).pathname.endsWith("/packages/docs-site/horon-owl.png")).toBe(true)
 })
 
 test("points Horon's default profile at magpie's gateway with every model it offers", () => {

@@ -1,6 +1,6 @@
 {
   "name": "@horon-ai/agent-horon",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Horon as a magpie agent: pick one of magpie's models for it on the Agents page, with Library instructions, MCP servers and skills",
   "type": "module",
@@ -13,6 +13,6 @@
   "magpie": {
     "name": "Horon",
     "agent": "./horon.agent.js",
-    "icon": "https://raw.githubusercontent.com/horon-ai/agent/main/packages/docs-site/favicon.svg"
+    "icon": "https://raw.githubusercontent.com/horon-ai/agent/dev/packages/docs-site/horon-owl.png"
   }
 }

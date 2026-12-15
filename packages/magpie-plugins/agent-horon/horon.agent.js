@@ -4,7 +4,7 @@
 // then `[provider] default_model`. magpie writes a `magpie-plugin` profile on
 // its gateway's Chat Completions endpoint, makes it the default, and puts the
 // picked model in both places, so a profile the user wrote keeps its own.
-const ICON = "https://raw.githubusercontent.com/horon-ai/agent/main/packages/docs-site/favicon.svg"
+const ICON = "https://raw.githubusercontent.com/horon-ai/agent/dev/packages/docs-site/horon-owl.png"
 
 export const agent = {
   id: "horon",
