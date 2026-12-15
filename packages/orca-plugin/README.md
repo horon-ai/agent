@@ -1,13 +1,23 @@
 # Horon for Orca
 
-Use Orca's command palette to run [Horon](https://agent.horon.ai) in a new terminal in the active workspace. Each command opens its own tab, leaving any running shell or agent alone.
+## Use Horon without an Orca plugin
+
+Install [Horon and its TUI](https://agent.horon.ai/reference/release/install) on the machine that runs the terminal. In Orca, open a workspace terminal (choose **Blank Terminal** if asked for an agent) and run `horon`. Run `horon --continue` to reopen the latest session for that directory, or use `/resume` to choose a session.
+
+In an Orca pane with program-status support, Horon reports working, waiting for input, done, and error using [OSC 7501](https://github.com/stablyai/orca/blob/v1.4.310/src/main/agent-hooks/README.md). Horon detects the pane locally; no plugin, credentials, socket calls, or third-party settings are needed. Only state, progress and the two input-wait kinds are sent, not your prompt, tool arguments, session ID, or error text. Turn it off by setting `program_status = false` under `[terminal]` in `tui.toml` or `HORON_TUI_TERMINAL_PROGRAM_STATUS=false`.
+
+Install on the execution host for SSH or WSL. Automatic status depends on Orca's pane marker reaching Horon; a shell you open yourself with nested SSH may not carry it. Orca's native **New Agent** picker, structured Chat UI, managed hooks, and Orca-native session resume/history are separate features not provided by this integration.
+
+## Optional command-palette plugin
+
+The older plugin adds the following commands to Orca's command palette. Each command opens its own terminal tab, leaving any running shell or agent alone.
 
 | Command | Runs | Result |
 | --- | --- | --- |
 | **Horon: New Session** | `horon` | Start a new interactive session. |
 | **Horon: Continue Last Session** | `horon --continue` | Ask Horon to reopen the latest saved session for the working directory. |
 
-## Load the plugin
+## Load the optional plugin
 
 1. Use Orca desktop with host API 1.7 or later (manifest minimum `1.4.259`). In the workspace terminal, check that `horon` opens the TUI. Install [Horon with its TUI](https://agent.horon.ai/reference/release/install) on the machine running that terminal, including for SSH or WSL. Leave `HORON_NO_TUI` unset.
 2. In **Settings → Plugins**, turn on plugins. Under **Development folders…**, add the folder containing `orca-plugin.json` (`packages/orca-plugin` in this checkout). No build or package install is needed.
