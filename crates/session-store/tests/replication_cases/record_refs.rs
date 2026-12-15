@@ -205,3 +205,27 @@ fn record_transfer_namespace_refuses_a_symlink_escape() {
     assert_eq!(b.bytes(), before);
     assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
 }
+
+#[test]
+fn record_export_matches_source_identity_before_sending_bytes() {
+    let (home, _, reference) = mixed();
+    let original = home.bytes();
+    let mut wrong_content = reference.clone();
+    wrong_content.content_hash = "0".repeat(64);
+    let mut wrong_size = reference.clone();
+    wrong_size.size += 1;
+    let mut wrong_sha = reference.clone();
+    wrong_sha.sha256 = "0".repeat(64);
+    for incorrect in [wrong_content, wrong_size, wrong_sha] {
+        assert_eq!(
+            export_record_blob(&home.paths(), &sid(), &incorrect, 0)
+                .unwrap_err()
+                .code,
+            StoreErrorCode::PayloadDigestMismatch
+        );
+    }
+    let chunk = export_record_blob(&home.paths(), &sid(), &reference, 0).unwrap();
+    assert_eq!(chunk.reference, reference);
+    assert!(chunk.chunk.complete);
+    assert_eq!(home.bytes(), original);
+}

@@ -110,7 +110,15 @@ pub fn export_record_blob(
         .event(&r.event_id)
         .ok_or_else(|| StoreError::invalid_request(StoreErrorCode::MissingDependency, "record source absent"))?;
     let record = event.canonical_record()?;
-    if CanonicalRecordRef::from_record(&record, r.position)? != *r {
+    // EventGraph::open already checks canonical encoding and event integrity.
+    // The record comes from that graph, not from the peer: verify the peer's
+    // descriptor directly rather than parsing and validating the record again.
+    let bytes = record.canonical_json.as_bytes();
+    if record.event_id != r.event_id
+        || record.content_hash != r.content_hash
+        || u64::try_from(bytes.len()).map_err(|_| invalid("record length"))? != r.size
+        || sha256_hex(bytes) != r.sha256
+    {
         return Err(StoreError::invalid_request(
             StoreErrorCode::PayloadDigestMismatch,
             "record descriptor differs from source",
@@ -124,7 +132,7 @@ pub fn export_record_blob(
         chunk: SessionBlobChunk {
             sha256: r.sha256.clone(),
             offset,
-            data_base64: crate::replication_codec::encode(&record.canonical_json.as_bytes()[start..stop], false),
+            data_base64: crate::replication_codec::encode(&bytes[start..stop], false),
             next_offset: end,
             total_size: r.size,
             complete: end == r.size,
