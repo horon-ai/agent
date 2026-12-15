@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import errno
 from collections.abc import Callable
 import hashlib
 import json
@@ -743,6 +744,7 @@ class PosixTerminal:
     ) -> None:
         deadline = time.monotonic() + timeout
         early_exit: int | None = None
+        master_closed = False
         while time.monotonic() < deadline:
             if matcher(needle, since=since):
                 return
@@ -750,9 +752,19 @@ class PosixTerminal:
             if readable:
                 try:
                     chunk = os.read(self.master, 65536)
-                except OSError:
-                    break
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        break
+                    chunk = b""
                 if not chunk:
+                    # A closed slave is readable as EOF (or Linux EIO).
+                    # The child may still be finishing exit; give waitpid a
+                    # bounded chance to reap it before reporting a live child.
+                    master_closed = True
+                    try:
+                        early_exit = self.process.wait(timeout=min(0.5, max(0.0, deadline - time.monotonic())))
+                    except subprocess.TimeoutExpired:
+                        pass
                     break
                 self.feed(chunk)
             early_exit = self.process.poll()
@@ -761,7 +773,12 @@ class PosixTerminal:
                 break
         if not matcher(needle, since=since):
             code = early_exit if early_exit is not None else self.process.poll()
-            state = f"exited {code}" if code is not None else f"still running after {timeout:.1f}s"
+            if code is not None:
+                state = f"exited {code}"
+            elif master_closed:
+                state = "PTY closed before the child exited"
+            else:
+                state = f"still running after {timeout:.1f}s"
             raise Failure(
                 f"{what}: never saw {needle!r}\n"
                 + format_failure_diagnostics(

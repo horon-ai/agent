@@ -256,6 +256,29 @@ class ReadinessAndDiagnosticsTests(unittest.TestCase):
             finally:
                 terminal.close()
 
+    def test_posix_terminal_reaps_exit_after_slave_closes(self) -> None:
+        if not SMOKE.POSIX:
+            self.skipTest("POSIX PTY only")
+        # Close every slave descriptor while the child is still alive.
+        # Linux may report EIO and macOS may return EOF, either before waitpid.
+        code = (
+            "import os, sys, time; print('boot-error', flush=True); "
+            "[os.close(fd) for fd in (0, 1, 2)]; time.sleep(0.10); sys.exit(5)"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            terminal = SMOKE.PosixTerminal(
+                [sys.executable, "-c", code], cwd=tmp, env={"HORON_HOME": tmp}
+            )
+            try:
+                started = time.monotonic()
+                with self.assertRaises(SMOKE.Failure) as ctx:
+                    terminal.read_until("never-arrives", timeout=30.0, what="first screen")
+                self.assertLess(time.monotonic() - started, 3.0)
+                self.assertIn("[phase=first screen] (exited 5)", str(ctx.exception))
+                self.assertIn("boot-error", str(ctx.exception))
+            finally:
+                terminal.close()
+
     def test_windows_terminal_read_until_fails_immediately_on_early_exit(self) -> None:
         class FakePtyProcess:
             def __init__(self) -> None:
