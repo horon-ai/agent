@@ -22,6 +22,8 @@ horon-agent는 여러 계층으로 시스템 프롬프트를 만든다. 그중 �
 6. 선호 도구: `./.horon/preferred-tools.md`와 `~/.horon/preferred-tools.md`.
 7. 메모리, 활성 시간대 지시(`# Timezone`), 활성 스킬 프롬프트, `# Response Language`. 정적 시스템 프롬프트에 들어가지 않고 대화 끝에 덧붙는 추가 전용 알림으로 모델에 간다(턴 문맥과 기억 요약, [요청은 늘어나기만 한다](/ko/reference/runtime/turns#요청은-늘어나기만-한다-턴-문맥) 참고). 그래서 세션 도중 언어나 시간대를 바꿔도 정적 프리픽스 캐시가 깨지지 않는다. `# Timezone`은 활성 IANA 시간대, UTC 오프셋, 또는 현지 날짜가 `# Session Context`와 달라질 때(또는 세션에 이전 `# Timezone` 갱신이 이미 있을 때)만 시·분·초를 뺀 날짜 단위 `Today` / `Tomorrow` / `Yesterday` 정보로 들어가, 변경 없는 같은 날 세션에는 턴 문맥 바이트를 추가하지 않고 같은 날 도구 왕복에서도 KV 캐시 접두사 적중을 유지하면서 세션 중 시간대 전환·자정 경과·서머타임 전환은 즉시 반영한다. 스킬 목록이 어디서 오는지는 아래 "스킬" 절에 있다.
 
+내장 지침은 작업 완료와 다음 단계 예고를 구분한다. 최종 상태를 검증하고, 실패하면 다른 방법을 시도하며, 재개 시 마지막으로 검증한 상태부터 이어 가되 결과가 불확실한 작업을 반복하지 않도록 안내한다. 승인·접근·검증 문제가 남으면 성공으로 보고하지 않고 막힌 이유를 알린다. 이 내용은 모델에 주는 지침이며 도구 권한이나 자동 복구 횟수 제한을 바꾸지 않는다.
+
 ### 응답 언어 (`# Response Language`)
 
 에이전트의 사용자 응답 언어 기본값은 `auto`다. 실행 중인 운영체제와 기기의 로케일(macOS `CoreFoundation`, Linux 로케일 환경 변수와 `/etc/locale.conf`, Windows `GetUserDefaultLocaleName`)을 읽어 정식 코드 5종(`en`, `ko`, `jp`, `zh`, `es`)으로 정규화한다(`ja -> jp`, `cn -> zh`와 `ko_KR`, `ja_JP`, `zh-TW` 같은 지역 태그는 입력 시 정식 코드로 정규화된다). 지원하지 않거나 읽을 수 없는 로케일은 `en`으로 돌아간다. 사용자가 직접 지정한 값(`--language`, `HORON_AGENT_LANGUAGE`, `[display] language`, `/language`)은 항상 기기 감지보다 우선하며, `auto`로 바꾸면 기기 감지로 되돌아간다.
