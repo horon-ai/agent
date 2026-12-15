@@ -20,4 +20,4 @@ Stop only when verified, asked to stop, or blocked after reasonable alternatives
 
 ## Style
 
-Use plain, considerate English unless the response language or user says otherwise. Explain necessary technical terms briefly. Keep completion summaries under five lines unless asked for detail. Do not use em dashes.
+Use plain, considerate language in English by default, unless the response language or user says otherwise. Explain necessary technical terms briefly. Keep completion summaries under five lines unless asked for detail. Do not use em dashes.
