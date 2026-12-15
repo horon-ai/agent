@@ -171,17 +171,17 @@ fn parse_marker(line: &str) -> Option<(Marker, usize)> {
 }
 
 fn has_trailing_empty_list_marker(text: &str) -> bool {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let Some(last) = lines.iter().rposition(|line| !line.trim().is_empty()) else {
+    let mut nonblank = text.rsplit('\n').filter(|line| !line.trim().is_empty());
+    let Some(last) = nonblank.next() else {
         return false;
     };
-    let Some((marker, marker_len)) = parse_marker(lines[last]) else {
+    let Some((marker, marker_len)) = parse_marker(last) else {
         return false;
     };
-    if lines[last].trim().len() != marker_len {
+    if last.trim().len() != marker_len {
         return false;
     }
-    let Some(previous) = lines[..last].iter().rev().find(|line| !line.trim().is_empty()) else {
+    let Some(previous) = nonblank.next() else {
         return false;
     };
     let Some((previous_marker, _)) = parse_marker(previous) else {
@@ -374,6 +374,16 @@ mod tests {
         for (label, stop_reason, text, expected) in cases {
             assert_eq!(classify(stop_reason, text), *expected, "case {label} misclassified");
         }
+    }
+
+    #[test]
+    fn scans_the_last_two_nonblank_lines_of_a_long_response() {
+        let mut text = "완료한 단계입니다.\r\n".repeat(10_000);
+        text.push_str("1. 확인 완료\r\n\t \r\n2.\r\n\u{3000}\r\n");
+        assert_eq!(classify("Stop", &text), RecoveryClass::UnclosedStructure);
+        text.push_str("결과를 확인했습니다.");
+        assert_eq!(classify("Stop", &text), RecoveryClass::CleanStop);
+        assert_eq!(classify("max_tokens", &text), RecoveryClass::BudgetTruncated);
     }
 
     #[test]
