@@ -98,16 +98,6 @@ fn sync_with(
         let space = labels["herdr.space"].as_str().filter(|id| !id.is_empty());
         let mut snapshot = result(rpc("doc.get", json!({"name":APP}))?)?;
         let version = snapshot["version"].as_u64().ok_or("missing Core document version")?;
-        let doc = snapshot.get_mut("value").ok_or("missing Core document value")?;
-        let folder = info["cwd"].as_str().unwrap_or("");
-        let Some((target, space_id)) = target_tab(doc, tab, space, terminal, folder) else {
-            return Ok(());
-        };
-        let current = match target.get("name") {
-            Some(Value::String(name)) => name.as_str(),
-            None | Some(Value::Null) => "",
-            _ => return Ok(()),
-        };
         // Serialize the read/change/persist sequence across TUI processes. A busy
         // lock is retried on the next periodic refresh. Never lock tabs.json itself
         // because an atomic replacement changes the inode.
@@ -120,6 +110,16 @@ fn sync_with(
             .open(directory.join("tabs.lock"))
             .map_err(|e| e.to_string())?;
         let conflict = with_tab_lock(&lock, || {
+            let doc = snapshot.get_mut("value").ok_or("missing Core document value")?;
+            let folder = info["cwd"].as_str().unwrap_or("");
+            let Some((target, space_id)) = target_tab(doc, tab, space, terminal, folder) else {
+                return Ok(false);
+            };
+            let current = match target.get("name") {
+                Some(Value::String(name)) => name.as_str(),
+                None | Some(Value::Null) => "",
+                _ => return Ok(false),
+            };
             let path = directory.join("tabs.json");
             let mut records: BTreeMap<String, Value> = match fs::read(&path) {
                 Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
