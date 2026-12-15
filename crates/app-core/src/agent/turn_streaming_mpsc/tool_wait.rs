@@ -51,7 +51,7 @@ pub(super) fn send_queued_approval(
 // A closed receiver means the one-shot consumer has already ended.
 fn send_cli_report(event_tx: &tokio::sync::mpsc::UnboundedSender<ServerEvent>, event: ServerEvent) {
     if event_tx.send(event).is_err() {
-        tracing::trace!("turn receiver closed before a tool report could be delivered");
+        crate::logging::debug("turn receiver closed before a tool report could be delivered");
     }
 }
 

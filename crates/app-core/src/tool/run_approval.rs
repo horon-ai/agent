@@ -82,7 +82,7 @@ pub(crate) fn record_receipt(session_id: &str, tool: &str, error: &anyhow::Error
         .is_err()
     {
         // Interactive and streaming runs do not capture buffered receipts.
-        tracing::trace!("no buffered approval receipt collector for this turn");
+        crate::logging::debug("no buffered approval receipt collector for this turn");
     }
 }
 
