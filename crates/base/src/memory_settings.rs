@@ -468,7 +468,15 @@ fn save_at(path: &Path, setting: &MemorySetting, value: Value) -> Result<()> {
 }
 
 fn update_at(path: &Path, edit: impl FnOnce(&str) -> Result<String>) -> Result<()> {
-    let _lock = writer_lock(path)?;
+    let lock = writer_lock(path)?;
+    let outcome = edit_locked(path, edit);
+    // A concurrently forked child may temporarily share this descriptor. Do
+    // not leave a completed transaction locked until that child execs/exits.
+    let released = lock.unlock().context("Cannot release memory settings lock");
+    outcome.and(released)
+}
+
+fn edit_locked(path: &Path, edit: impl FnOnce(&str) -> Result<String>) -> Result<()> {
     if std::fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_file()) {
         bail!("Refusing to replace a non-regular config.toml");
     }
@@ -594,6 +602,7 @@ mod tests {
         let attempt = save_at(&path, setting, setting.edit_value("17").unwrap()).unwrap_err();
         assert!(attempt.to_string().contains("in progress"), "{attempt:#}");
         assert!(!path.exists());
+        lock.unlock().unwrap();
         drop(lock);
         save_at(&path, setting, setting.edit_value("17").unwrap()).unwrap();
         assert!(std::fs::read_to_string(path).unwrap().contains("recall_limit = 17"));

@@ -1,6 +1,6 @@
 //! Sync a single-terminal Herdr tab without adopting names set by another client.
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::path::Path;
 use std::sync::mpsc;
@@ -119,40 +119,55 @@ fn sync_with(
             .read(true)
             .open(directory.join("tabs.lock"))
             .map_err(|e| e.to_string())?;
-        lock.try_lock().map_err(|e| e.to_string())?;
-        let path = directory.join("tabs.json");
-        let mut records: BTreeMap<String, Value> = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
-            Err(e) if e.kind() == ErrorKind::NotFound => BTreeMap::new(),
-            Err(e) => return Err(e.to_string()),
-        };
-        let key = json!([socket.as_os_str().as_encoded_bytes(), tab]).to_string();
-        let owner = |name: &str| json!({"space":space_id,"terminal":terminal,"name":name});
-        // Even a manual name identical to the proposed title grants no ownership.
-        // Forget a displaced name so typing it again cannot re-enable automatic updates.
-        if !current.is_empty() && records.get(&key) != Some(&owner(current)) {
-            if records.remove(&key).is_some() {
-                save(directory, &records)?;
+        let conflict = with_tab_lock(&lock, || {
+            let path = directory.join("tabs.json");
+            let mut records: BTreeMap<String, Value> = match fs::read(&path) {
+                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+                Err(e) if e.kind() == ErrorKind::NotFound => BTreeMap::new(),
+                Err(e) => return Err(e.to_string()),
+            };
+            let key = json!([socket.as_os_str().as_encoded_bytes(), tab]).to_string();
+            let owner = |name: &str| json!({"space":space_id,"terminal":terminal,"name":name});
+            // Even a manual name identical to the proposed title grants no ownership.
+            // Forget a displaced name so typing it again cannot re-enable automatic updates.
+            if !current.is_empty() && records.get(&key) != Some(&owner(current)) {
+                if records.remove(&key).is_some() {
+                    save(directory, &records)?;
+                }
+                return Ok(false);
             }
+            if current == title {
+                return Ok(false);
+            }
+            let foreign = result(rpc("doc.get", json!({"name":"ovis-layout"}))?)?;
+            if foreign.get("value") != Some(&Value::Null) {
+                return Ok(false);
+            }
+            target["name"] = json!(title);
+            let frame = rpc("doc.set", json!({"name":APP,"version":version,"value":doc}))?;
+            if frame["error"]["data"]["kind"] == "conflict" {
+                return Ok(true);
+            }
+            result(frame)?;
+            records.insert(key, owner(title));
+            save(directory, &records)?;
+            Ok(false)
+        })?;
+        if !conflict {
             return Ok(());
         }
-        if current == title {
-            return Ok(());
-        }
-        let foreign = result(rpc("doc.get", json!({"name":"ovis-layout"}))?)?;
-        if foreign.get("value") != Some(&Value::Null) {
-            return Ok(());
-        }
-        target["name"] = json!(title);
-        let frame = rpc("doc.set", json!({"name":APP,"version":version,"value":doc}))?;
-        if frame["error"]["data"]["kind"] == "conflict" {
-            continue;
-        }
-        result(frame)?;
-        records.insert(key, owner(title));
-        return save(directory, &records);
     }
     Err("Core document conflict after three attempts".into())
+}
+
+/// Release explicitly even if a concurrently spawned process temporarily
+/// inherited the file description. Dropping just this descriptor can keep a
+/// POSIX advisory lock alive until all inherited descriptors are closed.
+fn with_tab_lock<R>(lock: &File, work: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    lock.try_lock().map_err(|e| e.to_string())?;
+    let outcome = work();
+    let released = lock.unlock().map_err(|e| format!("release tab lock: {e}"));
+    outcome.and_then(|value| released.map(|()| value))
 }
 
 fn save(directory: &Path, records: &BTreeMap<String, Value>) -> Result<(), String> {
@@ -291,6 +306,28 @@ mod tests {
         core.refresh(dir.path(), "repo/second").unwrap();
         assert_eq!(core.writes, 2);
         assert_eq!(core.doc["spaces"][0]["tabs"][0]["name"], "repo/second");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_live_duplicate_descriptor_does_not_hold_the_tab_lock_after_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tabs.lock");
+        let lock = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let inherited = lock.try_clone().unwrap();
+        with_tab_lock(&lock, || Ok(())).unwrap();
+        drop(lock);
+        let probe = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        probe
+            .try_lock()
+            .expect("the still-live duplicate cannot retain the lock");
+        probe.unlock().unwrap();
+        drop(inherited);
     }
 
     #[test]
