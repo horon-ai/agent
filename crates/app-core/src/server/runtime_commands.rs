@@ -6,6 +6,24 @@ use serde_json::{Value, json};
 
 pub(super) mod mcp;
 
+/// A fresh TUI reads Skills immediately after attaching, while idle background
+/// housekeeping may still hold the session. Let that short hold finish, but do
+/// not park the request loop on an active turn or widen waits to other commands.
+pub(super) async fn try_lock_for_command<T>(
+    agent: &tokio::sync::Mutex<T>,
+    command: RuntimeCommand,
+    is_turn_active: impl FnOnce() -> bool,
+    idle_wait: std::time::Duration,
+) -> Option<tokio::sync::MutexGuard<'_, T>> {
+    if let Ok(guard) = agent.try_lock() {
+        return Some(guard);
+    }
+    if command != RuntimeCommand::Skills || is_turn_active() {
+        return None;
+    }
+    tokio::time::timeout(idle_wait, agent.lock()).await.ok()
+}
+
 pub(super) fn boolean_action(args: &[String], current: bool, toggle_empty: bool) -> Result<Option<bool>> {
     match args {
         [] if toggle_empty => Ok(Some(!current)),
@@ -415,6 +433,54 @@ fn skills_report(data: &Value) -> String {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn skill_catalog_lock_idle_waits_for_the_existing_guard_and_then_reads() {
+        use std::future::{Future, poll_fn};
+        use std::task::Poll;
+
+        let agent = tokio::sync::Mutex::new(17);
+        let background = agent.lock().await;
+        let mut request = std::pin::pin!(try_lock_for_command(
+            &agent,
+            RuntimeCommand::Skills,
+            || false,
+            std::time::Duration::from_millis(500),
+        ));
+        // Poll once while the background guard is definitely held. No sleep or
+        // runner timing is needed to distinguish a wait from an immediate refusal.
+        assert!(poll_fn(|cx| Poll::Ready(request.as_mut().poll(cx).is_pending())).await);
+        drop(background);
+        assert_eq!(*request.await.expect("idle catalog should acquire the agent"), 17);
+    }
+
+    #[tokio::test]
+    async fn skill_catalog_lock_active_and_other_commands_do_not_wait_for_a_held_guard() {
+        use std::future::{Future, poll_fn};
+        use std::task::Poll;
+
+        let agent = tokio::sync::Mutex::new(17);
+        let _held = agent.lock().await;
+        for (command, active) in [(RuntimeCommand::Skills, true), (RuntimeCommand::Context, false)] {
+            let mut request = std::pin::pin!(try_lock_for_command(
+                &agent,
+                command,
+                || active,
+                std::time::Duration::from_millis(500),
+            ));
+            assert!(poll_fn(|cx| Poll::Ready(matches!(request.as_mut().poll(cx), Poll::Ready(None)))).await);
+        }
+    }
+
+    #[tokio::test]
+    async fn skill_catalog_lock_idle_refuses_after_its_wait_budget() {
+        let agent = tokio::sync::Mutex::new(17);
+        let held = agent.lock().await;
+        let result = try_lock_for_command(&agent, RuntimeCommand::Skills, || false, std::time::Duration::ZERO).await;
+        assert!(result.is_none(), "a still-held guard must cause a bounded refusal");
+        drop(held);
+        assert_eq!(*agent.try_lock().expect("timed-out waiter must not hold the guard"), 17);
+    }
 
     #[derive(Default)]
     struct NoInferenceProvider {

@@ -2608,7 +2608,7 @@ pub(super) async fn handle_client(
                     if let Some(answer) = super::session_resources::lock_free(parsed, &client_session_id, &args).await {
                         return answer;
                     }
-                    let mut guard = agent.try_lock().map_err(|_| anyhow::anyhow!("Session is busy. Retry this runtime command after the current turn."))?;
+                    let mut guard = super::runtime_commands::try_lock_for_command(&agent, parsed, || client_is_processing || crate::turn_cancel_registry::has_active_turn(&client_session_id), AGENT_LOCK_BACKGROUND_WAIT).await.ok_or_else(|| anyhow::anyhow!("Session is busy. Retry this runtime command after the current turn."))?;
                     super::runtime_commands::execute(&mut guard, parsed, &args, swarm_enabled, serde_json::Value::Null).await
                 }.await;
                 match result {
