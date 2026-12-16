@@ -109,6 +109,38 @@ impl Session {
         session.strip_transcript_for_remote_client();
         Ok(session)
     }
+    /// Resolve the lightweight client's directory without repairing a session
+    /// that another process is writing. The fallback returns only metadata;
+    /// it cannot be promoted to a saveable session.
+    pub fn lightweight_working_directory(session_id: &str) -> Result<Option<String>> {
+        use horon_agent_session_store::{SessionId, StoreError, StoreErrorCode, full_scan};
+
+        match Self::load_startup_stub(session_id) {
+            Ok(stub) => return Ok(stub.working_dir),
+            Err(error)
+                if error
+                    .downcast_ref::<StoreError>()
+                    .is_some_and(|err| err.code == StoreErrorCode::Busy) => {}
+            Err(error) => return Err(error),
+        }
+
+        let paths = super::storage_paths::store_paths()?;
+        let id = SessionId::parse(session_id)?;
+        let head = super::event_store::selected(&paths, &id)?;
+        // The reader only applies newline-complete, validated records. An
+        // incomplete last line can be the live writer's next append; a bad
+        // complete line is still a hard error. No caches or originals change.
+        let report = full_scan(&paths, &id)?;
+        anyhow::ensure!(!report.events.is_empty(), "no complete session events");
+        let graph = super::event_store::graph_from_scan(&paths, &id, report)?;
+        let projection = graph.replay(head.as_ref())?;
+        anyhow::ensure!(
+            head == super::event_store::selected(&paths, &id)?,
+            "selected session head changed while reading"
+        );
+        Ok(projection.metadata().working_dir.clone())
+    }
+
     pub fn load_for_remote_startup(session_id: &str) -> Result<Self> {
         let loaded = Self::load(session_id)?;
         let mut session = loaded.history_snapshot()?;
