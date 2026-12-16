@@ -240,17 +240,18 @@ fn purge_holds_the_same_lock_through_extra_cleanup_and_leaves_no_listing() {
     assert_eq!(std::fs::read_to_string(kept).expect("other file"), "other session");
     let lock = session.join(".writer.lock");
     assert!(lock.is_file());
-    #[cfg(unix)]
-    let before = {
-        use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(&lock).expect("lock").ino()
-    };
+    let existing_handle = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&lock)
+        .expect("lock");
     assert_eq!(purge_session_state(id).expect("repeat purge").removed_count(), 0);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        assert_eq!(std::fs::metadata(&lock).expect("same lock").ino(), before);
-    }
+    // The open handle still guards the path now. If a purge had unlinked and
+    // recreated it, this handle would guard an obsolete file on Unix.
+    existing_handle.try_lock().expect("acquire retained original lock");
+    let error = acquire_writer(id).err().expect("same lock at original path");
+    assert_eq!(error.code, horon_agent_session_store::StoreErrorCode::Busy);
+    drop(existing_handle);
     let rows = horon_agent_session_store::catalog::list(&paths, Default::default()).expect("listing");
     assert!(rows.is_empty(), "maintenance-only directories are not sessions");
 }
