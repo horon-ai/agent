@@ -998,3 +998,60 @@ fn hiding_tool_activity_keeps_the_running_call_and_the_parked_approval() {
         "the parked approval vanished:\n{waiting}"
     );
 }
+
+#[test]
+fn completed_edit_shows_numbered_changes_and_expands_to_original_output() {
+    let mut app = app();
+    let output = concat!(
+        "Updated file cleanly.\n\nFile diff:\n```diff\n",
+        "--- a/src/demo.rs\n+++ b/src/demo.rs\n@@ -8,2 +8,2 @@\n",
+        " fn demo() {\n-    let answer = false;\n+    let answer = true;\n```\n"
+    );
+    app.apply_event(&ApiEvent::ToolStart {
+        session_id: "s1".into(),
+        call_id: "edit-test".into(),
+        name: "edit".into(),
+    });
+    app.apply_event(&ApiEvent::ToolDone {
+        session_id: "s1".into(),
+        call_id: "edit-test".into(),
+        name: "edit".into(),
+        output: output.into(),
+        error: None,
+        verdict: None,
+    });
+    for width in [44, 100] {
+        let view = draw_at(&mut app, width, 40);
+        assert!(view.contains("src/demo.rs"), "{view}");
+        assert!(view.contains("+1 / -1"), "{view}");
+        assert!(view.contains("-9 │"), "{view}");
+        assert!(view.contains("+9 │"), "{view}");
+    }
+    app.on_key(ctrl_o());
+    let raw = draw_to_string(&mut app);
+    assert!(raw.contains("Updated file cleanly."), "{raw}");
+    assert!(raw.contains("@@ -8,2 +8,2 @@"), "{raw}");
+    app.on_key(ctrl_o());
+    assert!(draw_to_string(&mut app).contains("+9 │"));
+}
+
+#[test]
+fn replayed_toolbox_edit_uses_the_same_preview_as_live_edit_output() {
+    let mut transcript = Transcript::default();
+    let output = "Changed.\n\nFile diff:\n```diff\n--- a/foo.py\n+++ b/foo.py\n@@ -2 +2 @@\n-x = 1\n+x = 2\n```\n";
+    for (id, input, expected) in [
+        (
+            "valid",
+            r#"{"action":"run","tool":"edit","args":{"file_path":"foo.py"}}"#,
+            true,
+        ),
+        ("other-tool", r#"{"action":"run","tool":"bash"}"#, false),
+        ("wrong-action", r#"{"action":"describe","tool":"edit"}"#, false),
+    ] {
+        transcript.push_replayed_tool(id.into(), "toolbox", input, Some(output), None);
+        let Item::Tool(call) = transcript.items().last().unwrap() else {
+            panic!("missing replayed call");
+        };
+        assert_eq!(call.output.as_ref().unwrap().edit.is_some(), expected);
+    }
+}

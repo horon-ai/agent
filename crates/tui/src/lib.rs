@@ -19,6 +19,7 @@ mod clipboard;
 pub mod commands;
 pub mod context;
 mod dock;
+mod edit_preview;
 mod editor;
 mod fuzzy;
 pub mod gallery;

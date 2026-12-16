@@ -855,7 +855,7 @@ impl Transcript {
         self.finish_reasoning();
         self.finish_stream();
         let state = self.finished_state(error);
-        let preview = output.and_then(|text| tool_line::cut_output(text, self.tool_output_lines));
+        let preview = output.and_then(|text| tool_line::cut_tool_output(name, input, text, self.tool_output_lines));
         if !Self::settled(&state)
             && output
                 .zip(preview.as_ref())
@@ -1071,10 +1071,7 @@ impl Transcript {
     /// the scrollback re-measures as the newest item.
     pub fn tool_done(&mut self, call_id: &str, name: &str, output: Option<&str>, error: Option<&str>) -> bool {
         let elapsed = self.take_start(call_id, name);
-        let preview = output.and_then(|text| tool_line::cut_output(text, self.tool_output_lines));
-        let hides = output
-            .zip(preview.as_ref())
-            .is_some_and(|(text, head)| tool_expand::cut(text, head));
+        let lines = self.tool_output_lines;
         // A refusal can arrive after its prompt was answered, and the row still
         // has to say what happened to the request rather than that it failed.
         let state = self.finished_state(error);
@@ -1082,7 +1079,8 @@ impl Transcript {
             let mut call = ToolCall::new(call_id, name);
             call.state = state;
             call.duration_ms = elapsed;
-            call.output = preview;
+            let (head, hides) = tool_line::preview_for(name, "", output, lines);
+            call.output = head;
             // A line parked or decided by the gate draws no output at all, so
             // its text is never kept: a key that expanded nothing would be a key
             // that did nothing.
@@ -1104,12 +1102,13 @@ impl Transcript {
         if call.duration_ms.is_none() {
             call.duration_ms = elapsed;
         }
-        let stored = call.output.is_none();
-        if stored {
-            call.output = preview;
+        if call.output.is_some() {
+            return false;
         }
+        let (head, hides) = tool_line::preview_for(name, &call.input, output, lines);
+        call.output = head;
         let draws = !Self::settled(&call.state);
-        stored && draws && hides && self.keep_output(call_id, output)
+        draws && hides && self.keep_output(call_id, output)
     }
 
     /// Whether a call's line draws no output at all.

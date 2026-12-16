@@ -430,6 +430,7 @@ fn call_with_output(rows: &[&str], hidden: usize) -> ToolCall {
         input: r#"{"path":"src/main.rs"}"#.to_string(),
         duration_ms: Some(12),
         output: Some(OutputHead {
+            edit: None,
             rows: rows.iter().map(|row| (*row).to_string()).collect(),
             total_rows: rows.len() + hidden,
         }),

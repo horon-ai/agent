@@ -63,6 +63,7 @@ pub struct OutputHead {
     pub rows: Vec<String>,
     /// How many rows the whole output had.
     pub total_rows: usize,
+    pub(crate) edit: Option<Box<crate::edit_preview::EditPreview>>,
 }
 
 impl OutputHead {
@@ -394,7 +395,33 @@ pub fn cut_output(output: &str, lines: usize) -> Option<OutputHead> {
     if total_rows == 0 {
         return None;
     }
-    Some(OutputHead { rows, total_rows })
+    Some(OutputHead {
+        rows,
+        total_rows,
+        edit: None,
+    })
+}
+
+pub(crate) fn cut_tool_output(name: &str, input: &str, output: &str, lines: usize) -> Option<OutputHead> {
+    let mut head = cut_output(output, lines)?;
+    let dispatched = if name == TOOLBOX && output.contains("File diff:") {
+        serde_json::from_str::<serde_json::Value>(input)
+            .ok()
+            .filter(|value| value["action"].as_str() == Some("run"))
+            .and_then(|value| string_field(&value, "tool"))
+    } else {
+        None
+    };
+    head.edit = crate::edit_preview::collect(dispatched.as_deref().unwrap_or(name), output, lines);
+    Some(head)
+}
+
+pub(crate) fn preview_for(name: &str, input: &str, output: Option<&str>, lines: usize) -> (Option<OutputHead>, bool) {
+    let head = output.and_then(|text| cut_tool_output(name, input, text, lines));
+    let hides = output
+        .zip(head.as_ref())
+        .is_some_and(|(text, head)| crate::tool_expand::cut(text, head));
+    (head, hides)
 }
 
 /// `text` cut to at most `width` cells, with a trailing `…` when it was cut.
@@ -860,8 +887,14 @@ pub(crate) fn rows_with<'a>(
                 divider(&mut rows);
             }
             let style = RowStyle::for_theme(theme, plain, || changes::looks_like_diff(&output.rows));
-            for row in &output.rows {
-                rows.push(card.boxed(Line::from(Span::styled(row.clone(), style.of(row))), 0));
+            if let Some(edit) = output.edit.as_ref() {
+                for line in edit.lines(theme) {
+                    rows.push(card.boxed(line, 0));
+                }
+            } else {
+                for row in &output.rows {
+                    rows.push(card.boxed(Line::from(Span::styled(row.clone(), style.of(row))), 0));
+                }
             }
             // A row cut at its right edge hides output with no rows to count, so
             // the count alone would say the preview is whole. A call whose text
@@ -874,10 +907,14 @@ pub(crate) fn rows_with<'a>(
             // and the card it leaves is never measured again: a label that pushed
             // the marker onto a second row would shift a held view. The key keeps
             // working where the hint is dropped.
-            let marker = match (output.hidden_rows(), retained.kept) {
-                (0, false) => None,
-                (0, true) => Some(String::from("cut")),
-                (hidden, _) => Some(format!("+{hidden} lines")),
+            let marker = if output.edit.is_some() {
+                retained.kept.then(|| String::from("full output"))
+            } else {
+                match (output.hidden_rows(), retained.kept) {
+                    (0, false) => None,
+                    (0, true) => Some(String::from("cut")),
+                    (hidden, _) => Some(format!("+{hidden} lines")),
+                }
             };
             let marker = marker.map(|row| match retained.key {
                 Some(key) => {
