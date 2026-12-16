@@ -352,7 +352,7 @@ horon --provider-profile my-gw --model my-model run "hello"
 horon provider current --json
 ```
 
-The output fields are `requested_provider`, `requested_model`, `resolved_provider`, `selected_model`, `ready`, and `unavailable_reason` when it is not ready (`src/cli/commands/report_info.rs`). `ready` being `true` means the current configuration can call the profile's endpoint.
+The output fields are `requested_provider`, `requested_model`, `resolved_provider`, `selected_model`, `ready`, and `unavailable_reason` when it is not ready (`src/cli/commands/report_info.rs`). `ready: true` means local initialization reported no configuration or credential-source problem. It does not prove that the endpoint is reachable, accepts the credential, or serves the selected model.
 
 ## Troubleshooting
 
