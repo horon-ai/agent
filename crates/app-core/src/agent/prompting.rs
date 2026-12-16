@@ -256,9 +256,17 @@ impl Agent {
             }
         }
 
-        // An earlier override can remain in the transcript after moving back.
-        // When context was compacted away we also need to state the cwd.
-        if initial == Some(current) && !has_prior_directive {
+        // Remind only when there is evidence of an older directory. An
+        // archived override can remain after moving back, and a recorded
+        // directory epoch can outlive the initial context after compaction.
+        // Older transcripts without either remain byte-for-byte unchanged.
+        let has_stale_directory = initial.is_some_and(|dir| dir != current)
+            || self
+                .session
+                .working_dir_epochs()
+                .iter()
+                .any(|epoch| epoch.dir != current);
+        if !has_stale_directory && !has_prior_directive {
             return;
         }
         if !split.dynamic_part.is_empty() {
@@ -993,6 +1001,38 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&agent.session.active_context()[0].content).expect("history"),
             historical
+        );
+    }
+
+    #[test]
+    fn working_directory_without_initial_context_uses_only_recorded_move_evidence() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        crate::config::invalidate_config_cache();
+        let log = SystemLog::default();
+        let mut session = crate::session::Session::create_with_id("cwd-old-context".into(), None, None);
+        session.working_dir = Some("/tmp/current-project".into());
+        session.add_message(
+            crate::message::Role::User,
+            vec![crate::message::ContentBlock::Text {
+                text: "existing transcript without a context marker".into(),
+                cache_control: None,
+            }],
+        );
+        let mut agent = agent_for(&log, session);
+        assert!(
+            !agent
+                .build_system_prompt_split(None)
+                .dynamic_part
+                .contains("# Working Directory")
+        );
+
+        agent.session.record_working_dir_epoch(0, "/tmp/original-project");
+        agent.session.record_working_dir_epoch(1, "/tmp/current-project");
+        let moved = agent.build_system_prompt_split(None);
+        assert!(
+            moved
+                .dynamic_part
+                .contains("Active working directory: \"/tmp/current-project\"")
         );
     }
 
