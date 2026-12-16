@@ -145,6 +145,14 @@ impl SideOverlay {
         self.state = State::Answering;
     }
 
+    /// Extend the answer without invalidating its already wrapped prefix.
+    pub fn append(&mut self, text: &str) {
+        if !text.is_empty() && matches!(&self.state, State::Starting | State::Answering) {
+            self.answer.push_str(text);
+            self.answer_rev = self.answer_rev.wrapping_add(1);
+        }
+    }
+
     /// The answer as the child's stream has built it so far.
     pub fn stream(&mut self, answer: String) {
         if matches!(&self.state, State::Starting | State::Answering) {

@@ -88,6 +88,13 @@ impl App {
         }
     }
 
+    /// Append only to the currently visible question.
+    pub(crate) fn side_append(&mut self, id: u64, text: &str) {
+        if let Some(side) = self.side.as_mut().filter(|side| side.id() == id) {
+            side.append(text);
+        }
+    }
+
     /// The answer as the child's stream has built it so far.
     pub(crate) fn side_answer(&mut self, id: u64, answer: String) {
         if !self.side_matches(id) {

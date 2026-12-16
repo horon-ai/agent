@@ -421,11 +421,9 @@ pub(super) fn observe(event: &ApiEvent, id: u64, child: &str, preview: &mut Prev
             text,
             message_id,
         } if session_id.as_str() == child => {
-            preview.delta(message_id.as_deref(), text);
-            effects.push(Effect::Send(Incoming::SideAnswer {
-                id,
-                answer: preview.text(),
-            }));
+            if let Some(text) = preview.delta(message_id.as_deref(), text) {
+                effects.push(Effect::Send(Incoming::SideAppend { id, text }));
+            }
         }
         ApiEvent::TextReplace {
             session_id,
@@ -514,15 +512,34 @@ pub(super) struct Preview {
 }
 
 impl Preview {
-    pub(super) fn delta(&mut self, message_id: Option<&str>, text: &str) {
+    /// Keep the segments for replacements and history fallback. Return only
+    /// what the overlay needs to append, including a separator if this delta
+    /// opens a nonempty segment after an earlier nonempty segment.
+    pub(super) fn delta(&mut self, message_id: Option<&str>, text: &str) -> Option<String> {
         if text.is_empty() {
-            return;
+            return None;
         }
-        // An id-less delta belongs to the stream already open: whatever id
-        // that message was given, it continues it.
-        match self.segments.last_mut() {
-            Some((id, body)) if message_id.is_none() || id.as_deref() == message_id => body.push_str(text),
-            _ => self.segments.push((message_id.map(str::to_string), text.to_string())),
+        // An id-less delta continues the last message, even if it has an id.
+        let separator = if let Some(((_, body), earlier)) = self
+            .segments
+            .split_last_mut()
+            .filter(|((id, _), _)| message_id.is_none() || id.as_deref() == message_id)
+        {
+            let separator = body.is_empty() && earlier.iter().any(|(_, body)| !body.is_empty());
+            body.push_str(text);
+            separator
+        } else {
+            let separator = self.segments.iter().any(|(_, body)| !body.is_empty());
+            self.segments.push((message_id.map(str::to_string), text.to_string()));
+            separator
+        };
+        if separator {
+            let mut append = String::with_capacity(2 + text.len());
+            append.push_str("\n\n");
+            append.push_str(text);
+            Some(append)
+        } else {
+            Some(text.to_string())
         }
     }
 
