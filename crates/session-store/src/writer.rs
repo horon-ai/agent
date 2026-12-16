@@ -11,6 +11,24 @@ pub enum AppendOutcome {
     AlreadyDurable,
 }
 
+/// An immutable sealed event and the canonical line validated for it.
+pub struct PreparedRecord<'a> {
+    sealed: &'a SealedEvent,
+    line: Vec<u8>,
+}
+
+impl<'a> PreparedRecord<'a> {
+    /// Apply the standard record validation and byte limit before writing.
+    pub fn new(sealed: &'a SealedEvent) -> Result<Self, StoreError> {
+        let line = encode_record_line(sealed.envelope())?;
+        Ok(Self { sealed, line })
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.line
+    }
+}
+
 /// The session's exclusive guard, released explicitly before its handle closes.
 ///
 /// `flock` ownership belongs to the open file description, and `fork` copies it
@@ -201,8 +219,13 @@ impl BlockingWriter {
     }
 
     pub fn append(&mut self, sealed: &SealedEvent) -> Result<AppendOutcome, StoreError> {
+        self.append_prepared(PreparedRecord::new(sealed)?)
+    }
+
+    /// Append the same immutable event and canonical bytes prepared earlier.
+    pub fn append_prepared(&mut self, prepared: PreparedRecord<'_>) -> Result<AppendOutcome, StoreError> {
+        let PreparedRecord { sealed, line } = prepared;
         let event = sealed.envelope();
-        let line = encode_record_line(event)?;
         if event.session_id != self.id {
             return Err(corrupt("wrong session"));
         }
