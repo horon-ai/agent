@@ -224,7 +224,7 @@ pub(super) async fn handle_comm_list(
     } else {
         let _ = client_event_tx.send(ServerEvent::Error {
             id,
-            message: "Not in a swarm. Use a git repository to enable swarm features.".to_string(),
+            message: "Not in a swarm. Check that swarm is enabled and this session has joined one.".to_string(),
             retry_after_secs: None,
         });
     }
