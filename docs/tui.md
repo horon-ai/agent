@@ -11,6 +11,12 @@
 | `<home>/keybindings.toml` | Remapped keys |
 | `<home>/commands/<name>.md`, `<cwd>/.horon/commands/<name>.md` | Your own slash commands (`$1`..`$9`, `$ARGUMENTS`) |
 
+## Client and daemon settings
+
+Use `/settings` to change the terminal client's preferences. In its list, `/` searches settings by name, pane, and metadata; `F1` opens details for the selected setting. Client settings belong to `tui.toml`.
+
+The **Memory** tab is different: the daemon saves supported memory settings in `config.toml`, not in `tui.toml`. It exposes backend selection and grouped backend controls; choose a setting with Enter, edit it, then press Enter to save. An environment override can remain effective after a save, so check the effective value and its source. The **Daemon** tab shows effective values but does not edit them; press `r` to refresh it. See [configuration.md](configuration.md).
+
 ## Herdr
 
 In a local Herdr session, the TUI includes `herdr-plugin`. It builds a short `project/topic` title from an accepted prompt and local paths without an extra model call. A manual session name or saved label takes priority. The first detected work area stays with the session across resumes. While attached, the TUI publishes `area`, `name`, `session` and `pid` in `$HORON_HOME/herdr-plugin/work-area/<terminal>.json`. `--no-title` or `title.enabled = false` disables naming and area publication independently of status reports.
@@ -20,6 +26,10 @@ In herdr-core, a single-terminal tab with `herdr.tab` and `herdr.space` labels f
 Run `horon` in a Herdr terminal. The TUI reports activity, approvals, questions, completion and failures automatically. Herdr decides when to show a notification or play a sound. In herdr-core, check the current state with `hc get <terminal-id>`. In the original Herdr, the TUI reports to the pane socket. Neither requires a Horon plugin.
 
 To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TERMINAL_PROGRAM_STATUS=false` for one launch. The separate `terminal.progress` setting controls the terminal progress bar.
+
+## Orca
+
+Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane marker, the TUI reports status over OSC 7501 without an Orca plugin. This does not add native chat, an agent-picker entry, or Orca's session history. Use Horon's own `--continue` or `/resume` to reopen a session. To opt out, use the same `terminal.program_status` setting as for Herdr.
 
 ## Keys
 

@@ -16,6 +16,10 @@ Give the editor the command and the argument `acp`. Zed (`settings.json`):
 
 JetBrains, Neovim and VS Code ACP plugins take the same two values. Authentication checks that a `[providers.<name>]` profile can call models; add one with `horon provider add` first ([providers.md](providers.md)). There is no login command for the editor to run.
 
+## Paseo
+
+An existing Paseo installation can also run Horon as a custom ACP provider. See [Paseo registration](install.md#register-with-paseo) for the release installer's behavior and opt-out.
+
 ## What the editor controls
 
 | Option | Values |

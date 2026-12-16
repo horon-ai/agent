@@ -114,7 +114,7 @@ The settings of one process are the registry defaults, then the global file, the
 | `statusline.separator` | `preset`, `dot`, `bar` | `preset` | `HORON_TUI_STATUSLINE_SEPARATOR` |
 | `statusline.background` | `theme`, `terminal` | `theme` | `HORON_TUI_STATUSLINE_BACKGROUND` |
 | `terminal.progress` | boolean | `false` | `HORON_TUI_TERMINAL_PROGRESS` |
-| `terminal.program_status` | boolean | Herdr `true`, otherwise `false` | `HORON_TUI_TERMINAL_PROGRAM_STATUS` |
+| `terminal.program_status` | boolean | Herdr and Orca `true`, otherwise `false` | `HORON_TUI_TERMINAL_PROGRAM_STATUS` |
 | `editor.submit_on_enter` | boolean | `true` | `HORON_TUI_EDITOR_SUBMIT_ON_ENTER` |
 | `editor.suggestions` | boolean | `false` | `HORON_TUI_EDITOR_SUGGESTIONS` |
 | `transcript.tool_output_lines` | number | `3` | `HORON_TUI_TRANSCRIPT_TOOL_OUTPUT_LINES` |
@@ -158,6 +158,8 @@ Set `terminal.progress = true` to report progress to terminals that support OSC 
 In a herdr-core terminal (`HC_TERMINAL_ID`), `terminal.program_status` defaults to `true`. Check `hc get <terminal-id>` for the OSC 7501 record. The TUI reports `app=horon` with `idle`, `working`, `blocked` (permission or question), `done` or `error`. It clears the record on exit. Herdr controls alerts for input requests and unattended completions.
 
 In the original Herdr (`HERDR_ENV=1`, `HERDR_PANE_ID` and `HERDR_SOCKET_PATH`), the same default enables pane reports from `custom:horon`. Completion returns to `idle` and failures report `blocked`. The TUI releases the source on normal exit or when disabled. A core terminal takes precedence if both hosts are detected.
+
+In an Orca pane with a nonblank `ORCA_PANE_KEY`, the TUI sends OSC 7501 program status directly to the terminal, with no Orca plugin or configuration. Open a regular Orca terminal and run `horon`. This reports status only; it does not add Horon to Orca's native agent picker, chat or history. For SSH or WSL, install Horon on the execution host; automatic status needs the pane marker to reach that process.
 
 Set `terminal.program_status = false` to opt out. Elsewhere, the default is `false`. Ghostty users can enable OSC 7501 explicitly. Redirected output and `TERM=dumb` receive no reports.
 

@@ -241,6 +241,8 @@ reinforcements: [{session: "session-1", message_index: 4, timestamp: "2026-11-21
 
 ## 플러그형 기억 백엔드
 
+독립 CLI 명령인 `horon memory list`, `search`, `stats`는 세션에서 선택한 백엔드가 아니라 Wiki 저장소를 읽는다. 실행 중인 백엔드를 확인하려면 해당 세션에서 `/memory stats`나 `/memory diagnose`를 실행한다. Wiki 개수가 0이라고 다른 백엔드까지 비어 있는 것은 아니다.
+
 `wiki` 저장소 외에 Horon은 omp 호환 플러그형 기억 백엔드를 지원한다. 구현은 `crates/config-types/src/memory_backends.rs`, `crates/base/src/memory_backends/`, `crates/app-core/src/agent/memory_runtime.rs`에 있다.
 
 ### 백엔드 선택 우선순위

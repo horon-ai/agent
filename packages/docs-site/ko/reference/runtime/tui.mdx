@@ -114,7 +114,7 @@ herdr-core에서 `herdr.tab`과 `herdr.space` 라벨이 있는 단일 터미널 
 | `statusline.separator` | `preset`, `dot`, `bar` | `preset` | `HORON_TUI_STATUSLINE_SEPARATOR` |
 | `statusline.background` | `theme`, `terminal` | `theme` | `HORON_TUI_STATUSLINE_BACKGROUND` |
 | `terminal.progress` | 참·거짓 | `false` | `HORON_TUI_TERMINAL_PROGRESS` |
-| `terminal.program_status` | 참·거짓 | Herdr에서 `true`, 그 외 `false` | `HORON_TUI_TERMINAL_PROGRAM_STATUS` |
+| `terminal.program_status` | 참·거짓 | Herdr와 Orca에서 `true`, 그 외 `false` | `HORON_TUI_TERMINAL_PROGRAM_STATUS` |
 | `editor.submit_on_enter` | 참·거짓 | `true` | `HORON_TUI_EDITOR_SUBMIT_ON_ENTER` |
 | `editor.suggestions` | 참·거짓 | `false` | `HORON_TUI_EDITOR_SUGGESTIONS` |
 | `transcript.tool_output_lines` | 숫자 | `3` | `HORON_TUI_TRANSCRIPT_TOOL_OUTPUT_LINES` |
@@ -158,6 +158,8 @@ Memory 탭에서 **Sharpshooter**(통합 주기와 주입 한도), **Mnemopi**(�
 herdr-core 터미널(`HC_TERMINAL_ID`)에서는 `terminal.program_status`의 기본값이 `true`다. `hc get <terminal-id>`로 OSC 7501 기록을 확인할 수 있다. TUI는 `app=horon`과 함께 `idle`, `working`, `blocked`(승인 또는 질문), `done`, `error`를 보고하고 종료 시 기록을 지운다. 입력이 필요하거나 다른 화면을 보는 동안 작업이 끝나면 Herdr가 알림을 관리한다.
 
 기존 Herdr(`HERDR_ENV=1`, `HERDR_PANE_ID`, `HERDR_SOCKET_PATH`)에서도 기본으로 `custom:horon`이 창 상태를 보고한다. 작업이 끝나면 `idle`로 돌아가고 실패하면 `blocked`를 보낸다. 정상 종료하거나 설정을 끄면 보고를 해제한다. 두 환경을 모두 감지하면 herdr-core가 우선한다.
+
+`ORCA_PANE_KEY`가 비어 있지 않은 Orca 창에서는 Orca 플러그인이나 별도 설정 없이 TUI가 터미널에 OSC 7501 상태를 보낸다. 일반 Orca 터미널을 열고 `horon`을 실행한다. 이 연동은 상태만 보고하며, Orca의 기본 에이전트 선택기·채팅·기록에는 Horon을 추가하지 않는다. SSH나 WSL에서는 실행 호스트에 Horon을 설치한다. 자동 상태 보고는 Orca 창 식별자가 Horon 프로세스에 전달될 때만 동작한다.
 
 끄려면 `terminal.program_status = false`를 지정한다. 그 외 환경에서는 기본값이 `false`다. Ghostty에서는 OSC 7501을 직접 켤 수 있다. 출력을 리디렉션하거나 `TERM=dumb`을 지정하면 상태를 보내지 않는다.
 
