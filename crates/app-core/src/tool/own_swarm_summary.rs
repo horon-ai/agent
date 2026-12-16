@@ -62,14 +62,19 @@ pub(super) fn current(ctx: &ToolContext, target: &str, limit: Option<usize>) -> 
     if ctx.execution_mode != ToolExecutionMode::AgentTurn || (target != ctx.session_id && target != "current") {
         return None;
     }
-    SUMMARY
-        .try_with(|own| {
-            (own.session_id == ctx.session_id).then(|| {
-                let offset = own.calls.len().saturating_sub(limit.unwrap_or(10));
-                let output = crate::protocol::format_comm_tool_summary(&ctx.session_id, &own.calls[offset..]);
-                ToolOutput::new(output)
-            })
+    match SUMMARY.try_with(|own| {
+        (own.session_id == ctx.session_id).then(|| {
+            let offset = own.calls.len().saturating_sub(limit.unwrap_or(10));
+            let output = crate::protocol::format_comm_tool_summary(&ctx.session_id, &own.calls[offset..]);
+            ToolOutput::new(output)
         })
-        .ok()
-        .flatten()
+    }) {
+        Ok(output) => output,
+        Err(error) => {
+            // A call that did not originate from the owning dispatch has no
+            // local snapshot; leave it on the existing RPC path.
+            crate::logging::debug(&format!("No in-process swarm summary scope: {error}"));
+            None
+        }
+    }
 }
