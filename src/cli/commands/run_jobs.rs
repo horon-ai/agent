@@ -199,7 +199,12 @@ pub(in crate::cli) async fn run_single_message_with_agent(
     // (issue #988). The process exits right after, so the memory flush is
     // awaited here instead of racing a background task.
     if interrupted.is_some() {
-        let _ = tokio::time::timeout(Duration::from_millis(250), agent.flush_memory_before_close()).await;
+        if tokio::time::timeout(Duration::from_millis(250), agent.flush_memory_before_close())
+            .await
+            .is_err()
+        {
+            crate::logging::warn("Memory flush did not finish within the interrupted run's grace period");
+        }
     } else {
         agent.flush_memory_before_close().await;
     }
