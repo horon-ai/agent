@@ -834,6 +834,35 @@ fn eval_fresh_timeout_and_abort_leave_retained_kernel_alive() {
 }
 
 #[test]
+fn eval_fresh_waits_for_the_same_session_slot_as_retained_cells() {
+    isolated(async |home| {
+        home.config("profile = 'full'\neval = true");
+        let registry = Registry::new(Arc::new(OfflineProvider)).await;
+        let session = TestSession::new("eval-fresh-serialized", &home.cwd);
+        session.approved(&registry, json!({"code": "saved = 17"})).await;
+
+        let kernel = super::get_session(session.id);
+        let held = kernel.slot.lock().await;
+        let blocked = session
+            .approved(
+                &registry,
+                json!({
+                    "code": "from pathlib import Path\nPath('ran').touch()",
+                    "fresh": true,
+                    "timeout": 1,
+                }),
+            )
+            .await;
+        assert_eq!(blocked.verdict, Some(ToolVerdict::Interrupted));
+        assert!(!home.cwd.join("ran").exists());
+        drop(held);
+
+        let kept = session.approved(&registry, json!({"code": "print(saved)"})).await;
+        assert_eq!(kept.output, "17\n");
+    });
+}
+
+#[test]
 fn eval_fresh_null_and_reset_conflict_preserve_existing_state() {
     isolated(async |home| {
         home.config("profile = 'full'\neval = true");

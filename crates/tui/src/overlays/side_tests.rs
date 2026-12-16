@@ -151,3 +151,27 @@ fn notices_are_drawn_above_the_footer() {
         "the notice is not drawn:\n{drawn}"
     );
 }
+
+#[test]
+fn appended_deltas_and_retractions_draw_like_complete_snapshots() {
+    let mut appended = SideOverlay::starting(1, "question?".to_string(), None);
+    let mut snapshot = SideOverlay::starting(1, "question?".to_string(), None);
+    let mut text = String::new();
+    for (replace, part) in [
+        (false, "첫 줄\n"),
+        (false, "continuing "),
+        (false, "🙂\n\nsecond message"),
+        (true, "provider retried\n"),
+        (false, "복구"),
+    ] {
+        if replace {
+            text = part.to_string();
+            appended.stream(text.clone());
+        } else {
+            text.push_str(part);
+            appended.append(part);
+        }
+        snapshot.stream(text.clone());
+        assert_eq!(screen(&mut appended, 80, 24), screen(&mut snapshot, 80, 24));
+    }
+}

@@ -2539,7 +2539,7 @@ async fn minimizer_summarizes_repeats_and_points_at_the_raw_artifact() {
     );
     assert!(result.output.contains("minimized from"), "{}", result.output);
     assert!(
-        result.output.contains("raw output: artifact://"),
+        result.output.contains("saved capture (may be truncated): artifact://"),
         "the raw output is preserved: {}",
         result.output
     );

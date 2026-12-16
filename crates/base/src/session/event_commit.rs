@@ -34,7 +34,12 @@ impl Session {
                 if let Some(source) = &external_source {
                     event_store::validate_external(source)?;
                 }
-                let intended = intended_bytes(&events)?;
+                // Check every line before any append; a later invalid record
+                // must not leave the beginning of the batch written.
+                let records = events
+                    .iter()
+                    .map(store::PreparedRecord::new)
+                    .collect::<Result<Vec<_>, _>>()?;
                 // Validation streams the log through one fixed buffer instead of
                 // reading it whole: the same bytes are hashed and compared, but the
                 // peak temporary allocation no longer follows the log size.
@@ -43,14 +48,14 @@ impl Session {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                     Err(error) => return Err(error.into()),
                 };
-                let log: &mut dyn Read = match opened.as_mut() {
-                    Some(file) => file,
-                    None => &mut std::io::empty(),
-                };
-                validate_commit_prefix(log, prefix_len, expected_prefix.as_deref())?;
-                compare_reserved_tail(log, &intended)?;
-                for event in events {
-                    writer.append(&event)?;
+                validate_commit_source(
+                    opened.as_mut().map(|file| file as &mut dyn Read),
+                    prefix_len,
+                    expected_prefix.as_deref(),
+                    records.iter().map(store::PreparedRecord::as_bytes),
+                )?;
+                for record in records {
+                    writer.append_prepared(record)?;
                 }
                 // One flush confirms every original this commit wrote, and it runs
                 // before any head or binding below may name one of them: a batched
@@ -99,16 +104,20 @@ impl Session {
     }
 }
 
-/// The bytes this commit would append, in one buffer of their own.
-///
-/// The size follows the pending events, never the log, so the validation's peak
-/// stays independent of how large the durable log already is.
-pub(super) fn intended_bytes(events: &[store::SealedEvent]) -> Result<Vec<u8>> {
-    let mut intended = Vec::new();
-    for event in events {
-        intended.extend(store::encode_record_line(event.envelope())?);
+fn validate_commit_source<'a>(
+    opened: Option<&mut dyn Read>,
+    prefix_len: usize,
+    expected_prefix: Option<&str>,
+    chunks: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<()> {
+    if let Some(log) = opened {
+        validate_commit_prefix(log, prefix_len, expected_prefix)?;
+        compare_reserved_tail_chunks(log, chunks)
+    } else {
+        // There are no reserved bytes to compare, but the captured prefix
+        // (including any expected empty digest) still has to match.
+        validate_commit_prefix(&mut std::io::empty(), prefix_len, expected_prefix)
     }
-    Ok(intended)
 }
 
 /// Hash the captured prefix of the durable log this commit is about to extend,
@@ -145,9 +154,16 @@ pub(super) fn validate_commit_prefix(
 /// `intended`, or differs inside it, is a source conflict and the log is left
 /// alone. The comparison buffer is one [`store::HASH_STREAM_BUFFER`], and it is
 /// taken after the prefix hash released its own, so the two never coexist.
+#[cfg(test)]
 pub(super) fn compare_reserved_tail(log: &mut dyn Read, intended: &[u8]) -> Result<()> {
+    compare_reserved_tail_chunks(log, std::iter::once(intended))
+}
+
+fn compare_reserved_tail_chunks<'a>(log: &mut dyn Read, chunks: impl IntoIterator<Item = &'a [u8]>) -> Result<()> {
+    const CONFLICT: &str = "SourceConflict: non-reserved bytes followed the captured prefix";
+    let mut expected = &[][..];
+    let mut chunks = chunks.into_iter();
     let mut buffer = vec![0u8; store::HASH_STREAM_BUFFER];
-    let mut offset = 0usize;
     loop {
         let read = match log.read(&mut buffer) {
             Ok(0) => return Ok(()),
@@ -155,10 +171,81 @@ pub(super) fn compare_reserved_tail(log: &mut dyn Read, intended: &[u8]) -> Resu
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error.into()),
         };
-        anyhow::ensure!(
-            intended.get(offset..offset + read) == Some(&buffer[..read]),
+        let mut observed = &buffer[..read];
+        while !observed.is_empty() {
+            if expected.is_empty() {
+                expected = chunks.next().context(CONFLICT)?;
+                continue;
+            }
+            let n = observed.len().min(expected.len());
+            anyhow::ensure!(observed[..n] == expected[..n], "{CONFLICT}");
+            observed = &observed[n..];
+            expected = &expected[n..];
+        }
+    }
+}
+
+#[cfg(test)]
+mod prepared_tail_tests {
+    use super::*;
+
+    #[test]
+    fn compares_partial_and_complete_tails_across_record_and_buffer_boundaries() {
+        let line: Vec<u8> = (0..150_000).map(|i| (i % 251) as u8).collect();
+        let chunks = [
+            &line[..1],
+            &line[1..65_533],
+            &[][..],
+            &line[65_533..100_000],
+            &line[100_000..],
+        ];
+        for len in [0, 1, 65_532, 65_533, 65_536, 100_001, line.len()] {
+            assert!(compare_reserved_tail_chunks(&mut &line[..len], chunks).is_ok());
+        }
+    }
+
+    #[test]
+    fn refuses_data_that_differs_or_extends_past_all_prepared_records() {
+        let chunks = [b"one\n".as_slice(), b"two\n".as_slice()];
+        for mut tail in [b"one\nTwo\n".as_slice(), b"one\ntwo\nX", b"X"] {
+            let error = compare_reserved_tail_chunks(&mut tail, chunks).expect_err("unreserved tail");
+            assert_eq!(
+                error.to_string(),
+                "SourceConflict: non-reserved bytes followed the captured prefix"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod commit_source_tests {
+    use super::{store, validate_commit_source};
+
+    #[test]
+    fn missing_log_still_validates_the_captured_prefix() {
+        let empty_digest = store::sha256_hex(b"");
+        let other_digest = store::sha256_hex(b"x");
+        assert!(validate_commit_source(None, 0, None, [b"record\n".as_slice()]).is_ok());
+        assert!(validate_commit_source(None, 0, Some(&empty_digest), [b"record\n".as_slice()]).is_ok());
+        let truncated =
+            validate_commit_source(None, 1, None, [b"record\n".as_slice()]).expect_err("prefix was removed");
+        assert_eq!(truncated.to_string(), "SourceConflict: original prefix was truncated");
+        let changed = validate_commit_source(None, 0, Some(&other_digest), [b"record\n".as_slice()])
+            .expect_err("prefix digest changed");
+        assert_eq!(changed.to_string(), "SourceConflict: original prefix was changed");
+    }
+
+    #[test]
+    fn opened_log_still_compares_reserved_bytes() {
+        let intended = b"record\n";
+        let mut partial = b"rec".as_slice();
+        assert!(validate_commit_source(Some(&mut partial), 0, None, [intended.as_slice()]).is_ok());
+        let mut unrelated = b"recZ".as_slice();
+        let error =
+            validate_commit_source(Some(&mut unrelated), 0, None, [intended.as_slice()]).expect_err("unrelated bytes");
+        assert_eq!(
+            error.to_string(),
             "SourceConflict: non-reserved bytes followed the captured prefix"
         );
-        offset += read;
     }
 }

@@ -46,6 +46,64 @@ fn every_publication_sync_error_refuses_ack_and_can_resume() {
     }
 }
 
+#[path = "../support/forked_copy.rs"]
+mod forked_copy;
+
+#[test]
+fn a_finished_migration_releases_locks_a_forked_child_copied() {
+    use std::sync::{Arc, Mutex};
+
+    for published in [false, true] {
+        let home = fixture();
+        let before = hashes(&home);
+        let paths = paths(&home);
+        let source = source(&home);
+        if published {
+            let error = source
+                .migrate_with_hook(
+                    &paths,
+                    Box::new(|point| {
+                        if point == MigrationPoint::ReceiptSync {
+                            Err(std::io::Error::from_raw_os_error(28))
+                        } else {
+                            Ok(())
+                        }
+                    }),
+                )
+                .unwrap_err();
+            assert_eq!(error.code, StoreErrorCode::Io);
+        }
+        let child_slot = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&child_slot);
+        let error = source
+            .migrate_with_hook(
+                &paths,
+                Box::new(move |point| {
+                    if point == MigrationPoint::ReceiptSync {
+                        *slot.lock().unwrap() = Some(forked_copy::ForkedCopy::of_current_process());
+                        Err(std::io::Error::from_raw_os_error(28))
+                    } else {
+                        Ok(())
+                    }
+                }),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, StoreErrorCode::Io);
+        let child = child_slot.lock().unwrap().take().expect("receipt hook did not run");
+        let report = source
+            .migrate(&paths)
+            .expect("a finished migration must not leave its locks owned");
+        assert_eq!(
+            report.receipt,
+            read_receipt(&paths, &SessionId::parse("old").unwrap()).unwrap()
+        );
+        assert_eq!(view(&home).messages().len(), 3);
+        preserved(&home, &before);
+        drop(child);
+        fs::remove_dir_all(home).unwrap();
+    }
+}
+
 #[test]
 fn migration_child() {
     let Ok(home) = std::env::var("LEGACY_CHILD_HOME") else {

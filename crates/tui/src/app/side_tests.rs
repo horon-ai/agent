@@ -153,7 +153,8 @@ fn the_screen_tracks_the_child_from_start_to_stored_answer() {
     app.side_started(id, "session_child".to_string());
     app.side_progress(id, "using read".to_string());
     app.side_answer(id, "the cache".to_string());
-    app.side_answer(id, "the cache was removed".to_string());
+    app.side_append(id + 1, "wrong question");
+    app.side_append(id, " was removed");
 
     let side = app.side.as_ref().expect("the screen is open");
     assert_eq!(side.session_id(), Some("session_child"));
@@ -162,6 +163,7 @@ fn the_screen_tracks_the_child_from_start_to_stored_answer() {
 
     app.side_notice(id, "the provider retried".to_string());
     app.side_done(id, "the cache was removed from the config".to_string());
+    app.side_append(id, " late text");
     let side = app.side.as_ref().expect("the screen is open");
     assert!(side.is_done());
     assert_eq!(

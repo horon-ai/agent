@@ -401,7 +401,12 @@ pub enum Incoming {
         id: u64,
         session_id: String,
     },
-    /// The answer as the child's stream has built it so far.
+    /// Append text to the side answer without rebuilding its prefix.
+    SideAppend {
+        id: u64,
+        text: String,
+    },
+    /// Replace the preview after the provider edits or retracts text.
     SideAnswer {
         id: u64,
         answer: String,

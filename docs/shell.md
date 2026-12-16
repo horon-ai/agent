@@ -48,13 +48,15 @@ When the artifact budget is full, `HORON_AGENT_JOBS_ARTIFACT_RETENTION=rotate` (
 ## `eval`
 
 - Needs Python 3.10+ on `PATH`; one cell per call (`code`, `timeout` 1–3600 s, default 30, `reset: true` for a fresh kernel). State persists while the kernel lives and the directory stays the same.
-- Each cell is approved like a `bash` command.
+- Approval follows the same tiers as `bash`. Python runs with the agent user's OS permissions, not inside the QuickJS sandbox. See [safety.md](safety.md).
 - Inside a cell: `await tool.read(file_path="x")`, `await tool.bash(command="...")`; a refusal raises `RuntimeError`.
 - Inline output up to 50 KiB; more is kept at an `artifact://` address.
 
 ## `codemode`
 
-Runs a sandboxed JavaScript program that can call any tool, including MCP tools, as `await tools.<name>({...})`. A call that fails, or a command that exits non-zero, throws; catch it to continue. Use it to loop over or filter many tool calls in one step.
+Runs a QuickJS program with no direct filesystem, network, or process access. Send the body of an async function as `code`. Use `listTools()` and `describeTool(name)` to inspect the session's available tools, then call one with `await tools.<name>({...})` or `await callTool(name, args)`. Allowed MCP tools work the same way. `codemode` and `batch` are excluded inside the program; `Promise.all` can run independent calls. A failing call throws, and any earlier effects are not rolled back. Session tool policy still applies. Use a direct tool for one simple operation.
+
+Limits are 64 MiB of QuickJS heap, 300 seconds, and 2,000 dispatched calls per run. Code Mode is available by default in builds with QuickJS (not FreeBSD); `[tools] codemode = false` disables it. Use Python Eval for Python-specific computation or a persistent kernel, not as an equivalent sandbox.
 
 ## `batch`
 

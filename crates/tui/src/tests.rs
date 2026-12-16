@@ -886,6 +886,7 @@ fn a_tool_preview_wraps_under_its_own_column() {
         input: String::new(),
         duration_ms: Some(120),
         output: Some(crate::tool_line::OutputHead {
+            edit: None,
             rows: vec!["a long output row that needs more than one row of the pane".to_string()],
             total_rows: 1,
         }),

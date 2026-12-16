@@ -6,8 +6,10 @@ Every model request goes straight to the endpoint of one provider profile. The p
 
 ```sh
 horon provider add my-gw --type openai-compatible --base-url https://llm.example.com/v1 --model my-model
-horon provider current --json     # "ready": true when the profile resolves
+horon provider current --json     # "ready": true when local setup resolves
 ```
+
+Choose a profile name that is not a built-in provider ID or alias; the profile name and the `--type` value are separate. `provider current` checks whether the local configuration can initialize a provider. A successful report is not a connectivity, credential, or model-access test.
 
 Or write it in `<home>/config.toml`:
 

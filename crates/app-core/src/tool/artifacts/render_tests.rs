@@ -31,7 +31,7 @@ fn render_keeps_head_tail_pointer_and_signal_lines_within_budget() {
     assert!(out.len() <= BUDGET, "{} > {BUDGET}", out.len());
     assert!(out.starts_with("1\n2\n"), "head keeps the first lines");
     assert!(out.ends_with("59999\n60000\n"), "tail keeps the last lines");
-    assert!(out.contains("lines omitted from `bash` output. Full output ("));
+    assert!(out.contains("lines omitted from `bash` output. Saved capture ("));
     assert!(out.contains("read file_path=\"artifact://0123456789abcdef\" with start_line/end_line.]"));
     assert!(out.contains("[matching lines from the omitted part:]\nL50000: thread panicked at x\n"));
 }
@@ -81,7 +81,7 @@ fn render_respects_char_boundaries_without_newlines() {
 fn render_reports_a_store_failure_instead_of_a_pointer() {
     let text = "line\n".repeat(20_000);
     let out = render_condensed(&text, "bash", 4_096, Err("disk full"), 0, &DEFAULT_SETTINGS);
-    assert!(out.contains("lines omitted from `bash` output; the full output could not be saved: disk full]"));
+    assert!(out.contains("lines omitted from `bash` output; the capture could not be saved: disk full]"));
     assert!(!out.contains("artifact://"));
 }
 
@@ -223,6 +223,9 @@ fn shared_output_budget_caps_the_saved_file_and_keeps_both_ends() {
     assert!(saved.len() <= 1024 * 1024);
     assert!(saved.starts_with("first\n") && saved.ends_with("last\n"));
     assert!(saved.contains("[ARTIFACT TRUNCATED:"));
+    assert!(out.contains(&format!("before artifact storage: {} bytes", text.len())));
+    assert!(out.contains("may be truncated"));
+    assert!(!out.contains("Full output"));
 }
 
 #[test]

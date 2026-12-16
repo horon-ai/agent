@@ -58,7 +58,6 @@ struct Slot {
 #[derive(Default)]
 struct SessionKernel {
     slot: tokio::sync::Mutex<Slot>,
-    disposable: tokio::sync::Mutex<Slot>,
     retired: tokio_util::sync::CancellationToken,
 }
 
@@ -105,6 +104,7 @@ pub(crate) fn release_idle_kernel(session_id: &str) {
         .cloned();
     if let Some(session) = session
         && let Ok(mut slot) = session.slot.try_lock()
+        && slot.stopping.is_none()
         && let Some((_, kernel)) = slot.kernel.take()
     {
         slot.stopping = kernel.begin_stop();
@@ -254,15 +254,11 @@ async fn run_cell(
     capture: &mut output::Capture,
     restarted: &mut bool,
 ) -> Result<bool> {
-    // A disposable cell has its own cleanup handle. Idle reclamation or a
-    // failed disposable cell must not replace the retained kernel's handle.
-    let mut slot = if cell.fresh {
-        session.disposable.lock().await
-    } else {
-        session.slot.lock().await
-    };
+    // Fresh and retained cells share the session's serialization and
+    // process cleanup. A fresh call never takes the retained kernel out.
+    let mut slot = session.slot.lock().await;
     wait_for_stop(&mut slot).await?;
-    let mut current = slot.kernel.take();
+    let mut current = if cell.fresh { None } else { slot.kernel.take() };
     if current
         .as_ref()
         .is_some_and(|(working_dir, _)| cell.reset == Some(true) || working_dir != cwd)
@@ -274,7 +270,7 @@ async fn run_cell(
     let current = match current {
         Some(kernel) => kernel,
         None => {
-            *restarted = slot.started;
+            *restarted = !cell.fresh && slot.started;
             (
                 cwd.to_path_buf(),
                 host::Kernel::spawn(cwd, &bridge.context.session_id).await?,
@@ -290,7 +286,12 @@ async fn run_cell(
     };
     let (_, kernel) = active.kernel.as_mut().context("lost Python eval kernel")?;
     let result = kernel.execute(&cell.code, bridge, capture).await;
-    if result.is_ok() && !cell.fresh {
+    if cell.fresh {
+        if let Some((_, kernel)) = active.kernel.take() {
+            active.slot.stopping = kernel.begin_stop();
+        }
+        wait_for_stop(&mut active.slot).await?;
+    } else if result.is_ok() {
         active.slot.kernel = active.kernel.take();
     }
     result

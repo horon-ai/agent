@@ -94,7 +94,7 @@ pub use projection::{ProjectedMessage, Projection};
 pub use projection_operations::{EventStamp, ForkRequest, LocalHead, RewindPoint};
 pub use recovery::{ScanReport, full_scan, recover_to};
 pub use schema::*;
-pub use writer::{AppendOutcome, BlockingWriter, WriterHandle};
+pub use writer::{AppendOutcome, BlockingWriter, PreparedRecord, WriterHandle};
 
 /// Observable syscall boundaries. Hooks run on the real filesystem backend,
 /// immediately before the named sync, or after the named completed operation.

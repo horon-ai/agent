@@ -133,8 +133,8 @@ pub const REGISTRY: &[SettingSpec] = &[
         ui: UiMeta {
             tab: "Appearance",
             group: "Language",
-            label: "Language",
-            description: "Interface and agent response language: auto detects from this device (fallback en), or pin en, ko, jp, zh, es.",
+            label: "TUI language",
+            description: "Interface only. Auto follows this device (fallback en); use /language reply to change generated answers.",
         },
     },
     SettingSpec {

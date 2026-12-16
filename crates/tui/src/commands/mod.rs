@@ -177,7 +177,7 @@ pub enum Local {
     Live,
     /// Install the newest release while keeping open sessions connected.
     Update,
-    /// Switch the UI and agent response language (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
+    /// Choose the TUI display and daemon reply languages separately.
     Language,
     /// Inspect or change the active IANA timezone (`auto` or e.g. `Asia/Seoul`).
     Timezone,

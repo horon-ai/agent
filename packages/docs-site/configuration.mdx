@@ -30,10 +30,12 @@ Both settings default to `auto`. A valid environment value overrides the file. I
 
 Check the result with `horon config get language` and `horon config get timezone`. In the [terminal client](/reference/runtime/tui), `/language status` and `/tz status` show the active choices. SDK clients can [override one session](/reference/protocol/harness-api#language-and-timezone).
 
+For the memory controls that can be edited from the terminal client or CLI, see the [Memory settings editor](/reference/runtime/memory#memory-settings-editor). The client saves these on the daemon, not in `tui.toml`.
+
 ## Provider profiles
 
 Endpoints are `[providers.<name>]` tables selected with `[provider]
-default_provider` or `--provider-profile`.
+default_provider` or `--provider-profile`. For `horon provider add`, choose a profile name that is not a built-in provider ID or alias; the name and the wire `--type` are separate.
 
 ```toml
 [provider]

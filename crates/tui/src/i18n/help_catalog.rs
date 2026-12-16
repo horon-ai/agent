@@ -99,11 +99,17 @@ pub fn lookup_local(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "keys") => "列出当前生效的快捷键及其功能",
         (L::Es, "keys") => "lista las teclas activas y qué hace cada una",
 
-        (L::En, "language") => "switch UI and agent language (auto, en, ko, jp, zh, es), or pick from the list",
-        (L::Ko, "language") => "UI 및 에이전트 언어를 바꾸거나(auto, en, ko, jp, zh, es) 목록에서 선택합니다",
-        (L::Jp, "language") => "UI と応答の言語を変更 (auto, en, ko, jp, zh, es) または一覧から選択します",
-        (L::Zh, "language") => "切换界面与代理回复语言（auto, en, ko, jp, zh, es）或从列表选择",
-        (L::Es, "language") => "cambia el idioma de UI y respuestas (auto, en, ko, jp, zh, es) o elige en la lista",
+        (L::En, "language") => {
+            "pick the TUI language, or set UI and reply languages separately with /language ui and /language reply"
+        }
+        (L::Ko, "language") => {
+            "TUI 언어를 선택하거나 /language ui와 /language reply로 화면과 답변 언어를 따로 설정합니다"
+        }
+        (L::Jp, "language") => "TUI の言語を選択するか、/language ui と /language reply で別々に設定します",
+        (L::Zh, "language") => "选择 TUI 语言，或使用 /language ui 和 /language reply 分别设置界面和回复语言",
+        (L::Es, "language") => {
+            "elige el idioma de la TUI o separa interfaz y respuestas con /language ui y /language reply"
+        }
 
         (L::En, "links") => "list the http(s) links in recent answers and open one",
         (L::Ko, "links") => "최근 답변의 http(s) 링크 목록을 보고 엽니다",

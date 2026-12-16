@@ -19,6 +19,28 @@ fn deltas_accumulate_and_a_new_message_id_splits() {
 }
 
 #[test]
+fn named_and_unnamed_text_deltas_keep_message_boundaries() {
+    let mut transcript = Transcript::new();
+    transcript.text_delta(None, "unknown ");
+    transcript.text_delta(None, "first");
+    transcript.text_delta(Some("m1"), "named ");
+    transcript.text_delta(Some("m1"), "second");
+    transcript.text_delta(None, "unknown third");
+    transcript.text_done();
+    transcript.text_delta(Some("m1"), "named fourth");
+    transcript.text_done();
+    assert_eq!(
+        transcript.items(),
+        &[
+            Item::Assistant("unknown first".to_string()),
+            Item::Assistant("named second".to_string()),
+            Item::Assistant("unknown third".to_string()),
+            Item::Assistant("named fourth".to_string()),
+        ]
+    );
+}
+
+#[test]
 fn empty_message_is_not_published() {
     let mut transcript = Transcript::new();
     transcript.text_delta(Some("m1"), "draft");

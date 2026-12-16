@@ -11,6 +11,12 @@
 | `<home>/keybindings.toml` | Remapped keys |
 | `<home>/commands/<name>.md`, `<cwd>/.horon/commands/<name>.md` | Your own slash commands (`$1`..`$9`, `$ARGUMENTS`) |
 
+## Client and daemon settings
+
+Use `/settings` to change the terminal client's preferences. In its list, `/` searches settings by name, pane, and metadata; `F1` opens details for the selected setting. Client settings belong to `tui.toml`.
+
+The **Memory** tab is different: the daemon saves supported memory settings in `config.toml`, not in `tui.toml`. It exposes backend selection and grouped backend controls; choose a setting with Enter, edit it, then press Enter to save. An environment override can remain effective after a save, so check the effective value and its source. The **Daemon** tab shows effective values but does not edit them; press `r` to refresh it. See [configuration.md](configuration.md).
+
 ## Herdr
 
 In a local Herdr session, the TUI includes `herdr-plugin`. It builds a short `project/topic` title from an accepted prompt and local paths without an extra model call. A manual session name or saved label takes priority. The first detected work area stays with the session across resumes. While attached, the TUI publishes `area`, `name`, `session` and `pid` in `$HORON_HOME/herdr-plugin/work-area/<terminal>.json`. `--no-title` or `title.enabled = false` disables naming and area publication independently of status reports.
@@ -20,6 +26,10 @@ In herdr-core, a single-terminal tab with `herdr.tab` and `herdr.space` labels f
 Run `horon` in a Herdr terminal. The TUI reports activity, approvals, questions, completion and failures automatically. Herdr decides when to show a notification or play a sound. In herdr-core, check the current state with `hc get <terminal-id>`. In the original Herdr, the TUI reports to the pane socket. Neither requires a Horon plugin.
 
 To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TERMINAL_PROGRAM_STATUS=false` for one launch. The separate `terminal.progress` setting controls the terminal progress bar.
+
+## Orca
+
+Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane marker, the TUI reports status over OSC 7501 without an Orca plugin. This does not add native chat, an agent-picker entry, or Orca's session history. Use Horon's own `--continue` or `/resume` to reopen a session. To opt out, use the same `terminal.program_status` setting as for Herdr.
 
 ## Keys
 
@@ -75,7 +85,7 @@ To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TE
 | Export | `/export <path>` (offline HTML) |
 | Skills, tools, MCP | `/skills`, `/tools`, `/mcp` |
 | Literal slash or local shell | `//text` sends literal `/text`; `!command` runs a local shell command and keeps output in the transcript; `!!command` runs locally without keeping output and stops after 10 s (neither `!` form is sent to the model or daemon) |
-| Language | `/language [auto\|en\|ko\|jp\|zh\|es]` (switches UI and agent responses immediately; aliases `ja -> jp`, `cn -> zh`; `auto` detects OS locale with `en` fallback) |
+| Language | `/language ui en` changes only the TUI; `/language reply ko` changes only generated replies; `/language status` checks both. |
 | Help | `/help [command]`, `/settings` |
 | Timezone | `/timezone [auto\|<IANA>\|status\|reset]` (alias `/tz`; bare opens the searchable picker; syncs with the daemon immediately) |
 | Change only the daemon session | `/tz session Asia/Seoul` to override, `/tz session clear` to use the global setting again. `/tz reset` saves `auto` globally. |
@@ -87,9 +97,14 @@ Typing a command name and a space lists the values its argument takes: models fo
 
 Typing `@` or `~/` at the start of a word opens a list of files and folders: `@word` searches the workspace (skipping what `.gitignore` hides), `@dir/` and `~/dir/` list a folder. `tab` or `enter` takes a row; a folder stays open, a file closes the mention with a space.
 
+## Interface and reply languages
+
+Set English menus with `/language ui en` (also in **Settings → Appearance → TUI language**) and Korean replies with `/language reply ko`. The first saves `language` in local `tui.toml`; the second saves the daemon's separate `language` in `config.toml`. Use `/language ui auto` for local device locale, and `/language reply session ko` or `/language reply reset` to override only the current session or clear its override. Each side keeps its own environment override: `HORON_TUI_LANGUAGE` or `HORON_AGENT_LANGUAGE`. The existing one-code shortcut and TUI `--language` flag still request both languages for compatibility; prefer the scoped commands when they should differ.
+
 ## Transcript behavior
 
 - Tool calls are cards titled by their intent; a skill read shows as `✓ Read skill://<name>`. A running call with nothing to show yet (a `wait`) is one line, `◐ <title> · running`, until its result turns it into a card. Card text keeps two blank columns from each edge, and blocks are separated by one blank row.
+- When a built-in file tool returns a verified diff, its collapsed card shows changed paths, added and removed counts, and numbered, highlighted change lines. Expand the card (default: `ctrl+o`) to inspect the original tool output, including context and messages. Outputs without a usable diff still use a plain preview.
 - Tabs in tool output become spaces and other control characters are dropped, so card edges stay aligned.
 - The wheel moves one row per event; events that arrive before the next frame are drawn together.
 - A left-button drag selects conversation text. The selection follows the text when you scroll, dragging past the top or bottom edge scrolls that way, and `ctrl+c` (or `cmd+c` where the terminal passes it) copies it, including rows scrolled off screen. Releasing the button copies nothing.

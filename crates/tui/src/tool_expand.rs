@@ -42,7 +42,7 @@ pub(crate) const NOTHING_TO_EXPAND: &str = "no tool output to expand";
 /// keeping, and neither makes a call's line promise a view of text that is
 /// already complete on screen.
 pub(crate) fn cut(output: &str, head: &OutputHead) -> bool {
-    if head.hidden_rows() > 0 {
+    if head.edit.is_some() || head.hidden_rows() > 0 {
         return true;
     }
     // A kept row that differs from the text it came from was cut at its right

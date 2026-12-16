@@ -146,6 +146,18 @@ read in advance, and unrelated rules take no context.
   content immediately, while running agents keep the prompt captured at session creation, which
   keeps tool definitions and the context cache stable.
 
+### Command-line prompt overrides
+
+For `horon run`, choose the flag that matches the scope you want:
+
+| Flag | What changes |
+| --- | --- |
+| `--append-system-prompt <TEXT\|@FILE>` | Adds text after the composed system prompt for this run. It is not saved with the session. After trimming, the text must be nonempty and at most 16 KiB. |
+| `--system-prompt <TEXT\|@FILE>` | Replaces the composed prompt with a session override. In a saved session, the override stays with the session; this is not the same as editing the base file. |
+| `--system-template <FILE>` | Renders a text file of at most 16 KiB once and uses the result as the replacement. Only `{{cwd}}`, `{{date}}`, and `{{model}}` expand; unknown or unclosed placeholders fail. Cannot be combined with `--system-prompt`. |
+
+These options do not change tool permissions, the approval mode, or the available tool definitions.
+
 ### Direct SDK override
 
 An SDK caller can replace **the whole assembled system prompt** when creating a session, without

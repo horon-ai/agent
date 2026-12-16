@@ -420,6 +420,11 @@
     },
     {
       "package": "horon-agent-session-store",
+      "target": "prepared_record",
+      "min_passed": 1
+    },
+    {
+      "package": "horon-agent-session-store",
       "target": "projection",
       "min_passed": 30
     },

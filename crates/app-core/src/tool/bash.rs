@@ -1121,7 +1121,7 @@ impl Drop for ForegroundChild {
 /// Render a finished command's output for the transcript.
 ///
 /// The head, the error/warning lines of the omitted middle, and the tail stay
-/// inline, and the full text is saved as a session artifact so nothing is lost:
+/// inline, and the captured text is saved under the configured artifact limits:
 /// an over-budget result is cut by [`super::artifacts::condense_for_context`],
 /// and an opt-in minimizer replaces progress chatter with a summary that points
 /// at the raw artifact.
@@ -1133,11 +1133,11 @@ fn format_command_output(session_id: &str, command: &str, output: String, exit_c
                 let mut rendered = minimized;
                 match crate::artifacts::save(session_id, "bash-original", &output) {
                     Ok(id) => rendered.push_str(&format!(
-                        "\n[minimized from {original_len} bytes; raw output: artifact://{id}]"
+                        "\n[minimized from {original_len} bytes; saved capture (may be truncated): artifact://{id}]"
                     )),
-                    Err(error) => rendered.push_str(&format!(
-                        "\n[Full output was not saved (artifact write failed: {error})]"
-                    )),
+                    Err(error) => {
+                        rendered.push_str(&format!("\n[Capture was not saved (artifact write failed: {error})]"))
+                    }
                 }
                 rendered
             }
@@ -1937,17 +1937,20 @@ impl BashTool {
             let stdout = stdout_task.await.unwrap_or_default();
             let stderr = stderr_task.await.unwrap_or_default();
 
-            let mut output = String::new();
-            if !stdout.is_empty() {
-                output.push_str(&stdout);
-            }
-            if !stderr.is_empty() {
+            let dropped_bytes = stdout.dropped_bytes.saturating_add(stderr.dropped_bytes);
+            let mut output = stdout.text;
+            if !stderr.text.is_empty() {
                 if !output.is_empty() {
                     output.push('\n');
                 }
-                output.push_str(&stderr);
+                output.push_str(&stderr.text);
             }
-            let output = format_command_output(&output_session_id, &output_command, output, status.code());
+            let mut output = format_command_output(&output_session_id, &output_command, output, status.code());
+            if dropped_bytes != 0 {
+                output.push_str(&format!(
+                    "\n[horon: shell capture omitted {dropped_bytes} bytes before artifact storage; those bytes are unavailable.]"
+                ));
+            }
             let output = match pipe_note {
                 Some(note) => format!("{output}\n{note}"),
                 None => output,
