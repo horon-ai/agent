@@ -100,6 +100,7 @@ Typing `@` or `~/` at the start of a word opens a list of files and folders: `@w
 ## Transcript behavior
 
 - Tool calls are cards titled by their intent; a skill read shows as `✓ Read skill://<name>`. A running call with nothing to show yet (a `wait`) is one line, `◐ <title> · running`, until its result turns it into a card. Card text keeps two blank columns from each edge, and blocks are separated by one blank row.
+- When a built-in file tool returns a verified diff, its collapsed card shows changed paths, added and removed counts, and numbered, highlighted change lines. Expand the card (default: `ctrl+o`) to inspect the original tool output, including context and messages. Outputs without a usable diff still use a plain preview.
 - Tabs in tool output become spaces and other control characters are dropped, so card edges stay aligned.
 - The wheel moves one row per event; events that arrive before the next frame are drawn together.
 - A left-button drag selects conversation text. The selection follows the text when you scroll, dragging past the top or bottom edge scrolls that way, and `ctrl+c` (or `cmd+c` where the terminal passes it) copies it, including rows scrolled off screen. Releasing the button copies nothing.
