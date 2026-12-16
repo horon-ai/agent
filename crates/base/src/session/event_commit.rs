@@ -48,12 +48,12 @@ impl Session {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                     Err(error) => return Err(error.into()),
                 };
-                let log: &mut dyn Read = match opened.as_mut() {
-                    Some(file) => file,
-                    None => &mut std::io::empty(),
-                };
-                validate_commit_prefix(log, prefix_len, expected_prefix.as_deref())?;
-                compare_reserved_tail_chunks(log, records.iter().map(store::PreparedRecord::as_bytes))?;
+                validate_commit_source(
+                    opened.as_mut().map(|file| file as &mut dyn Read),
+                    prefix_len,
+                    expected_prefix.as_deref(),
+                    records.iter().map(store::PreparedRecord::as_bytes),
+                )?;
                 for record in records {
                     writer.append_prepared(record)?;
                 }
@@ -101,6 +101,22 @@ impl Session {
         self.event_state.source_hash = event_store::source_hash(paths, id)?;
         self.event_state.pending.clear();
         Ok(())
+    }
+}
+
+fn validate_commit_source<'a>(
+    opened: Option<&mut dyn Read>,
+    prefix_len: usize,
+    expected_prefix: Option<&str>,
+    chunks: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<()> {
+    if let Some(log) = opened {
+        validate_commit_prefix(log, prefix_len, expected_prefix)?;
+        compare_reserved_tail_chunks(log, chunks)
+    } else {
+        // There are no reserved bytes to compare, but the captured prefix
+        // (including any expected empty digest) still has to match.
+        validate_commit_prefix(&mut std::io::empty(), prefix_len, expected_prefix)
     }
 }
 
@@ -198,5 +214,38 @@ mod prepared_tail_tests {
                 "SourceConflict: non-reserved bytes followed the captured prefix"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod commit_source_tests {
+    use super::{store, validate_commit_source};
+
+    #[test]
+    fn missing_log_still_validates_the_captured_prefix() {
+        let empty_digest = store::sha256_hex(b"");
+        let other_digest = store::sha256_hex(b"x");
+        assert!(validate_commit_source(None, 0, None, [b"record\n".as_slice()]).is_ok());
+        assert!(validate_commit_source(None, 0, Some(&empty_digest), [b"record\n".as_slice()]).is_ok());
+        let truncated =
+            validate_commit_source(None, 1, None, [b"record\n".as_slice()]).expect_err("prefix was removed");
+        assert_eq!(truncated.to_string(), "SourceConflict: original prefix was truncated");
+        let changed = validate_commit_source(None, 0, Some(&other_digest), [b"record\n".as_slice()])
+            .expect_err("prefix digest changed");
+        assert_eq!(changed.to_string(), "SourceConflict: original prefix was changed");
+    }
+
+    #[test]
+    fn opened_log_still_compares_reserved_bytes() {
+        let intended = b"record\n";
+        let mut partial = b"rec".as_slice();
+        assert!(validate_commit_source(Some(&mut partial), 0, None, [intended.as_slice()]).is_ok());
+        let mut unrelated = b"recZ".as_slice();
+        let error =
+            validate_commit_source(Some(&mut unrelated), 0, None, [intended.as_slice()]).expect_err("unrelated bytes");
+        assert_eq!(
+            error.to_string(),
+            "SourceConflict: non-reserved bytes followed the captured prefix"
+        );
     }
 }
