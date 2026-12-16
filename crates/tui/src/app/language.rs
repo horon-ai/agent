@@ -1,4 +1,4 @@
-//! `/language` command, language picker, and daemon language adoption.
+//! Separate TUI display and daemon reply languages.
 
 use horon_agent_tool_types::{Language, LanguageSetting};
 
@@ -6,35 +6,59 @@ use super::{Action, App};
 use crate::i18n::{self, UiKey};
 use crate::overlays::picker::{Kind, Picker, Row};
 use crate::overlays::settings::SettingChange;
-use crate::settings::{DaemonSettings, Provenance, SettingValue};
+use crate::settings::{Provenance, SettingValue};
 
 impl App {
-    /// `/language [auto|en|ko|jp|zh|es]`: open the picker when empty, or apply
-    /// the requested language immediately across TUI and daemon.
+    /// Pick the display language, or target the TUI/reply settings explicitly.
+    /// The one-code shorthand keeps its existing combined behavior.
     pub(crate) fn run_language(&mut self, arguments: &str) -> Option<Action> {
-        let trimmed = arguments.trim();
-        if trimmed.is_empty() {
-            self.open_languages();
-            return None;
-        }
-        if matches!(trimmed.to_ascii_lowercase().as_str(), "status" | "show") {
-            let value = i18n::format_language_value(self.language_setting.as_str(), self.detected_language);
-            let provenance = self
-                .settings
-                .provenance("language")
-                .cloned()
-                .unwrap_or(Provenance::Default);
-            let source = i18n::format_language_source(self.language, self.language_setting.as_str(), &provenance);
-            self.transcript.push_notice(format!("language: {value} ({source})"));
-            return None;
-        }
-        match LanguageSetting::parse_strict(trimmed) {
-            Ok(setting) => self.apply_language_choice(setting),
-            Err(error) => {
-                self.warn(error.to_string());
+        let arguments = arguments.trim();
+        let (scope, value) = arguments.split_once(char::is_whitespace).unwrap_or((arguments, ""));
+        let value = value.trim();
+        match scope.to_ascii_lowercase().as_str() {
+            "" | "ui" if value.is_empty() => {
+                self.open_languages();
                 None
             }
+            "ui" => self.choose_language(value),
+            "reply" => self.reply_language(value),
+            "status" | "show" if value.is_empty() => {
+                let value = i18n::format_language_value(self.language_setting.as_str(), self.detected_language);
+                let provenance = self
+                    .settings
+                    .provenance("language")
+                    .cloned()
+                    .unwrap_or(Provenance::Default);
+                let source = i18n::format_language_source(self.language, self.language_setting.as_str(), &provenance);
+                self.transcript.push_notice(format!("TUI: {value} ({source})"));
+                (!self.disconnected).then(|| language_command(vec!["status".into()]))
+            }
+            _ => match LanguageSetting::parse_strict(arguments) {
+                Ok(setting) => {
+                    self.apply_ui_language(setting);
+                    (!self.disconnected).then(|| language_command(vec!["global".into(), setting.as_str().into()]))
+                }
+                Err(error) => {
+                    self.warn(error.to_string());
+                    None
+                }
+            },
         }
+    }
+
+    /// Send a reply-language command only to the daemon; its existing command
+    /// owns persistence, session inheritance, and locale resolution.
+    fn reply_language(&mut self, value: &str) -> Option<Action> {
+        if self.disconnected {
+            self.warn("Reply language requires a daemon connection.");
+            return None;
+        }
+        let arguments = if value.is_empty() {
+            vec!["status".into()]
+        } else {
+            value.split_whitespace().map(str::to_string).collect()
+        };
+        Some(language_command(arguments))
     }
 
     /// Open the interactive language picker listing `auto` (with detected device
@@ -81,7 +105,10 @@ impl App {
     /// Apply a row selected from the language picker.
     pub(crate) fn choose_language(&mut self, value: &str) -> Option<Action> {
         match LanguageSetting::parse_strict(value) {
-            Ok(setting) => self.apply_language_choice(setting),
+            Ok(setting) => {
+                self.apply_ui_language(setting);
+                None
+            }
             Err(error) => {
                 self.warn(error.to_string());
                 None
@@ -89,9 +116,8 @@ impl App {
         }
     }
 
-    /// Switch the active UI language immediately, queue persistence to `tui.toml`,
-    /// and sync the daemon global configuration so subsequent agent replies use it.
-    pub(crate) fn apply_language_choice(&mut self, setting: LanguageSetting) -> Option<Action> {
+    /// Switch the active UI now and queue only the local `tui.toml` change.
+    fn apply_ui_language(&mut self, setting: LanguageSetting) {
         self.language_setting = setting;
         self.language = setting.resolve(self.detected_language);
         self.commands.set_language(self.language);
@@ -116,39 +142,12 @@ impl App {
             i18n::ui(self.language, UiKey::SourceUser)
         };
         self.transcript.push_notice(format!("language: {value} ({source})"));
-        (!self.disconnected).then(|| Action::Runtime {
-            command: horon_agent_sdk::RuntimeCommand::Language,
-            arguments: vec!["global".to_string(), canonical],
-        })
     }
+}
 
-    /// When TUI has no explicit language configured (`Provenance::Default` + `auto`)
-    /// and the daemon reports an explicit user-configured language (for example via
-    /// `config.toml`), adopt that language so UI and agent replies match.
-    pub(crate) fn adopt_daemon_language_if_default(&mut self, daemon: &DaemonSettings) {
-        if !self.language_setting.is_auto() || self.settings.provenance("language") != Some(&Provenance::Default) {
-            return;
-        }
-        let Some(row) = daemon.rows().iter().find(|row| row.key == "language") else {
-            return;
-        };
-        let raw = row.value.trim();
-        if raw.starts_with("auto") {
-            return;
-        }
-        if let Ok(LanguageSetting::Explicit(lang)) = LanguageSetting::parse_strict(raw) {
-            self.language_setting = LanguageSetting::Explicit(lang);
-            self.language = lang;
-            self.commands.set_language(lang);
-            if let Some(overlay) = self.overlay.as_mut() {
-                overlay.set_language(self.language, self.detected_language);
-            }
-            if let Some(picker) = self.picker.as_mut() {
-                picker.set_language(self.language);
-            }
-            if let Some(info) = self.info.as_mut() {
-                info.set_language(self.language);
-            }
-        }
+fn language_command(arguments: Vec<String>) -> Action {
+    Action::Runtime {
+        command: horon_agent_sdk::RuntimeCommand::Language,
+        arguments,
     }
 }

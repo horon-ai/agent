@@ -136,9 +136,9 @@ Commands:
   /jobs          list this session's background work, and cancel a terminal
                  with Delete
   /keys          list the keys in force and what each does
-  /language [code]
-                 switch UI and agent language (auto, en, ko, jp, zh, es),
-                 or pick from the list
+  /language [ui <code>|reply <code>|status]
+                 choose TUI or reply language independently,
+                 or open the display-language picker
   /links         list the http(s) links in recent answers and open one
   /live [consent|forget|start|talk|end|stop|reconnect|leave|status]
                  opt-in real-time voice session adapter with text fallback

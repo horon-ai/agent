@@ -252,19 +252,6 @@ pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Co
         dispatch(app, commands, action);
         sent = true;
     }
-    if !app.disconnected
-        && let Some(code) = app.pending_language_sync.take()
-    {
-        dispatch(
-            app,
-            commands,
-            Action::Runtime {
-                command: horon_agent_sdk::RuntimeCommand::Language,
-                arguments: vec!["global".to_string(), code],
-            },
-        );
-        sent = true;
-    }
     let shown = app.statusline.shows(crate::statusline::SegmentId::Resources) && !app.disconnected;
     // A failed send means the bridge thread is gone and its own `Closed` event
     // says so; here the segment only stops waiting for a reading that cannot come.

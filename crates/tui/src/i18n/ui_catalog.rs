@@ -608,11 +608,11 @@ pub const fn lookup(lang: Language, key: UiKey) -> Option<&'static str> {
         (L::Zh, K::PickerFooterSelect) => " {i}/{n} · enter 选择 · esc 关闭 · ↑↓ 移动 · 输入筛选",
         (L::Es, K::PickerFooterSelect) => " {i}/{n} · enter seleccionar · esc cerrar · ↑↓ mover · filtrar",
 
-        (L::En, K::PickerTitleLanguage) => "Select language",
-        (L::Ko, K::PickerTitleLanguage) => "언어 선택",
-        (L::Jp, K::PickerTitleLanguage) => "言語を選択",
-        (L::Zh, K::PickerTitleLanguage) => "选择语言",
-        (L::Es, K::PickerTitleLanguage) => "Seleccionar idioma",
+        (L::En, K::PickerTitleLanguage) => "Select TUI language",
+        (L::Ko, K::PickerTitleLanguage) => "TUI 언어 선택",
+        (L::Jp, K::PickerTitleLanguage) => "TUI の言語を選択",
+        (L::Zh, K::PickerTitleLanguage) => "选择 TUI 语言",
+        (L::Es, K::PickerTitleLanguage) => "Seleccionar idioma de la TUI",
 
         (L::En, K::PickerTitleTimezone) => "Select timezone",
         (L::Ko, K::PickerTitleTimezone) => "시간대 선택",

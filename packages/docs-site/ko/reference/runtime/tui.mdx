@@ -96,7 +96,7 @@ herdr-core에서 `herdr.tab`과 `herdr.space` 라벨이 있는 단일 터미널 
 
 | 키 | 형식 | 기본값 | 환경 변수 |
 | --- | --- | --- | --- |
-| `language` | `auto`, `en`, `ko`, `jp`, `zh`, `es` | `auto`(기기 로케일 감지, 미지원 시 `en`) | `HORON_TUI_LANGUAGE`(`HORON_AGENT_LANGUAGE` 폴백) |
+| `language` | `auto`, `en`, `ko`, `jp`, `zh`, `es` | `auto`(기기 로케일 감지, 미지원 시 `en`) | `HORON_TUI_LANGUAGE` |
 | `timezone` | IANA 시간대 또는 `auto` | `auto`(기기 시간대 감지, 실패 시 `UTC`) | `HORON_TUI_TIMEZONE`(`HORON_AGENT_TIMEZONE` 폴백) |
 | `theme` | 문자열 | `dark` | `HORON_TUI_THEME` |
 | `symbols` | `unicode`, `nerd`, `ascii` | `unicode` | `HORON_TUI_SYMBOLS` |
@@ -137,7 +137,7 @@ herdr-core에서 `herdr.tab`과 `herdr.space` 라벨이 있는 단일 터미널 
 
 이 표는 설정 레지스트리(`crates/tui/src/settings/registry.rs`)를 따르고, 설정 화면도 이 레지스트리로 그린다. 선택 항목인 `usage`와 `cost` 세그먼트는 따로 키를 두지 않고 `statusline.left`와 `statusline.right`로 고르므로 레지스트리에 키를 더하지 않는다.
 
-`language`는 5개 언어(`en`, `ko`, `jp`, `zh`, `es`, 번역 누락 시 `en` 폴백) TUI 화면 문구와 데몬 응답 언어를 함께 제어한다. `/settings`나 `/language [auto|en|ko|jp|zh|es]`로 언어를 바꾸면 메뉴, 설정 탭·설명, 안내·오류, 상태 표시, `/help`, `/keys`가 즉시 바뀌고 정식 코드가 `tui.toml`에 저장되며 데몬에도 `/language global <value>`가 동기화된다. `/settings`의 `language` 행은 현재 적용 중인 언어와 출처를 함께 보여 준다(기기 감지를 따를 때는 `auto (ko · 한국어)`와 `기기 감지` 배지, 사용자가 직접 지정했을 때는 `ko · 한국어`와 `직접 지정` 배지). `git`, `branch`, `commit`, `PR`, 슬래시 명령어 이름, 설정 키, 단축키 표기 같은 전문 용어는 번역하지 않고 유지한다.
+화면과 답변 언어는 각각 설정한다. `/language ui en` 또는 **설정 → 화면 → TUI 언어**로 메뉴를 영어로 바꾸고, `/language reply ko`로 답변을 한국어로 설정할 수 있다. 화면 언어는 `tui.toml`과 `HORON_TUI_LANGUAGE`, 답변 언어는 데몬의 `config.toml`과 `HORON_AGENT_LANGUAGE`를 사용한다. `auto`는 각 실행 환경의 기기 언어를 따르며 미지원 언어는 `en`으로 대체한다. `/language reply session ko`는 현재 세션만 바꾸고, `/language reply reset`은 세션 설정을 지운다. 기존 코드 하나를 받는 명령(예: `/language ko`)과 TUI `--language`는 호환성을 위해 두 언어를 함께 요청한다.
 
 `/settings`의 두 탭은 `tui.toml` 키가 아니다. `Memory` 탭은 데몬이 소유한 `memory.backend`를 보여 준다. 값은 `off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki` 가운데 하나다. 값을 고르면 TUI가 데몬에 `/memory backend global <kind>`를 보내고, 데몬이 자기 `config.toml`에 저장하며 실행 중인 세션을 전환한다. 클라이언트는 이 키를 `tui.toml`에 쓰지 않고, `tui.toml`이 이 키를 이름으로 적으면 알 수 없는 키로 거부한다. 행은 데몬이 마지막으로 보고한 백엔드를 보여 준다. 저장을 확인하면 다시 읽으며, 데몬이 답하지 못하면 `(not reported)`라고 적는다. 신뢰한 프로젝트의 `.horon/memory.toml`은 그 저장소에서 전역 선택을 계속 덮어쓸 수 있다. `Daemon` 탭은 데몬의 읽기 전용 유효 설정을 보여 주고, `r`을 누르면 새 보고를 요청한다.
 
@@ -566,7 +566,7 @@ Ctrl+G를 누르면 `VISUAL`에서 초안을 편집한다. `VISUAL`이 비어 �
 | `/resume [id]` | 메인 세션을 고르거나 ID로 세션을 다시 연다 |
 | `/retry` | 연결된 세션의 최근 실패 턴이 재시도 대상이면 이어서 실행한다 |
 | `/settings` | 설정 화면을 연다 |
-| `/language [값]` | 인자 없이 선택기를 열고 `status`로 확인한다. `auto`, `en`, `ko`, `jp`, `zh`, `es` 중 하나를 선택하면 UI와 데몬의 응답 언어를 함께 저장한다. |
+| `/language` | 화면 언어 선택기를 연다. `ui en`은 화면만, `reply ko`는 답변만 바꾼다. `status`로 둘 다 확인한다. |
 | `/timezone [값]` | 별칭은 `/tz`다. `status`로 확인하고 `session Asia/Seoul`로 이 데몬 세션만 바꾼다. `session clear`는 전역값을 다시 사용하고 `reset`은 전역값을 `auto`로 저장한다. |
 | `/side <질문>` | 별도의 읽기 전용 세션에 질문한다 |
 | `/skills` | 하네스가 보고한 스킬을 나열하고 그 가운데 하나를 초안에 넣는다 |

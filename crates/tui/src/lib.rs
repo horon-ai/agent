@@ -568,9 +568,6 @@ pub(crate) fn flush_setting_change(app: &mut App, reloader: &mut settings::Reloa
             app.transcript.push_notice(notice);
         }
         Err(error) => {
-            if change.id == "language" {
-                app.pending_language_sync = None;
-            }
             let path = reloader.sources().global.display().to_string();
             let notice = i18n::ui(app.language, i18n::UiKey::SettingsSaveErrorNotice)
                 .replace("{id}", change.id)
