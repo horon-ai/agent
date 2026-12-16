@@ -130,7 +130,15 @@ impl Provider for RetentionReadinessProvider {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(transcript.clone());
 
-        let latest = transcript.last().cloned().unwrap_or_default();
+        // Replayed system reminders are rendered as user-role notes. Use the
+        // actual cohort prompt, not a trailing note about the active workspace.
+        let latest = messages
+            .iter()
+            .rev()
+            .filter(|message| message.role == crate::message::Role::User)
+            .map(message_text)
+            .find(|text| !text.is_empty() && !text.starts_with("<system-reminder>"))
+            .unwrap_or_default();
         if latest.contains("D7_RECOVER") && self.fail_d7_once.swap(false, std::sync::atomic::Ordering::SeqCst) {
             anyhow::bail!("synthetic provider outage");
         }

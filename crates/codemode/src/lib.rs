@@ -82,6 +82,8 @@ pub struct RunOutput {
     pub tool_calls: usize,
     /// Session store after the run (persisted by the caller between runs).
     pub store: Map<String, Value>,
+    /// Whether the script explicitly wrote to the session store.
+    pub store_dirty: bool,
     /// Wall-clock duration of the run.
     pub elapsed: Duration,
 }

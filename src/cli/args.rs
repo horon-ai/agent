@@ -1007,7 +1007,7 @@ pub(crate) enum SessionCommand {
         json: bool,
     },
 
-    /// List the Git worktrees around the current directory and which ones a session uses
+    /// List Git worktrees around the current directory and sessions moved by Horon
     Worktrees(WorktreesArgs),
 
     /// Preview, apply or undo moving a session into a new managed Git worktree

@@ -182,6 +182,111 @@ fn allow_and_deny_answers_follow_the_name_rules() {
 }
 
 #[tokio::test]
+async fn negotiated_a2ui_preserves_session_policy_boundaries() {
+    let session = "policy-route-a2ui";
+    let _cleanup = Cleanup(session);
+    let registry = Registry::new(Arc::new(MockProvider)).await;
+    registry
+        .set_a2ui_capabilities(Some(horon_agent_tool_types::a2ui::A2uiSessionCapabilities::default()))
+        .await;
+    let tiers = crate::config::ToolConfig::default().load_tiers(None, false);
+    let registration = register_session_tool_policy(session, Some(names(&["read"])), HashSet::new());
+    register_session_load_tiers(session, tiers.clone());
+    assert!(!session_allows_a2ui(session));
+    registration.set_a2ui_negotiated(true);
+    assert!(session_allows_a2ui(session));
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    for config in [
+        SessionToolConfig {
+            enabled: Some(vec![]),
+            disabled: vec![],
+            custom: vec![custom("local")],
+        },
+        SessionToolConfig {
+            enabled: None,
+            disabled: vec![A2UI_TOOL.into()],
+            custom: vec![],
+        },
+    ] {
+        sdk::configure(session, "a2ui-policy-owner", config, tx.clone()).expect("configure SDK overlay");
+        assert!(!session_allows_a2ui(session));
+        let rejected = registry
+            .execute(A2UI_TOOL, json!({}), context(session))
+            .await
+            .expect_err("denied before argument validation");
+        assert!(rejected.to_string().contains("Tool 'a2ui' is not allowed"));
+        sdk::remove_session(session);
+    }
+    registration.set_a2ui_negotiated(false);
+    assert!(!session_allows_a2ui(session));
+
+    for (allowed, disabled) in [
+        (Some(HashSet::new()), HashSet::new()),
+        (Some(names(&["read"])), names(&[A2UI_TOOL])),
+    ] {
+        let restrictive = register_session_tool_policy(session, allowed, disabled);
+        register_session_load_tiers(session, tiers.clone());
+        restrictive.set_a2ui_negotiated(true);
+        assert!(!session_allows_a2ui(session));
+    }
+
+    let restrictive = register_session_tool_policy(session, Some(names(&["read"])), HashSet::new());
+    let mut config = crate::config::ToolConfig::default();
+    config.load_mode.insert(A2UI_TOOL.into(), crate::config::LoadMode::Off);
+    register_session_load_tiers(session, config.load_tiers(None, false));
+    restrictive.set_a2ui_negotiated(true);
+    assert!(!session_allows_a2ui(session));
+    register_session_load_tiers(session, tiers);
+    consult::mark_session_consult_policy(session);
+    assert!(!session_allows_a2ui(session));
+}
+
+#[tokio::test]
+async fn swarm_self_summary_uses_the_owned_turn_snapshot_without_widening_tool_policy() {
+    use crate::message::{ContentBlock, Role};
+    use own_swarm_summary::{OwnSwarmSummary, execute};
+
+    let id = "swarm-self-summary-snapshot";
+    let _cleanup = Cleanup(id);
+    let registry = Registry::new(Arc::new(MockProvider)).await;
+    let mut session = crate::session::Session::create_with_id(id.into(), None, None);
+    session.add_message(
+        Role::Assistant,
+        vec![ContentBlock::ToolUse {
+            id: "read-example".into(),
+            name: "read".into(),
+            input: json!({"file_path":"example.txt"}),
+            thought_signature: None,
+        }],
+    );
+    let input = json!({"action":"summary","target_session":id,"limit":1});
+    let mut ctx = context(id);
+    ctx.execution_mode = ToolExecutionMode::AgentTurn;
+
+    let _allowed = register_session_tool_policy(id, Some(names(&["swarm"])), HashSet::new());
+    let own = OwnSwarmSummary::capture(&session, "swarm", &input);
+    let output = execute(&registry, "swarm", input.clone(), ctx.clone(), own)
+        .await
+        .expect("self summary needs no daemon or swarm membership");
+    assert!(output.output.contains("read") && output.output.contains("example.txt"));
+
+    let other = json!({"action":"summary","target_session":"a-different-session"});
+    assert!(OwnSwarmSummary::capture(&session, "swarm", &other).is_none());
+    assert!(
+        own_swarm_summary::current(&ctx, id, None).is_none(),
+        "snapshot ends at tool completion"
+    );
+
+    let _denied = register_session_tool_policy(id, Some(names(&["read"])), HashSet::new());
+    let own = OwnSwarmSummary::capture(&session, "swarm", &input);
+    let refused = execute(&registry, "swarm", input, ctx, own)
+        .await
+        .expect_err("normal allowlist still applies");
+    assert!(refused.to_string().contains("not allowed"), "{refused}");
+}
+
+#[tokio::test]
 async fn execute_rejects_with_the_allow_check_before_the_deny_check() {
     let session = "policy-route-execute";
     let _cleanup = Cleanup(session);

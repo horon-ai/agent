@@ -327,3 +327,36 @@ fn utf8_report_keeps_the_result_and_call_summary_after_console_truncation() {
     assert!(report.contains("[2 tool calls,"));
     assert!(report.len() <= MAX_REPORT_BYTES);
 }
+
+#[test]
+fn timeout_defaults_only_when_omitted() {
+    let omitted: CodemodeInput = serde_json::from_value(json!({"code": "return 1;"})).unwrap();
+    assert_eq!(omitted.effective_timeout().unwrap(), Duration::from_secs(300));
+    for valid in [1, 300] {
+        let input: CodemodeInput = serde_json::from_value(json!({"code": "return 1;", "timeout": valid})).unwrap();
+        assert_eq!(input.effective_timeout().unwrap(), Duration::from_secs(valid));
+    }
+    for invalid in [Value::Null, json!("1"), json!(1.5), json!(-1), json!(0), json!(301)] {
+        assert!(
+            serde_json::from_value::<CodemodeInput>(json!({"code": "return 1;", "timeout": invalid}))
+                .map_err(anyhow::Error::from)
+                .and_then(|input| input.effective_timeout())
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn registry_honors_the_short_codemode_deadline() {
+    let registry = registry().await;
+    let err = registry.execute(
+        "codemode",
+        json!({"code": "while (true) {}", "timeout": 1}),
+        ctx("codemode-short-deadline"),
+    );
+    let outcome = tokio::time::timeout(Duration::from_secs(5), err)
+        .await
+        .expect("configured deadline must expire well before the default")
+        .expect_err("busy script should return a deadline error");
+    assert!(outcome.to_string().contains("timed out"), "{outcome:#}");
+}

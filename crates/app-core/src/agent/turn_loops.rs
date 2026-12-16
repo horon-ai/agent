@@ -1180,10 +1180,11 @@ impl Agent {
                             graceful_shutdown_signal: Some(self.graceful_shutdown.clone()),
                             execution_mode: ToolExecutionMode::AgentTurn,
                         };
-                        let tool_result = self
-                            .registry
-                            .execute(&tool_name, ToolCall::normalize_input_to_object(input), ctx)
-                            .await;
+                        let input = ToolCall::normalize_input_to_object(input);
+                        let own =
+                            crate::tool::own_swarm_summary::OwnSwarmSummary::capture(&self.session, &tool_name, &input);
+                        let tool_result =
+                            crate::tool::own_swarm_summary::execute(&self.registry, &tool_name, input, ctx, own).await;
                         let native_result = match tool_result {
                             Ok(output) => NativeToolResult::success(request_id, output.output),
                             Err(e) => NativeToolResult::error(request_id, e.to_string()),
@@ -1759,9 +1760,14 @@ impl Agent {
                     // compaction manager, so the context-overflow guard inside
                     // `Registry::execute` reads the session's budget and token
                     // count instead of a fresh manager's overhead floor.
-                    let outcome =
-                        super::tool_round::run_group(self.registry.clone_sharing_compaction(), &calls, &ctx, None)
-                            .await;
+                    let outcome = super::tool_round::run_group_with_own_summaries(
+                        self.registry.clone_sharing_compaction(),
+                        &calls,
+                        &ctx,
+                        None,
+                        super::tool_round::capture_own_summaries(&self.session, &calls),
+                    )
+                    .await;
                     tool_elapsed = tool_start.elapsed();
                     for (position, result) in outcome.results {
                         results.insert(dispatch[position].0, result);

@@ -152,6 +152,32 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn one_shot_run_can_list_its_swarm_without_a_git_repository() {
+    let home = Home::new();
+    let mock = Mock::start_with_tool("swarm", r#"{"action":"list"}"#).await;
+    home.write_config(&mock.base_url);
+    let runtime = home.path().join("runtime");
+    let env = [("HORON_AGENT_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let run = home
+        .run_with_env(&["run", "List the swarm", "--no-update", "--ndjson"], &env)
+        .await;
+    let _stop = home.run_with_env(&["server", "stop"], &env).await;
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let bodies = mock.bodies();
+    let result: Value = serde_json::from_str(bodies.get(1).expect("tool result reached the provider")).unwrap();
+    let tool = result["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .expect("response to swarm list");
+    let output = tool["content"].to_string();
+    assert!(output.contains("Agents in this codebase"), "{output}");
+    assert!(!output.contains("Not in a swarm"), "{output}");
+}
+
 /// A loopback `/v1/chat/completions` mock: the first request gets a `read`
 /// tool call, and the request carrying the tool result gets the final text.
 struct Mock {
@@ -348,6 +374,28 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> std::io::Result<Rec
         head,
         body: String::from_utf8_lossy(&buffer[header_end..header_end + length]).into_owned(),
     })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_shot_run_can_summarize_its_own_calls_without_swarm_membership() {
+    let home = Home::new();
+    let mock = Mock::start_with_tool("swarm", r#"{"action":"summary","target_session":"current"}"#).await;
+    home.write_config(&mock.base_url);
+    let result = home
+        .run(&["run", "Summarize my own calls", "--no-update", "--ndjson"])
+        .await;
+    assert!(result.status.success(), "{}", text(&result.stderr));
+    let bodies = mock.bodies();
+    let response: Value = serde_json::from_str(bodies.get(1).expect("self summary reached the provider")).unwrap();
+    let output = response["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .expect("response to self summary")["content"]
+        .to_string();
+    assert!(output.contains("Tool call summary"), "{output}");
+    assert!(!output.contains("[Error]"), "{output}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

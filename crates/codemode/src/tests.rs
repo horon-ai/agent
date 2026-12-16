@@ -329,3 +329,20 @@ async fn tool_call_budget_counts_only_valid_dispatched_calls() {
         }))
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn store_dirty_tracks_explicit_writes_even_on_error() {
+    let seed: Map<String, Value> = [("key".into(), json!(1))].into_iter().collect();
+    for code in ["return load('key');", "storedKeys();", "throw Error('no write');"] {
+        let out = exec_with(code, seed.clone(), Limits::default()).await;
+        assert_eq!(out.store, seed);
+        assert!(!out.store_dirty);
+    }
+    let same = exec_with("store('key', 1);", seed.clone(), Limits::default()).await;
+    assert_eq!(same.store, seed);
+    assert!(same.store_dirty);
+    let out = exec_with("store('key', 2); throw Error('after write');", seed, Limits::default()).await;
+    assert!(out.error.is_some());
+    assert_eq!(out.store.get("key"), Some(&json!(2)));
+    assert!(out.store_dirty);
+}

@@ -37,7 +37,7 @@ The code is the body of an async function: use `await` and `return`.
 - `store(key, value)` / `load(key)` / `storedKeys()` keep JSON values across codemode calls in this session. Use them to avoid refetching.
 - `console.log(...)` output is returned along with the result.
 - Run independent calls in parallel with `Promise.all`.
-No filesystem, network, timers, or modules exist except through tools. Limits: 64 MB heap, 300 s, 2000 tool calls per run.
+No filesystem, network, timers, or modules exist except through tools. Limits: 64 MB heap, 300 s by default (set `timeout` to 1–300 seconds), 2000 tool calls per run.
 
 Example:
 const files = (await tools.bash({ command: "git ls-files '*.rs'" })).trim().split("\n");
@@ -62,6 +62,22 @@ impl CodemodeTool {
 struct CodemodeInput {
     #[serde(alias = "script", alias = "source", alias = "js")]
     code: String,
+    #[serde(default = "default_timeout")]
+    timeout: u64,
+}
+
+fn default_timeout() -> u64 {
+    Limits::default().timeout.as_secs()
+}
+
+impl CodemodeInput {
+    fn effective_timeout(&self) -> Result<Duration> {
+        anyhow::ensure!(
+            (1..=default_timeout()).contains(&self.timeout),
+            "timeout must be 1–300 seconds"
+        );
+        Ok(Duration::from_secs(self.timeout))
+    }
 }
 
 struct RegistryHost {
@@ -252,6 +268,13 @@ impl Tool for CodemodeTool {
                 "code": {
                     "type": "string",
                     "description": "Body of an async JavaScript function. Use await and return."
+                },
+                "timeout": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 300,
+                    "default": 300,
+                    "description": "Deadline in seconds for the whole run, including awaited tool calls."
                 }
             }
         })
@@ -263,6 +286,7 @@ impl Tool for CodemodeTool {
             .upgrade()
             .ok_or_else(|| anyhow::anyhow!("codemode registry is no longer available"))?;
         let params: CodemodeInput = serde_json::from_value(input)?;
+        let timeout = params.effective_timeout()?;
         if params.code.trim().is_empty() {
             anyhow::bail!("code is empty");
         }
@@ -286,11 +310,13 @@ impl Tool for CodemodeTool {
         });
         let store = load_store(&ctx.session_id);
         let limits = Limits {
-            timeout: Duration::from_secs(300),
+            timeout,
             ..Limits::default()
         };
         let out = horon_agent_codemode::run(params.code, host, tools, store, limits).await;
-        save_store(&ctx.session_id, &out.store);
+        if out.store_dirty {
+            save_store(&ctx.session_id, &out.store);
+        }
 
         crate::logging::info(&format!(
             "[tool:codemode] session={} calls={} elapsed_ms={} error={}",
