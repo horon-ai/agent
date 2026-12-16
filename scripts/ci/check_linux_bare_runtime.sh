@@ -31,6 +31,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Both official registries serve the same verified manifests by digest. Pull
+# once before running the test, and never retry a failed test on another image.
+select_image() {
+  local name="$1" digest="$2"
+  local mirror="public.ecr.aws/docker/library/$name@$digest"
+  local hub="docker.io/library/$name@$digest"
+  local ref
+  for ref in "$mirror" "$hub"; do
+    if docker image inspect "$ref" >/dev/null 2>&1 || docker pull "$ref" >&2; then
+      printf '%s\n' "$ref"
+      return 0
+    fi
+  done
+  fail "could not pull $name@$digest from either official registry"
+}
+
 # The mock speaks just enough of the OpenAI chat API for `run` to complete. The
 # runner joins this container's network namespace, so 127.0.0.1 inside both is
 # the same loopback and no port is published.
@@ -82,7 +98,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("127.0.0.1", 8099), Handler).serve_forever()
 PY
 
-docker run -d --name "$mock_name" python:3.12-slim \
+# Digests from the last verified bare-Linux smoke for these image variants.
+mock_image="$(select_image python sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016)"
+bare_image="$(select_image debian sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0)"
+
+docker run --pull=never -d --name "$mock_name" "$mock_image" \
   python3 -c "$mock_py" >/dev/null \
   || fail "could not start the mock provider container"
 
@@ -175,9 +195,9 @@ case "$output" in
 esac
 INNER
 
-docker run --rm --name "$run_name" --network "container:$mock_name" \
+docker run --pull=never --rm --name "$run_name" --network "container:$mock_name" \
   -v "$binary:/usr/local/bin/horon-agent:ro" \
-  debian:trixie-slim bash -c "$inner" \
+  "$bare_image" bash -c "$inner" \
   || exit 1
 
 echo "bare linux runtime: ok"
