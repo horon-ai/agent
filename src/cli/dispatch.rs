@@ -251,7 +251,13 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
                 commands::run_server_stop_command(force, json).await?;
             }
         },
-        Some(Command::Run { .. }) => one_shot::run(&args, standalone && cfg!(unix)).await?,
+        Some(Command::Run { .. }) => {
+            one_shot::run(
+                &args,
+                standalone && horon_agent_platform::signal::TERMINATION_SIGNALS_SUPPORTED,
+            )
+            .await?;
+        }
         Some(Command::CompactText { source, max_tokens }) => compact_text::run(&source, max_tokens).await?,
         Some(Command::Repl) => {
             let (provider, registry) =
