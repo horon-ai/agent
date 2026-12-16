@@ -18,6 +18,8 @@ pub(in crate::tool) struct SessionToolPolicy {
     pub(super) listed_mcp_surface: bool,
     /// A read-only consult child: no client tool configuration can widen its stored allow list.
     pub(super) consult: bool,
+    /// Non-persisted A2UI negotiation, owned by this agent registration.
+    a2ui_negotiated: bool,
     /// Ephemeral `--no-session` run: skip sidecar persistence under `$HORON_HOME/sessions/`.
     pub(super) memory_only: bool,
     /// Additional explicitly granted workspace directories (`--add-dir`).
@@ -37,6 +39,37 @@ static NEXT_SESSION_TOOL_POLICY_OWNER: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct SessionToolPolicyRegistration {
     session_id: String,
     owner: u64,
+}
+
+impl SessionToolPolicyRegistration {
+    pub(crate) fn set_a2ui_negotiated(&self, negotiated: bool) {
+        let mut policies = SESSION_TOOL_POLICIES
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(policy) = policies
+            .get_mut(&self.session_id)
+            .filter(|policy| policy.owner == Some(self.owner))
+        {
+            Arc::make_mut(policy).a2ui_negotiated = negotiated;
+        }
+    }
+}
+
+impl SessionToolPolicy {
+    pub(super) fn allows_a2ui(&self) -> bool {
+        self.a2ui_negotiated
+            && !self.consult
+            && self.allowed_tools.as_ref().is_none_or(|tools| !tools.is_empty())
+            && !tool_name_is_disabled(&self.disabled_tools, super::A2UI_TOOL)
+            && self
+                .load_tiers
+                .as_ref()
+                .is_some_and(|tiers| tiers.tier(super::A2UI_TOOL) != crate::config::LoadMode::Off)
+    }
+}
+
+pub(crate) fn session_allows_a2ui(session_id: &str) -> bool {
+    session_tool_policy_shared(session_id).is_some_and(|policy| policy.allows_a2ui())
 }
 
 impl Drop for SessionToolPolicyRegistration {
@@ -247,6 +280,9 @@ pub(super) fn session_tool_policy_shared(session_id: &str) -> Option<Arc<Session
         return stored;
     };
     let mut policy = stored.map_or_else(SessionToolPolicy::default, Arc::unwrap_or_clone);
+    // An SDK overlay cannot widen the stored A2UI controls, including an
+    // empty enabled list that later gains SDK custom names.
+    policy.a2ui_negotiated = policy.allows_a2ui() && config.enabled.as_ref().is_none_or(|tools| !tools.is_empty());
     if let Some(enabled) = config.enabled {
         policy.allowed_tools = Some(enabled.into_iter().collect());
         policy.disabled_tools.clear();

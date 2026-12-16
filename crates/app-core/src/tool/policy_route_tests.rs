@@ -182,6 +182,67 @@ fn allow_and_deny_answers_follow_the_name_rules() {
 }
 
 #[tokio::test]
+async fn negotiated_a2ui_preserves_session_policy_boundaries() {
+    let session = "policy-route-a2ui";
+    let _cleanup = Cleanup(session);
+    let registry = Registry::new(Arc::new(MockProvider)).await;
+    registry
+        .set_a2ui_capabilities(Some(horon_agent_tool_types::a2ui::A2uiSessionCapabilities::default()))
+        .await;
+    let tiers = crate::config::ToolConfig::default().load_tiers(None, false);
+    let registration = register_session_tool_policy(session, Some(names(&["read"])), HashSet::new());
+    register_session_load_tiers(session, tiers.clone());
+    assert!(!session_allows_a2ui(session));
+    registration.set_a2ui_negotiated(true);
+    assert!(session_allows_a2ui(session));
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    for config in [
+        SessionToolConfig {
+            enabled: Some(vec![]),
+            disabled: vec![],
+            custom: vec![custom("local")],
+        },
+        SessionToolConfig {
+            enabled: None,
+            disabled: vec![A2UI_TOOL.into()],
+            custom: vec![],
+        },
+    ] {
+        sdk::configure(session, "a2ui-policy-owner", config, tx.clone()).expect("configure SDK overlay");
+        assert!(!session_allows_a2ui(session));
+        let rejected = registry
+            .execute(A2UI_TOOL, json!({}), context(session))
+            .await
+            .expect_err("denied before argument validation");
+        assert!(rejected.to_string().contains("Tool 'a2ui' is not allowed"));
+        sdk::remove_session(session);
+    }
+    registration.set_a2ui_negotiated(false);
+    assert!(!session_allows_a2ui(session));
+
+    for (allowed, disabled) in [
+        (Some(HashSet::new()), HashSet::new()),
+        (Some(names(&["read"])), names(&[A2UI_TOOL])),
+    ] {
+        let restrictive = register_session_tool_policy(session, allowed, disabled);
+        register_session_load_tiers(session, tiers.clone());
+        restrictive.set_a2ui_negotiated(true);
+        assert!(!session_allows_a2ui(session));
+    }
+
+    let restrictive = register_session_tool_policy(session, Some(names(&["read"])), HashSet::new());
+    let mut config = crate::config::ToolConfig::default();
+    config.load_mode.insert(A2UI_TOOL.into(), crate::config::LoadMode::Off);
+    register_session_load_tiers(session, config.load_tiers(None, false));
+    restrictive.set_a2ui_negotiated(true);
+    assert!(!session_allows_a2ui(session));
+    register_session_load_tiers(session, tiers);
+    consult::mark_session_consult_policy(session);
+    assert!(!session_allows_a2ui(session));
+}
+
+#[tokio::test]
 async fn swarm_self_summary_uses_the_owned_turn_snapshot_without_widening_tool_policy() {
     use crate::message::{ContentBlock, Role};
     use own_swarm_summary::{OwnSwarmSummary, execute};

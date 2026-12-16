@@ -232,36 +232,25 @@ impl Agent {
             return;
         }
         self.a2ui_capabilities = capabilities.clone();
+        self._tool_policy_registration.set_a2ui_negotiated(false);
         self.registry.set_a2ui_capabilities(capabilities).await;
+        self._tool_policy_registration
+            .set_a2ui_negotiated(self.a2ui_capabilities.is_some());
         self.invalidate_sdk_tools();
     }
 
-    pub(super) async fn include_negotiated_a2ui_tool_def(
-        &self,
-        tools: &mut Vec<ToolDefinition>,
-        allowed: Option<&HashSet<String>>,
-        disabled: &HashSet<String>,
-    ) {
-        if self.a2ui_capabilities.is_none()
-            || allowed.is_some_and(HashSet::is_empty)
-            || self.registry.tool_is_disabled(disabled, A2UI_TOOL)
-            || self.load_tiers.tier(A2UI_TOOL) == crate::config::LoadMode::Off
-            || tools.iter().any(|tool| tool.name == A2UI_TOOL)
-        {
+    pub(super) async fn include_negotiated_a2ui_tool_def(&self, tools: &mut Vec<ToolDefinition>) {
+        if !crate::tool::session_allows_a2ui(&self.session.id) {
+            tools.retain(|tool| tool.name != A2UI_TOOL);
+            return;
+        }
+        if tools.iter().any(|tool| tool.name == A2UI_TOOL) {
             return;
         }
         if let Some(def) = self.registry.a2ui_tool_definition().await {
             tools.push(def);
             tools.sort_by(|a, b| a.name.cmp(&b.name));
         }
-    }
-
-    pub(super) fn a2ui_tool_explicitly_allowed(&self, name: &str) -> bool {
-        name == A2UI_TOOL
-            && self.a2ui_capabilities.is_some()
-            && self.load_tiers.tier(A2UI_TOOL) != crate::config::LoadMode::Off
-            && self.allowed_tools.as_ref().is_none_or(|set| !set.is_empty())
-            && !self.registry.tool_is_disabled(&self.disabled_tools, A2UI_TOOL)
     }
 
     pub(super) fn reset_a2ui_turn(&mut self) {
