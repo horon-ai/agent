@@ -200,6 +200,7 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 app.transcript.push_notice(message);
             }
             Incoming::SideStarted { id, session_id } => app.side_started(id, session_id),
+            Incoming::SideAppend { id, text } => app.side_append(id, &text),
             Incoming::SideAnswer { id, answer } => app.side_answer(id, answer),
             Incoming::SideProgress { id, line } => app.side_progress(id, line),
             Incoming::SideNotice { id, line } => app.side_notice(id, line),

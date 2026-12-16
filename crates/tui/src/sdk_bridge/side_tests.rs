@@ -144,9 +144,9 @@ fn a_failure_after_the_question_was_sent_names_the_child() {
 #[test]
 fn a_preview_joins_messages_and_rewrites_a_replaced_one() {
     let mut preview = Preview::default();
-    preview.delta(Some("a"), "first");
-    preview.delta(Some("a"), " answer");
-    preview.delta(Some("b"), "second");
+    let _ = preview.delta(Some("a"), "first");
+    let _ = preview.delta(Some("a"), " answer");
+    let _ = preview.delta(Some("b"), "second");
     assert_eq!(preview.text(), "first answer\n\nsecond");
 
     // A retraction of the message still being written must remove its text,
@@ -162,8 +162,8 @@ fn a_preview_joins_messages_and_rewrites_a_replaced_one() {
 #[test]
 fn an_idless_delta_appends_to_the_open_message() {
     let mut preview = Preview::default();
-    preview.delta(Some("a"), "one");
-    preview.delta(None, " two");
+    let _ = preview.delta(Some("a"), "one");
+    let _ = preview.delta(None, " two");
     assert_eq!(preview.text(), "one two", "an id-less delta started a new message");
 }
 
@@ -182,7 +182,7 @@ fn another_sessions_text_never_reaches_a_side_answer() {
 }
 
 #[test]
-fn a_text_delta_reaches_the_overlay_as_the_answer_so_far() {
+fn a_text_delta_reaches_the_overlay_as_new_text_only() {
     let mut preview = Preview::default();
     let event = ApiEvent::TextDelta {
         session_id: "child".to_string(),
@@ -192,9 +192,9 @@ fn a_text_delta_reaches_the_overlay_as_the_answer_so_far() {
     let (effects, _) = observe(&event, 7, "child", &mut preview);
     assert_eq!(
         effects,
-        [Effect::Send(Incoming::SideAnswer {
+        [Effect::Send(Incoming::SideAppend {
             id: 7,
-            answer: "the cache".to_string()
+            text: "the cache".to_string()
         })]
     );
 }
@@ -279,4 +279,58 @@ fn the_stored_answer_prefers_the_answer_field_over_the_markup_content() {
         ),
     ];
     assert_eq!(stored_answer(&messages, 1).as_deref(), Some("the answer"));
+}
+
+#[test]
+fn delta_payloads_and_retractions_rebuild_the_exact_preview() {
+    let mut preview = Preview::default();
+    let mut received = String::new();
+    let mut bytes_sent = 0;
+    let changes = [
+        (false, Some("a"), ""),
+        (false, Some("a"), "첫 답변 "),
+        (false, None, "continues"),
+        (false, Some("b"), "별도"),
+        (true, Some("b"), ""),
+        (false, None, "복구"),
+        (true, Some("a"), ""),
+        (true, Some("c"), ""),
+        (false, Some("c"), "🙂"),
+        (true, None, "끝"),
+    ];
+    for (replacement, message_id, text) in changes {
+        let session_id = "child".to_string();
+        let message_id = message_id.map(str::to_string);
+        let text = text.to_string();
+        let event = if replacement {
+            ApiEvent::TextReplace {
+                session_id,
+                text,
+                message_id,
+            }
+        } else {
+            ApiEvent::TextDelta {
+                session_id,
+                text,
+                message_id,
+            }
+        };
+        let (effects, progress) = observe(&event, 7, "child", &mut preview);
+        assert_eq!(progress, Progress::Continue);
+        for effect in effects {
+            match effect {
+                Effect::Send(Incoming::SideAppend { id: 7, text }) if !replacement => {
+                    bytes_sent += text.len();
+                    received.push_str(&text);
+                }
+                Effect::Send(Incoming::SideAnswer { id: 7, answer }) if replacement => {
+                    received = answer;
+                }
+                other => panic!("unexpected effect: {other:?}"),
+            }
+        }
+        assert_eq!(received, preview.text());
+    }
+    assert_eq!(received, "복구\n\n끝");
+    assert_eq!(bytes_sent, "첫 답변 continues\n\n별도\n\n복구\n\n🙂".len());
 }
