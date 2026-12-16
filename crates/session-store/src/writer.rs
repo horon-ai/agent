@@ -37,7 +37,18 @@ impl<'a> PreparedRecord<'a> {
 /// can be inside. Releasing the description itself on drop releases it for every
 /// copy at once, so a finished writer never outlives its own drop. The catalog
 /// lock carries the same guard for the same reason.
-struct WriterLock(File);
+pub(crate) struct WriterLock(File);
+
+impl WriterLock {
+    pub(crate) fn acquire(file: File) -> Result<Self, StoreError> {
+        lock_exclusive(&file)?;
+        Ok(Self(file))
+    }
+
+    pub(crate) fn file(&self) -> &File {
+        &self.0
+    }
+}
 
 impl Drop for WriterLock {
     fn drop(&mut self) {

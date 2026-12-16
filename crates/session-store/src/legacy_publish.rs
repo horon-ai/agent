@@ -31,13 +31,13 @@ pub(crate) fn migrate(
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => checked_file(&lock_path, true)?,
         Err(e) => return Err(e.into()),
     };
-    crate::writer::lock_exclusive(&lock)?;
-    disk.sync_file(&lock, IoPoint::LockFileSync)?;
+    let lock = crate::writer::WriterLock::acquire(lock)?;
+    disk.sync_file(lock.file(), IoPoint::LockFileSync)?;
     disk.sync_dir(destination.root(), IoPoint::DirectorySync)?;
     let target = destination.session_dir(&source.id)?;
     let previous = if target.exists() {
         let writer_lock = checked_file(&target.join(".writer.lock"), true)?;
-        crate::writer::lock_exclusive(&writer_lock)?;
+        let _writer_lock = crate::writer::WriterLock::acquire(writer_lock)?;
         let manifest = load_manifest(destination, &source.id)?;
         if manifest.source_files != bundle.hashes() {
             return Err(conflict());
