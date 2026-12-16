@@ -1213,8 +1213,9 @@ fn streaming_commit_validation_rejects_a_diverging_reserved_tail() -> Result<()>
     Ok(())
 }
 
-/// Small logs need only the prefix read and a 1 KiB tail probe.
-/// A 200 MiB prefix still streams through the fixed-size buffer.
+/// The validation reads the log through one fixed buffer, so a log that grows
+/// from a few bytes to 200 MiB never asks the file for a larger read: the peak
+/// extra allocation stays at [`store::HASH_STREAM_BUFFER`] whatever the log size.
 #[test]
 fn streaming_commit_validation_reads_through_one_fixed_buffer() -> Result<()> {
     use horon_agent_session_store as store;
@@ -1248,8 +1249,7 @@ fn streaming_commit_validation_reads_through_one_fixed_buffer() -> Result<()> {
         crate::session::event_commit::compare_reserved_tail(&mut probe, b"")?;
     }
 
-    let expected = usize::try_from(seed_bytes)?.clamp(1024, store::HASH_STREAM_BUFFER);
-    assert_eq!(small.max_request, expected);
+    assert_eq!(small.max_request, store::HASH_STREAM_BUFFER);
     assert_eq!(
         large.max_request,
         store::HASH_STREAM_BUFFER,

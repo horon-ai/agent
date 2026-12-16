@@ -43,12 +43,8 @@ impl Session {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                     Err(error) => return Err(error.into()),
                 };
-                let log: &mut dyn Read = match opened.as_mut() {
-                    Some(file) => file,
-                    None => &mut std::io::empty(),
-                };
-                validate_commit_prefix(log, prefix_len, expected_prefix.as_deref())?;
-                compare_reserved_tail(log, &intended)?;
+                let log = opened.as_mut().map(|file| file as &mut dyn Read);
+                validate_commit_source(log, prefix_len, expected_prefix.as_deref(), &intended)?;
                 for event in events {
                     writer.append(&event)?;
                 }
@@ -99,6 +95,21 @@ impl Session {
     }
 }
 
+/// No reserved bytes are readable when opening the original returned NotFound.
+fn validate_commit_source(
+    log: Option<&mut dyn Read>,
+    prefix_len: usize,
+    expected_prefix: Option<&str>,
+    intended: &[u8],
+) -> Result<()> {
+    if let Some(log) = log {
+        validate_commit_prefix(log, prefix_len, expected_prefix)?;
+        compare_reserved_tail(log, intended)
+    } else {
+        validate_commit_prefix(&mut std::io::empty(), prefix_len, expected_prefix)
+    }
+}
+
 /// The bytes this commit would append, in one buffer of their own.
 ///
 /// The size follows the pending events, never the log, so the validation's peak
@@ -143,16 +154,13 @@ pub(super) fn validate_commit_prefix(
 /// The durable tail must be a prefix of `intended`: an exact copy, which the
 /// retry adopts, or a partial write this commit completes. A tail that runs past
 /// `intended`, or differs inside it, is a source conflict and the log is left
-/// alone. Ordinary appends have no tail. Probe with a small stack buffer and
-/// only allocate the larger buffer for a retry with substantial bytes left.
+/// alone. The comparison buffer is one [`store::HASH_STREAM_BUFFER`], and it is
+/// taken after the prefix hash released its own, so the two never coexist.
 pub(super) fn compare_reserved_tail(log: &mut dyn Read, intended: &[u8]) -> Result<()> {
-    const TAIL_PROBE_SIZE: usize = 1024;
-    let mut probe = [0u8; TAIL_PROBE_SIZE];
-    let mut retry_buffer: Option<Vec<u8>> = None;
+    let mut buffer = vec![0u8; store::HASH_STREAM_BUFFER];
     let mut offset = 0usize;
     loop {
-        let buffer = retry_buffer.as_deref_mut().unwrap_or(&mut probe);
-        let read = match log.read(buffer) {
+        let read = match log.read(&mut buffer) {
             Ok(0) => return Ok(()),
             Ok(read) => read,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -163,77 +171,36 @@ pub(super) fn compare_reserved_tail(log: &mut dyn Read, intended: &[u8]) -> Resu
             "SourceConflict: non-reserved bytes followed the captured prefix"
         );
         offset += read;
-        if offset >= TAIL_PROBE_SIZE && intended.len() - offset >= TAIL_PROBE_SIZE && retry_buffer.is_none() {
-            retry_buffer = Some(vec![0u8; store::HASH_STREAM_BUFFER]);
-        }
     }
 }
 
 #[cfg(test)]
-mod tail_probe_tests {
-    use super::compare_reserved_tail;
-    use std::io::{self, Read};
+mod commit_source_tests {
+    use super::{store, validate_commit_source};
 
-    struct TrackingReader<'a> {
-        remaining: &'a [u8],
-        sizes: Vec<usize>,
-        interrupt_next: bool,
-    }
-
-    impl Read for TrackingReader<'_> {
-        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-            self.sizes.push(buffer.len());
-            if std::mem::take(&mut self.interrupt_next) {
-                return Err(io::ErrorKind::Interrupted.into());
-            }
-            self.remaining.read(buffer)
-        }
+    #[test]
+    fn missing_log_still_validates_the_captured_prefix() {
+        let empty_digest = store::sha256_hex(b"");
+        let other_digest = store::sha256_hex(b"x");
+        assert!(validate_commit_source(None, 0, None, b"record\n").is_ok());
+        assert!(validate_commit_source(None, 0, Some(&empty_digest), b"record\n").is_ok());
+        let truncated = validate_commit_source(None, 1, None, b"record\n").expect_err("prefix was removed");
+        assert_eq!(truncated.to_string(), "SourceConflict: original prefix was truncated");
+        let changed =
+            validate_commit_source(None, 0, Some(&other_digest), b"record\n").expect_err("prefix digest changed");
+        assert_eq!(changed.to_string(), "SourceConflict: original prefix was changed");
     }
 
     #[test]
-    fn empty_tail_does_not_request_the_large_buffer() {
-        let intended = vec![b'x'; 80_000];
-        let mut reader = TrackingReader {
-            remaining: &[],
-            sizes: Vec::new(),
-            interrupt_next: true,
-        };
-        compare_reserved_tail(&mut reader, &intended).expect("empty tail");
-        assert_eq!(reader.sizes, [1024, 1024]);
-    }
-
-    #[test]
-    fn large_partial_and_exact_retries_still_compare_every_byte() {
-        let intended: Vec<u8> = (0..150_000).map(|index| (index % 251) as u8).collect();
-        for len in [1, 1024, 1025, 65_539, intended.len()] {
-            let mut reader = TrackingReader {
-                remaining: &intended[..len],
-                sizes: Vec::new(),
-                interrupt_next: true,
-            };
-            compare_reserved_tail(&mut reader, &intended).expect("matching tail");
-            assert!(reader.remaining.is_empty());
-            if len >= 65_539 {
-                assert!(reader.sizes.contains(&horon_agent_session_store::HASH_STREAM_BUFFER));
-            }
-        }
-    }
-
-    #[test]
-    fn changed_or_overlong_tails_are_still_rejected() {
-        let intended = vec![b'x'; 80_000];
-        for index in [0, 1023, 1024, 67_000, intended.len()] {
-            let mut tail = intended.clone();
-            if index == tail.len() {
-                tail.push(b'x');
-            } else {
-                tail[index] = b'y';
-            }
-            let error = compare_reserved_tail(&mut tail.as_slice(), &intended).expect_err("foreign tail");
-            assert_eq!(
-                error.to_string(),
-                "SourceConflict: non-reserved bytes followed the captured prefix"
-            );
-        }
+    fn opened_log_still_compares_reserved_bytes() {
+        let intended = b"record\n";
+        let mut partial = b"rec".as_slice();
+        assert!(validate_commit_source(Some(&mut partial), 0, None, intended).is_ok());
+        let mut unrelated = b"recZ".as_slice();
+        let error = validate_commit_source(Some(&mut unrelated), 0, None, intended).expect_err("unrelated bytes");
+        assert_eq!(
+            error.to_string(),
+            "SourceConflict: non-reserved bytes followed the captured prefix"
+        );
     }
 }
