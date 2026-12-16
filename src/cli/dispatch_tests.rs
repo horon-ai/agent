@@ -810,7 +810,7 @@ async fn warn_cost_above_max_cost_fails_before_starting_mcp_or_provider() {
     std::fs::write(home._dir.path().join("mcp.json"), bogus_mcp.to_string()).unwrap();
 
     let args = Args::parse_from(["horon-agent", "run", "hi", "--warn-cost", "2", "--max-cost", "1"]);
-    let err = one_shot::run(&args)
+    let err = one_shot::run(&args, false)
         .await
         .expect_err("warn-cost > max-cost must fail cleanly");
     assert!(err.to_string().contains("--warn-cost"), "{err}");
