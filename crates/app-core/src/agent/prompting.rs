@@ -224,6 +224,53 @@ impl Agent {
         split.dynamic_part.push_str(&reminder);
     }
 
+    /// The transcript's original Session Context is immutable. A resumed
+    /// session may have been moved while its agent was offline, so compare
+    /// against the live directory here instead of relying on an in-memory flag.
+    fn append_working_directory_directive(&self, split: &mut crate::prompt::SplitSystemPrompt) {
+        let Some(current) = self.session.working_dir.as_deref() else {
+            return;
+        };
+
+        const DIRECTIVE: &str = "# Working Directory\nActive working directory:";
+        let mut initial = None;
+        let mut has_prior_directive = false;
+        for message in self.session.active_context() {
+            if !matches!(message.display_role, Some(crate::session::StoredDisplayRole::System)) {
+                continue;
+            }
+            for block in &message.content {
+                let crate::message::ContentBlock::Text { text, .. } = block else {
+                    continue;
+                };
+                if let Some(context) = text.strip_prefix("<system-reminder>\n# Session Context\n") {
+                    initial = initial.or_else(|| {
+                        context
+                            .lines()
+                            .find_map(|line| line.strip_prefix("Working directory: "))
+                    });
+                }
+                if let Some(context) = text.strip_prefix("<system-reminder>\n# Turn context\n") {
+                    has_prior_directive |= context.contains(DIRECTIVE);
+                }
+            }
+        }
+
+        // An earlier override can remain in the transcript after moving back.
+        // When context was compacted away we also need to state the cwd.
+        if initial == Some(current) && !has_prior_directive {
+            return;
+        }
+        if !split.dynamic_part.is_empty() {
+            split.dynamic_part.push_str("\n\n");
+        }
+        split.dynamic_part.push_str(&format!(
+            "{DIRECTIVE} {current:?}\n\
+             Use this directory for relative project paths and as the default tool cwd. \
+             An earlier session directory and its Git branch are historical; check Git in the active directory."
+        ));
+    }
+
     /// Append the day-stable active timezone directive to `dynamic_part` only
     /// when `# Session Context` does not already carry the active IANA zone,
     /// UTC offset, and local date (or when an earlier `# Timezone` directive in
@@ -395,6 +442,7 @@ impl Agent {
 
         self.append_current_turn_system_reminder(&mut split);
         self.append_timezone_directive(&mut split);
+        self.append_working_directory_directive(&mut split);
         self.append_context_notes(&mut split);
         self.append_pinned_plan(&mut split);
         crate::prompt::append_swarm_effort_directive(&mut split, self.provider.reasoning_effort().as_deref());
@@ -880,6 +928,71 @@ mod tests {
                 .build_request_system_prompt(&tools)
                 .static_part
                 .contains("# Sub-agents (`task`)")
+        );
+    }
+
+    #[test]
+    fn working_directory_directive_uses_resumed_cwd_and_supersedes_a_previous_move() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        crate::config::invalidate_config_cache();
+        let log = SystemLog::default();
+        let mut session = crate::session::Session::create_with_id("cwd-directive-test".to_string(), None, None);
+        let dirs = tempfile::tempdir().expect("directories");
+        let original = dirs.path().join("original").to_string_lossy().into_owned();
+        let moved = dirs.path().join("worktree").to_string_lossy().into_owned();
+        session.working_dir = Some(original.clone());
+        assert!(session.ensure_initial_session_context_message());
+        let historical = serde_json::to_value(&session.active_context()[0].content).expect("history");
+        session.add_message(
+            crate::message::Role::User,
+            vec![crate::message::ContentBlock::Text {
+                text: "first turn".into(),
+                cache_control: None,
+            }],
+        );
+        let mut agent = agent_for(&log, session);
+
+        let unchanged = agent.build_system_prompt_split(None);
+        assert!(!unchanged.dynamic_part.contains("# Working Directory"));
+        agent.session.working_dir = Some(moved.clone());
+        let switched = agent.build_system_prompt_split(None);
+        assert_eq!(unchanged.static_part, switched.static_part);
+        assert!(
+            switched
+                .dynamic_part
+                .contains(&format!("Active working directory: {moved:?}"))
+        );
+        assert_eq!(
+            serde_json::to_value(&agent.session.active_context()[0].content).expect("history"),
+            historical
+        );
+
+        agent.add_message_with_display_role(
+            crate::message::Role::User,
+            vec![crate::message::ContentBlock::Text {
+                text: format!(
+                    "<system-reminder>\n# Turn context\n\n{}\n</system-reminder>",
+                    switched.dynamic_part
+                ),
+                cache_control: None,
+            }],
+            Some(crate::session::StoredDisplayRole::System),
+        );
+        agent.session.working_dir = Some(original.clone());
+        let reverted = agent.build_system_prompt_split(None);
+        assert!(
+            reverted
+                .dynamic_part
+                .contains(&format!("Active working directory: {original:?}"))
+        );
+        assert!(
+            !reverted
+                .dynamic_part
+                .contains(&format!("Active working directory: {moved:?}"))
+        );
+        assert_eq!(
+            serde_json::to_value(&agent.session.active_context()[0].content).expect("history"),
+            historical
         );
     }
 
