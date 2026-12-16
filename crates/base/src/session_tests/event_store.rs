@@ -1249,11 +1249,7 @@ fn streaming_commit_validation_reads_through_one_fixed_buffer() -> Result<()> {
         crate::session::event_commit::compare_reserved_tail(&mut probe, b"")?;
     }
 
-    let expected_small_request = usize::try_from(seed_bytes)?.min(store::HASH_STREAM_BUFFER).max(1024);
-    assert_eq!(
-        small.max_request, expected_small_request,
-        "a {seed_bytes}-byte log with no reserved tail needs only the prefix read and the small tail probe"
-    );
+    assert_eq!(small.max_request, usize::try_from(seed_bytes)?.clamp(1024, store::HASH_STREAM_BUFFER));
     assert_eq!(
         large.max_request,
         store::HASH_STREAM_BUFFER,
