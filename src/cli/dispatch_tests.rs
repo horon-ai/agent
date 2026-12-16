@@ -875,7 +875,7 @@ async fn config_check_runs_swarm_spawn_mode_migration() {
     let path = crate::config::Config::path().expect("config path");
     std::fs::write(&path, "[agents]\nswarm_spawn_mode = \"visible\"\n").unwrap();
 
-    run_main(Args::parse_from(["horon-agent", "config", "check"]))
+    run_main(Args::parse_from(["horon-agent", "config", "check"]), false)
         .await
         .expect("config check must migrate and pass");
     let migrated = std::fs::read_to_string(path).unwrap();

@@ -1087,6 +1087,18 @@ fn exit_status_metadata(status: &std::process::ExitStatus) -> serde_json::Value 
     json!({ "exit_status": { "exit_code": status.code(), "signal": signal } })
 }
 
+/// Keep a local one-shot worker owned even if its parent tool task is canceled
+/// before it gets to poll the shutdown signal (e.g. a parallel tool group).
+struct ForegroundWorkerCancel(Option<tokio::task::AbortHandle>);
+
+impl Drop for ForegroundWorkerCancel {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+        }
+    }
+}
+
 /// Owns a bridged process until it exits or the calling cell is dropped.
 struct ForegroundChild {
     child: Option<tokio::process::Child>,
@@ -1851,8 +1863,14 @@ impl BashTool {
         // dedicated task so that, if it exceeds the foreground timeout, we can hand
         // the still-running task off to the background manager instead of killing it.
         // Arm the process-tree cleanup before the worker can be cancelled.
-        let mut process_group_guard =
-            horon_agent_platform::process::ProcessGroupGuard::new((!bridged && !has_terminal).then_some(child_pid));
+        let shutdown = ctx
+            .graceful_shutdown_signal
+            .as_ref()
+            .filter(|_| !bridged && !crate::server::reload::process_reloads_in_place());
+        let cancel_on_shutdown = shutdown.is_some();
+        let mut process_group_guard = horon_agent_platform::process::ProcessGroupGuard::new(
+            (!bridged && (!has_terminal || cancel_on_shutdown)).then_some(child_pid),
+        );
         let mut child = ForegroundChild {
             child: Some(child),
             bridge_pid: bridged.then_some(child_pid),
@@ -1927,8 +1945,9 @@ impl BashTool {
 
             let status = child.wait().await?;
             drop(child);
-            process_group_guard.disarm();
-            drop(process_group_guard);
+            if !cancel_on_shutdown {
+                process_group_guard.disarm();
+            }
 
             if let Some(task) = stdin_task {
                 task.abort();
@@ -1964,13 +1983,31 @@ impl BashTool {
             Ok(result)
         });
         let _bridge_command = bridged.then(|| super::eval::AbortCommandOnDrop(work_handle.abort_handle()));
+        let mut local_worker = ForegroundWorkerCancel(cancel_on_shutdown.then(|| work_handle.abort_handle()));
 
         // `None` from this expression means the deadline passed while the
         // command kept running: promote it rather than kill it. A `timeout: 0`
         // call has no deadline at all and simply awaits completion.
-        let join_result = match timeout.duration {
-            Some(duration) => tokio::time::timeout(duration, &mut work_handle).await.ok(),
-            None => Some((&mut work_handle).await),
+        let join_result = tokio::select! {
+            biased;
+            _ = async {
+                match shutdown {
+                    Some(signal) => signal.notified().await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                // A one-shot exit cannot hand off a foreground shell. Await the
+                // aborted worker so its process-group guard runs before we exit.
+                work_handle.abort();
+                let _ = work_handle.await;
+                anyhow::bail!("Foreground shell stopped during shutdown");
+            }
+            result = async {
+                match timeout.duration {
+                    Some(duration) => tokio::time::timeout(duration, &mut work_handle).await.ok(),
+                    None => Some((&mut work_handle).await),
+                }
+            } => result,
         };
         match join_result {
             Some(Ok(Ok(mut output))) => {
@@ -2005,6 +2042,8 @@ impl BashTool {
                         work_handle,
                     )
                     .await;
+                // The background manager now owns this intentionally promoted worker.
+                local_worker.0 = None;
                 crate::server::background_work::report_started(
                     &ctx.session_id,
                     &ctx.tool_call_id,

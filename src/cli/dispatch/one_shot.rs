@@ -4,7 +4,7 @@ use super::{Args, commands, provider_init, register_on_demand_server_spawner_for
 use crate::agent::Agent;
 use crate::cli::args::RunModelOverrides;
 
-pub(super) async fn run(args: &Args) -> Result<()> {
+pub(super) async fn run(args: &Args, watch_process_signals: bool) -> Result<()> {
     let Some(super::Command::Run {
         message,
         json: emit_json,
@@ -38,6 +38,7 @@ pub(super) async fn run(args: &Args) -> Result<()> {
         *max_cost,
         system_template.as_deref(),
         *print_thoughts,
+        watch_process_signals,
         &mut emitted_structured_error,
     )
     .await;
@@ -45,6 +46,7 @@ pub(super) async fn run(args: &Args) -> Result<()> {
         && (emit_json || emit_ndjson)
         && !emitted_structured_error
         && !error.is::<commands::RunDeadlineExceeded>()
+        && !error.is::<commands::RunInterrupted>()
     {
         let payload = serde_json::json!({
             "type": "error",
@@ -76,11 +78,13 @@ async fn run_inner(
     max_cost: Option<f64>,
     system_template: Option<&std::path::Path>,
     print_thoughts: bool,
+    watch_process_signals: bool,
     emitted_structured_error: &mut bool,
 ) -> Result<()> {
     let a2ui_caps = commands::a2ui_run::build_a2ui_capabilities(overrides.a2ui, &overrides.a2ui_catalog)?;
     let limits = commands::RunLimits {
         max_time,
+        watch_process_signals,
         wait_async,
         print_thoughts,
         a2ui: a2ui_caps.is_some(),

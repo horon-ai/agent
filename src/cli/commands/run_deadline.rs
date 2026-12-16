@@ -56,20 +56,67 @@ impl RunDeadlineExceeded {
     }
 }
 
-pub(super) async fn run_with_deadline<T>(
-    duration: Duration,
+#[derive(Debug)]
+pub(in crate::cli) struct RunInterrupted(&'static str);
+
+impl fmt::Display for RunInterrupted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "run interrupted by {}", self.0)
+    }
+}
+
+impl std::error::Error for RunInterrupted {}
+
+impl RunInterrupted {
+    pub(in crate::cli) fn exit_code(&self) -> i32 {
+        if self.0 == "SIGTERM" { 143 } else { 130 }
+    }
+
+    pub(super) fn report(&self, session_id: &str, json: bool, ndjson: bool) -> io::Result<()> {
+        if json || ndjson {
+            let report = serde_json::json!({
+                "type": "error",
+                "code": "interrupted",
+                "signal": self.0,
+                "session_id": session_id,
+                "message": self.to_string(),
+            });
+            writeln!(io::stdout().lock(), "{report}")
+        } else {
+            writeln!(io::stderr().lock(), "{self}")
+        }
+    }
+}
+
+pub(super) async fn run_with_limits<T>(
+    duration: Option<Duration>,
+    watch_process_signals: bool,
     elapsed: &AtomicBool,
     cancel: impl FnOnce(),
     run: impl Future<Output = Result<T>>,
 ) -> Result<T> {
     let mut run = std::pin::pin!(run);
-    if let Ok(result) = tokio::time::timeout(duration, &mut run).await {
-        return result;
-    }
+    let abort: anyhow::Error = tokio::select! {
+        biased;
+        signal = horon_agent_platform::signal::wait_for_termination(), if watch_process_signals => {
+            RunInterrupted(signal).into()
+        }
+        result = async {
+            match duration {
+                Some(duration) => tokio::time::timeout(duration, &mut run)
+                    .await
+                    .map_err(|_| RunDeadlineExceeded(duration)),
+                None => Ok((&mut run).await),
+            }
+        } => match result {
+            Ok(result) => return result,
+            Err(error) => error.into(),
+        },
+    };
     elapsed.store(true, Ordering::Relaxed);
     cancel();
     // A provider or tool that ignores cancellation cannot delay the CLI past
     // this grace period. Dropping the future releases its stream and guards.
     drop(tokio::time::timeout(CANCEL_GRACE, run).await);
-    Err(RunDeadlineExceeded(duration).into())
+    Err(abort)
 }
