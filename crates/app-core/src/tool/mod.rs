@@ -23,6 +23,7 @@ mod codemode;
 mod communicate;
 mod config_edit_notice;
 mod consult;
+pub(crate) mod own_swarm_summary;
 pub(crate) use consult::{mark_session_consult_policy, session_is_consult};
 mod context_notes;
 mod conversation_search;
