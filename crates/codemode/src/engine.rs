@@ -60,6 +60,7 @@ struct Shared {
     tool_index: HashMap<String, usize>,
     tool_list_json: OnceLock<String>,
     store: Mutex<Map<String, Value>>,
+    store_dirty: AtomicBool,
     logs: Mutex<(Vec<String>, usize, bool)>,
     calls: AtomicUsize,
     cancelled: Arc<AtomicBool>,
@@ -117,6 +118,7 @@ pub(crate) async fn run(
         tool_index,
         tool_list_json: OnceLock::new(),
         store: Mutex::new(store),
+        store_dirty: AtomicBool::new(false),
         logs: Mutex::new((Vec::new(), 0, false)),
         calls: AtomicUsize::new(0),
         cancelled,
@@ -156,6 +158,7 @@ pub(crate) async fn run(
         logs_truncated,
         tool_calls: shared.calls.load(Ordering::SeqCst),
         store,
+        store_dirty: shared.store_dirty.load(Ordering::Relaxed),
         elapsed,
     }
 }
@@ -301,6 +304,7 @@ fn install_globals<'js>(ctx: &rquickjs::Ctx<'js>, shared: &Arc<Shared>) -> rquic
         Function::new(ctx.clone(), move |key: String, raw: String| {
             let value = serde_json::from_str(&raw).unwrap_or(Value::Null);
             s.store.lock().unwrap_or_else(|e| e.into_inner()).insert(key, value);
+            s.store_dirty.store(true, Ordering::Relaxed);
         })?,
     )?;
 
