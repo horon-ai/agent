@@ -10,7 +10,7 @@ use crate::settings::{Provenance, SettingValue};
 
 impl App {
     /// Pick the display language, or target the TUI/reply settings explicitly.
-    /// The legacy one-code shorthand still requests both changes.
+    /// The one-code shorthand keeps its existing combined behavior.
     pub(crate) fn run_language(&mut self, arguments: &str) -> Option<Action> {
         let arguments = arguments.trim();
         let (scope, value) = arguments.split_once(char::is_whitespace).unwrap_or((arguments, ""));

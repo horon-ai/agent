@@ -1,6 +1,6 @@
 //! End-to-end TUI localization tests: OS-detected `auto` default with
 //! device/user provenance, separate TUI and reply commands, local persistence,
-//! the legacy shorthand, explicit override vs `auto` reset, and
+//! shorthand compatibility, explicit override vs `auto` reset, and
 //! `--language` CLI flag parsing.
 
 use std::sync::mpsc;
