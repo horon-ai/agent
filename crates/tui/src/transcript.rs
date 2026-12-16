@@ -722,11 +722,13 @@ impl Transcript {
     /// without waiting for `TextDone`.
     pub fn text_delta(&mut self, message_id: Option<&str>, text: &str) {
         self.finish_reasoning();
-        if self.streaming.open && self.streaming.message_id.as_deref() != message_id {
-            self.finish_stream();
+        if self.streaming.message_id.as_deref() != message_id {
+            if self.streaming.open {
+                self.finish_stream();
+            }
+            self.streaming.message_id = message_id.map(str::to_string);
         }
         self.streaming.open = true;
-        self.streaming.message_id = message_id.map(str::to_string);
         self.streaming.text.push_str(text);
     }
 
