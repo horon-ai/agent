@@ -202,7 +202,13 @@ async fn a2ui_streaming_turn_emits_envelopes_before_tool_done_and_finishes_in_on
     ]);
 
     let registry = Registry::new(provider.clone()).await;
-    let mut agent = Agent::new(provider.clone(), registry);
+    // The normal core profile is an allow-list without the negotiated tool.
+    let mut agent = Agent::new_with_session(
+        provider.clone(),
+        registry,
+        Session::create_with_id(crate::id::new_id("a2ui_restricted"), None, None),
+        Some(["read".to_owned()].into()),
+    );
     agent
         .set_a2ui_capabilities(Some(A2uiSessionCapabilities::default()))
         .await;

@@ -734,8 +734,7 @@ impl Agent {
             HashSet::new()
         };
         let mut tools = self.registry.definitions_filtered(allowed, &disabled).await;
-        self.include_negotiated_a2ui_tool_def(&mut tools, allowed, &disabled)
-            .await;
+        self.include_negotiated_a2ui_tool_def(&mut tools).await;
         self.apply_builtin_load_tiers(&mut tools);
         if apply_mcp_exposure {
             self.apply_mcp_tool_exposure(&mut tools);
@@ -1291,6 +1290,14 @@ impl Agent {
                 return Err(anyhow::anyhow!(crate::plan_mode::block_message(name)));
             }
         }
+        if !is_custom && name == crate::tool::A2UI_TOOL {
+            anyhow::ensure!(
+                crate::tool::session_allows_a2ui(&self.session.id),
+                "Tool '{}' is not allowed",
+                name
+            );
+            return Ok(());
+        }
         let mut sdk_enabled = false;
         if let Some(config) = crate::tool::sdk::config(&self.session.id) {
             let disabled = config.disabled.into_iter().collect();
@@ -1303,9 +1310,6 @@ impl Agent {
                 return Ok(());
             }
             if let Some(enabled) = config.enabled {
-                if !enabled.is_empty() && self.a2ui_tool_explicitly_allowed(name) {
-                    return Ok(());
-                }
                 let allowed = enabled.into_iter().collect();
                 anyhow::ensure!(
                     self.registry.tool_is_allowed(&allowed, name),
@@ -1318,10 +1322,6 @@ impl Agent {
         if sdk_enabled {
             return Ok(());
         }
-        if self.a2ui_tool_explicitly_allowed(name) {
-            return Ok(());
-        }
-        anyhow::ensure!(name != crate::tool::A2UI_TOOL, "Tool '{}' is not allowed", name);
         if let Some(allowed) = self.allowed_tools.as_ref()
             && !self.registry.tool_is_allowed(allowed, name)
         {
@@ -1434,12 +1434,11 @@ impl Agent {
         // overlay, so the listed-tools index has to be built again with them.
         self.reset_listed_tools_index();
         self.refresh_agents_md_snapshot();
-        self._tool_policy_registration = crate::tool::register_session_tool_policy(
-            &self.session.id,
-            self.allowed_tools.clone(),
-            self.disabled_tools.clone(),
-        );
+        self._tool_policy_registration =
+            super::consult::register(&self.session, &self.allowed_tools, &self.disabled_tools);
         super::consult::register_runtime_options(&self.session, &self.load_tiers);
+        self._tool_policy_registration
+            .set_a2ui_negotiated(self.a2ui_capabilities.is_some());
         crate::tool::bind_task_parent(
             &self.session,
             &self.provider,
