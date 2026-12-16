@@ -359,16 +359,6 @@ impl LayerSet {
         for setting in registry::REGISTRY {
             if let Some(raw) = env(setting.env) {
                 apply_env(&mut settings.entries, setting, setting.env, &raw, &mut warnings);
-            } else if setting.id == "language"
-                && let Some(raw) = env("HORON_AGENT_LANGUAGE")
-            {
-                apply_env(
-                    &mut settings.entries,
-                    setting,
-                    "HORON_AGENT_LANGUAGE",
-                    &raw,
-                    &mut warnings,
-                );
             } else if setting.id == "timezone"
                 && let Some(raw) = env("HORON_AGENT_TIMEZONE")
             {

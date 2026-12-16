@@ -75,7 +75,7 @@ To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TE
 | Export | `/export <path>` (offline HTML) |
 | Skills, tools, MCP | `/skills`, `/tools`, `/mcp` |
 | Literal slash or local shell | `//text` sends literal `/text`; `!command` runs a local shell command and keeps output in the transcript; `!!command` runs locally without keeping output and stops after 10 s (neither `!` form is sent to the model or daemon) |
-| Language | `/language [auto\|en\|ko\|jp\|zh\|es]` (switches UI and agent responses immediately; aliases `ja -> jp`, `cn -> zh`; `auto` detects OS locale with `en` fallback) |
+| Language | `/language ui en` changes only the TUI; `/language reply ko` changes only generated replies; `/language status` checks both. |
 | Help | `/help [command]`, `/settings` |
 | Timezone | `/timezone [auto\|<IANA>\|status\|reset]` (alias `/tz`; bare opens the searchable picker; syncs with the daemon immediately) |
 | Change only the daemon session | `/tz session Asia/Seoul` to override, `/tz session clear` to use the global setting again. `/tz reset` saves `auto` globally. |
@@ -86,6 +86,10 @@ A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry 
 Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, languages for `/language`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/remote`, `/overnight`, `/mcp`, `/swarm` and `/irc`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
 
 Typing `@` or `~/` at the start of a word opens a list of files and folders: `@word` searches the workspace (skipping what `.gitignore` hides), `@dir/` and `~/dir/` list a folder. `tab` or `enter` takes a row; a folder stays open, a file closes the mention with a space.
+
+## Interface and reply languages
+
+Set English menus with `/language ui en` (also in **Settings → Appearance → TUI language**) and Korean replies with `/language reply ko`. The first saves `language` in local `tui.toml`; the second saves the daemon's separate `language` in `config.toml`. Use `/language ui auto` for local device locale, and `/language reply session ko` or `/language reply reset` to override only the current session or clear its override. Each side keeps its own environment override: `HORON_TUI_LANGUAGE` or `HORON_AGENT_LANGUAGE`. The existing one-code shortcut and TUI `--language` flag still request both languages for compatibility; prefer the scoped commands when they should differ.
 
 ## Transcript behavior
 

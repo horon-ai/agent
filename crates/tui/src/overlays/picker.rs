@@ -79,7 +79,7 @@ pub enum Kind {
     /// an item and `delete` cancels it, and those keys are answered before the
     /// generic list sees them.
     Todos,
-    /// Interface and agent response language options (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
+    /// TUI display language options (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
     Languages,
 }
 

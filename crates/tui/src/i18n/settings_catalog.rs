@@ -186,11 +186,11 @@ pub fn lookup_label(lang: Language, id: &str) -> Option<&'static str> {
         (L::Ko, "agents.memory_consolidation_min_new") => "통합에 필요한 새 항목 수",
         (L::Ko, "agents.memory_consolidation_summary_bytes") => "Wiki 요약 바이트 한도",
         (L::Ko, "autolearn.enabled") => "자동 학습",
-        (L::En, "language") => "Language",
-        (L::Ko, "language") => "언어",
-        (L::Jp, "language") => "言語",
-        (L::Zh, "language") => "语言",
-        (L::Es, "language") => "Idioma",
+        (L::En, "language") => "TUI language",
+        (L::Ko, "language") => "TUI 언어",
+        (L::Jp, "language") => "TUI の言語",
+        (L::Zh, "language") => "TUI 语言",
+        (L::Es, "language") => "Idioma de la TUI",
 
         (L::En, "timezone") => "Timezone",
         (L::Ko, "timezone") => "시간대",
@@ -456,19 +456,17 @@ pub fn lookup_description(lang: Language, id: &str) -> Option<&'static str> {
         (L::Ko, "agents.memory_consolidation_summary_bytes") => "Wiki 통합 요약의 최대 크기.",
         (L::Ko, "autolearn.enabled") => "백엔드와 세션 정책이 허용할 때 learn 도구를 표시한다.",
         (L::En, "language") => {
-            "UI and agent response language: auto detects OS language (fallback en); explicit en, ko, jp, zh, es always wins."
+            "Interface only. Auto follows this device (fallback en). Use /language reply for generated answers."
         }
         (L::Ko, "language") => {
-            "UI 및 에이전트 응답 언어: auto는 기기 언어를 자동 감지(미지원 시 en), en·ko·jp·zh·es 직접 지정 시 항상 우선합니다."
+            "화면에만 적용합니다. auto는 기기 언어를 따릅니다(대체 en). 답변 언어는 /language reply로 바꿉니다."
         }
         (L::Jp, "language") => {
-            "UI とエージェント応答の言語: auto は端末言語を自動検出(未対応時は en)、en/ko/jp/zh/es の指定は常に優先されます。"
+            "画面にのみ適用します。auto は端末の言語を使います（既定 en）。応答は /language reply で変更します。"
         }
-        (L::Zh, "language") => {
-            "界面与代理回复语言：auto 自动检测设备语言（不支持时回退 en）；手动指定 en/ko/jp/zh/es 始终优先。"
-        }
+        (L::Zh, "language") => "仅控制界面。auto 使用本机语言（后备 en）。使用 /language reply 更改回复语言。",
         (L::Es, "language") => {
-            "Idioma de la UI y respuestas: auto detecta el idioma del dispositivo (respaldo en); elegir en, ko, jp, zh o es siempre tiene prioridad."
+            "Solo cambia la interfaz. auto sigue el idioma de este dispositivo (en por defecto). Usa /language reply para las respuestas."
         }
 
         (L::En, "timezone") => {

@@ -96,7 +96,7 @@ The settings of one process are the registry defaults, then the global file, the
 
 | Key | Type | Default | Environment variable |
 | --- | --- | --- | --- |
-| `language` | `auto`, `en`, `ko`, `jp`, `zh`, `es` | `auto` (OS locale; fallback `en`) | `HORON_TUI_LANGUAGE` (falls back to `HORON_AGENT_LANGUAGE`) |
+| `language` | `auto`, `en`, `ko`, `jp`, `zh`, `es` | `auto` (OS locale; fallback `en`) | `HORON_TUI_LANGUAGE` |
 | `timezone` | IANA timezone or `auto` | `auto` (OS timezone; fallback `UTC`) | `HORON_TUI_TIMEZONE` (falls back to `HORON_AGENT_TIMEZONE`) |
 | `theme` | text | `dark` | `HORON_TUI_THEME` |
 | `symbols` | `unicode`, `nerd`, `ascii` | `unicode` | `HORON_TUI_SYMBOLS` |
@@ -137,7 +137,7 @@ The settings of one process are the registry defaults, then the global file, the
 
 The table follows the settings registry (`crates/tui/src/settings/registry.rs`), which also supplies the settings screen. The opt-in `usage` and `cost` segments are chosen with `statusline.left` and `statusline.right` rather than by a key of their own, so the registry gains no key for them.
 
-`language` controls both the five-language TUI interface (`en`, `ko`, `jp`, `zh`, `es`, falling back to `en` if any translation key is missing) and the daemon's response language. Switching via `/settings` or `/language [auto|en|ko|jp|zh|es]` redraws menus, settings tabs, prompts, status labels, `/help`, and `/keys` on the spot, writes the canonical code to `tui.toml`, and sends `/language global <value>` to the daemon. In `/settings`, the `language` row displays both the effective language and its provenance (`auto (ko · 한국어)` with the device-detected badge when following OS locale, or `ko · 한국어` with the user-specified badge when pinned explicitly). Technical terms (`git`, `branch`, `commit`, `PR`, slash command names, config keys, and key chords) stay untranslated.
+The display and reply languages are independent. Use `/language ui en` or **Settings → Appearance → TUI language** for English menus, and `/language reply ko` for Korean responses. Display language uses `tui.toml` and `HORON_TUI_LANGUAGE`; reply language uses the daemon’s `config.toml` and `HORON_AGENT_LANGUAGE`. Each side’s `auto` follows its own device locale (fallback `en`). Use `/language reply session ko` to override only the current session, or `/language reply reset` to clear that override. The one-code shorthand (such as `/language ko`) and the TUI `--language` flag still request both languages for compatibility.
 
 Two tabs on `/settings` are not `tui.toml` keys. `Memory` lists the daemon-owned `memory.backend`: `off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, or `wiki`. Choosing a value sends `/memory backend global <kind>` to the daemon, which saves it in the daemon's `config.toml` and switches the running session; the client never writes this key to a `tui.toml` and a `tui.toml` that names it is rejected as an unknown key. The row shows the backend the daemon last reported, rereads it after confirmation, and says `(not reported)` when the daemon cannot answer. A trusted project's `.horon/memory.toml` can still override the global choice for that repository. `Daemon` shows the daemon's read-only effective settings; `r` there asks for a fresh report.
 
@@ -562,7 +562,7 @@ The `Subagents` panel shows up to three queued or running `task` children with t
 | `/resume [id]` | Pick a main session or resume any session by ID |
 | `/retry` | Continue the latest eligible failed turn in the attached session |
 | `/settings` | Open the settings screen |
-| `/language [value]` | Open the picker, check `status`, or save `auto`, `en`, `ko`, `jp`, `zh` or `es` for both the UI and daemon responses. |
+| `/language` | Open the display-language picker. Use `ui en` for menus, `reply ko` for answers, or `status` to check both. |
 | `/timezone [value]` | Alias `/tz`. Open the picker or check `status`. Use `session Asia/Seoul` for this daemon session only, `session clear` to inherit the global value, or `reset` to save `auto` globally. |
 | `/side <question>` | Ask a separate read-only session a question |
 | `/skills` | List the skills the harness reports, and put one in the draft |
