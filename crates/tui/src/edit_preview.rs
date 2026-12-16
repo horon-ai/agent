@@ -52,8 +52,11 @@ impl Hunk {
         fn range(value: &str, sign: char) -> Option<(usize, usize)> {
             let value = value.strip_prefix(sign)?;
             let (start, count) = value.split_once(',').unwrap_or((value, "1"));
-            let start = start.parse::<usize>().ok()?;
-            let count = count.parse::<usize>().ok()?;
+            // A malformed or overflowing range cannot supply trusted line
+            // numbers; decline the compact card and leave the raw output.
+            let (Ok(start), Ok(count)) = (start.parse::<usize>(), count.parse::<usize>()) else {
+                return None;
+            };
             start.checked_add(count)?;
             (start > 0 || count == 0).then_some((start, count))
         }
@@ -256,8 +259,7 @@ impl EditPreview {
 fn highlight(line: &str, theme: &Theme) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     let mut rest = line;
-    while !rest.is_empty() {
-        let first = rest.chars().next().unwrap();
+    while let Some(first) = rest.chars().next() {
         let (end, color) = if rest.starts_with("//") {
             (rest.len(), theme.core.muted)
         } else if matches!(first, '"' | '\'' | '`') {
@@ -387,6 +389,8 @@ mod tests {
     fn falls_back_for_incomplete_or_noncanonical_output_and_respects_off() {
         let truncated = result("--- a/f\n+++ b/f\n@@ -2,2 +2,2 @@\n-x\n+y\n");
         assert!(collect("edit", &truncated, 3).is_none());
+        let overflow = result("--- a/f\n+++ b/f\n@@ -18446744073709551616 +2 @@\n-x\n+y\n");
+        assert!(collect("edit", &overflow, 3).is_none());
         let ok = result("--- a/f\n+++ b/f\n@@ -2 +2 @@\n--- starts like a header\n+++ content\n");
         let preview = collect("edit", &ok, 3).unwrap();
         assert_eq!((preview.added, preview.removed), (1, 1));

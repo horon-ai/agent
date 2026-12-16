@@ -404,11 +404,14 @@ pub fn cut_output(output: &str, lines: usize) -> Option<OutputHead> {
 
 pub(crate) fn cut_tool_output(name: &str, input: &str, output: &str, lines: usize) -> Option<OutputHead> {
     let mut head = cut_output(output, lines)?;
-    let dispatched = if name == TOOLBOX && output.contains("File diff:") {
-        serde_json::from_str::<serde_json::Value>(input)
-            .ok()
-            .filter(|value| value["action"].as_str() == Some("run"))
-            .and_then(|value| string_field(&value, "tool"))
+    // Replayed or truncated toolbox arguments may be unreadable. Only a
+    // verified built-in run receives the structured card; otherwise show raw output.
+    let dispatched = if name == TOOLBOX
+        && output.contains("File diff:")
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(input)
+        && value["action"].as_str() == Some("run")
+    {
+        string_field(&value, "tool")
     } else {
         None
     };
