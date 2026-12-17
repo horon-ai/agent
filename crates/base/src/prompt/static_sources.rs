@@ -60,12 +60,12 @@ pub(super) fn base_system_prompt_parts(working_dir: Option<&Path>) -> Vec<String
 /// cached prefix.
 #[derive(Debug, Clone)]
 pub struct StaticPromptSources {
-    /// The base prompt the builder writes: the loaded base, renamed for a
-    /// persona when it is the built-in prompt.
-    pub(super) base: String,
     /// The base prompt as read, kept so a persona switch re-applies without
     /// reading the file again.
     loaded_base: String,
+    /// The built-in base prompt renamed for the applied persona; `None` keeps
+    /// `loaded_base` as it is.
+    renamed_base: Option<String>,
     /// The `# Persona` section written right after the base prompt.
     pub(super) persona_section: Option<String>,
     pub(super) rules: (Option<String>, usize),
@@ -93,10 +93,9 @@ impl StaticPromptSources {
         persona: &crate::persona::ResolvedPersona,
         mode: crate::persona::RenderMode,
     ) -> Self {
-        let loaded_base = load_base_system_prompt(working_dir);
         let mut sources = Self {
-            base: loaded_base.clone(),
-            loaded_base,
+            loaded_base: load_base_system_prompt(working_dir),
+            renamed_base: None,
             persona_section: None,
             rules: super::rules_section::load_rules_section(working_dir, is_subagent),
             overlay: load_prompt_overlay_files_from_dir(working_dir),
@@ -111,13 +110,16 @@ impl StaticPromptSources {
     /// The built-in prompt is renamed; a replaced base prompt is left as the
     /// user wrote it. `NameOnly` drops the persona section.
     pub fn apply_persona(&mut self, persona: &crate::persona::ResolvedPersona, mode: crate::persona::RenderMode) {
-        self.base = persona
-            .substituted_base(&self.loaded_base)
-            .unwrap_or_else(|| self.loaded_base.clone());
+        self.renamed_base = persona.substituted_base(&self.loaded_base);
         self.persona_section = match mode {
             crate::persona::RenderMode::Full => persona.section.clone(),
             crate::persona::RenderMode::NameOnly => None,
         };
+    }
+
+    /// The base prompt the builder writes.
+    pub(super) fn base(&self) -> &str {
+        self.renamed_base.as_deref().unwrap_or(&self.loaded_base)
     }
 
     /// Refresh only the native markdown rules section without re-probing the

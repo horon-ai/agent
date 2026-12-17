@@ -139,7 +139,7 @@ fn worker_and_replaced_base_get_no_substitution_or_no_section() {
 }
 
 #[test]
-fn apply_persona_reads_no_base_or_rule_file() {
+fn apply_persona_rereads_no_base_or_overlay_file() {
     let _lock = lock_test_env();
     let _home = Home::new();
     let mira = resolve(Some("mira"), None);

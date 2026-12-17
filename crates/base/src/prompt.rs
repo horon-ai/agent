@@ -819,8 +819,9 @@ fn build_system_prompt_split_with_capabilities_and_agents_md(
     .iter()
     .map(|section| section.map_or(0, |text| text.len() + 2))
     .sum::<usize>();
-    let mut static_part = String::with_capacity(sources.base.len() + captured_len);
-    static_part.push_str(&sources.base);
+    let base = sources.base();
+    let mut static_part = String::with_capacity(base.len() + captured_len);
+    static_part.push_str(base);
     // The persona belongs to the base prompt: it follows it directly and is
     // counted with it, before any project or user instruction file.
     if let Some(section) = &sources.persona_section {
