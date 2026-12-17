@@ -11,14 +11,25 @@ fn an_anchor_names_its_kind_and_id_and_no_other_character_does() {
     assert_eq!(decode(text), Some((Kind::Text, LAST_ID)));
     assert_eq!(char_for(Kind::Image, 0), None);
     assert_eq!(char_for(Kind::Image, LAST_ID + 1), None);
-    for other in ['a', '한', '📷', '\u{F0000}', '\u{FFFFF}', '\u{10FFFF}'] {
+    // A Nerd Font icon in plane 15, the edges of plane 16 and the gap between
+    // the two kinds are not anchors.
+    for other in [
+        'a',
+        '한',
+        '📷',
+        '\u{F0001}',
+        '\u{100000}',
+        '\u{107FFE}',
+        '\u{108000}',
+        '\u{10FFFF}',
+    ] {
         assert_eq!(decode(other), None, "{other:?}");
     }
 }
 
 #[test]
-fn outside_text_loses_every_private_plane_character() {
-    assert_eq!(strip("a\u{F0001}b\u{10FFFE}c 한"), "abc 한");
+fn outside_text_loses_plane_16_and_keeps_icon_font_glyphs() {
+    assert_eq!(strip("a\u{100001}b\u{10FFFE}c \u{F0001}한"), "abc \u{F0001}한");
     assert!(matches!(strip("plain 한글"), Cow::Borrowed("plain 한글")));
 }
 

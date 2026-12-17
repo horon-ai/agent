@@ -133,9 +133,11 @@ fn audio_mime(mime_type: &str) -> Option<&'static str> {
 /// never advertises it and keeps refusing the block.
 ///
 /// Blocks keep their order in the returned text, joined by a blank line. Each
-/// `image` block leaves an `[Image #k]` marker at its position, where `k` is the
-/// 1-based index of that image in the returned list. An `audio` block is
-/// appended to the same list but leaves no marker.
+/// `image` block leaves an `[Image #k]` marker at its position, where `k`
+/// counts the prompt's images from 1, which is the order the model sees them
+/// in and the order a replay lists them in. An `audio` block joins the
+/// returned list too but is not an image: it leaves no marker and is not
+/// counted.
 pub(super) fn parse_prompt(
     params: &Value,
     allow_audio: bool,
@@ -146,6 +148,7 @@ pub(super) fn parse_prompt(
         .ok_or_else(|| "Missing required prompt array".to_string())?;
     let mut text_parts = Vec::new();
     let mut images = Vec::new();
+    let mut image_count = 0usize;
 
     for block in prompt {
         match block.get("type").and_then(Value::as_str) {
@@ -167,7 +170,8 @@ pub(super) fn parse_prompt(
                     .and_then(Value::as_str)
                     .ok_or_else(|| "Image content block missing data".to_string())?;
                 images.push((mime_type.to_string(), data.to_string()));
-                text_parts.push(format!("[Image #{}]", images.len()));
+                image_count += 1;
+                text_parts.push(format!("[Image #{image_count}]"));
             }
             Some("audio") if !allow_audio => return Err("audio not supported".to_string()),
             Some("audio") => {

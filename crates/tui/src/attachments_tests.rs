@@ -67,8 +67,9 @@ fn a_send_names_each_image_where_its_chip_sat() {
     assert_eq!(attachments.outgoing("plain"), ("plain".to_string(), Vec::new()));
     assert_eq!(
         attachments.expand_texts(&format!("{first} {pasted}")),
-        format!("{first} one\ntwo")
+        Some(format!("{first} one\ntwo"))
     );
+    assert_eq!(attachments.expand_texts(&format!("{first} only")), None);
 }
 
 #[test]
@@ -85,7 +86,7 @@ fn a_copy_and_the_external_editor_each_read_the_anchors_their_way() {
 
     assert_eq!(attachments.plain(&draft), "a b  body");
     assert_eq!(attachments.to_editor(&draft), "a[Image #2] b [Image #1] body");
-    let edited = "[Image #1] then [Image #2], not [Image #3] or [Image #x]\u{F0007}";
+    let edited = "[Image #1] then [Image #2], not [Image #3] or [Image #x]\u{100007}";
     assert_eq!(
         attachments.from_editor(edited, &draft),
         format!("{first} then {second}, not [Image #3] or [Image #x]")

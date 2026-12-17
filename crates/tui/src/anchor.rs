@@ -1,12 +1,13 @@
 //! The characters that stand for attachments inside a draft.
 //!
-//! An attachment is one character of the draft, taken from the two
-//! supplementary private-use planes Unicode leaves to applications: the image
-//! the client stored as `id` is `U+F0000 + id`, a text attachment `U+100000 +
-//! id`. Being one character makes it one cursor stop wherever it was put: an
-//! arrow key crosses it, `backspace` and `delete` take it whole, and the queue,
-//! the history and a refused send carry it inside the string with the words
-//! around it.
+//! An attachment is one character of the draft, taken from plane 16, the last
+//! private-use plane Unicode leaves to applications: the image the client
+//! stored as `id` is `U+100000 + id`, a text attachment `U+108000 + id`. Plane
+//! 15 is left alone because icon fonts such as Nerd Fonts draw their glyphs
+//! there, and a user may type or paste those. Being one character makes it one
+//! cursor stop wherever it was put: an arrow key crosses it, `backspace` and
+//! `delete` take it whole, and the queue, the history and a refused send carry
+//! it inside the string with the words around it.
 //!
 //! It is drawn as the chip omp draws, `📷 #N` for an image and `📄 #N` for a
 //! text attachment, and measured as those cells. `N` counts the attachments of
@@ -29,15 +30,16 @@ pub enum Kind {
     Text,
 }
 
-/// The first character of the image plane; the anchor of image `id` is this
-/// plus `id`.
-const IMAGE_PLANE: u32 = 0xF0000;
-/// The first character of the text plane.
-const TEXT_PLANE: u32 = 0x10_0000;
-/// The highest id a plane holds: its last two code points are noncharacters.
-pub const LAST_ID: u32 = 0xFFFD;
-/// Every code point of the two private-use planes, ours or not.
-const PRIVATE_PLANES: std::ops::RangeInclusive<char> = '\u{F0000}'..='\u{10FFFF}';
+/// The character before the first image anchor; the anchor of image `id` is
+/// this plus `id`.
+const IMAGE_PLANE: u32 = 0x10_0000;
+/// The character before the first text anchor, half way up plane 16.
+const TEXT_PLANE: u32 = 0x10_8000;
+/// The highest id a kind holds: the text range stops short of the plane's last
+/// two code points, which are noncharacters.
+pub const LAST_ID: u32 = 0x7FFD;
+/// Every code point of plane 16, ours or not.
+const PRIVATE_PLANES: std::ops::RangeInclusive<char> = '\u{100000}'..='\u{10FFFF}';
 
 /// The anchor for attachment `id` of `kind`, or `None` past [`LAST_ID`].
 pub fn char_for(kind: Kind, id: u32) -> Option<char> {
@@ -64,7 +66,7 @@ pub fn decode(character: char) -> Option<(Kind, u32)> {
     (id <= LAST_ID).then_some((kind, id))
 }
 
-/// `text` without any character of the private-use planes.
+/// `text` without any character of plane 16.
 ///
 /// Text from outside the client (a paste, a key, the external editor) passes
 /// through this before it reaches the draft, so only an attachment the client
@@ -80,8 +82,8 @@ pub fn strip(text: &str) -> Cow<'_, str> {
     )
 }
 
-/// Whether `character` belongs to the private-use planes anchors come from:
-/// a key that types one is ignored, so only the client makes anchors.
+/// Whether `character` belongs to the plane anchors come from: a key that
+/// types one is ignored, so only the client makes anchors.
 pub fn is_reserved(character: char) -> bool {
     PRIVATE_PLANES.contains(&character)
 }

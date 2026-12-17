@@ -334,7 +334,11 @@ impl App {
     /// A slash line either names a built-in UI command, a command file or one
     /// of the harness's commands; a line that names none of them becomes an
     /// error line and never reaches the model.
-    pub(crate) fn submit(&mut self, text: &str) -> Option<Action> {
+    pub(crate) fn submit(&mut self, line: &str) -> Option<Action> {
+        // A long paste is written out here, so commands read its text; an
+        // image stays an anchor until the message leaves the client.
+        let expanded = self.attachments.expand_texts(line);
+        let text = expanded.as_deref().unwrap_or(line);
         // A draft that starts with `=>` or `->` is a follow-up: it waits for
         // the turn to end rather than steering into it (`app::queue_input`).
         if let Some(action) = self.queue_shorthand(text) {
@@ -342,14 +346,14 @@ impl App {
         }
         let resolved = self.commands.resolve(text);
         // An image goes to the model with a message; a command has nowhere to
-        // put one, so the line comes back with its chips rather than losing them.
+        // put one, so the line comes back as typed, every chip with it.
         if crate::anchor::contains(text)
             && !matches!(
                 resolved,
                 Invocation::Message(_) | Invocation::Expanded { .. } | Invocation::Error(_)
             )
         {
-            self.keep_text(text);
+            self.keep_text(line);
             self.warn("an attached image is sent with a message, not with a command; take it out of the command line");
             return None;
         }

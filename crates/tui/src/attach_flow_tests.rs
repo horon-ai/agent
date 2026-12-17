@@ -171,10 +171,14 @@ fn a_long_paste_is_one_chip_whose_text_is_sent_in_its_place() {
     assert_eq!(text, format!("see {} ok", pasted.join("\n")));
     assert!(images.is_empty());
 
-    // Ten lines are still typed into the draft as text.
+    // Ten lines are still typed into the draft as text, and so are twelve
+    // blank ones, which would otherwise send a blank message.
     let mut app = self::app();
     app.on_paste(&pasted[..10].join("\n"));
     assert_eq!(app.input.text(), pasted[..10].join("\n"));
+    let mut app = self::app();
+    app.on_paste(&"\n".repeat(12));
+    assert!(app.input.numbers().is_empty());
 }
 
 #[test]
@@ -211,6 +215,8 @@ fn a_command_line_keeps_its_chip_and_says_why_it_was_not_sent() {
     let mut app = app();
     type_text(&mut app, "/model x ");
     attach(&mut app, 1, 1);
+    let pasted: Vec<String> = (1..=11).map(|line| format!("row {line}")).collect();
+    app.on_paste(&pasted.join("\n"));
     let draft = app.input.text();
     assert_eq!(press(&mut app, KeyCode::Enter), None);
     assert_eq!(app.input.text(), draft);
@@ -228,6 +234,10 @@ fn a_typed_or_pasted_private_character_is_never_an_attachment() {
     app.on_paste(&format!("a{forged}b"));
     assert_eq!(app.input.text(), "ab");
     assert!(app.input.numbers().is_empty());
+    // An icon-font glyph from plane 15 (a Nerd Font folder) is text as ever.
+    press(&mut app, KeyCode::Char('\u{F024B}'));
+    app.on_paste("\u{F024B}");
+    assert_eq!(app.input.text(), "ab\u{F024B}\u{F024B}");
 }
 
 #[test]

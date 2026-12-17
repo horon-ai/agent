@@ -471,7 +471,7 @@ A daemon advertising `turn_retry_v1` checks `expected_run_id` on a `send_message
 
 ## Images in a message
 
-`send_message` and `soft_interrupt` carry images in `images`, a list of `[media_type, base64]` pairs, beside `content`. A client that knows where an image belongs writes `[Image #k]` into `content` at that place, `k` being the image's 1-based index in `images`; the TUI and the ACP adapter both do. The daemon stores the images ahead of the text and does not read the markers, so a message without them still carries its images, and the wire shape is unchanged.
+`send_message` and `soft_interrupt` carry images in `images`, a list of `[media_type, base64]` pairs, beside `content`. A client that knows where an image belongs writes `[Image #k]` into `content` at that place, `k` counting the images in `images` from 1 (an audio entry is not counted); the TUI and the ACP adapter both do. The daemon stores the images ahead of the text and does not read the markers, so a message without them still carries its images, and the wire shape is unchanged.
 
 ## Tool verdict (protocol 1.19)
 

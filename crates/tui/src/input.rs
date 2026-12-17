@@ -923,17 +923,6 @@ fn cells_u16(cells: usize) -> u16 {
     u16::try_from(cells).unwrap_or(u16::MAX)
 }
 
-/// The cells `text` occupies, measured the way the pane measures its rows.
-///
-/// The renderer uses it to find the room left on a row after the draft, so a
-/// suffix cannot paint past the pane.
-pub fn text_cells(text: &str) -> u16 {
-    if text.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
-        return cells_u16(text.len());
-    }
-    cells_u16(text.graphemes(true).map(UnicodeWidthStr::width).sum())
-}
-
 /// The longest prefix of `text` that fits in `cells` cells, borrowed.
 ///
 /// Keep whole graphemes so a wide or joined character never crosses the edge.

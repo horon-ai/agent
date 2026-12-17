@@ -479,7 +479,7 @@ TypeScript에서 `listPackageCommands`와 `runPackageCommand`로 노출한다. A
 
 ## 메시지의 이미지
 
-`send_message`와 `soft_interrupt`는 `content` 옆의 `images`에 `[media_type, base64]` 쌍의 목록으로 이미지를 담는다. 이미지가 놓일 자리를 아는 클라이언트는 `content`의 그 자리에 `[Image #k]`를 쓴다. `k`는 `images`에서 그 이미지의 1부터 센 순서다. TUI와 ACP 어댑터가 이렇게 쓴다. 데몬은 이미지를 글 앞에 저장하고 표식을 해석하지 않으므로, 표식이 없는 메시지도 이미지를 그대로 담고 전송 형식은 바뀌지 않는다.
+`send_message`와 `soft_interrupt`는 `content` 옆의 `images`에 `[media_type, base64]` 쌍의 목록으로 이미지를 담는다. 이미지가 놓일 자리를 아는 클라이언트는 `content`의 그 자리에 `[Image #k]`를 쓴다. `k`는 `images`의 이미지를 1부터 센 순서다(오디오 항목은 세지 않는다). TUI와 ACP 어댑터가 이렇게 쓴다. 데몬은 이미지를 글 앞에 저장하고 표식을 해석하지 않으므로, 표식이 없는 메시지도 이미지를 그대로 담고 전송 형식은 바뀌지 않는다.
 
 ## 도구 판정(프로토콜 1.19)
 

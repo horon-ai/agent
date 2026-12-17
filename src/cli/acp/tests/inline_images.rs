@@ -65,7 +65,7 @@ fn prompt_places_the_image_marker_between_the_text_blocks() {
 }
 
 #[test]
-fn prompt_marker_counts_the_image_position_not_the_audio_before_it() {
+fn prompt_marker_counts_images_and_not_the_audio_before_them() {
     let (text, images) = prompt_text_and_images(
         json!([
             {"type": "audio", "mimeType": "audio/wav", "data": "wav"},
@@ -73,7 +73,7 @@ fn prompt_marker_counts_the_image_position_not_the_audio_before_it() {
         ]),
         true,
     );
-    assert_eq!(text, "[Image #2]");
+    assert_eq!(text, "[Image #1]");
     assert_eq!(
         images,
         vec![

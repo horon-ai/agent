@@ -262,10 +262,8 @@ impl Attachments {
     /// not know stays as it is: only this client makes anchors, so one it never
     /// made is somebody else's character.
     pub fn outgoing(&self, text: &str) -> (String, Vec<(String, String)>) {
-        let line = self.resolve(text, |resolved| match resolved {
-            Resolved::Image(number) => Cow::Owned(format!("[Image #{number}]")),
-            Resolved::Text(pasted) => Cow::Borrowed(pasted),
-        });
+        // The model reads the line the external editor shows.
+        let line = self.to_editor(text);
         let images = self
             .images_in(text)
             .iter()
@@ -277,12 +275,13 @@ impl Attachments {
 
     /// `text` with each text attachment written out and the images kept as
     /// anchors: the line a send resolves, before it reaches the commands.
-    pub fn expand_texts<'a>(&self, text: &'a str) -> Cow<'a, str> {
+    /// `None` when `text` holds no text attachment, so it is sent as it is.
+    pub fn expand_texts(&self, text: &str) -> Option<String> {
         if !text
             .chars()
             .any(|character| matches!(crate::anchor::decode(character), Some((crate::anchor::Kind::Text, _))))
         {
-            return Cow::Borrowed(text);
+            return None;
         }
         let mut out = String::with_capacity(text.len());
         for character in text.chars() {
@@ -291,7 +290,7 @@ impl Attachments {
                 _ => out.push(character),
             }
         }
-        Cow::Owned(out)
+        Some(out)
     }
 
     /// `text` as a copy to another program reads it: a text attachment is its

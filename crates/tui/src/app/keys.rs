@@ -334,10 +334,7 @@ impl App {
                 self.history.record(&line);
                 // The candidates belonged to the token that was just sent.
                 self.path_cycle = None;
-                // A long paste is written out here, so commands read its text;
-                // an image stays an anchor until the message leaves the client.
-                let text = self.attachments.expand_texts(&line).into_owned();
-                return self.submit(&text);
+                return self.submit(&line);
             }
             Some(keys::ids::EDITOR_COMPLETE) => {
                 self.complete();
@@ -378,8 +375,7 @@ impl App {
                 }
                 self.history.record(&line);
                 self.path_cycle = None;
-                let text = self.attachments.expand_texts(&line).into_owned();
-                return self.submit_follow_up(&text);
+                return self.submit_follow_up(&line);
             }
             Some(keys::ids::APP_DEQUEUE) => return self.dequeue(),
             Some(keys::ids::APP_QUIT) => {
@@ -569,10 +565,13 @@ impl App {
         }
         let text = crate::anchor::strip(text);
         // A paste longer than ten lines or a thousand characters becomes one
-        // `📄` chip, whose text the send puts back in its place, as in omp.
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        if crate::attachments::collapses(&text) {
+        // `📄` chip, whose text the send puts back in its place, as in omp. A
+        // paste of nothing but blanks stays text, so it never sends a blank
+        // message.
+        if crate::attachments::collapses(&text) && !text.trim().is_empty() {
             let kept: String = text
+                .replace("\r\n", "\n")
+                .replace('\r', "\n")
                 .chars()
                 .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
                 .collect();
