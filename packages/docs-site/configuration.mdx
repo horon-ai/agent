@@ -144,6 +144,8 @@ image = "my-image-model"
 | `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[agents] swarm_delegation` | `auto` suggests `task` for independent work | `eager` suggests it more often. `off` omits the advice. Tool permissions stay unchanged. `HORON_AGENT_SWARM_DELEGATION` overrides it per process. |
 | `[agents] task_max_concurrency`, `task_max_runtime_secs` | `32`, `0` (no deadline) | `0` removes concurrency limit; positive seconds sets per-child timeout |
+| `[agents] task_model`, `task_effort` | unset (children keep the parent's model and effort) | A model id, `role:<name>` or `inherit`; an effort level or `inherit` |
+| `[subagents.<name>] model`, `effort` | unset (the role's definition decides) | Same values, per role; set with `horon agents set` or `/subagents set` |
 | `[prewalk] enabled` | `false` | `true`, which then requires `into` |
 | `[storage] sync` | `full` | `fast` |
 | `[features] pricing_refresh` | `false` | `true` |

@@ -488,14 +488,19 @@ so it was staged. All four steps are done.
 
 ## 8b. Named agent definitions
 
-A spawn can name a role instead of restating it. `swarm spawn` and `swarm spawn_many` accept
-`agent: "<name>"`, resolved across three tiers in `project > user > bundled` order
-(`crates/base/src/agent_defs.rs`, `crates/base/src/agent_defs/bundled.rs`):
+A spawn or a `task` assignment can name a role instead of restating it. `swarm spawn`,
+`swarm spawn_many` and `task` accept `agent: "<name>"`, resolved across three tiers in
+`project > user > bundled` order (`crates/base/src/agent_defs.rs`,
+`crates/base/src/agent_defs/bundled.rs`):
 
-- `<workspace>/.horon/agents/*.md` first, `~/.horon/agents/*.md` second, and three built-in roles
-  compiled into `horon-agent-base` third: `scout` (read-only investigator at `effort: low`),
-  `reviewer` (independent diff and regression reviewer with read-only tools plus `bash`), and
-  `security-reviewer` (read-only trust-boundary, injection, and secret auditor).
+- `<workspace>/.horon/agents/*.md` first, `~/.horon/agents/*.md` second, and eight built-in roles
+  compiled into `horon-agent-base` third. Six are the core roles: `default` (fallback with every
+  child tool), `plan` (read-only planner at `effort: high`), `memory` (memory keeper with the active
+  backend's memory tools at `effort: low`), `worker` (implementer with every child tool), `reviewer`
+  (independent diff and regression reviewer with read-only tools plus `bash` at `effort: high`) and
+  `tiny` (small mechanical edits at `effort: low`). `scout` (read-only investigator at
+  `effort: low`) and `security-reviewer` (read-only trust-boundary, injection, and secret auditor)
+  stay for callers that name them.
 - The first tier carrying an exact name wins, so a project definition shadows user and bundled
   definitions of the same name, and a user definition shadows a bundled one.
 - Top-level sessions outside `swarm` / `swarm-deep` effort also receive workload-based delegation
@@ -511,21 +516,49 @@ Resolution happens before any session exists:
 
 - Explicit spawn parameters override definition values, so a caller can reuse a
   role and change its model for one run.
-- An unknown name fails and lists the names that do exist, including bundled roles.
+- An unknown name fails a spawn and lists the names that do exist, including bundled roles.
+  A `task` assignment that omits `agent`, names `task` or `default`, or names no definition runs
+  `default` instead (`agent_defs::resolve_fallback`); its result row carries `requested_agent`
+  when a name was given. The fallback reads a project `default.md` only in a trusted workspace.
 - A `<name>.md` file in `.horon/agents/` or `~/.horon/agents/` that cannot be parsed fails with
   `Unreadable` under its own name rather than silently falling back to a lower-precedence or
   bundled role, while other definitions stay usable.
 
 The definition's `tools` reaches the child as an allow list. It narrows the
 child's registry and never widens it: a definition naming three tools gets those
-three, not the configured profile's surface. `model` is a plain model name, not
-a model role.
+three, not the configured profile's surface. Memory tools reach a `task` child only when
+its role lists them. `model` is a model id or a `role:<default|plan|aux|judge>` reference
+resolved through the active provider profile.
+
+A child's model and effort come from the first layer that sets them
+(`crates/base/src/agent_defs/selection.rs`); `inherit` at any layer keeps the parent's value:
+
+| Layer | Model | Effort |
+| --- | --- | --- |
+| `[subagents.<name>]` in `config.toml` | `model` | `effort` |
+| Definition frontmatter | `model` | `effort` |
+| Session subagent model (`/subagent_model`) | yes | no |
+| `[agents] task_model` / `task_effort` | yes | yes |
+| Parent session | fallback | fallback |
+
+An effort above what the model offers moves to the strongest offered level at or below it, and
+an unknown effort value falls through to the next layer. A model the provider refuses runs the
+child on the parent's model and reports `model_note`. Between `queued` and `running` the child
+reports `agent: <role> · <model> · <effort>`, which the terminal panel shows on the task row. A named
+`swarm` spawn applies `[subagents.<name>]` before the definition, below explicit arguments.
 
 `swarm` action `list_agent_defs` lists the definitions visible from the current
 workspace along with each entry's scope (`project`, `user`, or `bundled`). It is a separate action from `list`, which still means "list swarm
 members" and keeps `list_agents` as its alias.
 
-Use `horon agents` to inspect the catalog without starting a session. It shows each definition's source path (or `<bundled>/<name>.md`), scope (`project`, `user`, or `bundled`), configured model, effort and tool allow list. Project entries are shown when the workspace is trusted and take precedence over user and bundled entries of the same name. `--trust-workspace` applies to the inspection without writing a trust decision. The output omits role prompts and result schemas.
+Use `horon agents` to inspect the catalog without starting a session. It shows each definition's source path (or `<bundled>/<name>.md`), scope (`project`, `user`, or `bundled`), description, effective model and effort with the layer each comes from, and tool allow list. Project entries are shown when the workspace is trusted and take precedence over user and bundled entries of the same name. `--trust-workspace` applies to the inspection without writing a trust decision. The listing omits role prompts and result schemas; `horon agents show <name>` prints the prompt.
+
+`horon agents create|edit|rename|delete|reset|set` and the `/subagents` runtime command manage
+definitions through `crates/base/src/agent_defs/store.rs`. Editing a built-in writes a shadowing
+copy; built-ins cannot be renamed or deleted, and `reset` removes the copy and its
+`[subagents.<name>]` table. `task`, `all` and `inherit` are reserved. The root session's
+delegation guidance lists up to 16 custom roles with sanitized one-line descriptions, captured at
+session boundaries and after a `/subagents` change.
 
 ## 8c. Fan-out: `spawn_many`
 

@@ -420,14 +420,17 @@ agent reasoning (arbitrary)
 
 ## 8b. 이름 붙은 에이전트 정의
 
-spawn은 역할을 매번 다시 적지 않고 이름으로 부를 수 있다. `swarm spawn`과 `swarm spawn_many`는
-`agent: "<name>"`을 받아 `project > user > bundled` 3단계 순서로 해석한다
-(`crates/base/src/agent_defs.rs`, `crates/base/src/agent_defs/bundled.rs`).
+spawn과 `task` 할당은 역할을 매번 다시 적지 않고 이름으로 부를 수 있다. `swarm spawn`,
+`swarm spawn_many`, `task`는 `agent: "<name>"`을 받아 `project > user > bundled` 3단계 순서로
+해석한다(`crates/base/src/agent_defs.rs`, `crates/base/src/agent_defs/bundled.rs`).
 
 - 첫째는 `<워크스페이스>/.horon/agents/*.md`, 둘째는 `~/.horon/agents/*.md`, 셋째는
-  `horon-agent-base`에 내장된 기본 역할 3종인 `scout`(`effort: low`의 읽기 전용 탐색자),
-  `reviewer`(읽기 전용 도구와 `bash`를 가진 독립 변경·회귀 검토자), `security-reviewer`(신뢰 경계,
-  주입, 비밀 노출을 점검하는 읽기 전용 보안 감사자)다.
+  `horon-agent-base`에 내장된 기본 역할 8종이다. 그중 6종이 핵심 역할이다. `default`(모든 자식 도구를
+  쓰는 대체 역할), `plan`(`effort: high`의 읽기 전용 계획자), `memory`(활성 메모리 방식의 도구를 쓰는
+  `effort: low`의 메모리 관리자), `worker`(모든 자식 도구를 쓰는 구현자), `reviewer`(읽기 전용 도구와
+  `bash`를 가진 `effort: high`의 독립 변경·회귀 검토자), `tiny`(`effort: low`의 작은 기계적 수정)다.
+  `scout`(`effort: low`의 읽기 전용 탐색자)와 `security-reviewer`(신뢰 경계, 주입, 비밀 노출을 점검하는
+  읽기 전용 보안 감사자)는 이 이름을 쓰는 호출자를 위해 남겨 둔다.
 - 정확히 같은 이름을 가진 첫 단계가 이긴다. 프로젝트 정의는 같은 이름의 사용자·내장 정의를 가리고,
   사용자 정의는 내장 정의를 가린다.
 - `swarm`이나 `swarm-deep` 모드 밖의 최상위 세션도 `[agents] swarm_delegation`(기본값 `"auto"`,
@@ -441,19 +444,45 @@ spawn은 역할을 매번 다시 적지 않고 이름으로 부를 수 있다. `
 해석은 세션이 만들어지기 전에 끝난다.
 
 - 명시한 spawn 매개변수가 정의 값보다 우선한다. 그래서 역할을 재사용하면서 한 번만 모델을 바꿀 수 있다.
-- 모르는 이름은 실패하고 내장 역할을 포함해 실제로 있는 이름을 나열한다.
+- spawn에서 모르는 이름은 실패하고 내장 역할을 포함해 실제로 있는 이름을 나열한다. `task` 할당이
+  `agent`를 생략하거나 `task`, `default`, 정의가 없는 이름을 적으면 대신 `default`로 실행한다
+  (`agent_defs::resolve_fallback`). 이름을 적었으면 결과 행에 `requested_agent`가 붙는다. 이 대체 경로는
+  신뢰하는 작업공간에서만 프로젝트의 `default.md`를 읽는다.
 - `.horon/agents/`나 `~/.horon/agents/`에 있는 `<name>.md` 파일이 해석에 실패하면 하위 단계나 내장
   역할로 조용히 넘어가지 않고 그 이름으로 `Unreadable` 오류를 돌려주며, 나머지 정의는 그대로 쓸 수 있다.
 
 정의의 `tools`는 허용 목록으로 자식에 전달된다. 자식 레지스트리를 좁히기만 하고 넓히지 않는다.
-도구 셋을 적은 정의는 설정된 프로필의 표면이 아니라 그 셋만 받는다. `model`은 모델 역할이
-아니라 평범한 모델 이름이다.
+도구 셋을 적은 정의는 설정된 프로필의 표면이 아니라 그 셋만 받는다. 메모리 도구는 역할이 목록에
+적었을 때만 `task` 자식에 전달된다. `model`은 모델 ID이거나, 활성 공급자 프로필로 해석하는
+`role:<default|plan|aux|judge>` 참조다.
+
+자식의 모델과 추론 강도는 값을 정한 첫 단계에서 가져온다(`crates/base/src/agent_defs/selection.rs`).
+어느 단계든 `inherit`이면 부모 값을 그대로 쓴다.
+
+| 단계 | 모델 | 추론 강도 |
+| --- | --- | --- |
+| `config.toml`의 `[subagents.<name>]` | `model` | `effort` |
+| 정의 프런트매터 | `model` | `effort` |
+| 세션 하위 에이전트 모델(`/subagent_model`) | 적용 | 미적용 |
+| `[agents] task_model` / `task_effort` | 적용 | 적용 |
+| 부모 세션 | 마지막 대체값 | 마지막 대체값 |
+
+모델이 제공하는 것보다 높은 추론 강도는 요청 이하에서 제공되는 가장 강한 단계로 옮긴다. 모르는
+추론 강도 값은 다음 단계로 넘어간다. 공급자가 거부한 모델은 부모 모델로 자식을 실행하고 `model_note`로
+알린다. 자식은 `queued`와 `running` 사이에 `agent: <role> · <model> · <effort>`를 보고하고 터미널 패널은
+이를 작업 줄에 표시한다. 이름을 준 `swarm` spawn은 명시 인자 다음, 정의보다 앞에 `[subagents.<name>]`을 적용한다.
 
 `swarm` 액션 `list_agent_defs`는 현재 워크스페이스에서 보이는 정의를 각 항목의 범위(`project`,
 `user`, `bundled`)와 함께 나열한다. `list`와 다른
 별도 액션이며, `list`는 계속 "swarm 멤버 나열"을 뜻하고 `list_agents`를 별칭으로 유지한다.
 
-`horon agents`는 세션을 시작하지 않고 정의 목록을 확인한다. 각 정의의 원본 경로(내장 역할은 `<bundled>/<name>.md`), 범위(`project`, `user`, `bundled`), 설정된 모델과 추론 강도 및 도구 허용 목록을 표시한다. 신뢰하는 작업공간에서는 이름이 같은 사용자·내장 정의보다 프로젝트 정의가 우선한다. `--trust-workspace`는 신뢰 결정을 저장하지 않고 이번 조회에 적용한다. 역할 프롬프트와 결과 스키마는 출력에서 제외한다.
+`horon agents`는 세션을 시작하지 않고 정의 목록을 확인한다. 각 정의의 원본 경로(내장 역할은 `<bundled>/<name>.md`), 범위(`project`, `user`, `bundled`), 설명, 실제로 적용될 모델과 추론 강도 및 각 값을 정한 단계, 도구 허용 목록을 표시한다. 신뢰하는 작업공간에서는 이름이 같은 사용자·내장 정의보다 프로젝트 정의가 우선한다. `--trust-workspace`는 신뢰 결정을 저장하지 않고 이번 조회에 적용한다. 목록은 역할 프롬프트와 결과 스키마를 제외하며, `horon agents show <name>`이 프롬프트를 출력한다.
+
+`horon agents create|edit|rename|delete|reset|set`와 `/subagents` 런타임 명령은
+`crates/base/src/agent_defs/store.rs`로 정의를 관리한다. 내장 역할을 편집하면 그 역할을 가리는 사본을
+쓴다. 내장 역할은 이름을 바꾸거나 지울 수 없고, `reset`이 사본과 `[subagents.<name>]` 표를 지운다.
+`task`, `all`, `inherit`은 예약된 이름이다. 최상위 세션의 위임 안내는 사용자 정의 역할을 최대 16개까지
+정리된 한 줄 설명과 함께 나열하며, 이 목록은 세션 경계와 `/subagents` 변경 뒤에 다시 수집한다.
 
 ## 8c. 팬아웃: `spawn_many`
 

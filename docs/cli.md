@@ -67,7 +67,7 @@
 | `horon memory list\|search\|export\|import\|stats` / `horon memory migrate` | Stored memories in the wiki store ([memory.md](memory.md)); inspect other backends with `/memory` inside a session |
 | `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only tool without a model |
 | `horon diagnostics <files...>` | Language-server diagnostics |
-| `horon agents` | Named agent definitions ([swarm.md](swarm.md)) |
+| `horon agents [list\|show\|create\|edit\|rename\|delete\|reset\|set]` | List and manage subagent roles, their model and effort ([swarm.md](swarm.md#managing-subagents)) |
 | `horon api-credentials issue\|rotate\|revoke\|list` | Tokens for `api-bridge --api-bind` |
 | `horon volume ...` | Back up, restore, delete this user's data ([hosting.md](hosting.md)) |
 

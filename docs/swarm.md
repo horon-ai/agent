@@ -42,13 +42,20 @@ If the inherited model cannot be used, the error names the model and inherited p
 
 ## Named agent definitions
 
-A spawn can say `agent: "<name>"` instead of restating a role. Precedence is `project > user > bundled`: `<workspace>/.horon/agents/*.md` first, `~/.horon/agents/*.md` second, and three built-in roles compiled into the binary third:
+A `task` assignment or a spawn can say `agent: "<name>"` instead of restating a role. Precedence is `project > user > bundled`: `<workspace>/.horon/agents/*.md` first (trusted workspaces only for listings and the fallback), `~/.horon/agents/*.md` second, and eight built-in roles compiled into the binary third:
 
 | Built-in role | Purpose | Default tools / effort |
 | --- | --- | --- |
+| `default` | Fallback for work no other role fits; runs when `agent` is omitted, is `task`, or names no definition | Every child tool; parent's effort |
+| `plan` | Read-only planner that returns ordered, verifiable steps | `read`, `ls`, `agentgrep`, `ast_grep`, `lsp`, `web_search`, `webfetch`, `horon`, `irc`; `effort: high` |
+| `memory` | Saves, updates and tidies long-term memory | `read`, `ls`, `agentgrep`, `context_notes`, the active memory backend's tools, `irc`; `effort: low` |
+| `worker` | Implements an agreed plan or a well-scoped change and verifies it | Every child tool; parent's effort |
+| `reviewer` | Independent bug, regression, and test-gap reviewer (no edits) | `read`, `agentgrep`, `ls`, `ast_grep`, `lsp`, `bash`, `irc`; `effort: high` |
+| `tiny` | Small mechanical edits and quick lookups | `read`, `ls`, `agentgrep`, `edit`, `replace`, `write`, `apply_patch`, `bash`, `irc`; `effort: low` |
 | `scout` | Read-only codebase investigator (`path:line` evidence) | `read`, `agentgrep`, `ls`, `ast_grep`, `lsp`, `web_search`, `webfetch`, `irc`; `effort: low` |
-| `reviewer` | Independent bug, regression, and test-gap reviewer (no edits) | `read`, `agentgrep`, `ls`, `ast_grep`, `lsp`, `bash`, `irc` |
 | `security-reviewer` | Read-only trust-boundary, injection, and secret auditor | `read`, `agentgrep`, `ls`, `ast_grep`, `lsp`, `irc` |
+
+Memory tools reach only a role that lists them, so `default` and `worker` do not get them. A `task` role that names no definition runs as `default`, and its result row says `requested_agent`; a definition file that cannot be read still fails the call. A `swarm` spawn with an unknown name fails as before.
 
 Custom definitions are Markdown files with YAML frontmatter that replace any lower-tier role of the same name:
 
@@ -64,6 +71,40 @@ You review the change you are given and report concrete defects.
 ```
 
 Explicit spawn arguments override the definition. Both `swarm` `action: "list_agent_defs"` and `horon agents` label each entry's scope (`project`, `user`, or `bundled`).
+
+## Subagent model and effort
+
+Each child runs on the first value set in this order; `inherit` at any step stops there and keeps the parent's value:
+
+| Order | Source | Set with |
+| --- | --- | --- |
+| 1 | `[subagents.<name>] model` / `effort` in `config.toml` | `horon agents set <name> --model m --effort e`, `/subagents set <name> model m` |
+| 2 | The definition's `model` / `effort` frontmatter | `horon agents edit <name> --model m` |
+| 3 | The session's subagent model | `/subagent_model <model>` (model only) |
+| 4 | `[agents] task_model` / `task_effort` | `horon agents set all --model m --effort e` |
+| 5 | The parent session's model and effort | (nothing set) |
+
+- A model can be a model id or `role:<default|plan|aux|judge>`, resolved through the active provider profile's roles.
+- An effort the model does not offer moves to the strongest level it offers at or below the request; a model with no selectable level keeps the parent's effort.
+- A model the provider refuses runs the child on the parent's model; the result row's `model_note` and the progress line (`fallback from <model>`) say so.
+- A `task` result row carries `agent`, `model` and `effort` (a detached start row carries `configured_model` and `configured_effort`). The terminal's `Subagents` panel shows `name (role · model · effort)`.
+- `swarm` spawns with an `agent` name apply the same `[subagents.<name>]` values; explicit `model` and `effort` arguments still win.
+
+## Managing subagents
+
+| Need | Command line | Inside a session |
+| --- | --- | --- |
+| List roles with model, effort and where each comes from | `horon agents [list] [--json]` | `/subagents` |
+| Show one role and its prompt | `horon agents show <name>` | `/subagents show <name>` |
+| Create a role | `horon agents create <name> --description d --prompt p [--tools a,b] [--model m] [--effort e] [--project]` | `/subagents create <name> <description>` |
+| Change a role | `horon agents edit <name> [--description d] [--prompt p] [--tools a,b\|all] [--model m\|default] [--effort e\|default]` | `/subagents edit <name> <description\|prompt\|tools\|model\|effort> <value>` |
+| Rename or delete a custom role | `horon agents rename <old> <new>`, `horon agents delete <name>` | `/subagents rename <old> <new>`, `/subagents delete <name>` |
+| Restore a built-in | `horon agents reset <name> [--project]` | `/subagents reset <name>` |
+| Set model or effort | `horon agents set <name\|all> [--model m\|inherit\|default] [--effort e\|inherit\|default]` | `/subagents set <name\|all> model\|effort <value>` |
+
+- Editing a built-in writes a copy to `~/.horon/agents/<name>.md` (or the project with `--project`) that shadows it; `reset` removes that copy and the role's `[subagents.<name>]` settings. Built-ins cannot be renamed or deleted.
+- `task`, `all` and `inherit` are reserved names. A name is lowercase letters, digits, `-` and `_`.
+- The root session's delegation guidance names the core roles and up to 16 custom roles with one-line descriptions; project roles appear only in a trusted workspace.
 
 ## Shared context
 

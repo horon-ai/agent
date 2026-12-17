@@ -79,7 +79,10 @@ restore rebuilds it.
 ## Delegating child work: `task` and `swarm`
 
 Use `task` for independent work, including parallel assignments. Give each
-child a unique `name`, a `task` and optionally an `agent` role such as `scout`.
+child a unique `name`, a `task` and an `agent` role: `plan`, `worker`, `tiny`, `reviewer`,
+`memory`, `scout`, `security-reviewer` or a custom one. Omitting it (or naming one that does not
+exist) runs `default`. Each role's model and effort come from `[subagents.<name>]`, its
+definition, the session's subagent model, `[agents] task_model`/`task_effort`, then the parent.
 Children share the working directory, so assign separate files to each writer.
 
 | Situation | How to collect results |
