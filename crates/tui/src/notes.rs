@@ -699,7 +699,12 @@ fn walk_with(
             continue;
         };
         ordinals[role.index()] += 1;
-        let fingerprint = fingerprint(text);
+        // A message sent here holds anchors where a replayed one holds their
+        // markers; keying both by the markers keeps a note on it after a resume.
+        let fingerprint = match role {
+            Role::User => fingerprint(&crate::anchor::markers(text)),
+            Role::Assistant => fingerprint(text),
+        };
         let seen = occurrences.entry((role, fingerprint)).or_insert(0);
         *seen += 1;
         visit(
@@ -849,10 +854,12 @@ fn message_keys(items: &[Item]) -> Vec<Option<MessageKey>> {
     keys
 }
 
-/// The text a note's listing quotes for one message.
-pub(crate) fn excerpt(item: &Item) -> Option<&str> {
+/// The text a note's listing quotes for one message, a sent image as its
+/// `[Image #N]` marker.
+pub(crate) fn excerpt(item: &Item) -> Option<std::borrow::Cow<'_, str>> {
     match item {
-        Item::User(text) | Item::Assistant(text) => Some(text),
+        Item::User(text) => Some(crate::anchor::markers(text)),
+        Item::Assistant(text) => Some(std::borrow::Cow::Borrowed(text)),
         _ => None,
     }
 }

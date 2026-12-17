@@ -20,6 +20,11 @@
 //! line is composed once into a cached buffer that keeps its capacity: an edit
 //! rebuilds that one line, and a movement or a frame reads the cached
 //! boundaries instead of collecting the line again.
+//!
+//! An attachment is one character of the draft (`crate::anchor`), so it is one
+//! cursor stop like any other cluster and leaves with one `backspace`. It is
+//! measured as the chip it is drawn as: the draft keeps the numbers of its
+//! anchors, recounted only by an edit that adds or removes one.
 
 use std::cell::{Cell, RefCell, RefMut};
 
@@ -44,9 +49,6 @@ pub struct Placement {
     /// The cells every row spends before its text: the prompt marker and the
     /// gap after it.
     pub lead: u16,
-    /// The cells the draft's first line spends after the lead, before its
-    /// text: the blocks the draft carries.
-    pub first_lead: u16,
 }
 
 /// The pane and row starts a frame drew the draft with.
@@ -115,6 +117,8 @@ pub struct Input {
     /// The pane the last frame drew with, cleared by every edit so a click can
     /// never be read against text the frame did not show.
     drawn: Option<Drawn>,
+    /// The numbers the draft's attachment anchors are drawn with.
+    numbers: crate::anchor::Numbers,
 }
 
 /// Two drafts are equal when they hold the same text with the cursor in the
@@ -139,6 +143,7 @@ impl Default for Input {
             fingerprint_cache: Cell::new(None),
             slash_sync: Cell::new(None),
             drawn: None,
+            numbers: crate::anchor::Numbers::default(),
         }
     }
 }
@@ -206,6 +211,12 @@ impl Input {
     pub fn set_text(&mut self, text: &str) {
         self.clear();
         self.insert_text(text);
+    }
+
+    /// The numbers of the attachments the draft holds, which its chips and
+    /// cards are drawn with.
+    pub fn numbers(&self) -> &crate::anchor::Numbers {
+        &self.numbers
     }
 
     /// Whether nothing has been typed.
@@ -411,7 +422,7 @@ impl Input {
         let mut cells = 0usize;
         for (byte, grapheme) in text.grapheme_indices(true) {
             characters += grapheme.chars().count();
-            cells += UnicodeWidthStr::width(grapheme);
+            cells += input.numbers.cluster_cells(grapheme);
             boundaries.chars.push(characters);
             boundaries.bytes.push(byte + grapheme.len());
             boundaries.cells.push(cells);
@@ -465,13 +476,9 @@ impl Input {
     /// The pane follows the caret: once the draft is taller than the pane, the
     /// caret's line is the last one drawn, and the rows above it are the lines
     /// that lead to it. `max_rows` is at least one even when the caller passes
-    /// zero, since the draft always shows one row.
-    ///
-    /// `first_lead` is the room the draft's first line gives up before its
-    /// text, for the blocks drawn there: only that line is narrower, and every
-    /// other line keeps the whole width. The caret's cell is counted from the
-    /// start of its row's text, after those blocks.
-    pub fn view(&self, width: u16, max_rows: u16, first_lead: u16) -> View {
+    /// zero, since the draft always shows one row. The caret's cell is counted
+    /// from the start of its row's text.
+    pub fn view(&self, width: u16, max_rows: u16) -> View {
         let room = usize::from(max_rows.max(1));
         let cursor_line = self.line_of_cursor();
         let first = cursor_line.saturating_sub(room - 1);
@@ -483,12 +490,7 @@ impl Input {
             let caret = line == cursor_line;
             let boundaries = self.boundaries(line);
             let offset = caret.then(|| self.cursor - boundaries.line_start);
-            let line_width = if line == 0 {
-                width.saturating_sub(first_lead)
-            } else {
-                width
-            };
-            let (text, cell, start) = Self::row(&boundaries, offset, line_width);
+            let (text, cell, start) = Self::row(&boundaries, offset, width);
             if caret {
                 cursor_row = row;
                 cursor_cell = cell;
@@ -552,12 +554,7 @@ impl Input {
         // came from the frame that drew it, and a cell inside a cluster rounds
         // to that cluster's start.
         let start = start.clamp(self.line_start(line), end);
-        let lead = if line == 0 {
-            drawn.placement.lead.saturating_add(drawn.placement.first_lead)
-        } else {
-            drawn.placement.lead
-        };
-        let cell = column.saturating_sub(drawn.placement.x.saturating_add(lead));
+        let cell = column.saturating_sub(drawn.placement.x.saturating_add(drawn.placement.lead));
         self.cursor = self.column_at(start, end, cell);
         true
     }
@@ -621,7 +618,16 @@ impl Input {
         // The cached boundaries describe the line before this edit.
         self.revision = self.revision.wrapping_add(1);
         let end = at + removed;
+        // An anchor coming or going changes the numbers the others carry, and
+        // with them the cells every chip takes.
+        let anchors = self.characters[at..end]
+            .iter()
+            .chain(inserted)
+            .any(|character| crate::anchor::decode(*character).is_some());
         self.characters.splice(at..end, inserted.iter().copied());
+        if anchors {
+            self.numbers = crate::anchor::Numbers::of(self.characters.iter().copied());
+        }
         // Starts up to and including `at` are unaffected; the ones inside the
         // replaced range belong to text that is gone; the rest move by the
         // difference in length.
@@ -891,6 +897,7 @@ impl Input {
     /// Empty the draft and reset the cursor.
     pub fn clear(&mut self) {
         self.characters.clear();
+        self.numbers = crate::anchor::Numbers::default();
         self.line_starts.clear();
         self.line_starts.push(0);
         self.cursor = 0;
@@ -914,17 +921,6 @@ fn is_space(character: char) -> bool {
 /// Cells as a terminal column, saturating rather than wrapping.
 fn cells_u16(cells: usize) -> u16 {
     u16::try_from(cells).unwrap_or(u16::MAX)
-}
-
-/// The cells `text` occupies, measured the way the pane measures its rows.
-///
-/// The renderer uses it to find the room left on a row after the draft, so a
-/// suffix cannot paint past the pane.
-pub fn text_cells(text: &str) -> u16 {
-    if text.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
-        return cells_u16(text.len());
-    }
-    cells_u16(text.graphemes(true).map(UnicodeWidthStr::width).sum())
 }
 
 /// The longest prefix of `text` that fits in `cells` cells, borrowed.

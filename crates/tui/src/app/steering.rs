@@ -517,14 +517,17 @@ impl App {
     /// A message or a command file's expansion is queued as one follow-up,
     /// a `=>` draft as its list; any other command runs now, as it would on
     /// `enter`, because it is not a message for the model.
-    pub(crate) fn submit_follow_up(&mut self, text: &str) -> Option<Action> {
+    pub(crate) fn submit_follow_up(&mut self, line: &str) -> Option<Action> {
+        // A long paste is written out as `submit` writes it.
+        let expanded = self.attachments.expand_texts(line);
+        let text = expanded.as_deref().unwrap_or(line);
         if let Some(action) = self.queue_shorthand(text) {
             return action;
         }
         match self.commands.resolve(text) {
             Invocation::Message(message) => self.follow_up(vec![Message::new(message, None)]),
             Invocation::Expanded { display, text } => self.follow_up(vec![Message::new(text, Some(display))]),
-            _ => self.submit(text),
+            _ => self.submit(line),
         }
     }
 

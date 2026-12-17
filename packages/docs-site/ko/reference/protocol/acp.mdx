@@ -112,13 +112,13 @@ Neovim과 VS Code의 ACP 플러그인도 같은 두 값(command, args)을 받는
 
 `load`는 기록을 먼저 보내고 응답한다. `resume`은 기록을 보내지 않고 바로 응답한다. 이미 이 연결에서 열려 있는 세션에 다시 `load`나 `resume`을 보내면 새로 붙지 않고 열려 있는 연결을 그대로 쓴다.
 
-`load`는 응답하기 전에 저장된 기록을 `session/update`로 다시 보낸다. 사용자 프롬프트는 `user_message_chunk`로, 추론은 `agent_thought_chunk`로, 답변은 `agent_message_chunk`로 간다. 추론은 `reasoning_display`가 `full`일 때만 저장된 대화 기록에 나타나 재생된다. `full`이 기본값이므로 기본 설정이면 추론도 함께 재생된다. 도구 호출은 한 건마다 완료 상태의 `tool_call`과 저장된 텍스트를 담은 `tool_call_update` 한 쌍으로 간다. 편집 도구라면 그 텍스트에 unified diff가 들어 있다. 구조화된 diff 내용은 저장하지 않으므로 재생하지 않는다. `is_error: true`로 기록된 도구 결과는 `status: "failed"`로 재생되고, 그 밖의 저장된 도구 호출은 `completed`로 재생된다. 마지막 계획은 `todo` 도구 입력에서 복원한다. 재생하는 메시지의 `messageId`는 `replay-<행 번호>` 형태다.
+`load`는 응답하기 전에 저장된 기록을 `session/update`로 다시 보낸다. 사용자 프롬프트는 `user_message_chunk`로(이미지는 글에 남긴 `[Image #k]` 표식 자리에 들어가고, 표식 없이 저장된 프롬프트는 글 뒤에 이미지를 붙인다), 추론은 `agent_thought_chunk`로, 답변은 `agent_message_chunk`로 간다. 추론은 `reasoning_display`가 `full`일 때만 저장된 대화 기록에 나타나 재생된다. `full`이 기본값이므로 기본 설정이면 추론도 함께 재생된다. 도구 호출은 한 건마다 완료 상태의 `tool_call`과 저장된 텍스트를 담은 `tool_call_update` 한 쌍으로 간다. 편집 도구라면 그 텍스트에 unified diff가 들어 있다. 구조화된 diff 내용은 저장하지 않으므로 재생하지 않는다. `is_error: true`로 기록된 도구 결과는 `status: "failed"`로 재생되고, 그 밖의 저장된 도구 호출은 `completed`로 재생된다. 마지막 계획은 `todo` 도구 입력에서 복원한다. 재생하는 메시지의 `messageId`는 `replay-<행 번호>` 형태다.
 
 `compaction_update`는 클라이언트가 `session.compaction`을 광고했을 때만 재생한다. 광고하지 않은 클라이언트에는 압축 정보를 보내지 않는다. 압축된 세션은 데몬이 보여주는 최근 64행만 재생한다. 재생은 `load`를 보낸 그 연결에만 가고, `session/resume`은 재생하지 않는다.
 
 ## prompt 한 번의 흐름
 
-`session/prompt`는 `text`, `resource_link`, `resource`(텍스트와 blob), `image` 블록을 받는다. `audio`는 광고하지 않으므로 거절한다.
+`session/prompt`는 `text`, `resource_link`, `resource`(텍스트와 blob), `image` 블록을 받는다. `audio`는 광고하지 않으므로 거절한다. 텍스트 블록은 빈 줄로 이어져 모델에 가고, `image` 블록은 제자리에 `[Image #k]` 표식을 남긴다. `k`는 prompt의 이미지를 1부터 센 순서이므로, 모델은 어느 이미지가 어디에 있는지 읽는다.
 
 그 턴의 `session/update`는 모두 응답보다 먼저 나간다. 응답의 `stopReason`은 데몬이 보고한 실제 원인이다.
 
@@ -271,7 +271,7 @@ v2 연결이 받는 메서드는 `initialize`, `auth/login`, `auth/logout`, `ses
 
 **prompt 확인.** `session/prompt`는 데몬이 사용자 메시지를 저장했다고 알리는 즉시 `{messageId}`로 답한다. 턴이 끝나기를 기다리지 않는다. `messageId`는 데몬이 저장한 메시지 id다. 저장 전에 거절되면 그 제출에는 업데이트가 없다. 알 수 없는 세션은 `-32002`, 잘못된 내용은 `-32602`, 쓸 수 있는 모델이 없거나 로그아웃 상태면 `-32000`이고, 데몬이 설정을 다시 읽는 중이면 `-32603`이다. 턴이 진행 중일 때 보낸 prompt는 거절하지 않는다. 이 연결의 앞 prompt가 아직 처리 중이면 어댑터가 받은 순서대로 보류했다가 세션이 다음 prompt를 받을 수 있을 때 데몬에 보내고, 다른 화면의 턴이 진행 중이면 데몬이 그 턴 뒤에 저장한다. 어느 쪽이든 응답은 저장된 뒤에 온다. 저장 전에 `$/cancel_request`, `session/cancel`, `session/close`가 오면 `-32800`이고 보류하거나 대기 중이던 메시지는 거둔다. 저장된 뒤에 실패하면 응답이 아니라 `stopReason: "error"`와 `error: {code, message}`를 담은 idle `state_update`로 알린다.
 
-**입력.** prompt에는 `text`, `image`, `audio`, `resource`, `resource_link` 블록을 쓸 수 있다. `audio`는 `mimeType`이 `audio/wav`, `audio/mpeg`, `audio/mp3` 중 하나여야 하고, 모델 요청에는 `input_audio` 파트로 들어간다. 그 밖의 오디오 형식은 데몬에 보내기 전에 `-32602`다. v1 연결은 `audio`를 광고하지 않으며 지금처럼 거절한다. v2에서 빈 `prompt` 배열은 `-32602`이고, v1은 빈 배열을 지금처럼 받는다.
+**입력.** prompt에는 `text`, `image`, `audio`, `resource`, `resource_link` 블록을 쓸 수 있다. `audio`는 `mimeType`이 `audio/wav`, `audio/mpeg`, `audio/mp3` 중 하나여야 하고, 모델 요청에는 `input_audio` 파트로 들어간다. 그 밖의 오디오 형식은 데몬에 보내기 전에 `-32602`다. v1 연결은 `audio`를 광고하지 않으며 지금처럼 거절한다. v2에서 빈 `prompt` 배열은 `-32602`이고, v1은 빈 배열을 지금처럼 받는다. `image` 블록은 v1처럼 글에 `[Image #k]` 표식을 남기고, `audio` 블록은 표식을 남기지 않으며 세지도 않는다.
 
 **상태 업데이트.** 세션의 포그라운드 턴은 이 에디터가 시작했든 다른 화면이 시작했든 에이전트가 스스로 시작했든 `state_update`로 보고한다. 순서는 시작할 때 `running`, 권한이나 질문 답을 기다리는 동안 `requires_action`, 답을 받은 뒤 첫 이벤트 전에 다시 `running`, 끝나면 `idle`이다. `idle`에는 `stopReason`(`end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, `error`)이 붙고, 원인을 모르면 생략한다. `idle`은 그 턴의 다른 업데이트가 모두 나간 뒤에 한 번만 온다. `session/cancel`은 남은 업데이트를 보낸 뒤 `idle`(`cancelled`)로 끝난다. 어댑터가 보고 있는 턴의 run id를 알면 데몬에 `cancel_turn{run_id}`를 보내므로, 그 사이 다른 화면이 새로 시작한 턴은 멈추지 않는다. run id를 아직 모르면(이 에디터의 prompt가 `running`을 보고하기 전) 기존 `cancel`을 보낸다. `session/close`는 진행 중인 prompt를 같은 방식으로 취소하고, 마지막 업데이트와 `idle`(`cancelled`)을 닫기 응답보다 먼저 보낸다. 접수했지만 아직 `running`을 보고하지 않은 prompt를 닫을 때도 같은 순서다. `usage_update`는 데몬이 사용량을 알린 자리에 다른 업데이트와 섞이지 않게 나간다.
 

@@ -48,8 +48,10 @@ impl App {
     /// text the bridge reports; the fallback keeps a stray refusal from
     /// retracting nothing.
     fn take_in_flight(&mut self, text: &str) -> String {
+        // The bridge hands back what it sent: the message with each image
+        // anchor written as its marker.
         match self.in_flight.take() {
-            Some(message) if message.text == text => message.display,
+            Some(message) if crate::anchor::markers(&message.text) == text => message.display,
             Some(message) => {
                 self.in_flight = Some(message);
                 text.to_string()
@@ -188,15 +190,14 @@ impl App {
             .iter()
             .enumerate()
             .map(|(index, message)| {
-                let lines: Vec<String> = message.display.split('\n').map(str::to_string).collect();
-                let label = message
-                    .display
-                    .split_once('\n')
-                    .map_or(message.display.as_str(), |(first, _)| first);
+                // An attachment reads as its chip, as the editor draws it.
+                let display = crate::anchor::labels(&message.display);
+                let lines: Vec<String> = display.split('\n').map(str::to_string).collect();
+                let label = display.split_once('\n').map_or(display.as_ref(), |(first, _)| first);
                 Row::new(label.to_owned(), index.to_string())
                     .with_detail(format!("{}/{}", index + 1, total))
                     .with_preview(lines)
-                    .with_search(vec![message.display.clone()])
+                    .with_search(vec![display.to_string()])
             })
             .collect()
     }
@@ -333,13 +334,30 @@ impl App {
     /// A slash line either names a built-in UI command, a command file or one
     /// of the harness's commands; a line that names none of them becomes an
     /// error line and never reaches the model.
-    pub(crate) fn submit(&mut self, text: &str) -> Option<Action> {
+    pub(crate) fn submit(&mut self, line: &str) -> Option<Action> {
+        // A long paste is written out here, so commands read its text; an
+        // image stays an anchor until the message leaves the client.
+        let expanded = self.attachments.expand_texts(line);
+        let text = expanded.as_deref().unwrap_or(line);
         // A draft that starts with `=>` or `->` is a follow-up: it waits for
         // the turn to end rather than steering into it (`app::queue_input`).
         if let Some(action) = self.queue_shorthand(text) {
             return action;
         }
-        match self.commands.resolve(text) {
+        let resolved = self.commands.resolve(text);
+        // An image goes to the model with a message; a command has nowhere to
+        // put one, so the line comes back as typed, every chip with it.
+        if crate::anchor::contains(text)
+            && !matches!(
+                resolved,
+                Invocation::Message(_) | Invocation::Expanded { .. } | Invocation::Error(_)
+            )
+        {
+            self.keep_text(line);
+            self.warn("an attached image is sent with a message, not with a command; take it out of the command line");
+            return None;
+        }
+        match resolved {
             Invocation::Message(message) => self.send_or_queue(message, None),
             // A command file sends the body it expands to, while the line the
             // user typed stays in the transcript as the message they sent.

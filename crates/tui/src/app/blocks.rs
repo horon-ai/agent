@@ -319,31 +319,49 @@ impl App {
         true
     }
 
-    /// Attach an image to the draft, or say why it could not be.
+    /// Put an image into the draft where the caret is, or say why it could
+    /// not be.
     pub(crate) fn attach_image(&mut self, image: Result<crate::attachments::Image, crate::attachments::ImageError>) {
-        match image {
-            Ok(image) => {
-                self.attachments.add_image(image);
-            }
+        match image.map(|image| self.attachments.attach_image(image)) {
+            Ok(Some(anchor)) => self.insert_attachment(anchor),
+            Ok(None) => self.warn("image: this client has attached as many images as it can number"),
             Err(message) => self.warn(format!("image: {message}")),
         }
+    }
+
+    /// Put a long paste into the draft where the caret is, as one chip.
+    pub(crate) fn attach_text(&mut self, text: String) {
+        match self.attachments.attach_text(text) {
+            Some(anchor) => self.insert_attachment(anchor),
+            None => self.warn("paste: this client has attached as many pastes as it can number"),
+        }
+    }
+
+    /// An attachment's chip at the caret with one space after it, as omp puts
+    /// one in, so the next word does not run into it.
+    fn insert_attachment(&mut self, anchor: char) {
+        self.history.reset();
+        self.input.insert_text(&format!("{anchor} "));
     }
 
     /// The line a send writes for the typed draft.
     ///
     /// The harness reads a skill from the start of the line only, so every
     /// listed skill address the draft holds is written there, in the order it
-    /// was typed, followed by a marker per attached image and the rest of the
-    /// text. A draft with neither is sent exactly as typed, and so is one that
-    /// is another command; a composed line drops the whitespace around it, as
-    /// the resolver would.
+    /// was typed, followed by the rest of the text, attachment chips staying
+    /// where they were put. A draft without a listed skill is sent exactly as
+    /// typed, and so is one that is another command; a composed line drops the
+    /// whitespace around it, as the resolver would.
     pub(crate) fn compose_draft(&mut self, typed: String) -> String {
-        let taken = self.commands.take_skills(&typed);
-        if taken.is_none() && self.attachments.is_empty() {
+        let Some((skills, rest)) = self.commands.take_skills(&typed) else {
             return typed;
+        };
+        let mut parts: Vec<String> = skills.iter().map(|skill| format!("/skill:{skill}")).collect();
+        let rest = rest.trim();
+        if !rest.is_empty() {
+            parts.push(rest.to_string());
         }
-        let (skills, rest) = taken.unwrap_or_else(|| (Vec::new(), typed));
-        self.attachments.compose(&skills, &rest)
+        parts.join(" ")
     }
 
     /// Take the skill block that ends at the caret off the draft as one, the
