@@ -107,6 +107,10 @@ pub enum Outcome {
     Handled,
     /// Esc in the browse mode: close the overlay.
     Closed,
+    /// A pick-list choice is highlighted: show it without saving it.
+    Preview(SettingChange),
+    /// Esc closed a previewing pick list: put the saved value back.
+    PreviewCancel,
     /// A widget was confirmed; write and re-apply this value.
     Change(SettingChange),
     /// A daemon-owned value was confirmed; ask the daemon to change it.
@@ -255,6 +259,11 @@ impl SettingsOverlay {
         self.notice = Some(text);
     }
 
+    /// Clear a previous notice, so a later success leaves no stale warning.
+    pub(crate) fn clear_notice(&mut self) {
+        self.notice = None;
+    }
+
     /// The tabs: the registry's own, the editable daemon tab, then the read-only one.
     pub fn tabs(&self) -> &[&'static str] {
         &self.tabs
@@ -337,6 +346,11 @@ impl SettingsOverlay {
         }
     }
 
+    /// Whether the open pick list is the colour theme list.
+    pub(super) fn is_theme_pick(&self) -> bool {
+        matches!(self.mode, Mode::Pick { .. }) && self.selected().is_some_and(|row| row.id == THEME_ID)
+    }
+
     /// Select a tab by name.
     pub fn select_tab(&mut self, name: &str) -> bool {
         let Some(index) = self.tabs.iter().position(|tab| *tab == name) else {
@@ -409,8 +423,12 @@ impl SettingsOverlay {
                     self.query.push(character);
                     self.restart_search();
                 }
-                KeyCode::Up => self.step(-1),
-                KeyCode::Down => self.step(1),
+                KeyCode::Up => {
+                    self.step(-1);
+                }
+                KeyCode::Down => {
+                    self.step(1);
+                }
                 _ => {}
             }
             return Outcome::Handled;
@@ -438,13 +456,13 @@ impl SettingsOverlay {
             {
                 self.mode = Mode::Details { top: Cell::new(0) };
             }
-            KeyCode::Up => self.step(-1),
-            KeyCode::Down => self.step(1),
+            KeyCode::Up => return self.step(-1),
+            KeyCode::Down => return self.step(1),
             // `tab` moves forward through the header and `shift+tab` back,
             // which is the order the tabs are drawn in: the two arrow keys keep
             // the same meaning.
-            KeyCode::Left | KeyCode::BackTab => self.left(),
-            KeyCode::Right | KeyCode::Tab => self.right(),
+            KeyCode::Left | KeyCode::BackTab => return self.left(),
+            KeyCode::Right | KeyCode::Tab => return self.right(),
             // `/` opens the search line, and only from the row list: an open
             // pick list keeps the key, so a query never throws away a choice.
             // No other printable key starts one, so a stray character on the
@@ -477,7 +495,16 @@ impl SettingsOverlay {
     /// half-typed query from taking the screen with it.
     fn escape(&mut self) -> Outcome {
         match self.mode {
-            Mode::Pick { .. } | Mode::Edit { .. } | Mode::Details { .. } => {
+            Mode::Pick { .. } => {
+                let theme_pick = self.selected().is_some_and(|row| row.id == THEME_ID);
+                self.mode = Mode::Browse;
+                if theme_pick {
+                    Outcome::PreviewCancel
+                } else {
+                    Outcome::Handled
+                }
+            }
+            Mode::Edit { .. } | Mode::Details { .. } => {
                 self.mode = Mode::Browse;
                 Outcome::Handled
             }
@@ -497,31 +524,63 @@ impl SettingsOverlay {
     }
 
     /// Left: move inside a pick list, otherwise to the previous tab.
-    fn left(&mut self) {
-        if !self.pick_step(-1) && matches!(self.mode, Mode::Browse) {
+    fn left(&mut self) -> Outcome {
+        if let Some(outcome) = self.pick_step(-1) {
+            return outcome;
+        }
+        if matches!(self.mode, Mode::Browse) {
             self.switch_tab(-1);
         }
+        Outcome::Handled
     }
 
     /// Right: move inside a pick list, otherwise to the next tab.
-    fn right(&mut self) {
-        if !self.pick_step(1) && matches!(self.mode, Mode::Browse) {
+    fn right(&mut self) -> Outcome {
+        if let Some(outcome) = self.pick_step(1) {
+            return outcome;
+        }
+        if matches!(self.mode, Mode::Browse) {
             self.switch_tab(1);
+        }
+        Outcome::Handled
+    }
+
+    /// Move the open pick list's selection; `None` when no list is open.
+    fn pick_step(&mut self, delta: i32) -> Option<Outcome> {
+        let theme_pick = self.is_theme_pick();
+        let (before, after) = match &mut self.mode {
+            Mode::Pick { choices, index } => {
+                let last = choices.len().saturating_sub(1);
+                let before = *index;
+                *index = if delta < 0 {
+                    index.saturating_sub(delta.unsigned_abs() as usize)
+                } else {
+                    (*index + delta as usize).min(last)
+                };
+                (before, *index)
+            }
+            _ => return None,
+        };
+        if theme_pick && after != before {
+            Some(self.preview_outcome())
+        } else {
+            Some(Outcome::Handled)
         }
     }
 
-    /// Move the open pick list's selection; false when no list is open.
-    fn pick_step(&mut self, delta: i32) -> bool {
-        let Mode::Pick { choices, index } = &mut self.mode else {
-            return false;
+    /// The preview outcome for the highlighted pick-list choice, when the
+    /// selected row is the colour theme.
+    fn preview_outcome(&self) -> Outcome {
+        let Mode::Pick { choices, index } = &self.mode else {
+            return Outcome::Handled;
         };
-        let last = choices.len().saturating_sub(1);
-        *index = if delta < 0 {
-            index.saturating_sub(delta.unsigned_abs() as usize)
-        } else {
-            (*index + delta as usize).min(last)
-        };
-        true
+        match choices.get(*index) {
+            Some(choice) if self.is_theme_pick() => Outcome::Preview(SettingChange {
+                id: THEME_ID,
+                value: SettingValue::Str(choice.clone()),
+            }),
+            _ => Outcome::Handled,
+        }
     }
 
     /// Move the selection within the rows or the open pick list.
@@ -529,23 +588,31 @@ impl SettingsOverlay {
     /// The daemon tab has no registry row, so its selection is the daemon
     /// report's: moving it here keeps the two from sharing an index that means
     /// different things on different tabs.
-    fn step(&mut self, delta: i32) {
+    fn step(&mut self, delta: i32) -> Outcome {
         if self.on_daemon_tab() && self.query.is_empty() && matches!(self.mode, Mode::Browse) {
             let length = self.daemon.rows().len();
             self.daemon_row = stepped(self.daemon_row, length, delta);
-            return;
+            return Outcome::Handled;
         }
-        let (length, position) = match &mut self.mode {
-            Mode::Browse | Mode::Search => (self.tab_rows.len(), &mut self.row),
-            Mode::Pick { choices, index } => (choices.len(), index),
-            Mode::Edit { .. } | Mode::Details { .. } => return,
+        let theme_pick = self.is_theme_pick();
+        let (before, after) = match &mut self.mode {
+            Mode::Browse | Mode::Search => {
+                let before = self.row;
+                self.row = stepped(before, self.tab_rows.len(), delta);
+                (before, self.row)
+            }
+            Mode::Pick { choices, index } => {
+                let before = *index;
+                *index = stepped(before, choices.len(), delta);
+                (before, *index)
+            }
+            Mode::Edit { .. } | Mode::Details { .. } => return Outcome::Handled,
         };
-        if length == 0 {
-            *position = 0;
-            return;
-        }
-        *position = stepped(*position, length, delta);
         self.follow_selection();
+        if theme_pick && after != before {
+            return self.preview_outcome();
+        }
+        Outcome::Handled
     }
 
     /// Move to the previous or next tab, wrapping around.
@@ -964,10 +1031,11 @@ fn edit_error(spec: &SettingSpec) -> String {
     }
 }
 
-/// The theme names the pick list offers: `dark` and `light`, then the user
+/// The theme names the pick list offers: the built-in themes, then the user
 /// files in `dir`, sorted.
 fn theme_choices(dir: &std::path::Path) -> Vec<String> {
-    let mut choices: Vec<String> = ["dark", "light"].iter().map(|name| (*name).to_string()).collect();
+    let builtins = crate::theme::builtin_names();
+    let mut choices: Vec<String> = builtins.iter().map(|name| (*name).to_string()).collect();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return choices;
     };
@@ -980,7 +1048,7 @@ fn theme_choices(dir: &std::path::Path) -> Vec<String> {
         let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
             continue;
         };
-        if stem != "dark" && stem != "light" && !user.iter().any(|existing| existing == stem) {
+        if !builtins.contains(&stem) && !user.iter().any(|existing| existing == stem) {
             user.push(stem.to_string());
         }
     }

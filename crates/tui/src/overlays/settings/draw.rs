@@ -9,7 +9,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::daemon::{daemon_lines, draw_daemon_footer};
 use super::{Mode, Row, SettingsOverlay};
@@ -282,29 +282,53 @@ pub fn draw(
             cursor = Some((x, footer_area.y.saturating_add(1)));
         }
         Mode::Pick { choices, index } => {
-            let mut spans = vec![Span::styled(
-                i18n::ui(lang, UiKey::SettingsHintPickChoose),
-                Style::default().fg(theme.core.muted),
-            )];
-            for (position, choice) in choices.iter().enumerate() {
+            let muted = Style::default().fg(theme.core.muted);
+            let selected_style = Style::default()
+                .fg(theme.core.text)
+                .bg(theme.prompt.selected_bg)
+                .add_modifier(Modifier::BOLD);
+            let prefix = i18n::ui(lang, UiKey::SettingsHintPickChoose);
+            let mut spans = vec![Span::styled(prefix, muted)];
+            let budget = usize::from(footer_area.width)
+                .saturating_sub(UnicodeWidthStr::width(prefix))
+                .saturating_sub(2);
+            let (start, end) = pick_window(choices, *index, budget);
+            if start > 0 {
+                spans.push(Span::styled("…", muted));
+            }
+            for (position, choice) in choices.iter().enumerate().take(end).skip(start) {
                 let style = if position == *index {
-                    Style::default()
-                        .fg(theme.core.text)
-                        .bg(theme.prompt.selected_bg)
-                        .add_modifier(Modifier::BOLD)
+                    selected_style
                 } else {
-                    Style::default().fg(theme.core.muted)
+                    muted
                 };
-                spans.push(Span::styled(format!(" {choice} "), style));
+                let label = if position == *index && UnicodeWidthStr::width(choice.as_str()) + 2 > budget {
+                    format!(" {} ", truncate_to_width(choice, budget.saturating_sub(2)))
+                } else {
+                    format!(" {choice} ")
+                };
+                spans.push(Span::styled(label, style));
+            }
+            if end < choices.len() {
+                spans.push(Span::styled("…", muted));
+            }
+            let mut second = vec![Span::styled(i18n::ui(lang, UiKey::SettingsHintPickKeys), muted)];
+            if overlay.is_theme_pick() {
+                second.push(Span::raw("  "));
+                for color in [
+                    theme.core.accent,
+                    theme.core.text,
+                    theme.core.muted,
+                    theme.core.success,
+                    theme.core.warning,
+                    theme.core.error,
+                ] {
+                    second.push(Span::styled("██", Style::default().fg(color)));
+                    second.push(Span::raw(" "));
+                }
             }
             frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(spans),
-                    Line::from(Span::styled(
-                        i18n::ui(lang, UiKey::SettingsHintPickKeys),
-                        Style::default().fg(theme.core.muted),
-                    )),
-                ]),
+                Paragraph::new(vec![Line::from(spans), Line::from(second)]),
                 footer_area,
             );
         }
@@ -334,6 +358,58 @@ pub fn draw(
         }
     }
     cursor
+}
+
+/// The range of pick choices around `selected` that fits `budget` columns.
+fn pick_window(choices: &[String], selected: usize, budget: usize) -> (usize, usize) {
+    if choices.is_empty() {
+        return (0, 0);
+    }
+    let selected = selected.min(choices.len() - 1);
+    let mut start = selected;
+    let mut end = selected + 1;
+    let mut used = UnicodeWidthStr::width(choices[selected].as_str()) + 2;
+    while start > 0 {
+        let width = UnicodeWidthStr::width(choices[start - 1].as_str()) + 2;
+        if used + width > budget {
+            break;
+        }
+        start -= 1;
+        used += width;
+    }
+    while end < choices.len() {
+        let width = UnicodeWidthStr::width(choices[end].as_str()) + 2;
+        if used + width > budget {
+            break;
+        }
+        end += 1;
+        used += width;
+    }
+    (start, end)
+}
+
+/// `text` cut to at most `width` columns, with an ellipsis when it did not fit.
+fn truncate_to_width(text: &str, width: usize) -> String {
+    if UnicodeWidthStr::width(text) <= width {
+        return text.to_string();
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for character in text.chars() {
+        let Some(cell) = UnicodeWidthChar::width(character) else {
+            continue;
+        };
+        if used + cell + 1 > width {
+            break;
+        }
+        out.push(character);
+        used += cell;
+    }
+    out.push('…');
+    out
 }
 
 fn display_value<'a>(row: &'a Row, _lang: Language, detected: Language) -> Cow<'a, str> {

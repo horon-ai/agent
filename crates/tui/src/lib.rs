@@ -542,12 +542,61 @@ pub(crate) fn apply_settings(app: &mut App, settings: &settings::Settings, theme
     }
     timezone::sync_from_settings(settings);
     app.refresh_settings(settings);
+    apply_theme_display(app, settings, themes);
+}
+
+/// Apply the loaded theme and glyphs to the renderer.
+fn apply_theme_display(app: &mut App, settings: &settings::Settings, themes: &ThemeLoader) {
     // Apply the palette to a copy so reloading can restore the theme exactly.
     app.theme = changes::apply(themes.theme(), ChangePalette::from_settings(settings));
     app.symbols = *themes.symbols();
     let mut status_symbols = app.symbols;
     statusline::apply_appearance(settings, &mut app.theme, &mut status_symbols);
     app.status_separator = Some(status_symbols.separator);
+}
+
+/// Apply or undo a display-only preview from the settings screen.
+///
+/// Previewing never writes a settings file: a pick-list move recolours the
+/// screen only, and `esc` or closing the screen restores the saved value.
+pub(crate) fn flush_setting_preview(app: &mut App, reloader: &settings::Reloader, themes: &mut ThemeLoader) {
+    let Some(preview) = app.take_setting_preview() else {
+        return;
+    };
+    match preview {
+        crate::app::PreviewChange::Apply(change) => {
+            if change.id != "theme" {
+                return;
+            }
+            let crate::settings::SettingValue::Str(name) = &change.value else {
+                return;
+            };
+            let settings = reloader.settings();
+            let preset = match settings.provenance("symbols") {
+                Some(settings::Provenance::Default) | None => None,
+                Some(_) => settings.text("symbols").and_then(crate::theme::SymbolPreset::parse),
+            };
+            let warnings = themes.apply_choice(name, preset);
+            apply_theme_display(app, reloader.settings(), themes);
+            app.set_previewing(true);
+            if warnings.is_empty() {
+                if let Some(overlay) = app.overlay.as_mut() {
+                    overlay.clear_notice();
+                }
+            } else {
+                let text = format!("theme: {}", warnings.join("; "));
+                if let Some(overlay) = app.overlay.as_mut() {
+                    overlay.notice(text);
+                } else {
+                    app.warn(text);
+                }
+            }
+        }
+        crate::app::PreviewChange::Restore => {
+            apply_settings(app, reloader.settings(), themes);
+            app.set_previewing(false);
+        }
+    }
 }
 
 /// Write the change the settings screen confirmed, then re-apply it.
@@ -566,6 +615,7 @@ pub(crate) fn flush_setting_change(app: &mut App, reloader: &mut settings::Reloa
             app.banner = None;
             let settings = reloader.settings().clone();
             apply_settings(app, &settings, themes);
+            app.set_previewing(false);
             let path = reloader.sources().global.display().to_string();
             let notice = i18n::ui(app.language, i18n::UiKey::SettingsSavedNotice)
                 .replace("{id}", change.id)
@@ -580,7 +630,8 @@ pub(crate) fn flush_setting_change(app: &mut App, reloader: &mut settings::Reloa
                 .replace("{error}", &error);
             app.banner = Some(notice);
             let current = reloader.settings().clone();
-            app.refresh_settings(&current);
+            apply_settings(app, &current, themes);
+            app.set_previewing(false);
         }
     }
 }
@@ -744,12 +795,14 @@ where
                     }
                 }
                 flush_setting_change(app, reloader, themes);
+                flush_setting_preview(app, reloader, themes);
             }
             // One paste is one edit of the draft and never a submission: a
             // pasted newline must not send a message the user is still writing.
             Ok(crossterm::event::Event::Paste(text)) => {
                 app.on_paste(&text);
                 flush_setting_change(app, reloader, themes);
+                flush_setting_preview(app, reloader, themes);
             }
             // The wheel and a click in the draft are acted on, and only while
             // the setting holds the capture that makes the terminal report

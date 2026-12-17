@@ -5,6 +5,15 @@ use super::{Action, App};
 use crate::overlays::settings::{SettingChange, SettingsOverlay};
 use crate::settings::{DaemonSettings, Motion, Settings};
 
+/// A display-only theme preview requested by the settings screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PreviewChange {
+    /// Draw this value without saving it.
+    Apply(SettingChange),
+    /// Put the saved value back on screen.
+    Restore,
+}
+
 impl App {
     /// Show the settings screen, seeded from the settings in force.
     ///
@@ -39,6 +48,16 @@ impl App {
     /// Take the change the settings screen confirmed, for the caller to write.
     pub fn take_setting_change(&mut self) -> Option<SettingChange> {
         self.pending_change.take()
+    }
+
+    /// Take the preview the settings screen asked for, for the caller to apply.
+    pub(crate) fn take_setting_preview(&mut self) -> Option<PreviewChange> {
+        self.pending_preview.take()
+    }
+
+    /// Remember whether a preview theme is currently drawn.
+    pub(crate) fn set_previewing(&mut self, active: bool) {
+        self.previewing = active;
     }
 
     /// Replace the settings snapshot the screen draws, keeping the selection.

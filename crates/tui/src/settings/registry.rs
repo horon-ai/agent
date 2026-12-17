@@ -158,7 +158,7 @@ pub const REGISTRY: &[SettingSpec] = &[
             tab: "Appearance",
             group: "Theme",
             label: "Theme",
-            description: "Colour theme: dark, light, or a file in $HORON_HOME/themes.",
+            description: "Colour theme: a built-in theme or a file in $HORON_HOME/themes; /settings previews each choice live.",
         },
     },
     SettingSpec {

@@ -4,6 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::{Action, App};
+use crate::app::PreviewChange;
 use crate::keys::{self, Key};
 use crate::overlays::picker::Kind;
 use crate::overlays::settings::{Outcome, SettingChange};
@@ -119,8 +120,26 @@ impl App {
             let outcome = overlay.on_key(key);
             match outcome {
                 Outcome::Handled => self.overlay = Some(overlay),
-                Outcome::Closed => self.pending_change = None,
+                Outcome::Closed => {
+                    self.pending_change = None;
+                    if self.previewing {
+                        self.pending_preview = Some(PreviewChange::Restore);
+                    }
+                }
+                Outcome::Preview(change) => {
+                    self.pending_change = None;
+                    self.pending_preview = Some(PreviewChange::Apply(change));
+                    self.overlay = Some(overlay);
+                    return None;
+                }
+                Outcome::PreviewCancel => {
+                    self.pending_preview = Some(PreviewChange::Restore);
+                    self.overlay = Some(overlay);
+                    return None;
+                }
                 Outcome::Change(change) => {
+                    self.pending_preview = None;
+                    self.previewing = false;
                     let sync_action = if change.id == "timezone"
                         && let crate::settings::SettingValue::Str(raw) = &change.value
                     {
