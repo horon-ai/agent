@@ -227,7 +227,7 @@ context_window = 200000
 }
 ```
 
-파일 이름을 테마 이름에 맞추고(`name = "mine"`이면 `themes/mine.json`) `theme = "mine"`으로 고른다. 내장 이름 `dark`와 `light`를 먼저 찾으므로 사용자 파일이 그 둘을 가릴 수 없다. 테마의 `symbols.preset`은 기본값 위 계층이 `symbols`를 정하지 않았을 때 적용되고, 세 프리셋은 `unicode`, `nerd`(Nerd Font 사설 영역 글리프), `ascii`다.
+파일 이름을 테마 이름에 맞추고(`name = "mine"`이면 `themes/mine.json`) `theme = "mine"`으로 고른다. 내장 테마는 `dark`, `light`, `dracula`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, `minimal`, `cyberpunk`, `ocean`, `retro`, `claude-code`, `gemini-cli`, `codex`다. 내장 테마를 먼저 찾으므로 사용자 파일이 내장 이름을 가릴 수 없다. 테마의 `symbols.preset`은 기본값 위 계층이 `symbols`를 정하지 않았을 때 적용되고, 세 프리셋은 `unicode`, `nerd`(Nerd Font 사설 영역 글리프), `ascii`다.
 
 ### 키 배치: `keybindings.toml`
 
@@ -687,6 +687,8 @@ harness commands:
 `/settings`는 설정 레지스트리에서 생성된다. 키마다 행 하나를 Appearance, Status line, Editor, Transcript 탭으로 묶고, 레지스트리가 선언한 이름표와 설명을 쓴다. 행마다 값이 온 계층도 함께 보여 준다.
 
 항목에서 `F1`을 누르면 정확한 키, 현재 값, 값의 출처를 볼 수 있다. 클라이언트 설정은 기본값, 허용하는 입력, 환경 변수(있는 경우), 변경 저장 위치도 보여 준다. ↑/↓, Page Up/Down, Home/End로 스크롤하고 `Esc`로 변경 없이 돌아간다. Daemon 탭에서는 데몬이 보고한 키, 값, 출처만 표시한다. 검색은 레지스트리의 탭·그룹 이름, 환경 변수, 선택 항목도 찾는다.
+
+`Theme` 행의 고르기 목록은 모든 내장 테마와 `$HORON_HOME/themes`의 사용자 파일을 보여 준다. 선택을 옮기면 그 테마를 `tui.toml`에 쓰지 않고 화면에 실시간 미리보기로 적용하고, 색 견본 줄이 강조된 팔레트를 보여 준다. `enter`로 확정해 저장하고, `esc`나 화면 닫기로 저장된 테마를 되돌린다. 고르기 목록은 선택 항목 주변만 페이징해 긴 목록도 패널 안에 머문다.
 
 `Daemon` 탭은 레지스트리에서 만들지 않는다. 이 클라이언트가 읽기만 하는 데몬 값들을 데몬이 하네스 API의 `get_effective_settings`로 보고한 대로 나열한다. 행마다 이름표, 유효 값, 값이 온 곳(`daemon default`, `cli <FLAG>`, `env <NAME>`, 설정 파일 경로)을 보여 준다. 이 탭에서는 아무것도 편집할 수 없고 `enter`도 아무것도 바꾸지 않는다. 그 값들은 데몬이 소유하기 때문이다. `r`을 누르면 다시 읽는다. 화면을 열 때 한 번 요청하고, 답이 오기 전까지는 `reading the daemon settings`를 보여 준다. 이 요청을 모르는 데몬이나 브리지에는 값을 받을 수 없다는 안내를 띄우고 나머지 로컬 탭은 그대로 동작한다. 읽기가 실패하면 그 문장에 머물지 않고, 설정을 읽지 못했다고 알리며 이유는 하단에 남긴다.
 

@@ -7,13 +7,13 @@
 | File | Purpose |
 | --- | --- |
 | `<home>/tui.toml` | Settings (`language`, `timezone`, `theme`, `symbols`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
-| `<home>/themes/<name>.json` | Colour themes |
+| `<home>/themes/<name>.json` | Colour themes. Built-ins are `dark`, `light`, `dracula`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, `minimal`, `cyberpunk`, `ocean`, `retro`, `claude-code`, `gemini-cli`, `codex`; a user file cannot shadow a built-in name |
 | `<home>/keybindings.toml` | Remapped keys |
 | `<home>/commands/<name>.md`, `<cwd>/.horon/commands/<name>.md` | Your own slash commands (`$1`..`$9`, `$ARGUMENTS`) |
 
 ## Client and daemon settings
 
-Use `/settings` to change the terminal client's preferences. In its list, `/` searches settings by name, pane, and metadata; `F1` opens details for the selected setting. Client settings belong to `tui.toml`.
+Use `/settings` to change the terminal client's preferences. In its list, `/` searches settings by name, pane, and metadata; `F1` opens details for the selected setting. On the `Theme` row, move through the pick list to preview each theme live without saving; `enter` saves it and `esc` or closing the screen restores the saved theme. Client settings belong to `tui.toml`.
 
 The **Memory** tab is different: the daemon saves supported memory settings in `config.toml`, not in `tui.toml`. It exposes backend selection and grouped backend controls; choose a setting with Enter, edit it, then press Enter to save. An environment override can remain effective after a save, so check the effective value and its source. The **Daemon** tab shows effective values but does not edit them; press `r` to refresh it. See [configuration.md](configuration.md).
 
