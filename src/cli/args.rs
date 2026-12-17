@@ -30,6 +30,8 @@ pub(crate) use skills::SkillsCommand;
 mod run_options;
 mod session_cache;
 pub(crate) use run_options::RunModelOverrides;
+mod agents;
+pub(crate) use agents::{AgentsArgs, AgentsCommand};
 mod images;
 pub(crate) use images::ImagesArgs;
 mod volume;
@@ -574,8 +576,8 @@ pub(crate) enum Command {
         action: ApprovalsCommand,
     },
 
-    /// Inspect named agent definitions without starting a session
-    Agents,
+    /// Inspect and manage named agent definitions without starting a session
+    Agents(AgentsArgs),
 
     /// Estimate tokens in UTF-8 text without contacting a model provider
     #[command(alias = "toks")]
