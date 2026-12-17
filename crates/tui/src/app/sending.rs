@@ -48,8 +48,10 @@ impl App {
     /// text the bridge reports; the fallback keeps a stray refusal from
     /// retracting nothing.
     fn take_in_flight(&mut self, text: &str) -> String {
+        // The bridge hands back what it sent: the message with each image
+        // anchor written as its marker.
         match self.in_flight.take() {
-            Some(message) if message.text == text => message.display,
+            Some(message) if crate::anchor::markers(&message.text) == text => message.display,
             Some(message) => {
                 self.in_flight = Some(message);
                 text.to_string()
@@ -339,7 +341,20 @@ impl App {
         if let Some(action) = self.queue_shorthand(text) {
             return action;
         }
-        match self.commands.resolve(text) {
+        let resolved = self.commands.resolve(text);
+        // An image goes to the model with a message; a command has nowhere to
+        // put one, so the line comes back with its chips rather than losing them.
+        if crate::anchor::contains(text)
+            && !matches!(
+                resolved,
+                Invocation::Message(_) | Invocation::Expanded { .. } | Invocation::Error(_)
+            )
+        {
+            self.keep_text(text);
+            self.warn("an attached image is sent with a message, not with a command; take it out of the command line");
+            return None;
+        }
+        match resolved {
             Invocation::Message(message) => self.send_or_queue(message, None),
             // A command file sends the body it expands to, while the line the
             // user typed stays in the transcript as the message they sent.

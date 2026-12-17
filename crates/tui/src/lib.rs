@@ -76,6 +76,10 @@ mod work_notes;
 mod wrap;
 
 #[cfg(test)]
+#[path = "attach_flow_tests.rs"]
+mod attach_flow_tests;
+
+#[cfg(test)]
 #[path = "streaming_tests.rs"]
 mod streaming_tests;
 
@@ -819,15 +823,12 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // the transcript's expense: three rows of conversation stay readable on a
     // short terminal, and a taller draft scrolls inside its own pane.
     let marker_width = symbols.prompt_marker_width();
-    // Every row spends the marker and the gap after it. The draft's image
-    // blocks sit after that on its first line only, as spans ahead of the text,
-    // cut to half the row so the line keeps room for the text; a skill block is
-    // drawn inside the text, where its address sits.
+    // Every row spends the marker and the gap after it. An attachment chip and
+    // a skill block are drawn inside the text, where each sits; the band of
+    // attachment cards sits above the status line while the draft holds one.
     let lead_width = marker_width.saturating_add(1);
     let text_width = frame.area().width.saturating_sub(lead_width);
-    let chips = app.attachments.chip_spans(text_width / 2);
-    let first_lead = crate::attachments::Attachments::cells(&chips);
-    let panel_rows = app.attachments.panel_rows();
+    let panel_rows = app.attachments.band_rows(app.input.numbers(), frame.area().width);
     // Messages steered into the running turn wait in the dock beside the
     // follow-ups, labelled apart, until the turn reads them.
     let steering: Vec<app::Message> = app.steering_messages().into_iter().cloned().collect();
@@ -884,7 +885,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         .height
         .saturating_sub(reserved.saturating_add(MIN_TRANSCRIPT_ROWS))
         .clamp(1, MAX_INPUT_ROWS);
-    let view = app.input.view(text_width, input_rows, first_lead);
+    let view = app.input.view(text_width, input_rows);
     let mut constraints = [Constraint::Length(0); 11];
     let mut len = 0usize;
     for (present, constraint) in [
@@ -965,7 +966,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     if panel_rows > 0 {
         frame.render_widget(
-            Paragraph::new(app.attachments.panel_lines(areas[index].width)),
+            Paragraph::new(app.attachments.band_lines(app.input.numbers(), areas[index].width)),
             areas[index],
         );
         index += 1;
@@ -1026,22 +1027,20 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             x: input_area.x,
             y: input_area.y,
             lead: lead_width,
-            first_lead,
         },
         &view,
     );
-    // One row per visible line of the draft, the image blocks on its first
-    // line and each skill block where its address sits. The ghost suffix was
-    // checked against the exact draft before this frame, so what is drawn is
-    // a suffix of the text already on screen.
+    // One row per visible line of the draft, each attachment chip and skill
+    // block where it sits. The ghost suffix was checked against the exact
+    // draft before this frame, so what is drawn is a suffix of the text
+    // already on screen.
     app.skill_blocks.refresh(&app.input, &app.commands, &view);
     let marker = dock::prompt_marker(symbols.prompt_marker);
     let look = dock::DraftLook {
         marker: &marker,
         lead: lead_width,
         text_width,
-        chips: &chips,
-        first_lead,
+        numbers: app.input.numbers(),
         ghost: app.ghost_suffix(),
         skills: app.skill_blocks.ranges(),
     };
@@ -1075,16 +1074,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             }
         }
         None => {
-            let blocks = if view.first_line + view.cursor_row == 0 {
-                first_lead
-            } else {
-                0
-            };
-            let mut cursor_x = input_area
-                .x
-                .saturating_add(lead_width)
-                .saturating_add(blocks)
-                .saturating_add(view.cursor_cell);
+            let mut cursor_x = input_area.x.saturating_add(lead_width).saturating_add(view.cursor_cell);
             if input_area.width > 0 {
                 // The caret never paints past the pane, and the terminal cannot
                 // place it at the cell after the last column.

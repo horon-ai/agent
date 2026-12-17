@@ -319,21 +319,24 @@ impl App {
                     self.input.newline();
                     return None;
                 }
-                // The blocks the draft carries are written into the line: every
-                // skill address moves to its start and each image becomes its
-                // marker.
-                let text = self.compose_draft(typed);
+                // Every skill address moves to the start of the line; the
+                // attachment chips stay where they were put.
+                let line = self.compose_draft(typed);
                 // An empty `enter` during a turn with something queued stops the
                 // turn and delivers the queue now, as oh-my-pi's does; with
                 // nothing queued it does nothing.
-                if text.trim().is_empty() {
+                if line.trim().is_empty() {
                     return self.deliver_queue_now();
                 }
-                // The draft is remembered before it is resolved: a slash line
-                // that turns out to be an error is still a line the user typed.
-                self.history.record(&text);
+                // The draft is remembered before it is resolved, with its chips:
+                // a slash line that turns out to be an error is still a line the
+                // user typed, and `up` brings each attachment back with it.
+                self.history.record(&line);
                 // The candidates belonged to the token that was just sent.
                 self.path_cycle = None;
+                // A long paste is written out here, so commands read its text;
+                // an image stays an anchor until the message leaves the client.
+                let text = self.attachments.expand_texts(&line).into_owned();
                 return self.submit(&text);
             }
             Some(keys::ids::EDITOR_COMPLETE) => {
@@ -369,12 +372,13 @@ impl App {
             }
             Some(keys::ids::APP_FOLLOW_UP) => {
                 let typed = self.input.take();
-                let text = self.compose_draft(typed);
-                if text.trim().is_empty() {
+                let line = self.compose_draft(typed);
+                if line.trim().is_empty() {
                     return None;
                 }
-                self.history.record(&text);
+                self.history.record(&line);
                 self.path_cycle = None;
+                let text = self.attachments.expand_texts(&line).into_owned();
                 return self.submit_follow_up(&text);
             }
             Some(keys::ids::APP_DEQUEUE) => return self.dequeue(),
@@ -459,13 +463,9 @@ impl App {
             // with the entry the walk started from.
             Some(keys::ids::EDITOR_BACKSPACE) => {
                 self.history.reset();
-                // At the start of the draft the key takes the last image block
-                // off instead: those blocks sit before the first character. A
-                // skill block sits in the text, and the caret right after one
-                // takes the whole address off.
-                if self.input.cursor() == 0 && self.attachments.pop() {
-                    return None;
-                }
+                // A skill block sits in the text, and the caret right after one
+                // takes the whole address off; an attachment chip is one
+                // character of the draft, which the editor takes whole.
                 if self.remove_skill_before_caret() {
                     return None;
                 }
@@ -510,6 +510,9 @@ impl App {
             }
         }
         match key.code {
+            // A key that would type an anchor's character is ignored: only an
+            // attachment the client stored may be one.
+            KeyCode::Char(character) if crate::anchor::is_reserved(character) => {}
             // An Alt chord is a shortcut, not text. A macOS terminal sends
             // Option-← and Option-→ as `alt+b` and `alt+f`, and an unbound one
             // would otherwise type its letter into the draft. A character the
@@ -542,11 +545,20 @@ impl App {
             return;
         }
         self.history.reset();
-        // A file dropped onto the terminal arrives as its path, and a paste of
-        // a clipboard that holds only an image arrives empty: both become an
-        // image block rather than text.
-        if let Some(path) = crate::attachments::image_path(text) {
-            self.attach_image(crate::attachments::read_image_file(&path));
+        // Files dropped onto the terminal arrive as their paths, and a paste of
+        // a clipboard that holds only an image arrives empty: each image
+        // becomes a chip at the caret rather than text. A path that cannot be
+        // read stays as text, so the drop loses nothing.
+        if let Some(paths) = crate::attachments::image_paths(text) {
+            for path in paths {
+                match crate::attachments::read_image_file(&path) {
+                    Ok(image) => self.attach_image(Ok(image)),
+                    Err(message) => {
+                        self.warn(format!("image: {message}"));
+                        self.input.insert_text(&format!("{} ", path.display()));
+                    }
+                }
+            }
             return;
         }
         if text.is_empty() {
@@ -555,7 +567,19 @@ impl App {
             }
             return;
         }
-        self.input.insert_text(text);
+        let text = crate::anchor::strip(text);
+        // A paste longer than ten lines or a thousand characters becomes one
+        // `📄` chip, whose text the send puts back in its place, as in omp.
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if crate::attachments::collapses(&text) {
+            let kept: String = text
+                .chars()
+                .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+                .collect();
+            self.attach_text(kept);
+            return;
+        }
+        self.input.insert_text(&text);
     }
 
     /// Move the transcript view for one of the scroll actions.

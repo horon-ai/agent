@@ -35,7 +35,10 @@ impl App {
             return;
         };
         let started = Instant::now();
-        let suffix = crate::suggestions::local_suffix(&text, history.drafts());
+        // A suffix that carries an attachment is not offered: the ghost is drawn
+        // as plain text, and the chip it would restore belongs to another draft.
+        let suffix =
+            crate::suggestions::local_suffix(&text, history.drafts()).filter(|suffix| !crate::anchor::contains(suffix));
         let elapsed = started.elapsed();
         if let Some(suffix) = suffix {
             suggestions.finish(&request, &suffix, elapsed);

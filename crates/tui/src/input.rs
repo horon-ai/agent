@@ -49,9 +49,6 @@ pub struct Placement {
     /// The cells every row spends before its text: the prompt marker and the
     /// gap after it.
     pub lead: u16,
-    /// The cells the draft's first line spends after the lead, before its
-    /// text: the blocks the draft carries.
-    pub first_lead: u16,
 }
 
 /// The pane and row starts a frame drew the draft with.
@@ -479,13 +476,9 @@ impl Input {
     /// The pane follows the caret: once the draft is taller than the pane, the
     /// caret's line is the last one drawn, and the rows above it are the lines
     /// that lead to it. `max_rows` is at least one even when the caller passes
-    /// zero, since the draft always shows one row.
-    ///
-    /// `first_lead` is the room the draft's first line gives up before its
-    /// text, for the blocks drawn there: only that line is narrower, and every
-    /// other line keeps the whole width. The caret's cell is counted from the
-    /// start of its row's text, after those blocks.
-    pub fn view(&self, width: u16, max_rows: u16, first_lead: u16) -> View {
+    /// zero, since the draft always shows one row. The caret's cell is counted
+    /// from the start of its row's text.
+    pub fn view(&self, width: u16, max_rows: u16) -> View {
         let room = usize::from(max_rows.max(1));
         let cursor_line = self.line_of_cursor();
         let first = cursor_line.saturating_sub(room - 1);
@@ -497,12 +490,7 @@ impl Input {
             let caret = line == cursor_line;
             let boundaries = self.boundaries(line);
             let offset = caret.then(|| self.cursor - boundaries.line_start);
-            let line_width = if line == 0 {
-                width.saturating_sub(first_lead)
-            } else {
-                width
-            };
-            let (text, cell, start) = Self::row(&boundaries, offset, line_width);
+            let (text, cell, start) = Self::row(&boundaries, offset, width);
             if caret {
                 cursor_row = row;
                 cursor_cell = cell;
@@ -566,12 +554,7 @@ impl Input {
         // came from the frame that drew it, and a cell inside a cluster rounds
         // to that cluster's start.
         let start = start.clamp(self.line_start(line), end);
-        let lead = if line == 0 {
-            drawn.placement.lead.saturating_add(drawn.placement.first_lead)
-        } else {
-            drawn.placement.lead
-        };
-        let cell = column.saturating_sub(drawn.placement.x.saturating_add(lead));
+        let cell = column.saturating_sub(drawn.placement.x.saturating_add(drawn.placement.lead));
         self.cursor = self.column_at(start, end, cell);
         true
     }

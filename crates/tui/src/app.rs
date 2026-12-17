@@ -361,7 +361,8 @@ pub struct App {
     pub motion_frame: usize,
     /// The slash command popup: the commands the draft offers, and its row.
     pub slash: crate::help::SlashPopup,
-    /// The images the draft carries as blocks.
+    /// Every image and long paste this client attached, which the draft's
+    /// anchors name.
     pub attachments: crate::attachments::Attachments,
     /// The skill blocks of the draft lines the last frame showed.
     pub(crate) skill_blocks: crate::dock::SkillBlocks,

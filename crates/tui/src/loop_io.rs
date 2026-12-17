@@ -270,14 +270,15 @@ pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Co
 /// Send one user action to the bridge thread.
 pub(crate) fn dispatch(app: &mut App, commands: &std::sync::mpsc::Sender<Command>, action: Action) {
     let command = match action {
+        // The message leaves the client here: each image anchor becomes the
+        // `[Image #k]` marker where it sat, and the images follow in that order.
         Action::Send(text) => {
-            let images = app.attachments.images_for(&text);
+            let (text, images) = app.attachments.outgoing(&text);
             Command::Text(text, images)
         }
-        // A steered message keeps its images: the markers in the text name
-        // them exactly as in a send.
+        // A steered message keeps its images exactly as a send does.
         Action::Steer { id, text, session_id } => {
-            let images = app.attachments.images_for(&text);
+            let (text, images) = app.attachments.outgoing(&text);
             Command::Steer {
                 session_id,
                 id,
@@ -422,9 +423,13 @@ where
             return None;
         }
     };
+    // The editor sees each image as its `[Image #N]` marker and a pasted text
+    // as its text; a marker it gives back for one of those images is that
+    // image's chip again.
     let draft = app.input.text();
+    let shown = app.attachments.to_editor(&draft).into_owned();
     let handed = with_terminal(terminal, app, title, mouse_captured, || {
-        crate::editor::edit(&draft, &program)
+        crate::editor::edit(&shown, &program)
     });
     let outcome = match handed {
         Ok(outcome) => outcome,
@@ -436,7 +441,7 @@ where
     match outcome {
         Ok(text) => {
             app.history.reset();
-            app.input.set_text(&text);
+            app.input.set_text(&app.attachments.from_editor(&text, &draft));
             app.sync_slash();
         }
         Err(problem) => app.warn(format!("editor: {problem}")),

@@ -54,10 +54,9 @@ pub(crate) struct DraftLook<'a> {
     pub lead: u16,
     /// The cells a row has for its text after the lead.
     pub text_width: u16,
-    /// The draft's image blocks, drawn before the text of its first line.
-    pub chips: &'a [Span<'static>],
-    /// The cells the image blocks take.
-    pub first_lead: u16,
+    /// The numbers of the draft's attachments, which their chips are drawn
+    /// with where each sits.
+    pub numbers: &'a crate::anchor::Numbers,
     /// The suggested rest of the draft, drawn after the caret.
     pub ghost: Option<&'a str>,
     /// The draft's skill blocks: the character ranges of the listed skill
@@ -122,10 +121,9 @@ const LEAD_SPACES: &str = "                                ";
 
 /// One row per visible line of the draft.
 ///
-/// Only the first row carries the prompt marker, and only the draft's first
-/// line carries the image blocks, as spans ahead of its text: every other row
-/// is padded past the marker, so the text lines up under itself and not under
-/// the blocks. A skill block is drawn where its address sits in the text.
+/// Only the first row carries the prompt marker: every other row is padded
+/// past it, so the text lines up under itself. An attachment chip and a skill
+/// block are drawn where each sits in the text.
 pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>, theme: &Theme) -> Vec<Line<'a>> {
     let lead_len = usize::from(look.lead);
     let mut long_padding: Option<String> = None;
@@ -133,8 +131,7 @@ pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>
         .iter()
         .enumerate()
         .map(|(row, text)| {
-            let blocks = view.first_line + row == 0;
-            let cap = 2 + if blocks { look.chips.len() } else { 0 } + usize::from(look.ghost.is_some());
+            let cap = 2 + usize::from(look.ghost.is_some());
             let mut spans = Vec::with_capacity(cap);
             if row == 0 {
                 spans.push(Span::styled(look.marker, Style::default().fg(theme.core.accent)));
@@ -144,21 +141,13 @@ pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>
                 let pad = long_padding.get_or_insert_with(|| " ".repeat(lead_len));
                 spans.push(Span::raw(pad.clone()));
             }
-            if blocks {
-                spans.extend(look.chips.iter().cloned());
-            }
             let plain = Style::default().fg(theme.prompt.prompt_text);
             let start = view.row_starts.get(row).copied().unwrap_or(0);
-            push_row_text(&mut spans, text, start, look.skills, plain);
+            push_row_text(&mut spans, text, start, look, plain);
             if row == view.cursor_row
                 && let Some(ghost) = look.ghost
             {
-                let width = if blocks {
-                    look.text_width.saturating_sub(look.first_lead)
-                } else {
-                    look.text_width
-                };
-                let room = width.saturating_sub(crate::input::text_cells(text));
+                let room = look.text_width.saturating_sub(look.numbers.text_cells(text));
                 let tail = crate::input::clip_cells_str(ghost, room);
                 if !tail.is_empty() {
                     spans.push(Span::styled(tail, Style::default().fg(theme.core.muted)));
@@ -169,13 +158,16 @@ pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>
         .collect()
 }
 
-/// The text of one draft row, with every skill block on it drawn as a block.
+/// The text of one draft row, with every skill block on it drawn as a block
+/// and every attachment as its chip.
 ///
 /// A block keeps the cells of the address it stands for, so the caret, a click
 /// and the wrap of the row read the same cells the text takes: the address is
 /// drawn in the skill colour, its `/` as `✦`. A block cut by the row's left
-/// edge keeps the characters that are in view.
-fn push_row_text<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, start: usize, skills: &[Range<usize>], plain: Style) {
+/// edge keeps the characters that are in view. A chip takes the cells the
+/// editor measured it as, so the same holds for it.
+fn push_row_text<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, start: usize, look: &DraftLook<'_>, plain: Style) {
+    let skills = look.skills;
     let length = text.chars().count();
     let end = start + length;
     let mut shown = skills
@@ -183,7 +175,7 @@ fn push_row_text<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, start: usize, ski
         .filter(|range| range.start < end && range.end > start)
         .peekable();
     if shown.peek().is_none() {
-        spans.push(Span::styled(text, plain));
+        push_with_chips(spans, text, plain, look.numbers);
         return;
     }
     let block = Style::default()
@@ -195,7 +187,7 @@ fn push_row_text<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, start: usize, ski
         let from = range.start.max(start) - start;
         let to = range.end.min(end) - start;
         if from > done {
-            spans.push(Span::styled(&text[byte(done)..byte(from)], plain));
+            push_with_chips(spans, &text[byte(done)..byte(from)], plain, look.numbers);
         }
         let mut body = byte(from);
         if range.start >= start && text[body..].starts_with('/') {
@@ -208,7 +200,32 @@ fn push_row_text<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, start: usize, ski
         done = to;
     }
     if done < length {
-        spans.push(Span::styled(&text[byte(done)..], plain));
+        push_with_chips(spans, &text[byte(done)..], plain, look.numbers);
+    }
+}
+
+/// `text` in `style`, with each attachment anchor in it drawn as its chip:
+/// `📷 #N` or `📄 #N` in the attachment's colour, as omp draws it.
+fn push_with_chips<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, style: Style, numbers: &crate::anchor::Numbers) {
+    let mut rest = text;
+    while let Some((at, anchor)) = rest
+        .char_indices()
+        .find(|(_, character)| numbers.number(*character).is_some())
+    {
+        if at > 0 {
+            spans.push(Span::styled(&rest[..at], style));
+        }
+        if let Some((kind, number)) = numbers.number(anchor) {
+            let chip = Style::default()
+                .fg(crate::anchor::color(kind, number))
+                .add_modifier(Modifier::BOLD);
+            spans.push(Span::styled(crate::anchor::label(kind, number), chip));
+        }
+        rest = &rest[at + anchor.len_utf8()..];
+    }
+    // An empty row still draws one empty span.
+    if !rest.is_empty() || text.is_empty() {
+        spans.push(Span::styled(rest, style));
     }
 }
 
@@ -390,15 +407,14 @@ mod tests {
     /// The draft's rows as `(text, is block)` runs after the marker.
     fn drawn(input: &Input, registry: &Registry, width: u16) -> Vec<Vec<(String, bool)>> {
         let theme = Theme::default();
-        let view = input.view(width, 4, 0);
+        let view = input.view(width, 4);
         let mut blocks = SkillBlocks::default();
         blocks.refresh(input, registry, &view);
         let look = DraftLook {
             marker: "❯ ",
             lead: 2,
             text_width: width,
-            chips: &[],
-            first_lead: 0,
+            numbers: input.numbers(),
             ghost: None,
             skills: blocks.ranges(),
         };

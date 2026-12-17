@@ -80,6 +80,12 @@ pub fn strip(text: &str) -> Cow<'_, str> {
     )
 }
 
+/// Whether `character` belongs to the private-use planes anchors come from:
+/// a key that types one is ignored, so only the client makes anchors.
+pub fn is_reserved(character: char) -> bool {
+    PRIVATE_PLANES.contains(&character)
+}
+
 /// Whether `text` holds an anchor.
 pub fn contains(text: &str) -> bool {
     text.chars().any(|character| decode(character).is_some())
@@ -194,7 +200,7 @@ impl Numbers {
 
 /// `text` with each anchor written as its chip, for a one-line preview.
 pub fn labels(text: &str) -> Cow<'_, str> {
-    replace(text, |kind, number| label(kind, number))
+    replace(text, label)
 }
 
 /// `text` as a sent message reads: an image anchor becomes the `[Image #N]`

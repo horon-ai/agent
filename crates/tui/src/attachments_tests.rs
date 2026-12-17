@@ -15,72 +15,6 @@ fn text(line: &Line<'_>) -> String {
 }
 
 #[test]
-fn a_send_writes_the_skill_and_image_markers_into_the_line() {
-    let mut attachments = Attachments::default();
-    let first = attachments.add_image(Image::from_bytes(png(4, 2)).expect("image"));
-    let second = attachments.add_image(Image::from_bytes(png(2, 4)).expect("image"));
-    assert_eq!((first, second), (1, 2));
-
-    let skills = ["hyper".to_string(), "review".to_string()];
-    assert_eq!(
-        attachments.compose(&skills, "  fix this  "),
-        "/skill:hyper /skill:review [Image #1] [Image #2] fix this"
-    );
-    assert!(attachments.is_empty(), "a send empties the draft's blocks");
-    // The images outlive the draft: the queued line still names them.
-    let images = attachments.images_for("/skill:hyper [Image #1] [Image #2] fix this");
-    assert_eq!(images.len(), 2);
-    assert_eq!(images[0].0, "image/png");
-    assert_eq!(
-        base64::engine::general_purpose::STANDARD
-            .decode(&images[0].1)
-            .expect("base64"),
-        png(4, 2)
-    );
-
-    // A skill alone, and images alone.
-    assert_eq!(attachments.compose(&skills[1..], ""), "/skill:review");
-    attachments.add_image(Image::from_bytes(png(1, 1)).expect("image"));
-    assert_eq!(attachments.compose(&[], ""), "[Image #3]");
-}
-
-#[test]
-fn markers_name_each_known_image_once() {
-    let mut attachments = Attachments::default();
-    attachments.add_image(Image::from_bytes(png(1, 1)).expect("image"));
-    attachments.clear();
-    assert_eq!(attachments.images_for("[Image #1] and [Image #1] again").len(), 1);
-    assert!(attachments.images_for("[Image #9] [Image #] [Image #1x]").is_empty());
-}
-
-#[test]
-fn backspace_at_the_start_takes_the_newest_image() {
-    let mut attachments = Attachments::default();
-    attachments.add_image(Image::from_bytes(png(1, 1)).expect("image"));
-    attachments.add_image(Image::from_bytes(png(1, 1)).expect("image"));
-    assert!(attachments.pop());
-    assert_eq!(attachments.draft_images(), &[1]);
-    assert!(attachments.pop());
-    assert!(attachments.is_empty());
-    assert!(!attachments.pop(), "an empty draft has nothing to take");
-}
-
-#[test]
-fn blocks_are_drawn_before_the_draft_and_cut_to_the_room_given() {
-    let mut attachments = Attachments::default();
-    attachments.add_image(Image::from_bytes(png(1, 1)).expect("image"));
-    let drawn = |room: u16| -> (String, u16) {
-        let spans = attachments.chip_spans(room);
-        (
-            spans.iter().map(|span| span.content.as_ref()).collect(),
-            Attachments::cells(&spans),
-        )
-    };
-    assert_eq!(drawn(u16::MAX), ("📷 #1 ".to_string(), 6));
-    assert_eq!(drawn(4), ("📷 #".to_string(), 4));
-}
-
-#[test]
 fn a_large_or_unusual_image_is_sent_as_a_png_within_the_cap() {
     let image = Image::from_bytes(png(3000, 10)).expect("image");
     assert_eq!(
@@ -94,31 +28,6 @@ fn a_large_or_unusual_image_is_sent_as_a_png_within_the_cap() {
     let decoded = image::load_from_memory(&sent).expect("decode");
     assert_eq!(decoded.width(), MAX_SIDE);
     assert!(Image::from_bytes(b"not an image".to_vec()).is_err());
-}
-
-#[test]
-fn a_dropped_file_path_is_read_as_an_image() {
-    let directory = tempfile::tempdir().expect("dir");
-    let file = directory.path().join("my shot.PNG");
-    std::fs::write(&file, png(2, 2)).expect("write");
-    let spelled = file.display().to_string();
-
-    assert_eq!(image_path(&spelled.replace(' ', "\\ ")), Some(file.clone()));
-    assert_eq!(image_path(&format!("'{spelled}'")), Some(file.clone()));
-    assert_eq!(
-        image_path(&format!("file://{}", spelled.replace(' ', "%20"))),
-        Some(file.clone())
-    );
-    assert_eq!(image_path(&format!("  \"{spelled}\"\n")), Some(file));
-
-    let text_file = directory.path().join("notes.txt");
-    std::fs::write(&text_file, "hi").expect("write");
-    assert_eq!(image_path(&text_file.display().to_string()), None);
-    assert_eq!(
-        image_path(&directory.path().join("gone.png").display().to_string()),
-        None
-    );
-    assert_eq!(image_path("look at this\nand that"), None);
 }
 
 #[test]
