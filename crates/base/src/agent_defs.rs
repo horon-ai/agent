@@ -1,4 +1,4 @@
-//! Named agent definitions for `swarm spawn` and `swarm spawn_many`.
+//! Named subagent definitions for `task`, `swarm spawn` and `swarm spawn_many`.
 //!
 //! A definition is a Markdown document whose frontmatter carries the parts of a
 //! child session a caller would otherwise restate in every prompt: the tool
@@ -19,6 +19,9 @@
 //! listing with a debug line, while a direct lookup for that file's name
 //! surfaces [`AgentDefinitionError::Unreadable`] instead of silently falling
 //! back to a lower-precedence tier.
+//!
+//! [`selection`] decides the model and effort a definition runs on, and
+//! [`store`] creates, edits, renames, deletes and resets definitions.
 
 use anyhow::Result;
 use serde::Deserialize;
@@ -26,11 +29,26 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod bundled;
+pub mod selection;
+pub mod store;
 
 /// Project-level definition directory, relative to the workspace root.
 const PROJECT_DIR: &str = ".horon/agents";
 /// User-level definition directory, relative to horon-agent's home.
 const HOME_DIR: &str = "agents";
+
+/// The subagent that runs when a caller names none, names `task`, or names one
+/// that does not exist.
+pub const DEFAULT_AGENT: &str = "default";
+/// The historical name of the role-less general worker, now an alias of
+/// [`DEFAULT_AGENT`].
+pub const TASK_ALIAS: &str = "task";
+
+/// The name a lookup resolves: `task` is the default subagent.
+pub fn canonical_name(name: &str) -> &str {
+    let name = name.trim();
+    if name == TASK_ALIAS { DEFAULT_AGENT } else { name }
+}
 
 /// Tier from which an [`AgentDefinition`] was loaded (`Project > User > Bundled`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +82,8 @@ pub struct AgentDefinition {
     /// Tool allow list for the child session. `None` leaves the child's tool
     /// surface untouched.
     pub tools: Option<Vec<String>>,
-    /// Plain model name (not a role) for the child.
+    /// Model id, or a `role:<default|plan|aux|judge>` reference resolved
+    /// through the active provider profile, for the child.
     pub model: Option<String>,
     /// Reasoning effort for the child.
     pub effort: Option<String>,
@@ -181,12 +200,7 @@ pub fn discover(working_dir: Option<&Path>) -> Vec<AgentDefinition> {
 
 /// Discover definitions from explicitly selected roots (`project > user > bundled`).
 pub fn discover_from_roots(project: Option<&Path>, home: &Path) -> Vec<AgentDefinition> {
-    discover_dirs(
-        project
-            .map(|root| (AgentDefinitionSource::Project, root.join(PROJECT_DIR)))
-            .into_iter()
-            .chain([(AgentDefinitionSource::User, home.join(HOME_DIR))]),
-    )
+    discover_dirs(root_dirs(project, home))
 }
 
 fn discover_dirs(directories: impl IntoIterator<Item = (AgentDefinitionSource, PathBuf)>) -> Vec<AgentDefinition> {
@@ -209,9 +223,62 @@ fn discover_dirs(directories: impl IntoIterator<Item = (AgentDefinitionSource, P
 /// directory and fails to parse, [`AgentDefinitionError::Unreadable`] is
 /// returned rather than silently falling back to a lower tier.
 pub fn resolve(name: &str, working_dir: Option<&Path>) -> Result<AgentDefinition, AgentDefinitionError> {
-    let name = name.trim();
+    resolve_in(name, search_dirs(working_dir))
+}
+
+/// Resolve one definition from explicitly selected roots (`project > user > bundled`).
+pub fn resolve_from_roots(
+    name: &str,
+    project: Option<&Path>,
+    home: &Path,
+) -> Result<AgentDefinition, AgentDefinitionError> {
+    resolve_in(name, root_dirs(project, home))
+}
+
+/// The definition a subagent runs as when its caller named no usable role.
+///
+/// This lookup happens without the model asking for it, so a project's
+/// `.horon/agents/default.md` counts only in a trusted workspace; otherwise the
+/// user's `default` or the built-in one runs, and an untrusted project file,
+/// readable or not, is never opened.
+pub fn resolve_fallback(working_dir: Option<&Path>) -> Result<AgentDefinition, AgentDefinitionError> {
+    let mut dirs = Vec::new();
+    if let Some(root) = trusted_project_root(working_dir) {
+        dirs.push((AgentDefinitionSource::Project, root.join(PROJECT_DIR)));
+    }
+    if let Ok(home) = crate::storage::horon_agent_dir() {
+        dirs.push((AgentDefinitionSource::User, home.join(HOME_DIR)));
+    }
+    resolve_in(DEFAULT_AGENT, dirs)
+}
+
+/// The workspace root whose project definitions may be used without a caller
+/// naming them, or listed to a model: it must hold `.horon/agents` and be
+/// trusted. The trust check runs only when that directory exists.
+pub fn trusted_project_root(working_dir: Option<&Path>) -> Option<PathBuf> {
+    let root = project_root(working_dir)?;
+    if !root.join(PROJECT_DIR).is_dir() {
+        return None;
+    }
+    let root = root.canonicalize().unwrap_or(root);
+    crate::workspace_trust::allows_shell_hooks(&root).then_some(root)
+}
+
+fn root_dirs(project: Option<&Path>, home: &Path) -> Vec<(AgentDefinitionSource, PathBuf)> {
+    project
+        .map(|root| (AgentDefinitionSource::Project, root.join(PROJECT_DIR)))
+        .into_iter()
+        .chain([(AgentDefinitionSource::User, home.join(HOME_DIR))])
+        .collect()
+}
+
+fn resolve_in(
+    name: &str,
+    dirs: Vec<(AgentDefinitionSource, PathBuf)>,
+) -> Result<AgentDefinition, AgentDefinitionError> {
+    let name = canonical_name(name);
     let mut known = Vec::new();
-    for (source, directory) in search_dirs(working_dir) {
+    for (source, directory) in dirs {
         for definition in read_dir(&directory, source) {
             if definition.name == name {
                 return Ok(definition);
@@ -242,9 +309,8 @@ pub fn resolve(name: &str, working_dir: Option<&Path>) -> Result<AgentDefinition
     })
 }
 
-fn search_dirs(working_dir: Option<&Path>) -> Vec<(AgentDefinitionSource, PathBuf)> {
-    let mut dirs = Vec::new();
-    let project_root = working_dir
+fn project_root(working_dir: Option<&Path>) -> Option<PathBuf> {
+    working_dir
         .map(Path::to_path_buf)
         .or_else(|| match std::env::current_dir() {
             Ok(directory) => Some(directory),
@@ -254,8 +320,12 @@ fn search_dirs(working_dir: Option<&Path>) -> Vec<(AgentDefinitionSource, PathBu
                 ));
                 None
             }
-        });
-    if let Some(root) = project_root {
+        })
+}
+
+fn search_dirs(working_dir: Option<&Path>) -> Vec<(AgentDefinitionSource, PathBuf)> {
+    let mut dirs = Vec::new();
+    if let Some(root) = project_root(working_dir) {
         dirs.push((AgentDefinitionSource::Project, root.join(PROJECT_DIR)));
     }
     if let Ok(home) = crate::storage::horon_agent_dir() {

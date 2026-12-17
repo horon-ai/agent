@@ -609,7 +609,8 @@ swarm_spawn_mode = "inline"
 #             the approach is settled
 #   "off"   - no automatic delegation guidance
 # Child sessions, sessions without task, and /effort swarm or swarm-deep
-# never carry it. Bundled roles: scout, reviewer, security-reviewer.
+# never carry it. Bundled roles: default, plan, memory, worker, reviewer, tiny,
+# scout, security-reviewer; `horon agents` lists custom ones too.
 # Env override: HORON_AGENT_SWARM_DELEGATION
 swarm_delegation = "auto"
 #
