@@ -7,7 +7,7 @@ one plugin package in the shape of
 
 | Package | Kind | What it does |
 | --- | --- | --- |
-| [`agent-horon`](agent-horon/) | agent | Horon on magpie's Agents page: pick its model there, and give it the Library's instructions, MCP servers and skills |
+| [`agent-horon`](agent-horon/) | agent | Pick Horon's main model, set [per-subagent models](agent-horon/README.md#subagent-models) and share Library instructions, MCP servers and skills |
 
 Add Horon in magpie by typing `github:horon-ai/magpie-horon-agent` into Plugins
 → "Have one in mind?", or from a terminal:
