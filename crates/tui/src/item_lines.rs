@@ -350,14 +350,8 @@ pub(crate) fn chip_spans(line: &str, style: Style) -> Vec<Span<'static>> {
     while let Some(at) = rest.find(MARKER) {
         plain.push_str(&rest[..at]);
         let after = &rest[at + MARKER.len()..];
-        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-        let number = after[digits..]
-            .starts_with(']')
-            .then(|| after[..digits].parse::<usize>().ok())
-            .flatten()
-            .filter(|number| *number > 0);
-        match number {
-            Some(number) => {
+        match crate::anchor::marker_number(after).filter(|(number, _)| *number > 0) {
+            Some((number, taken)) => {
                 if !plain.is_empty() {
                     spans.push(Span::styled(std::mem::take(&mut plain), style));
                 }
@@ -368,7 +362,7 @@ pub(crate) fn chip_spans(line: &str, style: Style) -> Vec<Span<'static>> {
                     crate::anchor::label(crate::anchor::Kind::Image, number),
                     chip,
                 ));
-                rest = &after[digits + 1..];
+                rest = &after[taken..];
             }
             None => {
                 plain.push_str(MARKER);

@@ -224,9 +224,11 @@ pub(super) fn user_prompt_blocks(text: &str, images: &[&RenderedImage]) -> Vec<V
             .find(|c: char| !c.is_ascii_digit())
             .unwrap_or(text.len() - digits_start);
         let end = digits_start + digits_len;
-        let index = text[digits_start..end]
-            .parse::<usize>()
-            .ok()
+        let index = text.as_bytes()[digits_start..end]
+            .iter()
+            .try_fold(0usize, |number, digit| {
+                number.checked_mul(10)?.checked_add(usize::from(digit - b'0'))
+            })
             .and_then(|k| k.checked_sub(1))
             .filter(|&index| index < images.len() && !placed[index]);
         match index {

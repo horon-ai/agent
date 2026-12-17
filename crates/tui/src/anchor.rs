@@ -88,6 +88,20 @@ pub fn is_reserved(character: char) -> bool {
     PRIVATE_PLANES.contains(&character)
 }
 
+/// The number of the `[Image #N]` marker whose `N` starts `after`, and the
+/// bytes its digits and closing `]` take; `None` when `after` does not finish
+/// a marker or the number does not fit.
+pub fn marker_number(after: &str) -> Option<(usize, usize)> {
+    let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 || !after[digits..].starts_with(']') {
+        return None;
+    }
+    let number = after.as_bytes()[..digits].iter().try_fold(0usize, |number, digit| {
+        number.checked_mul(10)?.checked_add(usize::from(digit - b'0'))
+    })?;
+    Some((number, digits + 1))
+}
+
 /// Whether `text` holds an anchor.
 pub fn contains(text: &str) -> bool {
     text.chars().any(|character| decode(character).is_some())
@@ -181,7 +195,10 @@ impl Numbers {
             Kind::Image => &self.images,
             Kind::Text => &self.texts,
         };
-        ids.binary_search(&id).ok().map(|index| (kind, index + 1))
+        match ids.binary_search(&id) {
+            Ok(index) => Some((kind, index + 1)),
+            Err(_) => None,
+        }
     }
 
     /// The cells one grapheme cluster takes: an anchor is its chip, anything

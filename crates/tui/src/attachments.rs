@@ -240,9 +240,10 @@ impl Attachments {
         let mut out = String::with_capacity(text.len());
         for character in text.chars() {
             let resolved = match crate::anchor::decode(character) {
-                Some((crate::anchor::Kind::Image, id)) => {
-                    images.binary_search(&id).ok().map(|at| Resolved::Image(at + 1))
-                }
+                Some((crate::anchor::Kind::Image, id)) => match images.binary_search(&id) {
+                    Ok(at) => Some(Resolved::Image(at + 1)),
+                    Err(_) => None,
+                },
                 Some((crate::anchor::Kind::Text, id)) => self.texts.get(&id).map(|pasted| Resolved::Text(pasted)),
                 None => None,
             };
@@ -322,19 +323,16 @@ impl Attachments {
         while let Some(at) = rest.find("[Image #") {
             out.push_str(&rest[..at]);
             let after = &rest[at + "[Image #".len()..];
-            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-            let anchor = after[digits..]
-                .starts_with(']')
-                .then(|| after[..digits].parse::<usize>().ok())
-                .flatten()
-                .and_then(|number| images.get(number.checked_sub(1)?))
+            let marker = crate::anchor::marker_number(after);
+            let anchor = marker
+                .and_then(|(number, _)| images.get(number.checked_sub(1)?))
                 .and_then(|id| crate::anchor::char_for(crate::anchor::Kind::Image, *id));
-            match anchor {
-                Some(anchor) => {
+            match (anchor, marker) {
+                (Some(anchor), Some((_, taken))) => {
                     out.push(anchor);
-                    rest = &after[digits + 1..];
+                    rest = &after[taken..];
                 }
-                None => {
+                _ => {
                     out.push_str("[Image #");
                     rest = after;
                 }
