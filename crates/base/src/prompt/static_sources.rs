@@ -39,8 +39,16 @@ pub fn load_base_system_prompt(working_dir: Option<&Path>) -> String {
     DEFAULT_SYSTEM_PROMPT.trim_end().to_string()
 }
 
+/// The base prompt as a one-off build uses it: renamed and followed by the
+/// persona section when `[persona] active` names a persona.
 pub(super) fn base_system_prompt_parts(working_dir: Option<&Path>) -> Vec<String> {
-    vec![load_base_system_prompt(working_dir)]
+    let base = load_base_system_prompt(working_dir);
+    let persona = crate::persona::resolve(None, working_dir);
+    let mut parts = vec![persona.substituted_base(&base).unwrap_or(base)];
+    if let Some(section) = persona.section {
+        parts.push(section);
+    }
+    parts
 }
 
 /// The static prompt sources that live outside AGENTS.md: the base prompt,
@@ -52,7 +60,14 @@ pub(super) fn base_system_prompt_parts(working_dir: Option<&Path>) -> Vec<String
 /// cached prefix.
 #[derive(Debug, Clone)]
 pub struct StaticPromptSources {
+    /// The base prompt the builder writes: the loaded base, renamed for a
+    /// persona when it is the built-in prompt.
     pub(super) base: String,
+    /// The base prompt as read, kept so a persona switch re-applies without
+    /// reading the file again.
+    loaded_base: String,
+    /// The `# Persona` section written right after the base prompt.
+    pub(super) persona_section: Option<String>,
     pub(super) rules: (Option<String>, usize),
     pub(super) overlay: (Option<String>, usize),
     pub(super) preferred_tools: (Option<String>, usize),
@@ -64,14 +79,45 @@ impl StaticPromptSources {
         Self::load_for_session(working_dir, false)
     }
 
-    /// Read the static prompt sources for `(working_dir, is_subagent)`.
+    /// Read the static prompt sources for `(working_dir, is_subagent)`, with
+    /// the persona `[persona] active` selects applied in full.
     pub fn load_for_session(working_dir: Option<&Path>, is_subagent: bool) -> Self {
-        Self {
-            base: load_base_system_prompt(working_dir),
+        let persona = crate::persona::resolve(None, working_dir);
+        Self::load_with_persona(working_dir, is_subagent, &persona, crate::persona::RenderMode::Full)
+    }
+
+    /// Read the static prompt sources and apply an already resolved persona.
+    pub fn load_with_persona(
+        working_dir: Option<&Path>,
+        is_subagent: bool,
+        persona: &crate::persona::ResolvedPersona,
+        mode: crate::persona::RenderMode,
+    ) -> Self {
+        let loaded_base = load_base_system_prompt(working_dir);
+        let mut sources = Self {
+            base: loaded_base.clone(),
+            loaded_base,
+            persona_section: None,
             rules: super::rules_section::load_rules_section(working_dir, is_subagent),
             overlay: load_prompt_overlay_files_from_dir(working_dir),
             preferred_tools: load_preferred_tools_files_from_dir(working_dir),
-        }
+        };
+        sources.apply_persona(persona, mode);
+        sources
+    }
+
+    /// Apply a persona to the captured sources without reading any file.
+    ///
+    /// The built-in prompt is renamed; a replaced base prompt is left as the
+    /// user wrote it. `NameOnly` drops the persona section.
+    pub fn apply_persona(&mut self, persona: &crate::persona::ResolvedPersona, mode: crate::persona::RenderMode) {
+        self.base = persona
+            .substituted_base(&self.loaded_base)
+            .unwrap_or_else(|| self.loaded_base.clone());
+        self.persona_section = match mode {
+            crate::persona::RenderMode::Full => persona.section.clone(),
+            crate::persona::RenderMode::NameOnly => None,
+        };
     }
 
     /// Refresh only the native markdown rules section without re-probing the
