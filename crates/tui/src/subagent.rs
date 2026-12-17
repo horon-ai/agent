@@ -26,6 +26,9 @@ const MAX_TASKS: usize = 32;
 const MAX_ROWS: usize = 3;
 /// Finished tools kept per child for the recent-tool column.
 const MAX_RECENT: usize = 2;
+/// Display cells kept of a child's `role · model · effort` profile, so a long
+/// profile cannot push the child's state out of the row.
+const MAX_PROFILE_CELLS: usize = 60;
 
 #[derive(Debug, Default)]
 pub(crate) struct Subagents {
@@ -43,6 +46,8 @@ struct Task {
     state: State,
     current: Option<String>,
     recent: VecDeque<Tool>,
+    /// The `role · model · effort` text of the child's `agent: ` summary.
+    profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,10 +211,21 @@ impl Task {
             state: State::Queued,
             current: None,
             recent: VecDeque::new(),
+            profile: None,
         }
     }
 
     fn apply(&mut self, summary: &str) {
+        // `task_body` trims the summary, so an empty profile arrives as a bare
+        // `agent:`; it matches neither branch and leaves the row unchanged.
+        if let Some(profile) = summary.strip_prefix("agent: ") {
+            let profile: String = profile.chars().filter(|c| !c.is_control()).collect();
+            let profile = profile.trim();
+            if !profile.is_empty() {
+                self.profile = Some(crate::tool_line::truncate_cells(profile, MAX_PROFILE_CELLS));
+            }
+            return;
+        }
         if summary == "queued" {
             self.state = State::Queued;
             return;
@@ -300,7 +316,11 @@ impl Task {
             ),
         };
         let prefix = format!("  {glyph} ");
-        let body = format!("{} · {}", self.name, self.detail(lang));
+        let name = match self.profile.as_deref() {
+            Some(profile) => format!("{} ({profile})", self.name),
+            None => self.name.clone(),
+        };
+        let body = format!("{name} · {}", self.detail(lang));
         let available = usize::from(width).saturating_sub(prefix.width());
         let body = if available == 0 {
             String::new()
