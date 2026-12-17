@@ -22,6 +22,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command as TokioCommand;
 
 mod direnv;
+mod foreground_worker;
 mod notify;
 mod stream;
 
@@ -1851,8 +1852,8 @@ impl BashTool {
         // dedicated task so that, if it exceeds the foreground timeout, we can hand
         // the still-running task off to the background manager instead of killing it.
         // Arm the process-tree cleanup before the worker can be cancelled.
-        let mut process_group_guard =
-            horon_agent_platform::process::ProcessGroupGuard::new((!bridged && !has_terminal).then_some(child_pid));
+        let (mut process_group_guard, shutdown) = foreground_worker::prepare(ctx, child_pid, bridged, has_terminal);
+        let cancel_on_shutdown = shutdown.is_some();
         let mut child = ForegroundChild {
             child: Some(child),
             bridge_pid: bridged.then_some(child_pid),
@@ -1927,8 +1928,9 @@ impl BashTool {
 
             let status = child.wait().await?;
             drop(child);
-            process_group_guard.disarm();
-            drop(process_group_guard);
+            if !cancel_on_shutdown {
+                process_group_guard.disarm();
+            }
 
             if let Some(task) = stdin_task {
                 task.abort();
@@ -1964,14 +1966,12 @@ impl BashTool {
             Ok(result)
         });
         let _bridge_command = bridged.then(|| super::eval::AbortCommandOnDrop(work_handle.abort_handle()));
+        let mut local_worker = foreground_worker::CancelOnDrop::new(cancel_on_shutdown, &work_handle);
 
         // `None` from this expression means the deadline passed while the
         // command kept running: promote it rather than kill it. A `timeout: 0`
         // call has no deadline at all and simply awaits completion.
-        let join_result = match timeout.duration {
-            Some(duration) => tokio::time::timeout(duration, &mut work_handle).await.ok(),
-            None => Some((&mut work_handle).await),
-        };
+        let join_result = foreground_worker::wait(shutdown, timeout.duration, &mut work_handle).await?;
         match join_result {
             Some(Ok(Ok(mut output))) => {
                 // The call returned here, so its end directory is known. A
@@ -2005,6 +2005,8 @@ impl BashTool {
                         work_handle,
                     )
                     .await;
+                // The background manager now owns this intentionally promoted worker.
+                local_worker.disarm();
                 crate::server::background_work::report_started(
                     &ctx.session_id,
                     &ctx.tool_call_id,

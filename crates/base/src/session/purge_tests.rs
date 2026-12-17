@@ -236,7 +236,19 @@ fn purge_holds_the_same_lock_through_extra_cleanup_and_leaves_no_listing() {
         Ok(vec![extra.clone()])
     })
     .expect("purge");
-    assert_eq!(report.removed, [snapshot, extra]);
+    // macOS can spell the same temp root as /var or /private/var.
+    // The parent still exists, so resolve it without following a removed file.
+    let normalized = |path: &std::path::Path| {
+        path.parent()
+            .expect("removed file parent")
+            .canonicalize()
+            .expect("existing store root")
+            .join(path.file_name().expect("removed file name"))
+    };
+    assert_eq!(
+        report.removed.iter().map(|path| normalized(path)).collect::<Vec<_>>(),
+        [normalized(&snapshot), normalized(&extra)]
+    );
     assert_eq!(std::fs::read_to_string(kept).expect("other file"), "other session");
     let lock = session.join(".writer.lock");
     assert!(lock.is_file());
