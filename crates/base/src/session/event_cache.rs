@@ -233,7 +233,10 @@ fn restore_inner(
         let recent = match cache.recent(id, selected) {
             Ok(recent) => recent,
             Err(error) if error.code == store::StoreErrorCode::Busy => {
-                let writer = Writer::open(paths.clone(), id.clone())?;
+                // Another process owns the writer: a miss, so the caller replays the originals.
+                let Some(writer) = Writer::open_unless_owned(paths.clone(), id.clone())? else {
+                    return Ok(None);
+                };
                 let selected = selected.cloned();
                 writer.call(move |writer| Ok(writer.refresh_cache(selected.as_ref(), store::ReadProbe::default())?))?
             }
@@ -251,7 +254,9 @@ fn restore_inner(
         let stub = match cache.stub_context(id, selected) {
             Ok(stub) => stub,
             Err(error) if error.code == store::StoreErrorCode::Busy => {
-                let writer = Writer::open(paths.clone(), id.clone())?;
+                let Some(writer) = Writer::open_unless_owned(paths.clone(), id.clone())? else {
+                    return Ok(None);
+                };
                 let selected = selected.cloned();
                 writer.call(move |writer| {
                     Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)
@@ -630,6 +635,47 @@ mod tests {
         let rows = store::catalog::list(&paths, store::ReadProbe::default())?;
         assert_eq!(rows.len(), 1);
         assert!(!paths.root().join(".catalog.dirty").join(id.as_str()).exists());
+        Ok(())
+    }
+
+    /// A daemon reads a session whose writer another process holds: a live
+    /// one-shot `run` keeps its own session's writer for the whole run, and the
+    /// daemon answers that session's swarm and status requests from this read.
+    /// Refreshing the derived caches needs the writer, but the read itself does
+    /// not, so an owned writer must not turn the read into a failure.
+    #[test]
+    fn startup_stub_loads_while_another_process_owns_the_writer() -> Result<()> {
+        let _lock = lock_env();
+        let (_home_dir, home_path) = canonical_tempdir("horon-agent-writer-owned-")?;
+        let _home = EnvVarGuard::set("HORON_HOME", &home_path);
+        let mut session = new_session("writer_owned_stub");
+        session.working_dir = Some("/tmp/writer-owned-project".to_string());
+        session.save()?;
+        let session_id = session.id.clone();
+        let paths = session
+            .event_state
+            .paths
+            .clone()
+            .context("cache session paths missing")?;
+        let id = store::SessionId::parse(&session_id)?;
+        let directory = paths.session_dir(&id)?;
+        drop(session);
+        // Given derived caches that no longer match the originals (the owner
+        // keeps appending), and a writer owned by another process.
+        std::fs::remove_file(directory.join("checkpoint.json"))?;
+        std::fs::remove_file(directory.join("facade-cache.json"))?;
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(directory.join(".writer.lock"))?;
+        held.try_lock().expect("hold the session writer");
+        // When the startup stub and the full session are read.
+        let stub = Session::load_startup_stub(&session_id)?;
+        let full = Session::load(&session_id)?;
+        // Then both reads replay the originals.
+        assert_eq!(stub.working_dir.as_deref(), Some("/tmp/writer-owned-project"));
+        assert_eq!(full.history_messages()?.len(), 1);
+        drop(held);
         Ok(())
     }
 

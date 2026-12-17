@@ -31,11 +31,14 @@ impl Session {
         match cache.coverage(&id, head.as_ref()) {
             Ok(_) => {}
             Err(error) if error.code == store::StoreErrorCode::Busy => {
-                let writer = Writer::open(paths.clone(), id.clone())?;
-                let selected = head.clone();
-                writer.call(move |writer| {
-                    Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)
-                })?;
+                // When another process owns the writer, refreshing the derived
+                // caches is its job; the replay below reads only the originals.
+                if let Some(writer) = Writer::open_unless_owned(paths.clone(), id.clone())? {
+                    let selected = head.clone();
+                    writer.call(move |writer| {
+                        Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)
+                    })?;
+                }
             }
             Err(error) => return Err(error.into()),
         }

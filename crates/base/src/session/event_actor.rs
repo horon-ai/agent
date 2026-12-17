@@ -148,6 +148,19 @@ impl Writer {
         Self::open_with_hook(paths, id, Box::new(|_| Ok(())))
     }
 
+    /// Open the writer, or `None` when another process owns it.
+    ///
+    /// For reads that only refresh derived caches: a live one-shot `run` owns
+    /// its session's writer for the whole run while the daemon reads that
+    /// session, and such a read replays the originals instead.
+    pub(super) fn open_unless_owned(paths: store::SessionPaths, id: store::SessionId) -> Result<Option<Arc<Self>>> {
+        match Self::open(paths, id) {
+            Ok(writer) => Ok(Some(writer)),
+            Err(error) if super::resume_marker::is_busy(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) fn open_with_hook(
         paths: store::SessionPaths,
         id: store::SessionId,

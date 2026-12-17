@@ -89,8 +89,8 @@ impl Session {
     }
 }
 
-/// Whether an append error means another process owns the writer right now.
-fn is_busy(error: &anyhow::Error) -> bool {
+/// Whether an error means another process owns the session writer right now.
+pub(super) fn is_busy(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<store::StoreError>()
         .is_some_and(|error| error.code == store::StoreErrorCode::Busy)
