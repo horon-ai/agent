@@ -568,6 +568,7 @@ The `Subagents` panel shows up to three queued or running `task` children with t
 | `/settings` | Open the settings screen |
 | `/language` | Open the display-language picker. Use `ui en` for menus, `reply ko` for answers, or `status` to check both. |
 | `/timezone [value]` | Alias `/tz`. Open the picker or check `status`. Use `session Asia/Seoul` for this daemon session only, `session clear` to inherit the global value, or `reset` to save `auto` globally. |
+| `/persona [verb]` | Show the active persona. `session <selector>` switches this session from its next turn and `session reset` undoes it; `use <id>` saves the default; `list`, `show`, `new`, `set`, `delete`, `validate` and `reset` work as in [Personas](/reference/runtime/persona). |
 | `/side <question>` | Ask a separate read-only session a question |
 | `/skills` | List the skills the harness reports, and put one in the draft |
 | `/stats` | Show the attached session's recorded token usage |

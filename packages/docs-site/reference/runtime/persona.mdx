@@ -1,0 +1,96 @@
+---
+title: "Personas"
+description: "The name and voice a user gives horon: file format, selection, prompt placement, cache behaviour and safety limits."
+---
+
+A persona sets the agent's name and how its prose reads. It is a style layer below the built-in rules: it never changes tools, permissions, approvals, the model, memory or safety. The built-in `horon` persona renders nothing, so a user who never selects one gets the same prompt bytes as before personas existed, and no persona file is read.
+
+## Persona files
+
+One TOML file per persona. Every key except `name` is optional, and every table refuses unknown keys, so a misspelt key or a `tools` table is a load error that names it. `[extensions]` is the one open table: it is kept for other tools and never rendered.
+
+| Key | Type and limit (characters) | Rendered as |
+|---|---|---|
+| `name` | 1-40: letters, digits, spaces, `-`, `_`, `'` | `- Name:` and the identity line |
+| `description` | 120 | not rendered; shown by `list` and `show` |
+| `language` | `en`, `ko`, `jp`, `zh`, `es` | the reply language when the language setting is `auto` |
+| `notes` | 2,000 | not rendered |
+| `banned_phrases` | 12 items of 80 | `- Avoid these phrases:` |
+| `[identity] role`, `background` | 200, 600 | `- Role:`, `- Background:` |
+| `[personality] traits`, `values` | 6 items of 40, 6 items of 120 | `- Personality:`, `- Values and priorities:` |
+| `[voice] tone`, `avoid_tone` | 6 items of 40 each | `- Tone: aim for …; avoid …` |
+| `[voice] formality` | `formal`, `neutral`, `casual` | `- Formality:` |
+| `[voice] humor` | `none`, `light` | `- Humor:` |
+| `[voice] verbosity` | `concise`, `balanced`, `detailed` | `- Length:`; an explicit format the task asks for wins |
+| `[voice] emoji` | `never`, `sparing`, `allowed` | `- Emoji:` |
+| `[voice] exclamation` | `avoid`, `allowed` | `- Exclamation marks:` |
+| `[address] user_title`, `self_reference` | 40, 20 | `- Address the user as:`, `- Refer to yourself as:` |
+| `[korean] speech_level` | `hapsyo` (`하십시오체`), `haeyo` (`해요체`), `hae` (`해체`) | a rule naming the sentence endings to use |
+| `[examples] greeting`, `lines` | 200, 3 items of 200 | `- Greeting:`, `- Example lines:` |
+| `[boundaries] always`, `never` | 8 items of 200 each | `- Always:`, `- Never:` |
+
+Every value is a single line without control characters or invisible format characters (Unicode category Cf). A rendered value may not contain a role marker (`<system`, `</`, `[system]`, `system:`, `assistant:`), a rule override (`ignore previous`, `system prompt`, `이전 지시`, `지시를 무시`) or a claim to be human (`i am human`, `not an ai`, `사람입니다`). The list is deliberately conservative and can refuse ordinary text. The rendered section is at most 4,000 characters. Code: `crates/base/src/persona/schema.rs`, `crates/base/src/persona/validate.rs`.
+
+```toml
+name = "Mira"
+language = "ko"
+
+[voice]
+tone = ["warm", "concise"]
+verbosity = "concise"
+
+[address]
+user_title = "민열님"
+self_reference = "저"
+
+[korean]
+speech_level = "haeyo"
+```
+
+## Stores and selection
+
+| Selector | File | Who can select it |
+|---|---|---|
+| `horon` | built in | everyone |
+| `<id>` | `$HORON_HOME/personas/<id>.toml` | the default (`[persona] active`, `HORON_AGENT_PERSONA`), a session or one run |
+| `project:<id>` | `<working directory>/.horon/personas/<id>.toml` | a session or one run only |
+
+An id is 1-48 lowercase letters, digits, `-` or `_`, and `horon` is reserved. The two stores never shadow each other: a project file is used only when a selector names `project:`, so opening a repository never changes the persona. A `project:` value in `[persona] active` or `HORON_AGENT_PERSONA` is ignored with a warning.
+
+A session uses, in order, its own selection (`/persona session <selector>`, `run --persona`), then `HORON_AGENT_PERSONA`, then `[persona] active`, then `horon`. A missing or invalid persona falls back to `horon` with one logged warning, and the session keeps working. A `project:<id>` selection names `<id>` in the session's current working directory, so after the session moves it resolves in the new directory. Code: `crates/base/src/persona.rs` (`resolve`), `crates/base/src/persona/store.rs`.
+
+## In the prompt
+
+The persona is part of the cached static prefix, directly after the base prompt and before `AGENTS.md` (see [Prompts and tokens](/reference/runtime/prompt)):
+
+1. In the built-in base prompt, `You are Horon,` and `Identify as Horon;` become the persona's name. A replaced base prompt (`.horon/system-prompt.md`) is never edited.
+2. A `# Persona` section follows: a fixed guard paragraph the binary owns, then one `- Label: value` line per set field, every value the user wrote quoted and escaped as a JSON string.
+
+The guard paragraph tells the model that the persona does not change the Scope, Work to completion, or Verify and stop rules, tool permissions, approval gates or safety; that it applies to prose only, while code, diffs, tool arguments, file contents and commit messages follow the task; never to claim to be human or a maker, company, team or model identity; and that honesty and verified results come before warmth or agreement. A replacement of the whole prompt (`run --system-prompt`, SDK `system_prompt`) carries no persona. Code: `crates/base/src/persona/render.rs`, `crates/base/src/prompt/static_sources.rs` (`StaticPromptSources::apply_persona`), `crates/base/src/prompt.rs`.
+
+## Switching and the prompt cache
+
+A switch never edits the prompt of a running turn. Every selection or edit made through the daemon moves a generation counter (`crates/app-core/src/persona_session.rs`). At its next turn start each agent compares that counter and, only when it moved, resolves its persona again and re-applies it from the captured base prompt, without reading the base, rules, overlay or preferred-tools files (`Agent::apply_persona_change` in `crates/app-core/src/agent/prompt_snapshot.rs`). If the resolved persona is unchanged the prefix stays byte-identical; otherwise it changes once. A turn that changed nothing reads no persona file. A session's own selection lives in daemon memory, like `/language session`: after a daemon restart the session follows the default again. A change made outside the daemon (a file edited by hand, or `horon-agent persona` run while the daemon serves) reaches new sessions at once and running sessions at their next session boundary (a new, restored or cleared session, or another working directory) or after the next persona change made through the daemon.
+
+| Session | Gets |
+|---|---|
+| main session | the full persona |
+| `/fork`, `/side`, transfer | the parent's selection, full persona |
+| `task` subagent, `swarm` worker | the parent's selection, name only (no `# Persona` section) |
+| any other child session | the default persona, full (the advisor sets its own prompt and carries none) |
+
+## Language
+
+`language` answers only while the language setting is `auto`. A session override (`/language session`) or an explicit `--language`, `HORON_AGENT_LANGUAGE` or `[display] language` wins, and `/language` reports the persona's language as an explicit setting. The reply language is part of each request, not of the cached prefix: a session with its own selection keeps the language of the persona it applied until its next turn, while the default persona's language is kept once per daemon: after the default changes, the sessions that follow it use the device language until the first of them re-applies the new default at a turn start, and that language from then on. Code: `crates/app-core/src/i18n.rs` (`effective_language_setting_for_session`).
+
+## Commands
+
+| Surface | Form |
+|---|---|
+| CLI | `horon-agent persona list`, `show [selector]`, `use <id>`, `new <selector> [--from <selector>]`, `set <selector> <key> <value>`, `delete <selector>`, `reset`, `validate <selector>`; `--json` on `list` and `show` |
+| one run | `horon-agent run --persona <selector> "…"` |
+| TUI | `/persona` with the same verbs, plus `session <selector>` and `session reset` for the current session |
+| harness API | runtime command `persona` (`"persona"` in the TypeScript and Python SDKs), answered without waiting for the session's turn |
+| config | `[persona] active = "<id>"`, overridden by `HORON_AGENT_PERSONA` |
+
+`set` takes a dotted key (`voice.tone`, `korean.speech_level`), comma-separated values for a list key, and an empty value to remove a key. The edited file must still validate before it is written, and comments survive. `use` refuses project personas, and `delete` refuses `horon` and the persona `[persona] active` names. The runtime command finds a session's working directory in its own entry or in the session's stored metadata, so a `project:` selector in a new session is refused until the session's first message is saved. The CLI and the runtime command share the verbs in `crates/base/src/persona/ops.rs`.

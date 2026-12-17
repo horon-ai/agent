@@ -36,6 +36,7 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | Setting | Default | Other values |
 | --- | --- | --- |
 | Language (`--language`, `HORON_AGENT_LANGUAGE`, `[display] language` / top-level `language`) | `auto` (reads the host OS/device locale and falls back to `en` when unsupported) | `en`, `ko`, `jp`, `zh`, `es` (aliases `ja -> jp`, `cn -> zh` and regional tags normalize to canonical codes; an explicit setting always overrides OS detection) |
+| Persona (`HORON_AGENT_PERSONA`, `[persona] active`) | `horon` (the built-in name and voice) | a global persona id from `~/.horon/personas/`; a `project:` persona is chosen per session or run only ([persona.md](persona.md)) |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | Timezone (`--timezone` / `--tz`, `HORON_AGENT_TIMEZONE`, `[display] timezone` / top-level `timezone`) | `auto` (detects host OS timezone; falls back to `UTC`) | Any valid IANA timezone name (e.g. `Asia/Seoul`, `America/New_York`, `Europe/London`, `UTC`); stored/wire timestamps stay UTC while prompts, schedules, logs, and UI apply the active timezone |
 | `[acp] profile` | `standard` | `extended`, `full` |

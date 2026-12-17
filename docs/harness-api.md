@@ -61,5 +61,6 @@ Check for `runtime_commands`, then send `runtime_command` with the session ID an
 | --- | --- | --- | --- |
 | `language` | `[]` | `["session","ko"]` | `["session","reset"]` |
 | `timezone` | `[]` | `["session","Asia/Seoul"]` | `["session","clear"]` |
+| `persona` | `[]` | `["session","mira"]` or `["session","project:repo"]` | `["session","reset"]` |
 
-Read `data.effective` in `runtime_command_result`. `auto` selects host detection. For persistent defaults, see [configuration.md](configuration.md).
+Read `data.effective` in `runtime_command_result`. `auto` selects host detection. For `persona`, read `data.active`; `["use","mira"]` saves the default, and the change applies from the session's next turn ([persona.md](persona.md)). For persistent defaults, see [configuration.md](configuration.md).
