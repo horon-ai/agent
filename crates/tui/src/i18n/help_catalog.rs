@@ -411,6 +411,12 @@ pub fn lookup_harness(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "overnight") => "运行夜间任务队列",
         (L::Es, "overnight") => "ejecuta la cola de trabajo nocturno",
 
+        (L::En, "persona") => "show, switch or edit the agent's persona: its name and voice",
+        (L::Ko, "persona") => "에이전트 페르소나(이름과 말투)를 확인·전환·편집합니다",
+        (L::Jp, "persona") => "エージェントのペルソナ（名前と口調）を表示・切替・編集します",
+        (L::Zh, "persona") => "查看、切换或编辑代理的人设（名字与语气）",
+        (L::Es, "persona") => "muestra, cambia o edita la persona del agente: su nombre y su voz",
+
         (L::En, "plan") => "enter or leave plan mode",
         (L::Ko, "plan") => "읽기 전용 계획(plan) 모드로 들어가거나 나갑니다",
         (L::Jp, "plan") => "プランモードを開始または終了します",
