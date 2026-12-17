@@ -31,11 +31,13 @@ pub(super) fn replay_updates(
             "user" => {
                 flush_pending_a2ui(&mut updates, &mut pending_a2ui, index, options.a2ui);
                 let message_id = format!("replay-{index}");
-                updates.push(chunk("user_message_chunk", &message_id, text_block(&message.content)));
-                for image in images.iter().filter(|image| {
-                    matches!(image.anchor, Some(RenderedImageAnchor::UserPrompt { ordinal }) if ordinal == user_prompts)
-                }) {
-                    let block = json!({ "type": "image", "mimeType": image.media_type, "data": image.data });
+                let anchored: Vec<&RenderedImage> = images
+                    .iter()
+                    .filter(|image| {
+                        matches!(image.anchor, Some(RenderedImageAnchor::UserPrompt { ordinal }) if ordinal == user_prompts)
+                    })
+                    .collect();
+                for block in user_prompt_blocks(&message.content, &anchored) {
                     updates.push(chunk("user_message_chunk", &message_id, block));
                 }
                 user_prompts += 1;
@@ -197,6 +199,68 @@ fn chunk(update: &str, message_id: &str, content: Value) -> Value {
 
 fn text_block(text: &str) -> Value {
     json!({ "type": "text", "text": text })
+}
+
+/// The content blocks of a replayed user prompt, in the order the user wrote
+/// them.
+///
+/// `images` are the images anchored to the prompt, in attachment order. The
+/// stored text names an image with an `[Image #k]` marker (1-based into
+/// `images`); each marker is replaced by that image, with the one blank-line
+/// separator the prompt parser put on each side of it removed, and no empty
+/// text block is produced. A marker that names no anchored image, or one already
+/// placed, stays as literal text. Images no marker placed follow the text in
+/// their own order. Text without a usable marker is a single text block.
+pub(super) fn user_prompt_blocks(text: &str, images: &[&RenderedImage]) -> Vec<Value> {
+    const MARKER: &str = "[Image #";
+    let mut blocks = Vec::new();
+    let mut placed = vec![false; images.len()];
+    let mut cursor = 0;
+    let mut search = 0;
+    while let Some(offset) = text[search..].find(MARKER) {
+        let start = search + offset;
+        let digits_start = start + MARKER.len();
+        let digits_len = text[digits_start..]
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len() - digits_start);
+        let end = digits_start + digits_len;
+        let index = text[digits_start..end]
+            .parse::<usize>()
+            .ok()
+            .and_then(|k| k.checked_sub(1))
+            .filter(|&index| index < images.len() && !placed[index]);
+        match index {
+            Some(index) if digits_len > 0 && text[end..].starts_with(']') => {
+                placed[index] = true;
+                let before = &text[cursor..start];
+                let before = before.strip_suffix("\n\n").unwrap_or(before);
+                if !before.is_empty() {
+                    blocks.push(text_block(before));
+                }
+                blocks.push(image_block(images[index]));
+                cursor = end + 1;
+                if text[cursor..].starts_with("\n\n") {
+                    cursor += 2;
+                }
+                search = cursor;
+            }
+            _ => search = digits_start,
+        }
+    }
+    let rest = &text[cursor..];
+    if !rest.is_empty() || blocks.is_empty() {
+        blocks.push(text_block(rest));
+    }
+    for (image, placed) in images.iter().zip(&placed) {
+        if !placed {
+            blocks.push(image_block(image));
+        }
+    }
+    blocks
+}
+
+fn image_block(image: &RenderedImage) -> Value {
+    json!({ "type": "image", "mimeType": image.media_type, "data": image.data })
 }
 
 #[derive(Debug, PartialEq)]

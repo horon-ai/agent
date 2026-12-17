@@ -181,15 +181,13 @@ fn walk_history(
                 if starts {
                     walk.start(&id);
                 }
-                let mut content = vec![json!({ "type": "text", "text": message.content })];
-                content.extend(
-                    images
-                        .iter()
-                        .filter(|image| {
-                            matches!(image.anchor, Some(RenderedImageAnchor::UserPrompt { ordinal }) if ordinal == user_prompts)
-                        })
-                        .map(|image| json!({ "type": "image", "mimeType": image.media_type, "data": image.data })),
-                );
+                let anchored: Vec<&RenderedImage> = images
+                    .iter()
+                    .filter(|image| {
+                        matches!(image.anchor, Some(RenderedImageAnchor::UserPrompt { ordinal }) if ordinal == user_prompts)
+                    })
+                    .collect();
+                let content = super::super::replay::user_prompt_blocks(&message.content, &anchored);
                 user_prompts += 1;
                 updates.push(user_message(&id, &content));
             }

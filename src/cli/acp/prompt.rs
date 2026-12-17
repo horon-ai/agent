@@ -131,6 +131,11 @@ fn audio_mime(mime_type: &str) -> Option<&'static str> {
 
 /// IS-6: `allow_audio` is the v2 connection's advertised `prompt.audio`; v1
 /// never advertises it and keeps refusing the block.
+///
+/// Blocks keep their order in the returned text, joined by a blank line. Each
+/// `image` block leaves an `[Image #k]` marker at its position, where `k` is the
+/// 1-based index of that image in the returned list. An `audio` block is
+/// appended to the same list but leaves no marker.
 pub(super) fn parse_prompt(
     params: &Value,
     allow_audio: bool,
@@ -162,6 +167,7 @@ pub(super) fn parse_prompt(
                     .and_then(Value::as_str)
                     .ok_or_else(|| "Image content block missing data".to_string())?;
                 images.push((mime_type.to_string(), data.to_string()));
+                text_parts.push(format!("[Image #{}]", images.len()));
             }
             Some("audio") if !allow_audio => return Err("audio not supported".to_string()),
             Some("audio") => {

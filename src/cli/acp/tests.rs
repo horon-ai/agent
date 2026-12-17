@@ -5,6 +5,7 @@ use std::path::Path;
 
 mod cancelled_turn;
 mod golden;
+mod inline_images;
 
 #[test]
 fn acp_tool_kind_maps_core_tools() {
@@ -38,7 +39,7 @@ fn prompt_from_params_accepts_text_images_and_resources() {
         ]
     });
     let (text, images) = prompt_from_params(&params).unwrap();
-    assert!(text.contains("hello"));
+    assert!(text.starts_with("hello\n\n[Image #1]\n\n"), "{text}");
     assert!(text.contains("Embedded resource: file:///tmp/a.rs"));
     assert!(text.contains("Resource link: b.rs"));
     assert_eq!(images, vec![("image/png".to_string(), "abc".to_string())]);
