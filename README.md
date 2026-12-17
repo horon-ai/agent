@@ -248,40 +248,40 @@ Crate boundaries and platform adapters are in [agent.horon.ai/reference/architec
 
 `.github/workflows/benchmark-docs.yml` rewrites this summary from the run's own `compare.json`; the version label is the binary each runner installed, not a hand-written constant.
 
-Measured commit `ea4e8e6bd58697bad065ae61b9b6b0b28f19dbe3`, 2026-12-16 00:23 UTC. Each OS runs on a different machine, so compare inside a row.
+Measured commit `09e0a80322edbbb70a22de0fd8aa3aeb0b61a005`, 2026-12-17 07:07 UTC. Each OS runs on a different machine, so compare inside a row.
 jcode v1.9.0 (release `v1.9.0`, commit `00b4e084f5524a112ff256584475085e722a88b5`).
 
 | Linux (`ubuntu-24.04`) | horon | jcode | Claude Code | Codex CLI | OpenCode | pi | oh-my-pi (omp) | oh-my-openagent (omo) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| One-shot prompt time | 42.4 ms | 141.8 ms | 162.1 ms | 323.7 ms | 2.32 s | 342.1 ms | 1.82 s | 4.50 s |
-| Skill invocation time | 41.2 ms | 48.4 ms | 138.7 ms | 539.8 ms | 2.95 s | 441.9 ms | 1.45 s | 5.02 s |
-| MCP tool call time | 58.4 ms | 153.3 ms | 176.2 ms | 558.5 ms | 2.75 s | 485.0 ms | — | 5.27 s |
-| One-shot prompt memory | 51.2 MB | 56.9 MB | 145.2 MB | 197.3 MB | 628.7 MB | 124.3 MB | 421.6 MB | 524.0 MB |
-| Memory per additional session | 457.6 KB | 213.8 KB | 137.9 MB | 170.5 MB | 22.7 MB | 136.6 MB | 410.2 MB | 387.6 MB |
-| Install size | 141.6 MB | 167.4 MB | 630.0 MB | 427.5 MB | 647.5 MB | 126.4 MB | 350.9 MB | 683.5 MB |
-| First model request, body / tool catalog bytes | 5,253 / 2,389 | 2,747 / 1,100 | 49,237 / 31,490 | 37,517 / 16,738 | 2,659 / 0 | 5,598 / 2,841 | 35,508 / 20,485 | 31,630 / 2,946 |
+| One-shot prompt time | 33.4 ms | 151.1 ms | 152.0 ms | 298.8 ms | 2.49 s | 320.1 ms | 1.56 s | 5.37 s |
+| Skill invocation time | 37.1 ms | 47.8 ms | 135.1 ms | 355.8 ms | 2.74 s | 426.9 ms | 1.55 s | 5.99 s |
+| MCP tool call time | 51.6 ms | 153.5 ms | 176.5 ms | 334.2 ms | 2.49 s | 462.4 ms | — | 6.13 s |
+| One-shot prompt memory | 48.2 MB | 56.0 MB | 142.6 MB | 201.1 MB | 646.2 MB | 124.3 MB | 439.1 MB | 495.9 MB |
+| Memory per additional session | 557.1 KB | 290.7 KB | 141.1 MB | 169.9 MB | 22.9 MB | 136.8 MB | 405.6 MB | 390.9 MB |
+| Install size | 142.0 MB | 167.4 MB | 634.1 MB | 427.5 MB | 647.5 MB | 126.4 MB | 358.2 MB | 685.3 MB |
+| First model request, body / tool catalog bytes | 5,253 / 2,389 | 2,747 / 1,100 | 49,238 / 31,491 | 37,517 / 16,738 | 2,659 / 0 | 5,598 / 2,841 | 35,695 / 20,672 | 31,630 / 2,946 |
 
 | macOS (`macos-latest`) | horon | jcode | Claude Code | Codex CLI | OpenCode | pi | oh-my-pi (omp) | oh-my-openagent (omo) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| One-shot prompt time | 137.0 ms | 455.4 ms | 288.4 ms | 466.5 ms | 4.03 s | 673.6 ms | 4.64 s | 8.26 s |
-| Skill invocation time | 79.4 ms | 292.0 ms | 342.0 ms | 493.9 ms | 6.25 s | 760.0 ms | 3.14 s | 7.41 s |
-| MCP tool call time | 155.1 ms | 453.1 ms | 413.3 ms | 490.8 ms | 5.73 s | 954.4 ms | — | 7.33 s |
-| One-shot prompt memory | 36.7 MB | 39.3 MB | 135.8 MB | 148.9 MB | 788.9 MB | 141.3 MB | 486.3 MB | 632.8 MB |
-| Memory per additional session | 451.4 KB | 343.8 KB | 134.7 MB | 116.7 MB | 14.6 MB | 157.8 MB | 216.1 MB | 377.7 MB |
-| Install size | 118.6 MB | 179.1 MB | 654.5 MB | 379.6 MB | 364.3 MB | 126.4 MB | 326.4 MB | 665.9 MB |
-| First model request, body / tool catalog bytes | 5,137 / 2,389 | 2,635 / 1,100 | 50,043 / 32,280 | 37,538 / 16,738 | 2,659 / 0 | 5,609 / 2,841 | 34,483 / 20,485 | 31,671 / 2,946 |
+| One-shot prompt time | 76.7 ms | 369.3 ms | 256.8 ms | 480.8 ms | 3.12 s | 479.4 ms | 2.59 s | 7.44 s |
+| Skill invocation time | 63.1 ms | 264.4 ms | 157.1 ms | 374.0 ms | 4.25 s | 568.7 ms | 1.76 s | 7.11 s |
+| MCP tool call time | 101.3 ms | 376.0 ms | 242.7 ms | 374.8 ms | 3.99 s | 555.8 ms | — | 7.28 s |
+| One-shot prompt memory | 36.9 MB | 39.3 MB | 137.2 MB | 150.0 MB | 740.9 MB | 133.7 MB | 463.7 MB | 659.3 MB |
+| Memory per additional session | 503.3 KB | 344.2 KB | 134.6 MB | 116.9 MB | 15.2 MB | 158.7 MB | 203.7 MB | 392.2 MB |
+| Install size | 118.8 MB | 179.1 MB | 659.2 MB | 379.6 MB | 364.3 MB | 126.4 MB | 332.2 MB | 667.7 MB |
+| First model request, body / tool catalog bytes | 5,137 / 2,389 | 2,635 / 1,100 | 50,044 / 32,281 | 37,538 / 16,738 | 2,659 / 0 | 5,609 / 2,841 | 34,670 / 20,672 | 31,671 / 2,946 |
 
 | Windows (`windows-latest`) | horon | jcode | Claude Code | Codex CLI | OpenCode | pi | oh-my-pi (omp) | oh-my-openagent (omo) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| One-shot prompt time | 181.5 ms | 116.1 ms | 372.8 ms | 1.83 s | 3.88 s | 360.5 ms | 1.94 s | 26.38 s |
-| Skill invocation time | 254.6 ms | 213.4 ms | 357.8 ms | 2.28 s | 5.80 s | 544.5 ms | 3.23 s | 17.72 s |
-| MCP tool call time | 316.2 ms | 314.9 ms | 385.6 ms | 816.9 ms | 5.80 s | 614.3 ms | — | 21.04 s |
-| One-shot prompt memory | 34.4 MB | 34.6 MB | 244.3 MB | 260.7 MB | 885.7 MB | 129.8 MB | 815.0 MB | 761.2 MB |
-| Memory per additional session | 572.1 KB | 323.1 KB | 148.3 MB | 127.2 MB | 16.8 MB | 105.6 MB | 410.1 MB | 452.7 MB |
-| Install size | 121.8 MB | 170.6 MB | 634.2 MB | 503.3 MB | 639.1 MB | 126.4 MB | 355.2 MB | 625.1 MB |
-| First model request, body / tool catalog bytes | 5,216 / 2,389 | 2,733 / 1,111 | 54,140 / 36,250 | 39,207 / 17,903 | 2,659 / 0 | 5,618 / 2,841 | 34,508 / 20,474 | 31,830 / 2,946 |
+| One-shot prompt time | 225.2 ms | 173.9 ms | 576.8 ms | 1.98 s | 5.97 s | 583.6 ms | 5.48 s | 20.53 s |
+| Skill invocation time | 286.5 ms | 242.8 ms | 533.4 ms | 2.25 s | 8.22 s | 765.3 ms | 7.30 s | 24.48 s |
+| MCP tool call time | 315.4 ms | 351.8 ms | 600.7 ms | 816.6 ms | 7.72 s | 847.3 ms | — | 22.73 s |
+| One-shot prompt memory | 33.0 MB | 33.4 MB | 236.5 MB | 323.0 MB | 948.4 MB | 126.8 MB | 838.9 MB | 585.5 MB |
+| Memory per additional session | 617.2 KB | 359.5 KB | 132.4 MB | 124.1 MB | 10.7 MB | 105.3 MB | 386.5 MB | 454.7 MB |
+| Install size | 122.1 MB | 170.6 MB | 638.4 MB | 503.3 MB | 639.1 MB | 126.4 MB | 362.5 MB | 626.9 MB |
+| First model request, body / tool catalog bytes | 5,216 / 2,389 | 2,733 / 1,111 | 54,141 / 36,251 | 39,207 / 17,903 | 2,659 / 0 | 5,618 / 2,841 | 34,695 / 20,661 | 31,830 / 2,946 |
 
-[Run](https://github.com/horon-ai/agent/actions/runs/49679416393)
+[Run](https://github.com/horon-ai/agent/actions/runs/49995556441)
 
 <!-- bench-summary:end -->
 
