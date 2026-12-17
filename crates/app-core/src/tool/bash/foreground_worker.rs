@@ -21,11 +21,24 @@ pub(super) fn prepare(
 }
 
 /// Covers cancellation of the parent tool task, including parallel dispatch.
-pub(super) struct CancelOnDrop(Option<AbortHandle>);
+pub(super) struct CancelOnDrop(Option<(AbortHandle, u32)>);
 
 impl CancelOnDrop {
-    pub(super) fn new<T>(owned: bool, worker: &JoinHandle<T>) -> Self {
-        Self(owned.then(|| worker.abort_handle()))
+    pub(super) fn new<T>(owned: bool, worker: &JoinHandle<T>, pid: u32) -> Self {
+        Self(owned.then(|| (worker.abort_handle(), pid)))
+    }
+
+    fn cancel(&mut self) {
+        if let Some((handle, pid)) = self.0.take()
+            && !handle.is_finished()
+        {
+            // Aborting first can reap the leader before the asynchronous group
+            // guard runs. The CLI can also exit before that thread gets a turn.
+            if pid != 0 && horon_agent_platform::process::process_groups_supported() {
+                horon_agent_platform::process::kill_process_group(pid);
+            }
+            handle.abort();
+        }
     }
 
     pub(super) fn disarm(&mut self) {
@@ -35,9 +48,7 @@ impl CancelOnDrop {
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
-        if let Some(handle) = self.0.take() {
-            handle.abort();
-        }
+        self.cancel();
     }
 }
 
@@ -46,6 +57,7 @@ pub(super) async fn wait<T>(
     shutdown: Option<&InterruptSignal>,
     timeout: Option<Duration>,
     worker: &mut JoinHandle<T>,
+    owner: &mut CancelOnDrop,
 ) -> anyhow::Result<Option<Result<T, JoinError>>> {
     tokio::select! {
         biased;
@@ -55,7 +67,7 @@ pub(super) async fn wait<T>(
                 None => std::future::pending::<()>().await,
             }
         } => {
-            worker.abort();
+            owner.cancel();
             if let Err(error) = worker.await
                 && !error.is_cancelled()
             {
