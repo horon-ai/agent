@@ -54,8 +54,29 @@ impl std::fmt::Display for Issue {
     }
 }
 
+/// Why a persona id or selector string was rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectorError {
+    InvalidId(String),
+    ReservedProjectId,
+}
+
+impl std::fmt::Display for SelectorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidId(id) => write!(
+                f,
+                "invalid persona id `{id}`: use 1-48 lowercase letters, digits, `-` or `_`, starting with a letter or digit"
+            ),
+            Self::ReservedProjectId => write!(f, "`{}` is reserved for the built-in persona", super::store::BUILTIN_ID),
+        }
+    }
+}
+
+impl std::error::Error for SelectorError {}
+
 /// Validate a persona id: `^[a-z0-9][a-z0-9_-]{0,47}$`.
-pub fn validate_id(id: &str) -> Result<(), String> {
+pub fn validate_id(id: &str) -> Result<(), SelectorError> {
     let mut chars = id.chars();
     let first_ok = chars
         .next()
@@ -64,9 +85,7 @@ pub fn validate_id(id: &str) -> Result<(), String> {
     if first_ok && rest_ok && id.len() <= 48 {
         Ok(())
     } else {
-        Err(format!(
-            "invalid persona id `{id}`: use 1-48 lowercase letters, digits, `-` or `_`, starting with a letter or digit"
-        ))
+        Err(SelectorError::InvalidId(id.to_string()))
     }
 }
 

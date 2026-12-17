@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 
 use super::schema::PersonaFile;
-use super::validate::{issues, validate_id};
+use super::validate::{SelectorError, issues, validate_id};
 
 /// The id of the built-in persona.
 pub const BUILTIN_ID: &str = "horon";
@@ -43,12 +43,12 @@ pub struct Selector {
 
 impl Selector {
     /// Parse `horon`, `<id>` or `project:<id>`.
-    pub fn parse(raw: &str) -> Result<Self, String> {
+    pub fn parse(raw: &str) -> Result<Self, SelectorError> {
         let raw = raw.trim();
         if let Some(id) = raw.strip_prefix(PROJECT_PREFIX) {
             validate_id(id)?;
             if id == BUILTIN_ID {
-                return Err(format!("`{BUILTIN_ID}` is reserved for the built-in persona"));
+                return Err(SelectorError::ReservedProjectId);
             }
             return Ok(Self {
                 scope: Scope::Project,
@@ -122,11 +122,15 @@ pub fn project_dir(working_dir: Option<&Path>) -> Result<PathBuf> {
     Ok(dir.join(".horon").join("personas"))
 }
 
+fn required_path(selector: &Selector, working_dir: Option<&Path>) -> Result<PathBuf> {
+    selector
+        .path(working_dir)?
+        .ok_or_else(|| anyhow!("`{BUILTIN_ID}` is built in and has no file"))
+}
+
 /// Read and validate the persona a selector names.
 pub fn load(selector: &Selector, working_dir: Option<&Path>) -> Result<PersonaFile> {
-    let Some(path) = selector.path(working_dir)? else {
-        bail!("`{BUILTIN_ID}` is built in and has no file");
-    };
+    let path = required_path(selector, working_dir)?;
     horon_agent_perf_counters::record_prompt_source_read();
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -226,7 +230,7 @@ pub fn create(selector: &Selector, from: Option<&Selector>, working_dir: Option<
     if selector.is_builtin() {
         bail!("`{BUILTIN_ID}` is the built-in persona and cannot be created");
     }
-    let path = selector.path(working_dir)?.expect("non-built-in selector has a path");
+    let path = required_path(selector, working_dir)?;
     if path.exists() {
         bail!("persona `{selector}` already exists at {}", path.display());
     }
@@ -238,7 +242,7 @@ pub fn create(selector: &Selector, from: Option<&Selector>, working_dir: Option<
         }
         Some(source) if source.is_builtin() => template("Horon"),
         Some(source) => {
-            let source_path = source.path(working_dir)?.expect("non-built-in selector has a path");
+            let source_path = required_path(source, working_dir)?;
             let text = std::fs::read_to_string(&source_path)
                 .with_context(|| format!("cannot read persona `{source}` at {}", source_path.display()))?;
             parse(&text).with_context(|| format!("persona `{source}`"))?;
@@ -256,7 +260,7 @@ pub fn set(selector: &Selector, key: &str, value: &str, working_dir: Option<&Pat
     if selector.is_builtin() {
         bail!("`{BUILTIN_ID}` is the built-in persona and cannot be edited; create one with `persona new`");
     }
-    let path = selector.path(working_dir)?.expect("non-built-in selector has a path");
+    let path = required_path(selector, working_dir)?;
     let text = std::fs::read_to_string(&path).with_context(|| format!("persona `{selector}` not found"))?;
     let mut document: toml_edit::Document = text
         .parse()
@@ -315,7 +319,7 @@ pub fn delete(selector: &Selector, working_dir: Option<&Path>) -> Result<PathBuf
     if selector.is_builtin() {
         bail!("`{BUILTIN_ID}` is the built-in persona and cannot be deleted");
     }
-    let path = selector.path(working_dir)?.expect("non-built-in selector has a path");
+    let path = required_path(selector, working_dir)?;
     std::fs::remove_file(&path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             anyhow!("persona `{selector}` not found at {}", path.display())

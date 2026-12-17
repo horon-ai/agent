@@ -1717,18 +1717,11 @@ pub(super) async fn run_swarm_task(
     let allowed = super::swarm_tools::worker_allow_list(&registry).await;
     crate::i18n::inherit_session_language(&parent_session_id, &child_session_id);
     crate::timezone::inherit_session_timezone(&parent_session_id, &child_session_id);
-    crate::persona_session::inherit_session_persona(
-        &parent_session_id,
-        &child_session_id,
-        crate::persona::RenderMode::NameOnly,
-    );
+    let _persona = crate::persona_session::scoped_worker_persona(&parent_session_id, &child_session_id);
 
     let mut worker = Agent::new_with_session(provider, registry, session, Some(allowed));
     crate::agent_result_cache::publish_running(&child_session_id, &parent_session_id, "running");
-    let outcome = worker.run_once_capture(prompt).await;
-    // The worker's persona entry ends with the worker.
-    crate::persona_session::forget_session(&child_session_id);
-    match outcome {
+    match worker.run_once_capture(prompt).await {
         Ok(output) => {
             crate::tool::yield_result::publish_completion(&child_session_id, &parent_session_id, &output);
             log_swarm_lifecycle(

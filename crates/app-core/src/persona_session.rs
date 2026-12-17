@@ -154,6 +154,22 @@ pub fn applied_language(session_id: &str) -> Option<Language> {
     }
 }
 
+/// Drop guard that forgets a worker session's persona entry when the worker ends.
+pub struct WorkerPersonaGuard(String);
+
+impl Drop for WorkerPersonaGuard {
+    fn drop(&mut self) {
+        forget_session(&self.0);
+    }
+}
+
+/// Inherit the parent's persona in `NameOnly` mode for a worker session and
+/// forget the entry when the returned guard drops.
+pub fn scoped_worker_persona(parent_session_id: &str, child_session_id: &str) -> WorkerPersonaGuard {
+    inherit_session_persona(parent_session_id, child_session_id, RenderMode::NameOnly);
+    WorkerPersonaGuard(child_session_id.to_string())
+}
+
 /// Drop a session's entry when the session or the worker ends.
 pub fn forget_session(session_id: &str) {
     write(|sessions| sessions.remove(session_id));
@@ -208,7 +224,7 @@ pub fn command(session_id: &str, args: &[String]) -> Result<(Value, String)> {
             ))
         }
         ["session", raw] => {
-            let selector = Selector::parse(raw).map_err(anyhow::Error::msg)?;
+            let selector = Selector::parse(raw)?;
             if !selector.is_builtin() {
                 persona::store::load(&selector, dir)?;
             }

@@ -222,7 +222,7 @@ pub fn validate(raw: &str, working_dir: Option<&Path>) -> Result<(Value, String)
 }
 
 fn parse(raw: &str) -> Result<Selector> {
-    Selector::parse(raw).map_err(anyhow::Error::msg)
+    Ok(Selector::parse(raw)?)
 }
 
 fn builtin_details() -> String {

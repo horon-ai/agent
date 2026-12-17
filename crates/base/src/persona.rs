@@ -21,6 +21,7 @@ pub mod validate;
 
 pub use schema::PersonaFile;
 pub use store::{BUILTIN_ID, Scope, Selector};
+pub use validate::SelectorError;
 
 /// How much of a persona a session's prompt carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
