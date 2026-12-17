@@ -12,8 +12,7 @@
 //! (`managed-skills`, `models`, approvals, configuration, the usage database)
 //! is not a session's, and deleting one session must not disturb another.
 
-use anyhow::{Result, bail};
-use horon_agent_session_store as store;
+use anyhow::Result;
 use std::path::{Path, PathBuf};
 
 use crate::storage;
@@ -45,33 +44,6 @@ pub fn is_store_session_id(value: &str) -> bool {
     horon_agent_session_store::SessionId::parse(value).is_ok()
 }
 
-/// [`purge_session_state`] for a caller without a daemon, refused while
-/// another process has the session open.
-///
-/// No daemon does not mean nothing has the session open: a one-shot
-/// `horon run` owns its session's writer for the whole run, and removing the
-/// originals under it loses that run's answer. The writer lock is held across
-/// the purge, so no process can open the session halfway through either.
-pub fn purge_unowned_session_state(session_id: &str) -> Result<PurgeReport> {
-    let id = store::SessionId::parse(session_id)?;
-    let paths = super::event_store::paths()?;
-    // Locking creates the session directory, and a session that is already
-    // gone, or a store that was never created, has nothing left to own.
-    let _writer = if paths.root().is_dir() && paths.session_dir(&id)?.is_dir() {
-        match store::BlockingWriter::lock_for_exchange(paths, id, (Box::new(|_| Ok(())), store::ReadProbe::default())) {
-            Ok(writer) => Some(writer),
-            Err(error) if error.code == store::StoreErrorCode::Busy => bail!(
-                "session {session_id} is open in another horon process (for example a running `horon run`); \
-                 delete it after that process exits"
-            ),
-            Err(error) => return Err(error.into()),
-        }
-    } else {
-        None
-    };
-    purge_session_state(session_id)
-}
-
 /// Remove one session's stored state and return what was removed.
 ///
 /// The id is validated by the session store's own rules, so a caller cannot
@@ -79,27 +51,19 @@ pub fn purge_unowned_session_state(session_id: &str) -> Result<PurgeReport> {
 /// a purge that removed half the session reports the failure instead of
 /// pretending the session is gone.
 pub fn purge_session_state(session_id: &str) -> Result<PurgeReport> {
-    // Validate with the same parser every other path builder uses, so a purge
-    // cannot address a path the store itself would refuse.
-    horon_agent_session_store::SessionId::parse(session_id)?;
-    let home = storage::horon_agent_dir()?;
-    let mut report = PurgeReport::default();
+    purge_session_state_with(session_id, || Ok(Vec::new()))
+}
 
-    // The transcript, plus the older JSON, journal and artifacts behind it.
-    // The directory is recorded only when it existed, so a second purge of the
-    // same id reports nothing removed.
-    //
-    // A session that was created and never persisted has no store root at all,
-    // and the store's own path builder refuses to resolve one. Nothing exists to
-    // remove in that case, which is the same state as a second purge.
-    let transcript = home.join("sessions").join(session_id);
-    let transcript_existed = transcript.symlink_metadata().is_ok();
-    if home.join("sessions").exists() {
-        super::discard_session_original(session_id)?;
-    }
-    if transcript_existed {
-        report.removed.push(transcript);
-    }
+/// Remove session state plus caller-owned sidecars before releasing the writer.
+pub fn purge_session_state_with(
+    session_id: &str,
+    remove_extra: impl FnOnce() -> Result<Vec<PathBuf>>,
+) -> Result<PurgeReport> {
+    let home = storage::horon_agent_dir()?;
+    let guard = super::storage_paths::OriginalPurge::acquire(session_id)?;
+    let mut report = PurgeReport {
+        removed: guard.discard()?,
+    };
 
     // Session-keyed files outside the transcript. Each entry pairs a path with
     // whether it is a directory; a missing path is not an error.
@@ -120,6 +84,7 @@ pub fn purge_session_state(session_id: &str) -> Result<PurgeReport> {
     let context_notes_path = home.join("context-notes").join(format!("{session_id}.md"));
     let spawn_context_path = home.join("spawn-context").join(format!("{session_id}.md"));
     targets.push((context_notes_path.clone(), false));
+    targets.push((context_notes_path.with_extension("bak"), false));
     // The shared context a spawn gave the session, and the backup of a rewrite.
     targets.push((spawn_context_path.clone(), false));
     targets.push((home.join("spawn-context").join(format!("{session_id}.bak")), false));
@@ -151,11 +116,12 @@ pub fn purge_session_state(session_id: &str) -> Result<PurgeReport> {
         }
     }
 
+    report.removed.extend(remove_extra()?);
     Ok(report)
 }
 
 /// Remove one file or directory. `Ok(false)` means it was already absent.
-fn remove_target(path: &Path, directory: bool) -> Result<bool> {
+pub(super) fn remove_target(path: &Path, directory: bool) -> Result<bool> {
     let result = if directory {
         std::fs::remove_dir_all(path)
     } else {

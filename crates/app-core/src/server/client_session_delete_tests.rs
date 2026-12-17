@@ -90,7 +90,10 @@ fn seed_session(session_id: &str) -> Vec<std::path::PathBuf> {
             // The store refuses a directory that is not owner-private, so the
             // fixture creates it the way the store itself does.
             crate::storage::create_store_dir(&path, true).expect("session dir");
-            std::fs::write(path.join("events.jsonl"), b"{}\n").expect("events");
+            let events = path.join("events.jsonl");
+            std::fs::write(&events, b"{}\n").expect("events");
+            seeded.push(events);
+            continue;
         } else {
             crate::storage::create_store_dir(path.parent().expect("parent"), true).expect("dir");
             std::fs::write(&path, b"state\n").expect("file");

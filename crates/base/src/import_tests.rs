@@ -382,9 +382,18 @@ fn takeover_with_no_complete_messages_leaves_claude_running() {
     assert!(claude.try_wait().unwrap().is_none());
     let sessions_dir = temp.path().join("sessions");
     let staged = std::fs::read_dir(&sessions_dir)
-        .map(|entries| entries.filter_map(|entry| entry.ok()).count())
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| {
+                    std::fs::read_dir(entry.path()).map_or(true, |children| {
+                        children.flatten().any(|child| child.file_name() != ".writer.lock")
+                    })
+                })
+                .count()
+        })
         .unwrap_or(0);
-    assert_eq!(staged, 0, "failed takeover must roll back staged sessions");
+    assert_eq!(staged, 0, "failed takeover must not leave staged session state");
 
     claude.kill().unwrap();
     claude.wait().unwrap();
@@ -1176,11 +1185,13 @@ fn removing_a_prepared_import_takeover_session_takes_its_original() {
         "the marker is durable in the staged original"
     );
 
-    remove_prepared_takeover_session(&session.id);
+    let id = session.id.clone();
+    drop(session);
+    remove_prepared_takeover_session(&id);
 
     assert!(!log.exists(), "the staged original goes away");
     assert!(
-        !crate::session::session_exists(&session.id),
+        !crate::session::session_exists(&id),
         "the catalog must not keep listing a rolled-back session"
     );
 }

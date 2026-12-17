@@ -8,8 +8,8 @@
 //! A running daemon owns the session map, so it performs the delete when one is
 //! listening: only the daemon can tell whether a turn is running for the
 //! session, another process is streaming it, or a client is attached, and those
-//! three states are exactly what makes a delete unsafe. With no daemon nothing
-//! can be loaded or streaming, so the command removes the same files directly.
+//! states prevent daemon-managed deletes. With no daemon, the command deletes
+//! directly but still refuses a session owned by a standalone writer.
 
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -35,9 +35,8 @@ pub(crate) async fn run_session_delete_command(session_ref: &str, yes: bool, jso
         delete_through_daemon(&session_id).await?;
         "daemon"
     } else {
-        // Without a daemon nothing is loaded in a server, but a one-shot `run`
-        // can still have the session open; that purge is refused.
-        session::purge_unowned_session_state(&session_id)?;
+        // The base purge takes the writer lock even without a daemon.
+        session::purge_session_state(&session_id)?;
         "offline"
     };
 
