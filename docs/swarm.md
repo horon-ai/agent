@@ -85,7 +85,7 @@ Each child runs on the first value set in this order; `inherit` at any step stop
 | 5 | The parent session's model and effort | (nothing set) |
 
 - A model can be a model id or `role:<default|plan|aux|judge>`, resolved through the active provider profile's roles.
-- An effort the model does not offer moves to the strongest level it offers at or below the request; a model with no selectable level keeps the parent's effort.
+- An effort the model does not offer moves to the strongest level it offers at or below the request (its lowest level when none is at or below); a model with no selectable level keeps the parent's effort.
 - A model the provider refuses runs the child on the parent's model; the result row's `model_note` and the progress line (`fallback from <model>`) say so.
 - A `task` result row carries `agent`, `model` and `effort` (a detached start row carries `configured_model` and `configured_effort`). The terminal's `Subagents` panel shows `name (role · model · effort)`.
 - `swarm` spawns with an `agent` name apply the same `[subagents.<name>]` values; explicit `model` and `effort` arguments still win.
@@ -96,14 +96,16 @@ Each child runs on the first value set in this order; `inherit` at any step stop
 | --- | --- | --- |
 | List roles with model, effort and where each comes from | `horon agents [list] [--json]` | `/subagents` |
 | Show one role and its prompt | `horon agents show <name>` | `/subagents show <name>` |
-| Create a role | `horon agents create <name> --description d --prompt p [--tools a,b] [--model m] [--effort e] [--project]` | `/subagents create <name> <description>` |
-| Change a role | `horon agents edit <name> [--description d] [--prompt p] [--tools a,b\|all] [--model m\|default] [--effort e\|default]` | `/subagents edit <name> <description\|prompt\|tools\|model\|effort> <value>` |
+| Create a role | `horon agents create <name> --description d (--prompt p \| --prompt-file path) [--tools a,b] [--model m] [--effort e] [--project]` | `/subagents create <name> <description>` (the description is also the first prompt) |
+| Change a role | `horon agents edit <name> [--description d] [--prompt p \| --prompt-file path] [--tools a,b\|all] [--model m\|default] [--effort e\|default]` | `/subagents edit <name> <description\|prompt\|tools\|model\|effort> <value>` |
 | Rename or delete a custom role | `horon agents rename <old> <new>`, `horon agents delete <name>` | `/subagents rename <old> <new>`, `/subagents delete <name>` |
 | Restore a built-in | `horon agents reset <name> [--project]` | `/subagents reset <name>` |
 | Set model or effort | `horon agents set <name\|all> [--model m\|inherit\|default] [--effort e\|inherit\|default]` | `/subagents set <name\|all> model\|effort <value>` |
 
 - Editing a built-in writes a copy to `~/.horon/agents/<name>.md` (or the project with `--project`) that shadows it; `reset` removes that copy and the role's `[subagents.<name>]` settings. Built-ins cannot be renamed or deleted.
 - `task`, `all` and `inherit` are reserved names. A name is lowercase letters, digits, `-` and `_`.
+- After an upgrade, an existing `~/.horon/agents/` or project file named `default`, `plan`, `memory`, `worker` or `tiny` shadows the new built-in of that name. To keep it under another name, move the file and change its `name:`; `horon agents reset <name>` deletes it and restores the built-in.
+- `set`, here and in `/subagents`, rewrites `config.toml` from the parsed settings like other commands that save settings: comments and keys this version does not recognize are not kept.
 - The root session's delegation guidance names the core roles and up to 16 custom roles with one-line descriptions; project roles appear only in a trusted workspace.
 
 ## Shared context

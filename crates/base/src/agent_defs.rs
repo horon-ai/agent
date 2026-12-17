@@ -226,15 +226,6 @@ pub fn resolve(name: &str, working_dir: Option<&Path>) -> Result<AgentDefinition
     resolve_in(name, search_dirs(working_dir))
 }
 
-/// Resolve one definition from explicitly selected roots (`project > user > bundled`).
-pub fn resolve_from_roots(
-    name: &str,
-    project: Option<&Path>,
-    home: &Path,
-) -> Result<AgentDefinition, AgentDefinitionError> {
-    resolve_in(name, root_dirs(project, home))
-}
-
 /// The definition a subagent runs as when its caller named no usable role.
 ///
 /// This lookup happens without the model asking for it, so a project's

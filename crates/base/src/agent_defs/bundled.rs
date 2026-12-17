@@ -11,6 +11,7 @@
 
 use super::{AgentDefinition, AgentDefinitionSource, parse_text};
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 /// The fallback role: no other role fits, the caller named none, or the name
 /// it gave does not exist. Its tool list is the full child tool set.
@@ -130,6 +131,13 @@ You audit code for security problems. Do not edit files.
 ";
 
 const BUNDLED: [&str; 8] = [DEFAULT, PLAN, MEMORY, WORKER, REVIEWER, TINY, SCOUT, SECURITY_REVIEWER];
+
+/// The built-in names, parsed once per process.
+pub(super) fn names() -> &'static [String] {
+    static NAMES: LazyLock<Vec<String>> =
+        LazyLock::new(|| definitions().into_iter().map(|definition| definition.name).collect());
+    &NAMES
+}
 
 /// Every bundled definition, ordered by name.
 ///

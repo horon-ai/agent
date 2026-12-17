@@ -541,8 +541,8 @@ A child's model and effort come from the first layer that sets them
 | `[agents] task_model` / `task_effort` | yes | yes |
 | Parent session | fallback | fallback |
 
-An effort above what the model offers moves to the strongest offered level at or below it, and
-an unknown effort value falls through to the next layer. A model the provider refuses runs the
+An effort above what the model offers moves to the strongest offered level at or below it (the
+lowest offered level when none is), and an unknown effort value falls through to the next layer. A model the provider refuses runs the
 child on the parent's model and reports `model_note`. Between `queued` and `running` the child
 reports `agent: <role> · <model> · <effort>`, which the terminal panel shows on the task row. A named
 `swarm` spawn applies `[subagents.<name>]` before the definition, below explicit arguments.
@@ -558,7 +558,10 @@ definitions through `crates/base/src/agent_defs/store.rs`. Editing a built-in wr
 copy; built-ins cannot be renamed or deleted, and `reset` removes the copy and its
 `[subagents.<name>]` table. `task`, `all` and `inherit` are reserved. The root session's
 delegation guidance lists up to 16 custom roles with sanitized one-line descriptions, captured at
-session boundaries and after a `/subagents` change.
+session boundaries and after a `/subagents` change. An existing file named after a new built-in
+(`default`, `plan`, `memory`, `worker`, `tiny`) shadows it after an upgrade. `set` saves through
+`Config::save`, which rewrites `config.toml` from the parsed settings, so comments and keys this
+version does not recognize are not kept.
 
 ## 8c. Fan-out: `spawn_many`
 

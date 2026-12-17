@@ -48,7 +48,14 @@ pub(super) fn execute(agent: &mut Agent, args: &[String]) -> Result<(Value, Stri
                 agent,
                 &roots,
                 name,
-                format!("Created {:?}: {}", name.trim(), path.display()),
+                format!(
+                    "Created {:?}: {}. Its prompt is the description; replace it with `/subagents edit {} prompt <text>` \
+                     or, for a long prompt, `horon agents edit {} --prompt-file <path>`.",
+                    name.trim(),
+                    path.display(),
+                    name.trim(),
+                    name.trim()
+                ),
             )
         }
         (Some("edit"), [name, field, value @ ..]) if !value.is_empty() => {

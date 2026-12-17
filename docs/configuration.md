@@ -56,7 +56,7 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | `[agents] task_max_concurrency` | 32 independent child tasks | 0 removes the concurrency limit |
 | `[agents] task_max_runtime_secs` | 0 (no deadline) | Positive seconds per running child, excluding queue time |
 | `[agents] task_model`, `task_effort` | unset (children keep the parent's model and effort) | A model id, `role:<name>` or `inherit`; an effort level or `inherit` ([swarm.md](swarm.md#subagent-model-and-effort)) |
-| `[subagents.<name>] model`, `effort` | unset (the role's definition decides) | Same values; written by `horon agents set` and `/subagents set` |
+| `[subagents.<name>] model`, `effort` | unset (the role's definition decides) | Same values; written by `horon agents set` and `/subagents set`, which rewrite `config.toml` without its comments |
 | `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |
 | `[features] pricing_refresh` | `false` | `true`; `HORON_AGENT_PRICING_REFRESH=1\|0` per process |

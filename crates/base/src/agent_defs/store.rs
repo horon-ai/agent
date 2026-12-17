@@ -114,7 +114,7 @@ pub enum Setting {
 
 /// Whether `name` is one of the definitions compiled into the binary.
 pub fn is_builtin(name: &str) -> bool {
-    bundled::definitions().iter().any(|definition| definition.name == name)
+    bundled::names().iter().any(|builtin| builtin == name)
 }
 
 /// Check a name for a new definition (`create`, or the target of `rename`).

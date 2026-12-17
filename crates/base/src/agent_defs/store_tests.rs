@@ -1,8 +1,18 @@
 //! The subagent definition store: create, edit, rename, delete, reset and set.
 
 use super::{Changes, Draft, Roots, Scope, Setting, create, delete, edit, rename, reset, set};
-use crate::agent_defs::{AgentDefinitionError, AgentDefinitionSource, discover_from_roots, resolve_from_roots};
+use crate::agent_defs::{AgentDefinition, AgentDefinitionError, AgentDefinitionSource, discover_from_roots};
 use crate::config::Config;
+use std::path::Path;
+
+/// What a fresh lookup (`project > user > bundled`) finds after a store change.
+fn resolve_from_roots(
+    name: &str,
+    project: Option<&Path>,
+    home: &Path,
+) -> Result<AgentDefinition, AgentDefinitionError> {
+    crate::agent_defs::resolve_in(name, crate::agent_defs::root_dirs(project, home))
+}
 
 /// A sandboxed `HORON_HOME` (definitions and `config.toml`) and project root.
 struct Sandbox {
