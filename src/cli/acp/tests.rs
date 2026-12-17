@@ -28,24 +28,6 @@ fn json_rpc_parse_errors_use_standard_codes() {
 }
 
 #[test]
-fn prompt_from_params_accepts_text_images_and_resources() {
-    let params = json!({
-        "sessionId": "s1",
-        "prompt": [
-            {"type": "text", "text": "hello"},
-            {"type": "image", "mimeType": "image/png", "data": "abc"},
-            {"type": "resource", "resource": {"uri": "file:///tmp/a.rs", "text": "fn main(){}"}},
-            {"type": "resource_link", "uri": "file:///tmp/b.rs", "name": "b.rs"}
-        ]
-    });
-    let (text, images) = prompt_from_params(&params).unwrap();
-    assert!(text.starts_with("hello\n\n[Image #1]\n\n"), "{text}");
-    assert!(text.contains("Embedded resource: file:///tmp/a.rs"));
-    assert!(text.contains("Resource link: b.rs"));
-    assert_eq!(images, vec![("image/png".to_string(), "abc".to_string())]);
-}
-
-#[test]
 fn prompt_response_reports_usage_accumulated_across_the_turn() {
     let mut usage = TurnUsage::default();
     usage.add(10, 2, Some(4), Some(5));

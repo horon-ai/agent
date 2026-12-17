@@ -117,3 +117,21 @@ fn replay_shows_an_image_a_marker_names_twice_only_once() {
     assert_eq!(v1_blocks("[Image #1]\n\n[Image #1]", 1), expected);
     assert_eq!(v2_blocks("[Image #1]\n\n[Image #1]", 1), expected);
 }
+
+#[test]
+fn prompt_from_params_accepts_text_images_and_resources() {
+    let params = json!({
+        "sessionId": "s1",
+        "prompt": [
+            {"type": "text", "text": "hello"},
+            {"type": "image", "mimeType": "image/png", "data": "abc"},
+            {"type": "resource", "resource": {"uri": "file:///tmp/a.rs", "text": "fn main(){}"}},
+            {"type": "resource_link", "uri": "file:///tmp/b.rs", "name": "b.rs"}
+        ]
+    });
+    let (text, images) = prompt_from_params(&params).unwrap();
+    assert!(text.starts_with("hello\n\n[Image #1]\n\n"), "{text}");
+    assert!(text.contains("Embedded resource: file:///tmp/a.rs"));
+    assert!(text.contains("Resource link: b.rs"));
+    assert_eq!(images, vec![("image/png".to_string(), "abc".to_string())]);
+}
