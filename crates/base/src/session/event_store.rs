@@ -166,19 +166,11 @@ pub(super) fn paths() -> Result<store::SessionPaths> {
 
 pub(super) fn graph(paths: &store::SessionPaths, id: &store::SessionId) -> Result<store::EventGraph> {
     let report = store::full_scan(paths, id)?;
-    if !report.torn_tail.is_empty() && report.damage.is_none() {
-        bail!("incomplete original tail requires writer recovery");
-    }
-    graph_from_scan(paths, id, report)
-}
-
-pub(super) fn graph_from_scan(
-    paths: &store::SessionPaths,
-    id: &store::SessionId,
-    report: store::ScanReport,
-) -> Result<store::EventGraph> {
     if let Some(error) = report.damage {
         return Err(error.into());
+    }
+    if !report.torn_tail.is_empty() {
+        bail!("incomplete original tail requires writer recovery");
     }
     Ok(store::EventGraph::with_blobs(id, &report.events, |event| {
         let reference = event
