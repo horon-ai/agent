@@ -502,6 +502,12 @@ pub(crate) enum Command {
         command: super::commands::ConfigCommand,
     },
 
+    /// Manage personas: the agent's name and voice
+    Persona {
+        #[command(subcommand)]
+        command: super::commands::PersonaCommand,
+    },
+
     /// Inspect and settle durable pending inputs
     RuntimeState(RuntimeStateCommand),
 
