@@ -111,6 +111,20 @@ impl Config {
                 }
             }
         }
+        if let Ok(v) = std::env::var("HORON_AGENT_PERSONA") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                match crate::persona::Selector::parse(trimmed) {
+                    Ok(selector) if selector.is_project() => {
+                        crate::logging::warn(&format!(
+                            "Ignoring HORON_AGENT_PERSONA={trimmed}: project personas can only be selected for a session"
+                        ));
+                    }
+                    Ok(selector) => self.persona.active = Some(selector.to_string()),
+                    Err(err) => crate::logging::warn(&format!("Ignoring invalid HORON_AGENT_PERSONA: {err}")),
+                }
+            }
+        }
         if let Ok(v) = std::env::var("HORON_AGENT_TIMEZONE") {
             let trimmed = v.trim();
             if !trimmed.is_empty() {

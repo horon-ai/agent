@@ -12,6 +12,7 @@ pub mod memory_backends;
 mod memory_backends_tests;
 pub mod model_roles;
 mod named_provider;
+mod persona;
 mod power;
 mod prewalk;
 pub mod rewind_summary;
@@ -36,6 +37,7 @@ pub use {
         MnemopiScoping, RecallRelevanceMode, SharpshooterConfig, resolve_memory_backend_kind,
     },
     named_provider::{NamedProviderAuth, NamedProviderConfig, NamedProviderModelConfig, NamedProviderType},
+    persona::PersonaConfig,
     power::PowerConfig,
     prewalk::{ModelReference, PrewalkConfig, PrewalkConfigError, parse_model_reference},
     storage::{StorageConfig, StorageSyncMode},
