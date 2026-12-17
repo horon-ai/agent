@@ -127,7 +127,10 @@ fn theme_builtin_catalog_loads_every_name() {
         let theme = parse(text, &format!("built-in theme `{name}`"))
             .unwrap_or_else(|error| panic!("built-in `{name}` must parse: {error}"));
         assert_eq!(theme.name, *name);
-        assert!(names[..index].iter().all(|earlier| earlier != name), "duplicate `{name}`");
+        assert!(
+            names[..index].iter().all(|earlier| earlier != name),
+            "duplicate `{name}`"
+        );
     }
 }
 

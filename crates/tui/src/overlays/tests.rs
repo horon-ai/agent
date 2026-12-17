@@ -159,7 +159,10 @@ fn overlays_theme_change_reaches_the_cell_the_settings_and_the_file() {
     assert!(app.overlay.is_some(), "/settings opens the screen");
     select(&mut app, "theme");
     press(&mut app, KeyCode::Enter);
-    let builtins: Vec<String> = crate::theme::builtin_names().iter().map(|name| name.to_string()).collect();
+    let builtins: Vec<String> = crate::theme::builtin_names()
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
     assert_eq!(
         overlay(&app).choices(),
         Some(builtins.as_slice()),
@@ -508,7 +511,10 @@ fn overlays_theme_choices_are_the_built_ins_then_user_files() {
     overlay.refresh(&Settings::defaults());
     overlay.select_id("theme");
     assert_eq!(overlay.on_key(key(KeyCode::Enter)), Outcome::Handled);
-    let mut expected: Vec<String> = crate::theme::builtin_names().iter().map(|name| name.to_string()).collect();
+    let mut expected: Vec<String> = crate::theme::builtin_names()
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
     expected.push("mine".to_string());
     assert_eq!(
         overlay.choices(),
@@ -548,7 +554,10 @@ fn overlays_theme_pick_previews_without_saving_and_escape_restores() {
     press(&mut app, KeyCode::Esc);
     crate::flush_setting_preview(&mut app, &reloader, &mut themes);
     assert!(app.overlay.is_none(), "the second esc closes the screen");
-    assert_eq!(app.theme.name, "dark", "closing the screen during a preview restores it");
+    assert_eq!(
+        app.theme.name, "dark",
+        "closing the screen during a preview restores it"
+    );
     assert!(!fixture.global().exists());
 
     open(&mut app);
@@ -582,8 +591,14 @@ fn overlays_theme_pick_long_list_stays_inside_the_panel() {
 
     let buffer = draw_screen(&mut app, 80, 24);
     let text = buffer_text(&buffer);
-    assert!(text.contains(last), "the selected theme `{last}` must stay visible:\n{text}");
-    assert!(text.contains('…'), "the long list is paged rather than drawn past the panel:\n{text}");
+    assert!(
+        text.contains(last),
+        "the selected theme `{last}` must stay visible:\n{text}"
+    );
+    assert!(
+        text.contains('…'),
+        "the long list is paged rather than drawn past the panel:\n{text}"
+    );
     let mut top = None;
     let mut left = 0;
     let mut right = 0;

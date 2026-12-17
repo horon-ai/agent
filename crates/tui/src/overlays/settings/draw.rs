@@ -297,11 +297,7 @@ pub fn draw(
                 spans.push(Span::styled("…", muted));
             }
             for (position, choice) in choices.iter().enumerate().take(end).skip(start) {
-                let style = if position == *index {
-                    selected_style
-                } else {
-                    muted
-                };
+                let style = if position == *index { selected_style } else { muted };
                 let label = if position == *index && UnicodeWidthStr::width(choice.as_str()) + 2 > budget {
                     format!(" {} ", truncate_to_width(choice, budget.saturating_sub(2)))
                 } else {
@@ -327,10 +323,7 @@ pub fn draw(
                     second.push(Span::raw(" "));
                 }
             }
-            frame.render_widget(
-                Paragraph::new(vec![Line::from(spans), Line::from(second)]),
-                footer_area,
-            );
+            frame.render_widget(Paragraph::new(vec![Line::from(spans), Line::from(second)]), footer_area);
         }
         Mode::Edit { buffer, error } => {
             let (hint, style) = match error {

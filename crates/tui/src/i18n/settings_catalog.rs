@@ -485,11 +485,19 @@ pub fn lookup_description(lang: Language, id: &str) -> Option<&'static str> {
             "Zona horaria IANA para prompts, tareas programadas, logs y marcas de tiempo: auto detecta la del dispositivo (UTC de respaldo); un valor explícito siempre prevalece."
         }
 
-        (L::En, "theme") => "Colour theme: a built-in theme or a file in $HORON_HOME/themes; /settings previews each choice live.",
-        (L::Ko, "theme") => "색상 테마: 내장 테마 또는 $HORON_HOME/themes 아래 파일; /settings에서 각 선택을 미리 봅니다.",
-        (L::Jp, "theme") => "カラーテーマ: 組み込みテーマまたは $HORON_HOME/themes 内のファイル。/settings で各候補をライブプレビューします。",
+        (L::En, "theme") => {
+            "Colour theme: a built-in theme or a file in $HORON_HOME/themes; /settings previews each choice live."
+        }
+        (L::Ko, "theme") => {
+            "색상 테마: 내장 테마 또는 $HORON_HOME/themes 아래 파일; /settings에서 각 선택을 미리 봅니다."
+        }
+        (L::Jp, "theme") => {
+            "カラーテーマ: 組み込みテーマまたは $HORON_HOME/themes 内のファイル。/settings で各候補をライブプレビューします。"
+        }
         (L::Zh, "theme") => "配色主题：内置主题或 $HORON_HOME/themes 中的主题文件；/settings 会实时预览每个选项。",
-        (L::Es, "theme") => "Tema de color: un tema integrado o un archivo en $HORON_HOME/themes; /settings muestra cada opción en vivo.",
+        (L::Es, "theme") => {
+            "Tema de color: un tema integrado o un archivo en $HORON_HOME/themes; /settings muestra cada opción en vivo."
+        }
 
         (L::En, "symbols") => "Unicode, Nerd Font or plain ASCII glyphs.",
         (L::Ko, "symbols") => "Unicode, Nerd Font 또는 일반 ASCII 기호 세트.",
