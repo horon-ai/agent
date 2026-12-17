@@ -350,7 +350,7 @@ This section is not a re-measurement of the table above; it only counts whether 
 
 2026-11-04: the native plugin model path was removed too, so model requests now go directly to the configured `[providers.<name>]` endpoint over the wire its `type` selects (`openai-compatible`, `openai-responses`, `anthropic-compatible`, or `gemini-compatible`).
 
-An extension declares a Rust executable and a plugin adds resources to that
+An extension declares a native executable or a Node.js script and a plugin adds resources to that
 extension. `horon package install <directory>` validates and registers either
 kind in the user catalog. The explicit `--project <root>` option limits the
 installed package to one canonical project root. Installation is consent.

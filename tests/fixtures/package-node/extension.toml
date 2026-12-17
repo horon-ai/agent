@@ -1,0 +1,14 @@
+schema_version = 1
+id = "node-hello"
+version = "1.0.0"
+name = "Node greeting"
+protocol = "1.0"
+
+[script]
+runtime = "node"
+entry = "hello.mjs"
+
+[[tools]]
+name = "greet"
+description = "Greet a person by name."
+input_schema = { type = "object", properties = { name = { type = "string" } }, required = ["name"] }

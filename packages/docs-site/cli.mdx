@@ -118,7 +118,7 @@ and a session a running daemon has open is refused.
 | `horon stats [--from YYYY-MM-DD] [--through YYYY-MM-DD] [--json]` | Report stored local token usage by UTC date, provider and model. |
 | `horon tokens [TEXT \| --file PATH]` | Estimate tokens in UTF-8 text locally without calling a provider (`alias: toks`). |
 | `horon api-credentials issue\|rotate\|revoke\|list` | Manage bearer tokens accepted by `api-bridge --api-bind`. |
-| `horon package install\|list\|verify\|disable\|remove` | Install and manage user-installed Rust extension and plugin packages (`verify` checks all published catalog records against recorded hashes and takes no `<id>`). |
+| `horon package install\|list\|verify\|disable\|remove` | Install and manage user-installed extension and plugin packages (`verify` checks all published catalog records against recorded hashes and takes no `<id>`). |
 | `horon skills ...` | List skills with their provenance, or install one from an approved source. |
 | `horon mcp list` | Configured MCP servers and their local authentication state, without connecting (refused under `HORON_AGENT_HOSTING_MODE=shared-worker` with `HOSTED_POLICY`, exit `1`). `test <server>`, `login <server>` and `logout <server>` manage one remote server's OAuth credentials; the bare `horon mcp` prints its usage because it needs a subcommand. |
 | `horon memory list\|search\|export\|import\|stats\|migrate [--dry-run]` | Wiki store only, regardless of the active session backend: list by scope and tag, search, export (masking recognizable credentials and writing `0o600` with `O_NOFOLLOW`), import a JSON file, print statistics, or migrate legacy memory files. |

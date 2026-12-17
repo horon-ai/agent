@@ -1,4 +1,4 @@
-//! Bounded JSON-RPC transport for a user-installed Rust package child.
+//! Bounded JSON-RPC transport for a user-installed package child.
 //!
 //! Frames, payloads, protocol ranges, capability sets and the declaration
 //! digest check are the shared contract in

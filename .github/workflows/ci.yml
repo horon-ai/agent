@@ -535,6 +535,12 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      - name: Provide Node.js for JavaScript and TypeScript package tests
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
       - name: Verify Python eval runner
         run: python3 -B -m unittest -v scripts/ci/test_eval_runner.py
 
