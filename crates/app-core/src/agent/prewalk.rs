@@ -202,8 +202,33 @@ impl Agent {
     }
 }
 
+/// The model id a configured subagent value names: `role:<default|plan|aux|judge>`
+/// resolves through the active provider profile's roles, anything else is the id.
+pub(crate) fn concrete_model_id(value: &str) -> anyhow::Result<String> {
+    let role = match parse_model_reference(value) {
+        ModelReference::Model(model) => return Ok(model.to_string()),
+        ModelReference::Role("default") => ModelRole::Default,
+        ModelReference::Role("plan") => ModelRole::Plan,
+        ModelReference::Role("aux") => ModelRole::Aux,
+        ModelReference::Role("judge") => ModelRole::Judge,
+        ModelReference::Role(other) => anyhow::bail!("unknown role '{other}'"),
+    };
+    let config = crate::config::config();
+    let profile = active_profile_name().and_then(|name| config.providers.get(&name));
+    let empty = ModelRoles::default();
+    let roles = profile.map_or(&empty, |profile| &profile.model_roles.roles);
+    resolve_role_model(
+        role,
+        None,
+        roles,
+        profile.and_then(|profile| profile.default_model.as_deref()),
+        config.provider.default_model.as_deref(),
+    )
+    .map_err(|_| anyhow::anyhow!("{value} names no model in the active provider profile"))
+}
+
 /// The named provider profile this process is running under, if any.
-fn active_profile_name() -> Option<String> {
+pub(crate) fn active_profile_name() -> Option<String> {
     [
         "HORON_AGENT_NAMED_PROVIDER_PROFILE",
         "HORON_AGENT_PROVIDER_PROFILE_NAME",

@@ -38,12 +38,24 @@ impl Agent {
         }
         self.prompt_skills_snapshot = self.current_prompt_skill_infos();
         self.prompt_skills_section = crate::prompt::build_available_skills_section(&self.prompt_skills_snapshot);
+        self.refresh_subagent_roster();
         self.announced_skills = self
             .prompt_skills_snapshot
             .iter()
             .map(|skill| skill.name.clone())
             .collect();
         self.announced_skills_scan_index = 0;
+    }
+
+    /// Re-capture the custom subagent roles the delegation guidance names.
+    /// Called at session boundaries and after `/subagents` changes a definition.
+    pub(crate) fn refresh_subagent_roster(&mut self) {
+        self.subagent_roster = if self.session.parent_id.is_some() {
+            None
+        } else {
+            let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
+            super::prompting::swarm_delegation::custom_roster(working_dir)
+        };
     }
 
     /// The authored skills, without package entries.

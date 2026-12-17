@@ -6,7 +6,7 @@ use crate::session::StoredMessage;
 #[path = "run_prompt.rs"]
 mod run_prompt;
 #[path = "swarm_delegation.rs"]
-mod swarm_delegation;
+pub(super) mod swarm_delegation;
 
 impl Agent {
     /// Add text after this session's composed system prompt, for this process only.
