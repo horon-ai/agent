@@ -14,7 +14,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use horon_agent_extension_types::PackageKind;
+use horon_agent_extension_types::{PackageKind, ScriptRuntime};
 use horon_agent_platform::SyncMode;
 use horon_agent_platform::ipc::InstanceLock;
 use serde::{Deserialize, Serialize};
@@ -103,7 +103,10 @@ pub struct PackageRecord {
     pub generation: u64,
     /// Directory name under `store/`, absent once the package is removed.
     pub digest: Option<String>,
-    /// Slash-separated path of the host executable inside the copy.
+    /// Interpreter of a script entry. Existing native records omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<ScriptRuntime>,
+    /// Slash-separated path of the native executable or script inside the copy.
     pub executable: Option<String>,
     /// Files of the copy, sorted by path.
     pub files: Vec<StoredFile>,
@@ -458,6 +461,7 @@ impl PackageStore {
         current.generation = generation;
         current.digest = None;
         current.executable = None;
+        current.runtime = None;
         current.files.clear();
         catalog.generation = generation;
         write_catalog(&layout, &catalog)?;
@@ -571,7 +575,10 @@ impl PackageStore {
             );
             if record.state == PackageState::Revoked {
                 ensure!(
-                    record.digest.is_none() && record.files.is_empty() && record.executable.is_none(),
+                    record.digest.is_none()
+                        && record.files.is_empty()
+                        && record.executable.is_none()
+                        && record.runtime.is_none(),
                     "removed package {id} still names a copy"
                 );
                 continue;
@@ -627,7 +634,7 @@ impl PackageStore {
                 "stored copy {digest} for package {id} does not contain its executable {executable}"
             );
             ensure!(
-                horon_agent_platform::fs::is_executable(&directory.join(executable)),
+                record.runtime.is_some() || horon_agent_platform::fs::is_executable(&directory.join(executable)),
                 "stored executable for package {id} is not runnable: {executable}"
             );
             verified += 1;
@@ -759,6 +766,7 @@ fn record_for(
         state: PackageState::Installed,
         generation,
         digest: Some(published.digest),
+        runtime: validated.extension.script.as_ref().map(|script| script.runtime),
         executable: Some(published.executable),
         files: published.files,
     })

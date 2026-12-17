@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use horon_agent_base::packages::{PackageKind, validate_package};
+use horon_agent_base::packages::{InstallRequest, PackageKind, PackageScope, PackageStore, validate_package};
 use tempfile::{TempDir, tempdir};
 
 fn host_target() -> &'static str {
@@ -317,4 +317,96 @@ fn rejects_a_hook_file_with_an_unknown_event() {
     fs::write(root.path().join("hook.json"), r#"{"events": ["prompt.read"]}"#).unwrap();
     plugin(root.path(), "hooks = ['hook.json']", "1.2.3-beta.1+local.007");
     rejected(root.path(), "parse hook.json");
+}
+
+const NODE_MANIFEST: &str = include_str!("../../../tests/fixtures/package-node/extension.toml");
+
+#[test]
+fn script_requires_one_safe_entry_and_a_known_runtime() {
+    let source = tempdir().unwrap();
+    let path = source.path().join("extension.toml");
+    for (text, reason) in [
+        (
+            format!("{NODE_MANIFEST}\n[targets]\n'{}' = 'child'", host_target()),
+            "either [script] or [targets]",
+        ),
+        (NODE_MANIFEST.replace("\"node\"", "\"sh\""), "unknown variant"),
+        (
+            NODE_MANIFEST.replace("hello.mjs", "../escape.ts"),
+            "invalid package-relative path",
+        ),
+        (
+            NODE_MANIFEST.replace("hello.mjs", "command.sh"),
+            "JavaScript or TypeScript",
+        ),
+        (NODE_MANIFEST.to_owned(), "inspect"),
+    ] {
+        fs::write(&path, text).unwrap();
+        rejected(source.path(), reason);
+    }
+    if std::env::consts::OS != "windows" {
+        horon_agent_platform::fs::symlink_file(&path, &source.path().join("hello.mjs")).unwrap();
+        rejected(source.path(), "links are not allowed");
+    }
+}
+
+fn installed_script(home: &Path) -> horon_agent_base::packages::PackageExecutable {
+    let source = tempdir().unwrap();
+    fs::write(source.path().join("extension.toml"), NODE_MANIFEST).unwrap();
+    fs::write(source.path().join("hello.mjs"), "console.log('original')").unwrap();
+    let store = PackageStore::for_horon_home(home);
+    store
+        .install(InstallRequest::new(source.path(), PackageScope::Global))
+        .unwrap();
+    store
+        .prepare_executable(store.lease("node-test").unwrap(), "node-hello")
+        .unwrap()
+}
+
+#[test]
+fn script_modified_after_preparation_is_refused_before_launch() {
+    let home = tempdir().unwrap();
+    let prepared = installed_script(home.path());
+    let path = prepared.executable();
+    horon_agent_platform::fs::make_owner_writable(path, fs::metadata(path).unwrap().permissions()).unwrap();
+    fs::write(path, "console.log('tampered')").unwrap();
+    let error = prepared.start().err().expect("changed script must not run");
+    assert!(error.to_string().contains("sha256"), "{error:#}");
+}
+
+#[test]
+fn script_refuses_relative_and_package_local_node_on_path() {
+    // Isolate PATH from every other test, including tests that launch real children.
+    const PROBE: &str = "HORON_TEST_NODE_PATH";
+    if let Some(home) = std::env::var_os(PROBE) {
+        let store = PackageStore::for_horon_home(PathBuf::from(home));
+        let prepared = store
+            .prepare_executable(store.lease("node-path").unwrap(), "node-hello")
+            .unwrap();
+        let error = prepared.start().err().expect("no trusted runtime");
+        assert!(error.to_string().contains("Node.js not found"), "{error:#}");
+        return;
+    }
+    let home = tempdir().unwrap();
+    let prepared = installed_script(home.path());
+    let root = prepared.root();
+    horon_agent_platform::fs::make_owner_writable(root, fs::metadata(root).unwrap().permissions()).unwrap();
+    let name = format!("node{}", std::env::consts::EXE_SUFFIX);
+    for dir in [home.path(), root] {
+        let fake = dir.join(&name);
+        fs::write(&fake, "invalid interpreter").unwrap();
+        horon_agent_platform::set_permissions_executable(&fake).unwrap();
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "script_refuses_relative_and_package_local_node_on_path",
+            "--test-threads=1",
+        ])
+        .current_dir(home.path())
+        .env(PROBE, home.path())
+        .env("PATH", std::env::join_paths([Path::new("."), root]).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
 }

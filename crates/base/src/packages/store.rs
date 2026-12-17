@@ -234,8 +234,10 @@ fn stage_copy(layout: &Layout, source: &Path, validated: &ValidatedPackage, stag
         copied.insert(relative.clone(), hasher.finalize().into());
     }
     let executable = slash_path(&validated.executable)?;
-    horon_agent_platform::set_permissions_executable(&staging.join(&validated.executable))
-        .with_context(|| format!("mark {} executable", validated.executable.display()))?;
+    if validated.extension.script.is_none() {
+        horon_agent_platform::set_permissions_executable(&staging.join(&validated.executable))
+            .with_context(|| format!("mark {} executable", validated.executable.display()))?;
+    }
     sync_tree(staging)?;
 
     // Validate the copy the host will actually run, then hash those same bytes.
@@ -244,6 +246,7 @@ fn stage_copy(layout: &Layout, source: &Path, validated: &ValidatedPackage, stag
         staged.kind == validated.kind
             && staged.extension.id == validated.extension.id
             && staged.extension.version == validated.extension.version
+            && staged.extension.script == validated.extension.script
             && staged.display_name == validated.display_name,
         "the package changed while it was being copied"
     );

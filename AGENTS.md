@@ -128,7 +128,7 @@ A proposed change fits when it:
 4. does not break ACP v1/v2, the SDKs or stored sessions;
 5. does not reintroduce removed surface under another name.
 
-The user-installed Rust package implementation exercises one exception to item
+The user-installed package implementation exercises one exception to item
 3's graph limit: the internal data-contract crate `extension-types`
 (`crates/extension-types`, package `horon-agent-extension-types`) draws only
 from the existing workspace dependency set and adds no new external runtime
@@ -177,7 +177,7 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
   and `x-goog-api-key` for Gemini; an explicit `auth` always wins. Model calls
   use one provider runtime and reach the endpoint directly. Keep routers and
   provider plugins out of that path. External tools come in over MCP and
-  user-installed Rust packages (`packages/docs-site/reference/runtime/packages.mdx`). When the active
+  user-installed packages (`packages/docs-site/reference/runtime/packages.mdx`). When the active
   profile names `roles.image`, the optional `generate_image` tool POSTs
   `/images/generations` and `/images/edits` on that same profile, with the same
   base URL, credential and `extra_body`. It is a route beside the wires, not a
@@ -185,13 +185,13 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
   role is therefore the one role whose model does not speak Chat Completions,
   it is served only by an `openai-compatible` or `openai-responses` profile,
   and it is the only role with no text fallback.
-- User-installed Rust packages are implemented (`packages/docs-site/reference/runtime/packages.mdx`). An
-  extension declares a Rust executable (`extension.toml`); a plugin bundles one
+- User-installed packages are implemented (`packages/docs-site/reference/runtime/packages.mdx`). An
+  extension declares a native executable or a Node.js script (`extension.toml`); a plugin bundles one
   `extension.toml` and declared resources (`plugin.toml`). Both use
   `horon package install|list|verify|disable|remove` or
   `$HORON_HOME/packages/inbox/<id>/` (reconciled by a running daemon).
   Installation is consent: `PackageStore` validates declarations and native
-  targets, records the SHA-256 of `extension.toml`, applies a new catalog
+  targets or script entries, records the SHA-256 of `extension.toml`, applies a new catalog
   generation at the next turn boundary of an open session, and verifies that
   SHA-256 before spawning each child. Executable calls, package MCP stdio
   servers, and observers run in separate child processes under the user's OS

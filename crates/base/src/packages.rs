@@ -32,7 +32,7 @@ pub use command_resources::{
 pub use hook_resources::observation_events;
 pub use horon_agent_extension_types::{
     CommandDeclaration, EXTENSION_PROTOCOL, ExtensionManifest, MANIFEST_VERSION, ObserverEvent, PackageKind,
-    PackageResources, PluginManifest, TARGETS, ToolDeclaration,
+    PackageResources, PluginManifest, ScriptEntry, ScriptRuntime, TARGETS, ToolDeclaration,
 };
 pub use inbox::{InboxEntry, InboxOutcome, InboxReport};
 pub use manifest::{ValidatedPackage, read_recorded_declaration, validate_package};

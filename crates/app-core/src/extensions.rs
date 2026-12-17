@@ -1,4 +1,4 @@
-//! Host side of the user-installed Rust package protocol.
+//! Host side of the user-installed package protocol.
 //!
 //! The shared contract — frames, typed payloads, protocol ranges, capability
 //! sets and the declaration digest check — lives in `horon-agent-extension-types`

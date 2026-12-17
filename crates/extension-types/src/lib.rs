@@ -34,13 +34,31 @@ pub struct ExtensionManifest {
     pub version: String,
     pub name: String,
     pub protocol: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub targets: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<ScriptEntry>,
     #[serde(default)]
     pub tools: Vec<ToolDeclaration>,
     #[serde(default)]
     pub events: Vec<ObserverEvent>,
     #[serde(default)]
     pub commands: Vec<CommandDeclaration>,
+}
+
+/// A portable entry point relative to the directory containing extension.toml.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptEntry {
+    pub runtime: ScriptRuntime,
+    pub entry: String,
+}
+
+/// Only host-selected interpreters, never a command supplied by the package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScriptRuntime {
+    Node,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

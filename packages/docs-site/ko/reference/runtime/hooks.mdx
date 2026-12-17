@@ -269,7 +269,7 @@ pre_tool_transform = ["~/.horon/plugins/rtk-transform"]
 pre_tool_transform_timeout_ms = 500
 ```
 
-이 훅은 `[hooks]`에 지정한 프로그램을 띄워 표준 입출력으로 데이터를 주고받는다. Rust 패키지 시스템의 관찰자는 이벤트만 받으므로 패키지가 호출을 바꿀 수는 없다. 입력 변환기는 `[hooks]`에 직접 설정한다.
+이 훅은 `[hooks]`에 지정한 프로그램을 띄워 표준 입출력으로 데이터를 주고받는다. 패키지 시스템의 관찰자는 이벤트만 받으므로 패키지가 호출을 바꿀 수는 없다. 입력 변환기는 `[hooks]`에 직접 설정한다.
 
 각 변환기는 표준 입력으로 현재의 전체 도구 입력 JSON을 받고 환경에서
 `HORON_AGENT_HOOK_TOOL_NAME`, `HORON_AGENT_HOOK_SESSION_ID`, `HORON_AGENT_HOOK_CWD`를

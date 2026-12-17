@@ -1,7 +1,7 @@
 //! Package tools through the shared dispatch path.
 //!
 //! Each case installs a real package into a private horon home and starts its
-//! real child: the installed executable is this target's sibling binary
+//! real child. Native cases install this target's sibling binary
 //! `horon-package-probe`, which speaks the wire on stdin/stdout and records what
 //! it received under the package's own state directory. That record is how a
 //! case compares the dispatcher's decision (a refusal, a hidden name, a plan-mode
@@ -9,6 +9,7 @@
 //! in `calls.log`, and nothing at all appears when the decision came before a
 //! start.
 //!
+//! The Node.js case installs the JavaScript example and typed variants.
 //! Every case drives `Registry::execute`, the entry point a model's call takes,
 //! after `Agent::enter_package_generation` captured the turn's packages. Plan
 //! mode, the approval mode, the allow and block lists, the load tiers and the
@@ -352,6 +353,74 @@ fn write_hook(path: &Path, body: &str) {
 // ---------------------------------------------------------------------------
 // A call reaches the real child
 // ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn script_tools_run_installed_javascript_and_typed_typescript_in_both_layouts() {
+    let _env = TEST_ENV.lock().await;
+    let mut h = harness("[tools]\nprofile = \"core\"\n").await;
+    let manifest = include_str!("../../../tests/fixtures/package-node/extension.toml");
+    let javascript = include_str!("../../../tests/fixtures/package-node/hello.mjs");
+    let cases = [
+        ("mjs", "extension"),
+        ("ts", "extension"),
+        ("js", "plugin"),
+        ("mts", "plugin"),
+    ];
+    for (suffix, kind) in cases {
+        let source = tempfile::tempdir().unwrap();
+        let id = format!("node-{suffix}");
+        let dir = if kind == "plugin" {
+            fs::write(
+                source.path().join("plugin.toml"),
+                format!(
+                    r#"
+schema_version = 1
+id = "{id}"
+version = "1.0.0"
+name = "Node plugin"
+extension = "nested/extension.toml"
+[resources]
+rules = ["rule.md"]
+"#
+                ),
+            )
+            .unwrap();
+            fs::write(source.path().join("rule.md"), "Greet by name.").unwrap();
+            source.path().join("nested")
+        } else {
+            source.path().to_owned()
+        };
+        fs::create_dir_all(&dir).unwrap();
+        let entry = format!("hello.{suffix}");
+        fs::write(
+            dir.join("extension.toml"),
+            manifest.replace("node-hello", &id).replace("hello.mjs", &entry),
+        )
+        .unwrap();
+        let prelude = if suffix.ends_with("ts") {
+            "const root: string = process.argv[2];"
+        } else {
+            "const root = process.argv[2];"
+        };
+        fs::write(
+            dir.join(entry),
+            format!("{prelude}\nif (root !== process.env.HORON_PACKAGE_ROOT) throw Error('wrong root');\n{javascript}"),
+        )
+        .unwrap();
+        h.install(source.path());
+    }
+    h.env.store().verify().unwrap();
+    h.enter().await;
+    for (suffix, expected) in cases {
+        let name = public_name(&format!("node-{suffix}"), "greet");
+        let output = h.call(&name, json!({"name": "민열"})).await.unwrap();
+        assert!(
+            output.output.contains(&format!("Hello 민열 from {expected}!")),
+            "{name}: {}",
+            output.output
+        );
+    }
+}
 
 #[tokio::test]
 async fn a_package_tool_call_reaches_the_installed_extension_child() {

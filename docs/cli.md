@@ -64,7 +64,7 @@
 | `horon config show\|check [--json] \| get <key> \| set <key> <value>` | Effective configuration / validate `config.toml` (exit `1` on bad TOML, unknown keys, unknown default provider) / read one effective key or persist a writable key such as `language` or `memory.backend` |
 | `horon mcp list\|test\|login\|logout <server>` | MCP servers and remote OAuth ([mcp.md](mcp.md)) |
 | `horon skills ...` | List skills with provenance, install from an approved source ([skills.md](skills.md)) |
-| `horon package install\|list\|verify\|disable\|remove` | Rust extension and plugin packages ([packages.md](packages.md)) |
+| `horon package install\|list\|verify\|disable\|remove` | Extension and plugin packages ([packages.md](packages.md)) |
 | `horon memory list\|search\|export\|import\|stats` / `horon memory migrate` | Stored memories in the wiki store ([memory.md](memory.md)); inspect other backends with `/memory` inside a session |
 | `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only tool without a model |
 | `horon diagnostics <files...>` | Language-server diagnostics |

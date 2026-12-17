@@ -88,7 +88,59 @@ pub fn validate_package(root: &Path) -> Result<ValidatedPackage> {
     super::hook_resources::validate(root, &resources.hooks, &extension)?;
     files.insert(extension_path.clone());
     let directory = extension_path.parent().context("extension manifest needs a parent")?;
-    let host = native_package_target().context("this host does not support native packages")?;
+    let host = native_package_target().context("this host does not support packages")?;
+    let executable = if let Some(script) = &extension.script {
+        ensure!(extension.targets.is_empty(), "choose either [script] or [targets]");
+        let path = directory.join(relative_path(&script.entry)?);
+        ensure!(
+            matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("js" | "mjs" | "cjs" | "ts" | "mts" | "cts")
+            ),
+            "Node.js entry must be a JavaScript or TypeScript file: {}",
+            script.entry
+        );
+        open_package_file(root, &path)?;
+        ensure!(files.insert(path.clone()), "duplicate package file: {}", script.entry);
+        path
+    } else {
+        native_entry(root, directory, &extension, host, &mut files)?
+    };
+    for declared in resources.paths() {
+        let path = relative_path(declared)?;
+        open_package_file(root, &path)?;
+        ensure!(files.insert(path), "duplicate package file: {declared}");
+    }
+    super::mcp_resources::validate(root, &resources.mcp, &extension.id)?;
+    let mut spellings = BTreeMap::new();
+    for path in &files {
+        for prefix in path.ancestors().take_while(|part| !part.as_os_str().is_empty()) {
+            let folded = prefix.to_string_lossy().to_ascii_lowercase();
+            let spelling = spellings.entry(folded).or_insert(prefix);
+            ensure!(
+                *spelling == prefix,
+                "case-insensitive package path collision: {}",
+                prefix.display()
+            );
+        }
+    }
+    Ok(ValidatedPackage {
+        kind,
+        extension,
+        display_name,
+        resources,
+        executable,
+        files,
+    })
+}
+
+fn native_entry(
+    root: &Path,
+    directory: &Path,
+    extension: &ExtensionManifest,
+    host: &str,
+    files: &mut BTreeSet<PathBuf>,
+) -> Result<PathBuf> {
     ensure!(
         extension.targets.contains_key(host),
         "package has no executable for {host}"
@@ -113,32 +165,7 @@ pub fn validate_package(root: &Path) -> Result<ValidatedPackage> {
         }
         ensure!(files.insert(path), "duplicate package file: {declared}");
     }
-    for declared in resources.paths() {
-        let path = relative_path(declared)?;
-        open_package_file(root, &path)?;
-        ensure!(files.insert(path), "duplicate package file: {declared}");
-    }
-    super::mcp_resources::validate(root, &resources.mcp, &extension.id)?;
-    let mut spellings = BTreeMap::new();
-    for path in &files {
-        for prefix in path.ancestors().take_while(|part| !part.as_os_str().is_empty()) {
-            let folded = prefix.to_string_lossy().to_ascii_lowercase();
-            let spelling = spellings.entry(folded).or_insert(prefix);
-            ensure!(
-                *spelling == prefix,
-                "case-insensitive package path collision: {}",
-                prefix.display()
-            );
-        }
-    }
-    Ok(ValidatedPackage {
-        kind,
-        extension,
-        display_name,
-        resources,
-        executable: selected.context("validated package has no host executable")?,
-        files,
-    })
+    selected.context("validated package has no host executable")
 }
 
 /// Read the declaration an installed copy carries and prove it is the recorded one.

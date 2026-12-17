@@ -141,7 +141,7 @@ horon run "summarize this repo"
 | `horon compact-text <FILE\|->` | UTF-8 텍스트 파일(또는 표준 입력, 48 KiB 이하)을 요약해 표준 출력에 내고 생략한 항목을 표준 오류에 나열한다. 원본은 고치지 않는다. `--max-tokens`로 요약 길이를 제한한다. |
 | `horon cloud doctor [--host <별칭>]` | 세션을 옮기기 전에 SSH 호스트에 접속할 수 있고 `cloud move`를 지원하는 horon-agent가 있는지 확인한다. 다음 조치와 함께 `ready`, `unreachable`, `incompatible` 중 한 줄을 표시하고 세션 데이터는 보내지 않으며 준비되지 않았으면 0이 아닌 코드로 종료한다. |
 | `horon changelog [VERSION] [--json]` | VERSION(기본값은 실행 중인 릴리스)의 공개된 릴리스 노트를 업데이트나 설치 없이 표시한다. 노트를 읽지 못하면 버전과 릴리스 페이지를 대신 표시한다. 노트의 제어 문자는 제거한다. |
-| `horon package install\|list\|verify\|disable\|remove` | 별도 자식 프로세스로 도는 사용자 설치 Rust 확장과 플러그인을 설치·나열·해시 검증·비활성화·제거한다([문서](https://agent.horon.ai/ko/reference/runtime/packages)). |
+| `horon package install\|list\|verify\|disable\|remove` | 별도 자식 프로세스로 도는 사용자 설치 확장과 플러그인을 설치·나열·해시 검증·비활성화·제거한다([문서](https://agent.horon.ai/ko/reference/runtime/packages)). |
 | `horon memory migrate [--dry-run]` | 위키 이전 `memory/*.json` 파일을 사용자별 마크다운 위키로 가져오고, 기록한 페이지와 건너뛴 페이지를 보고한다. 멱등이며 JSON 원본은 수정하지 않는다([문서](https://agent.horon.ai/ko/reference/runtime/memory#json에서-마이그레이션)). |
 | `horon memory export <출력경로> [--scope ...]` | 저장된 기억 항목을 로컬 파일로 내보내고, 내보낸 필드의 자격 증명을 마스킹하며 소유자 전용 권한(`0o600`, `O_NOFOLLOW`)으로 저장한다([문서](https://agent.horon.ai/ko/reference/runtime/memory#기억-항목-내보내기)). |
 | `horon volume export\|import\|quiesce\|resume\|key\|delete-user\|deletion-status` | 사용자 볼륨 하나를 백업하고, 복원하고, 스냅숏 전에 동결하고, 삭제한다. `export`는 기억 페이지와 메타데이터·manifest 파일을 tar로 쓰고, `import`는 새 빈 홈에 검증해 풀고 인덱스를 다시 만들며, `quiesce`는 스냅숏 전에 체크포인트하고 쓰기를 막고 `resume`은 그 펜스를 풀며, `delete-user`는 영속 삭제 단계를 돌려 모든 단계가 끝난 뒤에만 `deleted`를 보고한다([문서](https://agent.horon.ai/ko/reference/runtime/memory#볼륨-내보내기-가져오기-삭제)). |
