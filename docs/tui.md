@@ -57,7 +57,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | `pageup`, `pagedown`, `shift+up`, `shift+down` | Scroll the transcript |
 | `cmd+up`/`ctrl+home`, `cmd+down`/`ctrl+end` | Jump to the first message / back to the end |
 | `alt+left`/`alt+b`, `alt+right`/`alt+f` | Move by word |
-| `ctrl+r` / `ctrl+g` / `ctrl+v` | Search sent drafts / edit in `$EDITOR` / attach clipboard image |
+| `ctrl+r` / `ctrl+g` / `ctrl+v` | Search sent drafts / edit in `$EDITOR` / attach clipboard image at the caret |
 | `tab` | Take the slash-menu selection or complete a path |
 | `y` / `a` / `n` | Approve once / always / deny a parked tool call |
 
@@ -103,6 +103,7 @@ Set English menus with `/language ui en` (also in **Settings → Appearance → 
 
 ## Transcript behavior
 
+- A sent image reads as its `📷 #N` chip in your line, where you attached it, both live and after a resume; the model receives `[Image #N]` there.
 - Tool calls are cards titled by their intent; a skill read shows as `✓ Read skill://<name>`. A running call with nothing to show yet (a `wait`) is one line, `◐ <title> · running`, until its result turns it into a card. Card text keeps two blank columns from each edge, and blocks are separated by one blank row.
 - When a built-in file tool returns a verified diff, its collapsed card shows changed paths, added and removed counts, and numbered, highlighted change lines. Expand the card (default: `ctrl+o`) to inspect the original tool output, including context and messages. Outputs without a usable diff still use a plain preview.
 - Tabs in tool output become spaces and other control characters are dropped, so card edges stay aligned.
