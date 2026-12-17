@@ -122,10 +122,13 @@ async fn ensure_lightweight_swarm_member(
     // the request's working_dir: CommSpawn's is the WORKER's directory, not
     // the caller's: caching it on the caller would make subsequent spawns
     // without an override inherit the wrong project.
-    let Ok(stub) = crate::session::Session::load_startup_stub(session_id) else {
+    let lookup_id = session_id.to_string();
+    let Ok(Ok(working_dir)) =
+        tokio::task::spawn_blocking(move || crate::session::Session::lightweight_working_directory(&lookup_id)).await
+    else {
         return;
     };
-    let working_dir = stub.working_dir.map(PathBuf::from);
+    let working_dir = working_dir.map(PathBuf::from);
 
     let swarm_id = super::util::swarm_id_for_session(session_id);
     let now = std::time::Instant::now();
@@ -1009,6 +1012,52 @@ mod lightweight_swarm_member_tests {
                 .get(&swarm_id)
                 .is_some_and(|ids| ids.contains(session_id))
         );
+    }
+
+    #[tokio::test]
+    async fn cold_lightweight_swarm_reads_owned_session_without_repairing_it() {
+        use std::io::Write;
+
+        let _home = isolated_home();
+        let session_id = "session_headless_run_owned";
+        let mut session = crate::session::Session::create_with_id(session_id.to_string(), None, None);
+        session.working_dir = Some("/tmp/owned-project".to_string());
+        session.save_prepared().expect("save session");
+        drop(session);
+
+        let paths = crate::session::store_paths().expect("paths");
+        let id = horon_agent_session_store::SessionId::parse(session_id).expect("id");
+        let directory = paths.session_dir(&id).expect("session path");
+        let writer = horon_agent_session_store::BlockingWriter::lock_for_exchange(
+            paths.clone(),
+            id.clone(),
+            (Box::new(|_| Ok(())), Default::default()),
+        )
+        .expect("hold writer");
+        let checkpoint = directory.join("checkpoint.json");
+        let facade = directory.join("facade-cache.json");
+        std::fs::remove_file(&checkpoint).expect("make checkpoint cold");
+        std::fs::remove_file(&facade).expect("make facade cold");
+        let log = paths.events_log(&id).expect("log");
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log)
+            .expect("append")
+            .write_all(b"{")
+            .expect("partial line");
+        let before = std::fs::read(&log).expect("read original");
+        let (sessions, members, swarms) = empty_state();
+        ensure_lightweight_swarm_member(session_id, &sessions, &members, &swarms).await;
+
+        let members = members.read().await;
+        let member = members.get(session_id).expect("registered while writer owns session");
+        assert_eq!(
+            member.working_dir.as_deref(),
+            Some(std::path::Path::new("/tmp/owned-project"))
+        );
+        assert!(!checkpoint.exists() && !facade.exists());
+        assert_eq!(std::fs::read(&log).expect("original was not touched"), before);
+        drop(writer);
     }
 
     /// Unknown ids keep answering "Not in a swarm" rather than minting a
