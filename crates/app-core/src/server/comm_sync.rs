@@ -150,6 +150,14 @@ async fn ensure_same_swarm_access(
     swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
 ) -> bool {
+    // A session that addresses itself asks about its own work, not about a
+    // peer, so no swarm boundary is crossed. `can_read_full_context` allows the
+    // same case; without it a session that never joined a swarm is told it is
+    // "not in the same swarm as requester <itself>".
+    if req_session_id == target_session {
+        return true;
+    }
+
     let (req_swarm, target_swarm) = {
         let members = swarm_members.read().await;
         (
