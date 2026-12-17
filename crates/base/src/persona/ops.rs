@@ -246,7 +246,16 @@ fn details(persona: &PersonaFile, selector: &Selector, working_dir: Option<&Path
     };
     let join = |values: &[String]| (!values.is_empty()).then(|| values.join(", "));
     add("Description", persona.description.clone());
-    add("Language", persona.language.clone());
+    add(
+        "Language",
+        persona
+            .language
+            .as_deref()
+            .map(|raw| match crate::config::Language::parse_strict(raw) {
+                Ok(language) => language.as_str().to_string(),
+                Err(_) => raw.to_string(),
+            }),
+    );
     add("Role", persona.identity.role.clone());
     add("Background", persona.identity.background.clone());
     add("Personality", join(&persona.personality.traits));

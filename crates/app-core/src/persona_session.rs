@@ -64,6 +64,19 @@ fn write<R>(f: impl FnOnce(&mut HashMap<String, SessionPersona>) -> R) -> R {
 /// Give a session its own persona, or `None` to follow the default again.
 /// Applies from the session's next turn.
 pub fn set_session_persona(session_id: &str, selector: Option<String>) {
+    if selector.is_none() {
+        let changed = write(|sessions| match sessions.get_mut(session_id) {
+            Some(entry) if entry.selector.is_some() => {
+                entry.selector = None;
+                true
+            }
+            _ => false,
+        });
+        if changed {
+            bump();
+        }
+        return;
+    }
     // A new entry starts with the language the session answers in now, so
     // the rest of a running turn keeps it until the next turn re-applies.
     let current_language = applied_language(session_id);
@@ -127,6 +140,10 @@ pub fn record_applied(session_id: &str, working_dir: Option<&Path>, applied: &Re
         crate::logging::warn(&format!("Session {session_id}: {warning}"));
     }
     let follows_default = write(|sessions| match sessions.get_mut(session_id) {
+        Some(entry) if entry.selector.is_none() && entry.mode == RenderMode::Full => {
+            sessions.remove(session_id);
+            true
+        }
         Some(entry) => {
             entry.working_dir = working_dir.map(Path::to_path_buf);
             entry.applied_language = applied.language;

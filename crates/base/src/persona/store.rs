@@ -5,6 +5,7 @@
 //! directory's `.horon/personas/<id>.toml`). The two stores never shadow each
 //! other: a project file is used only when a selector names `project:`.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -160,7 +161,7 @@ fn one_line_error(text: &str, error: &toml::de::Error) -> String {
     let Some(span) = error.span() else {
         return error.message().to_string();
     };
-    let start = span.start.min(text.len());
+    let start = text.floor_char_boundary(span.start.min(text.len()));
     let line_number = text[..start].matches('\n').count() + 1;
     let line = text.lines().nth(line_number - 1).unwrap_or("").trim();
     format!("line {line_number} (`{line}`): {}", error.message())
@@ -439,12 +440,31 @@ fn write_atomic(path: &Path, text: &str) -> Result<()> {
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent", path.display()))?;
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    let temp = dir.join(format!(
-        ".{}.tmp-{}",
-        path.file_name().and_then(|name| name.to_str()).unwrap_or("persona"),
-        std::process::id()
-    ));
-    std::fs::write(&temp, text).with_context(|| format!("cannot write {}", temp.display()))?;
-    std::fs::rename(&temp, path).with_context(|| format!("cannot replace {}", path.display()))?;
-    Ok(())
+    let nonce = uuid::Uuid::new_v4().simple();
+    let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("persona");
+    let temp = dir.join(format!(".{file_name}.{nonce}.tmp"));
+    let result = (|| -> Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut file = options
+            .open(&temp)
+            .with_context(|| format!("cannot create {}", temp.display()))?;
+        file.write_all(text.as_bytes())
+            .with_context(|| format!("cannot write {}", temp.display()))?;
+        file.sync_all()
+            .with_context(|| format!("cannot flush {}", temp.display()))?;
+        drop(file);
+        horon_agent_platform::fs::atomic_replace(&temp, path)
+            .with_context(|| format!("cannot replace {}", path.display()))?;
+        horon_agent_platform::fs::sync_parent_directory(path)
+            .with_context(|| format!("cannot flush directory of {}", path.display()))?;
+        Ok(())
+    })();
+    if result.is_err()
+        && let Err(cleanup) = std::fs::remove_file(&temp)
+        && cleanup.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(anyhow!(cleanup).context(format!("cannot remove temp file {}", temp.display())));
+    }
+    result
 }

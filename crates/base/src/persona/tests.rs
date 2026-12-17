@@ -137,6 +137,14 @@ fn validation_rejects_injection_and_overflow() {
         ),
         ("language", Box::new(|p| p.language = Some("fr".to_string()))),
         (
+            "language",
+            Box::new(|p| p.language = Some("ko_\u{1b}[31mFAKE\nline".to_string())),
+        ),
+        (
+            "language",
+            Box::new(|p| p.language = Some(format!("en-{}", "a".repeat(30)))),
+        ),
+        (
             "persona",
             Box::new(|p| {
                 p.boundaries.always = (0..8).map(|i| format!("{i} {}", "a".repeat(190))).collect();

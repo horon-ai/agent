@@ -249,3 +249,39 @@ fn a_session_on_the_default_takes_its_language_only_while_it_is_configured() {
         "a default no longer configured does not answer"
     );
 }
+
+#[test]
+fn reset_clears_session_entry_on_next_apply_and_refreshes_default_language() {
+    let _guard = crate::storage::lock_test_env();
+    let home = Home::new();
+    let id = session("reset-cleanup");
+    let peer = session("reset-peer");
+
+    // Resetting an already-default session does not insert an entry or move the generation.
+    let before = generation();
+    command(&id, &args(&["session", "reset"])).unwrap();
+    assert_eq!(generation(), before);
+
+    // Select a session persona, then reset it back to the default.
+    command(&id, &args(&["session", "mira"])).unwrap();
+    record_applied(&id, None, &crate::persona::resolve(Some("mira"), None));
+    assert_eq!(applied_language(&id), Some(Language::Ko));
+
+    command(&id, &args(&["session", "reset"])).unwrap();
+    // While the turn is still running, the applied language stays intact.
+    assert_eq!(applied_language(&id), Some(Language::Ko));
+
+    // At the next turn start, applying the default drops the session entry and
+    // refreshes the shared default language for all default-following sessions.
+    home.set_active("mira");
+    let resolved = resolve_for_session(&id, None).0;
+    record_applied(&id, None, &resolved);
+    assert_eq!(applied_language(&id), Some(Language::Ko));
+    assert_eq!(applied_language(&peer), Some(Language::Ko));
+
+    home.set_active("horon");
+    let resolved = resolve_for_session(&id, None).0;
+    record_applied(&id, None, &resolved);
+    assert_eq!(applied_language(&id), None);
+    assert_eq!(applied_language(&peer), None);
+}

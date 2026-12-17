@@ -94,10 +94,15 @@ pub fn issues(persona: &PersonaFile) -> Vec<Issue> {
     let mut out = Vec::new();
     check_name(&mut out, &persona.name);
     text(&mut out, "description", persona.description.as_deref(), 120, false);
-    if let Some(language) = persona.language.as_deref()
-        && Language::parse_strict(language).is_err()
-    {
-        push(&mut out, "language", "use one of en, ko, jp, zh, es");
+    if let Some(language) = persona.language.as_deref() {
+        check_value(&mut out, "language", language, 16, false);
+        let well_formed = language
+            .trim()
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'));
+        if !well_formed || Language::parse_strict(language).is_err() {
+            push(&mut out, "language", "use one of en, ko, jp, zh, es");
+        }
     }
     text(&mut out, "notes", persona.notes.as_deref(), 2_000, false);
     items(&mut out, "banned_phrases", &persona.banned_phrases, 12, 80);
