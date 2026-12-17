@@ -20,6 +20,11 @@
 //! line is composed once into a cached buffer that keeps its capacity: an edit
 //! rebuilds that one line, and a movement or a frame reads the cached
 //! boundaries instead of collecting the line again.
+//!
+//! An attachment is one character of the draft (`crate::anchor`), so it is one
+//! cursor stop like any other cluster and leaves with one `backspace`. It is
+//! measured as the chip it is drawn as: the draft keeps the numbers of its
+//! anchors, recounted only by an edit that adds or removes one.
 
 use std::cell::{Cell, RefCell, RefMut};
 
@@ -115,6 +120,8 @@ pub struct Input {
     /// The pane the last frame drew with, cleared by every edit so a click can
     /// never be read against text the frame did not show.
     drawn: Option<Drawn>,
+    /// The numbers the draft's attachment anchors are drawn with.
+    numbers: crate::anchor::Numbers,
 }
 
 /// Two drafts are equal when they hold the same text with the cursor in the
@@ -139,6 +146,7 @@ impl Default for Input {
             fingerprint_cache: Cell::new(None),
             slash_sync: Cell::new(None),
             drawn: None,
+            numbers: crate::anchor::Numbers::default(),
         }
     }
 }
@@ -206,6 +214,12 @@ impl Input {
     pub fn set_text(&mut self, text: &str) {
         self.clear();
         self.insert_text(text);
+    }
+
+    /// The numbers of the attachments the draft holds, which its chips and
+    /// cards are drawn with.
+    pub fn numbers(&self) -> &crate::anchor::Numbers {
+        &self.numbers
     }
 
     /// Whether nothing has been typed.
@@ -411,7 +425,7 @@ impl Input {
         let mut cells = 0usize;
         for (byte, grapheme) in text.grapheme_indices(true) {
             characters += grapheme.chars().count();
-            cells += UnicodeWidthStr::width(grapheme);
+            cells += input.numbers.cluster_cells(grapheme);
             boundaries.chars.push(characters);
             boundaries.bytes.push(byte + grapheme.len());
             boundaries.cells.push(cells);
@@ -621,7 +635,16 @@ impl Input {
         // The cached boundaries describe the line before this edit.
         self.revision = self.revision.wrapping_add(1);
         let end = at + removed;
+        // An anchor coming or going changes the numbers the others carry, and
+        // with them the cells every chip takes.
+        let anchors = self.characters[at..end]
+            .iter()
+            .chain(inserted)
+            .any(|character| crate::anchor::decode(*character).is_some());
         self.characters.splice(at..end, inserted.iter().copied());
+        if anchors {
+            self.numbers = crate::anchor::Numbers::of(self.characters.iter().copied());
+        }
         // Starts up to and including `at` are unaffected; the ones inside the
         // replaced range belong to text that is gone; the rest move by the
         // difference in length.
@@ -891,6 +914,7 @@ impl Input {
     /// Empty the draft and reset the cursor.
     pub fn clear(&mut self) {
         self.characters.clear();
+        self.numbers = crate::anchor::Numbers::default();
         self.line_starts.clear();
         self.line_starts.push(0);
         self.cursor = 0;

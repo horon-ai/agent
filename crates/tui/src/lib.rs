@@ -10,6 +10,7 @@
 //! terminal. [`run`] is the only entry point that touches the real terminal.
 
 pub mod a2ui;
+pub mod anchor;
 pub mod app;
 mod artifact;
 pub mod attachments;

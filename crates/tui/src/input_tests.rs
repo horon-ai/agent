@@ -628,6 +628,80 @@ fn the_oldest_drafts_fall_off_the_front() {
     assert_eq!(walked.last().map(String::as_str), Some("5"));
 }
 
+/// An image attachment's anchor, as the client stores image `id`.
+fn image(id: u32) -> char {
+    crate::anchor::char_for(crate::anchor::Kind::Image, id).expect("an image id in range")
+}
+
+#[test]
+fn an_attachment_is_one_stop_measured_as_its_chip() {
+    let mut input = typed(&format!("ab{} cd", image(1)));
+    // `ab`, the five cells of `📷 #1`, then ` cd`.
+    assert_eq!(input.cursor_column(), 10);
+    input.home();
+    input.right();
+    input.right();
+    input.right();
+    assert_eq!(
+        (input.cursor(), input.cursor_column()),
+        (3, 7),
+        "one press crosses the chip"
+    );
+    input.left();
+    assert_eq!(input.cursor(), 2);
+    input.word_right();
+    assert_eq!(input.cursor(), 4, "the chip ends the word it is part of");
+    input.left();
+    input.backspace();
+    assert_eq!(input.text(), "ab cd", "one backspace takes the whole chip");
+    let mut input = typed(&format!("ab{} cd", image(1)));
+    input.home();
+    input.right();
+    input.right();
+    input.delete();
+    assert_eq!(input.text(), "ab cd", "and so does one delete");
+}
+
+#[test]
+fn chip_numbers_follow_the_attachments_the_draft_still_holds() {
+    let ten: String = (1..=10).map(image).collect();
+    let input = typed(&ten);
+    // Nine five-cell chips and `📷 #10`, one cell wider.
+    assert_eq!(input.cursor_column(), 51);
+
+    // The second image added is `#2` until the first one leaves the draft.
+    let mut input = typed(&format!("{} {}", image(4), image(9)));
+    assert_eq!(input.numbers().number(image(9)), Some((crate::anchor::Kind::Image, 2)));
+    assert_eq!(input.cursor_column(), 11);
+    input.home();
+    input.delete();
+    assert_eq!(input.numbers().number(image(9)), Some((crate::anchor::Kind::Image, 1)));
+    assert_eq!(input.numbers().number(image(4)), None);
+}
+
+#[test]
+fn a_click_on_a_chip_lands_before_it_and_a_narrow_row_never_cuts_one() {
+    let mut input = typed(&format!("ab{} cd", image(1)));
+    let view = input.view(20, 8, 0);
+    let pane = Placement {
+        x: 0,
+        y: 0,
+        lead: 2,
+        first_lead: 0,
+    };
+    input.note_view(pane, &view);
+    // Columns 2 and 3 are `ab`; the chip covers columns 4 to 8.
+    assert!(input.place_caret(8, 0));
+    assert_eq!(input.cursor(), 2);
+    assert!(input.place_caret(9, 0));
+    assert_eq!(input.cursor(), 3);
+    // Six cells hold `ab` and the caret's cell; the chip does not fit beside
+    // them, so the row stops before it rather than cutting it.
+    let mut input = typed(&format!("ab{}", image(1)));
+    input.home();
+    assert_eq!(row(&input, 6), ("ab".to_string(), 0));
+}
+
 #[test]
 fn an_empty_draft_is_not_remembered() {
     let mut history = History::new();
