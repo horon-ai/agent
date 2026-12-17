@@ -356,12 +356,21 @@ impl PackageProcess {
 fn node_executable(root: &Path) -> Result<PathBuf> {
     let root = root.canonicalize()?;
     let name = format!("node{}", std::env::consts::EXE_SUFFIX);
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .filter(|dir| dir.is_absolute())
-        .filter_map(|dir| dir.join(&name).canonicalize().ok())
-        .find(|file| !file.starts_with(&root) && file.is_file() && is_executable(file))
-        .context("Node.js not found on PATH outside the package. Install Node.js 22.18+ for JavaScript or TypeScript packages")
+    let path = std::env::var_os("PATH").context("Node.js needs PATH set in the agent environment")?;
+    for dir in std::env::split_paths(&path).filter(|dir| dir.is_absolute()) {
+        let candidate = dir.join(&name);
+        let file = match candidate.canonicalize() {
+            Ok(file) => file,
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => continue,
+            Err(error) => return Err(error).with_context(|| format!("resolve Node.js at {}", candidate.display())),
+        };
+        if !file.starts_with(&root) && file.is_file() && is_executable(&file) {
+            return Ok(file);
+        }
+    }
+    anyhow::bail!(
+        "Node.js not found on PATH outside the package. Install Node.js 22.18+ for JavaScript or TypeScript packages"
+    )
 }
 
 /// Check the executable `record` names against the bytes under `root`.
