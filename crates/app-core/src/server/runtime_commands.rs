@@ -126,6 +126,8 @@ pub(super) async fn execute(
         // captured package generation and never become a model prompt.
         RuntimeCommand::PackageCommands => return super::package_commands::list(agent).await,
         RuntimeCommand::PackageCommand => return super::package_commands::run(agent, args).await,
+        // Role definitions and settings live in their own module, as for packages.
+        RuntimeCommand::Subagents => return super::subagents_command::execute(agent, args),
         RuntimeCommand::Context => {
             status_only(args)?;
             agent.runtime_context_snapshot().await

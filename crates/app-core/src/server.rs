@@ -78,6 +78,7 @@ mod runtime_commands;
 mod runtime_special_commands;
 mod runtime_state_api;
 mod socket;
+mod subagents_command;
 mod swarm;
 mod swarm_labels;
 mod swarm_mutation_state;

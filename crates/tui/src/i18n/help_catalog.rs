@@ -465,6 +465,11 @@ pub fn lookup_harness(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "subagent") => "使用命令后的任务启动子代理",
         (L::Es, "subagent") => "lanza un subagente con la tarea indicada",
 
+        (L::En, "subagents") => "list the subagent roles, and change their model and effort or their definitions",
+        (L::Ko, "subagents") => "하위 에이전트 역할을 보고 모델·추론 강도와 정의를 변경합니다",
+        (L::Jp, "subagents") => "サブエージェントの役割を表示し、モデル・推論強度や定義を変更します",
+        (L::Zh, "subagents") => "列出子代理角色，并更改其模型、推理强度或定义",
+        (L::Es, "subagents") => "lista los roles de subagentes y cambia su modelo, esfuerzo o definición",
         (L::En, "subagent_model") => "show or set the model subagents run on",
         (L::Ko, "subagent_model") => "하위 에이전트가 사용할 모델을 확인하거나 지정합니다",
         (L::Jp, "subagent_model") => "サブエージェントが使うモデルを確認または設定します",

@@ -2049,6 +2049,10 @@ jobs:
             -- tool::communicate::tests::subagent_settings_apply_to_named_swarm_spawn --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 7 \
+            -- server::subagents_command::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 3 \
             -- agent::swarm_budget::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \

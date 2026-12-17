@@ -207,6 +207,26 @@ pub(super) fn subcommands(command: &str) -> Option<&'static [Word]> {
                 ]
             }
         }
+        // The role name after each word is a name only the server knows, so
+        // only the first word is listed.
+        "subagents" => {
+            const {
+                &[
+                    word("list", "list the subagent roles"),
+                    taking("show", "show one role with its prompt", "<name>"),
+                    taking(
+                        "set",
+                        "set a role's (or all) model or effort",
+                        "<name|all> <model|effort> <value>",
+                    ),
+                    taking("create", "create a role from a description", "<name> <description>"),
+                    taking("edit", "change one field of a role", "<name> <field> <value>"),
+                    taking("rename", "rename a custom role", "<old> <new>"),
+                    taking("delete", "delete a custom role", "<name>"),
+                    taking("reset", "restore a built-in role", "<name>"),
+                ]
+            }
+        }
         // The built-in `/swarm` sends any argument to the harness's report,
         // which takes only these words.
         "swarm" => {
