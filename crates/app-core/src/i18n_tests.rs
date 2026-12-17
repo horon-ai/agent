@@ -280,3 +280,42 @@ fn command_language_handles_status_aliases_auto_session_scope_and_invalid_codes(
 
     set_session_language_override(sid, None);
 }
+
+#[test]
+fn explicit_language_beats_persona_language() {
+    let env = EnglishSandbox::new();
+    let sid = "persona-language-session";
+    let korean = crate::persona::ResolvedPersona {
+        language: Some(Language::Ko),
+        ..crate::persona::ResolvedPersona::builtin()
+    };
+    // The session holds its own selection, so the language stays with it.
+    crate::persona_session::set_session_persona(sid, Some("korean".to_string()));
+    crate::persona_session::record_applied(sid, None, &korean);
+    assert_eq!(
+        effective_language_for_session(sid),
+        Language::En,
+        "an explicit setting wins"
+    );
+
+    std::fs::write(
+        env._sandbox.root().join("config.toml"),
+        "[display]\nlanguage = \"auto\"\n",
+    )
+    .expect("write auto config");
+    crate::config::Config::invalidate_cache();
+    assert_eq!(
+        effective_language_for_session(sid),
+        Language::Ko,
+        "with auto, the persona's language answers"
+    );
+
+    set_session_language_override(sid, Some(LanguageSetting::Explicit(Language::Es)));
+    assert_eq!(
+        effective_language_for_session(sid),
+        Language::Es,
+        "a session override wins"
+    );
+    set_session_language_override(sid, None);
+    crate::persona_session::forget_session(sid);
+}

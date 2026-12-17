@@ -26,6 +26,10 @@ pub(crate) struct RunModelOverrides {
     #[arg(long, value_name = "TEXT|@FILE")]
     pub(crate) append_system_prompt: Option<String>,
 
+    /// Use this persona for the run: `horon`, a global persona id, or `project:<id>` from the working directory
+    #[arg(long, value_name = "PERSONA")]
+    pub(crate) persona: Option<String>,
+
     /// Layer a TOML file over config.toml for this run only; repeatable, later files win per key
     #[arg(long = "config", value_name = "FILE")]
     pub(crate) config_overlay: Vec<std::path::PathBuf>,

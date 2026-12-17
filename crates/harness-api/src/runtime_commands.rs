@@ -95,6 +95,11 @@ pub enum RuntimeCommand {
     /// change to a single role. Changes are written to the user scope and reach
     /// the session's role roster for its next request.
     Subagents,
+    /// Inspect, switch or edit personas: the agent's name and voice.
+    ///
+    /// Answered lock-free; a switch or an edit reaches a session's prompt at
+    /// its next turn start, so a running turn keeps its cached prefix.
+    Persona,
 }
 
 /// How one package command runs.

@@ -9,6 +9,9 @@ impl Agent {
     /// carried into the fresh state so the following turn retries it.
     pub(crate) fn begin_turn_state(&mut self) {
         self.restore_model_fallback();
+        // A persona switch made since the last turn lands here, before the
+        // first request of this turn is formed.
+        self.apply_persona_change();
         // An approval that arrived between turns hands off here, before the
         // first request of this turn is formed.
         self.apply_prewalk();

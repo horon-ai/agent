@@ -59,6 +59,7 @@ impl Command {
                 approval: None,
                 system_prompt: None,
                 append_system_prompt: None,
+                persona: None,
                 config_overlay: Vec::new(),
                 approve_plan: false,
                 a2ui: false,
