@@ -1,0 +1,28 @@
+{
+  "name": "codex",
+  "colors": {
+    "accent": "#22c55e",
+    "border": "#555555",
+    "muted": "#555555",
+    "text": "#e0e0e0",
+    "success": "#22c55e",
+    "warning": "#eab308",
+    "error": "#ef4444",
+    "user_text": "#808080",
+    "assistant_text": "#e0e0e0",
+    "tool_title": "#22c55e",
+    "tool_running": "#eab308",
+    "tool_done": "#22c55e",
+    "tool_error": "#ef4444",
+    "notice": "#555555",
+    "prompt_border": "#22c55e",
+    "prompt_text": "#e0e0e0",
+    "selected_bg": "#1a1a1a",
+    "status_bg": "#000000",
+    "status_text": "#e0e0e0",
+    "status_accent": "#22c55e"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}

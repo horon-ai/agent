@@ -1,6 +1,6 @@
 //! Resolving the active theme and keeping it current.
 //!
-//! Lookup order is the built-in names (`dark`, `light`) and then
+//! Lookup order is the built-in names (see `schema::builtin_names`) and then
 //! `$HORON_HOME/themes/<name>.json`; a user file that reuses a built-in name is
 //! ignored, because a shipped theme a user file could shadow would make the
 //! same setting render differently on two machines. A theme that fails to load
@@ -179,7 +179,10 @@ impl ThemeLoader {
                 schema::parse(text, &format!("built-in theme `{}`", request.name))
             }
             None => match file {
-                None => Err("no themes directory; built-in themes are dark and light".to_string()),
+                None => Err(format!(
+                    "no themes directory and `{}` is not a built-in theme",
+                    request.name
+                )),
                 Some(path) => {
                     selected = Some(path.clone());
                     stamp = Stamp::of(&path);

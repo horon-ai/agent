@@ -1,0 +1,28 @@
+{
+  "name": "ocean",
+  "colors": {
+    "accent": "#48dbfb",
+    "border": "#576574",
+    "muted": "#576574",
+    "text": "#c8d6e5",
+    "success": "#00d2d3",
+    "warning": "#feca57",
+    "error": "#ff6b6b",
+    "user_text": "#0abde3",
+    "assistant_text": "#c8d6e5",
+    "tool_title": "#48dbfb",
+    "tool_running": "#feca57",
+    "tool_done": "#00d2d3",
+    "tool_error": "#ff6b6b",
+    "notice": "#576574",
+    "prompt_border": "#48dbfb",
+    "prompt_text": "#c8d6e5",
+    "selected_bg": "#152d45",
+    "status_bg": "#0b1929",
+    "status_text": "#c8d6e5",
+    "status_accent": "#48dbfb"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}

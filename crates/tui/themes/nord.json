@@ -1,0 +1,28 @@
+{
+  "name": "nord",
+  "colors": {
+    "accent": "#88c0d0",
+    "border": "#4c566a",
+    "muted": "#4c566a",
+    "text": "#eceff4",
+    "success": "#a3be8c",
+    "warning": "#ebcb8b",
+    "error": "#bf616a",
+    "user_text": "#81a1c1",
+    "assistant_text": "#eceff4",
+    "tool_title": "#88c0d0",
+    "tool_running": "#ebcb8b",
+    "tool_done": "#a3be8c",
+    "tool_error": "#bf616a",
+    "notice": "#4c566a",
+    "prompt_border": "#88c0d0",
+    "prompt_text": "#eceff4",
+    "selected_bg": "#363d4b",
+    "status_bg": "#2e3440",
+    "status_text": "#eceff4",
+    "status_accent": "#88c0d0"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}

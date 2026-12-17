@@ -1,0 +1,28 @@
+{
+  "name": "cyberpunk",
+  "colors": {
+    "accent": "#00ffff",
+    "border": "#4a4a6a",
+    "muted": "#4a4a6a",
+    "text": "#e0e0ff",
+    "success": "#00ff88",
+    "warning": "#ffaa00",
+    "error": "#ff0044",
+    "user_text": "#ff00ff",
+    "assistant_text": "#e0e0ff",
+    "tool_title": "#00ffff",
+    "tool_running": "#ffaa00",
+    "tool_done": "#00ff88",
+    "tool_error": "#ff0044",
+    "notice": "#4a4a6a",
+    "prompt_border": "#00ffff",
+    "prompt_text": "#e0e0ff",
+    "selected_bg": "#1a1a2e",
+    "status_bg": "#0d0d1a",
+    "status_text": "#e0e0ff",
+    "status_accent": "#00ffff"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}
