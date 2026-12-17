@@ -205,6 +205,13 @@ cohesive work inline and delegates independent work or broad exploration. `eager
 for multi-step work. `off` omits the section. Tool access still follows the profile and
 [named agent definitions](/reference/runtime/swarm-task-graph).
 
+The section names the core roles (`plan`, `worker`, `tiny`, `reviewer`, `memory`, `scout`,
+`security-reviewer`; `default` when `agent` is omitted). A `- Custom roles:` line adds up to 16
+user roles, and project roles only from a trusted workspace, with each description reduced to one
+line without control characters or backticks and cut to 120 characters. The line is captured with
+the skills list at session boundaries (`Agent::refresh_subagent_roster`), so editing a definition
+does not change the cached prefix mid-session; `/subagents` changes refresh it.
+
 ## Per-turn effort keywords
 
 A user message may raise or lower the reasoning effort for that turn by including one

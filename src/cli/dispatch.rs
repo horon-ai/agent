@@ -274,7 +274,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
             unreachable!("handled by startup")
         }
         Some(Command::Changelog { .. }) => unreachable!("handled by startup"),
-        Some(Command::Agents | Command::Images(_) | Command::Setup { .. }) => unreachable!("handled by startup"),
+        Some(Command::Agents(_) | Command::Images(_) | Command::Setup { .. }) => unreachable!("handled by startup"),
         Some(Command::Version { json }) => {
             commands::run_version_command(json)?;
         }

@@ -47,7 +47,7 @@ pub(crate) fn initial_title(args: &Args) -> String {
         Some(Command::Approvals { .. }) => "horon-agent approvals".to_string(),
         Some(Command::Model(_)) => "horon-agent model".to_string(),
         Some(Command::Tokens { .. }) => "horon-agent tokens".to_string(),
-        Some(Command::Agents) => "horon-agent agents".to_string(),
+        Some(Command::Agents(_)) => "horon-agent agents".to_string(),
         Some(Command::Images(_)) => "horon-agent images".to_string(),
         Some(Command::Setup { .. }) => "horon-agent setup".to_string(),
         None => {

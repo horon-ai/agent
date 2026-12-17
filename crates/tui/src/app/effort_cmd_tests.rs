@@ -667,6 +667,7 @@ fn every_command_with_words_is_a_command_the_client_lists() {
         ("modelpreset", Group::Harness),
         ("agents", Group::Harness),
         ("subagent_model", Group::Harness),
+        ("subagents", Group::Harness),
         ("remote", Group::Harness),
         ("overnight", Group::Harness),
         ("mcp", Group::Builtin),

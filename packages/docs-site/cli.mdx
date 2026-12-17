@@ -127,7 +127,7 @@ and a session a running daemon has open is refused.
 | `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, invalid language or timezone, or an unknown `[provider] default_provider`. `get` reads one allow-listed effective key; `set` persists a writable key such as `language`, `timezone` or `memory.backend` in `config.toml`. |
 | `horon images ...` | List generated images of a session or copy one (read-only). |
 | `horon volume ...` | Back up, restore, and delete this user's data volume. |
-| `horon agents` | Inspect named agent definitions without starting a session. |
+| `horon agents [list\|show\|create\|edit\|rename\|delete\|reset\|set]` | List subagent roles with their effective model and effort, and create, edit, rename, delete, reset or configure them without starting a session. |
 | `horon stream-rules [TEXT]` | Validate stream rules and optionally preview a sample. |
 | `horon compact-text <FILE>` | Summarize text from a file or stdin (`-`) without modifying it. |
 | `horon cloud move\|return\|where\|attach\|doctor` | Move a live session to a cloud host, check compatibility (`doctor`), bring its work back, and manage transferred sessions. Hidden commands (`receive`, `activate`, `export`) are the remote ends of those moves and are not shown by `--help`. |

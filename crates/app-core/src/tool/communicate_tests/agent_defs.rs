@@ -437,3 +437,44 @@ async fn spawn_request_without_source_session_is_a_plain_spawn() {
     assert_eq!(source_session, None);
     assert_eq!(allowed_tools, None);
 }
+
+/// A named swarm spawn takes the model and effort from `[subagents.<name>]`
+/// before the definition's own, an `inherit` effort stays unset for the swarm
+/// default, and the call's explicit values still win.
+#[tokio::test]
+async fn subagent_settings_apply_to_named_swarm_spawn() {
+    let _env_lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().expect("home");
+    let _home = EnvGuard::set("HORON_HOME", home.path());
+    std::fs::write(
+        home.path().join("config.toml"),
+        "[subagents.worker]\nmodel = \"worker-model\"\neffort = \"high\"\n\n[subagents.scout]\neffort = \"inherit\"\n",
+    )
+    .expect("write config");
+    crate::config::Config::invalidate_cache();
+    let project = tempfile::tempdir().expect("project");
+    let ctx = test_ctx("coord", project.path());
+
+    let spawn = |agent: &str, extra: serde_json::Value| {
+        let mut input = json!({"action": "spawn", "label": agent, "agent": agent, "prompt": "go"});
+        input.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let params: CommunicateInput = serde_json::from_value(input).expect("spawn input");
+        let Request::CommSpawn { model, effort, .. } =
+            super::agent_spawn::spawn_request(&ctx, &params, agent.to_string()).expect("spawn request")
+        else {
+            panic!("expected a spawn request");
+        };
+        (model, effort)
+    };
+
+    assert_eq!(
+        spawn("worker", json!({})),
+        (Some("worker-model".to_string()), Some("high".to_string()))
+    );
+    assert_eq!(spawn("scout", json!({})), (None, None), "inherit leaves the effort unset");
+    assert_eq!(
+        spawn("worker", json!({"model": "call-model", "effort": "low"})),
+        (Some("call-model".to_string()), Some("low".to_string()))
+    );
+    crate::config::Config::invalidate_cache();
+}

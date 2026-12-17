@@ -49,7 +49,7 @@ Recipient `to` takes a session id, `parent` (alias for the sender's parent sessi
 
 Internal visibility requires no user prompt across both built-in delegation modes:
 
-- **Subagents mode (`task` tool)**: a parent and its live `task` children, plus sibling `task` children under the same parent, communicate immediately via `irc` in both daemon and standalone `horon run` sessions. Bundled `scout`, `reviewer`, and `security-reviewer` agent definitions include `irc` by default. Calling `wait` on a running `task` job automatically arms IRC message wakeup.
+- **Subagents mode (`task` tool)**: a parent and its live `task` children, plus sibling `task` children under the same parent, communicate immediately via `irc` in both daemon and standalone `horon run` sessions. Every built-in agent definition includes `irc` by default. Calling `wait` on a running `task` job automatically arms IRC message wakeup.
 - **Swarm mode (`swarm`, `/effort swarm*`, `/subagent`)**: members sharing a `swarm_id` (including root sessions sharing `HORON_AGENT_SWARM_ID`) or linked by `report_back_to_session_id` communicate immediately.
 
 A root session has no parent, so it represents its own family or swarm. Only a root session may use `all`, and the targets are its live `swarm` and `task` descendants excluding the sender that are not in `stopped`, `failed`, or `completed`. Broadcasts never cross into external sessions. A child session using `all` is refused with `only a root session can broadcast`.

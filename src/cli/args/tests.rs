@@ -599,3 +599,77 @@ fn language_flag_normalizes_aliases_and_rejects_unsupported_codes() {
     let err = Args::try_parse_from(["horon-agent", "--language", "fr"]).expect_err("--language fr rejected");
     assert!(err.to_string().contains("unsupported language"), "{err}");
 }
+
+#[test]
+fn agents_subcommands_parse_with_their_flags() {
+    let bare = Args::try_parse_from(["horon-agent", "agents", "--json"]).unwrap();
+    match bare.command {
+        Some(Command::Agents(agents)) => assert!(agents.action.is_none() && agents.json),
+        other => panic!("unexpected command: {other:?}"),
+    }
+    let create = Args::try_parse_from([
+        "horon-agent",
+        "agents",
+        "create",
+        "review-ui",
+        "--description",
+        "UI review",
+        "--prompt-file",
+        "prompt.md",
+        "--tools",
+        "read,ls",
+        "--model",
+        "m1",
+        "--effort",
+        "high",
+        "--project",
+    ])
+    .unwrap();
+    match create.command {
+        Some(Command::Agents(AgentsArgs {
+            action:
+                Some(AgentsCommand::Create {
+                    name,
+                    description,
+                    prompt,
+                    prompt_file,
+                    tools,
+                    model,
+                    effort,
+                    project,
+                }),
+            ..
+        })) => {
+            assert_eq!((name.as_str(), description.as_str()), ("review-ui", "UI review"));
+            assert!(prompt.is_none());
+            assert_eq!(prompt_file.as_deref(), Some(std::path::Path::new("prompt.md")));
+            assert_eq!(tools.as_deref(), Some("read,ls"));
+            assert_eq!(
+                (model.as_deref(), effort.as_deref(), project),
+                (Some("m1"), Some("high"), true)
+            );
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+    let set = Args::try_parse_from(["horon-agent", "agents", "set", "all", "--model", "inherit"]).unwrap();
+    match set.command {
+        Some(Command::Agents(AgentsArgs {
+            action: Some(AgentsCommand::Set { target, model, effort }),
+            ..
+        })) => assert_eq!(
+            (target.as_str(), model.as_deref(), effort),
+            ("all", Some("inherit"), None)
+        ),
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
+fn agents_create_needs_exactly_one_prompt_source() {
+    let base = ["horon-agent", "agents", "create", "x", "--description", "d"];
+    assert!(Args::try_parse_from(base).is_err());
+    let both = base.into_iter().chain(["--prompt", "p", "--prompt-file", "f"]);
+    assert!(Args::try_parse_from(both).is_err());
+    let one = base.into_iter().chain(["--prompt", "-leading dash"]);
+    assert!(Args::try_parse_from(one).is_ok());
+}

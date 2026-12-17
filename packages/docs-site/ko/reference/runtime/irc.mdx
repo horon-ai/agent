@@ -49,7 +49,7 @@ oh-my-pi의 `IrcBus`(커밋 88a69582, GitHub 주소 https://github.com/can1357/o
 
 내부 가시성은 두 내장 위임 모드 모두에서 별도 사용자 승인 없이 즉시 성립한다.
 
-- **`subagents` 모드(`task` 도구)**: 부모와 살아 있는 `task` 자식, 그리고 같은 부모 아래의 형제 `task` 자식끼리 데몬과 단독 `horon run` 모두에서 즉시 `irc`를 주고받는다. 내장 `scout`, `reviewer`, `security-reviewer` 역할도 기본으로 `irc`를 포함한다. 실행 중인 `task` 작업에 `wait`를 걸면 자식 IRC 메시지가 자동으로 대기를 깨운다.
+- **`subagents` 모드(`task` 도구)**: 부모와 살아 있는 `task` 자식, 그리고 같은 부모 아래의 형제 `task` 자식끼리 데몬과 단독 `horon run` 모두에서 즉시 `irc`를 주고받는다. 모든 내장 역할은 기본으로 `irc`를 포함한다. 실행 중인 `task` 작업에 `wait`를 걸면 자식 IRC 메시지가 자동으로 대기를 깨운다.
 - **`swarm` 모드(`swarm`, `/effort swarm*`, `/subagent`)**: 같은 `swarm_id`(`HORON_AGENT_SWARM_ID` 공유 포함)에 속하거나 `report_back_to_session_id`로 이어진 멤버끼리 즉시 주고받는다.
 
 root 세션은 부모가 없으므로 자기 가족이나 스웜을 대표한다. `all`은 root 세션만 쓸 수 있고, 대상은 발신자를 제외한 살아 있는 `swarm`·`task` 하위 멤버 가운데 `stopped`, `failed`, `completed`가 아닌 세션이다. 브로드캐스트는 외부 세션으로 넘어가지 않는다. 자식 세션이 `all`을 쓰면 `only a root session can broadcast`로 거절한다.

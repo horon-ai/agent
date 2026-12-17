@@ -218,6 +218,12 @@ context를 첫 메시지로 받는다([팬아웃: `spawn_many`](/ko/reference/ru
 처리할 수 있는 작업은 직접 수행하고 독립된 작업이나 광범위한 탐색을 위임한다. `eager`는 여러 단계의 작업을 우선
 위임하고 `off`는 안내를 생략한다. 도구 권한에는 계속 프로필과 [이름 붙은 에이전트 정의](/ko/reference/runtime/swarm-task-graph)가 적용된다.
 
+이 절은 핵심 역할(`plan`, `worker`, `tiny`, `reviewer`, `memory`, `scout`, `security-reviewer`,
+`agent`를 생략하면 `default`)을 안내한다. `- Custom roles:` 줄은 사용자 역할을 최대 16개 더하고, 프로젝트
+역할은 신뢰하는 작업공간에서만 넣는다. 각 설명은 제어 문자와 백틱을 지운 한 줄로 줄이고 120자에서 자른다.
+이 줄은 세션 경계에서 스킬 목록과 함께 수집하므로(`Agent::refresh_subagent_roster`) 세션 중에 정의를
+고쳐도 캐시된 앞부분은 바뀌지 않는다. `/subagents`로 바꾸면 다시 수집한다.
+
 ## 턴별 추론 강도 키워드
 
 사용자 메시지에 낱말 하나를 넣어 그 턴의 추론 강도를 올리거나 내릴 수 있다. `ultrathink`는

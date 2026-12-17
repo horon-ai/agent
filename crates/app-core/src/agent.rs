@@ -42,7 +42,7 @@ mod model_usage_tests;
 #[cfg(test)]
 #[path = "agent/post_tool_feedback_replace_tests.rs"]
 mod post_tool_feedback_replace_tests;
-mod prewalk;
+pub(crate) mod prewalk;
 #[cfg(test)]
 #[path = "agent/prewalk_tests.rs"]
 mod prewalk_tests;
@@ -451,6 +451,9 @@ pub struct Agent {
     /// That list rendered once as the system-prompt section, so a request
     /// copies the captured text instead of rendering it again.
     prompt_skills_section: Option<String>,
+    /// The custom subagent roles named in the delegation guidance, captured
+    /// with the skills list at session boundaries for the same reason.
+    subagent_roster: Option<String>,
     /// Skill names already described to the model, either in the frozen
     /// system-prompt list or by a late-skill transcript announcement.
     announced_skills: HashSet<String>,
@@ -704,6 +707,7 @@ impl Agent {
             static_prompt_sources,
             prompt_skills_snapshot: Vec::new(),
             prompt_skills_section: None,
+            subagent_roster: None,
             announced_skills: HashSet::new(),
             announced_skills_scan_index: 0,
             memory_enabled: initial_memory_enabled,

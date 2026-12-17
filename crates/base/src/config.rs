@@ -12,10 +12,11 @@ pub use horon_agent_config_types::{
     HindsightScoping, HookCommands, HooksConfig, IrcConfig, IrcExternalPolicy, LocalMemoriesConfig, MemoryBackendKind,
     MemoryBackendSelectionConfig, MnemopiConfig, MnemopiEmbeddingVariant, MnemopiLlmMode, MnemopiScoping,
     ModelReference, NamedProviderAuth, NamedProviderConfig, NamedProviderModelConfig, NamedProviderType, PowerConfig,
-    PrewalkConfig, PrewalkConfigError, ProviderConfig, ReasoningDisplayMode, RecallRelevanceMode, SafetyConfig,
-    SecretsMode, SharpshooterConfig, StorageConfig, StorageSyncMode, StreamRuleConfig, StreamRuleDelivery,
-    StreamRuleRepeat, SwarmDelegationMode, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel, WebSearchConfig,
-    WebSearchEngine, parse_model_reference, resolve_memory_backend_kind, rewind_summary,
+    PrewalkConfig, PrewalkConfigError, ProviderConfig, ReasoningDisplayMode, RecallRelevanceMode,
+    SUBAGENT_EFFORT_LEVELS, SUBAGENT_INHERIT, SafetyConfig, SecretsMode, SharpshooterConfig, StorageConfig,
+    StorageSyncMode, StreamRuleConfig, StreamRuleDelivery, StreamRuleRepeat, SubagentSettings, SwarmDelegationMode,
+    SwarmSpawnMode, TurnRecoveryMode, UpdateChannel, WebSearchConfig, WebSearchEngine, is_subagent_effort,
+    parse_model_reference, resolve_memory_backend_kind, rewind_summary,
 };
 pub use horon_agent_tool_types::{
     AskPolicy, Language, LanguageSetting, ParseLanguageError, ParseTimezoneError, Timezone, TimezoneSetting,
@@ -289,6 +290,13 @@ pub struct Config {
 
     /// Agent-specific model defaults
     pub agents: AgentsConfig,
+
+    /// `[subagents.<name>]`: model and reasoning effort per named `task` subagent.
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "horon_agent_config_types::deserialize_subagents"
+    )]
+    pub subagents: BTreeMap<String, SubagentSettings>,
 
     /// Operator-written mid-stream rules, matched against the assistant's own
     /// streaming text while `[features] stream_rules` is on. An empty list is
@@ -1208,6 +1216,9 @@ mod moved_tests;
 #[cfg(test)]
 #[path = "config/storage_tests.rs"]
 mod storage_tests;
+#[cfg(test)]
+#[path = "config/subagents_tests.rs"]
+mod subagents_tests;
 #[cfg(test)]
 #[path = "config_tests.rs"]
 mod tests;
