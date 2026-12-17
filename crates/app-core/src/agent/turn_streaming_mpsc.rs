@@ -1015,11 +1015,10 @@ impl Agent {
                             graceful_shutdown_signal: Some(self.graceful_shutdown.clone()),
                             execution_mode: ToolExecutionMode::AgentTurn,
                         };
-                        let input = ToolCall::normalize_input_to_object(input);
-                        let own =
-                            crate::tool::own_swarm_summary::OwnSwarmSummary::capture(&self.session, &tool_name, &input);
-                        let tool_result =
-                            crate::tool::own_swarm_summary::execute(&self.registry, &tool_name, input, ctx, own).await;
+                        let tool_result = self
+                            .registry
+                            .execute(&tool_name, ToolCall::normalize_input_to_object(input), ctx)
+                            .await;
                         let native_result = match tool_result {
                             Ok(output) => NativeToolResult::success(request_id, output.output),
                             Err(e) => NativeToolResult::error(request_id, e.to_string()),
@@ -1776,20 +1775,10 @@ impl Agent {
                 let registry_clone = self.registry.clone_sharing_compaction();
                 let tool_name_for_spawn = tc.name.clone();
                 let tool_input_for_spawn = tc.input.clone();
-                let own = crate::tool::own_swarm_summary::OwnSwarmSummary::capture(
-                    &self.session,
-                    &tool_name_for_spawn,
-                    &tool_input_for_spawn,
-                );
                 let mut tool_handle = tokio::spawn(async move {
-                    crate::tool::own_swarm_summary::execute(
-                        &registry_clone,
-                        &tool_name_for_spawn,
-                        tool_input_for_spawn,
-                        ctx,
-                        own,
-                    )
-                    .await
+                    registry_clone
+                        .execute(&tool_name_for_spawn, tool_input_for_spawn, ctx)
+                        .await
                 });
 
                 // Reset background signal before waiting
@@ -2455,14 +2444,9 @@ impl Agent {
             let cancel = super::tool_round::GroupCancel::new(self.graceful_shutdown.clone()).watching_interrupt(
                 Arc::new(move || super::interrupts::urgent_interrupt_pending(&interrupt_queue)),
             );
-            let outcome = super::tool_round::run_group_with_own_summaries(
-                self.registry.clone_sharing_compaction(),
-                &calls,
-                &ctx,
-                Some(cancel),
-                super::tool_round::capture_own_summaries(&self.session, &calls),
-            )
-            .await;
+            let outcome =
+                super::tool_round::run_group(self.registry.clone_sharing_compaction(), &calls, &ctx, Some(cancel))
+                    .await;
             tool_elapsed = tool_start.elapsed();
             stopped = outcome.stopped;
             for (position, result) in outcome.results {

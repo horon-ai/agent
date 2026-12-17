@@ -24,7 +24,7 @@
 //!
 //! # Cancellation
 //!
-//! [`run_group_with_own_summaries`] observes a shutdown/interrupt signal, and an urgent-interrupt
+//! [`run_group`] observes a shutdown/interrupt signal, and an urgent-interrupt
 //! watch when the caller supplies one. When either fires, the members still in
 //! flight are aborted and the outcome carries the partial results already
 //! obtained plus the indexes that produced none, so the caller can write a skip
@@ -257,36 +257,11 @@ enum MemberSlot {
 /// per-call reaction the sequential loop had: the first member still runs, and
 /// every member after it is reported unstarted. Dispatching the whole group
 /// there would spend the paid requests the interrupt was meant to save.
-#[cfg(test)]
 pub(crate) async fn run_group(
     registry: Registry,
     calls: &[ToolCall],
     base_ctx: &ToolContext,
     cancel: Option<GroupCancel>,
-) -> GroupOutcome {
-    run_group_with_own_summaries(registry, calls, base_ctx, cancel, Default::default()).await
-}
-
-pub(super) fn capture_own_summaries(
-    session: &crate::session::Session,
-    calls: &[ToolCall],
-) -> std::collections::HashMap<usize, crate::tool::own_swarm_summary::OwnSwarmSummary> {
-    calls
-        .iter()
-        .enumerate()
-        .filter_map(|(index, call)| {
-            let own = crate::tool::own_swarm_summary::OwnSwarmSummary::capture(session, &call.name, &call.input)?;
-            Some((index, own))
-        })
-        .collect()
-}
-
-pub(super) async fn run_group_with_own_summaries(
-    registry: Registry,
-    calls: &[ToolCall],
-    base_ctx: &ToolContext,
-    cancel: Option<GroupCancel>,
-    mut snapshots: std::collections::HashMap<usize, crate::tool::own_swarm_summary::OwnSwarmSummary>,
 ) -> GroupOutcome {
     if cancel.as_ref().is_some_and(|cancel| cancel.signal.is_set()) {
         return GroupOutcome {
@@ -320,11 +295,7 @@ pub(super) async fn run_group_with_own_summaries(
         // exactly as long as the member's future.
         let cancel = InterruptSignal::new();
         let cancel_guard = crate::tool_cancel_registry::register(&base_ctx.session_id, &call.id, cancel.clone());
-        let own = snapshots.remove(&index);
-        let handle =
-            tokio::spawn(
-                async move { crate::tool::own_swarm_summary::execute(&registry, &name, input, ctx, own).await },
-            );
+        let handle = tokio::spawn(async move { registry.execute(&name, input, ctx).await });
         let abort = handle.abort_handle();
         aborts.push(abort.clone());
         let guard = AbortOnDrop(Some(abort));

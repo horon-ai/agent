@@ -2770,9 +2770,6 @@ impl Tool for CommunicateTool {
                 let target = params
                     .target_session
                     .ok_or_else(|| anyhow::anyhow!("'target_session' is required for summary action"))?;
-                if let Some(output) = super::own_swarm_summary::current(&ctx, &target, params.limit) {
-                    return Ok(output);
-                }
 
                 let request = Request::CommSummary {
                     id: REQUEST_ID,

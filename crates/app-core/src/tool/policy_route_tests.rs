@@ -243,50 +243,6 @@ async fn negotiated_a2ui_preserves_session_policy_boundaries() {
 }
 
 #[tokio::test]
-async fn swarm_self_summary_uses_the_owned_turn_snapshot_without_widening_tool_policy() {
-    use crate::message::{ContentBlock, Role};
-    use own_swarm_summary::{OwnSwarmSummary, execute};
-
-    let id = "swarm-self-summary-snapshot";
-    let _cleanup = Cleanup(id);
-    let registry = Registry::new(Arc::new(MockProvider)).await;
-    let mut session = crate::session::Session::create_with_id(id.into(), None, None);
-    session.add_message(
-        Role::Assistant,
-        vec![ContentBlock::ToolUse {
-            id: "read-example".into(),
-            name: "read".into(),
-            input: json!({"file_path":"example.txt"}),
-            thought_signature: None,
-        }],
-    );
-    let input = json!({"action":"summary","target_session":id,"limit":1});
-    let mut ctx = context(id);
-    ctx.execution_mode = ToolExecutionMode::AgentTurn;
-
-    let _allowed = register_session_tool_policy(id, Some(names(&["swarm"])), HashSet::new());
-    let own = OwnSwarmSummary::capture(&session, "swarm", &input);
-    let output = execute(&registry, "swarm", input.clone(), ctx.clone(), own)
-        .await
-        .expect("self summary needs no daemon or swarm membership");
-    assert!(output.output.contains("read") && output.output.contains("example.txt"));
-
-    let other = json!({"action":"summary","target_session":"a-different-session"});
-    assert!(OwnSwarmSummary::capture(&session, "swarm", &other).is_none());
-    assert!(
-        own_swarm_summary::current(&ctx, id, None).is_none(),
-        "snapshot ends at tool completion"
-    );
-
-    let _denied = register_session_tool_policy(id, Some(names(&["read"])), HashSet::new());
-    let own = OwnSwarmSummary::capture(&session, "swarm", &input);
-    let refused = execute(&registry, "swarm", input, ctx, own)
-        .await
-        .expect_err("normal allowlist still applies");
-    assert!(refused.to_string().contains("not allowed"), "{refused}");
-}
-
-#[tokio::test]
 async fn execute_rejects_with_the_allow_check_before_the_deny_check() {
     let session = "policy-route-execute";
     let _cleanup = Cleanup(session);

@@ -79,7 +79,7 @@ Explicit spawn arguments override the definition. Both `swarm` `action: "list_ag
 
 ## Plans and task graphs
 
-For larger work a coordinator can run a plan: `propose_plan`, `approve_plan`/`reject_plan`, `run_plan`, `plan_status`, `assign_task`/`assign_next`/`fill_slots`, `expand_node`, `complete_node`, `inject_gap`. Children report with `report`; the parent reads `summary`. Within an agent turn, `summary` can also read its own recent tool calls (pass its session ID or `current`), even before it joins a swarm. Reading another session still requires membership. A hard cap on live members prevents runaway fan-out.
+For larger work a coordinator can run a plan: `propose_plan`, `approve_plan`/`reject_plan`, `run_plan`, `plan_status`, `assign_task`/`assign_next`/`fill_slots`, `expand_node`, `complete_node`, `inject_gap`. Children report with `report`; the parent reads `summary`. A hard cap on live members prevents runaway fan-out.
 
 ## Rules for the parent
 

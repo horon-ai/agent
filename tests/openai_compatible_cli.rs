@@ -377,28 +377,6 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> std::io::Result<Rec
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_shot_run_can_summarize_its_own_calls_without_swarm_membership() {
-    let home = Home::new();
-    let mock = Mock::start_with_tool("swarm", r#"{"action":"summary","target_session":"current"}"#).await;
-    home.write_config(&mock.base_url);
-    let result = home
-        .run(&["run", "Summarize my own calls", "--no-update", "--ndjson"])
-        .await;
-    assert!(result.status.success(), "{}", text(&result.stderr));
-    let bodies = mock.bodies();
-    let response: Value = serde_json::from_str(bodies.get(1).expect("self summary reached the provider")).unwrap();
-    let output = response["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|message| message["role"] == "tool")
-        .expect("response to self summary")["content"]
-        .to_string();
-    assert!(output.contains("Tool call summary"), "{output}");
-    assert!(!output.contains("[Error]"), "{output}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn model_list_filters_locally_and_refreshes_only_supported_profiles() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
