@@ -351,7 +351,16 @@ magpie는 `horon.agent.js`를 읽는다. 이 파일은 `~/.horon/config.toml`을
 `default_model`을 `[provider] default_model`과 함께 쓴다. 프로필 이름은 `magpie`가
 아니다. 손으로 쓴 `[providers.magpie]`는 모델을 `[[providers.magpie.models]]` 배열
 표로 두는데, magpie의 TOML 쓰기는 이를 인라인 배열로 바꾸지 못해 수정을 거부한다.
-magpie는 각 키의 이전 값을 보관했다가 Horon 연결을 끄면 되돌린다. `library` 선언은 지시문을
+연결을 끊으면 이전 공급자와 주 모델로 돌아간다.
+
+`horon agents set`을 지원하는 버전에서는 `agent.settings`가 Agents → Horon → Settings에
+기본 역할별로 입력란을 하나씩 표시한다. `magpie horon subagent-scout group/my-plans`는
+`subagents.scout.model`만 바꾼다. `magpie models horon`에 나오는 ID를 입력한다.
+부모 모델을 쓰려면 `inherit`를 입력한다. 연결을 끊어도 역할별 설정은 남는다.
+입력란을 비우거나 `magpie horon subagent-scout default`를 실행하면 그 역할의 모델 지정만
+해제된다. 바뀐 설정은 새 세션부터 적용된다.
+
+`library` 선언은 지시문을
 `~/.horon/RULES.md`(항상 적용되는 규칙, `crates/base/src/rules/sources.rs`)로, MCP
 서버를 `mcpServers` 형식의 `~/.horon/mcp.json`으로, 스킬을 `~/.horon/skills`로
 보낸다. 플러그인 테스트는 CI의 `TypeScript SDK` 작업에서 `bun test`로 돈다.

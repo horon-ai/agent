@@ -360,8 +360,17 @@ The profile's `default_model` is written beside `[provider] default_model`
 because the profile value wins (`crates/config-types/src/model_roles.rs`). The
 profile is not named `magpie`: a hand-written `[providers.magpie]` keeps its
 models as `[[providers.magpie.models]]` array tables, and magpie's TOML writer
-refuses to replace those with an inline array. magpie keeps each key's previous
-value and restores it when Horon is switched off. The `library` declaration sends instructions to `~/.horon/RULES.md` (a
+refuses to replace those with an inline array. Disconnecting restores the
+previous provider and main model.
+
+On versions with `horon agents set`, `agent.settings` exposes one text field
+per built-in role under Agents → Horon → Settings. `magpie horon subagent-scout group/my-plans`
+writes only `subagents.scout.model`. Use an ID from `magpie models horon` or
+`inherit` for the parent model. Disconnecting keeps these overrides. Clear the
+field or run `magpie horon subagent-scout default` to remove one. Changes apply
+to new sessions.
+
+The `library` declaration sends instructions to `~/.horon/RULES.md` (a
 sticky rule, `crates/base/src/rules/sources.rs`), MCP servers to
 `~/.horon/mcp.json` in the `mcpServers` shape, and skills to `~/.horon/skills`.
 The plugin's tests run with `bun test` in the `TypeScript SDK` CI job.
