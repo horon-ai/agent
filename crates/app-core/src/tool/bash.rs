@@ -1966,12 +1966,13 @@ impl BashTool {
             Ok(result)
         });
         let _bridge_command = bridged.then(|| super::eval::AbortCommandOnDrop(work_handle.abort_handle()));
-        let mut local_worker = foreground_worker::CancelOnDrop::new(cancel_on_shutdown, &work_handle);
+        let mut local_worker = foreground_worker::CancelOnDrop::new(cancel_on_shutdown, &work_handle, child_pid);
 
         // `None` from this expression means the deadline passed while the
         // command kept running: promote it rather than kill it. A `timeout: 0`
         // call has no deadline at all and simply awaits completion.
-        let join_result = foreground_worker::wait(shutdown, timeout.duration, &mut work_handle).await?;
+        let join_result =
+            foreground_worker::wait(shutdown, timeout.duration, &mut work_handle, &mut local_worker).await?;
         match join_result {
             Some(Ok(Ok(mut output))) => {
                 // The call returned here, so its end directory is known. A
