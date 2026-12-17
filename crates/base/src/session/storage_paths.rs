@@ -50,83 +50,34 @@ pub fn session_journal_path(session_id: &str) -> Result<PathBuf> {
     Ok(session_journal_path_from_snapshot(&session_path(session_id)?))
 }
 
-/// Exclusive maintenance ownership of the same stable lock used by writers.
-pub(super) struct OriginalPurge {
-    _writer: horon_agent_session_store::BlockingWriter,
-    original: PathBuf,
-    id: horon_agent_session_store::SessionId,
-}
-
-impl OriginalPurge {
-    pub(super) fn acquire(session_id: &str) -> Result<Self> {
-        let id = horon_agent_session_store::SessionId::parse(session_id)?;
-        anyhow::ensure!(
-            !session_id.eq_ignore_ascii_case("edit-stats"),
-            "edit-stats is a shared store directory, not a session"
-        );
-        let paths = store_paths()?;
-        // Do not replay or repair a corrupt log merely to erase it. Acquire
-        // even for a snapshot-only or absent session to serialize first writes.
-        let writer = horon_agent_session_store::BlockingWriter::lock_for_exchange(
-            paths.clone(),
-            id.clone(),
-            (Box::new(|_| Ok(())), Default::default()),
-        )?;
-        let original = paths.session_dir(&id)?;
-        Ok(Self {
-            _writer: writer,
-            original,
-            id,
-        })
-    }
-
-    /// Remove originals without replacing or unlinking the writer lock inode.
-    pub(super) fn discard(&self) -> Result<Vec<PathBuf>> {
-        let session_id = self.id.as_str();
-        let mut removed = Vec::new();
-        for entry in std::fs::read_dir(&self.original)? {
-            let entry = entry?;
-            if entry
-                .file_name()
-                .eq_ignore_ascii_case(std::ffi::OsStr::new(".writer.lock"))
-            {
-                continue;
-            }
-            let path = entry.path();
-            if super::purge::remove_target(&path, entry.file_type()?.is_dir())? {
-                removed.push(path);
-            }
-        }
-        let snapshot = session_path(session_id)?;
-        for path in [
-            session_journal_path_from_snapshot(&snapshot),
-            snapshot.with_extension("bak"),
-            snapshot,
-        ] {
-            // A same-named directory can be a different dotted session id.
-            // Remove just the old file; never reinterpret it as a tree.
-            match std::fs::remove_file(&path) {
-                Ok(()) => removed.push(path),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        if let Ok(path) = crate::artifacts::session_dir(session_id)
-            && super::purge::remove_target(&path, true)?
-        {
-            removed.push(path);
-        }
-        Ok(removed)
-    }
-}
-
-/// Remove the originals of a staged session that never reached the user.
-/// Its staging writer must already have been released.
+/// Remove every original this process may have written for a session that never
+/// reached the user.
+///
+/// A prepared session can exist in either layout: the event store's
+/// `sessions/<id>/` directory, or the legacy `sessions/<id>.json` plus journal
+/// that an older build wrote. Cleanup has to cover both, otherwise a launch that
+/// fails leaves an orphan the catalog still lists.
 pub fn discard_session_original(session_id: &str) -> Result<()> {
-    let guard = OriginalPurge::acquire(session_id)?;
-    guard.discard()?;
-    super::purge::remove_target(&store_paths()?.root().join(".catalog.dirty").join(session_id), false)?;
+    let id = horon_agent_session_store::SessionId::parse(session_id)?;
+    let paths = super::event_store::paths()?;
+    let directory = paths.session_dir(&id)?;
+    match std::fs::remove_dir_all(&directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    for path in [session_path(session_id)?, session_journal_path(session_id)?] {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    // Artifacts belong to the transcript that pointed at them; once the
+    // transcript is gone they have no reader left.
+    if let Ok(dir) = crate::artifacts::session_dir(session_id) {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     Ok(())
 }
 

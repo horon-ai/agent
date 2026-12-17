@@ -20,6 +20,15 @@ use super::refresh::PreparedTakeover;
 /// store's directory and the snapshot/journal pair), so whichever is absent is
 /// simply not there.
 pub(crate) fn remove_prepared_takeover_session(session_id: &str) {
+    if let Ok(snapshot) = crate::session::session_path(session_id) {
+        let backup = snapshot.with_extension("bak");
+        // A missing backup is the normal case for the event-store layout.
+        if let Err(error) = std::fs::remove_file(backup)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            report_rollback_failure(session_id, "the backup snapshot", &error);
+        }
+    }
     if let Err(error) = crate::session::discard_session_original(session_id) {
         report_rollback_failure(session_id, "the staged original", &error);
     }
@@ -77,7 +86,6 @@ pub(crate) fn take_over_live_claude_session_with_timeout(
     let mut prepared = PreparedTakeover::prepare(path, session_id, takeover_id.clone())
         .with_context(|| format!("failed to prepare Claude Code session {session_id}"))?;
     if prepared.session.visible_conversation_message_count() == 0 {
-        drop(prepared);
         remove_prepared_takeover_session(&takeover_id);
         anyhow::bail!("Claude Code session {session_id} has no complete conversation messages to take over");
     }
@@ -85,7 +93,6 @@ pub(crate) fn take_over_live_claude_session_with_timeout(
     let stop_outcome = match crate::claude_live::stop_live_claude_session(&live, stop_timeout) {
         Ok(outcome) => outcome,
         Err(err) => {
-            drop(prepared);
             remove_prepared_takeover_session(&takeover_id);
             return Err(err)
                 .with_context(|| format!("prepared Claude Code session {session_id}, but did not take it over"));
