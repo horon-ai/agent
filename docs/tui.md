@@ -89,6 +89,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | Help | `/help [command]`, `/settings` |
 | Timezone | `/timezone [auto\|<IANA>\|status\|reset]` (alias `/tz`; bare opens the searchable picker; syncs with the daemon immediately) |
 | Change only the daemon session | `/tz session Asia/Seoul` to override, `/tz session clear` to use the global setting again. `/tz reset` saves `auto` globally. |
+| Persona (name and voice) | `/persona` shows it; `/persona session <selector>` switches this session from the next turn, `/persona session reset` undoes it; `/persona use <id>` saves the default; `list`, `show`, `new`, `set`, `delete`, `validate` as in [persona.md](persona.md) |
 | Leave | `/quit`, `/exit`; the shell then shows `Resume this session with` and `horon --resume <id>` for a session that has messages |
 
 A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills, anywhere in it: `/skill:` typed anywhere opens the skill list, and the chosen skill is written where it was typed and drawn there as a `✦skill:name` block (`backspace` right after it removes the whole block). Sending moves every listed address to the start of the line, so `/skill:a /skill:b <task>` and `fix /skill:a this /skill:b` both read the two skills.

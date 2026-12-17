@@ -120,6 +120,7 @@
 |`[server] idle_hibernation_secs`|`1800`|`0`이면 정리를 끈다. `HORON_AGENT_IDLE_HIBERNATION_SECS`가 단일 프로세스에 대해 덮어쓴다|
 |`HORON_AGENT_HOSTING_MODE`|미설정(호스팅 아님)|`per-user-container`, `shared-worker`. 다른 값은 시작 오류|
 |`HORON_AGENT_TENANT_ID`|미설정|ASCII 소문자·숫자·하이픈 1∼63자(시작과 끝은 영문자나 숫자). 모든 호스티드 모드에서 필수이며 감사 라벨로만 쓴다|
+|`[persona] active`, `HORON_AGENT_PERSONA`|미설정(아무것도 렌더링하지 않는 내장 `horon`)|전역 페르소나 id. `project:` 페르소나는 기본값이 될 수 없고 세션이나 실행 한 번에서만 고른다|
 |`[hosting] allow_shared_children`|모드별 기본값(`per-user-container`에서만 참)|`false`는 좁히고 `true`는 넓히지 못한다. `[hosting] mode`는 경고 하나와 함께 무시된다|
 |`[hosting] allowed_mcp_servers`|미설정(모든 서버 도달 가능)|호스팅 프로세스용 정확한 MCP 서버 이름 목록. 빈 목록이면 모든 서버를 거부한다. 좁히기만 가능하며 모드를 넓히지 못하고, 비호스팅 프로세스에는 변화 없음|
 |`HORON_AGENT_API_BIND`, `[harness_api] bind`, `--api-bind`|미설정(로컬 소켓만)|인증 TCP harness API 리스너의 `IP:PORT`. 플래그가 환경변수를, 둘 다 파일을 이긴다|
@@ -274,6 +275,7 @@ python3 scripts/ci/check_headless_graph.py
 |`crates/base/src/memory*`, `crates/memory-types/`, `horon memory migrate`, `horon volume`, `src/cli/volume.rs`|`packages/docs-site/reference/runtime/memory.mdx`, `packages/docs-site/reference/runtime/tools.mdx`, `packages/docs-site/reference/architecture/crates.mdx`, `packages/docs-site/reference/architecture/hosting.mdx`|
 |`crates/provider-*`, `crates/base/src/provider*`, `crates/config-types/`|`packages/docs-site/reference/provider/model.mdx`, `packages/docs-site/images/reference/diagram/04-provider-wires.svg`, 위 "이 빌드가 무엇인가"|
 |`crates/tool-types/src/language.rs`, `crates/app-core/src/i18n.rs`, `crates/app-core/src/timezone.rs`, `crates/base/src/effective_settings.rs`, `[display]`|`docs/configuration.md`, `packages/docs-site/reference/protocol/harness-api.mdx`, `packages/docs-site/configuration.mdx`, `packages/docs-site/cli.mdx`, `packages/docs-site/reference/runtime/prompt.mdx`, `packages/docs-site/reference/runtime/tui.mdx`|
+|`crates/base/src/persona.rs`, `crates/base/src/persona/`, `crates/app-core/src/persona_session.rs`, `src/cli/commands/persona_cli.rs`, `[persona]`|`docs/persona.md`, `docs/cli.md`, `docs/configuration.md`, `docs/harness-api.md`, `docs/tui.md`, `packages/docs-site/reference/runtime/persona.mdx`, `packages/docs-site/reference/runtime/prompt.mdx`, `packages/docs-site/reference/runtime/tui.mdx`, `packages/docs-site/reference/protocol/harness-api.mdx`, `packages/docs-site/configuration.mdx`, `packages/docs-site/cli.mdx`|
 |`crates/irc-core/`, `crates/app-core/src/server/irc/`|`packages/docs-site/reference/runtime/irc.mdx`|
 |`crates/app-core/src/agent/swarm_delegation.rs`, `crates/app-core/src/tool/task.rs`, `crates/app-core/src/tool/task/`, `crates/plan/`, `crates/swarm-core/`|`docs/swarm.md`, `packages/docs-site/tools.mdx`, `packages/docs-site/reference/runtime/prompt.mdx`, `packages/docs-site/reference/runtime/swarm-task-graph.mdx`|
 |승인, 워크스페이스 신뢰, 충돌 번들, `scripts/ci/check_security.sh`|`packages/docs-site/reference/safety/safety.mdx`, `packages/docs-site/reference/safety/security.mdx`|

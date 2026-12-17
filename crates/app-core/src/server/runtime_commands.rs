@@ -246,6 +246,9 @@ pub(super) async fn execute(
         RuntimeCommand::Timezone => {
             return crate::timezone::execute_command(agent.session_id(), args);
         }
+        RuntimeCommand::Persona => {
+            return crate::persona_session::command(agent.session_id(), args);
+        }
         RuntimeCommand::Goal => {
             let [budget, title @ ..] = args else {
                 bail!("Usage: /goal <token-budget> <objective>");

@@ -19,7 +19,7 @@ fn test_default_system_prompt_no_claude_code_identity() {
 /// Verify skill prompts don't accidentally introduce "Claude Code" identity
 #[test]
 fn test_skill_prompt_integration() {
-    // Test that a skill prompt is properly appended and doesn't break anything
+    let _guard = crate::storage::lock_test_env(); // persona tests repoint HORON_HOME
     let skill_prompt = "You are helping with a debugging task.";
     let prompt = build_system_prompt(Some(skill_prompt), &[]);
 

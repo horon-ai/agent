@@ -127,6 +127,7 @@ horon run "summarize this repo"
 | `horon api-credentials issue\|rotate\|revoke\|list` | TCP로 노출한 하네스 API가 받는 베어러 토큰을 발급·회전·폐기·조회한다. 토큰은 한 번만 출력된다([문서](https://agent.horon.ai/ko/reference/protocol/harness-api)). |
 | `horon acp` | 에디터용 표준 입출력 ACP v1·v2 어댑터. |
 | `horon stats --from 2026-11-01 --through 2026-11-21` | 저장한 토큰 사용량을 UTC 날짜, 제공자와 모델별로 표시한다. `--json`으로 구조화된 결과를 받고, 터미널 클라이언트에서는 `/stats`로 연결된 세션의 사용량을 본다. |
+| `horon persona list\|show\|use\|new\|set\|delete\|reset\|validate` | 에이전트의 이름과 말투인 페르소나를 관리한다. `horon run --persona <선택자>`는 실행 한 번에만 쓴다([문서](https://agent.horon.ai/ko/reference/runtime/persona)). |
 | `horon config show` / `horon config check` | `show`는 읽기 전용으로 유효 설정과 출처(default, file, env, cli)를 표시하며 자격 증명은 표시하지 않는다(`--json` 지원). `check`는 시작 때 쓰는 로더로 `config.toml`을 검증해(레거시 `swarm_spawn_mode` 1회 마이그레이션 적용) 잘못된 TOML, 알 수 없는 키, 미등록 `[provider] default_provider`를 거부하고 잘못된 항목을 알리며 종료 코드 `1`로 끝난다. |
 | `horon rpc` | 프로세스를 직접 소유한 호스트 프로그램용 표준 입출력 JSONL RPC 어댑터. 표준 입력으로 한 줄에 JSON 명령 하나, 표준 출력으로 한 줄에 프레임 하나를 주고받는다([문서](https://agent.horon.ai/ko/reference/protocol/rpc)). `--mode rpc`도 같은 어댑터를 고른다. |
 | `horon completions <bash\|zsh\|fish>` | 데몬을 시작하지 않고 셸 자동완성 스크립트를 출력한다. |
@@ -229,6 +230,7 @@ JetBrains와 다른 ACP 클라이언트도 같은 두 값을 받는다. 표준 �
 | MCP와 스킬 | `horon mcp`가 설정된 MCP 서버를 나열하고 원격 서버의 OAuth 자격 증명을 관리한다. 스킬은 `skill://`로 읽고 `manage_skill`로 관리한다. |
 | 무인 실행 | 턴 복구, 영속 대기 입력을 다루는 `horon runtime-state`, 사람을 기다리다 멈춘 실행에 사람의 판정을 기록하는 `horon approvals`가 사람이 자리에 없는 실행을 받친다([문서](https://agent.horon.ai/ko/reference/safety/safety)). |
 | 에이전트 간 메시지 | 기본으로 켜진 `irc` 메일박스 버스(`[tools] irc = false`로 끈다)로 한 데몬 안의 에이전트가 `send`, `wait`, `inbox`, `list`를 쓴다([문서](https://agent.horon.ai/ko/reference/runtime/irc)). |
+| 페르소나 | 검증된 TOML 파일로 에이전트에 다른 이름과 말투(어조, 길이, 한국어 높임 등급, 사용자 호칭)를 준다. `horon persona`, TUI의 `/persona`, `run --persona`로 다룬다. 페르소나는 산문만 바꾸고 도구, 권한, 안전 규칙은 바꾸지 않으며, 기본 `horon`은 프롬프트를 그대로 둔다([문서](https://agent.horon.ai/ko/reference/runtime/persona)). |
 | 워크스페이스 신뢰 | 프로젝트 안의 MCP 설정은 다이제스트를 신뢰하기 전까지 건너뛰고, `--trust-workspace`가 그 결정을 기록한다([문서](https://agent.horon.ai/ko/reference/safety/security)). |
 | OpenSSL 없는 TLS | 내장 webpki 루트와 OS 신뢰 저장소를 합쳐 쓰는 rustls다. Linux 바이너리는 glibc, libm, libgcc_s만 있으면 뜬다([문서](https://agent.horon.ai/ko/reference/release/install)). |
 
@@ -305,6 +307,7 @@ jcode v1.9.0(릴리스 `v1.9.0`, 커밋 `00b4e084f5524a112ff256584475085e722a88b
 | `[agents] swarm_child_request_notice`, `swarm_max_spawn_effort` | `true`, 미설정 | 마지막 요청 알림을 끄거나 자식 생성 시 추론 강도 상한을 지정한다 |
 | `[storage] sync` | `full`(정전에도 기록이 남는다) | `fast` |
 | `[server] idle_hibernation_secs` | `1800` | `0`이면 끈다 |
+| `[persona] active` | 미설정(내장 `horon`) | `~/.horon/personas/`의 전역 페르소나 id |
 | `serve`의 업데이트 확인 | 실행하지 않음 | `--no-update`가 어디서든 건너뛴다 |
 
 </details>

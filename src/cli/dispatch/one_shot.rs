@@ -239,6 +239,10 @@ fn apply_model_overrides(agent: &mut Agent, overrides: &RunModelOverrides) -> Re
     if let Some(choice) = overrides.advisor.as_deref() {
         agent.set_advisor_enabled(choice == "on");
     }
+    if let Some(selector) = overrides.persona.as_deref() {
+        // Applied at the first turn start, before the first request.
+        crate::persona_session::set_session_persona(agent.session_id(), Some(selector.to_string()));
+    }
     if let Some(value) = overrides.system_prompt.as_deref() {
         agent.set_system_prompt(&prompt_text(value)?);
     }

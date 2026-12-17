@@ -13,6 +13,7 @@ mod auto_poke;
 pub(super) mod config_cli;
 mod early_commands;
 mod failover_preview;
+pub(super) mod persona_cli;
 mod provider_setup;
 mod report_info;
 mod run_deadline;
@@ -33,6 +34,7 @@ pub(super) use run_deadline::{RunDeadlineExceeded, RunInterrupted, parse_run_dur
 pub(crate) use config_cli::ConfigCommand;
 pub(crate) use early_commands::{Early, run_early_command};
 pub(crate) use failover_preview::run_provider_failover_command;
+pub(crate) use persona_cli::PersonaCommand;
 pub(crate) use provider_setup::{ProviderAddOptions, run_provider_add_command, run_provider_diagnose_command};
 pub(crate) use skills_cli::run_skills_command;
 pub(crate) use tool_preview::run_preview_command;

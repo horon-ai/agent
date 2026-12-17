@@ -23,7 +23,36 @@ impl Agent {
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
         let is_subagent = self.session.parent_id.is_some();
         horon_agent_base::rules::register_session_role(&self.session.id, is_subagent);
-        self.static_prompt_sources = crate::prompt::StaticPromptSources::load_for_session(working_dir, is_subagent);
+        self.persona_generation = crate::persona_session::generation();
+        let (persona, mode) = crate::persona_session::resolve_for_session(&self.session.id, working_dir);
+        crate::persona_session::record_applied(&self.session.id, working_dir, &persona);
+        self.static_prompt_sources =
+            crate::prompt::StaticPromptSources::load_with_persona(working_dir, is_subagent, &persona, mode);
+        self.applied_persona_key = crate::persona_session::applied_key(&persona, mode);
+    }
+
+    /// Apply a persona change made since this agent last resolved its persona.
+    ///
+    /// Called at turn start, never mid-turn. Nothing is read unless a
+    /// selection or a persona file changed through the daemon, and the cached
+    /// static prefix moves only when the resolved persona actually differs.
+    /// The base prompt, rules, overlay and preferred-tools files are not read
+    /// again: the persona is re-applied to the captured sources.
+    pub(crate) fn apply_persona_change(&mut self) {
+        let generation = crate::persona_session::generation();
+        if generation == self.persona_generation {
+            return;
+        }
+        self.persona_generation = generation;
+        let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
+        let (persona, mode) = crate::persona_session::resolve_for_session(&self.session.id, working_dir);
+        crate::persona_session::record_applied(&self.session.id, working_dir, &persona);
+        let key = crate::persona_session::applied_key(&persona, mode);
+        if key == self.applied_persona_key {
+            return;
+        }
+        self.static_prompt_sources.apply_persona(&persona, mode);
+        self.applied_persona_key = key;
     }
 
     /// Re-capture the frozen skills list and render its system-prompt section.

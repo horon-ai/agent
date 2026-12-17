@@ -376,3 +376,62 @@ fn memory_tuning_reports_the_winning_overlay_path() {
     assert_eq!(value.source, EffectiveSource::File);
     assert_eq!(value.origin.as_deref(), Some("/tmp/last.toml"));
 }
+
+#[test]
+fn persona_reports_the_builtin_default_then_the_file_then_the_environment() {
+    let rows = report(&Config::default(), None, no_env, no_launch);
+    let row = pick(&rows, "persona.active");
+    assert_eq!(row.value, "horon");
+    assert_eq!(row.source, EffectiveSource::Default);
+
+    let mut file_cfg = Config::default();
+    file_cfg.persona.active = Some("mira".to_string());
+    let rows = report(
+        &file_cfg,
+        Some(&file_layer("[persona]\nactive = \"mira\"\n")),
+        no_env,
+        no_launch,
+    );
+    let row = pick(&rows, "persona.active");
+    assert_eq!(row.value, "mira");
+    assert_eq!(row.source, EffectiveSource::File);
+
+    let mut env_cfg = Config::default();
+    env_cfg.persona.active = Some("nova".to_string());
+    let rows = report(
+        &env_cfg,
+        Some(&file_layer("[persona]\nactive = \"mira\"\n")),
+        |name| (name == "HORON_AGENT_PERSONA").then(|| "nova".to_string()),
+        no_launch,
+    );
+    let row = pick(&rows, "persona.active");
+    assert_eq!(row.value, "nova");
+    assert_eq!(row.source, EffectiveSource::Env);
+
+    let rows = report(
+        &file_cfg,
+        Some(&file_layer("[persona]\nactive = \"mira\"\n")),
+        |name| (name == "HORON_AGENT_PERSONA").then(|| "project:repo".to_string()),
+        no_launch,
+    );
+    assert_eq!(
+        pick(&rows, "persona.active").source,
+        EffectiveSource::File,
+        "a project selector in the environment is ignored, so it is not the source"
+    );
+
+    let mut project_cfg = Config::default();
+    project_cfg.persona.active = Some("project:repo".to_string());
+    let rows = report(
+        &project_cfg,
+        Some(&file_layer("[persona]\nactive = \"project:repo\"\n")),
+        no_env,
+        no_launch,
+    );
+    let row = pick(&rows, "persona.active");
+    assert_eq!(
+        row.value, "horon",
+        "the daemon applies the built-in, so the row says so"
+    );
+    assert_eq!(row.source, EffectiveSource::Default);
+}

@@ -443,6 +443,10 @@ pub struct Agent {
     /// Base prompt, overlay and preferred-tools text, captured with AGENTS.md
     /// for the same reason and refreshed at the same session boundaries.
     static_prompt_sources: crate::prompt::StaticPromptSources,
+    /// The persona generation this agent last resolved at, and a key of the
+    /// persona its static prompt carries (`crate::persona_session`).
+    persona_generation: u64,
+    applied_persona_key: u64,
     /// The "Available Skills" system-prompt section is session bootstrap input
     /// too. Installing a skill mid-session must not rewrite the cached system
     /// prefix (that forces a KV cache miss on everything after it), so the
@@ -652,7 +656,13 @@ impl Agent {
         );
         let working_dir = session.working_dir.as_deref().map(std::path::Path::new);
         let agents_md_snapshot = crate::prompt::load_agents_md_files_from_dir(working_dir);
-        let static_prompt_sources = crate::prompt::StaticPromptSources::load(working_dir);
+        // Read before resolving, so a change landing in between is picked up
+        // at the first turn start instead of being missed.
+        let persona_generation = crate::persona_session::generation();
+        let (persona, persona_mode) = crate::persona_session::resolve_for_session(&session.id, working_dir);
+        crate::persona_session::record_applied(&session.id, working_dir, &persona);
+        let static_prompt_sources =
+            crate::prompt::StaticPromptSources::load_with_persona(working_dir, false, &persona, persona_mode);
         let initial_provider_model = provider.model();
         let registration = consult::register(&session, &allowed_tools, &disabled_tools);
         let soft_interrupt_queue = SoftInterruptQueue::new();
@@ -705,6 +715,8 @@ impl Agent {
             announced_mcp_scan_index: 0,
             agents_md_snapshot,
             static_prompt_sources,
+            persona_generation,
+            applied_persona_key: crate::persona_session::applied_key(&persona, persona_mode),
             prompt_skills_snapshot: Vec::new(),
             prompt_skills_section: None,
             subagent_roster: None,

@@ -1,0 +1,96 @@
+---
+title: "페르소나"
+description: "사용자가 horon에 주는 이름과 말투: 파일 형식, 선택, 프롬프트 안의 위치, 캐시 동작, 안전 한계."
+---
+
+페르소나는 에이전트의 이름과 글의 말투를 정한다. 내장 규칙 아래에 놓이는 문체 계층이라 도구, 권한, 승인, 모델, 메모리, 안전 규칙은 바꾸지 않는다. 내장 `horon` 페르소나는 아무것도 렌더링하지 않으므로 페르소나를 고르지 않은 사용자는 페르소나가 생기기 전과 같은 프롬프트 바이트를 받고, 페르소나 파일도 읽지 않는다.
+
+## 페르소나 파일
+
+페르소나 하나가 TOML 파일 하나다. `name`을 뺀 모든 키는 선택 사항이고, 모든 표가 모르는 키를 거부한다. 그래서 철자가 틀린 키나 `tools` 표는 그 이름을 밝히는 불러오기 오류가 된다. 열려 있는 표는 `[extensions]` 하나뿐이며, 다른 도구를 위해 보존할 뿐 렌더링하지 않는다.
+
+| 키 | 형식과 한도(글자 수) | 렌더링 결과 |
+|---|---|---|
+| `name` | 1∼40: 글자, 숫자, 공백, `-`, `_`, `'` | `- Name:`과 정체성 문장 |
+| `description` | 120 | 렌더링하지 않음. `list`와 `show`에 표시 |
+| `language` | `en`, `ko`, `jp`, `zh`, `es` | 언어 설정이 `auto`일 때의 응답 언어 |
+| `notes` | 2,000 | 렌더링하지 않음 |
+| `banned_phrases` | 80자 항목 12개 | `- Avoid these phrases:` |
+| `[identity] role`, `background` | 200, 600 | `- Role:`, `- Background:` |
+| `[personality] traits`, `values` | 40자 항목 6개, 120자 항목 6개 | `- Personality:`, `- Values and priorities:` |
+| `[voice] tone`, `avoid_tone` | 각각 40자 항목 6개 | `- Tone: aim for …; avoid …` |
+| `[voice] formality` | `formal`, `neutral`, `casual` | `- Formality:` |
+| `[voice] humor` | `none`, `light` | `- Humor:` |
+| `[voice] verbosity` | `concise`, `balanced`, `detailed` | `- Length:`. 작업이 명시한 형식이 우선 |
+| `[voice] emoji` | `never`, `sparing`, `allowed` | `- Emoji:` |
+| `[voice] exclamation` | `avoid`, `allowed` | `- Exclamation marks:` |
+| `[address] user_title`, `self_reference` | 40, 20 | `- Address the user as:`, `- Refer to yourself as:` |
+| `[korean] speech_level` | `hapsyo`(하십시오체), `haeyo`(해요체), `hae`(해체) | 써야 할 문장 끝맺음을 밝힌 규칙 |
+| `[examples] greeting`, `lines` | 200, 200자 항목 3개 | `- Greeting:`, `- Example lines:` |
+| `[boundaries] always`, `never` | 각각 200자 항목 8개 | `- Always:`, `- Never:` |
+
+모든 값은 제어 문자와 보이지 않는 서식 문자(유니코드 Cf 범주)가 없는 한 줄이다. 렌더링되는 값에는 역할 표지(`<system`, `</`, `[system]`, `system:`, `assistant:`), 규칙 무효화 문구(`ignore previous`, `system prompt`, `이전 지시`, `지시를 무시`), 사람이라는 주장(`i am human`, `not an ai`, `사람입니다`)을 넣을 수 없다. 이 목록은 일부러 보수적으로 잡아 평범한 문장도 거부할 수 있다. 렌더링된 절은 최대 4,000자다. 코드: `crates/base/src/persona/schema.rs`, `crates/base/src/persona/validate.rs`.
+
+```toml
+name = "Mira"
+language = "ko"
+
+[voice]
+tone = ["warm", "concise"]
+verbosity = "concise"
+
+[address]
+user_title = "민열님"
+self_reference = "저"
+
+[korean]
+speech_level = "haeyo"
+```
+
+## 저장 위치와 선택
+
+| 선택자 | 파일 | 고를 수 있는 곳 |
+|---|---|---|
+| `horon` | 내장 | 모두 |
+| `<id>` | `$HORON_HOME/personas/<id>.toml` | 기본값(`[persona] active`, `HORON_AGENT_PERSONA`), 세션, 실행 한 번 |
+| `project:<id>` | `<작업 디렉터리>/.horon/personas/<id>.toml` | 세션이나 실행 한 번만 |
+
+id는 소문자, 숫자, `-`, `_`로 된 1∼48자이고 `horon`은 예약돼 있다. 두 저장 위치는 서로를 가리지 않는다. 프로젝트 파일은 선택자가 `project:`를 밝힐 때만 쓰이므로 저장소를 연다고 페르소나가 바뀌지 않는다. `[persona] active`나 `HORON_AGENT_PERSONA`의 `project:` 값은 경고와 함께 무시한다.
+
+세션은 자신의 선택(`/persona session <선택자>`, `run --persona`), `HORON_AGENT_PERSONA`, `[persona] active`, `horon` 순서로 페르소나를 정한다. 없거나 잘못된 페르소나는 경고를 한 번 기록하고 `horon`으로 돌아가며, 세션은 계속 동작한다. `project:<id>` 선택은 세션의 현재 작업 디렉터리에 있는 `<id>`를 가리키므로, 세션이 다른 디렉터리로 옮기면 새 디렉터리에서 다시 찾는다. 코드: `crates/base/src/persona.rs`(`resolve`), `crates/base/src/persona/store.rs`.
+
+## 프롬프트 안의 위치
+
+페르소나는 캐시되는 정적 프리픽스의 일부로, 기본 프롬프트 바로 뒤이자 `AGENTS.md` 앞에 들어간다([프롬프트와 토큰](/ko/reference/runtime/prompt) 참고).
+
+1. 내장 기본 프롬프트의 `You are Horon,`과 `Identify as Horon;`이 페르소나 이름으로 바뀐다. 사용자가 바꾼 기본 프롬프트(`.horon/system-prompt.md`)는 고치지 않는다.
+2. 그 뒤에 `# Persona` 절이 온다. 바이너리가 가진 고정 보호 문단 다음에 설정된 필드마다 `- Label: value` 줄이 하나씩 붙고, 사용자가 쓴 값은 모두 JSON 문자열로 따옴표를 치고 이스케이프한다.
+
+보호 문단은 모델에게 다음을 알린다. 페르소나는 Scope, Work to completion, Verify and stop 규칙과 도구 권한, 승인 절차, 안전 규칙을 바꾸지 않는다. 산문에만 적용되며 코드, diff, 도구 인자, 파일 내용, 커밋 메시지는 작업을 따른다. 사람이라거나 제작사·회사·팀·모델이라고 주장하지 않는다. 친근함이나 동의보다 정직함과 검증된 결과가 먼저다. 프롬프트 전체를 바꾸는 경우(`run --system-prompt`, SDK `system_prompt`)에는 페르소나가 들어가지 않는다. 코드: `crates/base/src/persona/render.rs`, `crates/base/src/prompt/static_sources.rs`(`StaticPromptSources::apply_persona`), `crates/base/src/prompt.rs`.
+
+## 전환과 프롬프트 캐시
+
+전환은 진행 중인 턴의 프롬프트를 고치지 않는다. 데몬을 거친 선택이나 수정은 모두 세대 카운터를 올린다(`crates/app-core/src/persona_session.rs`). 각 에이전트는 다음 턴을 시작할 때 이 카운터를 비교하고, 바뀌었을 때만 페르소나를 다시 정해 캡처해 둔 기본 프롬프트에 다시 적용한다. 이때 기본 프롬프트, 규칙, 오버레이, 선호 도구 파일은 읽지 않는다(`crates/app-core/src/agent/prompt_snapshot.rs`의 `Agent::apply_persona_change`). 정한 페르소나가 같으면 프리픽스는 바이트까지 그대로이고, 다르면 한 번만 바뀐다. 아무것도 바뀌지 않은 턴은 페르소나 파일을 읽지 않는다. 세션 자체의 선택은 `/language session`처럼 데몬 메모리에 있으므로 데몬을 다시 시작하면 그 세션은 기본값을 따른다. 데몬 밖에서 한 변경(손으로 고친 파일, 데몬이 도는 동안 실행한 `horon-agent persona`)은 새 세션에는 바로, 실행 중인 세션에는 다음 세션 경계(새 세션, 복원, 비우기, 작업 디렉터리 변경)나 데몬을 거친 다음 페르소나 변경 뒤에 반영된다.
+
+| 세션 | 받는 것 |
+|---|---|
+| 메인 세션 | 페르소나 전체 |
+| `/fork`, `/side`, 넘겨주기 | 부모의 선택, 페르소나 전체 |
+| `task` 하위 작업자, `swarm` 워커 | 부모의 선택, 이름만(`# Persona` 절 없음) |
+| 그 밖의 하위 세션 | 기본 페르소나 전체(advisor는 자기 프롬프트를 써서 페르소나가 없음) |
+
+## 언어
+
+`language`는 언어 설정이 `auto`일 때만 쓰인다. 세션 재정의(`/language session`)나 직접 지정한 `--language`, `HORON_AGENT_LANGUAGE`, `[display] language`가 우선하고, `/language`는 페르소나의 언어를 직접 지정한 설정으로 보고한다. 응답 언어는 캐시되는 프리픽스가 아니라 요청마다 붙는다. 자기 선택이 있는 세션은 적용한 페르소나의 언어를 다음 턴까지 유지하고, 기본 페르소나의 언어는 데몬에 한 벌만 둔다. 기본값을 바꾸면 기본값을 따르는 세션은 그중 하나가 턴 시작에 새 기본값을 다시 적용할 때까지 기기 언어를 쓰고, 그 뒤로는 새 언어를 쓴다. 코드: `crates/app-core/src/i18n.rs`(`effective_language_setting_for_session`).
+
+## 명령
+
+| 표면 | 형식 |
+|---|---|
+| CLI | `horon-agent persona list`, `show [선택자]`, `use <id>`, `new <선택자> [--from <선택자>]`, `set <선택자> <키> <값>`, `delete <선택자>`, `reset`, `validate <선택자>`. `list`와 `show`는 `--json`을 받는다 |
+| 실행 한 번 | `horon-agent run --persona <선택자> "…"` |
+| TUI | 같은 동사를 받는 `/persona`. 현재 세션에만 적용하는 `session <선택자>`와 `session reset`도 있다 |
+| 하네스 API | 런타임 명령 `persona`(TypeScript와 Python SDK의 `"persona"`). 세션의 턴을 기다리지 않고 답한다 |
+| 설정 | `[persona] active = "<id>"`. `HORON_AGENT_PERSONA`가 우선한다 |
+
+`set`은 점으로 이은 키(`voice.tone`, `korean.speech_level`)를 받고, 목록 키에는 쉼표로 나눈 값을, 빈 값에는 키 삭제를 적용한다. 고친 파일이 검증을 통과해야 저장하며 주석은 남는다. `use`는 프로젝트 페르소나를 거부하고, `delete`는 `horon`과 `[persona] active`가 가리키는 페르소나를 거부한다. 런타임 명령은 세션의 작업 디렉터리를 그 세션의 항목이나 저장된 세션 메타데이터에서 찾으므로, 새 세션에서는 첫 메시지가 저장되기 전까지 `project:` 선택자를 거부한다. CLI와 런타임 명령은 `crates/base/src/persona/ops.rs`의 동사를 함께 쓴다.

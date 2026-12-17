@@ -263,6 +263,10 @@ pub struct Config {
     /// Display/UI configuration
     pub display: DisplayConfig,
 
+    /// The persona sessions start with (`[persona] active`, default `horon`)
+    #[serde(default, skip_serializing_if = "horon_agent_config_types::PersonaConfig::is_default")]
+    pub persona: horon_agent_config_types::PersonaConfig,
+
     /// Feature toggles
     pub features: FeatureConfig,
 
@@ -1192,6 +1196,7 @@ mod env_overrides;
 pub(crate) use env_keys::memory_backend_env_selected;
 mod mcp;
 mod messages;
+mod persona;
 mod rules;
 mod server;
 mod skills;

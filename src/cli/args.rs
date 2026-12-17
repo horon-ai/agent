@@ -59,6 +59,7 @@ impl Command {
                 approval: None,
                 system_prompt: None,
                 append_system_prompt: None,
+                persona: None,
                 config_overlay: Vec::new(),
                 approve_plan: false,
                 a2ui: false,
@@ -500,6 +501,12 @@ pub(crate) enum Command {
     Config {
         #[command(subcommand)]
         command: super::commands::ConfigCommand,
+    },
+
+    /// Manage personas: the agent's name and voice
+    Persona {
+        #[command(subcommand)]
+        command: super::commands::PersonaCommand,
     },
 
     /// Inspect and settle durable pending inputs
