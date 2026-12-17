@@ -345,12 +345,12 @@ async fn a_result_over_the_budget_is_cut_with_a_pointer() {
         .find(|line| line.starts_with("[horon: "))
         .expect("the cut names what it left out");
     assert!(
-        notice.contains(&format!("lines omitted from `{ROWS_TOOL}` output. Full output (")),
+        notice.contains(&format!("lines omitted from `{ROWS_TOOL}` output. Saved capture (")),
         "unexpected notice: {notice}",
     );
     assert!(
         notice.contains(&format!(
-            "({} bytes, 20000 lines): read file_path=\"artifact://",
+            "before artifact storage: {} bytes, 20000 lines; may be truncated): read file_path=\"artifact://",
             text.len()
         )),
         "the notice points at the saved full text: {notice}",

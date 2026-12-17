@@ -81,6 +81,12 @@ After a first install (no launcher was there before, and `$HORON_HOME/setup.json
 
 The Windows install locations and signing procedure are in [`windows.mdx`](/reference/release/windows).
 
+## Paseo registration
+
+After a successful `horon install-release`, an existing regular `$PASEO_HOME/config.json` (default `~/.paseo/config.json`) receives a Horon custom ACP provider if `agents.providers.horon` is unset. Paseo launches the installed Horon launcher with the `acp` argument over stdio. No Paseo plugin, Horon TUI, new configuration file, or new network listener is required. The installer preserves existing or explicitly disabled entries and does not start or reload Paseo. Reload or restart Paseo yourself, then choose **Horon**.
+
+Set `HORON_NO_PASEO=1` to skip registration. It also skips when `HORON_NO_SETUP` or `CI` is set. This is a local release-install hook, not an npm launcher feature. For a remote Paseo instance, install Horon on that host or configure a custom provider there.
+
 ## Release download cache
 
 `scripts/install/install.sh` keeps the last verified copy of each asset it installs, so a reinstall does not download it a second time. `install.ps1` does not use this cache.

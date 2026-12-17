@@ -350,7 +350,7 @@ horon --provider-profile my-gw --model my-model run "hello"
 horon provider current --json
 ```
 
-출력 필드는 `requested_provider`, `requested_model`, `resolved_provider`, `selected_model`, `ready`, 그리고 준비가 안 됐을 때의 `unavailable_reason`이다(`src/cli/commands/report_info.rs`). `ready`가 `true`면 지금 설정으로 그 프로파일의 엔드포인트를 부를 수 있다는 뜻이다.
+출력 필드는 `requested_provider`, `requested_model`, `resolved_provider`, `selected_model`, `ready`, 그리고 준비가 안 됐을 때의 `unavailable_reason`이다(`src/cli/commands/report_info.rs`). `ready: true`는 로컬 초기화에서 설정이나 자격 증명 출처 문제가 발견되지 않았다는 뜻이다. 서버에 접속할 수 있는지, 그 서버가 자격 증명을 받아들이는지, 선택한 모델을 제공하는지는 확인하지 않는다.
 
 ## 오류 해결
 

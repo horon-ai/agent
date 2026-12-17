@@ -1114,6 +1114,11 @@ fn a2ui_run_builds_capabilities_and_streams_ndjson_frames() {
 
 #[tokio::test]
 async fn run_single_message_with_agent_a2ui_collects_json_and_text_cards() {
+    assert_run_a2ui_cards(false).await;
+    assert_run_a2ui_cards(true).await;
+}
+
+async fn assert_run_a2ui_cards(memory_only: bool) {
     let _guard = crate::storage::lock_test_env();
     let _saved = SavedEnv::capture(&["HORON_HOME", "HORON_AGENT_RUN_AUTO_POKE"]);
     let temp = tempfile::tempdir().expect("tempdir");
@@ -1125,7 +1130,11 @@ async fn run_single_message_with_agent_a2ui_collects_json_and_text_cards() {
         saw_render_a2ui_tool: Arc::clone(&saw_tool),
     });
     let registry = Registry::new(provider.clone()).await;
-    let mut agent = crate::agent::Agent::for_memory_only_run(provider.clone(), registry);
+    let mut agent = if memory_only {
+        crate::agent::Agent::for_memory_only_run(provider.clone(), registry)
+    } else {
+        crate::agent::Agent::for_one_shot_run(provider.clone(), registry)
+    };
     let caps = a2ui_run::build_a2ui_capabilities(true, &[])
         .expect("build caps")
         .expect("some caps");

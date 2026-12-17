@@ -21,6 +21,10 @@
 
 `horon config check [--json]` exits `1` on malformed TOML, an unknown key, an invalid language or timezone, or a `[provider] default_provider` that names no profile. `horon config show [--json]` prints the effective configuration, `horon config get <key>` reads one allow-listed effective key (including `language` and `timezone`), and `horon config set <key> <value>` persists writable settings such as `language` (`auto`, `en`, `ko`, `jp`, `zh`, `es`), `timezone` (`auto` or an IANA zone), or `memory.backend`. A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
 
+## Edit memory settings
+
+Use `/settings` → **Memory** or `horon config set mnemopi.recall_limit 12` to save a backend option. Inside a running session, `/memory config set mnemopi.recall_limit 12` uses the same validation. `horon config get mnemopi.recall_limit` reads the effective value rather than just the saved value: an environment override can still win. The memory editor writes the daemon’s `config.toml`, not the client’s `tui.toml`, and has no credential, endpoint, path, or project-bank controls. See [tui.md](tui.md) for details.
+
 ## Choosing a language and timezone
 
 Use `horon --language ko --tz Asia/Seoul run "Summarize the changes"` for one launch. To save the defaults, run `horon config set language ko` and `horon config set timezone Asia/Seoul`. Check them with `horon config get language` and `horon config get timezone`.

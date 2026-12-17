@@ -263,10 +263,8 @@ pub(super) async fn handle_delete_session(
     };
 
     let result = super::client_disconnect_cleanup::blocking_session_io(|| {
-        let report = crate::session::purge_session_state(&session_id)?;
-        let mut removed = report.removed_count();
-        removed += remove_daemon_only_state(&session_id)?.len();
-        anyhow::Ok(removed)
+        let report = crate::session::purge_session_state_with(&session_id, || remove_daemon_only_state(&session_id))?;
+        anyhow::Ok(report.removed_count())
     });
 
     match result {

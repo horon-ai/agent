@@ -338,6 +338,8 @@ behind one trait so the control plane can replace the transport.
 
 ## Pluggable memory backends
 
+The standalone `horon memory list`, `search` and `stats` commands read the wiki store, not the backend selected for a session. For the active backend, use `/memory stats` or `/memory diagnose` in that session. A zero wiki count does not mean another backend is empty.
+
 In addition to the `wiki` store above, Horon supports omp-compatible pluggable memory backends implemented in `crates/config-types/src/memory_backends.rs`, `crates/base/src/memory_backends/`, and `crates/app-core/src/agent/memory_runtime.rs`.
 
 ### Backend resolution order
@@ -364,6 +366,38 @@ Six TOML tables configure pluggable memory backends; every field accepts both `s
 | `[memories]` | `enabled`, `max_raw_memories_for_global`, `max_rollout_age_days`, `min_rollout_idle_hours` | `$HORON_HOME/memories/` (`local/coordinator.sqlite`, `MEMORY.md`, `memory_summary.md`, `skills/<name>/SKILL.md`, `learned.md`) |
 | `[hindsight]` | `api_url`, `api_token`, `scoping` (`per-project-tagged`, `per-project`, `global`), `project_ids`, `auto_recall`, `auto_retain`, `retain_every_n_turns`, `mental_models_enabled`, `mental_model_max_tokens` | Remote bank `/v1/default/banks/{bank_id}` + local outbox `$HORON_HOME/hindsight-outbox/` (`0700`/`0600`, no auth tokens stored) |
 | `[autolearn]` | `enabled` | Enable `learn` for Mnemopi or Hindsight |
+
+### Memory settings editor
+
+Edit in `/settings` → **Memory**, or inspect an effective value with `horon config get mnemopi.recall_limit` and save it with `horon config set mnemopi.recall_limit 12`. Within a session, use `/memory config set mnemopi.recall_limit 12`. All three write paths share the same allow-list and validation. An environment override can still win after a save; use F1 details to check the effective value and its source. The table gives the editor's accepted input, not a backend-wide runtime limit. Endpoints, credentials, paths, and bank mappings are not exposed by this editor. Enabling remote retention can send eligible session data to the already configured Hindsight service.
+
+| Group | Setting key | Default | Accepted by editor | Environment override |
+| --- | --- | --- | --- | --- |
+| Sharpshooter | `sharpshooter.interval_minutes` | `5` | 1–1440 | n/a |
+| Sharpshooter | `sharpshooter.min_prompt_length` | `16` | 2–100000 | n/a |
+| Sharpshooter | `sharpshooter.injection_token_limit` | `15000` | 1–262144 | n/a |
+| Mnemopi | `mnemopi.auto_recall` | `true` | `true` / `false` | `MNEMOPI_AUTO_RECALL` |
+| Mnemopi | `mnemopi.auto_retain` | `true` | `true` / `false` | `MNEMOPI_AUTO_RETAIN` |
+| Mnemopi | `mnemopi.retain_every_n_turns` | `4` | 1–1000 | `MNEMOPI_RETAIN_EVERY_N_TURNS` |
+| Mnemopi | `mnemopi.recall_limit` | `8` | 1–200 | `MNEMOPI_RECALL_LIMIT` |
+| Mnemopi | `mnemopi.recall_context_turns` | `3` | 0–100 | `MNEMOPI_RECALL_CONTEXT_TURNS` |
+| Mnemopi | `mnemopi.recall_max_query_chars` | `4000` | 1–50000 | `MNEMOPI_RECALL_MAX_QUERY_CHARS` |
+| Mnemopi | `mnemopi.injection_token_limit` | `5000` | 1–262144 | `MNEMOPI_INJECTION_TOKEN_LIMIT` |
+| Mnemopi | `mnemopi.no_embeddings` | `false` | `true` / `false` | `MNEMOPI_NO_EMBEDDINGS` |
+| Local | `memories.max_rollout_age_days` | `30` | 1–3650 | n/a |
+| Local | `memories.min_rollout_idle_hours` | `12` | 0–87600 | n/a |
+| Local | `memories.max_rollouts_per_startup` | `64` | 1–10000 | n/a |
+| Local | `memories.max_raw_memories_for_global` | `200` | 1–10000 | n/a |
+| Local | `memories.summary_injection_token_limit` | `5000` | 1–262144 | n/a |
+| Hindsight | `hindsight.auto_recall` | `true` | `true` / `false` | `HINDSIGHT_AUTO_RECALL` |
+| Hindsight | `hindsight.auto_retain` | `true` | `true` / `false` | `HINDSIGHT_AUTO_RETAIN` |
+| Hindsight | `hindsight.retain_every_n_turns` | `3` | 1–1000 | `HINDSIGHT_RETAIN_EVERY_N_TURNS` |
+| Hindsight | `hindsight.recall_max_tokens` | `1024` | 1–262144 | `HINDSIGHT_RECALL_MAX_TOKENS` |
+| Hindsight | `hindsight.mental_models_enabled` | `true` | `true` / `false` | `HINDSIGHT_MENTAL_MODELS_ENABLED` |
+| Hindsight | `hindsight.mental_model_max_tokens` | `2048` | 256–8192 | n/a |
+| Wiki | `agents.memory_consolidation_min_new` | `20` | 1–10000 | n/a |
+| Wiki | `agents.memory_consolidation_summary_bytes` | `4096` | 1–1048576 | n/a |
+| Shared | `autolearn.enabled` | `true` | `true` / `false` | `HORON_AGENT_AUTOLEARN_ENABLED` |
 
 Local project bank identifiers derive from the git primary worktree root (`ProjectIdentity` in `crates/base/src/memory_backends/bank.rs`) so linked worktrees of the same repository share project memory. Secret patterns (AWS, GitHub, npm, Slack, Google, OpenAI `sk-`, JWT, keyword credentials) and internal protocol XML tags are stripped before writing to disk or enqueuing outbound HTTP payloads (`crates/base/src/memory_backends/redact.rs`).
 

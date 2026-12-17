@@ -238,12 +238,13 @@ pub(super) fn subcommands(command: &str) -> Option<&'static [Word]> {
                 ]
             }
         }
-        // A run starts with a number of hours, which is free text; the words
-        // are the ones that read or stop the run in progress.
         "language" => {
             const {
                 &[
-                    word("auto", "use device language (fallback en)"),
+                    taking("ui", "change only the TUI display language", "<code>"),
+                    taking("reply", "change only the daemon reply language", "<code>"),
+                    word("status", "show both language settings"),
+                    word("auto", "use device language for both settings (fallback en)"),
                     word("en", "English"),
                     word("ko", "한국어"),
                     word("jp", "日本語"),
@@ -271,6 +272,8 @@ pub(super) fn subcommands(command: &str) -> Option<&'static [Word]> {
                 ]
             }
         }
+        // A run starts with a number of hours, which is free text; the words
+        // are the ones that read or stop the run in progress.
         "overnight" => {
             const {
                 &[

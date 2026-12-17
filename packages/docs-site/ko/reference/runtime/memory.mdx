@@ -241,6 +241,8 @@ reinforcements: [{session: "session-1", message_index: 4, timestamp: "2026-11-21
 
 ## 플러그형 기억 백엔드
 
+독립 CLI 명령인 `horon memory list`, `search`, `stats`는 세션에서 선택한 백엔드가 아니라 Wiki 저장소를 읽는다. 실행 중인 백엔드를 확인하려면 해당 세션에서 `/memory stats`나 `/memory diagnose`를 실행한다. Wiki 개수가 0이라고 다른 백엔드까지 비어 있는 것은 아니다.
+
 `wiki` 저장소 외에 Horon은 omp 호환 플러그형 기억 백엔드를 지원한다. 구현은 `crates/config-types/src/memory_backends.rs`, `crates/base/src/memory_backends/`, `crates/app-core/src/agent/memory_runtime.rs`에 있다.
 
 ### 백엔드 선택 우선순위
@@ -267,6 +269,38 @@ reinforcements: [{session: "session-1", message_index: 4, timestamp: "2026-11-21
 | `[memories]` | `enabled`, `max_raw_memories_for_global`, `max_rollout_age_days`, `min_rollout_idle_hours` | `$HORON_HOME/memories/`(`local/coordinator.sqlite`, `MEMORY.md`, `memory_summary.md`, `skills/<name>/SKILL.md`, `learned.md`) |
 | `[hindsight]` | `api_url`, `api_token`, `scoping`(`per-project-tagged`, `per-project`, `global`), `project_ids`, `auto_recall`, `auto_retain`, `retain_every_n_turns`, `mental_models_enabled`, `mental_model_max_tokens` | 원격 뱅크 `/v1/default/banks/{bank_id}` 및 로컬 아웃박스 `$HORON_HOME/hindsight-outbox/`(`0700`/`0600`, 인증 토큰 미기록) |
 | `[autolearn]` | `enabled` | Mnemopi 또는 Hindsight에서 `learn` 도구 활성화 |
+
+### 메모리 설정 편집기
+
+`/settings`의 **Memory** 탭에서 값을 편집하거나, `horon config get mnemopi.recall_limit`로 적용값을 읽고 `horon config set mnemopi.recall_limit 12`로 저장할 수 있다. 세션에서는 `/memory config set mnemopi.recall_limit 12`를 쓴다. 세 경로 모두 같은 설정 목록과 입력 검사를 사용한다. 값을 저장해도 환경 변수가 우선할 수 있으니 F1 상세에서 적용값과 출처를 확인한다. 표의 범위는 편집기에 입력할 수 있는 값이며 메모리 백엔드마다 다른 실행 한도와는 별개다. 연결 주소, 인증 정보, 경로, 뱅크 매핑은 이 편집기에 노출되지 않는다. 원격 보존을 켜면 이미 설정된 Hindsight 서비스로 해당되는 대화 데이터가 전송될 수 있다.
+
+| 그룹 | 설정 키 | 기본값 | 편집 가능 범위 | 환경 변수 |
+| --- | --- | --- | --- | --- |
+| Sharpshooter | `sharpshooter.interval_minutes` | `5` | 1–1440 | 없음 |
+| Sharpshooter | `sharpshooter.min_prompt_length` | `16` | 2–100000 | 없음 |
+| Sharpshooter | `sharpshooter.injection_token_limit` | `15000` | 1–262144 | 없음 |
+| Mnemopi | `mnemopi.auto_recall` | `true` | `true` / `false` | `MNEMOPI_AUTO_RECALL` |
+| Mnemopi | `mnemopi.auto_retain` | `true` | `true` / `false` | `MNEMOPI_AUTO_RETAIN` |
+| Mnemopi | `mnemopi.retain_every_n_turns` | `4` | 1–1000 | `MNEMOPI_RETAIN_EVERY_N_TURNS` |
+| Mnemopi | `mnemopi.recall_limit` | `8` | 1–200 | `MNEMOPI_RECALL_LIMIT` |
+| Mnemopi | `mnemopi.recall_context_turns` | `3` | 0–100 | `MNEMOPI_RECALL_CONTEXT_TURNS` |
+| Mnemopi | `mnemopi.recall_max_query_chars` | `4000` | 1–50000 | `MNEMOPI_RECALL_MAX_QUERY_CHARS` |
+| Mnemopi | `mnemopi.injection_token_limit` | `5000` | 1–262144 | `MNEMOPI_INJECTION_TOKEN_LIMIT` |
+| Mnemopi | `mnemopi.no_embeddings` | `false` | `true` / `false` | `MNEMOPI_NO_EMBEDDINGS` |
+| Local | `memories.max_rollout_age_days` | `30` | 1–3650 | 없음 |
+| Local | `memories.min_rollout_idle_hours` | `12` | 0–87600 | 없음 |
+| Local | `memories.max_rollouts_per_startup` | `64` | 1–10000 | 없음 |
+| Local | `memories.max_raw_memories_for_global` | `200` | 1–10000 | 없음 |
+| Local | `memories.summary_injection_token_limit` | `5000` | 1–262144 | 없음 |
+| Hindsight | `hindsight.auto_recall` | `true` | `true` / `false` | `HINDSIGHT_AUTO_RECALL` |
+| Hindsight | `hindsight.auto_retain` | `true` | `true` / `false` | `HINDSIGHT_AUTO_RETAIN` |
+| Hindsight | `hindsight.retain_every_n_turns` | `3` | 1–1000 | `HINDSIGHT_RETAIN_EVERY_N_TURNS` |
+| Hindsight | `hindsight.recall_max_tokens` | `1024` | 1–262144 | `HINDSIGHT_RECALL_MAX_TOKENS` |
+| Hindsight | `hindsight.mental_models_enabled` | `true` | `true` / `false` | `HINDSIGHT_MENTAL_MODELS_ENABLED` |
+| Hindsight | `hindsight.mental_model_max_tokens` | `2048` | 256–8192 | 없음 |
+| Wiki | `agents.memory_consolidation_min_new` | `20` | 1–10000 | 없음 |
+| Wiki | `agents.memory_consolidation_summary_bytes` | `4096` | 1–1048576 | 없음 |
+| 공통 | `autolearn.enabled` | `true` | `true` / `false` | `HORON_AGENT_AUTOLEARN_ENABLED` |
 
 로컬 뱅크 식별자는 git 주 워크트리 루트 기준으로 계산한다(`crates/base/src/memory_backends/bank.rs`의 `ProjectIdentity`). 따라서 같은 저장소의 연결 워크트리끼리 프로젝트 기억을 공유한다. 저장소에 쓰거나 외부 HTTP 아웃박스에 넣기 전에 자격 증명 패턴(AWS, GitHub, npm, Slack, Google, OpenAI `sk-`, JWT, 키워드 비밀)과 내부 프로토콜 XML 태그를 제거한다(`crates/base/src/memory_backends/redact.rs`).
 

@@ -39,7 +39,7 @@ fn arm_debug_client_parent_death_signal() {
     }
 }
 
-pub(crate) async fn run_main(mut args: Args) -> Result<()> {
+pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
     arm_debug_client_parent_death_signal();
     if args.goal.is_some() && !matches!(args.command, None | Some(Command::Run { .. })) {
         anyhow::bail!("--goal only applies when opening the terminal client or running one message");
@@ -251,7 +251,13 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
                 commands::run_server_stop_command(force, json).await?;
             }
         },
-        Some(Command::Run { .. }) => one_shot::run(&args).await?,
+        Some(Command::Run { .. }) => {
+            one_shot::run(
+                &args,
+                standalone && horon_agent_platform::signal::TERMINATION_SIGNALS_SUPPORTED,
+            )
+            .await?;
+        }
         Some(Command::CompactText { source, max_tokens }) => compact_text::run(&source, max_tokens).await?,
         Some(Command::Repl) => {
             let (provider, registry) =

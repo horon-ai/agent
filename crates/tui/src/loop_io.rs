@@ -200,6 +200,7 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 app.transcript.push_notice(message);
             }
             Incoming::SideStarted { id, session_id } => app.side_started(id, session_id),
+            Incoming::SideAppend { id, text } => app.side_append(id, &text),
             Incoming::SideAnswer { id, answer } => app.side_answer(id, answer),
             Incoming::SideProgress { id, line } => app.side_progress(id, line),
             Incoming::SideNotice { id, line } => app.side_notice(id, line),
@@ -250,19 +251,6 @@ pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Co
     }
     if let Some(action) = app.take_catalog_request() {
         dispatch(app, commands, action);
-        sent = true;
-    }
-    if !app.disconnected
-        && let Some(code) = app.pending_language_sync.take()
-    {
-        dispatch(
-            app,
-            commands,
-            Action::Runtime {
-                command: horon_agent_sdk::RuntimeCommand::Language,
-                arguments: vec!["global".to_string(), code],
-            },
-        );
         sent = true;
     }
     let shown = app.statusline.shows(crate::statusline::SegmentId::Resources) && !app.disconnected;

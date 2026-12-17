@@ -174,7 +174,7 @@ It starts when you run bare `horon`, `hrn` or `horon-agent` on a terminal. Three
 
 Run `horon --continue` to reopen the most recently active saved session in the current working directory. Use `--resume <id>` to pick a specific session, or bare `horon --resume` to choose a main session in this directory (a pipe prints the full list). Leaving the client prints `horon --resume <id>` for the session you were in.
 
-In Orca, load the [Horon plugin](packages/orca-plugin/README.md) to start or continue a session in the active workspace from the command palette.
+Run `horon` in a regular Orca terminal for automatic program status where the pane supports it. The [optional Orca plugin](packages/orca-plugin/README.md) only adds command-palette shortcuts; neither path adds native Orca chat or session history. On a machine with Paseo already configured, [the release installer can register Horon as a custom ACP provider](packages/paseo-plugin/README.md).
 
 Use `horon --goal "Ship a fix" --goal-budget 1200` to attach an objective and token budget to a new session.
 

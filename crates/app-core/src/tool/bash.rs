@@ -22,6 +22,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command as TokioCommand;
 
 mod direnv;
+mod foreground_worker;
 mod notify;
 mod stream;
 
@@ -1121,7 +1122,7 @@ impl Drop for ForegroundChild {
 /// Render a finished command's output for the transcript.
 ///
 /// The head, the error/warning lines of the omitted middle, and the tail stay
-/// inline, and the full text is saved as a session artifact so nothing is lost:
+/// inline, and the captured text is saved under the configured artifact limits:
 /// an over-budget result is cut by [`super::artifacts::condense_for_context`],
 /// and an opt-in minimizer replaces progress chatter with a summary that points
 /// at the raw artifact.
@@ -1133,11 +1134,11 @@ fn format_command_output(session_id: &str, command: &str, output: String, exit_c
                 let mut rendered = minimized;
                 match crate::artifacts::save(session_id, "bash-original", &output) {
                     Ok(id) => rendered.push_str(&format!(
-                        "\n[minimized from {original_len} bytes; raw output: artifact://{id}]"
+                        "\n[minimized from {original_len} bytes; saved capture (may be truncated): artifact://{id}]"
                     )),
-                    Err(error) => rendered.push_str(&format!(
-                        "\n[Full output was not saved (artifact write failed: {error})]"
-                    )),
+                    Err(error) => {
+                        rendered.push_str(&format!("\n[Capture was not saved (artifact write failed: {error})]"))
+                    }
                 }
                 rendered
             }
@@ -1851,8 +1852,8 @@ impl BashTool {
         // dedicated task so that, if it exceeds the foreground timeout, we can hand
         // the still-running task off to the background manager instead of killing it.
         // Arm the process-tree cleanup before the worker can be cancelled.
-        let mut process_group_guard =
-            horon_agent_platform::process::ProcessGroupGuard::new((!bridged && !has_terminal).then_some(child_pid));
+        let (mut process_group_guard, shutdown) = foreground_worker::prepare(ctx, child_pid, bridged, has_terminal);
+        let cancel_on_shutdown = shutdown.is_some();
         let mut child = ForegroundChild {
             child: Some(child),
             bridge_pid: bridged.then_some(child_pid),
@@ -1927,8 +1928,9 @@ impl BashTool {
 
             let status = child.wait().await?;
             drop(child);
-            process_group_guard.disarm();
-            drop(process_group_guard);
+            if !cancel_on_shutdown {
+                process_group_guard.disarm();
+            }
 
             if let Some(task) = stdin_task {
                 task.abort();
@@ -1937,17 +1939,20 @@ impl BashTool {
             let stdout = stdout_task.await.unwrap_or_default();
             let stderr = stderr_task.await.unwrap_or_default();
 
-            let mut output = String::new();
-            if !stdout.is_empty() {
-                output.push_str(&stdout);
-            }
-            if !stderr.is_empty() {
+            let dropped_bytes = stdout.dropped_bytes.saturating_add(stderr.dropped_bytes);
+            let mut output = stdout.text;
+            if !stderr.text.is_empty() {
                 if !output.is_empty() {
                     output.push('\n');
                 }
-                output.push_str(&stderr);
+                output.push_str(&stderr.text);
             }
-            let output = format_command_output(&output_session_id, &output_command, output, status.code());
+            let mut output = format_command_output(&output_session_id, &output_command, output, status.code());
+            if dropped_bytes != 0 {
+                output.push_str(&format!(
+                    "\n[horon: shell capture omitted {dropped_bytes} bytes before artifact storage; those bytes are unavailable.]"
+                ));
+            }
             let output = match pipe_note {
                 Some(note) => format!("{output}\n{note}"),
                 None => output,
@@ -1961,14 +1966,12 @@ impl BashTool {
             Ok(result)
         });
         let _bridge_command = bridged.then(|| super::eval::AbortCommandOnDrop(work_handle.abort_handle()));
+        let mut local_worker = foreground_worker::CancelOnDrop::new(cancel_on_shutdown, &work_handle);
 
         // `None` from this expression means the deadline passed while the
         // command kept running: promote it rather than kill it. A `timeout: 0`
         // call has no deadline at all and simply awaits completion.
-        let join_result = match timeout.duration {
-            Some(duration) => tokio::time::timeout(duration, &mut work_handle).await.ok(),
-            None => Some((&mut work_handle).await),
-        };
+        let join_result = foreground_worker::wait(shutdown, timeout.duration, &mut work_handle).await?;
         match join_result {
             Some(Ok(Ok(mut output))) => {
                 // The call returned here, so its end directory is known. A
@@ -2002,6 +2005,8 @@ impl BashTool {
                         work_handle,
                     )
                     .await;
+                // The background manager now owns this intentionally promoted worker.
+                local_worker.disarm();
                 crate::server::background_work::report_started(
                     &ctx.session_id,
                     &ctx.tool_call_id,

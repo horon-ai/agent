@@ -38,12 +38,24 @@ pub fn run_standalone() -> Result<()> {
     drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let result = runtime.block_on(run_with_args(args, true));
-    if result
-        .as_ref()
-        .is_err_and(|error| error.is::<super::commands::RunDeadlineExceeded>())
-    {
-        runtime.shutdown_timeout(std::time::Duration::ZERO);
-        std::process::exit(124);
+    let exit_code = result.as_ref().err().and_then(|error| {
+        if error.is::<super::commands::RunDeadlineExceeded>() {
+            Some(124)
+        } else {
+            error
+                .downcast_ref::<super::commands::RunInterrupted>()
+                .map(super::commands::RunInterrupted::exit_code)
+        }
+    });
+    if let Some(code) = exit_code {
+        let shutdown_wait = if code == 124 {
+            std::time::Duration::ZERO
+        } else {
+            // Cancelled background workers can own Drop guards for child processes.
+            std::time::Duration::from_millis(250)
+        };
+        runtime.shutdown_timeout(shutdown_wait);
+        std::process::exit(code);
     }
     result
 }
@@ -138,7 +150,7 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
                 if let Some(cwd) = &args.cwd {
                     std::env::set_current_dir(cwd)?;
                 }
-                return dispatch::run_main(args).await;
+                return dispatch::run_main(args, profile_applied).await;
             }
             _ => {}
         }
@@ -249,8 +261,10 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
     let args = parse_and_prepare_args(args)?;
     spawn_background_update_check(&args);
 
-    if let Err(e) = dispatch::run_main(args).await {
-        report_main_error(&e);
+    if let Err(e) = dispatch::run_main(args, profile_applied).await {
+        if !e.is::<super::commands::RunInterrupted>() {
+            report_main_error(&e);
+        }
         return Err(e);
     }
 

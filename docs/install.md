@@ -28,6 +28,12 @@ Release assets cover Linux (x86_64, aarch64), macOS (aarch64, x86_64), Windows (
 | The archive has links, absolute paths, `..`, duplicates, or exceeds 512 MiB per file / 2 GiB total | Refused |
 | Same release reinstalled with `install.sh` | Uses the cached archive when this run's `SHA256SUMS` lists the same digest; `HORON_AGENT_NO_DOWNLOAD_CACHE=1` disables the cache |
 
+## Register with Paseo
+
+After successful `horon install-release`, Horon adds a custom ACP provider to an existing regular `$PASEO_HOME/config.json` (default `~/.paseo/config.json`) only if `agents.providers.horon` is unset. It does not install Paseo, create its configuration, change its networking, or reload it. Reload or restart Paseo and choose **Horon**. The provider invokes the local launcher with `acp`; no TUI or Paseo plugin is needed.
+
+Set `HORON_NO_PASEO=1` to skip. Setting `HORON_NO_SETUP` or `CI` skips it as well. If Paseo runs on another host, install Horon on that host. Installing with npm alone does not run the release-install hook.
+
 ## After installing: `horon setup`
 
 `horon setup` checks what this machine needs and installs the missing system packages with the platform's package manager after one confirmation.

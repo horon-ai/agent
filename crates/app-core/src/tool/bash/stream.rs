@@ -88,6 +88,13 @@ impl OutputStream {
     }
 }
 
+/// Display-ready output and the bytes dropped from the normalized capture.
+#[derive(Default)]
+pub(super) struct CapturedOutput {
+    pub(super) text: String,
+    pub(super) dropped_bytes: usize,
+}
+
 /// Collect a command's output stream line by line, reporting any parsed
 /// progress so a later background promotion has live progress instead of
 /// sitting at 0% until completion, and forwarding the bytes when a v2 editor is
@@ -96,13 +103,13 @@ pub(super) async fn collect_output<R>(
     reader: Option<R>,
     progress: std::sync::Arc<PromotedCommandProgress>,
     mut stream: Option<OutputStream>,
-) -> String
+) -> CapturedOutput
 where
     R: tokio::io::AsyncRead + Unpin,
 {
     let mut out = BoundedOutput::default();
     let Some(reader) = reader else {
-        return String::new();
+        return CapturedOutput::default();
     };
     let mut lines = BufReader::new(reader).lines();
     // A trailing line with no newline still counts as output, and a command
@@ -193,13 +200,19 @@ impl BoundedOutput {
         }
     }
 
-    fn finish(self) -> String {
+    fn finish(self) -> CapturedOutput {
         if !self.spilling {
-            return self.head;
+            return CapturedOutput {
+                text: self.head,
+                dropped_bytes: 0,
+            };
         }
         let tail = &self.tail[self.tail_start..];
-        let elided = self.total.saturating_sub(self.head.len() + tail.len());
-        format!("{}\n[…{elided}B elided…]\n{tail}", self.head)
+        let dropped_bytes = self.total.saturating_sub(self.head.len() + tail.len());
+        CapturedOutput {
+            text: format!("{}\n[…{dropped_bytes}B elided…]\n{tail}", self.head),
+            dropped_bytes,
+        }
     }
 }
 
@@ -295,7 +308,26 @@ mod tests {
     fn bounded_output_keeps_the_head_and_the_tail() {
         let mut out = BoundedOutput::default();
         out.push_line("first");
-        let text = out.finish();
-        assert_eq!(text, "first\n");
+        let capture = out.finish();
+        assert_eq!(capture.text, "first\n");
+        assert_eq!(capture.dropped_bytes, 0);
+    }
+
+    #[test]
+    fn bounded_output_reports_dropped_bytes_without_counting_the_marker() {
+        let mut out = BoundedOutput::default();
+        let line = "한".repeat(342);
+        out.push_line("first");
+        for _ in 0..(MAX_COLLECTED_OUTPUT_BYTES / (line.len() + 1) + 12) {
+            out.push_line(&line);
+        }
+        out.push_line("last");
+        let expected = out.total - out.head.len() - (out.tail.len() - out.tail_start);
+        let capture = out.finish();
+        assert!(expected > 0);
+        assert_eq!(capture.dropped_bytes, expected);
+        assert!(capture.text.starts_with("first\n"));
+        assert!(capture.text.ends_with("last\n"));
+        assert!(capture.text.contains(&format!("[…{expected}B elided…]")));
     }
 }

@@ -78,7 +78,7 @@ struct Spec {
 const SPECS: &[Spec] = &[
     Spec {
         key: "language",
-        label: "Language",
+        label: "Reply language",
         env: Some(("HORON_AGENT_LANGUAGE", valid_language)),
         file_value: language_value,
         value: |config| config.language_setting().effective_display(config.effective_language()),

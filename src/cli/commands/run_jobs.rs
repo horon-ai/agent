@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::{
-    RunDeadlineExceeded, run_deadline, run_jobs, run_report_provider_name,
+    RunDeadlineExceeded, RunInterrupted, run_deadline, run_jobs, run_report_provider_name,
     run_single_message_command_capture_with_auto_poke, run_single_message_command_ndjson,
     run_single_message_command_plain_with_auto_poke,
 };
@@ -100,6 +100,7 @@ pub(super) struct RunCommandReport {
 #[derive(Default)]
 pub(in crate::cli) struct RunLimits {
     pub max_time: Option<Duration>,
+    pub watch_process_signals: bool,
     pub wait_async: bool,
     pub print_thoughts: bool,
     pub a2ui: bool,
@@ -114,9 +115,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
     limits: RunLimits,
 ) -> Result<()> {
     let elapsed = AtomicBool::new(false);
-    let deadline = limits
-        .max_time
-        .map(|duration| (duration, agent.graceful_shutdown_signal()));
+    let cancel = agent.graceful_shutdown_signal();
     let mut jobs = limits.wait_async.then(run_jobs::OwnedJobs::new);
     let run_provider = provider.clone();
     let run = async {
@@ -175,10 +174,22 @@ pub(in crate::cli) async fn run_single_message_with_agent(
         }
         Ok(())
     };
-    let result = match deadline {
-        Some((duration, cancel)) => run_deadline::run_with_deadline(duration, &elapsed, || cancel.fire(), run).await,
-        None => run.await,
+    let result = if limits.max_time.is_some() || limits.watch_process_signals {
+        run_deadline::run_with_limits(
+            limits.max_time,
+            limits.watch_process_signals,
+            &elapsed,
+            || cancel.fire(),
+            run,
+        )
+        .await
+    } else {
+        run.await
     };
+    let interrupted = result
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<RunInterrupted>());
 
     // `Agent::new` and session restore both register this process as the active
     // owner. Unlike the interactive lifecycle, `horon-agent run` has no later quit
@@ -187,9 +198,20 @@ pub(in crate::cli) async fn run_single_message_with_agent(
     // one-shot exit from looking like a stale-PID crash on the next startup
     // (issue #988). The process exits right after, so the memory flush is
     // awaited here instead of racing a background task.
-    agent.flush_memory_before_close().await;
+    if interrupted.is_some() {
+        if tokio::time::timeout(Duration::from_millis(250), agent.flush_memory_before_close())
+            .await
+            .is_err()
+        {
+            crate::logging::warn("Memory flush did not finish within the interrupted run's grace period");
+        }
+    } else {
+        agent.flush_memory_before_close().await;
+    }
     agent.mark_closed();
-    if let Some(error) = result
+    if let Some(error) = interrupted {
+        error.report(agent.session_id(), emit_json, emit_ndjson)?;
+    } else if let Some(error) = result
         .as_ref()
         .err()
         .and_then(|error| error.downcast_ref::<RunDeadlineExceeded>())

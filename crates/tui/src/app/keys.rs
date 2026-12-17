@@ -121,11 +121,6 @@ impl App {
                 Outcome::Handled => self.overlay = Some(overlay),
                 Outcome::Closed => self.pending_change = None,
                 Outcome::Change(change) => {
-                    if change.id == "language"
-                        && let crate::settings::SettingValue::Str(ref code) = change.value
-                    {
-                        self.pending_language_sync = Some(code.clone());
-                    }
                     let sync_action = if change.id == "timezone"
                         && let crate::settings::SettingValue::Str(raw) = &change.value
                     {

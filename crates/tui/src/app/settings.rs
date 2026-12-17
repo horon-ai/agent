@@ -29,7 +29,6 @@ impl App {
 
     /// The daemon's report arrived: keep it and redraw the tab if it is open.
     pub fn show_daemon_settings(&mut self, settings: DaemonSettings) {
-        self.adopt_daemon_language_if_default(&settings);
         self.daemon_settings = settings.clone();
         if let Some(overlay) = self.overlay.as_mut() {
             overlay.set_language(self.language, self.detected_language);

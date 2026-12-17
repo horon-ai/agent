@@ -23,6 +23,7 @@ mod codemode;
 mod communicate;
 mod config_edit_notice;
 mod consult;
+pub(crate) mod own_swarm_summary;
 pub(crate) use consult::{mark_session_consult_policy, session_is_consult};
 mod context_notes;
 mod conversation_search;
@@ -80,8 +81,8 @@ pub(in crate::tool) use session_policy::SessionToolPolicy;
 pub(crate) use session_policy::{
     SessionToolPolicyRegistration, allow_session_tool, register_session_additional_dirs, register_session_listed_mcp,
     register_session_load_tiers, register_session_memory_only, register_session_runtime_options,
-    register_session_tool_policy, session_additional_dirs, session_is_memory_only, session_lists_mcp_surface,
-    session_mcp_alias_is_allowed,
+    register_session_tool_policy, session_additional_dirs, session_allows_a2ui, session_is_memory_only,
+    session_lists_mcp_surface, session_mcp_alias_is_allowed,
 };
 #[cfg(test)]
 pub(crate) use session_policy::{
@@ -1892,8 +1893,18 @@ impl Registry {
                 return Err(ToolRejected(format!("Tool '{}' is disabled", resolved_name)).into());
             }
         }
-        if !is_custom && let Some(policy) = session_tool_policy_shared(&ctx.session_id) {
-            if let Some(allowed) = policy.allowed_tools.as_ref()
+        let session_policy = (!is_custom)
+            .then(|| session_tool_policy_shared(&ctx.session_id))
+            .flatten();
+        let builtin_a2ui = !is_custom && resolved_name == A2UI_TOOL;
+        if builtin_a2ui && !session_policy.as_ref().is_some_and(|policy| policy.allows_a2ui()) {
+            return Err(ToolRejected(format!("Tool '{}' is not allowed", resolved_name)).into());
+        }
+        if let Some(policy) = session_policy {
+            // Negotiated A2UI is additive to a nonempty tool profile. It still
+            // goes through plan mode, hooks, and approval below.
+            if !builtin_a2ui
+                && let Some(allowed) = policy.allowed_tools.as_ref()
                 && !self.tool_is_allowed(allowed, resolved_name)
             {
                 return Err(ToolRejected(format!("Tool '{}' is not allowed", resolved_name)).into());

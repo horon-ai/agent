@@ -30,6 +30,9 @@ pub fn parent_pid() -> Option<u32> {
     os::parent_pid()
 }
 
+/// Whether this platform delivers a catchable termination signal to the watcher.
+pub const TERMINATION_SIGNALS_SUPPORTED: bool = cfg!(unix);
+
 /// Wait until the process is asked to terminate gracefully (`SIGTERM` or
 /// `SIGINT` on Unix). Returns the name of the signal that arrived.
 ///

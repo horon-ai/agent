@@ -810,7 +810,7 @@ async fn warn_cost_above_max_cost_fails_before_starting_mcp_or_provider() {
     std::fs::write(home._dir.path().join("mcp.json"), bogus_mcp.to_string()).unwrap();
 
     let args = Args::parse_from(["horon-agent", "run", "hi", "--warn-cost", "2", "--max-cost", "1"]);
-    let err = one_shot::run(&args)
+    let err = one_shot::run(&args, false)
         .await
         .expect_err("warn-cost > max-cost must fail cleanly");
     assert!(err.to_string().contains("--warn-cost"), "{err}");
@@ -875,7 +875,7 @@ async fn config_check_runs_swarm_spawn_mode_migration() {
     let path = crate::config::Config::path().expect("config path");
     std::fs::write(&path, "[agents]\nswarm_spawn_mode = \"visible\"\n").unwrap();
 
-    run_main(Args::parse_from(["horon-agent", "config", "check"]))
+    run_main(Args::parse_from(["horon-agent", "config", "check"]), false)
         .await
         .expect("config check must migrate and pass");
     let migrated = std::fs::read_to_string(path).unwrap();

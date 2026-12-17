@@ -40,6 +40,8 @@ struct Cell {
     code: String,
     timeout: Option<u64>,
     reset: Option<bool>,
+    #[serde(default)]
+    fresh: bool,
     #[serde(rename = "intent")]
     _intent: Option<String>,
     #[serde(rename = "accept_large_output")]
@@ -102,6 +104,7 @@ pub(crate) fn release_idle_kernel(session_id: &str) {
         .cloned();
     if let Some(session) = session
         && let Ok(mut slot) = session.slot.try_lock()
+        && slot.stopping.is_none()
         && let Some((_, kernel)) = slot.kernel.take()
     {
         slot.stopping = kernel.begin_stop();
@@ -157,7 +160,7 @@ impl Tool for EvalTool {
     }
 
     fn description(&self) -> &str {
-        "Run a Python cell; state persists until reset or timeout."
+        "Run a Python cell with session state, or set fresh for an independent interpreter."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -168,7 +171,8 @@ impl Tool for EvalTool {
             "properties": {
                 "code": {"type": "string", "description": "Python code for one cell."},
                 "timeout": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT, "default": DEFAULT_TIMEOUT},
-                "reset": {"type": "boolean", "default": false, "description": "Discard the current Python kernel before running this cell."}
+                "reset": {"type": "boolean", "default": false, "description": "Discard the current Python kernel before running this cell."},
+                "fresh": {"type": "boolean", "default": false, "description": "Run once in a disposable interpreter without resetting the retained kernel."}
             }
         })
     }
@@ -184,6 +188,9 @@ impl Tool for EvalTool {
             return Err(ToolRejected("Python eval is disabled. Set [tools] eval = true to opt in.".into()).into());
         }
         let input: Cell = serde_json::from_value(input).context("invalid Python eval arguments")?;
+        if input.fresh && input.reset == Some(true) {
+            return Err(ToolRejected("Python eval fresh and reset cannot be combined.".into()).into());
+        }
         if !host::code_fits_frame(&input.code) {
             return Err(ToolRejected("Python eval cell exceeds the 256 KiB encoded request limit".into()).into());
         }
@@ -247,9 +254,11 @@ async fn run_cell(
     capture: &mut output::Capture,
     restarted: &mut bool,
 ) -> Result<bool> {
+    // Fresh and retained cells share the session's serialization and
+    // process cleanup. A fresh call never takes the retained kernel out.
     let mut slot = session.slot.lock().await;
     wait_for_stop(&mut slot).await?;
-    let mut current = slot.kernel.take();
+    let mut current = if cell.fresh { None } else { slot.kernel.take() };
     if current
         .as_ref()
         .is_some_and(|(working_dir, _)| cell.reset == Some(true) || working_dir != cwd)
@@ -261,21 +270,28 @@ async fn run_cell(
     let current = match current {
         Some(kernel) => kernel,
         None => {
-            *restarted = slot.started;
+            *restarted = !cell.fresh && slot.started;
             (
                 cwd.to_path_buf(),
                 host::Kernel::spawn(cwd, &bridge.context.session_id).await?,
             )
         }
     };
-    slot.started = true;
+    if !cell.fresh {
+        slot.started = true;
+    }
     let mut active = ActiveCell {
         slot,
         kernel: Some(current),
     };
     let (_, kernel) = active.kernel.as_mut().context("lost Python eval kernel")?;
     let result = kernel.execute(&cell.code, bridge, capture).await;
-    if result.is_ok() {
+    if cell.fresh {
+        if let Some((_, kernel)) = active.kernel.take() {
+            active.slot.stopping = kernel.begin_stop();
+        }
+        wait_for_stop(&mut active.slot).await?;
+    } else if result.is_ok() {
         active.slot.kernel = active.kernel.take();
     }
     result

@@ -93,7 +93,7 @@ default_model = \"qa-model\"\nmodels = [{{ id = \"qa-model\" }}]\n"
         self.run_with_env(args, &[]).await
     }
 
-    async fn run_with_env(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+    fn spawn(&self, args: &[&str], env: &[(&str, &str)]) -> tokio::process::Child {
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_horon-agent"));
         command
             .current_dir(self.path())
@@ -112,13 +112,17 @@ default_model = \"qa-model\"\nmodels = [{{ id = \"qa-model\" }}]\n"
         for (key, value) in env {
             command.env(key, value);
         }
-        let mut child = command
+        command
             .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .expect("the CLI spawns");
+            .expect("the CLI spawns")
+    }
+
+    async fn run_with_env(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut child = self.spawn(args, env);
         let stdout = child.stdout.take().expect("a stdout pipe");
         let stderr = child.stderr.take().expect("a stderr pipe");
         let deadline = tokio::time::Instant::now() + RUN_DEADLINE;
@@ -146,6 +150,32 @@ async fn drain(mut reader: impl tokio::io::AsyncRead + Unpin) -> std::io::Result
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn one_shot_run_can_list_its_swarm_without_a_git_repository() {
+    let home = Home::new();
+    let mock = Mock::start_with_tool("swarm", r#"{"action":"list"}"#).await;
+    home.write_config(&mock.base_url);
+    let runtime = home.path().join("runtime");
+    let env = [("HORON_AGENT_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let run = home
+        .run_with_env(&["run", "List the swarm", "--no-update", "--ndjson"], &env)
+        .await;
+    let _stop = home.run_with_env(&["server", "stop"], &env).await;
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let bodies = mock.bodies();
+    let result: Value = serde_json::from_str(bodies.get(1).expect("tool result reached the provider")).unwrap();
+    let tool = result["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .expect("response to swarm list");
+    let output = tool["content"].to_string();
+    assert!(output.contains("Agents in this codebase"), "{output}");
+    assert!(!output.contains("Not in a swarm"), "{output}");
 }
 
 /// A loopback `/v1/chat/completions` mock: the first request gets a `read`
@@ -344,6 +374,28 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> std::io::Result<Rec
         head,
         body: String::from_utf8_lossy(&buffer[header_end..header_end + length]).into_owned(),
     })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_shot_run_can_summarize_its_own_calls_without_swarm_membership() {
+    let home = Home::new();
+    let mock = Mock::start_with_tool("swarm", r#"{"action":"summary","target_session":"current"}"#).await;
+    home.write_config(&mock.base_url);
+    let result = home
+        .run(&["run", "Summarize my own calls", "--no-update", "--ndjson"])
+        .await;
+    assert!(result.status.success(), "{}", text(&result.stderr));
+    let bodies = mock.bodies();
+    let response: Value = serde_json::from_str(bodies.get(1).expect("self summary reached the provider")).unwrap();
+    let output = response["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .expect("response to self summary")["content"]
+        .to_string();
+    assert!(output.contains("Tool call summary"), "{output}");
+    assert!(!output.contains("[Error]"), "{output}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -889,6 +941,90 @@ async fn max_time_disconnects_stalled_provider_and_reports_the_deadline() {
             assert!(text(&result.stderr).contains("run exceeded its --max-time limit"));
         }
     }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn one_shot_signals_stop_foreground_shell_and_report_interruption() {
+    assert_one_shot_signal(libc::SIGINT, "SIGINT", 130).await;
+    assert_one_shot_signal(libc::SIGTERM, "SIGTERM", 143).await;
+}
+
+#[cfg(unix)]
+async fn assert_one_shot_signal(signal: libc::c_int, signal_name: &str, exit_code: i32) {
+    let home = Home::new();
+    let mock = Mock::start_with_tool(
+        "bash",
+        r#"{"command":"(sleep 3; touch survived) & echo $$ > ready; wait","timeout":0}"#,
+    )
+    .await;
+    home.write_config(&mock.base_url);
+    let mut child = home.spawn(
+        &[
+            "run",
+            "start the foreground shell",
+            "--no-update",
+            "--no-pty",
+            "--ndjson",
+        ],
+        &[],
+    );
+    let pid = child.id().unwrap() as libc::pid_t;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let ready = home.path().join("ready");
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::try_join!(
+            async {
+                while std::fs::read_to_string(&ready).map_or(true, |contents| contents.trim().is_empty()) {
+                    if let Some(status) = child.try_wait()? {
+                        return Err(std::io::Error::other(format!(
+                            "CLI exited before shell started: {status}"
+                        )));
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                // Signal the CLI alone; the foreground shell is in a different
+                // process group and must be stopped by Horon's cleanup.
+                // SAFETY: pid belongs to this test's live child; it is positive.
+                if unsafe { libc::kill(pid, signal) } != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                tokio::time::timeout(Duration::from_secs(2), child.wait()).await?
+            },
+            drain(stdout),
+            drain(stderr),
+        )
+    })
+    .await
+    .expect("foreground shell starts and exits promptly")
+    .expect("CLI signal and IO");
+    let (status, stdout, stderr) = result;
+    assert_eq!(status.code(), Some(exit_code), "{}", text(&stderr));
+    let rows: Vec<Value> = text(&stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.first().unwrap()["type"], "start");
+    assert!(!rows.iter().any(|row| row["type"] == "done"));
+    let errors: Vec<_> = rows.iter().filter(|row| row["type"] == "error").collect();
+    assert_eq!(errors.len(), 1, "{rows:?}");
+    assert_eq!(errors[0]["code"], "interrupted");
+    assert_eq!(errors[0]["signal"], signal_name);
+    assert_eq!(mock.requests(), 1, "interruption did not request another model turn");
+    let session_id = errors[0]["session_id"].as_str().expect("interrupted session id");
+    let binding = home.path().join("sessions").join(session_id).join("local-runtime.json");
+    let state: Value = serde_json::from_slice(&std::fs::read(binding).expect("persisted binding")).unwrap();
+    assert_eq!(state["status"], "Closed", "interrupted run must durably close");
+    assert!(
+        !home.path().join("active_pids").join(session_id).exists(),
+        "interrupted run left an active PID"
+    );
+
+    // Check a descendant's side effect, not just the CLI exit or shell PID
+    // (a terminated descendant can briefly remain as a zombie).
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!home.path().join("survived").exists(), "a shell descendant survived");
 }
 
 #[tokio::test(flavor = "multi_thread")]

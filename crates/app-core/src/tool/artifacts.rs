@@ -95,8 +95,9 @@ fn preview(
     let stored = crate::artifacts::save_with_file_cap(session_id, tool_name, masked.as_ref(), settings.file_cap_mib);
     let condensed = match stored {
         Ok(id) if !over_budget => {
-            let pointer =
-                format!("\n[horon: output lines shortened. Full output: read file_path=\"{ARTIFACT_SCHEME}{id}\".]");
+            let pointer = format!(
+                "\n[horon: output lines shortened. Saved capture (may be truncated): read file_path=\"{ARTIFACT_SCHEME}{id}\".]"
+            );
             let mut clipped = String::with_capacity(text.len().min(budget_bytes).saturating_add(pointer.len()));
             push_preview_lines(&mut clipped, text, columns);
             if clipped.len() + pointer.len() > budget_bytes {
@@ -108,7 +109,7 @@ fn preview(
         Ok(id) => render_condensed(text, tool_name, threshold, Ok(&id.to_string()), columns, settings),
         Err(error) => {
             crate::logging::warn(&format!(
-                "[tool:{tool_name}] could not save full output as an artifact for session {session_id}: {error}"
+                "[tool:{tool_name}] could not save captured output as an artifact for session {session_id}: {error}"
             ));
             if !over_budget {
                 return None;
@@ -265,7 +266,7 @@ fn render_condensed(
         Ok(id) => {
             let _ = writeln!(
                 out,
-                "[horon: {} bytes / {} lines omitted from `{}` output. Full output ({} bytes, {} lines): read file_path=\"{}{}\" with start_line/end_line.]",
+                "[horon: {} bytes / {} lines omitted from `{}` output. Saved capture (before artifact storage: {} bytes, {} lines; may be truncated): read file_path=\"{}{}\" with start_line/end_line.]",
                 omitted.len(),
                 omitted_lines,
                 tool_name,
@@ -278,7 +279,7 @@ fn render_condensed(
         Err(error) => {
             let _ = writeln!(
                 out,
-                "[horon: {} bytes / {} lines omitted from `{}` output; the full output could not be saved: {}]",
+                "[horon: {} bytes / {} lines omitted from `{}` output; the capture could not be saved: {}]",
                 omitted.len(),
                 omitted_lines,
                 tool_name,

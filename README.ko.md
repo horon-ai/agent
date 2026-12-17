@@ -174,7 +174,7 @@ horon run "summarize this repo"
 
 현재 작업 디렉터리에서 가장 최근에 활동한 저장 세션을 다시 열려면 `horon --continue`를 실행한다. 특정 세션을 고르려면 `--resume <id>`를, 이 디렉터리의 메인 세션 중에서 고르려면 인자 없는 `horon --resume`을 사용한다(파이프에서는 전체 목록을 출력한다). 클라이언트를 나가면 있던 세션의 `horon --resume <id>` 명령을 출력한다.
 
-Orca에서 [Horon 플러그인](packages/orca-plugin/README.ko.md)을 불러오면 명령 팔레트에서 현재 작업공간의 세션을 시작하거나 이어갈 수 있다.
+일반 Orca 터미널에서 `horon`을 실행하면 지원되는 창에 상태를 자동 보고한다. [선택 설치인 Orca 플러그인](packages/orca-plugin/README.ko.md)은 명령 팔레트 바로가기만 추가한다. 두 방식 모두 Orca의 기본 채팅이나 세션 기록을 추가하지 않는다. Paseo가 이미 설정된 컴퓨터에서는 [릴리스 설치 시 Horon을 사용자 지정 ACP 제공자로 등록할 수 있다](packages/paseo-plugin/README.ko.md).
 
 `horon --goal "Ship a fix" --goal-budget 1200`으로 새 세션에 목표와 토큰 예산을 설정할 수 있다.
 

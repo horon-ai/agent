@@ -712,3 +712,177 @@ fn find_python_sync_refuses_excluded_dir_and_symlink_into_it() {
         outside_py
     );
 }
+
+#[test]
+fn eval_fresh_preserves_retained_pid_and_state() {
+    isolated(async |home| {
+        home.config("profile = 'full'\neval = true");
+        let registry = Registry::new(Arc::new(OfflineProvider)).await;
+        let session = TestSession::new("eval-fresh", &home.cwd);
+        let original = session
+            .approved(
+                &registry,
+                json!({
+                    "code": "import os\nretained = 17\nprint(os.getpid())"
+                }),
+            )
+            .await;
+        for _ in 0..2 {
+            let fresh = session
+                .approved(
+                    &registry,
+                    json!({
+                        "code": "import os\nprint('retained' in globals())\nprint(os.getpid())\nretained = 42",
+                        "fresh": true
+                    }),
+                )
+                .await;
+            let (found, pid) = fresh.output.split_once('\n').expect("disposable process output");
+            assert_eq!(found, "False");
+            assert_ne!(pid.trim(), original.output.trim());
+        }
+        let after = session
+            .approved(&registry, json!({"code": "print(os.getpid())\nprint(retained)"}))
+            .await;
+        assert_eq!(after.output, format!("{}17\n", original.output));
+    });
+}
+
+#[test]
+fn eval_fresh_still_requires_approval_when_configured() {
+    isolated(async |home| {
+        home.config("profile = 'full'\napproval_mode = 'all'");
+        let registry = Registry::new(Arc::new(OfflineProvider)).await;
+        let session = TestSession::new("eval-fresh-denial", &home.cwd);
+        let input = json!({"code": "from pathlib import Path\nPath('fresh-denied').write_text('ran')", "fresh": true});
+        let request = session.request(&registry, input.clone()).await;
+        assert!(!home.cwd.join("fresh-denied").exists());
+        crate::safety::record_permission_via_file(&request, false, "api_client", None).expect("deny disposable cell");
+        let denied = registry
+            .execute(NAME, input, session.context("retry"))
+            .await
+            .expect_err("denied disposable cell must not run");
+        assert!(denied.to_string().contains("answered no"), "{denied:#}");
+        assert!(!home.cwd.join("fresh-denied").exists());
+    });
+}
+
+#[test]
+fn eval_fresh_timeout_and_abort_leave_retained_kernel_alive() {
+    isolated(async |home| {
+        home.config("profile = 'full'\neval = true");
+        let registry = Arc::new(Registry::new(Arc::new(OfflineProvider)).await);
+        let session = TestSession::new("eval-fresh-cleanup", &home.cwd);
+        let original = session
+            .approved(
+                &registry,
+                json!({"code": "import os\nretained = 17\nprint(os.getpid())"}),
+            )
+            .await;
+        let run_sleep = |name: &str| {
+            format!(
+                "import os, time\nfrom pathlib import Path\nPath('{name}').write_text(str(os.getpid()))\ntime.sleep(60)"
+            )
+        };
+        let timed = session
+            .approved(
+                &registry,
+                json!({"code": run_sleep("timed"), "fresh": true, "timeout": 3}),
+            )
+            .await;
+        assert_eq!(timed.verdict, Some(ToolVerdict::Interrupted));
+        assert!(timed.output.contains("timed out after 3s"));
+        let timed_pid = std::fs::read_to_string(home.cwd.join("timed"))
+            .expect("timed disposable process published its PID")
+            .parse::<u32>()
+            .expect("valid timed PID");
+
+        let input = json!({"code": run_sleep("aborted"), "fresh": true});
+        let parent = Arc::clone(&registry);
+        let ctx = session.context("aborted-fresh");
+        let task = tokio::spawn(async move { parent.execute(NAME, input, ctx).await });
+        let ready = home.cwd.join("aborted");
+        let aborted_pid = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(pid) =
+                    std::fs::read_to_string(&ready).and_then(|text| text.parse::<u32>().map_err(std::io::Error::other))
+                {
+                    break pid;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("running disposable cell announces its PID");
+        task.abort();
+        assert!(task.await.expect_err("disposable cell was aborted").is_cancelled());
+
+        let fresh = session
+            .approved(
+                &registry,
+                json!({"code": "print('retained' in globals())", "fresh": true}),
+            )
+            .await;
+        assert_eq!(fresh.output, "False\n");
+        let after = session
+            .approved(&registry, json!({"code": "print(os.getpid())\nprint(retained)"}))
+            .await;
+        assert_eq!(after.output, format!("{}17\n", original.output));
+        assert!(!horon_agent_platform::is_process_running(timed_pid));
+        assert!(!horon_agent_platform::is_process_running(aborted_pid));
+    });
+}
+
+#[test]
+fn eval_fresh_waits_for_the_same_session_slot_as_retained_cells() {
+    isolated(async |home| {
+        home.config("profile = 'full'\neval = true");
+        let registry = Registry::new(Arc::new(OfflineProvider)).await;
+        let session = TestSession::new("eval-fresh-serialized", &home.cwd);
+        session.approved(&registry, json!({"code": "saved = 17"})).await;
+
+        let kernel = super::get_session(session.id);
+        let held = kernel.slot.lock().await;
+        let blocked = session
+            .approved(
+                &registry,
+                json!({
+                    "code": "from pathlib import Path\nPath('ran').touch()",
+                    "fresh": true,
+                    "timeout": 1,
+                }),
+            )
+            .await;
+        assert_eq!(blocked.verdict, Some(ToolVerdict::Interrupted));
+        assert!(!home.cwd.join("ran").exists());
+        drop(held);
+
+        let kept = session.approved(&registry, json!({"code": "print(saved)"})).await;
+        assert_eq!(kept.output, "17\n");
+    });
+}
+
+#[test]
+fn eval_fresh_null_and_reset_conflict_preserve_existing_state() {
+    isolated(async |home| {
+        home.config("profile = 'full'\neval = true");
+        let registry = Registry::new(Arc::new(OfflineProvider)).await;
+        let session = TestSession::new("eval-fresh-flags", &home.cwd);
+        session.approved(&registry, json!({"code": "saved = 17"})).await;
+        let null_option = session
+            .approved(&registry, json!({"code": "saved", "fresh": null}))
+            .await;
+        assert_eq!(null_option.output, "17\n");
+        let err = registry
+            .execute(
+                NAME,
+                json!({"code": "saved = 42", "fresh": true, "reset": true}),
+                session.context("conflicting-options"),
+            )
+            .await
+            .expect_err("fresh plus reset must be rejected");
+        assert!(err.to_string().contains("cannot be combined"), "{err:#}");
+        let after = session.approved(&registry, json!({"code": "saved"})).await;
+        assert_eq!(after.output, "17\n");
+    });
+}
