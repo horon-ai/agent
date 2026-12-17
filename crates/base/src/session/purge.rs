@@ -12,7 +12,8 @@
 //! (`managed-skills`, `models`, approvals, configuration, the usage database)
 //! is not a session's, and deleting one session must not disturb another.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
+use horon_agent_session_store as store;
 use std::path::{Path, PathBuf};
 
 use crate::storage;
@@ -42,6 +43,33 @@ impl PurgeReport {
 /// it also refuses anything that could name a path outside the store.
 pub fn is_store_session_id(value: &str) -> bool {
     horon_agent_session_store::SessionId::parse(value).is_ok()
+}
+
+/// [`purge_session_state`] for a caller without a daemon, refused while
+/// another process has the session open.
+///
+/// No daemon does not mean nothing has the session open: a one-shot
+/// `horon run` owns its session's writer for the whole run, and removing the
+/// originals under it loses that run's answer. The writer lock is held across
+/// the purge, so no process can open the session halfway through either.
+pub fn purge_unowned_session_state(session_id: &str) -> Result<PurgeReport> {
+    let id = store::SessionId::parse(session_id)?;
+    let paths = super::event_store::paths()?;
+    // Locking creates the session directory, and a session that is already
+    // gone, or a store that was never created, has nothing left to own.
+    let _writer = if paths.root().is_dir() && paths.session_dir(&id)?.is_dir() {
+        match store::BlockingWriter::lock_for_exchange(paths, id, (Box::new(|_| Ok(())), store::ReadProbe::default())) {
+            Ok(writer) => Some(writer),
+            Err(error) if error.code == store::StoreErrorCode::Busy => bail!(
+                "session {session_id} is open in another horon process (for example a running `horon run`); \
+                 delete it after that process exits"
+            ),
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        None
+    };
+    purge_session_state(session_id)
 }
 
 /// Remove one session's stored state and return what was removed.

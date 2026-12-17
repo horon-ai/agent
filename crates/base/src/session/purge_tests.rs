@@ -1,6 +1,6 @@
 //! Proof that a purge removes the whole session and only that session.
 
-use super::{PurgeReport, is_store_session_id, purge_session_state};
+use super::{PurgeReport, is_store_session_id, purge_session_state, purge_unowned_session_state};
 use crate::storage;
 
 /// A sandboxed `HORON_HOME`, so a test never touches the real store.
@@ -157,4 +157,51 @@ fn an_unsafe_session_id_is_refused_before_any_path_is_built() {
             "{id:?} must not reach a filesystem call"
         );
     }
+}
+
+#[test]
+fn an_offline_purge_is_refused_while_another_process_owns_the_session() {
+    let _sandbox = Sandbox::new();
+    let session_id = "purge-owned-1";
+    // Given a session whose writer a live one-shot `run` holds. A second lock
+    // in this process conflicts the same way, since `flock` belongs to the open
+    // file description.
+    let paths = crate::session::storage_paths::store_paths().expect("store paths");
+    let id = horon_agent_session_store::SessionId::parse(session_id).expect("id");
+    let directory = storage::horon_agent_dir()
+        .expect("home")
+        .join("sessions")
+        .join(session_id);
+    let held = horon_agent_session_store::BlockingWriter::lock_for_exchange(
+        paths,
+        id,
+        (Box::new(|_| Ok(())), horon_agent_session_store::ReadProbe::default()),
+    )
+    .expect("hold the session writer");
+    std::fs::write(directory.join("events.jsonl"), b"{}\n").expect("original");
+    let seeded = seed(session_id);
+
+    let refused = purge_unowned_session_state(session_id).expect_err("an owned session must not be purged");
+    assert!(
+        refused.to_string().contains("open in another horon process"),
+        "{refused}"
+    );
+    assert!(directory.join("events.jsonl").is_file(), "the original must survive");
+    assert!(
+        seeded.iter().all(|path| path.exists()),
+        "nothing of the session may be removed"
+    );
+
+    // Once that process exits, the same purge goes through.
+    drop(held);
+    let report = purge_unowned_session_state(session_id).expect("purge after the owner exits");
+    assert!(!directory.exists());
+    assert_eq!(report.removed_count(), seeded.len() + 1);
+}
+
+#[test]
+fn an_offline_purge_of_a_session_that_is_already_gone_succeeds() {
+    let _sandbox = Sandbox::new();
+    let report = purge_unowned_session_state("purge-gone-1").expect("nothing to purge is not an error");
+    assert_eq!(report.removed_count(), 0);
 }

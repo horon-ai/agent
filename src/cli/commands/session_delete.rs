@@ -35,9 +35,9 @@ pub(crate) async fn run_session_delete_command(session_ref: &str, yes: bool, jso
         delete_through_daemon(&session_id).await?;
         "daemon"
     } else {
-        // No daemon means nothing can be loaded or streaming, so the base purge
-        // is the whole operation.
-        session::purge_session_state(&session_id)?;
+        // Without a daemon nothing is loaded in a server, but a one-shot `run`
+        // can still have the session open; that purge is refused.
+        session::purge_unowned_session_state(&session_id)?;
         "offline"
     };
 
