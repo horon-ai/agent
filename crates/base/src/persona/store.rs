@@ -180,13 +180,16 @@ pub fn list(working_dir: Option<&Path>) -> Vec<Entry> {
         description: Some("Built-in default persona".to_string()),
         error: None,
     }];
-    let mut scan = |scope: Scope, dir: Option<PathBuf>| {
-        let Some(dir) = dir else { return };
+    // A store that does not exist yet (or cannot be read) lists nothing.
+    let mut scan = |scope: Scope, dir: Result<PathBuf>| {
+        let Ok(dir) = dir else { return };
         let Ok(read) = std::fs::read_dir(&dir) else { return };
         let mut ids: Vec<String> = read
             .flatten()
             .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
+                let Ok(name) = entry.file_name().into_string() else {
+                    return None;
+                };
                 let id = name.strip_suffix(".toml")?;
                 (validate_id(id).is_ok() && id != BUILTIN_ID).then(|| id.to_string())
             })
@@ -210,8 +213,10 @@ pub fn list(working_dir: Option<&Path>) -> Vec<Entry> {
             }
         }
     };
-    scan(Scope::Global, global_dir().ok());
-    scan(Scope::Project, working_dir.and_then(|dir| project_dir(Some(dir)).ok()));
+    scan(Scope::Global, global_dir());
+    if working_dir.is_some() {
+        scan(Scope::Project, project_dir(working_dir));
+    }
     entries
 }
 

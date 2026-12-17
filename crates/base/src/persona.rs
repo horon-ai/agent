@@ -133,12 +133,18 @@ fn from_file(selector: &Selector, persona: &PersonaFile) -> ResolvedPersona {
         scope: selector.scope(),
         name: persona.name.clone(),
         section: Some(render::render_section(persona)),
-        language: persona
-            .language
-            .as_deref()
-            .and_then(|language| Language::parse_strict(language).ok()),
+        language: reply_language(persona),
         warning: None,
     }
+}
+
+/// The persona's reply language. `validate::issues` already refused any value
+/// that does not parse, so `None` here only means the persona sets none.
+fn reply_language(persona: &PersonaFile) -> Option<Language> {
+    let Ok(language) = Language::parse_strict(persona.language.as_deref()?) else {
+        return None;
+    };
+    Some(language)
 }
 
 #[cfg(test)]

@@ -17,12 +17,12 @@ pub fn source(session_selector: Option<&str>) -> &'static str {
     if session_selector.is_some() {
         return "session";
     }
-    let env = std::env::var("HORON_AGENT_PERSONA").ok();
-    let env_applies = env
-        .as_deref()
-        .map(str::trim)
-        .and_then(|raw| Selector::parse(raw).ok())
-        .is_some_and(|selector| !selector.is_project());
+    // The same rule the config loader applies: only a valid, non-project id
+    // in the environment selects anything.
+    let env_applies = match std::env::var("HORON_AGENT_PERSONA") {
+        Ok(raw) => matches!(Selector::parse(&raw), Ok(selector) if !selector.is_project()),
+        Err(_) => false,
+    };
     if env_applies {
         "env"
     } else if configured_selector().is_some() {
@@ -66,13 +66,21 @@ pub fn show(
     working_dir: Option<&Path>,
 ) -> Result<(Value, String)> {
     let Some(raw) = selector else {
-        let (data, header) = status(session_selector, working_dir);
         let resolved = resolve(session_selector, working_dir);
+        let source = source(session_selector);
+        let mut header = format!("Active persona: {} (source: {source})", resolved.selector);
+        if let Some(warning) = &resolved.warning {
+            header.push_str(&format!("\nWarning: {warning}"));
+        }
+        let mut data = status_json(&resolved, source);
         let details = if resolved.is_builtin() {
             builtin_details()
         } else {
             let selector = parse(&resolved.selector)?;
-            details(&store::load(&selector, working_dir)?, &selector, working_dir)
+            let persona = store::load(&selector, working_dir)?;
+            let text = details(&persona, &selector, working_dir);
+            data["persona"] = json!(persona);
+            text
         };
         return Ok((data, format!("{header}\n{details}")));
     };
