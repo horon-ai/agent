@@ -56,6 +56,8 @@ impl App {
 /// One row for a draft: the first line names it, the line count follows when it
 /// has more than one, and the whole draft is what the preview shows.
 fn draft_row(position: usize, draft: &str) -> Row {
+    // An attachment reads as its chip, as the editor draws it.
+    let draft = crate::anchor::labels(draft);
     // Split the way the editor counts lines, so a draft that ends with a
     // newline still says it has the empty line after it.
     let lines: Vec<&str> = draft.split('\n').collect();

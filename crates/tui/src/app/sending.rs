@@ -190,15 +190,14 @@ impl App {
             .iter()
             .enumerate()
             .map(|(index, message)| {
-                let lines: Vec<String> = message.display.split('\n').map(str::to_string).collect();
-                let label = message
-                    .display
-                    .split_once('\n')
-                    .map_or(message.display.as_str(), |(first, _)| first);
+                // An attachment reads as its chip, as the editor draws it.
+                let display = crate::anchor::labels(&message.display);
+                let lines: Vec<String> = display.split('\n').map(str::to_string).collect();
+                let label = display.split_once('\n').map_or(display.as_ref(), |(first, _)| first);
                 Row::new(label.to_owned(), index.to_string())
                     .with_detail(format!("{}/{}", index + 1, total))
                     .with_preview(lines)
-                    .with_search(vec![message.display.clone()])
+                    .with_search(vec![display.to_string()])
             })
             .collect()
     }

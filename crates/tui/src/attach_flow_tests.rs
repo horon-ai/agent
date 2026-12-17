@@ -267,3 +267,97 @@ fn a_suggestion_that_would_bring_back_a_chip_is_not_offered() {
     app.sync_suggestions();
     assert_eq!(app.ghost_suffix(), None);
 }
+
+#[test]
+fn a_sent_image_is_a_chip_in_the_conversation_whether_live_or_read_back() {
+    let mut app = app();
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let recording = directory.path().join("session.rec");
+    app.start_recording(recording.clone());
+    type_text(&mut app, "look ");
+    attach(&mut app, 1, 1);
+    type_text(&mut app, "here");
+    let draft = app.input.text();
+    assert!(matches!(press(&mut app, KeyCode::Enter), Some(Action::Send(_))));
+    // A line read back from the harness carries the marker the anchor became.
+    app.transcript.push_user_stored("[Image #1] restored".to_string(), None);
+    let rows = screen(&mut app, 80);
+    assert!(
+        rows.iter().any(|row| row.contains("look 📷 #1 here")),
+        "{}",
+        rows.join("\n")
+    );
+    assert!(
+        rows.iter().any(|row| row.contains("📷 #1 restored")),
+        "{}",
+        rows.join("\n")
+    );
+
+    // The live line keeps its anchors, so the refused send still finds it.
+    let users = |app: &App| {
+        app.transcript
+            .items()
+            .iter()
+            .filter(|item| matches!(item, crate::transcript::Item::User(_)))
+            .count()
+    };
+    assert_eq!(users(&app), 2);
+    app.send_failed("look [Image #1] here", "refused", false);
+    assert_eq!(users(&app), 1);
+    assert_eq!(app.input.text(), draft);
+
+    // A note keys the line by its marker, so it stays on it after a resume.
+    let live = crate::transcript::Item::User(draft.clone());
+    let replayed = crate::transcript::Item::User("look [Image #1] here".to_string());
+    let keys = crate::notes::keyed(std::slice::from_ref(&live), &[]);
+    let replayed_keys = crate::notes::keyed(&[replayed], &[]);
+    assert_eq!(
+        keys[0].as_ref().map(|keyed| keyed.key),
+        replayed_keys[0].as_ref().map(|keyed| keyed.key)
+    );
+    assert_eq!(crate::notes::excerpt(&live).as_deref(), Some("look [Image #1] here"));
+
+    // The recording holds the marker, not this client's anchor.
+    let recorded = std::fs::read_to_string(&recording).expect("the recording");
+    assert!(recorded.contains("look [Image #1] here"), "{recorded}");
+    assert!(!crate::anchor::contains(&recorded));
+}
+
+#[test]
+fn the_queue_and_the_draft_list_show_an_attachment_as_its_chip() {
+    let mut app = app();
+    attach(&mut app, 1, 1);
+    type_text(&mut app, "queued");
+    let draft = app.input.text();
+    app.input.clear();
+    app.queue.push(Message::new(draft.clone(), None));
+    let rows = screen(&mut app, 80);
+    assert!(
+        rows.iter().any(|row| row.contains("📷 #1 queued")),
+        "{}",
+        rows.join("\n")
+    );
+
+    app.queue.clear();
+    app.history.record(&draft);
+    app.open_history_search();
+    let rows = screen(&mut app, 80);
+    assert!(
+        rows.iter().any(|row| row.contains("📷 #1 queued")),
+        "{}",
+        rows.join("\n")
+    );
+    assert!(
+        !rows.iter().any(|row| crate::anchor::contains(row)),
+        "{}",
+        rows.join("\n")
+    );
+}
+
+#[test]
+fn a_line_without_markers_draws_as_before() {
+    let style = ratatui::style::Style::default();
+    let spans = crate::item_lines::chip_spans("no [Image #] or [Image #0] here", style);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].content, "no [Image #] or [Image #0] here");
+}

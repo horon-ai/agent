@@ -322,18 +322,65 @@ fn user_box(text: &str, look: &Look<'_>) -> Vec<Indented> {
     let style = fill.fg(look.theme.transcript.user_text);
     let blank = || Indented::boxed(Line::from(Span::styled(" ", fill)), 0, sides);
     let mut rows = vec![blank()];
+    // A message sent from this client still holds its attachment anchors; one
+    // read back from the harness holds the markers they became. Both draw the
+    // same chips.
+    let text = crate::anchor::markers(text);
     rows.extend(text.lines().map(|line| {
         let line = line.strip_suffix('\r').unwrap_or(line);
         // An empty line still takes a row of the box.
-        let span = if line.is_empty() {
-            Span::styled(" ", style)
+        let spans = if line.is_empty() {
+            vec![Span::styled(" ", style)]
         } else {
-            Span::styled(line.to_string(), style)
+            chip_spans(line, style)
         };
-        Indented::boxed(Line::from(span), 0, sides)
+        Indented::boxed(Line::from(spans), 0, sides)
     }));
     rows.push(blank());
     rows
+}
+
+/// `line` in `style`, with each `[Image #N]` marker drawn as the `📷 #N` chip
+/// the draft showed, in the colour of its card.
+pub(crate) fn chip_spans(line: &str, style: Style) -> Vec<Span<'static>> {
+    const MARKER: &str = "[Image #";
+    let mut spans = Vec::new();
+    let mut rest = line;
+    let mut plain = String::new();
+    while let Some(at) = rest.find(MARKER) {
+        plain.push_str(&rest[..at]);
+        let after = &rest[at + MARKER.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        let number = after[digits..]
+            .starts_with(']')
+            .then(|| after[..digits].parse::<usize>().ok())
+            .flatten()
+            .filter(|number| *number > 0);
+        match number {
+            Some(number) => {
+                if !plain.is_empty() {
+                    spans.push(Span::styled(std::mem::take(&mut plain), style));
+                }
+                let chip = style
+                    .fg(crate::anchor::color(crate::anchor::Kind::Image, number))
+                    .add_modifier(Modifier::BOLD);
+                spans.push(Span::styled(
+                    crate::anchor::label(crate::anchor::Kind::Image, number),
+                    chip,
+                ));
+                rest = &after[digits + 1..];
+            }
+            None => {
+                plain.push_str(MARKER);
+                rest = after;
+            }
+        }
+    }
+    plain.push_str(rest);
+    if !plain.is_empty() || spans.is_empty() {
+        spans.push(Span::styled(plain, style));
+    }
+    spans
 }
 
 /// One line per logical line, the first under `prefix` and the rest under it.

@@ -267,14 +267,17 @@ pub(crate) fn queue_lines_in(
         .chain(queue.iter().map(|message| (&queue_prefix, message)))
         .take(shown)
         .map(|(prefix, message)| {
-            let mut iter = message.display.lines();
+            let display = crate::anchor::markers(&message.display);
+            let mut iter = display.lines();
             let first = iter.next().unwrap_or("");
             let body = if iter.next().is_some() {
                 format!("{first} …")
             } else {
                 first.to_owned()
             };
-            Line::from(vec![Span::styled(prefix.clone(), label), Span::styled(body, text)])
+            let mut spans = vec![Span::styled(prefix.clone(), label)];
+            spans.extend(crate::item_lines::chip_spans(&body, text));
+            Line::from(spans)
         })
         .collect();
     if total > shown && rows > 0 {
