@@ -20,18 +20,14 @@ test("tells magpie where Horon keeps its model and reads the Library", async () 
   expect(new URL(agent.icon).pathname.endsWith("/packages/docs-site/horon-owl.png")).toBe(true)
 })
 
-test("gives each bundled subagent its own editable model in Horon's config", () => {
+test("gives each bundled subagent its own editable model and effort in Horon's config", () => {
   const fields = Object.fromEntries(agent.settings.map(({ key, type, path }) => [key, [type, path]]))
-  expect(fields).toMatchObject({
-    "subagent-default": ["text", "subagents.default.model"],
-    "subagent-plan": ["text", "subagents.plan.model"],
-    "subagent-memory": ["text", "subagents.memory.model"],
-    "subagent-worker": ["text", "subagents.worker.model"],
-    "subagent-reviewer": ["text", "subagents.reviewer.model"],
-    "subagent-tiny": ["text", "subagents.tiny.model"],
-    "subagent-scout": ["text", "subagents.scout.model"],
-    "subagent-security-reviewer": ["text", "subagents.security-reviewer.model"],
-  })
+  for (const role of ["default", "plan", "memory", "worker", "reviewer", "tiny", "scout", "security-reviewer"]) {
+    expect(fields[`subagent-${role}`]).toEqual(["text", `subagents.${role}.model`])
+    expect(fields[`subagent-${role}-effort`]).toEqual(["text", `subagents.${role}.effort`])
+  }
+  expect(agent.settings).toHaveLength(16)
+  expect(new Set(agent.settings.map((f) => f.key)).size).toBe(16)
 })
 
 test("points Horon's default profile at magpie's gateway with every model it offers", () => {

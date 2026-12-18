@@ -7,7 +7,8 @@
 const ICON = "https://raw.githubusercontent.com/horon-ai/agent/dev/packages/docs-site/horon-owl.png"
 
 // These are Horon's own settings. Keep them outside connect so changing
-// the gateway profile never replaces a role's model or effort.
+// the gateway profile never replaces a role's model or effort. Each role
+// gets a model field and an effort field, like omp's role picker.
 const subagentModel = (role) => ({
   key: `subagent-${role}`,
   path: `subagents.${role}.model`,
@@ -20,6 +21,22 @@ const subagentModel = (role) => ({
   },
 })
 
+const subagentEffort = (role) => ({
+  key: `subagent-${role}-effort`,
+  path: `subagents.${role}.effort`,
+  type: "text",
+  label: `Subagent effort (${role})`,
+  labels: { ko: `하위 에이전트 추론 강도 (${role})` },
+  hint: "none, minimal, low, medium, high, xhigh or max; inherit for the parent's effort. Clear to use the role's own level.",
+  hints: {
+    ko: "none, minimal, low, medium, high, xhigh, max 중 하나를 입력합니다. 부모의 강도를 쓰려면 inherit를 입력하고 역할 기본값으로 돌아가려면 비웁니다.",
+  },
+})
+
+const ROLES = [
+  "default", "plan", "memory", "worker", "reviewer", "tiny", "scout", "security-reviewer",
+]
+
 export const agent = {
   id: "horon",
   name: "Horon",
@@ -31,14 +48,12 @@ export const agent = {
   config: "~/.horon/config.toml",
   format: "toml",
   model: "provider.default_model",
-  settings: [
-    "default", "plan", "memory", "worker", "reviewer", "tiny", "scout", "security-reviewer",
-  ].map(subagentModel),
+  settings: ROLES.flatMap((role) => [subagentModel(role), subagentEffort(role)]),
   ua: ["horon-agent"],
   // the gateway asks the level picked on the row for a request that names
   // none; /effort in Horon still names its own
   effort: true,
-  notice: "Start a new Horon session to use the new model. Subagent settings require a version with 'horon agents set'.",
+  notice: "Start a new Horon session to use the new model. Subagent model and effort settings require a version with 'horon agents set'.",
   // RULES.md in the home is a sticky rule Horon always applies; mcp.json
   // takes the `mcpServers` map; skills/ holds SKILL.md folders.
   library: {
