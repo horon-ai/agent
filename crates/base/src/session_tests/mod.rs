@@ -142,6 +142,9 @@ mod final_cache_skip;
 #[path = "history_page.rs"]
 mod history_page;
 
+#[path = "compaction_boundary.rs"]
+mod compaction_boundary;
+
 #[path = "retired_swarm_actions.rs"]
 mod retired_swarm_actions;
 
