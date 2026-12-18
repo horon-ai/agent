@@ -1,9 +1,9 @@
 {
-  "total": 1797,
+  "total": 1795,
   "totals_by_pattern": {
     "dot_ok": 672,
     "let_underscore": 684,
-    "unwrap_or_default": 441
+    "unwrap_or_default": 439
   },
   "tracked_files": {
     "crates/agent-sdk/src/client.rs": {
@@ -1505,11 +1505,6 @@
       "dot_ok": 6,
       "let_underscore": 0,
       "unwrap_or_default": 1
-    },
-    "crates/tui/src/report_subagents.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 2
     },
     "crates/update-core/src/lib.rs": {
       "dot_ok": 3,
