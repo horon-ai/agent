@@ -2517,6 +2517,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
+ "horon-agent-build-meta",
  "horon-agent-sdk",
  "horon-agent-tool-types",
  "ignore",

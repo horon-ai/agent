@@ -15,7 +15,7 @@
 |컨테이너 이미지|`scripts/release/Containerfile`|헤드리스 모드의 데몬|`release-tag.yml`이 `ghcr.io/horon-ai/agent`로 푸시한다|
 |호스티드 테넌트별 이미지|`scripts/hosting/Containerfile`|`/data` 홈 볼륨을 가진 고객당 1 컨테이너|같은 릴리스 아카이브로 빌드한다. 공개 배포하지 않으며 컨트롤 플레인이 시작한다(`packages/docs-site/ko/reference/architecture/hosting.mdx`)|
 
-- **하나의 릴리스.** 두 바이너리는 같은 태그 커밋(`vMAJOR.MINOR.PATCH`, GitHub 프리릴리스용 `v0.2.0-alpha.1` 같은 `-PRERELEASE` 태그 포함)에서 같은 `release.yml` 실행으로 빌드되고, `install-release`가 둘을 `builds/versions/<version>/` 한 디렉터리에 배치해 한 단위로 활성화한다. TUI 전용 릴리스나 채널은 없다. 버전 문자열은 서로 다르다. `horon-agent --version`은 태그(`crates/build-meta`)에서, `horon-tui --version`은 `crates/tui` 패키지 버전에서 온다. npm 버전은 앞의 `v`를 뺀 태그다(`packages/docs-site/ko/reference/release/npm.mdx`).
+- **하나의 릴리스.** 두 바이너리는 같은 태그 커밋(`vMAJOR.MINOR.PATCH`, GitHub 프리릴리스용 `v0.2.0-alpha.1` 같은 `-PRERELEASE` 태그 포함)에서 같은 `release.yml` 실행으로 빌드되고, `install-release`가 둘을 `builds/versions/<version>/` 한 디렉터리에 배치해 한 단위로 활성화한다. TUI 전용 릴리스나 채널은 없다. `horon-agent --version`과 `horon-tui --version` 모두 태그된 릴리스 버전을 `crates/build-meta`에서 출력한다. npm 버전은 앞의 `v`를 뺀 태그다(`packages/docs-site/ko/reference/release/npm.mdx`).
 - **용어.** "헤드리스(headless)"는 모드 이름일 뿐 다른 뜻은 없다. 패키지, 바이너리, 엔진, 제품 자체를 "headless"라 부르지 말고 "에이전트 바이너리 `horon-agent`"와 "TUI 바이너리 `horon-tui`"라고 쓴다. 클라이언트가 붙지 않은 세션(swarm 워커, ambient 재개)은 *무인 세션(unattended session)*이라 부른다. 아직 `headless`가 남은 코드 식별자, 파일 이름, 설정 값(`check_headless_graph.py`, `is_headless`, `spawn_mode = "headless"`)은 별도 승인을 받아 이름을 바꾸기 전까지 그대로 둔다.
 
 ## 고정 요구사항
@@ -87,7 +87,7 @@
 경계와 각 경계를 강제하는 게이트는 다음과 같다.
 
 - `horon-agent`는 `dev-dependencies`를 포함해 `ratatui`, `crossterm`, `horon-tui`, `horon-agent-tui*` 패키지에 닿지 않는다(`scripts/ci/check_headless_graph.py`).
-- `horon-tui`는 클라이언트다. 유일한 워크스페이스 의존성은 `horon-agent-sdk`와 계약 크레이트 `horon-agent-tool-types`뿐이며 엔진 크레이트에 의존하지 않고 자체 엔진을 키우지 않는다(`crates/tui/Cargo.toml`, `packages/docs-site/ko/reference/architecture/crates.mdx`; 리뷰로 확인하며 아직 전용 게이트는 없음).
+- `horon-tui`는 클라이언트다. 워크스페이스 의존성은 `horon-agent-sdk`, 계약 크레이트 `horon-agent-tool-types`, 그리고 메타데이터 말단 크레이트 `horon-agent-build-meta`뿐이며 엔진 크레이트에 의존하지 않고 자체 엔진을 키우지 않는다(`crates/tui/Cargo.toml`, `packages/docs-site/ko/reference/architecture/crates.mdx`; 리뷰로 확인하며 아직 전용 게이트는 없음).
 - `horon-agent-*-types` 크레이트는 데이터 계약이다. 루트 패키지, `horon-agent-core`, 또는 `scripts/ci/check_dependency_boundaries.py`가 나열한 런타임·공급자 크레이트에 의존하지 않는다.
 - OS별 `cfg` 줄은 다섯 개 `crates/platform*` 크레이트에 둔다. 그 외 위치의 모든 줄은 파일별로 이유와 함께 `scripts/ci/platform_cfg_allowlist.json`에 기록해 관리한다(`scripts/ci/check_platform_cfg.py`).
 - Rust와 TypeScript SDK 표면은 동등성을 유지한다(`cargo test --locked -p horon-agent-sdk parity`).
@@ -304,7 +304,6 @@ python3 scripts/ci/check_headless_graph.py
 - **두 개의 문서 세트.** `docs/`는 에이전트 문서이며 바이너리에 컴파일되는 유일한 세트다. `packages/docs-site/reference/`는 개발자 레퍼런스이고 직접 고친다. 생성되는 페이지는 philosophy와 SDK·npm 페이지뿐이다. `PHILOSOPHY*.md`나 패키지 README를 고치고 `python3 scripts/ci/sync_docs_site.py`를 실행한 뒤 결과를 커밋한다. 동작 변경은 보통 두 세트와 그 동작을 되풀이하는 손으로 쓴 가이드를 함께 건드린다.
 - **제목 이름 변경.** 양쪽 언어의 `#anchor` 링크를 깨뜨린다. `check_docs_pairs.py`가 이를 보고한다.
 - **낡은 `Cargo.lock`.** `--locked`를 안 쓰는 잡은 통과하고 쓰는 잡에서 실패한다. 로컬에서 `cargo metadata --locked --format-version 1`로 잡는다.
-- **버전 문자열.** 같은 릴리스에서도 `horon-agent --version`과 `horon-tui --version`은 서로 다른 값을 출력한다. 문자열이 아니라 릴리스 태그를 비교한다.
 - **이름 속 `headless`.** `check_headless_graph.py`, `is_headless`, `spawn_mode = "headless"`는 제품 설명이 아니라 식별자다.
 - **GitHub API 예산.** `gh run watch` 기본값은 3초마다 폴링하며 모든 세션이 시간당 한도를 공유한다. `--interval 60`을 쓴다.
 - **문서 전용 `dev` 실행.** 아무것도 빌드하지 않고 녹색이 되므로 릴리스 근거가 아니다("변경 유형별 CI 게이트" 참조).
