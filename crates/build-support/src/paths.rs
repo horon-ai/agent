@@ -294,10 +294,10 @@ fn tui_launcher_is_replaceable(launcher: &Path) -> bool {
     let Ok(bytes) = std::fs::read(launcher) else {
         return false;
     };
-    let Some(entries) = crate::builds_dir()
-        .ok()
-        .and_then(|builds| std::fs::read_dir(builds.join("versions")).ok())
-    else {
+    let Ok(builds) = crate::builds_dir() else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(builds.join("versions")) else {
         return false;
     };
     entries.flatten().any(|entry| {

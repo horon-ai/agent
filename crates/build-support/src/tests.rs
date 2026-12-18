@@ -705,17 +705,32 @@ fn activation_moves_the_interactive_client_with_the_agent() {
         update_stable_symlink("1.0.0").expect("stable");
         update_current_symlink("1.0.0").expect("current");
         update_launcher_symlink_to_current().expect("launcher");
-        assert_eq!(std::fs::read(launcher_tui_path().unwrap()).expect("launcher client"), b"client one");
+        assert_eq!(
+            std::fs::read(launcher_tui_path().unwrap()).expect("launcher client"),
+            b"client one"
+        );
 
         install_release_pair("2.0.0", b"agent two", b"client two");
         update_stable_symlink("2.0.0").expect("stable");
         update_current_symlink("2.0.0").expect("current");
         update_launcher_symlink_to_current().expect("launcher");
 
-        assert_eq!(std::fs::read(stable_tui_path().unwrap()).expect("stable client"), b"client two");
-        assert_eq!(std::fs::read(current_tui_path().unwrap()).expect("current client"), b"client two");
-        assert_eq!(std::fs::read(launcher_tui_path().unwrap()).expect("launcher client"), b"client two");
-        assert_eq!(std::fs::read(launcher_binary_path().unwrap()).expect("launcher"), b"agent two");
+        assert_eq!(
+            std::fs::read(stable_tui_path().unwrap()).expect("stable client"),
+            b"client two"
+        );
+        assert_eq!(
+            std::fs::read(current_tui_path().unwrap()).expect("current client"),
+            b"client two"
+        );
+        assert_eq!(
+            std::fs::read(launcher_tui_path().unwrap()).expect("launcher client"),
+            b"client two"
+        );
+        assert_eq!(
+            std::fs::read(launcher_binary_path().unwrap()).expect("launcher"),
+            b"agent two"
+        );
     });
 }
 
