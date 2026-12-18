@@ -184,7 +184,7 @@ impl Args {
 pub fn connect_options(socket: Option<std::path::PathBuf>) -> horon_agent_sdk::ConnectOptions {
     horon_agent_sdk::ConnectOptions {
         socket_path: socket,
-        client_name: concat!("horon-tui/", env!("CARGO_PKG_VERSION")).to_string(),
+        client_name: format!("horon-tui/{}", horon_agent_build_meta::version()),
         ensure_runtime: true,
         supports_ask_requests: true,
         supports_permission_requests: true,

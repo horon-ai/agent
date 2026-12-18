@@ -9,7 +9,7 @@ Horon is a coding agent with two equal modes on one engine. In headless mode a p
 | `horon-agent` (also `horon`, `hrn`) | The agent: `serve`, `run`, `repl`, `api-bridge`, `acp`, `rpc` and maintenance commands. It never opens a full-screen UI. | Always |
 | `horon-tui` | The terminal client, a client of the daemon through the SDK. | Only for TUI mode; not built for FreeBSD |
 
-Both ship from the same release and are installed into the same version directory. `horon-agent --version` and `horon-tui --version` print different numbers for the same release; compare release tags, not strings.
+Both ship from the same release and are installed into the same version directory. `horon-agent --version` and `horon-tui --version` print the same tagged release version.
 
 ## Which mode starts
 

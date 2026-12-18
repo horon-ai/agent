@@ -218,7 +218,7 @@ where
         }
     };
     if args.version {
-        println!("horon-tui {}", env!("CARGO_PKG_VERSION"));
+        println!("horon-tui {}", horon_agent_build_meta::version());
         return 0;
     }
     if args.help {
