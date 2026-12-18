@@ -1,10 +1,10 @@
+#![cfg(unix)]
+
 use super::*;
 use crate::storage::lock_test_env;
-#[cfg(unix)]
 use crate::transport::Listener;
 use std::ffi::OsString;
 
-#[cfg(unix)]
 #[tokio::test]
 async fn cleanup_stale_preserves_live_socket_paths() {
     let _guard = lock_test_env();

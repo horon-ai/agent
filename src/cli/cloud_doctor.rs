@@ -79,7 +79,6 @@ fn classify(error: &str) -> Health {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn fixture(script: &str) -> (tempfile::TempDir, Target) {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
@@ -96,7 +95,6 @@ mod tests {
         (dir, target)
     }
 
-    #[cfg(unix)]
     #[test]
     fn host_states_map_to_one_actionable_result() {
         let (_ready, target) = fixture("exit 0");

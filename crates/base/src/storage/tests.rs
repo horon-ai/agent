@@ -1,6 +1,7 @@
+#![cfg(unix)]
+
 use super::*;
 
-#[cfg(unix)]
 #[test]
 fn write_text_secret_sets_owner_only_modes() {
     use std::os::unix::fs::PermissionsExt;

@@ -108,7 +108,7 @@ fn test_context(working_dir: &std::path::Path, tool_call_id: &str) -> ToolContex
 
 /// The blocks the model reads for one tool result.
 fn blocks(tool_call_id: &str, output: ToolOutput) -> Vec<ContentBlock> {
-    tool_output_to_content_blocks(tool_call_id.to_string(), output)
+    super::tools::tool_output_to_content_blocks(tool_call_id.to_string(), output)
 }
 
 fn tool_result_text(block: &ContentBlock) -> String {

@@ -494,7 +494,6 @@ mod tests {
         dir
     }
 
-    #[cfg(unix)]
     #[test]
     fn files_outside_the_root_are_never_read_through_links() {
         let dir = fixture();

@@ -60,6 +60,10 @@
       "count": 1,
       "reason": "whole test file is Unix-only (#![cfg(unix)]): every case drives a real hook script through /bin/sh to prove what the model sees, which Windows cannot spawn the same way."
     },
+    "crates/app-core/src/ambient/persistence.rs": {
+      "count": 1,
+      "reason": "`ResumeClaimStore::get` is a test-only read that only the Unix crash matrix in `runner_resume_crash_tests.rs` calls."
+    },
     "crates/app-core/src/ambient/runner_resume_crash_tests.rs": {
       "count": 1,
       "reason": "crash matrix kills a child with `kill -9` and reads `ExitStatusExt::signal`."
@@ -129,7 +133,7 @@
       "reason": "live Claude Code takeover reads /proc/<pid>/stat start time and signals through pidfd_open/pidfd_send_signal; both interfaces are Linux-only and every other platform answers not supported. The `cfg!` line is `live_takeover_supported`, which lets a caller refuse before staging any work."
     },
     "crates/base/src/hooks.rs": {
-      "count": 3,
+      "count": 1,
       "reason": "hook tests write #!/bin/sh scripts and chmod them (one asserts Linux pid timing); Windows has no POSIX shell and the adapter has no test-fixture shell abstraction, so they assert hook semantics, not OS primitives."
     },
     "crates/base/src/hosting.rs": {
@@ -161,7 +165,7 @@
       "reason": "glibc mallinfo2/malloc_trim statistics and the glibc/musl tests exist only where the system allocator is glibc/musl, and the PSS/RssAnon/RssFile breakdown only exists in Linux /proc; the cross-platform facts moved to platform::process::process_memory_facts."
     },
     "crates/base/src/registry_tests.rs": {
-      "count": 2,
+      "count": 1,
       "reason": "binds a live unix-socket listener to prove stale-socket cleanup; Windows has no socket file to preserve."
     },
     "crates/base/src/scratch_maintenance.rs": {
@@ -257,8 +261,8 @@
       "reason": "the hidden `server stdio` subcommand exists only on Unix: it pairs the native protocol with an in-process Unix socket, and the bridge itself moved to a named pipe on Windows instead."
     },
     "src/cli/cloud_doctor.rs": {
-      "count": 2,
-      "reason": "two `#[cfg(unix)]` test items: a fixture that writes an executable `/bin/sh` script standing in for the remote horon-agent, and the test that runs it. Windows has no `sh` or executable bit to stand in for the cloud host."
+      "count": 1,
+      "reason": "the test module is Unix-only: its fixture writes an executable `/bin/sh` script standing in for the remote horon-agent, and its test runs it. Windows has no `sh` or executable bit to stand in for the cloud host."
     },
     "src/cli/dispatch.rs": {
       "count": 1,

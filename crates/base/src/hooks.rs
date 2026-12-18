@@ -508,7 +508,6 @@ async fn run_pre_tool_command(
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn write_executable_script(dir: &std::path::Path, name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
@@ -517,7 +516,6 @@ mod tests {
         path
     }
 
-    #[cfg(unix)]
     fn gate_test_config(hook: &str, timeout_ms: u64) -> impl Drop + use<> {
         struct EnvReset(Vec<(&'static str, Option<std::ffi::OsString>)>);
         impl Drop for EnvReset {
@@ -545,7 +543,6 @@ mod tests {
         reset
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn pre_tool_gate_allows_on_exit_zero_and_blocks_on_exit_two() {
         let _guard = crate::storage::lock_test_env();

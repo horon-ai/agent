@@ -175,7 +175,6 @@ fn copy_one(images: &[Image], number: &str, dest: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn outside_symlinked_and_escaping_paths_are_refused() {
         let root = tempfile::tempdir().unwrap();

@@ -39,5 +39,5 @@ pub fn create_store_dir(path: &Path, recursive: bool) -> std::io::Result<()> {
     horon_agent_platform::create_private_dir(path, recursive)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

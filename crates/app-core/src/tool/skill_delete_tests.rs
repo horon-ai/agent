@@ -77,11 +77,6 @@ fn context_in(dir: &Path) -> ToolContext {
     }
 }
 
-#[cfg(unix)]
-fn managed_dir() -> std::path::PathBuf {
-    crate::managed_skills::dir().expect("managed skill directory")
-}
-
 /// A workspace skill under `.agents/skills`, the row the loader reads without a
 /// switch, so the refusal is about authorship rather than about configuration.
 fn write_project_skill(workspace: &Path, name: &str) -> std::path::PathBuf {
@@ -148,7 +143,7 @@ async fn skill_delete_unlinks_a_symlink_and_keeps_its_target_inner() {
     )
     .unwrap();
 
-    let managed = managed_dir();
+    let managed = crate::managed_skills::dir().expect("managed skill directory");
     std::fs::create_dir_all(&managed).unwrap();
     let link = managed.join("borrowed");
     std::os::unix::fs::symlink(&target, &link).expect("symlink the managed entry");
