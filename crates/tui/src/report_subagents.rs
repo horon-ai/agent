@@ -84,13 +84,10 @@ impl Role {
             model_from,
             effort: text("effort"),
             effort_from: text("effort_from").unwrap_or_default(),
-            tools: value.get("tools").and_then(Value::as_array).map(|tools| {
-                tools
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            }),
+            tools: value
+                .get("tools")
+                .and_then(Value::as_array)
+                .map(|tools| tools.iter().filter_map(Value::as_str).map(str::to_string).collect()),
             prompt: value.get("prompt").and_then(Value::as_str).map(str::to_string),
         })
     }
@@ -132,7 +129,10 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
     };
 
     let mut out = Vec::with_capacity(view.roles.len() * 6 + view.notes.len() + 3);
-    let mut title = vec![Span::styled(i18n::ui(lang, UiKey::SubagentsHeading).to_string(), accent)];
+    let mut title = vec![Span::styled(
+        i18n::ui(lang, UiKey::SubagentsHeading).to_string(),
+        accent,
+    )];
     if view.listing {
         title.push(Span::styled(format!(" · {}", view.roles.len()), muted));
     }
@@ -158,7 +158,10 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
         out.push(Indented::new(Line::from(head), bullet_columns));
         if let Some(description) = &role.description {
             out.push(Indented::new(
-                Line::from(vec![Span::raw(" ".repeat(INDENT)), Span::styled(description.clone(), plain)]),
+                Line::from(vec![
+                    Span::raw(" ".repeat(INDENT)),
+                    Span::styled(description.clone(), plain),
+                ]),
                 INDENT,
             ));
         }
@@ -182,7 +185,12 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
                 value_column,
             ));
         }
-        if let Some(prompt) = role.prompt.as_deref().map(str::trim).filter(|prompt| !prompt.is_empty()) {
+        if let Some(prompt) = role
+            .prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|prompt| !prompt.is_empty())
+        {
             out.push(Indented::new(
                 Line::from(vec![
                     Span::raw(" ".repeat(INDENT)),
@@ -192,7 +200,10 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
             ));
             for row in prompt.lines() {
                 out.push(Indented::new(
-                    Line::from(vec![Span::raw(" ".repeat(INDENT * 2)), Span::styled(row.to_string(), plain)]),
+                    Line::from(vec![
+                        Span::raw(" ".repeat(INDENT * 2)),
+                        Span::styled(row.to_string(), plain),
+                    ]),
                     INDENT * 2,
                 ));
             }

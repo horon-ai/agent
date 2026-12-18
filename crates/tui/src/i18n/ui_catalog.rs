@@ -1032,7 +1032,9 @@ pub const fn lookup(lang: Language, key: UiKey) -> Option<&'static str> {
         (L::Ko, K::RolesHint) => "자세히: /subagents show <이름> · 변경: /subagents set <이름> model|effort <값>",
         (L::Jp, K::RolesHint) => "詳細: /subagents show <名前> · 変更: /subagents set <名前> model|effort <値>",
         (L::Zh, K::RolesHint) => "详情: /subagents show <名称> · 修改: /subagents set <名称> model|effort <值>",
-        (L::Es, K::RolesHint) => "detalles: /subagents show <nombre> · cambiar: /subagents set <nombre> model|effort <valor>",
+        (L::Es, K::RolesHint) => {
+            "detalles: /subagents show <nombre> · cambiar: /subagents set <nombre> model|effort <valor>"
+        }
 
         // Help & commands
         (L::En, K::HelpGroupBuiltin) => "built-in commands",
