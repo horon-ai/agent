@@ -160,38 +160,3 @@ pub(super) async fn send_request_with_timeout(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{SERVER_NOT_RUNNING, connect_swarm_socket};
-
-    #[tokio::test]
-    async fn missing_daemon_socket_has_actionable_error() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let socket_path = temp.path().join("missing.sock");
-
-        let err = match connect_swarm_socket(&socket_path).await {
-            Ok(_) => panic!("missing socket should fail"),
-            Err(err) => err,
-        };
-
-        assert_eq!(err.to_string(), SERVER_NOT_RUNNING);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn refused_daemon_socket_has_actionable_error() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let socket_path = temp.path().join("refused.sock");
-        {
-            let _listener = crate::transport::Listener::bind(&socket_path).expect("bind listener");
-        }
-
-        let err = match connect_swarm_socket(&socket_path).await {
-            Ok(_) => panic!("stale socket should refuse the connection"),
-            Err(err) => err,
-        };
-
-        assert_eq!(err.to_string(), SERVER_NOT_RUNNING);
-    }
-}

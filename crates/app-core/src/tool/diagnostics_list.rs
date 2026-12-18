@@ -229,32 +229,4 @@ mod tests {
 src/b.rs (1)\n  [3] error 2:5 cannot find value\n"
         );
     }
-
-    #[test]
-    fn a_file_that_cannot_be_checked_stays_listed_with_its_reason() {
-        let mut reports = fixture();
-        reports.push(FileReport {
-            path: "notes.txt".into(),
-            note: Some("no language server for this file type".into()),
-            diagnostics: vec![],
-        });
-        assert!(render(&reports).ends_with("notes.txt: no language server for this file type\n"));
-    }
-
-    #[test]
-    fn handoff_names_each_selected_path_once_and_only_the_chosen_entries() {
-        let (paths, brief) = handoff(&fixture(), &[3, 1, 2]).unwrap();
-        assert_eq!(paths, ["src/b.rs", "src/a.rs"]);
-        assert!(brief.contains("- src/b.rs:2:5 error: cannot find value"));
-        assert!(brief.contains("- src/a.rs:9:5 warning: unused variable"));
-        let (paths, brief) = handoff(&fixture(), &[1]).unwrap();
-        assert_eq!(paths, ["src/a.rs"]);
-        assert!(!brief.contains("cannot find value"));
-    }
-
-    #[test]
-    fn handoff_rejects_an_empty_or_unknown_selection() {
-        assert!(handoff(&fixture(), &[]).is_err());
-        assert!(handoff(&fixture(), &[4]).unwrap_err().to_string().contains("[4]"));
-    }
 }

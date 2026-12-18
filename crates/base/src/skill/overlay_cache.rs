@@ -142,16 +142,6 @@ pub(super) fn clear_for_tests() {
     slots().clear();
 }
 
-#[cfg(test)]
-pub(super) fn contains_for_tests(working_dir: &Path) -> bool {
-    key_for(Some(working_dir)).is_some_and(|key| slots().contains_key(&key))
-}
-
-#[cfg(test)]
-pub(super) fn len_for_tests() -> usize {
-    slots().len()
-}
-
 fn is_current(cached: &CachedOverlay, dirs: &[PathBuf]) -> bool {
     cached.sources.iter().map(|source| &source.dir).eq(dirs.iter())
         && cached.sources.iter().all(|source| {

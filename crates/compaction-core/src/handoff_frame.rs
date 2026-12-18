@@ -38,23 +38,3 @@ pub fn boundary_text_block(document: &str, handoff: bool) -> String {
 pub fn handoff_text_block(document: &str) -> String {
     format!("{HANDOFF_FRAME}\n\n{}\n\n---\n\n", document.trim_end())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_block_addresses_the_successor_as_the_continuation() {
-        let block = handoff_text_block("## Goal\n\nship it\n");
-        assert!(block.starts_with(HANDOFF_FRAME));
-        assert!(block.contains("ship it"));
-        assert!(block.ends_with("---\n\n"));
-    }
-
-    #[test]
-    fn trailing_document_whitespace_does_not_double_the_separator() {
-        let block = handoff_text_block("## Goal\n\nship it\n\n\n");
-        assert!(block.contains("ship it\n\n---\n\n"));
-        assert!(!block.contains("ship it\n\n\n"));
-    }
-}

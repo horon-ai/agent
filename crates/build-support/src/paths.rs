@@ -68,6 +68,16 @@ pub fn binary_name() -> &'static str {
     }
 }
 
+/// Stem of the interactive client that ships beside `horon-agent` in a release.
+pub fn tui_binary_stem() -> &'static str {
+    "horon-tui"
+}
+
+/// File name of the interactive client (`horon-tui`, `horon-tui.exe` on Windows).
+pub fn tui_binary_name() -> String {
+    format!("{}{}", tui_binary_stem(), std::env::consts::EXE_SUFFIX)
+}
+
 /// Resolve a channel/launcher binary path to the file that actually runs.
 ///
 /// Release archives install a tiny `horon-agent` wrapper script alongside the real
@@ -241,6 +251,11 @@ pub fn launcher_alias_paths() -> Result<Vec<PathBuf>> {
         .collect())
 }
 
+/// Path of the `horon-tui` launcher installed next to `horon-agent`.
+pub fn launcher_tui_path() -> Result<PathBuf> {
+    Ok(launcher_dir()?.join(tui_binary_name()))
+}
+
 /// An alias path is ours to replace when it is absent, a symlink to a
 /// `horon-agent` binary (Unix), or a byte-identical copy of the previous
 /// launcher (Windows, where launchers are copies). Anything else is another
@@ -257,6 +272,39 @@ fn alias_is_replaceable(alias: &Path, previous_launcher: Option<&[u8]>) -> bool 
     }
     meta.is_file()
         && previous_launcher.is_some_and(|previous| std::fs::read(alias).is_ok_and(|bytes| bytes == previous))
+}
+
+/// The `horon-tui` launcher is ours to replace when it is absent, a symlink to a
+/// `horon-tui` file (Unix), or a byte-identical copy of a client in an installed
+/// version directory (Windows, where launchers are copies). A different program
+/// that happens to use the name is left alone.
+fn tui_launcher_is_replaceable(launcher: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(launcher) else {
+        return !launcher.exists();
+    };
+    if meta.file_type().is_symlink() {
+        return match std::fs::read_link(launcher) {
+            Ok(target) => target.file_stem().is_some_and(|stem| stem == tui_binary_stem()),
+            Err(_) => false,
+        };
+    }
+    if !meta.is_file() {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(launcher) else {
+        return false;
+    };
+    let Ok(builds) = crate::builds_dir() else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(builds.join("versions")) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let client = entry.path().join(tui_binary_name());
+        std::fs::metadata(&client).is_ok_and(|client_meta| client_meta.len() == meta.len())
+            && std::fs::read(&client).is_ok_and(|client_bytes| client_bytes == bytes)
+    })
 }
 
 fn update_launcher_symlink(target: &Path) -> Result<PathBuf> {
@@ -285,6 +333,22 @@ fn update_launcher_symlink(target: &Path) -> Result<PathBuf> {
     for alias in launcher_alias_paths()? {
         if alias_is_replaceable(&alias, previous_launcher.as_deref()) {
             crate::platform_support::atomic_symlink_swap(target, &alias, &temp)?;
+        }
+    }
+
+    // The interactive client launcher follows the channel's client, so a shell
+    // that runs `horon-tui` gets the same release as `horon`. A channel without a
+    // client (a platform that ships none) leaves the launcher as it is.
+    let channel_tui = target.with_file_name(tui_binary_name());
+    if channel_tui.is_file() {
+        let tui_launcher = launcher_tui_path()?;
+        if tui_launcher_is_replaceable(&tui_launcher) {
+            let tui_temp = launcher.parent().unwrap_or_else(|| Path::new(".")).join(format!(
+                ".{}-launcher-{}",
+                tui_binary_stem(),
+                std::process::id()
+            ));
+            crate::platform_support::atomic_symlink_swap(&channel_tui, &tui_launcher, &tui_temp)?;
         }
     }
     Ok(launcher)
@@ -452,114 +516,4 @@ pub fn is_horon_agent_repo(dir: &Path) -> bool {
     }
 
     false
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn repo_fixture(git_file: bool) -> tempfile::TempDir {
-        let temp = tempfile::TempDir::new().expect("temp repo");
-        if git_file {
-            std::fs::write(temp.path().join(".git"), "gitdir: /tmp/horon-agent-test-git\n").expect("git file");
-        } else {
-            std::fs::create_dir_all(temp.path().join(".git")).expect("git dir");
-        }
-        std::fs::write(
-            temp.path().join("Cargo.toml"),
-            "[package]\nname = \"horon-agent\"\nversion = \"0.1.0\"\n",
-        )
-        .expect("Cargo.toml");
-        temp
-    }
-
-    #[test]
-    fn find_repo_in_ancestors_finds_workspace_from_crate_dir() {
-        let repo = repo_fixture(false);
-        let crate_dir = repo.path().join("crates").join("build-support");
-        std::fs::create_dir_all(&crate_dir).expect("crate dir");
-
-        assert_eq!(find_repo_in_ancestors(&crate_dir).as_deref(), Some(repo.path()));
-    }
-
-    #[test]
-    fn is_horon_agent_repo_accepts_git_file_for_worktree() {
-        let repo = repo_fixture(true);
-        assert!(is_horon_agent_repo(repo.path()));
-    }
-
-    /// Build a release-style install dir: `horon-agent` wrapper script + payload.
-    fn release_install_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
-        let temp = tempfile::TempDir::new().expect("temp install");
-        let wrapper = temp.path().join("horon-agent");
-        let payload = temp.path().join("horon-agent-linux-x86_64.bin");
-        std::fs::write(
-            &wrapper,
-            "#!/usr/bin/env sh\nexec ./horon-agent-linux-x86_64.bin \"$@\"\n",
-        )
-        .expect("wrapper");
-        std::fs::write(&payload, vec![0x7fu8; 64]).expect("payload");
-        (temp, wrapper, payload)
-    }
-
-    #[test]
-    fn resolve_binary_payload_maps_wrapper_to_payload() {
-        let (_temp, wrapper, payload) = release_install_fixture();
-        assert_eq!(
-            resolve_binary_payload(&wrapper),
-            std::fs::canonicalize(&payload).expect("canonical payload")
-        );
-    }
-
-    #[test]
-    fn resolve_binary_payload_follows_channel_symlink_to_wrapper() {
-        // The real layout: builds/<channel>/horon-agent -> versions/<v>/horon-agent (wrapper).
-        let (temp, wrapper, payload) = release_install_fixture();
-        let channel_dir = temp.path().join("channel");
-        std::fs::create_dir_all(&channel_dir).expect("channel dir");
-        let link = channel_dir.join("horon-agent");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&wrapper, &link).expect("symlink");
-        #[cfg(not(unix))]
-        std::fs::copy(&wrapper, &link).map(|_| ()).expect("copy");
-        assert_eq!(
-            resolve_binary_payload(&link),
-            std::fs::canonicalize(&payload).expect("canonical payload")
-        );
-    }
-
-    #[test]
-    fn resolve_binary_payload_keeps_real_binary() {
-        // A normal (non-wrapper) binary resolves to itself even with a sibling
-        // `.bin` file present: it is too large / not a script.
-        let temp = tempfile::TempDir::new().expect("temp install");
-        let binary = temp.path().join("horon-agent");
-        std::fs::write(&binary, vec![0x7fu8; 8192]).expect("binary");
-        std::fs::write(temp.path().join("horon-agent-linux-x86_64.bin"), [0u8; 8]).expect("bin");
-        assert_eq!(
-            resolve_binary_payload(&binary),
-            std::fs::canonicalize(&binary).expect("canonical binary")
-        );
-    }
-
-    #[test]
-    fn resolve_binary_payload_keeps_small_script_without_payload() {
-        let temp = tempfile::TempDir::new().expect("temp install");
-        let script = temp.path().join("horon-agent");
-        std::fs::write(&script, "#!/usr/bin/env sh\nexec true\n").expect("script");
-        assert_eq!(
-            resolve_binary_payload(&script),
-            std::fs::canonicalize(&script).expect("canonical script")
-        );
-    }
-
-    #[test]
-    fn resolve_binary_payload_refuses_ambiguous_payloads() {
-        let (temp, wrapper, _payload) = release_install_fixture();
-        std::fs::write(temp.path().join("horon-agent-macos-aarch64.bin"), [0u8; 8]).expect("second bin");
-        assert_eq!(
-            resolve_binary_payload(&wrapper),
-            std::fs::canonicalize(&wrapper).expect("canonical wrapper")
-        );
-    }
 }

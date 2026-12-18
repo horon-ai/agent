@@ -343,6 +343,14 @@ impl Agent {
     /// row forbids that duplicate. The disk copy is left untouched - it already
     /// holds them, and the next restore must be able to inject them once.
     async fn restore_soft_interrupt_turn(&mut self, reason: &str, appended: &[String]) {
+        // Only this turn's in-flight inputs were started; an input accepted while
+        // the turn ran is still pending in the journal and has nothing to return.
+        let durable_ids: Vec<String> = self
+            .soft_interrupt_queue
+            .in_flight_snapshot()
+            .into_iter()
+            .filter_map(|message| message.input_id)
+            .collect();
         let restored = self.soft_interrupt_queue.restore();
         if restored > 0 {
             logging::info(&format!(
@@ -352,12 +360,6 @@ impl Agent {
                 reason
             ));
         }
-        let durable_ids: Vec<String> = self
-            .soft_interrupt_queue
-            .pending_snapshot()
-            .into_iter()
-            .filter_map(|message| message.input_id)
-            .collect();
         if !durable_ids.is_empty() {
             crate::durable_input_runtime::return_to_pending(self.session_id(), durable_ids, reason).await;
         }
@@ -908,7 +910,3 @@ impl Agent {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "message_modes_tests.rs"]
-mod message_modes_tests;

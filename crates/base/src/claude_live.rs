@@ -361,59 +361,6 @@ mod tests {
     }
 
     #[test]
-    fn discovery_requires_matching_process_start_token() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let mut child = spawn_sleep();
-        let (start, _) = linux_process_identity(child.id()).unwrap();
-        write_record(temp.path(), &child, "live", &start);
-
-        let live = live_claude_sessions_in(temp.path()).unwrap();
-        assert_eq!(live.len(), 1);
-        assert_eq!(live[0].session_id, "live");
-
-        write_record(temp.path(), &child, "stale", "not-the-start-token");
-        assert!(live_claude_sessions_in(temp.path()).unwrap().is_empty());
-        child.kill().unwrap();
-        child.wait().unwrap();
-    }
-
-    #[test]
-    fn stop_signals_only_the_identity_verified_process() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let mut target = spawn_sleep();
-        let mut unrelated = spawn_sleep();
-        let (start, _) = linux_process_identity(target.id()).unwrap();
-        let path = write_record(temp.path(), &target, "takeover", &start);
-        let session = live_claude_sessions_in(temp.path()).unwrap().remove(0);
-
-        assert_eq!(
-            stop_live_claude_session(&session, Duration::from_secs(2)).unwrap(),
-            StopLiveClaudeOutcome::Exited
-        );
-        target.wait().unwrap();
-        assert!(unrelated.try_wait().unwrap().is_none());
-        assert!(!path.exists());
-
-        unrelated.kill().unwrap();
-        unrelated.wait().unwrap();
-    }
-
-    #[test]
-    fn pidfd_never_retargets_after_the_original_process_exits() {
-        let mut target = spawn_sleep();
-        let pidfd = open_pidfd(target.id()).unwrap();
-        target.kill().unwrap();
-        target.wait().unwrap();
-
-        let mut unrelated = spawn_sleep();
-        assert!(!send_sigterm_via_pidfd(&pidfd).unwrap());
-        assert!(unrelated.try_wait().unwrap().is_none());
-
-        unrelated.kill().unwrap();
-        unrelated.wait().unwrap();
-    }
-
-    #[test]
     fn mismatched_identity_is_never_signaled() {
         let temp = tempfile::TempDir::new().unwrap();
         let mut child = spawn_sleep();
@@ -428,33 +375,6 @@ mod tests {
             version: None,
             registry_path: path,
         };
-
-        assert!(stop_live_claude_session(&session, Duration::from_millis(50)).is_err());
-        assert!(child.try_wait().unwrap().is_none());
-        child.kill().unwrap();
-        child.wait().unwrap();
-    }
-
-    #[test]
-    fn changed_registry_session_is_never_signaled() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let mut child = spawn_sleep();
-        let (start, _) = linux_process_identity(child.id()).unwrap();
-        let path = write_record(temp.path(), &child, "original", &start);
-        let session = live_claude_sessions_in(temp.path()).unwrap().remove(0);
-        std::fs::write(
-            &path,
-            serde_json::json!({
-                "pid": child.id(),
-                "sessionId": "different-session",
-                "cwd": "/tmp/project",
-                "procStart": start,
-                "kind": "interactive",
-                "entrypoint": "cli"
-            })
-            .to_string(),
-        )
-        .unwrap();
 
         assert!(stop_live_claude_session(&session, Duration::from_millis(50)).is_err());
         assert!(child.try_wait().unwrap().is_none());

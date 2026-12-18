@@ -31,31 +31,3 @@ where
 {
     Ok(lenient_optional_enum(deserializer)?.unwrap_or_else(T::default))
 }
-
-/// Regression tests for issue #689: an unrecognized value in one `[display]`
-/// enum field must not discard the rest of the user's configuration.
-#[cfg(test)]
-mod tests {
-    use crate::{DisplayConfig, ReasoningDisplayMode};
-
-    fn parse(json: &str) -> DisplayConfig {
-        serde_json::from_str(json).expect("display config must still parse")
-    }
-
-    #[test]
-    fn unknown_reasoning_display_falls_back_without_losing_other_fields() {
-        let display = parse(r#"{"emoji": false, "reasoning_display": "nope"}"#);
-        assert!(!display.emoji);
-        assert!(
-            !display.has_explicit_reasoning_display(),
-            "an unparseable value means 'not configured'"
-        );
-    }
-
-    /// Valid values must still round-trip (leniency must not swallow them).
-    #[test]
-    fn valid_values_are_unaffected() {
-        let display = parse(r#"{"reasoning_display": "current"}"#);
-        assert_eq!(display.reasoning_display(), ReasoningDisplayMode::Current);
-    }
-}

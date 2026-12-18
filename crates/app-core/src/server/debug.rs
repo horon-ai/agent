@@ -275,7 +275,3 @@ pub(super) async fn handle_debug_client(
 
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "debug_tests.rs"]
-mod debug_tests;

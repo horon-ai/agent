@@ -148,30 +148,6 @@ pub(crate) fn hybrid_fuse(
     )
 }
 
-/// Every memory of `scope`, with the id as nothing but a set membership test.
-#[cfg(test)]
-pub(crate) fn collect_memories_scoped(manager: &MemoryManager, scope: MemoryScope) -> Result<Vec<MemoryEntry>> {
-    let project = if scope.includes_project() {
-        manager.load_project_graph_arc().ok()
-    } else {
-        None
-    };
-    let global = if scope.includes_global() {
-        manager.load_global_graph_arc().ok()
-    } else {
-        None
-    };
-    let total = project.as_ref().map_or(0, |g| g.memories.len()) + global.as_ref().map_or(0, |g| g.memories.len());
-    let mut entries = Vec::with_capacity(total);
-    if let Some(graph) = project {
-        entries.extend(graph.all_memories().cloned());
-    }
-    if let Some(graph) = global {
-        entries.extend(graph.all_memories().cloned());
-    }
-    Ok(entries)
-}
-
 /// Every memory of `scope` that carries a vector.
 pub(crate) fn collect_all_memories_with_embeddings(manager: &MemoryManager) -> Result<Vec<MemoryEntry>> {
     collect_memories_with_embeddings_scoped(manager, MemoryScope::All)

@@ -250,8 +250,3 @@ async fn run_command(command_line: &str, event: &HookEvent, request_json: &str, 
     }
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
-
-#[cfg(test)]
-#[allow(clippy::await_holding_lock)]
-#[path = "pre_request_tests.rs"]
-mod tests;

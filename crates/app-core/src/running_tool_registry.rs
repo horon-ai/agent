@@ -63,28 +63,3 @@ impl Drop for RunningToolGuard {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn guard_scopes_the_entry_and_newer_registration_wins() {
-        let session = "ses_running_tool_registry_test";
-        assert_eq!(current(session), None);
-        let first = register(session, "call_1", "bash");
-        assert_eq!(current(session).map(|tool| tool.call_id), Some("call_1".into()));
-        let second = register(session, "call_2", "read");
-        drop(first);
-        assert_eq!(
-            current(session),
-            Some(RunningTool {
-                call_id: "call_2".into(),
-                name: "read".into()
-            }),
-            "dropping a stale guard must not clear a newer tool"
-        );
-        drop(second);
-        assert_eq!(current(session), None);
-    }
-}

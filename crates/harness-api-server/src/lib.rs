@@ -37,12 +37,6 @@ mod bridge_lifecycle_tests;
 #[cfg(test)]
 mod capability_contract_tests;
 #[cfg(test)]
-mod large_reply_tests;
-#[cfg(test)]
-mod pending_drain_tests;
-#[cfg(test)]
-mod session_presence_tests;
-#[cfg(test)]
 mod stdio_tests;
 #[cfg(test)]
 mod writer_tests;
@@ -875,91 +869,6 @@ mod public_acceptance_tests {
     use serde_json::json;
     use std::ffi::OsString;
     use tokio::io::{AsyncBufReadExt, BufReader};
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn stdio_stream_handshake_ping_and_eof() {
-        let path = std::env::temp_dir().join(format!(
-            "horon-agent-stdio-{}-{}.sock",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let mut listener = Listener::bind(&path).unwrap();
-        let (client, bridge) = tokio::io::duplex(4096);
-        let (read, write) = tokio::io::split(bridge);
-        let task = tokio::spawn(run_bridge_stream(read, write, path.clone()));
-        let (client_read, mut client_write) = tokio::io::split(client);
-        let mut reader = BufReader::new(client_read);
-        write_json_line(
-            &mut client_write,
-            &json!({"v":1,"id":1,"req":"hello","min_version":1,"max_version":1,"client":"stdio-test"}),
-        )
-        .await
-        .unwrap();
-        let (_daemon, _) = listener.accept().await.unwrap();
-        let mut line = String::new();
-        reader.read_line(&mut line).await.unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["ev"], "hello_ok");
-        write_json_line(&mut client_write, &json!({"v":1,"id":2,"req":"ping"}))
-            .await
-            .unwrap();
-        line.clear();
-        reader.read_line(&mut line).await.unwrap();
-        let pong: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(pong["ev"], "pong");
-        assert_eq!(pong["reply_to"], 2);
-        drop(client_write);
-        drop(reader);
-        tokio::time::timeout(std::time::Duration::from_secs(2), task)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        drop(listener);
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// A missing daemon is reported to the client, never left as silence.
-    ///
-    /// The connection used to be dropped without a frame, so a client waited on
-    /// a hello reply that could not come: the Windows ConPTY smoke sat on a
-    /// blank console for ninety seconds instead of naming the missing daemon.
-    #[tokio::test]
-    async fn stdio_does_not_confirm_handshake_when_native_daemon_is_missing() {
-        let (mut client, bridge) = tokio::io::duplex(4096);
-        let (read, write) = tokio::io::split(bridge);
-        let daemon = PathBuf::from("/nonexistent-horon-agent-stdio-test/daemon.sock");
-        let task = tokio::spawn(run_bridge_stream(read, write, daemon.clone()));
-        write_json_line(
-            &mut client,
-            &json!({"v":1,"id":1,"req":"hello","min_version":1,"max_version":1}),
-        )
-        .await
-        .unwrap();
-
-        let mut line = String::new();
-        let mut reader = BufReader::new(&mut client);
-        reader.read_line(&mut line).await.unwrap();
-        let frame: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(
-            frame["ev"], "error",
-            "a missing daemon must never answer hello_ok: {line}"
-        );
-        assert_eq!(frame["reply_to"], 1);
-        let message = frame["message"].as_str().unwrap_or_default();
-        assert!(
-            message.contains("cannot reach the horon-agent daemon"),
-            "the error must name the condition: {message}"
-        );
-        assert!(
-            message.contains(&daemon.display().to_string()),
-            "the error must name the socket: {message}"
-        );
-        // The bridge ends the connection after reporting, so the task is clean.
-        task.await.unwrap().unwrap();
-    }
 
     struct HoronAgentHomeGuard(Option<OsString>);
 

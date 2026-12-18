@@ -28,10 +28,10 @@ this file, this file wins.
   the same tagged commit (`vMAJOR.MINOR.PATCH`, or a `-PRERELEASE` tag such as
   `v0.2.0-alpha.1` for a GitHub prerelease), and `install-release` stages
   them into one `builds/versions/<version>/` directory that activates as a
-  unit. There is no separate TUI release or channel. The version strings
-  differ: `horon-agent --version` comes from the tag (`crates/build-meta`),
-  `horon-tui --version` from the `crates/tui` package version. The npm version is the tag
-  without its `v` (`packages/docs-site/reference/release/npm.mdx`).
+  unit. There is no separate TUI release or channel. Both `horon-agent
+  --version` and `horon-tui --version` report the tagged release from
+  `crates/build-meta`. The npm version is the tag without its `v`
+  (`packages/docs-site/reference/release/npm.mdx`).
 - **Terminology.** "Headless" names a mode, nothing else. Do not call the
   package, binary, engine or product "headless": say "the agent binary
   `horon-agent`" and "the TUI binary `horon-tui`". A session with no client
@@ -248,8 +248,9 @@ Boundaries, each with the gate that enforces it:
   `horon-agent-tui*` package, dev-dependencies included
   (`scripts/ci/check_headless_graph.py`).
 - `horon-tui` is a client: its only workspace dependencies are
-  `horon-agent-sdk` and the contract crate `horon-agent-tool-types`, never an
-  engine crate, and it grows no engine of its own
+  `horon-agent-sdk`, the contract crate `horon-agent-tool-types` and the leaf
+  metadata crate `horon-agent-build-meta`, never an engine crate, and it grows
+  no engine of its own
   (`crates/tui/Cargo.toml`, `packages/docs-site/reference/architecture/crates.mdx`; reviewed, no gate
   yet).
 - A `horon-agent-*-types` crate is a data contract. It never depends on the
@@ -738,8 +739,6 @@ change the script, not the block.
 - **Stale `Cargo.lock`.** It passes every job that does not pass `--locked` and
   fails the ones that do. `cargo metadata --locked --format-version 1` catches
   it locally.
-- **Version strings.** `horon-agent --version` and `horon-tui --version` print
-  different values for the same release; compare release tags, not strings.
 - **`headless` in a name.** `check_headless_graph.py`, `is_headless` and
   `spawn_mode = "headless"` are identifiers, not the product description.
 - **GitHub API budget.** `gh run watch` polls every 3 seconds by default and

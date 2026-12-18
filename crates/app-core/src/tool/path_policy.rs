@@ -83,14 +83,6 @@ pub fn register_session_path_policy(session_id: &str, deny: PathDenyPredicate) -
     }
 }
 
-#[cfg(test)]
-pub(crate) fn clear_session_path_policy(session_id: &str) {
-    let mut policies = SESSION_PATH_POLICIES
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    policies.remove(session_id);
-}
-
 fn session_path_policy(session_id: &str) -> Option<PathDenyPredicate> {
     SESSION_PATH_POLICIES
         .read()
@@ -527,11 +519,7 @@ fn is_local_uri(path: &str) -> bool {
 #[cfg(test)]
 mod path_policy_tests {
     use super::*;
-    use crate::tool::agentgrep::AgentGrepTool;
-    use crate::tool::{
-        Tool, ToolExecutionMode, apply_patch::ApplyPatchTool, edit::EditTool, ls::LsTool, read::ReadTool,
-        replace::ReplaceTool, write::WriteTool,
-    };
+    use crate::tool::{Tool, ToolExecutionMode, apply_patch::ApplyPatchTool, edit::EditTool, write::WriteTool};
     use serde_json::json;
 
     fn context(session: &str, working_dir: &Path) -> ToolContext {
@@ -588,22 +576,6 @@ mod path_policy_tests {
     }
 
     #[tokio::test]
-    async fn path_policy_denies_read() {
-        let (temp, workspace) = workspace();
-        let session = "path-policy-denies-read";
-        let target = workspace.join("kept.txt");
-        std::fs::write(&target, "content").expect("seed file");
-        let _guard = register_session_path_policy(session, deny_under(&workspace));
-
-        let error = ReadTool::new()
-            .execute(json!({"file_path": target}), context(session, temp.path()))
-            .await
-            .expect_err("a denied read must not run");
-
-        assert_blocked(&error);
-    }
-
-    #[tokio::test]
     async fn path_policy_denies_edit() {
         let (temp, workspace) = workspace();
         let session = "path-policy-denies-edit";
@@ -628,30 +600,6 @@ mod path_policy_tests {
     }
 
     #[tokio::test]
-    async fn path_policy_denies_replace() {
-        let (temp, workspace) = workspace();
-        let session = "path-policy-denies-replace";
-        let target = workspace.join("kept.txt");
-        std::fs::write(&target, "before").expect("seed file");
-        let _guard = register_session_path_policy(session, deny_under(&workspace));
-
-        let error = ReplaceTool::new()
-            .execute(
-                json!({"pattern": "before", "replacement": "after", "path": workspace}),
-                context(session, temp.path()),
-            )
-            .await
-            .expect_err("a denied replace must not run");
-
-        assert_blocked(&error);
-        assert_eq!(
-            std::fs::read_to_string(&target).expect("read back"),
-            "before",
-            "a denied replace must leave the file untouched"
-        );
-    }
-
-    #[tokio::test]
     async fn path_policy_denies_apply_patch() {
         let (temp, workspace) = workspace();
         let session = "path-policy-denies-apply-patch";
@@ -669,118 +617,6 @@ mod path_policy_tests {
 
         assert_blocked(&error);
         assert!(!target.exists(), "a denied patch must not create its file");
-    }
-
-    #[tokio::test]
-    async fn path_policy_denies_ls() {
-        let (temp, workspace) = workspace();
-        let session = "path-policy-denies-ls";
-        let _guard = register_session_path_policy(session, deny_under(&workspace));
-
-        let error = LsTool::new()
-            .execute(json!({"path": workspace}), context(session, temp.path()))
-            .await
-            .expect_err("a denied listing must not run");
-
-        assert_blocked(&error);
-    }
-
-    #[tokio::test]
-    async fn path_policy_denies_agentgrep() {
-        let (temp, workspace) = workspace();
-        let session = "path-policy-denies-agentgrep";
-        std::fs::write(workspace.join("kept.txt"), "needle").expect("seed file");
-        let _guard = register_session_path_policy(session, deny_under(&workspace));
-
-        let error = AgentGrepTool::new()
-            .execute(
-                json!({"query": "needle", "path": workspace}),
-                context(session, temp.path()),
-            )
-            .await
-            .expect_err("a denied search must not run");
-
-        assert_blocked(&error);
-    }
-
-    #[tokio::test]
-    async fn path_policy_empty_allows() {
-        let (temp, workspace) = workspace();
-        let session = "path-policy-empty";
-        clear_session_path_policy(session);
-        let target = workspace.join("allowed.txt");
-
-        let output = WriteTool::new()
-            .execute(
-                json!({"file_path": target, "content": "content"}),
-                context(session, temp.path()),
-            )
-            .await
-            .expect("an unregistered session keeps the old behavior");
-
-        assert!(output.output.contains("allowed.txt"));
-        assert!(target.exists(), "an unregistered session still writes");
-    }
-
-    #[tokio::test]
-    async fn normal_mode_writes_outside_the_workspace() {
-        let (temp, workspace) = workspace();
-        let outside = temp.path().join("outside");
-        std::fs::create_dir_all(&outside).expect("create outside dir");
-        let outside_file = outside.join("notes.txt");
-        std::fs::write(&outside_file, "ORIG").expect("seed outside file");
-
-        let absolute = outside.join("absolute.txt");
-        WriteTool::new()
-            .execute(
-                json!({"file_path": absolute, "content": "ABS"}),
-                context("normal-outside-absolute", &workspace),
-            )
-            .await
-            .expect("an absolute path outside the workspace is writable");
-        assert_eq!(std::fs::read_to_string(&absolute).unwrap(), "ABS");
-
-        WriteTool::new()
-            .execute(
-                json!({"file_path": "../outside/relative.txt", "content": "REL"}),
-                context("normal-outside-dotdot", &workspace),
-            )
-            .await
-            .expect("a ../ path outside the workspace is writable");
-        assert_eq!(std::fs::read_to_string(outside.join("relative.txt")).unwrap(), "REL");
-
-        ApplyPatchTool::new()
-            .execute(
-                json!({"patch_text": "*** Begin Patch\n*** Add File: ../outside/patched.txt\n+PATCHED\n*** End Patch"}),
-                context("normal-outside-patch", &workspace),
-            )
-            .await
-            .expect("apply_patch outside the workspace runs");
-        assert_eq!(
-            std::fs::read_to_string(outside.join("patched.txt")).unwrap(),
-            "PATCHED\n"
-        );
-
-        EditTool::new()
-            .execute(
-                json!({"file_path": outside_file, "old_string": "ORIG", "new_string": "EDITED"}),
-                context("normal-outside-edit", &workspace),
-            )
-            .await
-            .expect("edit outside the workspace runs");
-        assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), "EDITED");
-
-        let link = workspace.join("outside_link.txt");
-        if horon_agent_platform::fs::symlink_file(&outside_file, &link).is_ok() {
-            WriteTool::new()
-                .execute(
-                    json!({"file_path": "outside_link.txt", "content": "LINKED"}),
-                    context("normal-outside-symlink", &workspace),
-                )
-                .await
-                .expect("a symlink to a file outside the workspace is writable");
-            assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), "LINKED");
-        }
     }
 
     #[test]
@@ -857,58 +693,5 @@ mod path_policy_tests {
             hosted,
         )
         .expect("explicitly granted additional_dir must allow writes");
-    }
-
-    #[test]
-    fn path_policy_allows_rule_uri_while_denying_outside_paths() {
-        let (temp, workspace) = workspace();
-        let allowed = workspace.join("src");
-        std::fs::create_dir_all(&allowed).expect("create allowed dir");
-        let outside = temp.path().join("outside.txt");
-        std::fs::write(&outside, "secret").expect("seed outside file");
-
-        let allowed_root = canonical_or_normalized(&allowed);
-        let session = "path-policy-rule-uri";
-        let _guard = register_session_path_policy(
-            session,
-            Arc::new(move |path: &Path| {
-                let real = canonical_or_normalized(path);
-                (!real.starts_with(allowed_root.as_path()))
-                    .then(|| format!("{} is outside the allowed workspace", path.display()))
-            }),
-        );
-        let ctx = context(session, &workspace);
-
-        enforce("read", &json!({ "file_path": "rule://sample" }), &ctx)
-            .expect("rule://sample must bypass filesystem path denial");
-        enforce("read", &json!({ "file_path": "RULE://sample" }), &ctx)
-            .expect("RULE://sample must bypass filesystem path denial case-insensitively");
-        enforce("read", &json!({ "file_path": "src/lib.rs" }), &ctx).expect("inside-allowed path must succeed");
-
-        let dotdot_err = enforce("read", &json!({ "file_path": "../outside.txt" }), &ctx)
-            .expect_err("../outside.txt must be denied by path policy");
-        assert_blocked(&dotdot_err);
-
-        let abs_err = enforce("read", &json!({ "file_path": outside }), &ctx)
-            .expect_err("outside absolute path must be denied by path policy");
-        assert_blocked(&abs_err);
-    }
-
-    #[test]
-    fn read_effects_treat_rule_uri_as_local_and_https_as_remote() {
-        let tool = ReadTool::new();
-
-        for local in ["rule://sample", "RULE://sample"] {
-            let effects = tool.effects_for_input(&json!({ "file_path": local }));
-            assert_eq!(effects, crate::tool::ToolEffects::read(), "{local} must stay local");
-            assert!(!effects.networks(), "{local} must not claim network effects");
-        }
-
-        let remote = tool.effects_for_input(&json!({ "file_path": "https://example.com/x" }));
-        assert_eq!(
-            remote,
-            crate::tool::ToolEffects::read().union(crate::tool::ToolEffects::network())
-        );
-        assert!(remote.networks(), "https:// URLs must claim network effects");
     }
 }

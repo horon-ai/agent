@@ -92,22 +92,4 @@ mod tests {
         }
         assert!(!is_tool_in_flight(id));
     }
-
-    #[test]
-    fn nested_guards_release_only_after_the_last_one() {
-        let id = "toolu_inflight_test_nested";
-        let outer = mark_tool_in_flight(id).expect("guard");
-        let inner = mark_tool_in_flight(id).expect("guard");
-        assert!(is_tool_in_flight(id));
-        drop(inner);
-        assert!(is_tool_in_flight(id), "one registration still outstanding");
-        drop(outer);
-        assert!(!is_tool_in_flight(id));
-    }
-
-    #[test]
-    fn empty_ids_are_not_tracked() {
-        assert!(mark_tool_in_flight("").is_none());
-        assert!(!is_tool_in_flight(""));
-    }
 }

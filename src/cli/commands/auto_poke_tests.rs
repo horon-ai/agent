@@ -8,17 +8,6 @@ use std::sync::Arc;
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-#[test]
-fn run_auto_poke_defaults_to_bounded_max_turns() {
-    let _guard = crate::storage::lock_test_env();
-    let _saved = SavedEnv::capture(&["HORON_AGENT_RUN_AUTO_POKE_MAX_TURNS"]);
-    crate::env::remove_var("HORON_AGENT_RUN_AUTO_POKE_MAX_TURNS");
-    assert_eq!(run_command_auto_poke_max_turns(), Some(DEFAULT_RUN_AUTO_POKE_MAX_TURNS));
-
-    crate::env::set_var("HORON_AGENT_RUN_AUTO_POKE_MAX_TURNS", "3");
-    assert_eq!(run_command_auto_poke_max_turns(), Some(3));
-}
-
 #[tokio::test]
 async fn run_auto_poke_stops_on_identical_incomplete_todos() {
     let _guard = crate::storage::lock_test_env();

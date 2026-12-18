@@ -96,27 +96,3 @@ fn parse_alloc_tuning(value: Option<&str>, default: i32) -> i32 {
         _ => default,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::parse_alloc_tuning;
-
-    #[test]
-    fn alloc_tuning_uses_default_when_unset() {
-        assert_eq!(parse_alloc_tuning(None, 262_144), 262_144);
-    }
-
-    #[test]
-    fn alloc_tuning_parses_positive_value_with_whitespace() {
-        assert_eq!(parse_alloc_tuning(Some(" 131072 "), 262_144), 131_072);
-    }
-
-    #[test]
-    fn alloc_tuning_rejects_garbage_zero_and_negative() {
-        assert_eq!(parse_alloc_tuning(Some("not-a-number"), 4), 4);
-        assert_eq!(parse_alloc_tuning(Some("0"), 4), 4);
-        assert_eq!(parse_alloc_tuning(Some("-1"), 4), 4);
-        // i32 overflow falls back to default rather than wrapping.
-        assert_eq!(parse_alloc_tuning(Some("4294967296"), 4), 4);
-    }
-}

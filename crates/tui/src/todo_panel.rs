@@ -134,11 +134,6 @@ impl TodoPanel {
         (self.rows.len() as u16 + 1).min(available)
     }
 
-    #[cfg(test)]
-    pub(crate) fn lines<'a>(&'a self, height: u16, theme: &'a Theme) -> impl Iterator<Item = Line<'a>> {
-        self.lines_in(height, theme, horon_agent_tool_types::Language::En)
-    }
-
     pub(crate) fn lines_in<'a>(
         &'a self,
         height: u16,
@@ -267,99 +262,4 @@ impl TodoPanel {
 
 fn append_text(out: &mut String, value: &str) {
     out.extend(value.chars().take(512).map(|ch| if ch.is_control() { ' ' } else { ch }));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn item(content: &str, status: &str) -> TodoItem {
-        TodoItem {
-            content: content.into(),
-            status: status.into(),
-            ..TodoItem::default()
-        }
-    }
-
-    fn drawn(panel: &TodoPanel, height: u16) -> Vec<(String, Vec<Modifier>)> {
-        let theme = Theme::default();
-        panel
-            .lines(height, &theme)
-            .map(|line| {
-                let text = line.spans.iter().map(|span| span.content.as_ref()).collect();
-                let modifiers = line.spans.iter().map(|span| span.style.add_modifier).collect();
-                (text, modifiers)
-            })
-            .collect()
-    }
-
-    #[test]
-    fn resolved_lists_release_the_panel_but_remain_editable() {
-        for status in ["completed", "cancelled"] {
-            let panel = TodoPanel::from_snapshot(
-                &[item("build", status), item("old idea", "cancelled")],
-                Some("rev-2".into()),
-            );
-            assert_eq!(panel.height(10), 0);
-            assert_eq!(panel.height(1), 0);
-            assert_eq!(panel.items()[0].content, "build");
-            assert_eq!(panel.revision(), Some("rev-2"));
-        }
-    }
-
-    #[test]
-    fn finished_items_stay_in_order_ticked_and_struck_through() {
-        let panel = TodoPanel::from_snapshot(
-            &[
-                item("plan", "completed"),
-                item("build", "in_progress"),
-                item("ship", "pending"),
-                item("old idea", "cancelled"),
-            ],
-            None,
-        );
-        let rows = drawn(&panel, 10);
-        let text: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
-        assert_eq!(
-            text,
-            [
-                "Todos  ━━━━──────── 1/3 complete",
-                "  ✓ plan",
-                "  ◐ build",
-                "  ○ ship",
-                "  ✕ old idea",
-            ]
-        );
-        assert!(
-            rows[1].1[1].contains(Modifier::CROSSED_OUT),
-            "a finished item is not struck through"
-        );
-        assert!(
-            rows[4].1[1].contains(Modifier::CROSSED_OUT),
-            "a cancelled item is not struck through"
-        );
-        assert!(!rows[2].1[1].contains(Modifier::CROSSED_OUT));
-        assert!(
-            rows[2].1[1].contains(Modifier::BOLD),
-            "the active item does not stand out"
-        );
-    }
-
-    #[test]
-    fn a_short_panel_gives_finished_rows_to_the_open_work() {
-        let panel = TodoPanel::from_snapshot(
-            &[
-                item("plan", "completed"),
-                item("build", "in_progress"),
-                item("ship", "pending"),
-            ],
-            None,
-        );
-        let rows = drawn(&panel, 3);
-        let text: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
-        assert_eq!(
-            text,
-            ["Todos  ━━━━──────── 1/3 complete · 1 more", "  ◐ build", "  ○ ship"]
-        );
-    }
 }

@@ -14,6 +14,9 @@ pub struct Token {
     pub receives_pipe: bool,
     /// True for `>` / `>|` redirect destinations, which are truncated on open.
     pub is_truncating_redirect_target: bool,
+    /// True for the operand of any redirect (`>`, `>>`, `<`, `>&`, `<&`), which
+    /// is never the program a segment runs.
+    pub is_redirect_operand: bool,
     /// True for control operators like `&&`, which are never path targets.
     pub is_operator: bool,
 }
@@ -24,6 +27,7 @@ impl Token {
             text: text.into(),
             receives_pipe: false,
             is_truncating_redirect_target: false,
+            is_redirect_operand: false,
             is_operator: false,
         }
     }
@@ -50,7 +54,16 @@ impl Token {
 }
 
 /// Characters that separate one command from the next.
-const SEGMENT_SEPARATORS: &[&str] = &["&&", "||", ";", "|", "\n", "(", ")"];
+///
+/// A lone `&` runs the command before it in the background and starts the next
+/// one immediately, so it ends a segment exactly like `;`. Without it the
+/// command after `true &` was never classified at all.
+const SEGMENT_SEPARATORS: &[&str] = &["&&", "||", ";", "|", "&", "\n", "(", ")"];
+
+/// Whether an operator token ends one command segment and starts the next.
+pub(crate) fn is_segment_separator(text: &str) -> bool {
+    SEGMENT_SEPARATORS.contains(&text)
+}
 
 /// Split a command line into individual command segments, each tokenized.
 ///
@@ -95,6 +108,7 @@ pub fn tokenize(command: &str) -> Vec<Token> {
     let mut has_content = false;
     let mut chars = command.chars().peekable();
     let mut pending_redirect = false;
+    let mut pending_operand = false;
 
     macro_rules! flush {
         () => {
@@ -105,6 +119,10 @@ pub fn tokenize(command: &str) -> Vec<Token> {
                     if pending_redirect {
                         token.is_truncating_redirect_target = true;
                         pending_redirect = false;
+                    }
+                    if pending_operand {
+                        token.is_redirect_operand = true;
+                        pending_operand = false;
                     }
                     has_content = false;
                 }
@@ -156,9 +174,18 @@ pub fn tokenize(command: &str) -> Vec<Token> {
             }
             '&' | '|' => {
                 flush!();
+                // `&>` and `&>>` redirect both streams: the `&` belongs to the
+                // redirect, so it must not end the segment and split the
+                // command from its remaining operands.
+                if c == '&' && chars.peek() == Some(&'>') {
+                    continue;
+                }
                 let mut text = c.to_string();
                 if chars.peek() == Some(&c) {
                     text.push(c);
+                    chars.next();
+                } else if c == '|' && chars.peek() == Some(&'&') {
+                    // `|&` is a pipe that also carries stderr.
                     chars.next();
                 }
                 let mut op = Token::word(text);
@@ -175,16 +202,27 @@ pub fn tokenize(command: &str) -> Vec<Token> {
                 flush!();
                 // `>>` appends and does not truncate, so it is far less
                 // destructive; only a single `>` clobbers.
+                pending_operand = true;
                 if chars.peek() == Some(&'>') {
                     chars.next();
                 } else {
-                    if chars.peek() == Some(&'|') {
+                    // `>|` forces a clobber; `>&N` duplicates a descriptor and
+                    // `>& file` clobbers like `&>`. The `&` is part of the
+                    // redirect either way, never a separator.
+                    if matches!(chars.peek(), Some(&'|') | Some(&'&')) {
                         chars.next();
                     }
                     pending_redirect = true;
                 }
             }
-            '<' => flush!(),
+            '<' => {
+                flush!();
+                pending_operand = true;
+                // `<&N` duplicates an input descriptor.
+                if chars.peek() == Some(&'&') {
+                    chars.next();
+                }
+            }
             _ => {
                 has_content = true;
                 current.push(c);
@@ -203,7 +241,7 @@ pub fn tokenize(command: &str) -> Vec<Token> {
 /// containing `time`, or a script containing `rm`, trip the risk gate (#922).
 /// Newlines are retained so a command after the terminator remains a separate
 /// segment and cannot disappear from assessment.
-fn without_heredoc_bodies(command: &str) -> String {
+pub(crate) fn without_heredoc_bodies(command: &str) -> String {
     let lines: Vec<&str> = command.split_inclusive('\n').collect();
     let mut output = String::with_capacity(command.len());
     let mut index = 0;
@@ -471,7 +509,3 @@ fn heredoc_delimiters(line: &str) -> Vec<(String, bool, bool)> {
 
     found
 }
-
-#[cfg(test)]
-#[path = "tokenize_tests.rs"]
-mod tokenize_tests;

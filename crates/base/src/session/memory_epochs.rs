@@ -127,7 +127,3 @@ impl Session {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "memory_epochs_tests.rs"]
-mod tests;

@@ -98,7 +98,7 @@ magpie horon <provider/model>
 
 Picking a model writes a `magpie-plugin` profile (`openai-compatible`, the gateway's `/v1`, Horon's own gateway key, `session_header = "x-session-affinity"`, every model magpie offers) and makes it `default_provider`. A hand-written `[providers.magpie]` stays as it is. Switching it off restores the previous provider and main model. magpie's Library reaches Horon through `~/.horon/RULES.md`, `~/.horon/mcp.json` and `~/.horon/skills`.
 
-For a [built-in subagent](swarm.md#subagent-model-and-effort), enter a model ID from `magpie models horon` in Agents → Horon → Settings or run `magpie horon subagent-scout <provider/model>`. This requires `horon agents set` support. The override stays in `[subagents.scout] model` after disconnect. Clear the field or run `magpie horon subagent-scout default` to remove it. Start a new session to use the change.
+For a [built-in subagent](swarm.md#subagent-model-and-effort), enter a model ID from `magpie models horon` in Agents → Horon → Settings or run `magpie horon subagent-scout <provider/model>`; set its reasoning level with `magpie horon subagent-scout-effort <none|minimal|low|medium|high|xhigh|max|inherit>`. This requires `horon agents set` support. The overrides stay in `[subagents.scout] model` and `effort` after disconnect. Clear a field or run `magpie horon subagent-scout default` (or `subagent-scout-effort default`) to remove it. Start a new session to use the change.
 
 ## Built-in profiles
 

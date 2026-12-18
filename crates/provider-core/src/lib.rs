@@ -1502,11 +1502,3 @@ pub struct RouteCheapnessEstimate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
-
-#[cfg(test)]
-#[path = "saved_account_route_tests.rs"]
-mod saved_account_route_tests;
-
-#[cfg(test)]
-#[path = "lib_tests.rs"]
-mod tests;

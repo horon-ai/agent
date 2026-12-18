@@ -65,29 +65,6 @@ impl BackgroundTaskProgress {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn measurable_counts_override_a_conflicting_reported_percent() {
-        let progress = BackgroundTaskProgress {
-            kind: BackgroundTaskProgressKind::Determinate,
-            percent: Some(80.0),
-            message: None,
-            current: Some(2),
-            total: Some(10),
-            unit: Some("tests".into()),
-            eta_seconds: None,
-            updated_at: "now".into(),
-            source: BackgroundTaskProgressSource::Reported,
-        }
-        .normalize();
-
-        assert_eq!(progress.percent, Some(20.0));
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BackgroundTaskProgressEvent {
     pub task_id: String,

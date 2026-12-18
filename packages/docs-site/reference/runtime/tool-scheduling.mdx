@@ -353,11 +353,12 @@ results, records the notice, and ends the turn (`turn_loops.rs:424`
 - A different signature after a refusal. Neither refused nor stopped
   (`loop_guard_tests.rs:54` `a_different_signature_after_a_refusal_does_not_stop`).
 
-The negative cases are pinned by tests: `paginated_reads_of_one_file_are_clean`,
+The negative cases are pinned by tests:
 `paginating_one_file_in_repeating_pages_is_clean`,
-`alternating_reads_of_two_files_are_clean`, `reads_of_distinct_paths_are_clean`
+`changed_arguments_against_one_target_are_clean`,
+`alternating_two_targets_fires_for_ls_but_stays_clean_for_read`
 (`crates/app-core/src/agent/loop_guard_tests.rs:129`
-`paginated_reads_of_one_file_are_clean`).
+`paginating_one_file_in_repeating_pages_is_clean`).
 
 ## Toggles
 
@@ -478,18 +479,18 @@ call has returned, so no lock in this process can order them.
 
 | Area | Test file and pinning tests |
 | --- | --- |
-| grouping around `Ordered` calls | `crates/app-core/src/agent/tool_round_tests.rs` (`grouping_splits_concurrent_runs_around_ordered_calls`, `an_unclassified_call_is_treated_as_ordered`, `write_effect_closes_the_open_group`) |
-| the 10 and 4 caps | `tool_round_tests.rs` (`grouping_caps_a_concurrent_run_at_ten_members`, `grouping_caps_network_calls_at_four_members`, `a_mixed_group_never_carries_more_than_four_network_members`, `network_effect_limits_a_group_without_a_name_list`, `read_and_network_share_a_group_until_the_network_cap`, `the_network_cap_counts_aliased_network_names`) |
+| grouping around `Ordered` calls | `crates/app-core/src/agent/tool_round_tests.rs` (`grouping_splits_concurrent_runs_around_ordered_calls`, `an_unclassified_call_is_treated_as_ordered`) |
+| the 10 and 4 caps | `tool_round_tests.rs` (`grouping_caps_a_concurrent_run_at_ten_members`, `grouping_caps_network_calls_at_four_members`, `read_and_network_share_a_group_until_the_network_cap`, `the_network_cap_counts_aliased_network_names`) |
 | effect resolution and unknown names | `tool_round_tests.rs` (`unknown_tool_effect_is_a_barrier`, `plan_round_reads_the_effects_of_each_call_from_its_input`) |
 | ordered results, panic isolation, cancellation | `tool_round_tests.rs` |
 | the round-owned budget | `crates/app-core/src/agent/round_budget_tests.rs` (`the_counter_survives_a_group_boundary`, `first_output_is_admitted_and_the_second_that_crosses_is_refused`) |
 | the ladder and its boundaries | `crates/app-core/src/agent/loop_guard_tests.rs` (`identical_run_warns_refuses_then_stops`, `a_different_signature_after_a_refusal_does_not_stop`) |
-| a run is one tool with one input | `loop_guard_tests.rs` (`alternating_tools_on_one_path_never_warn`, `one_tools_refusal_does_not_stop_another_tool`, `polls_before_a_repeated_read_do_not_soften_it`, `reset_clears_the_poll_ladder`) |
+| a run is one tool with one input | `loop_guard_tests.rs` (`alternating_tools_on_one_path_never_warn`, `one_tools_refusal_does_not_stop_another_tool`, `polls_before_a_repeated_read_do_not_soften_it`, `the_polling_cap_clears_at_the_turn_boundary`) |
 | polls keep running and changing calls do not | `loop_guard_tests.rs` (`identical_bg_polls_warn_once_and_never_refuse_or_stop`, `every_polling_bg_action_keeps_running`, `identical_output_readers_keep_running`, `identical_status_style_mcp_calls_keep_running`, `a_native_mcp_status_call_keeps_running`, `a_mutating_bg_action_keeps_the_full_ladder`, `a_non_status_mcp_tool_keeps_the_full_ladder`, `a_cycle_of_polls_warns_once_and_keeps_running`, `a_cycle_with_a_non_poll_member_still_escalates`) |
 | the polling cap that bounds waiting | `loop_guard_tests.rs` (`consecutive_polls_are_capped_and_the_cap_ends_the_turn`, `the_polling_cap_counts_polls_whose_input_changes`) |
 | the cycle ladder, its clearing, and per-turn initialization | `loop_guard_tests.rs` (`repeating_cycle_warns_then_refuses_then_stops`, `changing_one_step_of_a_refused_cycle_is_allowed`, `cycle_ladder_is_cleared_by_reset`) |
 | serialization of waiting hooks, transformer included | `crates/app-core/src/tool/hook_serialization_tests.rs` (`concurrent_reads_serialize_post_tool_feedback_hooks`, `concurrent_reads_serialize_the_input_transform_hook`, `post_tool_observer_stays_detached`) |
-| `intent` normalization, pagination and A/B negative cases, window eviction | `loop_guard_tests.rs` (`intent_does_not_change_the_signature`, `paginated_reads_of_one_file_are_clean`, `paginating_one_file_in_repeating_pages_is_clean`, `alternating_reads_of_two_files_are_clean`, `reads_of_distinct_paths_are_clean`, `window_evicts_and_caps_the_reported_count`) |
+| `intent` normalization, pagination and A/B negative cases, window eviction | `loop_guard_tests.rs` (`intent_does_not_change_the_signature`, `paginating_one_file_in_repeating_pages_is_clean`, `changed_arguments_against_one_target_are_clean`, `alternating_two_targets_fires_for_ls_but_stays_clean_for_read`, `window_evicts_and_caps_the_reported_count`) |
 | a non-streaming round through real agent state | `crates/app-core/src/agent/turn_loops_round_tests.rs` |
 | both toggles, defaults and parsing | `crates/base/src/config_tests.rs:391` `parallel_tools_and_loop_guard_feature_defaults_and_parse` |
 | the shared registry clone used for tool execution | `crates/app-core/src/tool/compaction_sharing_tests.rs`, `crates/app-core/src/agent/streaming_clone_compaction_tests.rs` |

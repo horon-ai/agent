@@ -92,16 +92,6 @@ fn discover_project_dirs() -> Result<Vec<PathBuf>> {
     Ok(project_dirs)
 }
 
-/// Discover all Claude Code projects and their sessions-index.json files.
-#[cfg(test)]
-fn discover_projects() -> Result<Vec<PathBuf>> {
-    Ok(discover_project_dirs()?
-        .into_iter()
-        .map(|dir| dir.join("sessions-index.json"))
-        .filter(|path| path.exists())
-        .collect())
-}
-
 fn load_claude_code_entries(path: &Path) -> Result<Vec<ClaudeCodeEntry>> {
     read_claude_entries(path, |_| {})
 }
@@ -1271,8 +1261,6 @@ pub fn import_cursor_session_from_path(session_path: &Path, session_id_hint: Opt
 
 mod refresh;
 mod takeover;
-#[cfg(test)]
-pub(crate) use takeover::remove_prepared_takeover_session;
 pub use takeover::take_over_live_claude_session;
 mod text;
 mod transcript;
@@ -1284,10 +1272,6 @@ pub use transcript::{
 #[cfg(test)]
 #[path = "import_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "import_refresh_tests.rs"]
-mod refresh_tests;
 
 #[cfg(test)]
 #[path = "import_takeover_tests.rs"]

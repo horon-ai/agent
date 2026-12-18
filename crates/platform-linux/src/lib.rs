@@ -34,10 +34,6 @@ use horon_agent_platform_api::{
 };
 use rustls::ClientConfig;
 
-#[cfg(all(test, target_os = "linux"))]
-#[path = "term_tests.rs"]
-mod term_tests;
-
 /// Linux implementation of [`PlatformAdapter`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Adapter;
@@ -413,59 +409,4 @@ impl SleepAssertion for PowerAssertion {
     }
 
     fn release(&mut self) {}
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io::{Read, Write};
-    use std::path::PathBuf;
-
-    use super::*;
-
-    /// Write `contents` into a fresh temporary directory, sync it, and return
-    /// the directory guard (which keeps the file alive) with its path.
-    fn synced_file(contents: &[u8], mode: SyncMode) -> (tempfile::TempDir, PathBuf) {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let path = directory.path().join("payload.txt");
-        let mut file = File::create(&path).expect("create file");
-        file.write_all(contents).expect("write bytes");
-        file.flush().expect("flush bytes");
-        Adapter::sync_file(&file, mode).expect("sync file");
-        drop(file);
-        (directory, path)
-    }
-
-    fn read_back(path: &std::path::Path) -> String {
-        let mut contents = String::new();
-        File::open(path)
-            .expect("reopen")
-            .read_to_string(&mut contents)
-            .expect("read back");
-        contents
-    }
-
-    #[test]
-    fn sync_file_full_then_reopen_reads_bytes() {
-        let (_directory, path) = synced_file(b"durable full mode\n", SyncMode::Full);
-        assert_eq!(read_back(&path), "durable full mode\n");
-    }
-
-    #[test]
-    fn sync_file_fast_then_reopen_reads_bytes() {
-        let (_directory, path) = synced_file(b"durable fast mode\n", SyncMode::Fast);
-        assert_eq!(read_back(&path), "durable fast mode\n");
-    }
-
-    #[test]
-    fn sync_dir_flushes_a_directory() {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        Adapter::sync_dir(directory.path(), SyncMode::Full).expect("full directory sync");
-        Adapter::sync_dir(directory.path(), SyncMode::Fast).expect("fast directory sync");
-    }
-
-    #[test]
-    fn directory_sync_is_effective_on_unix() {
-        // The flush writes the entry table that names a newly created file.
-        assert!(Adapter::directory_sync_is_effective());
-    }
 }

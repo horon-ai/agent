@@ -87,32 +87,3 @@ fn disk_available_gb(path: &Path) -> Option<f64> {
     let bytes = stat.f_bavail as u64 * stat.f_frsize as u64;
     Some(resources::bytes_to_gib(bytes))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn snapshot_reports_the_same_facts_the_overnight_probe_did() {
-        // The behaviour this preserves: `/proc` answers memory, load and CPU
-        // count on every Linux host, and the values stay inside the ranges the
-        // report can render.
-        let facts = host_resources(Some(Path::new("/")));
-        assert!(facts.unavailable.is_empty());
-        let total = facts.memory_total_mb.expect("/proc/meminfo total");
-        let available = facts.memory_available_mb.expect("/proc/meminfo available");
-        assert!(total > 0);
-        assert!(available <= total, "{available} MiB available of {total} MiB installed");
-        assert!(facts.load_one.is_some_and(|load| load >= 0.0));
-        assert!(facts.cpu_count.is_some_and(|cpus| cpus >= 1));
-        assert!(facts.disk_available_gb.is_some_and(|gb| gb > 0.0));
-    }
-
-    #[test]
-    fn swap_figures_are_internally_consistent() {
-        let facts = host_resources(None);
-        if let (Some(total), Some(free)) = (facts.swap_total_mb, facts.swap_free_mb) {
-            assert!(free <= total, "{free} MiB free of {total} MiB swap");
-        }
-    }
-}

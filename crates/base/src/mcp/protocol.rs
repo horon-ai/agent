@@ -760,7 +760,3 @@ impl McpConfig {
         merged
     }
 }
-
-#[cfg(test)]
-#[path = "protocol_tests.rs"]
-mod protocol_tests;

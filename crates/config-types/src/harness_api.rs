@@ -22,7 +22,3 @@ pub struct HarnessApiConfig {
     /// token would travel in cleartext otherwise.
     pub insecure_behind_proxy: bool,
 }
-
-#[cfg(test)]
-#[path = "harness_api_tests.rs"]
-mod tests;

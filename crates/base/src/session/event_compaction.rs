@@ -278,7 +278,7 @@ impl Session {
         )
         .seal()?;
         originals.push(event.envelope().clone());
-        store::EventGraph::with_blobs(&event.envelope().session_id, &originals, |record| {
+        let checked = store::EventGraph::with_blobs(&event.envelope().session_id, &originals, |record| {
             if record.event_id == event.envelope().event_id
                 && let Some(bytes) = event.blob()
             {
@@ -296,8 +296,24 @@ impl Session {
                 .as_ref()
                 .ok_or_else(|| store::StoreError::unknown_session("blob missing"))?;
             Ok(std::fs::read(paths.blob_file(&record.session_id, &reference.sha256)?)?)
-        })?
-        .replay(Some(&event.envelope().event_id))?;
+        })
+        .and_then(|graph| graph.replay(Some(&event.envelope().event_id)));
+        match checked {
+            Ok(_) => {}
+            // The boundary record is derived and rebuildable; the messages in
+            // this save are originals. A boundary the store refuses (tool result
+            // aging revised a message this compaction covers) is left out so
+            // the originals still commit, and the summary stays in the
+            // auxiliary record as an inert copy.
+            Err(error) if error.code == store::StoreErrorCode::InvalidBoundary => {
+                crate::logging::warn(&format!(
+                    "Compaction boundary for session {} not recorded; messages saved without it: {error}",
+                    self.id
+                ));
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+        }
         events.push(event);
         Ok(())
     }

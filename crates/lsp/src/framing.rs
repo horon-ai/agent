@@ -26,15 +26,6 @@ pub(crate) fn encode_json(message: &serde_json::Value) -> Vec<u8> {
     finish_frame(frame)
 }
 
-/// Wrap one JSON body in a base-protocol frame.
-#[cfg(test)]
-pub fn encode(body: &[u8]) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(HEADER_RESERVE + body.len());
-    frame.resize(HEADER_RESERVE, 0);
-    frame.extend_from_slice(body);
-    finish_frame(frame)
-}
-
 fn finish_frame(mut frame: Vec<u8>) -> Vec<u8> {
     let body_len = frame.len() - HEADER_RESERVE;
     frame[HEADER_RESERVE - 4..HEADER_RESERVE].copy_from_slice(b"\r\n\r\n");
@@ -132,7 +123,3 @@ async fn read_line_limited<R: AsyncBufRead + Unpin>(reader: &mut R, max: usize) 
 fn malformed(message: &str) -> Error {
     Error::new(ErrorKind::InvalidData, message.to_string())
 }
-
-#[cfg(test)]
-#[path = "framing_tests.rs"]
-mod tests;

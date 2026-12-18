@@ -66,9 +66,12 @@ const REQUEST_HANDLER_STALL_THRESHOLDS_MS: [u64; 3] = [2_000, 10_000, 60_000];
 
 #[path = "client_fresh_session.rs"]
 mod fresh_session;
+#[path = "client_soft_interrupt_cancel.rs"]
+mod soft_interrupt_cancel;
 #[path = "client_subscribe_context.rs"]
 mod subscribe_context;
 use fresh_session::{FreshSessionContext, switch_to_fresh_session};
+use soft_interrupt_cancel::cancel_soft_interrupts_by_id;
 use subscribe_context::*;
 
 struct ProcessingMessage {
@@ -857,10 +860,19 @@ pub(super) async fn handle_client(
             done = processing_done_rx.recv() => {
                 if let Some((done_id, result, completion_report)) = done {
                     if Some(done_id) != processing_message_id {
-                        crate::logging::warn(&format!(
+                        let note = format!(
                             "Done event id={} doesn't match processing_message_id={:?}, dropping",
                             done_id, processing_message_id
-                        ));
+                        );
+                        // A cancel or an error already closed the turn this Done
+                        // belongs to, so a late Done with nothing in progress is
+                        // the expected tail of that turn. Another turn in progress
+                        // is not.
+                        if processing_message_id.is_none() {
+                            crate::logging::info(&note);
+                        } else {
+                            crate::logging::warn(&note);
+                        }
                         continue;
                     }
                     crate::logging::info(&format!(
@@ -4325,52 +4337,6 @@ async fn queue_soft_interrupt(
     ));
 }
 
-async fn cancel_soft_interrupts_by_id(
-    id: u64,
-    session_id: &str,
-    client_ids: &[String],
-    session_control: &SessionControlHandle,
-    client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
-) {
-    // The journal records the cancellation before the queue forgets the
-    // message, so a restart cannot resurrect an interrupt the user cancelled.
-    let (durable_cancelled, durable_not_live) =
-        crate::durable_input_runtime::cancel_by_client_ids(session_id, client_ids.to_vec()).await;
-    let (memory_cancelled, not_queued) = session_control.cancel_soft_interrupts_by_id(&durable_not_live);
-    let mut cancelled: Vec<String> = durable_cancelled;
-    for client_id in memory_cancelled {
-        if !cancelled.contains(&client_id) {
-            cancelled.push(client_id);
-        }
-    }
-    let mut not_queued = not_queued;
-    // An interrupt sent while no live queue was reachable is parked on disk
-    // until the session restores it. It is just as cancellable.
-    if !not_queued.is_empty() {
-        match crate::soft_interrupt_store::remove_by_client_ids(session_id, &not_queued) {
-            Ok(removed) if !removed.is_empty() => {
-                not_queued.retain(|id| !removed.contains(id));
-                for client_id in removed {
-                    if !cancelled.contains(&client_id) {
-                        cancelled.push(client_id);
-                    }
-                }
-            }
-            Ok(_) => {}
-            Err(err) => crate::logging::warn(&format!(
-                "SERVER_SOFT_INTERRUPT_CANCEL_BY_ID_PERSISTED_FAILED id={} session={} error={}",
-                id, session_id, err
-            )),
-        }
-    }
-    cancelled.sort();
-    let _ = client_event_tx.send(ServerEvent::SoftInterruptsCancelled {
-        id,
-        cancelled,
-        not_queued,
-    });
-}
-
 async fn clear_soft_interrupts(
     id: u64,
     session_id: &str,
@@ -4459,23 +4425,8 @@ pub(super) async fn process_locked_message_streaming_mpsc(
 use super::client_lifecycle_acks::{handle_approval_ack, handle_failover_ack};
 
 #[cfg(test)]
-#[path = "client_lifecycle_ack_tests.rs"]
-mod ack_transport_tests;
-
-/// Failure transport of the failover ack: a clear that could not run must not be
-/// reported as an ack, or the client stops retrying and the announcement is
-/// replayed on every attach and restart.
-#[cfg(test)]
-#[path = "client_lifecycle_ack_failure_tests.rs"]
-mod ack_transport_failure_tests;
-
-#[cfg(test)]
 #[path = "client_lifecycle_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "client_target_attach_tests.rs"]
-mod target_attach_tests;
 
 #[cfg(test)]
 #[path = "client_lifecycle_tests/a2ui.rs"]

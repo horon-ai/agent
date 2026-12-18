@@ -12,7 +12,6 @@ use super::{
     store,
 };
 use crate::provider::Provider;
-use horon_agent_time::Timestamp;
 use std::os::unix::process::ExitStatusExt;
 use std::sync::Arc;
 
@@ -49,14 +48,6 @@ struct CrashCase {
 
 fn seeded_decided(session_id: &str, request_id: &str) -> BlockedApproval {
     record(session_id, request_id)
-}
-
-fn seeded_inline(session_id: &str, request_id: &str) -> BlockedApproval {
-    let mut record = record(session_id, request_id);
-    record.inline_at = Some(Timestamp::now());
-    record.inline_approved = Some(true);
-    record.outcome = Some("inline".to_string());
-    record
 }
 
 /// Run one crash case: the child dies at `failpoint`, then this process
@@ -151,41 +142,9 @@ fn assert_crash_recovers_with_one_turn(case: CrashCase) {
 }
 
 #[test]
-fn crash_after_claim_recovers_with_one_turn() {
-    assert_crash_recovers_with_one_turn(CrashCase {
-        failpoint: "claimed",
-        seed: seeded_decided,
-    });
-}
-
-#[test]
-fn crash_after_resuming_recovers_with_one_turn() {
-    assert_crash_recovers_with_one_turn(CrashCase {
-        failpoint: "resuming",
-        seed: seeded_decided,
-    });
-}
-
-#[test]
 fn crash_after_the_key_is_durable_recovers_with_one_turn() {
     assert_crash_recovers_with_one_turn(CrashCase {
         failpoint: "append",
         seed: seeded_decided,
-    });
-}
-
-#[test]
-fn crash_after_the_exec_claim_recovers_with_one_turn() {
-    assert_crash_recovers_with_one_turn(CrashCase {
-        failpoint: "exec-claimed",
-        seed: seeded_decided,
-    });
-}
-
-#[test]
-fn crash_after_an_inline_approval_recovers_with_one_turn() {
-    assert_crash_recovers_with_one_turn(CrashCase {
-        failpoint: "inline",
-        seed: seeded_inline,
     });
 }

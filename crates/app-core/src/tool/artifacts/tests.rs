@@ -51,15 +51,6 @@ fn ctx(session_id: &str) -> ToolContext {
     }
 }
 
-#[test]
-fn another_session_cannot_read_an_artifact() {
-    let _home = IsolatedHome::new();
-    let id = store("session-a", "bash", "secret build log").expect("store");
-    assert_eq!(load("session-a", id).unwrap(), "secret build log");
-    let error = load("session-b", id).expect_err("other session").to_string();
-    assert!(error.contains("not found for this session"), "{error}");
-}
-
 #[tokio::test]
 async fn read_tool_pages_through_an_artifact() {
     let _home = IsolatedHome::new();

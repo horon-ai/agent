@@ -534,16 +534,6 @@ impl LiveVoice {
         self.pending_send = None;
     }
 
-    /// Inject a custom adapter implementation (used by tests and embedded hosts).
-    #[cfg(test)]
-    pub(crate) fn set_adapter(&mut self, adapter: Box<dyn LiveVoiceAdapter>) {
-        if let Some(mut old) = self.adapter.take() {
-            old.shutdown();
-        }
-        self.adapter = Some(adapter);
-        self.custom_adapter = true;
-    }
-
     /// Refresh configuration from the layered TUI settings snapshot.
     pub(crate) fn apply_settings(&mut self, settings: &Settings) {
         self.config = LiveVoiceConfig::from_settings(settings);
@@ -573,21 +563,6 @@ impl LiveVoice {
 
     pub(crate) fn phase(&self) -> LivePhase {
         self.phase
-    }
-
-    #[cfg(test)]
-    pub(crate) fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    #[cfg(test)]
-    pub(crate) fn active_capture_id(&self) -> Option<u64> {
-        self.active_capture_id
-    }
-
-    #[cfg(test)]
-    pub(crate) fn dropped_stale(&self) -> u64 {
-        self.dropped_stale
     }
 
     /// Start the live audio session if consent and valid configuration are present.

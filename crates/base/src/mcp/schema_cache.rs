@@ -247,7 +247,3 @@ fn tool_defs_equal(a: &[McpToolDef], b: &[McpToolDef]) -> bool {
     b_keys.sort();
     a_keys == b_keys
 }
-
-#[cfg(test)]
-#[path = "schema_cache_tests.rs"]
-mod schema_cache_tests;

@@ -99,7 +99,7 @@ pub fn expand(raw: &str, ctx: &RiskContext) -> PathBuf {
 
 /// Expand only complete, known leading variables. Prefix lookalikes such as
 /// `$HOME_BACKUP` and shell parameter operators remain unresolved.
-fn expand_known_prefix(raw: &str, ctx: &RiskContext) -> String {
+pub(crate) fn expand_known_prefix(raw: &str, ctx: &RiskContext) -> String {
     for (name, value) in [("HOME", &ctx.home_dir), ("HORON_AGENT_SCRATCH_DIR", &ctx.scratch_dir)] {
         let Some(value) = value else { continue };
         for prefix in [format!("${name}"), format!("${{{name}}}")] {

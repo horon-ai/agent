@@ -544,7 +544,3 @@ fn goal_memory_content(goal: &Goal) -> String {
     }
     out
 }
-
-#[cfg(test)]
-#[path = "goal_tests.rs"]
-mod goal_tests;

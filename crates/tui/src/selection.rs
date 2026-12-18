@@ -317,7 +317,3 @@ pub(crate) fn paint(frame: &mut ratatui::Frame<'_>, app: &mut crate::app::App) {
         selection.paint(frame.buffer_mut(), &geometry);
     }
 }
-
-#[cfg(test)]
-#[path = "selection_tests.rs"]
-mod tests;

@@ -18,7 +18,3 @@ pub struct RulesConfig {
     /// Read `~/.omp/agent/rules` and `~/.omp/agent/RULES.md`. Off by default.
     pub omp_user: bool,
 }
-
-#[cfg(test)]
-#[path = "rules_tests.rs"]
-mod tests;

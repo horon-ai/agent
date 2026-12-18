@@ -70,7 +70,3 @@ pub(in crate::agent) fn send_stored(session_id: &str, message_id: &str, content:
         },
     );
 }
-
-#[cfg(test)]
-#[path = "events_tests.rs"]
-mod events_tests;

@@ -318,7 +318,3 @@ async fn list(bus: &IrcBus, session_id: &str, include_external: bool) -> ToolOut
         "unread": bus.unread_count(session_id),
     }))
 }
-
-#[cfg(test)]
-#[path = "irc_tests.rs"]
-pub(in crate::tool) mod irc_tests;

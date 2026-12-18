@@ -293,11 +293,6 @@ fn turn_end_disposition(
     TurnEndDisposition::AutoComplete
 }
 
-#[cfg(test)]
-fn turn_end_should_auto_complete(status: &str, expanded: bool) -> bool {
-    turn_end_disposition(false, status, expanded, 0) == TurnEndDisposition::AutoComplete
-}
-
 /// Assignment content for a (re-)dispatched node.
 ///
 /// For a re-woken composite (`is_composite_synthesis`), the node's original
@@ -527,28 +522,6 @@ async fn task_id_for_target_session(
         return Err("No swarm plan exists for this swarm.".to_string());
     };
     task_control_target_item_id(&plan.items, target_session, action)
-}
-
-/// Test-only re-export of the private assignment resolver so the e2e tests can
-/// assert composite re-wake routing without going through the full assign path.
-#[cfg(test)]
-pub(super) async fn resolve_assignment_target_for_task_test_hook(
-    req_session_id: &str,
-    swarm_id: &str,
-    task_id: &str,
-    requested_target: Option<&str>,
-    swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
-    swarm_plans: &Arc<RwLock<HashMap<String, VersionedPlan>>>,
-) -> Result<String, String> {
-    resolve_assignment_target_for_task(
-        req_session_id,
-        swarm_id,
-        task_id,
-        requested_target,
-        swarm_members,
-        swarm_plans,
-    )
-    .await
 }
 
 async fn next_unassigned_runnable_task_id(

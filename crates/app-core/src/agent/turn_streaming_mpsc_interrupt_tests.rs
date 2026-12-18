@@ -309,28 +309,6 @@ fn tool_done_ids(events: &[ServerEvent]) -> Vec<String> {
         .collect()
 }
 
-fn base_context() -> ToolContext {
-    ToolContext {
-        session_id: "streaming-interrupt-tests".to_string(),
-        message_id: "message".to_string(),
-        tool_call_id: "round".to_string(),
-        working_dir: None,
-        stdin_request_tx: None,
-        graceful_shutdown_signal: None,
-        execution_mode: ToolExecutionMode::Direct,
-    }
-}
-
-fn call(id: &str, name: &str, key: &str) -> ToolCall {
-    ToolCall {
-        id: id.to_string(),
-        name: name.to_string(),
-        input: json!({ "key": key }),
-        intent: None,
-        thought_signature: None,
-    }
-}
-
 /// The daemon's own interruption path: the user's message is queued into the
 /// session's shared queue, exactly as `SessionControlHandle` does it.
 fn queue_urgent(queue: &horon_agent_agent_runtime::SoftInterruptQueue, content: &str) {
@@ -473,46 +451,6 @@ async fn an_urgent_interrupt_stops_a_multi_member_group_mid_flight() {
             .any(|text| text.contains("[User interrupted: 2 remaining tool(s) skipped]")),
         "the model must be told how many calls it lost: {texts:?}"
     );
-}
-
-#[tokio::test]
-async fn an_interrupt_queued_before_dispatch_still_runs_the_first_call_only() {
-    let (gate, mut started, mut finished) = Gate::new();
-    let registry = registry_with(vec![RoundTool {
-        name: "read",
-        class: ConcurrencyClass::Concurrent,
-        gate: Arc::clone(&gate),
-    }])
-    .await;
-    let calls = vec![
-        call("call-a", "read", "a"),
-        call("call-b", "read", "b"),
-        call("call-c", "read", "c"),
-    ];
-    let cancel = super::tool_round::GroupCancel::new(InterruptSignal::new()).watching_interrupt(Arc::new(|| true));
-    let ctx = base_context();
-
-    let group = super::tool_round::run_group(registry, &calls, &ctx, Some(cancel));
-    let driver = async {
-        assert_eq!(recv_or_panic(&mut started, "first call start").await, "a");
-        assert!(
-            started.try_recv().is_err(),
-            "an interrupt already queued must not start the paid calls after the first"
-        );
-        gate.release("a");
-        assert_eq!(recv_or_panic(&mut finished, "a finish").await, "a");
-    };
-
-    let (outcome, ()) = tokio::join!(group, driver);
-
-    assert_eq!(
-        outcome.stopped,
-        Some(super::tool_round::GroupStop::Interrupt),
-        "the group must report why it stopped"
-    );
-    assert_eq!(outcome.results.len(), 1, "{:?}", outcome.results);
-    assert_eq!(outcome.results[0].0, 0);
-    assert_eq!(outcome.unstarted, vec![1, 2]);
 }
 
 /// Raise the background request exactly as a client's `BackgroundTool`

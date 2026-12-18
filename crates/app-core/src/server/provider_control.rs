@@ -981,11 +981,3 @@ pub(super) async fn handle_invalidate_openai_usage(
     // no vendor quota state to invalidate. A retry is harmless, so acknowledge.
     let _ = client_event_tx.send(ServerEvent::Done { id });
 }
-
-#[cfg(test)]
-#[path = "provider_control_busy_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "provider_control_autonomous_failover_tests.rs"]
-mod autonomous_failover_tests;

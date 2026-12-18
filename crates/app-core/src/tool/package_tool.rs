@@ -378,33 +378,4 @@ mod stage_tests {
         assert_eq!(stage_for(session, "ext__demo__greet"), Stage::Eager);
         assert_eq!(stage_for(session, "ext__demo__other"), Stage::Hidden);
     }
-
-    /// A custom tool the client ships under the same name already owns it.
-    #[test]
-    fn an_sdk_custom_tool_owns_a_colliding_package_name() {
-        let session = "package-tool-stage-sdk-custom";
-        let _registration = crate::tool::register_session_tool_policy(
-            session,
-            Some(HashSet::from(["read".to_owned()])),
-            HashSet::new(),
-        );
-        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
-        crate::tool::sdk::configure(
-            session,
-            "package-tool-stage-owner",
-            crate::protocol::SessionToolConfig {
-                enabled: Some(vec!["ext__demo__greet".to_owned()]),
-                disabled: Vec::new(),
-                custom: vec![crate::protocol::SessionToolDefinition {
-                    name: "ext__demo__greet".to_owned(),
-                    description: "The client's own tool".to_owned(),
-                    parameters: serde_json::json!({"type": "object"}),
-                }],
-            },
-            sender,
-        )
-        .expect("configure the SDK tool list");
-
-        assert_eq!(stage_for(session, "ext__demo__greet"), Stage::Hidden);
-    }
 }

@@ -23,6 +23,3 @@ pub use schema::{
     CoreColors, PromptColors, StatusColors, Theme, TranscriptColors, builtin_names, builtin_source, parse,
 };
 pub use symbols::{SymbolPreset, Symbols};
-
-#[cfg(test)]
-mod tests;

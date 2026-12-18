@@ -16,7 +16,7 @@ The workspace ships two executables built from one engine. The split is the rule
 | `crates/agent-sdk` | `horon-agent-sdk` | — | The client contract: request and event types, the socket transport, reconnection. Nothing renders. |
 | `crates/harness-api` | `horon-agent-harness-api` | — | Harness API v1 request and event surface with its schema snapshots. |
 | `crates/harness-api-server` | `horon-agent-harness-api-server` | `horon-agent-harness-api-bridge` | The bridge and translate layer between the daemon and the harness API. The shipped `horon-agent` binary hosts the same bridge as the `api-bridge` subcommand, and the standalone binary stays for older installations the SDK still looks for. |
-| `crates/tui` | `horon-tui` | `horon-tui` | The terminal client: transcript, input, approval prompt, settings screen, themes and key bindings. It depends on `horon-agent-sdk` and nothing of the engine. |
+| `crates/tui` | `horon-tui` | `horon-tui` | The terminal client: transcript, input, approval prompt, settings screen, themes and key bindings. It depends on `horon-agent-sdk`, `horon-agent-tool-types` and the leaf `horon-agent-build-meta`, and nothing of the engine. |
 
 `scripts/ci/check_headless_graph.py` walks every package reachable from `horon-agent` and fails on `ratatui`, `crossterm`, `horon-tui` and the `horon-agent-tui*` prefix, so the boundary is enforced rather than reviewed. The client is built with its own cargo invocation so its feature set never unifies into the `horon-agent` package, and `horon-agent` launches it by replacing its own process on a terminal (`src/cli/tui_handoff.rs`); [runtime/TUI.md](/reference/runtime/tui) documents that handoff and the client's user files.
 

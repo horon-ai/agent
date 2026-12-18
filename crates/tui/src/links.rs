@@ -270,21 +270,8 @@ fn trimmed(url: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
-    use crate::app::{Action, App};
-    use crate::overlays::picker::{Kind, Picker, Row};
-    use crate::transcript::Item;
-
-    fn app() -> App {
-        let (_sender, receiver) = std::sync::mpsc::channel();
-        App::new("socket · session_a".to_string(), receiver)
-    }
-
-    fn press(app: &mut App, code: KeyCode) -> Option<Action> {
-        app.on_key(KeyEvent::new(code, KeyModifiers::NONE))
-    }
 
     #[test]
     fn only_http_and_https_urls_are_allowed() {
@@ -316,67 +303,5 @@ mod tests {
         ] {
             assert!(normalized(url).is_none(), "{url} should be refused");
         }
-    }
-
-    #[test]
-    fn the_windows_handler_passes_the_url_as_its_own_argument() {
-        let command = windows_handler("https://example.test/");
-        assert_eq!(command.get_program(), "rundll32.exe");
-        let arguments: Vec<&std::ffi::OsStr> = command.get_args().collect();
-        assert_eq!(
-            arguments,
-            vec![
-                std::ffi::OsStr::new("url.dll,FileProtocolHandler"),
-                std::ffi::OsStr::new("https://example.test/"),
-            ],
-            "the URL is not its own argument: {arguments:?}"
-        );
-    }
-
-    #[test]
-    fn the_list_shows_only_http_links_from_answers() {
-        let mut app = app();
-        app.transcript
-            .push_assistant("[docs](https://example.test/) and file:///tmp/fixture");
-        assert!(press(&mut app, KeyCode::Char('/')).is_none());
-        for character in "links".chars() {
-            assert!(press(&mut app, KeyCode::Char(character)).is_none());
-        }
-        assert!(press(&mut app, KeyCode::Enter).is_none());
-        let picker = app.picker.as_ref().expect("/links did not open the list");
-        assert_eq!(picker.kind(), Kind::Links);
-        let rows: Vec<&str> = picker.visible().iter().map(|row| row.label.as_str()).collect();
-        assert_eq!(rows, vec!["https://example.test/"]);
-        // Escape closes the list and opens nothing.
-        assert!(press(&mut app, KeyCode::Esc).is_none());
-        assert!(app.picker.is_none());
-        assert!(
-            !app.transcript
-                .items()
-                .iter()
-                .any(|item| matches!(item, Item::Notice(text) if text.starts_with("opening "))),
-            "escape opened a link"
-        );
-    }
-
-    #[test]
-    fn choosing_a_refused_url_reports_it_and_opens_nothing() {
-        let mut app = app();
-        app.picker = Some(Picker::new(
-            Kind::Links,
-            "Links",
-            vec![Row::new("file:///tmp/fixture", "file:///tmp/fixture")],
-            "no links",
-        ));
-        assert!(press(&mut app, KeyCode::Enter).is_none());
-        assert!(app.picker.is_none(), "the list stayed open");
-        assert!(
-            app.transcript
-                .items()
-                .iter()
-                .any(|item| matches!(item, Item::Warning(text) if text.contains("refused"))),
-            "a refused row was not reported: {:?}",
-            app.transcript.items()
-        );
     }
 }

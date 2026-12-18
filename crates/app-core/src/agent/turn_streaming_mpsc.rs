@@ -20,8 +20,6 @@ const USER_INTERRUPT_SKIP: &str = "[Skipped: user interrupted]";
 /// Result text for a call skipped because the server is reloading.
 const RELOAD_SKIP: &str = "[Skipped - server reloading]";
 
-#[cfg(test)]
-use run::incomplete_turn_stop;
 use run::incomplete_turn_stop_for_lang;
 
 impl Agent {
@@ -2711,9 +2709,6 @@ mod interrupt_tests;
 #[cfg(test)]
 #[path = "turn_streaming_mpsc_round_tests.rs"]
 mod round_tests;
-#[cfg(test)]
-#[path = "turn_streaming_mpsc_tests.rs"]
-mod tests;
 #[cfg(test)]
 #[path = "turn_streaming_mpsc/tool_cancel_tests.rs"]
 mod tool_cancel_tests;

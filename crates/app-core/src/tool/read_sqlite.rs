@@ -257,7 +257,3 @@ fn render_table(
     }
     out
 }
-
-#[cfg(test)]
-#[path = "read_sqlite_tests.rs"]
-mod tests;

@@ -504,8 +504,3 @@ fn file_mtime_ms(path: &Path) -> Option<u64> {
 #[cfg(test)]
 #[path = "search_artifacts_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-pub(crate) fn artifact_scan_bounds_for_test() -> (usize, usize, usize) {
-    (MAX_SCAN_ENTRIES, MAX_SCAN_FILES, MAX_ARTIFACT_RESULTS)
-}

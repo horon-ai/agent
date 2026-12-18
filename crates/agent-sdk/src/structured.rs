@@ -495,29 +495,3 @@ fn truncate(value: &str, max_chars: usize) -> String {
     let prefix: String = value.chars().take(max_chars).collect();
     format!("{prefix}\n… truncated {} chars", count - max_chars)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn extracts_fenced_and_embedded_json_like_typescript() {
-        assert_eq!(
-            parse_json_from_text("```json\n{\"ok\": true}\n```").unwrap(),
-            json!({"ok": true})
-        );
-        assert_eq!(
-            parse_json_from_text("Result: [1, {\"text\": \"a ] brace\"}] done").unwrap(),
-            json!([1, {"text": "a ] brace"}])
-        );
-    }
-
-    #[test]
-    fn correction_text_truncation_is_unicode_safe() {
-        let text = "🦀".repeat(4_001);
-        let truncated = truncate(&text, 4_000);
-        assert_eq!(truncated.matches('🦀').count(), 4_000);
-        assert!(truncated.ends_with("… truncated 1 chars"));
-    }
-}

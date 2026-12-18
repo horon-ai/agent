@@ -306,21 +306,6 @@ fn lock_handovers() -> MutexGuard<'static, HashMap<String, Handover>> {
     HANDOVERS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Test seam: publish a handover window for `session_id` exactly as a finished
-/// turn does, so [`await_handover`] can be exercised without driving a whole
-/// turn through the fanout task.
-#[cfg(test)]
-pub(crate) fn register_handover_for_test(session_id: &str, run_id: &str) {
-    let (sender, _) = watch::channel(false);
-    lock_handovers().insert(
-        session_id.to_string(),
-        Handover {
-            run_id: run_id.to_string(),
-            sender,
-        },
-    );
-}
-
 /// Wait (bounded) for the finished turn of `session_id` to hand over, so a
 /// wake can take the lock instead of reading it as a busy session. False when
 /// no handover is in progress or it outlived `bound`.

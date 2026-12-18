@@ -213,7 +213,3 @@ fn quote_ident(name: &str) -> String {
 fn quote_string(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
-
-#[cfg(test)]
-#[path = "sqlite_read_tests.rs"]
-mod sqlite_read_tests;

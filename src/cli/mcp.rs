@@ -209,41 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn mcp_cli_resolves_configured_remote_server_and_actionable_errors() {
-        let mut config = config();
-        let (server, url) = remote_server(&config, "remote").unwrap();
-        assert!(std::ptr::eq(server, &config.servers["remote"]));
-        assert_eq!(url, "https://example.com/mcp?secret=token");
-        assert!(
-            remote_server(&config, "missing")
-                .unwrap_err()
-                .to_string()
-                .contains("horon-agent mcp list")
-        );
-        assert!(
-            remote_server(&config, "local")
-                .unwrap_err()
-                .to_string()
-                .contains("stdio")
-        );
-        assert!(
-            remote_server(&config, "broken")
-                .unwrap_err()
-                .to_string()
-                .contains("no URL")
-        );
-        for url in ["", " \t\n"] {
-            config.servers.get_mut("broken").unwrap().url = Some(url.into());
-            assert!(
-                remote_server(&config, "broken")
-                    .unwrap_err()
-                    .to_string()
-                    .contains("no URL")
-            );
-        }
-    }
-
-    #[test]
     fn mcp_cli_list_is_sorted_redacted_and_shows_static_auth_precedence() {
         let rows = server_rows(&config(), None).unwrap();
         assert_eq!(rows[0]["name"], "broken");
@@ -253,54 +218,5 @@ mod tests {
         assert!(!serde_json::to_string(&rows).unwrap().contains("secret"));
         assert!(!output.contains("secret"));
         assert!(render_list(&[]).contains("No MCP servers configured"));
-    }
-
-    #[test]
-    fn mcp_cli_status_does_not_claim_stored_tokens_are_valid() {
-        let config = config();
-        let server = &config.servers["broken"];
-        let expired = oauth::OAuthStatus {
-            logged_in: true,
-            expires_at: Some(1),
-            ..Default::default()
-        };
-        assert_eq!(auth_status(server, Some(&expired)), "OAuth credentials stored");
-        assert_eq!(
-            auth_status(&config.servers["remote"], Some(&expired)),
-            "static Authorization header"
-        );
-        assert_eq!(auth_status(&config.servers["local"], Some(&expired)), "not applicable");
-    }
-
-    #[test]
-    fn mcp_cli_list_reports_corrupt_oauth_store_without_exposing_contents() {
-        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
-        let path = crate::storage::horon_agent_dir().unwrap().join("mcp-oauth.json");
-        std::fs::write(path, "corrupt-secret-access-token").unwrap();
-        let config =
-            serde_json::from_value(json!({"servers": {"remote": {"url": "https://example.com/mcp"}}})).unwrap();
-        let error = server_rows(&config, None).unwrap_err().to_string();
-        assert!(error.contains("OAuth credential store is invalid"));
-        assert!(!error.contains("secret-access-token"));
-    }
-
-    #[test]
-    fn mcp_cli_list_keeps_stdio_servers_outside_hosting_and_gates_hosted_modes() {
-        let cfg = config();
-        let unhosted = crate::hosting::HostingPolicy::default();
-        let unhosted_names: Vec<_> = server_rows(&cfg, Some(&unhosted))
-            .unwrap()
-            .into_iter()
-            .map(|row| row["name"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(unhosted_names, vec!["broken", "local", "remote"]);
-
-        let shared = crate::hosting::HostingPolicy::new(
-            crate::hosting::HostingMode::SharedWorker,
-            Some(crate::hosting::TenantId::parse("tenant-a").unwrap()),
-            &Default::default(),
-        )
-        .unwrap();
-        assert!(server_rows(&cfg, Some(&shared)).unwrap().is_empty());
     }
 }

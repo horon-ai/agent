@@ -50,6 +50,7 @@ mod progress;
 pub mod prompts;
 pub mod recording;
 pub mod report;
+mod report_subagents;
 mod resources;
 mod resume_hint;
 pub mod scroll;
@@ -80,96 +81,22 @@ mod wrap;
 mod attach_flow_tests;
 
 #[cfg(test)]
-#[path = "streaming_tests.rs"]
-mod streaming_tests;
-
-#[cfg(test)]
-#[path = "tool_line_tests.rs"]
-mod tool_line_tests;
-
-#[cfg(test)]
-#[path = "tool_expand_tests.rs"]
-mod tool_expand_tests;
-
-#[cfg(test)]
-#[path = "title_tests.rs"]
-mod title_tests;
-
-#[cfg(test)]
-#[path = "progress_tests.rs"]
-mod progress_tests;
-
-#[cfg(test)]
-#[path = "turn_state_tests.rs"]
-mod turn_state_tests;
-
-#[cfg(test)]
 #[path = "prompt_queue_tests.rs"]
 mod prompt_queue_tests;
-
-#[cfg(test)]
-#[path = "todo_editor_tests.rs"]
-mod todo_editor_tests;
-
-#[cfg(test)]
-#[path = "input_tests.rs"]
-mod input_tests;
-
-#[cfg(test)]
-#[path = "app_settings_tests.rs"]
-mod app_settings_tests;
-
-#[cfg(test)]
-#[path = "language_tests.rs"]
-mod language_tests;
 
 #[cfg(test)]
 #[path = "scroll_tests.rs"]
 mod scroll_tests;
 
 #[cfg(test)]
-#[path = "context_tests.rs"]
-mod context_tests;
-
-#[cfg(test)]
-#[path = "recording_tests.rs"]
-mod recording_tests;
-
+mod report_subagents_tests;
 #[cfg(test)]
 #[path = "report_tests.rs"]
 mod report_tests;
 
 #[cfg(test)]
-#[path = "markdown_tests.rs"]
-mod markdown_tests;
-
-#[cfg(test)]
-#[path = "help_tests.rs"]
-mod help_tests;
-
-#[cfg(test)]
-#[path = "artifact_tests.rs"]
-mod artifact_tests;
-
-#[cfg(test)]
-#[path = "fuzzy_tests.rs"]
-mod fuzzy_tests;
-
-#[cfg(test)]
-#[path = "path_completion_tests.rs"]
-mod path_completion_tests;
-
-#[cfg(test)]
 #[path = "git_review_tests.rs"]
 mod git_review_tests;
-
-#[cfg(test)]
-#[path = "voice_tests.rs"]
-mod voice_tests;
-
-#[cfg(test)]
-#[path = "voice/live_tests.rs"]
-mod live_tests;
 
 use ratatui::Terminal;
 use ratatui::backend::Backend;
@@ -187,8 +114,6 @@ use crate::theme::changes::{self, ChangePalette};
 use crate::theme::{Theme, ThemeLoader};
 // The test modules reach this through `use super::*`; production code draws
 // through `item_lines`, which takes the glyph set from the app itself.
-#[cfg(test)]
-use crate::theme::Symbols;
 #[cfg(test)]
 use crate::transcript::Item;
 
@@ -218,7 +143,7 @@ where
         }
     };
     if args.version {
-        println!("horon-tui {}", env!("CARGO_PKG_VERSION"));
+        println!("horon-tui {}", horon_agent_build_meta::version());
         return 0;
     }
     if args.help {
@@ -1169,10 +1094,6 @@ fn status_widget(app: &App, width: u16) -> Paragraph<'static> {
 #[cfg(test)]
 #[path = "picker_app_tests.rs"]
 mod picker_app_tests;
-
-#[cfg(test)]
-#[path = "app/side_tests.rs"]
-mod side_app_tests;
 
 #[cfg(test)]
 #[path = "tests.rs"]

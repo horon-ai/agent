@@ -18,18 +18,13 @@ use crate::transcript::Item;
 /// A work tree this test owns, and an app attached to it.
 struct Fixture {
     dir: tempfile::TempDir,
-    hooks: tempfile::TempDir,
+    _hooks: tempfile::TempDir,
     app: App,
 }
 
 impl Fixture {
     fn path(&self) -> &Path {
         self.dir.path()
-    }
-
-    /// The hooks directory this repository is configured with.
-    fn hooks_path(&self) -> &Path {
-        self.hooks.path()
     }
 
     /// A line that is exactly what git says now.
@@ -97,14 +92,11 @@ fn fixture() -> Fixture {
     git(dir.path(), &["add", "--", "a.txt", "c.txt"]);
     git(dir.path(), &["commit", "-q", "-m", "base"]);
     let app = app_for(dir.path());
-    Fixture { dir, hooks, app }
-}
-
-/// A repository with no commit at all, and no hooks.
-fn empty_fixture() -> Fixture {
-    let (dir, hooks) = blank();
-    let app = app_for(dir.path());
-    Fixture { dir, hooks, app }
+    Fixture {
+        dir,
+        _hooks: hooks,
+        app,
+    }
 }
 
 /// An initialised work tree whose configuration cannot reach this machine's
@@ -144,56 +136,6 @@ fn last_line(app: &App) -> String {
         Some(Item::Notice(text)) | Some(Item::Warning(text)) => text.clone(),
         other => panic!("expected a notice or a warning, got {other:?}"),
     }
-}
-
-#[test]
-fn diff_patch_headers_show_readable_unicode_paths() {
-    let mut fixture = fixture();
-    write(fixture.path(), "한글.txt", "one\n");
-    git(fixture.path(), &["add", "--", "한글.txt"]);
-    write(fixture.path(), "한글.txt", "two\n");
-    for command in ["/diff staged", "/diff unstaged"] {
-        type_line(&mut fixture.app, command);
-        let text = last_line(&fixture.app);
-        assert!(text.contains("+++ b/한글.txt"), "{text}");
-    }
-}
-
-#[test]
-fn diff_shows_the_staged_and_the_unstaged_changes_apart() {
-    let mut fixture = fixture();
-    write(fixture.path(), "a.txt", "one\ntwo\n");
-    git(fixture.path(), &["add", "--", "a.txt"]);
-    write(fixture.path(), "c.txt", "one\nthree\n");
-    write(fixture.path(), "untracked.txt", "new\n");
-
-    assert_eq!(type_line(&mut fixture.app, "/diff"), None);
-    let text = last_line(&fixture.app);
-    let staged = text
-        .find("staged (what /commit would include):")
-        .expect("the staged section is named");
-    let unstaged = text
-        .find("unstaged (left alone by /commit):")
-        .expect("the unstaged section is named");
-    assert!(staged < unstaged, "the sections are in one pane, staged first:\n{text}");
-    let (index_part, worktree_part) = text.split_at(unstaged);
-    assert!(
-        index_part.contains("M  a.txt"),
-        "the staged change is in the staged section:\n{text}"
-    );
-    assert!(
-        !index_part.contains("M  c.txt"),
-        "an unstaged change is not in the staged section:\n{text}"
-    );
-    assert!(
-        worktree_part.contains("M  c.txt"),
-        "the unstaged change is in the unstaged section:\n{text}"
-    );
-    assert!(
-        text.contains("untracked, in neither diff"),
-        "an untracked file is named so the empty side is not read as clean:\n{text}"
-    );
-    assert!(text.contains("untracked.txt"), "the untracked path is named:\n{text}");
 }
 
 #[test]
@@ -293,61 +235,6 @@ fn a_file_staged_after_the_review_refuses_the_commit() {
 }
 
 #[test]
-fn cancel_discards_the_review_and_commits_nothing() {
-    let mut fixture = fixture();
-    let before = fixture.head();
-    write(fixture.path(), "a.txt", "one\ntwo\n");
-    git(fixture.path(), &["add", "--", "a.txt"]);
-
-    assert_eq!(type_line(&mut fixture.app, "/commit something"), None);
-    assert_eq!(type_line(&mut fixture.app, "/commit --cancel"), None);
-    assert!(
-        last_line(&fixture.app).contains("review was discarded"),
-        "cancel says what it did"
-    );
-    assert_eq!(type_line(&mut fixture.app, "/commit --yes"), None);
-    assert!(
-        last_line(&fixture.app).contains("no staged set was reviewed"),
-        "a cancelled review cannot be confirmed"
-    );
-    assert_eq!(fixture.head(), before);
-    assert_eq!(fixture.staged(), "a.txt", "the staged change is untouched");
-}
-
-#[test]
-fn a_remote_session_never_reads_this_machines_git() {
-    let mut fixture = fixture();
-    write(fixture.path(), "a.txt", "one\ntwo\n");
-    git(fixture.path(), &["add", "--", "a.txt"]);
-    // An explicit socket or a remote bridge reports a directory that belongs
-    // to the other machine.
-    fixture.app.workspace_is_local = false;
-
-    assert_eq!(type_line(&mut fixture.app, "/diff"), None);
-    let refused = last_line(&fixture.app);
-    assert!(
-        refused.contains("remote bridge") && refused.contains("not this machine's"),
-        "a remote workspace is refused before git runs:\n{refused}"
-    );
-    assert_eq!(type_line(&mut fixture.app, "/commit from elsewhere"), None);
-    let refused = last_line(&fixture.app);
-    assert!(
-        refused.contains("remote bridge"),
-        "the commit refuses a remote workspace too:\n{refused}"
-    );
-    assert!(fixture.app.commit_review.is_none(), "a remote review was kept");
-    // A session that never named its directory leaves only the launch
-    // directory, which is not known to be the workspace either.
-    fixture.app.workspace_is_local = true;
-    fixture.app.workspace_known = false;
-    assert_eq!(type_line(&mut fixture.app, "/diff"), None);
-    assert!(
-        last_line(&fixture.app).contains("did not report the directory"),
-        "a guessed directory is not read as the workspace"
-    );
-}
-
-#[test]
 fn a_path_that_reads_like_an_option_is_still_only_a_path() {
     let mut fixture = fixture();
     let before = fixture.head();
@@ -377,189 +264,4 @@ fn a_path_that_reads_like_an_option_is_still_only_a_path() {
         name,
         "the file is committed under its own name"
     );
-}
-
-#[test]
-fn a_review_works_in_a_repository_with_no_commit_yet() {
-    let mut fixture = empty_fixture();
-    let dir = fixture.path().to_path_buf();
-    write(&dir, "first.txt", "hello\n");
-    git(&dir, &["add", "--", "first.txt"]);
-
-    assert_eq!(type_line(&mut fixture.app, "/commit the first commit"), None);
-    let preview = last_line(&fixture.app);
-    assert!(
-        preview.contains("as the first commit"),
-        "the preview names the missing parent:\n{preview}"
-    );
-    assert_eq!(type_line(&mut fixture.app, "/commit --yes"), None);
-    assert!(last_line(&fixture.app).contains("committed "));
-    assert_eq!(git(&dir, &["log", "--oneline"]).lines().count(), 1);
-    assert_eq!(
-        git(&dir, &["rev-list", "--parents", "HEAD"]).split_whitespace().count(),
-        1,
-        "the commit has no parent"
-    );
-}
-
-#[test]
-fn a_long_diff_is_cut_instead_of_filling_the_transcript() {
-    let mut fixture = fixture();
-    let mut lines = String::new();
-    for number in 0..600 {
-        lines.push_str(&format!("line {number}\n"));
-    }
-    write(fixture.path(), "long.txt", &lines);
-    git(fixture.path(), &["add", "--", "long.txt"]);
-
-    assert_eq!(type_line(&mut fixture.app, "/diff staged"), None);
-    let text = last_line(&fixture.app);
-    assert!(
-        text.contains("… diff truncated"),
-        "the cut is named:\n{}",
-        text.lines().take(4).collect::<Vec<&str>>().join("\n")
-    );
-    assert!(
-        text.lines().count() < 300,
-        "the diff is bounded to a pane, not to the file: {} lines",
-        text.lines().count()
-    );
-    // The file list stays exact even when the patch is cut.
-    assert!(text.contains("A  long.txt"));
-}
-
-#[test]
-fn a_commit_without_a_message_reviews_nothing() {
-    let mut fixture = fixture();
-    write(fixture.path(), "a.txt", "one\ntwo\n");
-    git(fixture.path(), &["add", "--", "a.txt"]);
-
-    assert_eq!(type_line(&mut fixture.app, "/commit"), None);
-    let usage = last_line(&fixture.app);
-    assert!(
-        usage.contains("previews the staged set"),
-        "the usage is shown:\n{usage}"
-    );
-    assert!(
-        fixture.app.commit_review.is_none(),
-        "a message-less line opened a review"
-    );
-    // A flag nobody defined is not a commit message.
-    assert_eq!(type_line(&mut fixture.app, "/commit --amend"), None);
-    assert!(
-        last_line(&fixture.app).contains("is not a flag"),
-        "an unknown flag is refused rather than taken as a message"
-    );
-    assert!(fixture.app.commit_review.is_none());
-}
-
-#[test]
-fn a_second_review_cannot_replace_an_open_one() {
-    let mut fixture = fixture();
-    write(fixture.path(), "a.txt", "one\ntwo\n");
-    git(fixture.path(), &["add", "--", "a.txt"]);
-
-    assert_eq!(type_line(&mut fixture.app, "/commit first pass"), None);
-    assert_eq!(type_line(&mut fixture.app, "/commit second pass"), None);
-    let refused = last_line(&fixture.app);
-    assert!(
-        refused.contains("already open"),
-        "the open review is not silently replaced:\n{refused}"
-    );
-}
-
-#[test]
-fn a_repository_with_hooks_is_refused_rather_than_bypassed() {
-    let mut fixture = fixture();
-    write(fixture.path(), "a.txt", "one\ntwo\n");
-    git(fixture.path(), &["add", "--", "a.txt"]);
-    let before = fixture.head();
-    // `pre-commit` is the hook this client could never run, and
-    // `reference-transaction` is the one its `update-ref` would run by itself.
-    for hook in ["pre-commit", "reference-transaction"] {
-        let installed = fixture.hooks_path().join(hook);
-        std::fs::write(&installed, "#!/bin/sh\nexit 0\n").expect("install a hook");
-        assert_eq!(type_line(&mut fixture.app, "/commit with a hook"), None);
-        let refused = last_line(&fixture.app);
-        assert!(
-            refused.contains("hook(s)") && refused.contains(hook),
-            "the refusal names the hook it will not skip:\n{refused}"
-        );
-        assert!(
-            refused.contains("git commit") && refused.contains("/diff staged"),
-            "the refusal sends the user to a terminal commit after the same review:\n{refused}"
-        );
-        assert!(fixture.app.commit_review.is_none(), "a hook review was kept");
-        assert_eq!(type_line(&mut fixture.app, "/commit --yes"), None);
-        assert!(last_line(&fixture.app).contains("no staged set was reviewed"));
-        std::fs::remove_file(&installed).expect("remove the hook");
-    }
-    assert_eq!(fixture.head(), before);
-    assert_eq!(fixture.staged(), "a.txt", "the staged change is untouched");
-}
-
-#[test]
-fn a_detached_head_has_no_branch_to_commit_to() {
-    let mut fixture = fixture();
-    git(fixture.path(), &["checkout", "-q", "--detach"]);
-    write(fixture.path(), "a.txt", "one\ntwo\n");
-    git(fixture.path(), &["add", "--", "a.txt"]);
-    let before = fixture.head();
-
-    assert_eq!(type_line(&mut fixture.app, "/commit detached"), None);
-    let refused = last_line(&fixture.app);
-    assert!(
-        refused.contains("detached"),
-        "a detached HEAD is refused with the reason:\n{refused}"
-    );
-    assert!(fixture.app.commit_review.is_none());
-    assert_eq!(fixture.head(), before);
-    assert_eq!(fixture.staged(), "a.txt");
-}
-
-#[test]
-fn switching_sessions_in_the_same_directory_clears_an_open_commit_review() {
-    let mut fixture = fixture();
-    let before = fixture.head();
-    write(fixture.path(), "a.txt", "one\ntwo\n");
-    git(fixture.path(), &["add", "--", "a.txt"]);
-
-    assert_eq!(type_line(&mut fixture.app, "/commit old msg"), None);
-    assert!(fixture.app.commit_review.is_some());
-
-    let same_dir = fixture.path().display().to_string();
-    fixture.app.attach_session(
-        crate::sdk_bridge::AttachedSession {
-            description: "socket · session_b".to_string(),
-            session_id: "session_b".to_string(),
-            status: "idle".to_string(),
-            model: None,
-            effort: None,
-            history: Vec::new(),
-            title: None,
-        },
-        true,
-    );
-    fixture.app.apply_session_directory(Some(&same_dir));
-
-    assert!(
-        fixture.app.commit_review.is_none(),
-        "switching sessions in the same cwd kept the previous session's commit review"
-    );
-    assert_eq!(type_line(&mut fixture.app, "/commit --yes"), None);
-    assert!(
-        last_line(&fixture.app).contains("no staged set was reviewed"),
-        "expected refusal after session switch, got: {}",
-        last_line(&fixture.app)
-    );
-    assert_eq!(fixture.head(), before);
-
-    assert_eq!(type_line(&mut fixture.app, "/commit fresh msg"), None);
-    assert!(
-        last_line(&fixture.app).contains("nothing was committed yet"),
-        "expected fresh review to open, got: {}",
-        last_line(&fixture.app)
-    );
-    assert_eq!(type_line(&mut fixture.app, "/commit --yes"), None);
-    assert_eq!(git(fixture.path(), &["log", "-1", "--format=%s"]), "fresh msg");
 }

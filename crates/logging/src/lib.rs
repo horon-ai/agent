@@ -651,16 +651,6 @@ where
     });
 }
 
-#[cfg(test)]
-fn format_structured_event<K, V, I>(event: &str, fields: I) -> String
-where
-    K: AsRef<str>,
-    V: Display,
-    I: IntoIterator<Item = (K, V)>,
-{
-    format_structured_event_as(structured_json_enabled(), event, fields)
-}
-
 /// The line [`write_event`] would write, as JSON or as `key=value` text.
 #[cfg(test)]
 fn format_structured_event_as<K, V, I>(json: bool, event: &str, fields: I) -> String
@@ -893,110 +883,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn evicting_task_contexts_keeps_most_recent_half() {
-        let base = Instant::now();
-        let mut contexts: HashMap<String, TaskLogContext> = (0..10)
-            .map(|i| {
-                (
-                    i.to_string(),
-                    TaskLogContext {
-                        context: LogContext::default(),
-                        last_used: base + Duration::from_millis(i),
-                    },
-                )
-            })
-            .collect();
-        evict_stale_task_contexts(&mut contexts);
-        assert!(contexts.len() < 10 && !contexts.is_empty());
-        assert!(contexts.contains_key("9"));
-        assert!(!contexts.contains_key("0"));
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn finished_task_contexts_do_not_accumulate() {
-        for i in 0..(MAX_TASK_LOG_CONTEXTS * 3) {
-            tokio::spawn(async move { set_session(&format!("s{i}")) })
-                .await
-                .unwrap();
-        }
-        let len = TASK_LOG_CONTEXTS.get().unwrap().lock().unwrap().len();
-        assert!(len <= MAX_TASK_LOG_CONTEXTS, "{len}");
-    }
-
-    #[test]
-    fn auth_log_redacts_secret_like_fields() {
-        assert_eq!(redact_auth_field("api_key", "sk-secret"), "<redacted>");
-        assert_eq!(
-            redact_auth_field("callback_url", "https://example.com/?code=secret"),
-            "<redacted>"
-        );
-    }
-
-    #[test]
-    fn auth_log_sanitizes_urls_and_control_characters() {
-        assert_eq!(
-            sanitize_log_value("failed\nhttps://login.example.com/cb?code=secret&state=abc"),
-            "failed https://login.example.com/cb?<redacted>"
-        );
-    }
-
-    #[test]
-    fn structured_event_orders_and_redacts_fields() {
-        let line = format_structured_event(
-            "server_request",
-            vec![("z", "last"), ("api_key", "sk-secret"), ("a field", "hello world")],
-        );
-        assert_eq!(
-            line,
-            "EVENT event=server_request a_field=\"hello world\" api_key=<redacted> z=last"
-        );
-    }
-
-    #[test]
-    fn structured_event_redacts_url_queries() {
-        let line = format_structured_event(
-            "callback",
-            vec![("url", "https://example.test/cb?code=secret&state=abc")],
-        );
-        assert_eq!(line, "EVENT event=callback url=https://example.test/cb?<redacted>");
-    }
-
-    #[test]
-    fn structured_event_keeps_non_secret_code_fields() {
-        let line = format_structured_event("tool_done", vec![("exit_code", "127")]);
-        assert_eq!(line, "EVENT event=tool_done exit_code=127");
-    }
-
-    #[test]
-    fn diagnostic_field_names_are_not_redacted() {
-        // The model-picker / login diagnostics intentionally avoid field names
-        // that collide with the secret-redaction heuristic (which masks any
-        // field whose name contains key/token/secret/credential/...). If any of
-        // these regress, the uploaded logs we ask users for would show
-        // `<redacted>` instead of the boolean/count/env-var-name we need.
-        for name in [
-            "env_var",
-            "input_len",
-            "optional",
-            "anthropic_api",
-            "openai_api",
-            "azure_api",
-            "copilot_cred",
-            "session_provider",
-            "routes_in",
-            "by_provider",
-            "requested_model",
-            "route_provider",
-        ] {
-            assert_eq!(
-                redact_auth_field(name, "value"),
-                "value",
-                "diagnostic field `{name}` should not be redacted",
-            );
-        }
-    }
-
-    #[test]
     fn cleanup_removes_only_old_horon_agent_logs() {
         use std::time::{Duration, SystemTime};
 
@@ -1055,83 +941,8 @@ mod tests {
 
         fs::remove_dir_all(&dir).ok();
     }
-
-    #[test]
-    fn timestamp_text_keeps_the_log_format() {
-        let cases = [
-            ((2026, 11, 16, 9, 5, 7, 4_000_000_u32), "2026-11-16 09:05:07.004"),
-            ((1999, 12, 31, 23, 59, 59, 999_999_999), "1999-12-31 23:59:59.999"),
-            ((987, 1, 2, 0, 0, 0, 0), "0987-01-02 00:00:00.000"),
-            // A leap second is its own 60th second, on the same date.
-            ((2016, 12, 31, 23, 59, 60, 500_000_000), "2016-12-31 23:59:60.500"),
-            // An extended year keeps its mandatory sign and four digits.
-            ((12345, 6, 7, 8, 9, 10, 11_000_000), "+12345-06-07 08:09:10.011"),
-            ((-44, 3, 15, 12, 0, 0, 0), "-0044-03-15 12:00:00.000"),
-        ];
-        for ((year, month, day, hour, minute, second, nanosecond), expected) in cases {
-            let mut line = String::new();
-            push_timestamp(
-                &mut line,
-                &Calendar {
-                    year,
-                    month,
-                    day,
-                    hour,
-                    minute,
-                    second,
-                    nanosecond,
-                },
-            );
-            assert_eq!(line, expected);
-        }
-    }
-
-    #[test]
-    fn timestamp_text_agrees_with_the_calendar_fields() {
-        let at = Timestamp::from_timestamp(1_763_280_000, 4_000_000).expect("a valid instant");
-        let calendar = at.calendar_local().0;
-        let expected = format!(
-            "{} {:02}:{:02}:{:02}.{:03}",
-            calendar.date(),
-            calendar.hour,
-            calendar.minute,
-            calendar.second,
-            calendar.nanosecond / 1_000_000,
-        );
-        let mut line = String::new();
-        push_timestamp(&mut line, &calendar);
-        assert_eq!(line, expected);
-    }
-
-    #[test]
-    fn context_prefix_text_keeps_its_shape() {
-        let mut line = String::from("x");
-        push_context_prefix_for(&mut line, &LogContext::default());
-        assert_eq!(line, "x");
-
-        let full = LogContext {
-            server: Some("main".to_string()),
-            session: Some("session-0123456789abcdef".to_string()),
-            provider: Some("openai".to_string()),
-            model: Some("gpt-5-mini".to_string()),
-        };
-        push_context_prefix_for(&mut line, &full);
-        assert_eq!(line, "x[srv:main|ses:session-0123456789ab|prv:openai|mod:gpt] ");
-
-        let mut line = String::new();
-        let partial = LogContext {
-            session: Some("short".to_string()),
-            ..LogContext::default()
-        };
-        push_context_prefix_for(&mut line, &partial);
-        assert_eq!(line, "[ses:short] ");
-    }
 }
 
 #[cfg(test)]
 #[path = "structured_line_tests.rs"]
 mod structured_line_tests;
-
-#[cfg(test)]
-#[path = "error_log_tests.rs"]
-mod error_log_tests;

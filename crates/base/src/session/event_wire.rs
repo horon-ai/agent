@@ -346,15 +346,6 @@ pub(crate) mod mirror_writes {
         let mut writes = WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         writes.push((session.to_owned(), write));
     }
-
-    /// Take the writes this session made since the last call.
-    #[cfg(test)]
-    pub(crate) fn take(session: &str) -> Vec<super::MirrorWrite> {
-        let mut writes = WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (taken, kept) = writes.drain(..).partition(|(id, _)| id == session);
-        *writes = kept;
-        taken.into_iter().map(|(_, write)| write).collect()
-    }
 }
 
 fn ext(base: &BTreeMap<String, Value>, consult: bool) -> Value {

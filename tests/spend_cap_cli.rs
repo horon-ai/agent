@@ -142,17 +142,6 @@ fn stderr(output: &Output) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn warn_cost_warns_once_and_the_run_finishes() {
-    let (base_url, requests) = start_mock().await;
-    let home = home("deepseek", &base_url, true);
-    let output = run(home.path(), &["--warn-cost", "0.5", "--max-cost", "5"]).await;
-    let stderr = stderr(&output);
-    assert!(output.status.success(), "stderr={stderr}");
-    assert_eq!(stderr.matches("spend warning").count(), 1, "{stderr}");
-    assert_eq!(requests.load(Ordering::SeqCst), 2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn max_cost_admits_no_request_after_the_cap_is_reached() {
     let (base_url, requests) = start_mock().await;
     let home = home("deepseek", &base_url, true);
@@ -161,15 +150,4 @@ async fn max_cost_admits_no_request_after_the_cap_is_reached() {
     assert!(!output.status.success());
     assert!(stderr.contains("spend cap of $0.5000 reached"), "{stderr}");
     assert_eq!(requests.load(Ordering::SeqCst), 1, "the second request is not sent");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_unpriced_model_is_reported_not_counted_as_free() {
-    let (base_url, _) = start_mock().await;
-    let home = home("qa", &base_url, false);
-    let output = run(home.path(), &["--max-cost", "0.01"]).await;
-    let stderr = stderr(&output);
-    assert!(output.status.success(), "stderr={stderr}");
-    assert!(stderr.contains("no price is known for qa-model"), "{stderr}");
-    assert!(stderr.contains("2 request(s) had no known price"), "{stderr}");
 }

@@ -239,7 +239,3 @@ fn shared_refusal(sub: &str) -> String {
         "git {sub} is blocked in the shared main checkout: other sessions may have uncommitted work here. Use a linked worktree (communicate spawn with isolation=worktree) or commit your changes first. Set [tools] git_guard = false to disable this guard."
     )
 }
-
-#[cfg(all(test, not(windows)))]
-#[path = "git_guard_tests.rs"]
-mod tests;

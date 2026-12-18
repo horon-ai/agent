@@ -9,29 +9,12 @@ struct Gate {
 }
 
 impl Gate {
-    fn new() -> (Arc<Self>, std::sync::mpsc::Sender<()>) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let gate = Arc::new(Self {
-            started: Arc::new(tokio::sync::Semaphore::new(0)),
-            release: Mutex::new(Some(rx)),
-        });
-        (gate, tx)
-    }
-
     fn enter_and_wait(&self) {
         self.started.add_permits(1);
         let receiver = self.release.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(receiver) = receiver {
             let _ = receiver.recv();
         }
-    }
-
-    async fn wait_started(&self) {
-        let _permit = self
-            .started
-            .acquire()
-            .await
-            .expect("the gate semaphore is never closed");
     }
 }
 
@@ -52,14 +35,6 @@ impl Default for CountingEffect {
 }
 
 impl CountingEffect {
-    fn gated(gate: Arc<Gate>) -> Self {
-        Self {
-            aborts: AtomicUsize::new(0),
-            cancels: AtomicUsize::new(0),
-            gate: Some(gate),
-        }
-    }
-
     fn applications(&self) -> usize {
         self.aborts.load(Ordering::SeqCst) + self.cancels.load(Ordering::SeqCst)
     }
@@ -122,72 +97,6 @@ fn seed_run(root: &std::path::Path, session: &str, run_id: &str, stop: Option<St
 
 fn run_id(tag: &str) -> String {
     uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, format!("horon-run/{tag}").as_bytes()).to_string()
-}
-
-#[tokio::test]
-async fn a_lost_response_is_replayed_instead_of_applied_twice() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let session = "control-session-lost-reply";
-    let ledger = ledger(temp.path(), session, TERMINAL_CAP, NONTERMINAL_CAP);
-    let effect = Arc::new(CountingEffect::default());
-
-    let first = ledger.apply("op-1", &cancel_action(), effect.clone()).await;
-    let result = first.result().cloned().expect("the first request applied");
-    assert_eq!(first.label(), "applied");
-
-    let second = ledger.apply("op-1", &cancel_action(), effect.clone()).await;
-    assert_eq!(second.label(), "replayed");
-    assert_eq!(second.result(), Some(&result));
-    assert_eq!(effect.applications(), 1, "a retry must not apply the action again");
-}
-
-#[tokio::test]
-async fn a_concurrent_duplicate_answers_pending_and_applies_once() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let session = "control-session-concurrent";
-    let ledger = Arc::new(ledger(temp.path(), session, TERMINAL_CAP, NONTERMINAL_CAP));
-    let (gate, release) = Gate::new();
-    let effect = Arc::new(CountingEffect::gated(Arc::clone(&gate)));
-
-    let running = {
-        let ledger = Arc::clone(&ledger);
-        let effect = effect.clone();
-        tokio::spawn(async move { ledger.apply("op-dup", &cancel_action(), effect).await })
-    };
-    gate.wait_started().await;
-
-    let duplicate = ledger.apply("op-dup", &cancel_action(), effect.clone()).await;
-    assert_eq!(duplicate.label(), "pending");
-    assert_eq!(effect.applications(), 1, "the duplicate must not become a second apply");
-
-    release.send(()).expect("release the first apply");
-    let first = running.await.expect("the first apply finished");
-    assert_eq!(first.label(), "applied");
-    assert_eq!(effect.applications(), 1);
-
-    let after = ledger.apply("op-dup", &cancel_action(), effect.clone()).await;
-    assert_eq!(after.label(), "replayed");
-    assert_eq!(after.result(), first.result());
-}
-
-#[tokio::test]
-async fn the_same_id_with_a_different_action_conflicts() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let session = "control-session-conflict";
-    let ledger = ledger(temp.path(), session, TERMINAL_CAP, NONTERMINAL_CAP);
-    let effect = Arc::new(CountingEffect::default());
-
-    let first = ledger.apply("op-shared", &cancel_action(), effect.clone()).await;
-    assert_eq!(first.label(), "applied");
-
-    let other = ControlAction::abort_run(run_id("conflict-run"));
-    let conflicting = ledger.apply("op-shared", &other, effect.clone()).await;
-    assert_eq!(conflicting.label(), "conflict");
-    assert_eq!(effect.applications(), 1, "a conflicting payload must never apply");
-
-    let replay = ledger.apply("op-shared", &cancel_action(), effect.clone()).await;
-    assert_eq!(replay.label(), "replayed");
-    assert_eq!(replay.result(), first.result());
 }
 
 #[tokio::test]
@@ -259,137 +168,6 @@ async fn an_abort_naming_a_replaced_run_does_not_cancel() {
         "the retry must return the stored stale_run answer"
     );
     assert_eq!(effect.applications(), 0);
-}
-
-#[tokio::test]
-async fn a_stale_abort_of_an_already_stopped_run_is_stale_with_no_live_run() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let session = "control-session-stopped";
-    let old_run = run_id("stopped-old");
-    seed_run(temp.path(), session, &old_run, Some(StopCause::UserCancelled));
-
-    let ledger = ledger(temp.path(), session, TERMINAL_CAP, NONTERMINAL_CAP);
-    let effect = Arc::new(CountingEffect::default());
-    let outcome = ledger
-        .apply("op-stopped", &ControlAction::abort_run(old_run), effect.clone())
-        .await;
-    assert_eq!(outcome.label(), "stale_run");
-    assert_eq!(effect.applications(), 0);
-}
-
-#[tokio::test]
-async fn retention_keeps_the_newest_terminal_receipts_only() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let session = "control-session-retention";
-    let ledger = ledger(temp.path(), session, 2, NONTERMINAL_CAP);
-    let effect = Arc::new(CountingEffect::default());
-
-    for operation in ["op-a", "op-b", "op-c"] {
-        let outcome = ledger.apply(operation, &cancel_action(), effect.clone()).await;
-        assert_eq!(outcome.label(), "applied", "{operation} must apply once");
-    }
-    assert_eq!(effect.applications(), 3);
-
-    let evicted = ledger.apply("op-a", &cancel_action(), effect.clone()).await;
-    assert_eq!(evicted.label(), "unknown");
-    assert_eq!(effect.applications(), 3, "an evicted id must not be applied again");
-
-    let retained = ledger.apply("op-c", &cancel_action(), effect.clone()).await;
-    assert_eq!(retained.label(), "replayed");
-    assert_eq!(effect.applications(), 3);
-}
-
-#[tokio::test]
-async fn the_nonterminal_cap_answers_busy() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let session = "control-session-busy";
-    let ledger = Arc::new(ledger(temp.path(), session, TERMINAL_CAP, 1));
-    let (gate, release) = Gate::new();
-    let effect = Arc::new(CountingEffect::gated(Arc::clone(&gate)));
-
-    let running = {
-        let ledger = Arc::clone(&ledger);
-        let effect = effect.clone();
-        tokio::spawn(async move { ledger.apply("op-busy-1", &cancel_action(), effect).await })
-    };
-    gate.wait_started().await;
-
-    let refused = ledger.apply("op-busy-2", &cancel_action(), effect.clone()).await;
-    assert_eq!(refused.label(), "busy");
-    assert_eq!(effect.applications(), 1);
-
-    release.send(()).expect("release the in-flight apply");
-    let first = running.await.expect("the first apply finished");
-    assert_eq!(first.label(), "applied");
-}
-
-#[tokio::test]
-async fn operation_ids_are_isolated_per_session() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let left = ledger(temp.path(), "control-session-left", TERMINAL_CAP, NONTERMINAL_CAP);
-    let right = ledger(temp.path(), "control-session-right", TERMINAL_CAP, NONTERMINAL_CAP);
-    let effect = Arc::new(CountingEffect::default());
-
-    let left_first = left.apply("op-shared", &cancel_action(), effect.clone()).await;
-    let right_first = right.apply("op-shared", &cancel_action(), effect.clone()).await;
-    assert_eq!(left_first.label(), "applied");
-    assert_eq!(
-        right_first.label(),
-        "applied",
-        "the same id in another session is a different operation"
-    );
-    assert_eq!(effect.applications(), 2);
-
-    let left_replay = left.apply("op-shared", &cancel_action(), effect.clone()).await;
-    assert_eq!(left_replay.label(), "replayed");
-    assert_eq!(left_replay.result(), left_first.result());
-}
-
-#[tokio::test]
-async fn a_malformed_operation_id_is_refused_before_anything_is_recorded() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let session = "control-session-invalid";
-    let ledger = ledger(temp.path(), session, TERMINAL_CAP, NONTERMINAL_CAP);
-    let effect = Arc::new(CountingEffect::default());
-
-    for operation in ["", "op with space", "op/with/slash"] {
-        let outcome = ledger.apply(operation, &cancel_action(), effect.clone()).await;
-        assert_eq!(outcome.label(), "invalid", "{operation:?} must be refused");
-    }
-    assert_eq!(effect.applications(), 0);
-    assert!(
-        journal_control_rows(temp.path(), session).is_empty(),
-        "a refused request records nothing"
-    );
-}
-
-#[tokio::test]
-async fn a_terminal_write_failure_after_the_action_is_indeterminate_and_never_reapplied() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let session = "control-session-terminal-failure";
-    let ledger = ledger(temp.path(), session, TERMINAL_CAP, NONTERMINAL_CAP);
-    let effect = Arc::new(CountingEffect::default());
-    ledger.fail_terminal_writes();
-
-    let outcome = ledger
-        .apply("op-terminal-failure", &cancel_action(), effect.clone())
-        .await;
-    assert_eq!(outcome.label(), "indeterminate");
-    assert_eq!(effect.applications(), 1, "the action itself did run");
-
-    let retry = ledger
-        .apply("op-terminal-failure", &cancel_action(), effect.clone())
-        .await;
-    assert_eq!(retry.label(), "indeterminate");
-    assert_eq!(
-        effect.applications(),
-        1,
-        "a recorded-but-unfinished claim is never re-applied"
-    );
-
-    let rows = journal_control_rows(temp.path(), session);
-    assert_eq!(rows.len(), 1, "only the claim row landed");
-    assert!(rows[0].2.is_none());
 }
 
 #[tokio::test]

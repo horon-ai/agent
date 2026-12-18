@@ -104,7 +104,3 @@ pub fn enrich_sessions_from_swarm_state(sessions: &mut [SessionInfo], dir: impl 
         }
     }
 }
-
-#[cfg(test)]
-#[path = "harness_api_tests/swarm_metadata.rs"]
-mod tests;

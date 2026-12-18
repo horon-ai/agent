@@ -1,6 +1,6 @@
 {
   "name": "@horon-ai/agent-horon",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Choose Horon's main model and set models for individual subagents in magpie, with Library instructions, MCP servers and skills",
   "type": "module",

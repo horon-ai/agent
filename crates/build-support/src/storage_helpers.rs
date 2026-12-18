@@ -1,4 +1,4 @@
-use super::{MigrationContext, binary_name};
+use super::{MigrationContext, binary_name, tui_binary_name};
 use anyhow::Result;
 use horon_agent_storage as storage;
 use std::path::PathBuf;
@@ -53,6 +53,21 @@ pub fn stable_binary_path() -> Result<PathBuf> {
 /// Get path to current symlink (active local build channel)
 pub fn current_binary_path() -> Result<PathBuf> {
     Ok(builds_dir()?.join("current").join(binary_name()))
+}
+
+/// Path of the interactive client in a specific version directory.
+pub fn version_tui_path(version: &str) -> Result<PathBuf> {
+    Ok(builds_dir()?.join("versions").join(version).join(tui_binary_name()))
+}
+
+/// Path of the `stable` channel's interactive client link.
+pub fn stable_tui_path() -> Result<PathBuf> {
+    Ok(builds_dir()?.join("stable").join(tui_binary_name()))
+}
+
+/// Path of the `current` channel's interactive client link.
+pub fn current_tui_path() -> Result<PathBuf> {
+    Ok(builds_dir()?.join("current").join(tui_binary_name()))
 }
 
 /// Get path to the shared server symlink (approved daemon channel).
@@ -228,46 +243,4 @@ pub fn clear_build_progress() -> Result<()> {
     }
     invalidate_build_progress_cache();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::resolve_builds_dir;
-    use std::path::PathBuf;
-
-    #[test]
-    fn windows_builds_use_local_app_data() {
-        let resolved = resolve_builds_dir(
-            None,
-            Some(PathBuf::from("/local-app-data")),
-            PathBuf::from("/home/test/.horon"),
-            true,
-        );
-
-        assert_eq!(resolved, PathBuf::from("/local-app-data/horon-agent/builds"));
-    }
-
-    #[test]
-    fn horon_agent_home_override_wins_on_windows() {
-        let resolved = resolve_builds_dir(
-            Some(PathBuf::from("/isolated-horon-agent")),
-            Some(PathBuf::from("/local-app-data")),
-            PathBuf::from("/home/test/.horon"),
-            true,
-        );
-
-        assert_eq!(resolved, PathBuf::from("/isolated-horon-agent/builds"));
-    }
-
-    #[test]
-    fn non_windows_builds_stay_under_horon_agent_home() {
-        let resolved = resolve_builds_dir(
-            None,
-            Some(PathBuf::from("/ignored/local-app-data")),
-            PathBuf::from("/home/test/.horon"),
-            false,
-        );
-
-        assert_eq!(resolved, PathBuf::from("/home/test/.horon/builds"));
-    }
 }

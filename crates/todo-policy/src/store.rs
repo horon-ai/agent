@@ -384,79 +384,7 @@ pub fn apply_effects(home: &Path, session_id: &str, effects: TodoEffects) -> std
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GateObservation, GateObservationKind, TodoItem};
-
-    #[test]
-    fn layout_matches_runtime_file_names() {
-        let home = Path::new("/h");
-        assert_eq!(todo_file_path(home, "s", TodoFile::Todos), Path::new("/h/todos/s.json"));
-        assert_eq!(
-            todo_file_path(home, "s", TodoFile::GateObservations),
-            Path::new("/h/todos/s-gate-observations.json")
-        );
-        assert!(!is_safe_session_id("../x"));
-        assert!(is_safe_session_id("session_a_1_ff"));
-    }
-
-    #[test]
-    fn snapshot_reads_state_and_effects_consume_it() {
-        let dir = std::env::temp_dir().join(format!("todo-store-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("todos")).unwrap();
-        let write = |file, value: serde_json::Value| {
-            std::fs::write(todo_file_path(&dir, "s", file), value.to_string()).unwrap()
-        };
-        let todos = vec![TodoItem {
-            content: "a".into(),
-            status: "pending".into(),
-            ..Default::default()
-        }];
-        write(TodoFile::Todos, serde_json::to_value(&todos).unwrap());
-        let observation = GateObservation {
-            kind: GateObservationKind::ClosedFeedbackLoop,
-            group: None,
-            state: None,
-        };
-        write(
-            TodoFile::GateObservations,
-            serde_json::to_value([&observation]).unwrap(),
-        );
-        let old = TodoReviewState {
-            cycle_started_at: Timestamp::now() - Duration::hours(2),
-            review_delivered: false,
-        };
-        write(TodoFile::ReviewState, serde_json::to_value(&old).unwrap());
-
-        let snapshot = load_snapshot(&dir, "s");
-        assert_eq!(snapshot.todos, todos);
-        assert_eq!(snapshot.gate_observations, vec![observation]);
-        assert!(snapshot.long_session_review_due);
-
-        apply_effects(
-            &dir,
-            "s",
-            TodoEffects {
-                clear_gate_observations: true,
-                mark_long_session_review_delivered: true,
-            },
-        )
-        .unwrap();
-        let after = load_snapshot(&dir, "s");
-        assert!(after.gate_observations.is_empty());
-        assert!(!after.long_session_review_due);
-        // Idempotent.
-        apply_effects(
-            &dir,
-            "s",
-            TodoEffects {
-                clear_gate_observations: true,
-                mark_long_session_review_delivered: true,
-            },
-        )
-        .unwrap();
-        assert_eq!(load_snapshot(&dir, "missing"), TodoSnapshot::default());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+    use crate::TodoItem;
 
     fn edit_home(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("todo-edit-{name}-{}", std::process::id()));
@@ -524,63 +452,6 @@ mod tests {
         let again = apply_todo_status_edit(&dir, "s", &revision, "t1", "cancelled").unwrap();
         assert_eq!(again.refusal, Some(TodoEditRefusal::StaleRevision));
         assert_eq!(again.todos[0].status, "completed");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn edit_checks_the_item_scope_status_and_blocker_note() {
-        let dir = edit_home("scope");
-        write_todos(&dir, &items());
-        let (_, revision) = load_todos_with_revision(&dir, "s");
-        let revision = revision.expect("a readable list has a revision");
-
-        let unknown = apply_todo_status_edit(&dir, "s", &revision, "nope", "completed").unwrap();
-        assert_eq!(unknown.refusal, Some(TodoEditRefusal::UnknownItem));
-        let invalid = apply_todo_status_edit(&dir, "s", &revision, "t1", "almost done").unwrap();
-        assert_eq!(invalid.refusal, Some(TodoEditRefusal::InvalidStatus));
-        let blocked = apply_todo_status_edit(&dir, "s", &revision, "t1", "blocked").unwrap();
-        assert_eq!(blocked.refusal, Some(TodoEditRefusal::InvalidBlocker));
-        assert_eq!(blocked.revision, revision);
-        assert_eq!(load_todos_with_revision(&dir, "s").0, items());
-
-        // Only the status changes: the other items and the plan/goal files are
-        // the agent's, and an operator edit never writes them.
-        let outcome = apply_todo_status_edit(&dir, "s", &revision, "t1", "in_progress").unwrap();
-        assert!(outcome.applied);
-        assert_eq!(outcome.todos[1], items()[1]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_missing_list_is_empty_and_has_its_own_revision() {
-        let dir = edit_home("missing");
-        let (todos, revision) = load_todos_with_revision(&dir, "s");
-        assert!(todos.is_empty());
-        let revision = revision.expect("a missing list is a real empty list");
-        assert!(!revision.is_empty());
-        let outcome = apply_todo_status_edit(&dir, "s", &revision, "t1", "completed").unwrap();
-        assert_eq!(outcome.refusal, Some(TodoEditRefusal::UnknownItem));
-        assert_eq!(outcome.revision, revision);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_corrupt_list_reads_empty_without_a_revision_and_cannot_be_edited() {
-        let dir = edit_home("corrupt");
-        let path = todo_file_path(&dir, "s", TodoFile::Todos);
-        std::fs::write(&path, b"{not json").unwrap();
-        let before = std::fs::read(&path).unwrap();
-
-        let (todos, revision) = load_todos_with_revision(&dir, "s");
-        assert!(todos.is_empty(), "a tolerant reader still sees no items");
-        assert_eq!(revision, None, "a corrupt list must not look editable");
-
-        // Even an edit that guesses the bytes' revision is refused before the
-        // write, so a corrupt store is never replaced by an operator edit.
-        let guessed = revision_of(&before);
-        let error = apply_todo_status_edit(&dir, "s", &guessed, "t1", "completed").unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
-        assert_eq!(std::fs::read(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

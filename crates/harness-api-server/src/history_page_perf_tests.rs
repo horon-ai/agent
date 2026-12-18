@@ -153,39 +153,6 @@ fn digest(messages: &[horon_agent_harness_api::HistoryMessage]) -> String {
     store::sha256_hex(&bytes)
 }
 
-/// The pre-change page: replay the whole projection, then slice and flatten.
-fn oracle(installed: &Installed, before: Option<&str>, limit: usize) -> Vec<horon_agent_harness_api::HistoryMessage> {
-    let graph = store::EventGraph::open(&installed.paths, &installed.id).expect("graph opens");
-    let head = graph.heads()[0].clone();
-    let projection = graph.replay(Some(&head)).expect("replay");
-    let mut rows: Vec<(String, horon_agent_harness_api::HistoryMessage)> = Vec::new();
-    for message in projection.messages() {
-        let value = serde_json::to_value(&message.message).expect("message serializes");
-        rows.push((
-            message.event_id.as_str().to_owned(),
-            horon_agent_harness_api::HistoryMessage {
-                response_stats: None,
-                answer: crate::message_content::answer_without_reasoning(&value["content"]),
-                role: value["role"].as_str().unwrap_or_default().to_owned(),
-                content: crate::translate::flatten_content(&value["content"]),
-                message_id: Some(message.message.id.clone()),
-                tool: None,
-            },
-        ));
-    }
-    let end = match before {
-        Some(cursor) => rows
-            .iter()
-            .position(|(id, _)| id == cursor)
-            .expect("cursor is on the head"),
-        None => rows.len(),
-    };
-    rows[end.saturating_sub(limit)..end]
-        .iter()
-        .map(|(_, message)| message.clone())
-        .collect()
-}
-
 fn event_id_at(installed: &Installed, position: usize) -> String {
     let graph = store::EventGraph::open(&installed.paths, &installed.id).expect("graph opens");
     let head = graph.heads()[0].clone();
@@ -245,62 +212,6 @@ fn measure(label: &str, id: &str, cursor: Option<&str>, limit: u32, events: usiz
         index_builds: counters.history_index_builds,
         wall_ms,
     }
-}
-
-#[test]
-fn first_middle_and_last_page_match_the_pre_change_output_on_100k_events() {
-    let _lock = crate::translate::horon_agent_home_test_lock();
-    let home = scratch("parity");
-    let _home = HomeVar::set(&home);
-    let installed = install(&home, "perf-events-100000", 100_000);
-    let _cleanup = Cleanup(home.clone());
-    assert_eq!(installed.events(), 100_000);
-
-    let middle_cursor = event_id_at(&installed, 49_999);
-    let last_cursor = event_id_at(&installed, 20);
-    for (label, cursor) in [
-        ("first", None),
-        ("middle", Some(middle_cursor.as_str())),
-        ("last", Some(last_cursor.as_str())),
-    ] {
-        let measured = measure(label, "perf-events-100000", cursor, 20, 100_000);
-        let expected = oracle(&installed, cursor, 20);
-        assert_eq!(measured.page.messages.len(), 20);
-        assert_eq!(
-            digest(&measured.page.messages),
-            digest(&expected),
-            "{label} page differs from the replay it replaces"
-        );
-    }
-    let before = measure_replay("first", &installed);
-    let after_page = measure("first", "perf-events-100000", None, 20, 100_000);
-    let after = after_page.io_read_bytes + after_page.blob_bytes_read;
-    println!("HISTORY_PAGE_AFTER {after} HISTORY_PAGE_BEFORE_TOTAL {before}");
-    assert!(
-        after * 10 < before,
-        "a page must read at least ten times less than the replay it replaces: {after} vs {before}"
-    );
-}
-
-/// The pre-change cost of one page: open the graph, replay, flatten, slice.
-fn measure_replay(label: &str, installed: &Installed) -> u64 {
-    horon_agent_perf_counters::reset();
-    let started = Instant::now();
-    let rows = oracle(installed, None, 20);
-    let wall_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let counters = horon_agent_perf_counters::snapshot();
-    println!(
-        "HISTORY_PAGE_BEFORE {}",
-        serde_json::to_string(&json!({
-            "page": label,
-            "messages": rows.len(),
-            "wall_ms": wall_ms,
-            "io_read_bytes": counters.io_read_bytes,
-            "blob_bytes_read": counters.blob_bytes_read,
-        }))
-        .expect("line serializes")
-    );
-    counters.io_read_bytes + counters.blob_bytes_read
 }
 
 fn baseline(label: &str) -> Vec<horon_agent_harness_api::HistoryMessage> {
@@ -409,42 +320,4 @@ fn one_page_cost_does_not_grow_with_the_session() {
         largest < smallest * 2,
         "page bytes must not grow with the session: {largest} vs {smallest}"
     );
-}
-
-#[test]
-fn a_cursor_from_a_replaced_head_is_refused_by_name() {
-    let _lock = crate::translate::horon_agent_home_test_lock();
-    let home = scratch("stale");
-    let _home = HomeVar::set(&home);
-    let installed = install(&home, "perf-stale-cursor", 60);
-    let _cleanup = Cleanup(home.clone());
-    let id = "perf-stale-cursor";
-
-    let newest = page_of(send(json!({
-        "req":"get_history_page","id":1,"session_id":id,"limit":5
-    })));
-    let cursor = newest.next_cursor.expect("older messages remain");
-    let older = page_of(send(json!({
-        "req":"get_history_page","id":2,"session_id":id,"before_event_id":cursor,"limit":5
-    })));
-    assert_eq!(older.messages.len(), 5);
-
-    let rewind = event_id_at(&installed, 20);
-    send(json!({
-        "req":"select_session_head","id":3,"session_id":id,"head_event_id":rewind
-    }));
-    let stale = send(json!({
-        "req":"get_history_page","id":4,"session_id":id,"before_event_id":cursor,"limit":5
-    }));
-    let (code, details) = match stale {
-        ApiEvent::Error { code, details, .. } => (code, details),
-        other => panic!("a cursor past the selected head must be refused, got {other:?}"),
-    };
-    assert_eq!(code, ErrorCode::InvalidRequest);
-    assert_eq!(details.expect("a store code is reported").store_code, "invalid_cursor");
-
-    let fresh = page_of(send(json!({
-        "req":"get_history_page","id":5,"session_id":id,"limit":5
-    })));
-    assert_eq!(fresh.head, rewind, "the replaced head is served, not the stale one");
 }

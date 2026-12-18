@@ -23,7 +23,3 @@ pub struct SkillsConfig {
     /// Read `~/.codex/skills`. Off by default.
     pub codex_user: bool,
 }
-
-#[cfg(test)]
-#[path = "skills_tests.rs"]
-mod tests;

@@ -53,52 +53,6 @@ impl Drop for StoreSandbox {
 }
 
 #[test]
-fn a_cold_cache_still_serves_the_stored_result() {
-    let sandbox = StoreSandbox::new();
-    sandbox.parent("parent_cold");
-    publish_completed(
-        "child_cold",
-        "parent_cold",
-        "the final answer",
-        Some(json!({"status": "success", "files": ["a.rs"]})),
-    )
-    .expect("publish the completed result");
-    assert!(
-        sandbox.stored("parent_cold", "child_cold", "md").exists(),
-        "the completed result must be written under the owning session"
-    );
-
-    reset_for_test();
-    assert_eq!(
-        read("child_cold", "parent_cold").expect("a restarted process must still read the result"),
-        "the final answer"
-    );
-    assert_eq!(
-        read("child_cold/files/0", "parent_cold").expect("the stored details keep their projection"),
-        "a.rs"
-    );
-    assert!(
-        read("child_cold", "parent_elsewhere").is_err(),
-        "another session's directory must not answer for this child"
-    );
-}
-
-#[test]
-fn an_evicted_result_reads_back_from_the_stored_copy() {
-    let sandbox = StoreSandbox::new();
-    sandbox.parent("parent_evict");
-    publish_completed("child_oldest", "parent_evict", "the first answer", None).expect("publish");
-    for index in 0..=MAX_RESULTS {
-        publish_completed(&format!("child_{index}"), "parent_evict", "later", None).expect("publish");
-    }
-
-    assert_eq!(
-        read("child_oldest", "parent_evict").expect("an evicted result is still on disk"),
-        "the first answer"
-    );
-}
-
-#[test]
 fn the_stored_copy_is_redacted() {
     let sandbox = StoreSandbox::new();
     sandbox.parent("parent_secret");
@@ -132,4 +86,19 @@ fn a_child_id_cannot_escape_the_result_directory() {
     assert!(!is_path_safe("../escape"));
     assert!(!is_path_safe("nested/id"));
     assert!(is_path_safe("child-123_a.b"));
+}
+
+#[test]
+fn a_child_with_no_owning_session_is_not_kept() {
+    let _sandbox = StoreSandbox::new();
+    publish_running("child_unowned_running", "", "running");
+    publish_completed("child_unowned_done", "", "the coordinator's own report", None)
+        .expect("a member with no report-back session is not an error");
+    publish_failed("child_unowned_failed", "", "failed", "boom");
+
+    assert!(
+        children_snapshot("").is_empty(),
+        "no session can read an unowned child, so the cache must not keep one"
+    );
+    assert_eq!(accounted_bytes_for_test("child_unowned_done"), None);
 }

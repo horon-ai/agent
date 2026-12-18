@@ -183,7 +183,3 @@ impl crate::session::Session {
         true
     }
 }
-
-#[cfg(test)]
-#[path = "workspace_dirs_tests.rs"]
-mod tests;

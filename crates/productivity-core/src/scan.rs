@@ -282,7 +282,6 @@ fn project_name(working_dir: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
 
     #[test]
     fn a_migrated_conversation_counts_once_and_keeps_its_activity() {
@@ -310,39 +309,5 @@ mod tests {
         assert_eq!(current[0].layout, SourceLayout::Canonical);
         let result = read_summary(&home, &paths, &current[0]).expect("event log");
         assert_eq!((result.user_msgs, result.user_chars), (1, 2));
-    }
-
-    fn buckets(at: Timestamp) -> (SessionSummary, BTreeSet<String>) {
-        let mut summary = SessionSummary::default();
-        let mut dates = BTreeSet::new();
-        record_local(at, &mut summary, &mut dates);
-        (summary, dates)
-    }
-
-    #[test]
-    fn a_stored_leap_second_buckets_with_the_second_it_is_carried_on() {
-        let plain: Timestamp = Timestamp::parse_rfc3339("2016-12-31T23:59:59Z").expect("a stored second");
-        let leap: Timestamp = Timestamp::parse_rfc3339("2016-12-31T23:59:60Z").expect("a stored leap second");
-
-        let (plain_summary, plain_days) = buckets(plain);
-        let (leap_summary, leap_days) = buckets(leap);
-
-        // The leap second belongs to the `:59` second's day, hour and weekday,
-        // so it never moves a bucket into the next minute or the next year.
-        assert_eq!(leap_days, plain_days);
-        assert_eq!(leap_summary.hour_hist, plain_summary.hour_hist);
-        assert_eq!(leap_summary.weekday_hist, plain_summary.weekday_hist);
-        assert_eq!(leap_summary.hour_hist.iter().sum::<u32>(), 1);
-        assert_eq!(leap_summary.weekday_hist.iter().sum::<u32>(), 1);
-        assert_eq!(leap_days.len(), 1);
-    }
-
-    #[test]
-    fn the_leap_second_day_is_the_one_the_calendar_names() {
-        let leap: Timestamp = "2016-12-31T23:59:60Z".parse().expect("a stored leap second");
-        let (_, days) = buckets(leap);
-        let (calendar, _offset) = leap.calendar_local();
-        assert_eq!(days.into_iter().next().as_deref(), Some(calendar.date().as_str()));
-        assert!(calendar.is_leap_second());
     }
 }

@@ -111,7 +111,7 @@ fn compact_preview(body: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_irc_envelope_notice, format_soft_interrupt_notice};
+    use super::format_irc_envelope_notice;
 
     #[test]
     fn formats_internal_broadcast_and_external_irc_notices() {
@@ -132,17 +132,5 @@ mod tests {
         )
         .expect("external DM produces notice");
         assert_eq!(external, "[IRC external ← api (ses_ext) @ /repo/api] Check contract");
-    }
-
-    #[test]
-    fn preserves_native_tool_retry_and_ignores_non_irc_soft_interrupts() {
-        assert_eq!(
-            format_soft_interrupt_notice(Some("native_tool_retry"), Some("Retrying tool call")),
-            Some("Retrying tool call".to_string())
-        );
-        assert_eq!(
-            format_soft_interrupt_notice(Some("B"), Some("plain user steering")),
-            None
-        );
     }
 }

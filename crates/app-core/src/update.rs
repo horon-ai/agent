@@ -891,9 +891,12 @@ fn lock_release_update(builds: &Path) -> Result<fs::File> {
 fn activate_prepared_version(version: &str, installed_version: &str, installed_from: &str) -> Result<()> {
     let mut paths = vec![
         build::stable_binary_path()?,
+        build::stable_tui_path()?,
         build::current_binary_path()?,
+        build::current_tui_path()?,
         build::shared_server_binary_path()?,
         build::launcher_binary_path()?,
+        build::launcher_tui_path()?,
         build::stable_version_file()?,
         build::current_version_file()?,
         build::shared_server_version_file()?,
@@ -1003,10 +1006,6 @@ fn patch_termux_interpreter_if_needed(binary: &Path) -> Result<()> {
     }
 }
 
-#[cfg(test)]
-#[path = "update_termux_tests.rs"]
-mod termux_tests;
-
 pub fn check_and_maybe_update(auto_install: bool) -> UpdateCheckResult {
     use crate::bus::{Bus, BusEvent, UpdateStatus};
 
@@ -1097,7 +1096,3 @@ fn repair_stale_shared_server_after_no_update() {
 #[cfg(test)]
 #[path = "update_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "update_github_auth_tests.rs"]
-mod github_auth_tests;

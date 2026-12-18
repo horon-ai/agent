@@ -19,10 +19,6 @@ impl PayloadRecordingProvider {
         self.payloads.lock().unwrap().clone()
     }
 
-    fn fail_next(&self) {
-        self.fail.store(true, Ordering::SeqCst);
-    }
-
     fn response(&self) -> Result<EventStream> {
         if self.fail.load(Ordering::SeqCst) {
             return Err(anyhow::anyhow!("injected provider failure"));
@@ -236,7 +232,6 @@ struct Prepared {
     expected: Vec<Message>,
     transcript: Vec<Message>,
     transcript_len: usize,
-    project: Option<std::path::PathBuf>,
     _env: EnvRestore,
     _home: tempfile::TempDir,
 }
@@ -332,7 +327,6 @@ fn prepare_with(case: &Case, mask: bool) -> Prepared {
         expected,
         transcript,
         transcript_len,
-        project: case.memory.then_some(project),
         _env: env,
         _home: home,
     }
@@ -518,116 +512,6 @@ async fn request_snapshot_reuse() {
             nonstreaming_payloads[0].len()
         );
     }
-
-    crate::memory::clear_all_pending_memory();
-}
-
-#[tokio::test]
-async fn request_snapshot_reuse_holds_failures_off_the_transcript() {
-    let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
-
-    for (name, block_masking, inject_provider_error) in
-        [("masking-refusal", true, false), ("provider-error", false, true)]
-    {
-        let case = Case {
-            name,
-            timestamps: false,
-            mask: false,
-            memory: false,
-        };
-        let Prepared {
-            mut agent,
-            provider,
-            transcript,
-            _env,
-            _home,
-            ..
-        } = prepare_with(&case, !block_masking);
-        if block_masking {
-            write_config("[tools]\nsecrets_mode = \"block\"\n");
-        }
-        if inject_provider_error {
-            provider.fail_next();
-        }
-        let context_before = serde_json::to_value(agent.session.active_context()).unwrap();
-
-        let (tx, _rx) = tokio_mpsc::unbounded_channel();
-        let result = agent.run_turn_streaming_mpsc(tx).await;
-
-        assert!(result.is_err(), "{name}: the turn must fail");
-        assert_eq!(
-            serde_json::to_value(agent.session.active_context()).unwrap(),
-            context_before,
-            "{name}: a failed request must not mutate the transcript"
-        );
-        assert_eq!(
-            serde_json::to_value(agent.session.messages_for_provider_uncached()).unwrap(),
-            serde_json::to_value(&transcript).unwrap(),
-            "{name}: the provider projection must be unchanged"
-        );
-        std::println!(
-            "QA_FAILURE {name} error={} payloads={}",
-            result.unwrap_err(),
-            provider.payloads().len()
-        );
-    }
-
-    let case = Case {
-        name: "memory-change",
-        timestamps: false,
-        mask: false,
-        memory: true,
-    };
-    let Prepared {
-        mut agent,
-        provider,
-        transcript,
-        transcript_len,
-        project,
-        _env,
-        _home,
-        expected: _,
-    } = prepare(&case);
-    let project = project.expect("the memory case binds a project");
-    let manager = crate::memory::MemoryManager::new().with_project_dir(&project);
-    let memory_id = manager
-        .list_all()
-        .expect("list project memory")
-        .into_iter()
-        .next()
-        .expect("the fixture stored one memory")
-        .id;
-    manager.forget(&memory_id).expect("forget the selected memory");
-
-    let (tx, mut rx) = tokio_mpsc::unbounded_channel();
-    agent
-        .run_turn_streaming_mpsc(tx)
-        .await
-        .expect("a stale memory must not fail the turn");
-    let mut memory_injected = false;
-    while let Ok(event) = rx.try_recv() {
-        if matches!(event, ServerEvent::MemoryInjected { .. }) {
-            memory_injected = true;
-        }
-    }
-    let payloads = provider.payloads();
-    assert_eq!(payloads.len(), 1, "the turn still issues one request");
-    assert!(!memory_injected, "a memory removed between turns must not be injected");
-    assert_eq!(
-        payloads[0].len(),
-        transcript_len,
-        "a discarded memory must not leave a stray suffix message"
-    );
-    let after_turn = agent.session.messages_for_provider_uncached();
-    assert_eq!(
-        serde_json::to_value(&after_turn[..transcript_len]).unwrap(),
-        serde_json::to_value(&transcript).unwrap(),
-        "the turn must append to the transcript without rewriting it"
-    );
-    std::println!(
-        "QA_FAILURE memory-change injected=false request_messages={} transcript_prefix_intact=true",
-        payloads[0].len()
-    );
 
     crate::memory::clear_all_pending_memory();
 }

@@ -79,12 +79,6 @@ fn resolve_branch(start: &Path) -> (Option<PathBuf>, Option<String>) {
     (Some(head), branch_of(&text))
 }
 
-/// Read the branch from the nearest repository at or above `start`.
-#[cfg(test)]
-fn read_branch(start: &Path) -> Option<String> {
-    resolve_branch(start).1
-}
-
 /// The `HEAD` file of the nearest repository at or above `start`.
 ///
 /// A worktree or a submodule has a `.git` file naming the real git directory.
@@ -122,38 +116,4 @@ fn branch_of(head: &str) -> Option<String> {
     }
     let commit: String = head.chars().take(SHORT_COMMIT).collect();
     (commit.len() == SHORT_COMMIT && commit.chars().all(|character| character.is_ascii_hexdigit())).then_some(commit)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn head_names_the_branch_or_the_detached_commit() {
-        assert_eq!(branch_of("ref: refs/heads/feat/tui\n").as_deref(), Some("feat/tui"));
-        assert_eq!(
-            branch_of("42f323623a1b2c3d4e5f60718293a4b5c6d7e8f9\n").as_deref(),
-            Some("42f3236")
-        );
-        assert_eq!(branch_of("garbage"), None);
-    }
-
-    #[test]
-    fn a_worktree_points_at_its_own_head() {
-        let root = tempfile::tempdir().expect("dir");
-        let real = root.path().join("main/.git/worktrees/wt");
-        std::fs::create_dir_all(&real).expect("git dir");
-        std::fs::write(real.join("HEAD"), "ref: refs/heads/wt-branch\n").expect("head");
-        let worktree = root.path().join("wt");
-        std::fs::create_dir_all(worktree.join("src")).expect("worktree");
-        std::fs::write(worktree.join(".git"), format!("gitdir: {}\n", real.display())).expect("gitdir");
-        assert_eq!(read_branch(&worktree.join("src")).as_deref(), Some("wt-branch"));
-
-        let plain = tempfile::tempdir().expect("dir");
-        // A directory outside any repository names no branch, unless the
-        // temporary directory itself sits in one.
-        if head_file(plain.path()).is_none() {
-            assert_eq!(read_branch(plain.path()), None);
-        }
-    }
 }

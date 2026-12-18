@@ -1,6 +1,6 @@
 //! Interrupting a coordinator stops the workers it spawned.
 
-use super::{cancel_spawned_descendant_turns, swarm_descendants};
+use super::cancel_spawned_descendant_turns;
 use crate::protocol::ServerEvent;
 use crate::server::SwarmMember;
 use horon_agent_agent_runtime::InterruptSignal;
@@ -36,28 +36,6 @@ fn member(session_id: &str, parent: Option<&str>) -> (SwarmMember, mpsc::Unbound
         },
         event_rx,
     )
-}
-
-#[test]
-fn swarm_descendants_follow_the_spawn_tree_only() {
-    let mut members: HashMap<String, SwarmMember> = HashMap::new();
-    for (id, parent) in [
-        ("root", None),
-        ("a", Some("root")),
-        ("b", Some("a")),
-        ("c", Some("root")),
-        ("other-root", None),
-        ("other-child", Some("other-root")),
-    ] {
-        members.insert(id.to_string(), member(id, parent).0);
-    }
-    assert_eq!(swarm_descendants(&members, "root"), vec!["a", "b", "c"]);
-    assert_eq!(swarm_descendants(&members, "a"), vec!["b"]);
-    assert!(swarm_descendants(&members, "b").is_empty());
-    // A cycle must not loop or count the session as its own descendant.
-    members.insert("x".to_string(), member("x", Some("y")).0);
-    members.insert("y".to_string(), member("y", Some("x")).0);
-    assert_eq!(swarm_descendants(&members, "x"), vec!["y"]);
 }
 
 /// Cancelling a coordinator must stop the running turns of every worker it

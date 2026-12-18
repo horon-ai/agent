@@ -730,7 +730,3 @@ impl App {
         self.sweep_steers();
     }
 }
-
-#[cfg(test)]
-#[path = "queue_input_tests.rs"]
-mod queue_input_tests;

@@ -334,7 +334,3 @@ pub struct GenerateWire<'a> {
     pub n: u8,
     pub size: &'a str,
 }
-
-#[cfg(test)]
-#[path = "images_tests.rs"]
-mod tests;

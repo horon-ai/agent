@@ -364,10 +364,13 @@ refuses to replace those with an inline array. Disconnecting restores the
 previous provider and main model.
 
 On versions with `horon agents set`, `agent.settings` exposes one text field
-per built-in role under Agents → Horon → Settings. `magpie horon subagent-scout group/my-plans`
-writes only `subagents.scout.model`. Use an ID from `magpie models horon` or
-`inherit` for the parent model. Disconnecting keeps these overrides. Clear the
-field or run `magpie horon subagent-scout default` to remove one. Changes apply
+per built-in role, and one more for its effort, under Agents → Horon → Settings.
+`magpie horon subagent-scout group/my-plans` writes only `subagents.scout.model`
+and `magpie horon subagent-scout-effort high` writes only `subagents.scout.effort`
+(`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or `inherit`). Use an ID
+from `magpie models horon` or `inherit` for the parent model. Disconnecting keeps
+these overrides. Clear the field or run `magpie horon subagent-scout default` to
+remove one. Changes apply
 to new sessions.
 
 The `library` declaration sends instructions to `~/.horon/RULES.md` (a

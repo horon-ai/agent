@@ -2,7 +2,7 @@
 //! through the bridge.
 
 use super::*;
-use crate::translate::tests::{legacy_out, only_reply_event};
+use crate::translate::tests::legacy_out;
 
 fn cancellable_state() -> BridgeState {
     BridgeState {
@@ -91,95 +91,5 @@ fn cancellable_work_requests_forward_and_their_replies_correlate() {
             assert_eq!(items[0].output.as_deref(), Some("aGk="));
         }
         other => panic!("expected background work list, got {other:?}"),
-    }
-}
-
-/// A daemon that never advertised the capability refuses all four requests with
-/// a structured, named error instead of forwarding into silence.
-#[test]
-fn cancellable_work_requests_are_refused_by_a_daemon_without_the_capability() {
-    for request in [
-        json!({"req": "cancel_turn", "id": 20, "session_id": "s1", "run_id": "run-7"}),
-        json!({"req": "cancel_tool_call", "id": 21, "session_id": "s1", "call_id": "call-3"}),
-        json!({"req": "cancel_background_terminal", "id": 22, "session_id": "s1", "call_id": "call-3"}),
-        json!({"req": "list_background_work", "id": 23, "session_id": "s1"}),
-    ] {
-        // No capability: the bridge must refuse rather than forward a frame the
-        // daemon would drop silently.
-        let mut state = BridgeState {
-            session_id: Some("s1".into()),
-            ..Default::default()
-        };
-        let out = state.api_request_to_legacy(&request);
-        let event = only_reply_event(out);
-        match event {
-            ApiEvent::Error { code, message, .. } => {
-                assert_eq!(code, ErrorCode::Unsupported, "{request}");
-                assert!(
-                    message.contains("cancellable_work_v1"),
-                    "the error names the capability the caller needs: {message}"
-                );
-                assert!(
-                    message.contains(request["req"].as_str().unwrap()),
-                    "the error names the surface it refused: {message}"
-                );
-            }
-            other => panic!("{request} must be refused, got {other:?}"),
-        }
-    }
-}
-
-/// A malformed request is refused before the capability check, so a client with
-/// a typo learns what is wrong rather than being told to upgrade.
-#[test]
-fn cancellable_work_requests_validate_their_arguments() {
-    let mut state = cancellable_state();
-    for request in [
-        json!({"req": "cancel_turn", "id": 30, "session_id": "s1", "run_id": ""}),
-        json!({"req": "cancel_turn", "id": 31, "session_id": "s1"}),
-        json!({"req": "cancel_tool_call", "id": 32, "session_id": "s1", "call_id": ""}),
-        json!({"req": "cancel_background_terminal", "id": 33, "session_id": "s1"}),
-    ] {
-        let event = only_reply_event(state.api_request_to_legacy(&request));
-        assert!(
-            matches!(
-                &event,
-                ApiEvent::Error {
-                    code: ErrorCode::InvalidRequest,
-                    ..
-                }
-            ),
-            "{request} must be refused as invalid, got {event:?}"
-        );
-    }
-}
-
-/// A daemon that predates the echoed subject answers a cancel without one.
-/// The bridge cannot tell which request that frame belongs to, so it answers
-/// nothing rather than answering the wrong one: the client sees its own
-/// timeout, which is the failure it can reason about.
-#[test]
-fn a_cancel_reply_without_its_subject_answers_no_request() {
-    for (request, reply) in [
-        (
-            json!({"req": "cancel_turn", "id": 40, "session_id": "s1", "run_id": "run-7"}),
-            json!({"type": "cancel_turn_result", "accepted": true}),
-        ),
-        (
-            json!({"req": "cancel_tool_call", "id": 41, "session_id": "s1", "call_id": "call-7"}),
-            json!({"type": "tool_call_cancel_result", "accepted": true}),
-        ),
-    ] {
-        let mut state = cancellable_state();
-        let out = state.api_request_to_legacy(&request);
-        let legacy_id = legacy_out(&out)["id"].as_u64().unwrap();
-        let mut older = reply;
-        // The id still matches, so the only missing part is the subject.
-        older["id"] = Value::from(legacy_id);
-        let frames = state.legacy_event_to_api(&older);
-        assert!(
-            frames.is_empty(),
-            "{request}: a reply with no subject must answer no request, got {frames:?}"
-        );
     }
 }

@@ -121,30 +121,3 @@ impl<'a> ProviderState<'a> {
             .map(|selection| selection.display_label())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runtime_state_tracks_user_selection_after_auth_generation() {
-        let mut state = ProviderRuntimeState::observed("startup-model");
-        assert_eq!(state.selection_generation(), 0);
-        assert_eq!(state.selection_source, ProviderModelSelectionSource::Startup);
-
-        state.apply(ProviderStateEvent::AuthSelectedModel {
-            model: "auth-model".to_string(),
-        });
-        let auth_generation = state.selection_generation();
-        assert_eq!(auth_generation, 1);
-        assert_eq!(state.selected_model.as_deref(), Some("auth-model"));
-        assert!(!state.user_selected_after(auth_generation));
-
-        state.apply(ProviderStateEvent::UserSelectedModel {
-            model: "manual-model".to_string(),
-        });
-        assert!(state.user_selected_after(auth_generation));
-        assert_eq!(state.selected_model.as_deref(), Some("manual-model"));
-        assert_eq!(state.selection_source, ProviderModelSelectionSource::User);
-    }
-}

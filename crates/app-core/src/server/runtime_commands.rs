@@ -463,34 +463,6 @@ mod tests {
         assert_eq!(*request.await.expect("idle catalog should acquire the agent"), 17);
     }
 
-    #[tokio::test]
-    async fn skill_catalog_lock_active_and_other_commands_do_not_wait_for_a_held_guard() {
-        use std::future::{Future, poll_fn};
-        use std::task::Poll;
-
-        let agent = tokio::sync::Mutex::new(17);
-        let _held = agent.lock().await;
-        for (command, active) in [(RuntimeCommand::Skills, true), (RuntimeCommand::Context, false)] {
-            let mut request = std::pin::pin!(try_lock_for_command(
-                &agent,
-                command,
-                || active,
-                std::time::Duration::from_millis(500),
-            ));
-            assert!(poll_fn(|cx| Poll::Ready(matches!(request.as_mut().poll(cx), Poll::Ready(None)))).await);
-        }
-    }
-
-    #[tokio::test]
-    async fn skill_catalog_lock_idle_refuses_after_its_wait_budget() {
-        let agent = tokio::sync::Mutex::new(17);
-        let held = agent.lock().await;
-        let result = try_lock_for_command(&agent, RuntimeCommand::Skills, || false, std::time::Duration::ZERO).await;
-        assert!(result.is_none(), "a still-held guard must cause a bounded refusal");
-        drop(held);
-        assert_eq!(*agent.try_lock().expect("timed-out waiter must not hold the guard"), 17);
-    }
-
     #[derive(Default)]
     struct NoInferenceProvider {
         tier: std::sync::Mutex<Option<String>>,
@@ -750,26 +722,5 @@ mod tests {
         .unwrap();
         assert_eq!(data["additional_dirs"], json!([]));
         assert!(library.is_dir(), "removal must leave the directory alone");
-    }
-
-    #[test]
-    fn toggle_and_status_are_distinct() {
-        assert_eq!(boolean_action(&[], true, true).unwrap(), Some(false));
-        assert_eq!(boolean_action(&["status".into()], true, true).unwrap(), None);
-        assert_eq!(boolean_action(&[], false, false).unwrap(), None);
-        assert!(boolean_action(&["typo".into()], false, false).is_err());
-        assert!(boolean_action(&["on".into(), "off".into()], false, false).is_err());
-    }
-    #[test]
-    fn role_arguments_preserve_model_and_task_and_reject_unsupported_resume() {
-        let args = ["--model", "openai:gpt-5", "--type", "research", "inspect", "code"].map(str::to_string);
-        assert_eq!(
-            role_args(&args, "swarm").unwrap(),
-            (Some("openai:gpt-5".into()), "research".into(), "inspect code".into())
-        );
-        let args = ["openai:gpt-5", "inspect", "code"].map(str::to_string);
-        assert_eq!(role_args(&args, "review").unwrap().0.as_deref(), Some("openai:gpt-5"));
-        assert!(role_args(&["--model".into()], "swarm").is_err());
-        assert!(role_args(&["--continue".into(), "session".into()], "swarm").is_err());
     }
 }

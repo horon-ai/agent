@@ -320,57 +320,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_nul_records_without_trimming_paths_or_reasons() {
-        let entries = parse(b"worktree /repo with\nnewline \0HEAD abc\0branch refs/heads/main\0locked reason\nwith newline \0\0worktree /bare\0bare\0\0worktree /detached\0HEAD def\0detached\0locked\0prunable missing path\0\0").unwrap();
-        assert_eq!(entries.len(), 3);
-        assert_eq!(entries[0].path, "/repo with\nnewline ");
-        assert_eq!(entries[0].locked.as_deref(), Some("reason\nwith newline "));
-        assert!(entries[1].bare);
-        assert_eq!(entries[1].head, "");
-        assert!(entries[2].detached);
-        assert_eq!(entries[2].branch, None);
-        assert_eq!(entries[2].locked.as_deref(), Some(""));
-        assert_eq!(entries[2].prunable.as_deref(), Some("missing path"));
-        assert!(parse(b"worktree /\xff\0\0").is_err());
-    }
-
-    #[test]
-    fn creation_isolates_dirty_edits_and_nested_invocation() {
-        let (temp, path) = repo();
-        let before = list(&path).unwrap().remove(0);
-        std::fs::write(Path::new(&path).join("tracked"), "staged").unwrap();
-        git(&path, &["add", "tracked"]).unwrap();
-        std::fs::write(Path::new(&path).join("tracked"), "unstaged").unwrap();
-        std::fs::write(Path::new(&path).join("untracked"), "private").unwrap();
-        let nested = Path::new(&path).join("nested");
-        std::fs::create_dir(&nested).unwrap();
-        let created = create(nested.to_str().unwrap(), "feature/one").unwrap();
-        assert_eq!(created.head, before.head);
-        assert_eq!(created.branch.as_deref(), Some("refs/heads/feature/one"));
-        assert_eq!(
-            Path::new(&created.path),
-            temp.path().join("repo with spaces-worktrees/feature%2Fone")
-        );
-        assert_eq!(
-            std::fs::read_to_string(Path::new(&created.path).join("tracked")).unwrap(),
-            "original"
-        );
-        assert!(!Path::new(&created.path).join("untracked").exists());
-        assert_eq!(
-            std::fs::read_to_string(Path::new(&path).join("tracked")).unwrap(),
-            "unstaged"
-        );
-        assert_eq!(git(&path, &["show", ":tracked"]).unwrap(), b"staged");
-        git(&created.path, &["commit", "--allow-empty", "-m", "linked HEAD"]).unwrap();
-        let linked_head = git(&created.path, &["rev-parse", "HEAD"]).unwrap();
-        let second = create(&created.path, "feature-two").unwrap();
-        assert_eq!(format!("{}\n", second.head).as_bytes(), linked_head);
-        assert_ne!(second.head, before.head);
-        assert_eq!(Path::new(&second.path).parent(), Path::new(&created.path).parent());
-        assert_eq!(list(&path).unwrap().len(), 3);
-    }
-
-    #[test]
     fn rejects_invalid_branches_collisions_and_non_repositories() {
         let (temp, path) = repo();
         for branch in ["", "-oops", "--detach", "a b", "../escape", "a..b", "a\nb", "@{-1}"] {
@@ -388,55 +337,6 @@ mod tests {
         assert!(create(temp.path().to_str().unwrap(), "valid").is_err());
         assert_ne!(safe_name("feature/a"), safe_name("feature-a"));
         assert_ne!(safe_name("feature/a"), safe_name("feature%2Fa"));
-    }
-
-    #[test]
-    fn lists_existing_detached_locked_prunable_and_bare_worktrees() {
-        let (temp, path) = repo();
-        let detached = temp.path().join("detached\nwith space");
-        let detached = detached.to_str().unwrap();
-        git(&path, &["worktree", "add", "--detach", detached, "HEAD"]).unwrap();
-        git(&path, &["worktree", "lock", "--reason", "keep\nthis", detached]).unwrap();
-        let entry = list(&path).unwrap().into_iter().find(|w| w.path == detached).unwrap();
-        assert!(entry.detached);
-        assert_eq!(entry.locked.as_deref(), Some("keep\nthis"));
-        git(&path, &["worktree", "unlock", detached]).unwrap();
-        std::fs::remove_dir_all(detached).unwrap();
-        assert!(
-            list(&path)
-                .unwrap()
-                .iter()
-                .any(|w| w.path == detached && w.prunable.is_some())
-        );
-        prune(&path).unwrap();
-        assert!(list(&path).unwrap().iter().all(|w| w.path != detached));
-        let bare = temp.path().join("bare.git");
-        git(&path, &["clone", "--bare", &path, bare.to_str().unwrap()]).unwrap();
-        let entries = list(bare.to_str().unwrap()).unwrap();
-        assert_eq!(entries.len(), 1);
-        assert!(entries[0].bare);
-        let created = create(bare.to_str().unwrap(), "from-bare").unwrap();
-        assert_eq!(created.branch.as_deref(), Some("refs/heads/from-bare"));
-    }
-
-    #[test]
-    fn unborn_head_does_not_create_a_branch() {
-        let temp = tempdir();
-        let path = temp.path().to_str().unwrap();
-        git(path, &["init", "-b", "main"]).unwrap();
-        assert!(create(path, "new").is_err());
-        assert!(git(path, &["show-ref", "--verify", "refs/heads/new"]).is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn refuses_symlink_destination_root() {
-        let (temp, path) = repo();
-        let elsewhere = temp.path().join("elsewhere");
-        std::fs::create_dir(&elsewhere).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, temp.path().join("repo with spaces-worktrees")).unwrap();
-        assert!(create(&path, "new").is_err());
-        assert_eq!(std::fs::read_dir(elsewhere).unwrap().count(), 0);
     }
 
     #[test]

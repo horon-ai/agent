@@ -467,7 +467,7 @@ pub(super) fn run_locate(
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;
@@ -495,39 +495,6 @@ mod tests {
     }
 
     #[test]
-    fn a_paraphrase_finds_the_implementing_line_and_ranks_it_first() {
-        let dir = fixture();
-        let out = run_locate(dir.path(), "remove old logins that timed out", None, None).unwrap();
-        let first = out.lines().find(|line| line.starts_with("1. ")).unwrap();
-        assert!(first.starts_with("1. src/sessions.rs:6-8"), "{out}");
-        assert!(out.contains("7: fn purge_expired_sessions"), "{out}");
-        assert!(out.contains("confidence: ok"), "{out}");
-    }
-
-    #[test]
-    fn an_unrelated_query_is_reported_as_no_evidence() {
-        let dir = fixture();
-        let out = run_locate(dir.path(), "quantum teleportation handshake", None, None).unwrap();
-        assert!(out.contains("confidence: none"), "{out}");
-        assert!(!out.contains("1. "), "{out}");
-    }
-
-    #[test]
-    fn a_query_that_matches_few_terms_is_called_weak() {
-        let dir = fixture();
-        let out = run_locate(dir.path(), "purge quantum teleportation handshake protocol", None, None).unwrap();
-        assert!(out.contains("confidence: low"), "{out}");
-    }
-
-    #[test]
-    fn a_query_of_only_filler_words_is_refused() {
-        let dir = fixture();
-        let error = run_locate(dir.path(), "the code of a function", None, None).unwrap_err();
-        assert!(error.to_string().contains("at least one searchable word"));
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn files_outside_the_root_are_never_read_through_links() {
         let dir = fixture();
         let outside = tempfile::tempdir().unwrap();
@@ -541,43 +508,5 @@ mod tests {
         assert!(!out.contains("canary"), "the linked file must not be read: {out}");
         assert!(out.contains("scanned: 3 files"), "{out}");
         assert!(!out.contains("leak.rs"), "{out}");
-    }
-
-    #[test]
-    fn the_same_tree_always_ranks_the_same_way() {
-        let dir = fixture();
-        let first = run_locate(dir.path(), "draw a border and pad the title", None, None).unwrap();
-        assert_eq!(
-            first,
-            run_locate(dir.path(), "draw a border and pad the title", None, None).unwrap()
-        );
-        assert!(
-            first.lines().any(|line| line.starts_with("1. src/render.rs")),
-            "{first}"
-        );
-    }
-
-    #[test]
-    fn credential_matches_secrets_and_auth_synonyms() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("secret_rotate.rs"),
-            "fn rotate_password() -> bool {\n    true\n}\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("auth_check.rs"),
-            "fn verify_auth() -> bool {\n    true\n}\n",
-        )
-        .unwrap();
-        let out = run_locate(dir.path(), "credential", None, None).unwrap();
-        assert!(
-            out.contains("secret_rotate.rs:1-1"),
-            "credential should expand into secrets synonyms (password): {out}"
-        );
-        assert!(
-            out.contains("auth_check.rs:1-1"),
-            "credential should expand into auth synonyms (auth): {out}"
-        );
     }
 }

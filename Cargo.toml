@@ -149,8 +149,6 @@ horon-agent-harness-api-server = { path = "crates/harness-api-server" }
 
 # Archive extraction (for auto-update)
 tempfile = "3"
-# Only for the opt-in legacy SQLite session-index import feature and its CLI QA.
-rusqlite = { version = "0.41", features = ["bundled"], optional = true }
 
 [features]
 # Memory recall uses Jev Decisions and needs no local inference stack.
@@ -176,7 +174,7 @@ pdf = ["horon-agent-app-core/pdf"]
 # Offline legacy SQLite session-index import for sessions migrate --apply
 # --legacy-index. Off by default; the default binary refuses with
 # MigrationRequired and never opens the database.
-legacy-session-index-import = ["horon-agent-app-core/legacy-session-index-import", "dep:rusqlite"]
+legacy-session-index-import = ["horon-agent-app-core/legacy-session-index-import"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading"] }

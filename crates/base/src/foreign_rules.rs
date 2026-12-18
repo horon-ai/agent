@@ -406,7 +406,3 @@ fn scope_of(fields: &[(String, String)]) -> String {
         parts.join(", ")
     }
 }
-
-#[cfg(test)]
-#[path = "foreign_rules_tests.rs"]
-mod foreign_rules_tests;

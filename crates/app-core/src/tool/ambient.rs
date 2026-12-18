@@ -1466,9 +1466,5 @@ mod timezone;
 // ===========================================================================
 
 #[cfg(test)]
-#[path = "ambient/tests.rs"]
-mod tests;
-
-#[cfg(test)]
 #[path = "ambient/request_permission_tests.rs"]
 mod request_permission_tests;

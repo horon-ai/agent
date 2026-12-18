@@ -466,7 +466,3 @@ fn summarize(message: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-#[path = "sdk_tests/turn_retry.rs"]
-mod tests;

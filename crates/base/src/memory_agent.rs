@@ -364,7 +364,3 @@ pub fn is_active() -> bool {
 pub fn stats() -> MemoryAgentStats {
     MEMORY_AGENT_STATS.lock().map(|s| s.clone()).unwrap_or_default()
 }
-
-#[cfg(test)]
-#[path = "memory_agent_tests.rs"]
-mod tests;

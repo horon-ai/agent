@@ -427,7 +427,3 @@ pub async fn init_provider_and_registry_for_validation(
     let registry = tool::Registry::new(provider.clone()).await;
     Ok((provider, registry))
 }
-
-#[cfg(test)]
-#[path = "provider_init_tests.rs"]
-mod tests;

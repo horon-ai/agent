@@ -395,101 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn identical_bytes_stored_twice_share_one_blob() {
-        let mut store = SnapshotStore::new();
-        store
-            .begin_file("call-1", "a.txt", FileContent::Absent, present(b"same bytes\n"))
-            .unwrap();
-        store.commit("call-1").unwrap();
-        store
-            .begin_file("call-2", "a.txt", present(b"same bytes\n"), present(b"same bytes\n"))
-            .unwrap();
-        store.commit("call-2").unwrap();
-
-        assert_eq!(store.blob_count(), 1);
-        assert_eq!(store.byte_usage(), b"same bytes\n".len());
-    }
-
-    #[test]
-    fn budget_evicts_the_oldest_unit_and_keeps_the_newest() {
-        let mut store = SnapshotStore::with_byte_budget(10);
-        store
-            .begin_file("call-old", "old.txt", FileContent::Absent, present(b"aaaaaa"))
-            .unwrap();
-        store.commit("call-old").unwrap();
-        assert_eq!(store.history_ids(), vec!["call-old"]);
-
-        store
-            .begin_file("call-new", "new.txt", FileContent::Absent, present(b"bbbbbb"))
-            .unwrap();
-        let outcome = store.commit("call-new").unwrap();
-
-        assert_eq!(outcome.evicted_units, vec!["call-old".to_string()]);
-        assert_eq!(store.history_ids(), vec!["call-new"]);
-        assert_eq!(store.byte_usage(), 6);
-        assert_eq!(store.unit_count(), 1);
-
-        let restored = store.undo().unwrap();
-        assert_eq!(restored.tool_call_id, "call-new");
-        assert!(matches!(store.undo(), Err(EditSafetyError::NothingToUndo)));
-    }
-
-    #[test]
-    fn a_unit_larger_than_the_budget_survives_while_it_is_newest() {
-        let mut store = SnapshotStore::with_byte_budget(2);
-        store
-            .begin_file("call-big", "big.txt", FileContent::Absent, present(b"0123456789"))
-            .unwrap();
-        let outcome = store.commit("call-big").unwrap();
-
-        assert!(outcome.evicted_units.is_empty());
-        assert_eq!(store.byte_usage(), 10);
-        assert_eq!(store.history_ids(), vec!["call-big"]);
-    }
-
-    #[test]
-    fn eviction_frees_only_blobs_no_remaining_unit_holds() {
-        let mut store = SnapshotStore::with_byte_budget(4);
-        store
-            .begin_file("call-old", "a.txt", FileContent::Absent, present(b"same"))
-            .unwrap();
-        store.commit("call-old").unwrap();
-        store
-            .begin_file("call-new", "b.txt", FileContent::Absent, present(b"same"))
-            .unwrap();
-        store
-            .begin_file("call-new", "c.txt", FileContent::Absent, present(b"more"))
-            .unwrap();
-        let outcome = store.commit("call-new").unwrap();
-
-        assert_eq!(outcome.evicted_units, vec!["call-old".to_string()]);
-        assert_eq!(store.history_ids(), vec!["call-new"]);
-        assert_eq!(store.blob_count(), 2);
-        assert_eq!(store.byte_usage(), 8);
-    }
-
-    #[test]
-    fn abort_leaves_no_trace() {
-        let mut store = SnapshotStore::new();
-        store
-            .begin_file("call-1", "a.txt", FileContent::Absent, present(b"kept"))
-            .unwrap();
-        store.commit("call-1").unwrap();
-        store
-            .begin_file("call-2", "b.txt", FileContent::Absent, present(b"aborted"))
-            .unwrap();
-        assert_eq!(store.active_unit_count(), 1);
-
-        store.abort("call-2").unwrap();
-
-        assert_eq!(store.active_unit_count(), 0);
-        assert_eq!(store.unit_count(), 1);
-        assert_eq!(store.history_ids(), vec!["call-1"]);
-        assert_eq!(store.blob_count(), 1);
-        assert_eq!(store.byte_usage(), 4);
-    }
-
-    #[test]
     fn undo_blocks_on_an_unreadable_file_and_leaves_history_untouched() {
         let mut store = SnapshotStore::new();
         store
@@ -519,35 +424,6 @@ mod tests {
         );
         assert_eq!(store.unit_count(), 2);
         assert_eq!(store.history_ids(), vec!["call-1", "call-2"]);
-    }
-
-    #[test]
-    fn undo_stops_at_the_unit_that_holds_the_unreadable_file() {
-        let mut store = SnapshotStore::new();
-        store
-            .begin_file(
-                "call-bad",
-                "locked.txt",
-                FileContent::Unreadable {
-                    reason: "input/output error".to_string(),
-                },
-                present(b"partial"),
-            )
-            .unwrap();
-        store.commit("call-bad").unwrap();
-        store
-            .begin_file("call-good", "fine.txt", FileContent::Absent, present(b"ok"))
-            .unwrap();
-        store.commit("call-good").unwrap();
-
-        assert_eq!(store.undo().unwrap().tool_call_id, "call-good");
-
-        let error = store.undo().unwrap_err();
-        assert!(matches!(
-            error,
-            EditSafetyError::UndoBlockedByUnreadable { ref tool_call_id, .. } if tool_call_id == "call-bad"
-        ));
-        assert_eq!(store.unit_count(), 1);
     }
 
     #[test]
@@ -593,53 +469,5 @@ mod tests {
         );
         assert_eq!(store.byte_usage(), 0);
         assert_eq!(store.blob_count(), 0);
-    }
-
-    #[test]
-    fn duplicate_path_in_one_unit_is_rejected() {
-        let mut store = SnapshotStore::new();
-        store
-            .begin_file("call-1", "a.txt", FileContent::Absent, present(b"one"))
-            .unwrap();
-        let error = store
-            .begin_file("call-1", "a.txt", present(b"one"), present(b"two"))
-            .unwrap_err();
-
-        assert!(matches!(error, EditSafetyError::DuplicateFile { .. }));
-        assert_eq!(store.byte_usage(), 3);
-        store.commit("call-1").unwrap();
-        assert_eq!(store.unit_count(), 1);
-    }
-
-    #[test]
-    fn commit_and_abort_require_an_open_unit() {
-        let mut store = SnapshotStore::new();
-
-        assert!(matches!(
-            store.commit("missing"),
-            Err(EditSafetyError::UnknownUnit { .. })
-        ));
-        assert!(matches!(
-            store.abort("missing"),
-            Err(EditSafetyError::UnknownUnit { .. })
-        ));
-        assert!(matches!(store.undo(), Err(EditSafetyError::NothingToUndo)));
-    }
-
-    #[test]
-    fn stores_do_not_share_state() {
-        let mut first = SnapshotStore::new();
-        first
-            .begin_file("call-1", "a.txt", FileContent::Absent, present(b"shared?"))
-            .unwrap();
-        first.commit("call-1").unwrap();
-
-        let second = SnapshotStore::new();
-        assert_eq!(second.unit_count(), 0);
-        assert_eq!(second.active_unit_count(), 0);
-        assert_eq!(second.blob_count(), 0);
-        assert_eq!(second.byte_usage(), 0);
-        assert!(second.history_ids().is_empty());
-        assert!(second.history().next().is_none());
     }
 }

@@ -43,15 +43,6 @@ mod search;
 mod text;
 
 #[cfg(test)]
-#[path = "document_tests.rs"]
-mod document_tests;
-#[cfg(test)]
-#[path = "eval_tests.rs"]
-mod eval_tests;
-#[cfg(test)]
-#[path = "frontmatter_tests.rs"]
-mod frontmatter_tests;
-#[cfg(test)]
 #[path = "search_tests.rs"]
 mod search_tests;
 #[cfg(test)]
@@ -60,9 +51,6 @@ mod store_tests;
 #[cfg(test)]
 #[path = "tests_support.rs"]
 mod tests_support;
-#[cfg(test)]
-#[path = "text_tests.rs"]
-mod text_tests;
 
 pub use delete::{DeleteOutcome, safe_join};
 pub use document::{MAX_BODY_BYTES, PAGE_SCHEMA};

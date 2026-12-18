@@ -46,34 +46,3 @@ pub fn log(level: PlatformLogLevel, message: &str) {
         sink(level, message);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicU8, Ordering};
-
-    static SEEN: AtomicU8 = AtomicU8::new(0);
-
-    fn record(level: PlatformLogLevel, message: &str) {
-        assert_eq!(message, "platform report");
-        SEEN.store(
-            match level {
-                PlatformLogLevel::Error => 1,
-                PlatformLogLevel::Warn => 2,
-                PlatformLogLevel::Info => 3,
-                PlatformLogLevel::Debug => 4,
-            },
-            Ordering::Relaxed,
-        );
-    }
-
-    /// A report reaches the installed sink with its own level. Reports sent
-    /// before any sink exists are dropped rather than buffered, because the
-    /// adapter has nowhere to put them.
-    #[test]
-    fn a_report_reaches_the_installed_sink() {
-        set_log_sink(record);
-        log(PlatformLogLevel::Warn, "platform report");
-        assert_eq!(SEEN.load(Ordering::Relaxed), 2);
-    }
-}

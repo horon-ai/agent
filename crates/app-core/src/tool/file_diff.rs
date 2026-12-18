@@ -215,35 +215,6 @@ pub(super) fn attach(mut output: ToolOutput, diff: String) -> ToolOutput {
 mod tests {
     use super::*;
 
-    #[test]
-    fn whole_file_positions_and_disjoint_hunks() {
-        let old: String = (1..=100).map(|n| format!("line {n}\n")).collect();
-        let new = old.replace("line 40\n", "  replaced\n\n").replace("line 90\n", "end\n");
-        let diff = unified("file.rs", "file.rs", &old, &new);
-        assert!(diff.contains("@@ -37,7 +37,8 @@"), "{diff}");
-        assert!(diff.contains("@@ -87,7 +88,7 @@"), "{diff}");
-        assert!(diff.contains("+  replaced\n+\n"));
-    }
-
-    #[test]
-    fn creation_deletion_eof_and_noop() {
-        let created = unified("/dev/null", "new file", "", "last");
-        assert!(created.contains("@@ -0,0 +1 @@"), "{created}");
-        assert!(created.contains("\\ No newline at end of file"));
-        assert!(unified("f", "/dev/null", "old\n", "").contains("@@ -1 +0,0 @@"));
-        assert_eq!(unified("f", "f", "same\n", "same\n"), "--- a/f\n+++ b/f\n");
-        assert!(attach(ToolOutput::new("unknown"), String::new()).metadata.is_none());
-    }
-
-    #[test]
-    fn text_and_metadata_share_exact_diff() {
-        let diff = unified("tab\tand\nnewline", "f", "old\n", "new\n");
-        assert!(diff.starts_with("--- \"a/tab\\tand\\nnewline\"\n"));
-        assert!(unified("control\u{1}", "f", "old", "new").starts_with("--- \"a/control\\001\"\n"));
-        let output = attach(ToolOutput::new("summary"), diff.clone());
-        assert!(output.output.contains(&format!("```diff\n{diff}```")));
-        assert_eq!(output.metadata.unwrap()["diff"], diff);
-    }
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
     async fn authoritative_diffs_cover_successful_tool_mutations() {

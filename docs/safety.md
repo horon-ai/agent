@@ -20,7 +20,7 @@ In the terminal client a parked call shows a prompt: `y` once, `a` always (for c
 
 | Guard | What it refuses |
 | --- | --- |
-| Destructive-command gate (`bash`) | Commands with a broad blast radius ask for a reasoned confirmation that a blind retry cannot satisfy; `/`, `$HOME`, credential stores and device nodes are never deleted |
+| Destructive-command gate (`bash`) | Commands with a broad blast radius ask for a reasoned confirmation that a blind retry cannot satisfy; `/`, `$HOME`, credential stores and device nodes are never deleted. Every command in a chain is checked, including one after `&` or behind `VAR=value`. A variable the command sets once, unconditionally, to a literal path (`D=$HORON_AGENT_SCRATCH_DIR/run; rm -rf "$D"`) is judged by that path; any other variable target still asks |
 | Protected delete paths | `apply_patch`, `edit` with `delete: true` and other deletes of protected paths |
 | Workspace containment (hosted only) | In a hosted process, file writes outside the workspace and `--add-dir` roots, including through `..` or symlinks; a process serving its own operator writes outside the workspace |
 | Generated files | Writes to files marked generated (`[tools] block_auto_generated`) |

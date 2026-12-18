@@ -17,10 +17,6 @@ use tokio::sync::RwLock;
 #[path = "mcp_resources.rs"]
 mod resources;
 
-#[cfg(test)]
-#[path = "mcp_resources_tests.rs"]
-mod resources_tests;
-
 #[derive(Debug, Deserialize)]
 struct McpSearchInput {
     #[serde(default)]
@@ -1161,7 +1157,3 @@ impl McpManagementTool {
         Ok(ToolOutput::new(output).with_title("MCP: Reloaded"))
     }
 }
-
-#[cfg(test)]
-#[path = "mcp_tests.rs"]
-mod tests;

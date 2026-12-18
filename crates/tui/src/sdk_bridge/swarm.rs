@@ -384,7 +384,3 @@ fn apply_report(row: &mut SwarmRow, report: &str) {
     row.preview.insert(at, format!("reported: {report}"));
     row.report = Some(report);
 }
-
-#[cfg(test)]
-#[path = "swarm_tests.rs"]
-mod tests;

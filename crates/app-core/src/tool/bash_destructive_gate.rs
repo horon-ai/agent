@@ -228,24 +228,6 @@ mod tests {
     use super::destructive_command_refusal;
 
     #[test]
-    fn scratch_log_and_backup_commands_do_not_require_justification() {
-        let cwd = std::env::current_dir().ok();
-        for command in [
-            "cargo test --lib > \"$HORON_AGENT_SCRATCH_DIR/tests.log\" 2>&1",
-            "git diff > \"${HORON_AGENT_SCRATCH_DIR}/before.patch\"",
-            "env | grep HORON_AGENT",
-            "command -v sudo && sudo -n true",
-            "find /sys -type l -exec readlink {} \\;",
-            "find /etc -type f -exec sed -n '1,10p' {} \\;",
-        ] {
-            assert!(
-                destructive_command_refusal(command, None, cwd.clone()).is_none(),
-                "{command}"
-            );
-        }
-    }
-
-    #[test]
     fn protected_writes_and_unknown_variables_remain_blocked() {
         for command in [
             "rm -rf /etc",

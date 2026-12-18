@@ -16,39 +16,9 @@
     },
     {
       "package": "horon-agent-base",
-      "target": "header_cost_probe",
-      "path": "crates/base/tests/header_cost_probe.rs",
-      "reason": "Measurement harness, not a pass/fail assertion: the single test is #[ignore]d and prints header cost samples on the developer's hardware so the TTL-vs-signature tradeoff stays grounded in measured numbers."
-    },
-    {
-      "package": "horon-agent-base",
       "target": "package_spawn_windows",
       "path": "crates/base/tests/package_spawn_windows.rs",
       "reason": "Native Windows only: the package child's lifetime owner is a Job Object there, and these scenarios start real children and grandchildren on windows-latest (x64) and windows-11-arm (arm64), which neither the Linux nor the macOS cohort can build or run. .github/workflows/package-windows.yml runs this target on both runners and fails when fewer than the five expected tests pass."
-    },
-    {
-      "package": "horon-agent-logging",
-      "target": "watchdog_idle_probe",
-      "path": "crates/logging/tests/watchdog_idle_probe.rs",
-      "reason": "Timing probe that must own its process: it sets HOME and watchdog intervals, then waits ~15s for the real monitor thread. The test is #[ignore]d and the watchdog is process-global, so running it inside the cohort would both slow every run and contend with the stall probe."
-    },
-    {
-      "package": "horon-agent-logging",
-      "target": "watchdog_stall_probe",
-      "path": "crates/logging/tests/watchdog_stall_probe.rs",
-      "reason": "Same as the idle probe: #[ignore]d, ~20s of real monitor-thread timing, and process-global logger state that must not be shared with another watchdog test."
-    },
-    {
-      "package": "horon-agent-embedding",
-      "target": "embed_latency_probe",
-      "path": "crates/embedding/tests/embed_latency_probe.rs",
-      "reason": "Requires the MiniLM model to be installed under ~/.horon/models/all-MiniLM-L6-v2 and is #[ignore]d; it measures inference latency, so on a hosted runner the number would describe the runner, not the build."
-    },
-    {
-      "package": "horon-agent-session-store",
-      "target": "performance",
-      "path": "crates/session-store/tests/performance.rs",
-      "reason": "Timing and peak-RSS measurements (10k events, 10k sessions, 50 MiB history, 21 samples) are wall-clock numbers, and owner policy runs every measurement only in GitHub Actions benchmark jobs, never in the per-PR correctness matrix. The same bounds are covered structurally by the Structural performance workflow."
     }
   ]
 }

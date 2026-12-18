@@ -41,7 +41,3 @@ pub(super) fn write(html: &str, path: &str) -> Result<(), Error> {
     std::fs::write(destination, html.as_bytes())
         .map_err(|error| Error::new(ErrorKind::Transport, format!("could not write {path}: {error}")))
 }
-
-#[cfg(test)]
-#[path = "export_tests.rs"]
-mod tests;

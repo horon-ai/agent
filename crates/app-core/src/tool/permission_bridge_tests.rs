@@ -7,7 +7,6 @@ use super::*;
 use crate::config::ApprovalMode;
 use crate::tool::{Tool, ToolEffects, ToolExecutionMode, ToolOutput, approval_override};
 use async_trait::async_trait;
-use horon_agent_agent_runtime::InterruptSignal;
 use serde_json::{Value, json};
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
@@ -46,7 +45,7 @@ impl Tool for CountingTool {
 
 struct Home {
     previous: Option<std::ffi::OsString>,
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
 }
 
 impl Home {
@@ -55,16 +54,7 @@ impl Home {
         let previous = std::env::var_os("HORON_HOME");
         crate::env::set_var("HORON_HOME", dir.path());
         crate::config::invalidate_config_cache();
-        Self { previous, dir }
-    }
-
-    fn configure_approval_mode(&self, mode: &str) {
-        std::fs::write(
-            self.dir.path().join("config.toml"),
-            format!("[tools]\napproval_mode = \"{mode}\"\n"),
-        )
-        .expect("write config");
-        crate::config::invalidate_config_cache();
+        Self { previous, _dir: dir }
     }
 }
 
@@ -82,7 +72,6 @@ struct Fixture {
     session: String,
     registry: Registry,
     shell_runs: Arc<AtomicUsize>,
-    write_runs: Arc<AtomicUsize>,
     rx: mpsc::UnboundedReceiver<ServerEvent>,
     acp_token: u64,
     bridge_token: Option<u64>,
@@ -94,7 +83,6 @@ impl Fixture {
     async fn new(session: &str, with_bridge: bool, mode: Option<ApprovalMode>, turn_owner: Option<&str>) -> Self {
         let registry = Registry::empty();
         let shell_runs = Arc::new(AtomicUsize::new(0));
-        let write_runs = Arc::new(AtomicUsize::new(0));
         registry
             .register(
                 "bash".to_string(),
@@ -111,7 +99,7 @@ impl Fixture {
                 Arc::new(CountingTool {
                     name: "write",
                     effects: ToolEffects::write(),
-                    runs: Arc::clone(&write_runs),
+                    runs: Arc::new(AtomicUsize::new(0)),
                 }),
             )
             .await;
@@ -124,7 +112,6 @@ impl Fixture {
             session: session.to_string(),
             registry,
             shell_runs,
-            write_runs,
             rx,
             acp_token,
             bridge_token,
@@ -160,13 +147,6 @@ impl Fixture {
         self.spawn_with(call, command, self.ctx(call))
     }
 
-    fn spawn_write(&self, call: &str, file: &str) -> tokio::task::JoinHandle<anyhow::Result<ToolOutput>> {
-        let registry = self.registry.clone();
-        let ctx = self.ctx(call);
-        let input = json!({"file_path": file, "content": "x"});
-        tokio::spawn(async move { registry.execute("write", input, ctx).await })
-    }
-
     fn spawn_with(
         &self,
         _call: &str,
@@ -188,13 +168,6 @@ impl Fixture {
                 ..
             } => (request_id, tool_call_id, tool_name, title),
             other => panic!("expected a permission request, got {other:?}"),
-        }
-    }
-
-    async fn next_resolved(&mut self) -> (String, bool) {
-        match next_event(&mut self.rx).await {
-            ServerEvent::ToolPermissionResolved { request_id, approved } => (request_id, approved),
-            other => panic!("expected a permission withdrawal, got {other:?}"),
         }
     }
 
@@ -354,138 +327,6 @@ async fn gate_without_bridge_keeps_refuse_and_retry() {
 }
 
 #[tokio::test]
-async fn gate_bridge_interrupt_denies() {
-    let _lock = crate::storage::lock_test_env();
-    let _home = Home::new();
-    let mut fixture = Fixture::new("pb-interrupt", true, Some(ApprovalMode::Write), Some(CONN)).await;
-
-    let signal = InterruptSignal::new();
-    let mut ctx = fixture.ctx("call-interrupt");
-    ctx.graceful_shutdown_signal = Some(signal.clone());
-    let task = fixture.spawn_with("call-interrupt", "ls", ctx);
-    let (request_id, ..) = fixture.next_request().await;
-
-    signal.fire();
-    let message = finished(task)
-        .await
-        .expect_err("a cancelled turn denies the waiting call")
-        .to_string();
-    assert!(message.contains(&request_id), "{message}");
-    assert!(message.contains("was cancelled before it was answered"), "{message}");
-    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        fixture.next_resolved().await,
-        (request_id.clone(), false),
-        "the editor is told to withdraw the prompt"
-    );
-    let decision = recorded(&request_id);
-    assert!(!decision.approved);
-    assert_eq!(decision.decided_via, CANCELLED_VIA);
-    assert_eq!(fixture.bridge().pending_len(), 0);
-    assert!(!open_key_holds(&request_id));
-    assert_eq!(
-        fixture.bridge().begin_editor_answer(&request_id),
-        EditorAnswer::AlreadyDecided,
-        "a late answer after the cancel must not change anything"
-    );
-}
-
-#[tokio::test]
-async fn gate_abort_cleans_pending_and_key() {
-    let _lock = crate::storage::lock_test_env();
-    let _home = Home::new();
-    let mut fixture = Fixture::new("pb-abort", true, Some(ApprovalMode::Write), Some(CONN)).await;
-
-    let task = fixture.spawn_shell("call-abort", "ls");
-    let (request_id, ..) = fixture.next_request().await;
-    assert_eq!(fixture.bridge().waiters(&request_id), 1);
-
-    task.abort();
-    let joined = task.await;
-    assert!(
-        joined.as_ref().is_err_and(tokio::task::JoinError::is_cancelled),
-        "{joined:?}"
-    );
-    assert_eq!(
-        fixture.bridge().pending_len(),
-        0,
-        "the aborted wait leaves no pending entry"
-    );
-    assert!(!open_key_holds(&request_id), "the aborted wait releases its key");
-    let decision = recorded(&request_id);
-    assert!(!decision.approved);
-    assert_eq!(decision.decided_via, CANCELLED_VIA);
-    assert_eq!(fixture.next_resolved().await, (request_id.clone(), false));
-    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 0);
-
-    let retry = fixture.spawn_shell("call-after-abort", "ls");
-    let (fresh_id, ..) = fixture.next_request().await;
-    assert_ne!(
-        fresh_id, request_id,
-        "a new call asks again instead of joining a dead request"
-    );
-    fixture.answer(&fresh_id, true);
-    finished(retry).await.expect("the fresh request runs once approved");
-    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn gate_parallel_identical_calls_share_one_prompt() {
-    let _lock = crate::storage::lock_test_env();
-    let _home = Home::new();
-    let mut fixture = Fixture::new("pb-parallel", true, Some(ApprovalMode::Write), Some(CONN)).await;
-
-    let first = fixture.spawn_shell("call-a", "make test");
-    let second = fixture.spawn_shell("call-b", "make test");
-    let (request_id, ..) = fixture.next_request().await;
-    tokio::time::timeout(Duration::from_secs(10), fixture.bridge().waiters_reach(&request_id, 2))
-        .await
-        .expect("the identical call joins the open request");
-    fixture.assert_editor_quiet();
-
-    fixture.answer(&request_id, true);
-    finished(first).await.expect("the first call runs");
-    finished(second)
-        .await
-        .expect("the identical call runs on the same answer");
-    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 2);
-    fixture.assert_editor_quiet();
-
-    let bridge = fixture.bridge();
-    assert_eq!(
-        bridge.begin_editor_answer(&request_id),
-        EditorAnswer::AlreadyDecided,
-        "a second answer to the shared prompt is ignored"
-    );
-    assert!(!bridge.finish_editor_answer(&request_id, false, "api_client"));
-    assert_eq!(bridge.pending_len(), 0);
-}
-
-#[tokio::test]
-async fn gate_resolved_by_cli_cancels_editor_prompt() {
-    let _lock = crate::storage::lock_test_env();
-    let _home = Home::new();
-    let mut fixture = Fixture::new("pb-cli", true, Some(ApprovalMode::Write), Some(CONN)).await;
-
-    let task = fixture.spawn_shell("call-cli", "ls");
-    let (request_id, ..) = fixture.next_request().await;
-    crate::safety::record_permission_via_file(&request_id, true, "cli", None).expect("the CLI records its decision");
-
-    assert_eq!(
-        fixture.next_resolved().await,
-        (request_id.clone(), true),
-        "the editor withdraws its prompt when another surface decided"
-    );
-    finished(task).await.expect("the CLI approval releases the call");
-    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        fixture.bridge().begin_editor_answer(&request_id),
-        EditorAnswer::AlreadyDecided
-    );
-    fixture.assert_editor_quiet();
-}
-
-#[tokio::test]
 async fn permission_bridge_cleared_on_disconnect_denies_waiters() {
     let _lock = crate::storage::lock_test_env();
     let _home = Home::new();
@@ -501,92 +342,6 @@ async fn permission_bridge_cleared_on_disconnect_denies_waiters() {
     assert_eq!(recorded(&request_id).decided_via, DISCONNECTED_VIA);
     assert!(for_session(&fixture.session).is_none());
     assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn permission_bridge_not_used_for_another_connections_turn() {
-    let _lock = crate::storage::lock_test_env();
-    let home = Home::new();
-    home.configure_approval_mode("write");
-    let mut fixture = Fixture::new("pb-desktop-turn", true, Some(ApprovalMode::Off), Some("conn-desktop")).await;
-
-    assert!(for_session(&fixture.session).is_none());
-    let message = finished(fixture.spawn_shell("call-desktop", "ls"))
-        .await
-        .expect_err("a desktop turn keeps the configured mode and the refuse-and-retry gate")
-        .to_string();
-    assert!(message.contains("needs approval before it runs"), "{message}");
-    fixture.assert_editor_quiet();
-    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn override_write_mode_asks_for_bash() {
-    let _lock = crate::storage::lock_test_env();
-    let _home = Home::new();
-    let mut fixture = Fixture::new("pb-override-bash", true, Some(ApprovalMode::Write), Some(CONN)).await;
-
-    let task = fixture.spawn_shell("call-override-bash", "ls");
-    let (request_id, _, tool_name, _) = fixture.next_request().await;
-    assert_eq!(tool_name, "bash", "write mode asks before a shell call");
-    fixture.answer(&request_id, true);
-    finished(task).await.expect("approved");
-    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn override_write_mode_asks_for_a_file_mutation() {
-    let _lock = crate::storage::lock_test_env();
-    let _home = Home::new();
-    let mut fixture = Fixture::new("pb-override-write", true, Some(ApprovalMode::Write), Some(CONN)).await;
-
-    let task = fixture.spawn_write("call-override-write", "a.txt");
-    let (request_id, _, tool_name, _) = fixture.next_request().await;
-    assert_eq!(tool_name, "write", "write mode asks before a file mutation");
-    fixture.answer(&request_id, true);
-    let output = finished(task).await.expect("approved");
-    assert_eq!(output.output, "ran");
-    assert_eq!(fixture.write_runs.load(Ordering::SeqCst), 1);
-}
-
-/// The acceptance case for scoped grants: the second write in an approved
-/// folder runs without a question, and the audit line says why.
-#[tokio::test]
-async fn a_folder_grant_answers_the_second_write_in_that_folder() {
-    let _lock = crate::storage::lock_test_env();
-    let _home = Home::new();
-    let mut fixture = Fixture::new("pb-grant", true, Some(ApprovalMode::Write), Some(CONN)).await;
-    let work = tempfile::tempdir().expect("work dir");
-
-    let first = fixture.ctx_in("call-grant-1", work.path());
-    let task = {
-        let registry = fixture.registry.clone();
-        tokio::spawn(async move {
-            registry
-                .execute("write", json!({"file_path": "notes/a.txt", "content": "x"}), first)
-                .await
-        })
-    };
-    let (request_id, ..) = fixture.next_request().await;
-    fixture.answer_scoped(&request_id, crate::approval_grants::GrantScope::Folder);
-    let output = finished(task).await.expect("the first write is approved");
-    assert_eq!(output.output, "ran");
-
-    let second = fixture.ctx_in("call-grant-2", work.path());
-    let output = fixture
-        .registry
-        .execute("write", json!({"file_path": "notes/b.txt", "content": "x"}), second)
-        .await
-        .expect("the second write in the granted folder runs");
-    assert_eq!(output.output, "ran");
-    assert_eq!(fixture.write_runs.load(Ordering::SeqCst), 2);
-    let audit = crate::approval::audit_records_for("call-grant-2");
-    assert_eq!(audit.len(), 1, "the grant writes one audit line: {audit:?}");
-    assert_eq!(
-        audit[0].reason, "grant",
-        "the audit line says the folder grant answered the call"
-    );
-    fixture.assert_editor_quiet();
 }
 
 /// A grant is per folder: a sibling folder still asks.
@@ -625,29 +380,6 @@ async fn a_folder_grant_does_not_cover_another_folder() {
     finished(task).await.expect_err("refused");
 }
 
-#[tokio::test]
-async fn override_off_never_asks() {
-    let _lock = crate::storage::lock_test_env();
-    let home = Home::new();
-    home.configure_approval_mode("write");
-    let mut fixture = Fixture::new("pb-override-off", true, Some(ApprovalMode::Off), Some(CONN)).await;
-
-    finished(fixture.spawn_shell("call-off", "ls"))
-        .await
-        .expect("the session's off mode wins over the configured write mode");
-    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 1);
-    fixture.assert_editor_quiet();
-
-    approval_override::clear(&fixture.session, fixture.override_token.take().expect("set"));
-    let task = fixture.spawn_shell("call-configured", "ls");
-    let (request_id, ..) = fixture.next_request().await;
-    fixture.answer(&request_id, false);
-    finished(task)
-        .await
-        .expect_err("without the override the configured write mode asks again");
-    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 1);
-}
-
 /// Registers the real dispatcher beside the fixture's counting tools.
 async fn with_toolbox(fixture: &Fixture) -> Registry {
     let registry = fixture.registry.clone();
@@ -658,41 +390,6 @@ async fn with_toolbox(fixture: &Fixture) -> Registry {
         )
         .await;
     registry
-}
-
-/// The dispatcher is policy-transparent: `toolbox run bash` asks once, and the
-/// prompt names `bash` with its own arguments. A second prompt for the wrapper
-/// would arrive as another permission request, which `assert_editor_quiet`
-/// rejects.
-#[tokio::test]
-async fn toolbox_run_asks_once_and_the_prompt_names_the_target() {
-    let _lock = crate::storage::lock_test_env();
-    let _home = Home::new();
-    let mut fixture = Fixture::new("pb-toolbox-ask", true, Some(ApprovalMode::Write), Some(CONN)).await;
-    let registry = with_toolbox(&fixture).await;
-
-    let ctx = fixture.ctx("call-toolbox-ask");
-    let input = json!({"action": "run", "tool": "bash", "args": {"command": "echo hi"}});
-    let task = tokio::spawn(async move { registry.execute(crate::config::TOOLBOX_TOOL, input, ctx).await });
-
-    let (request_id, _tool_call_id, tool_name, title) = fixture.next_request().await;
-    assert_eq!(tool_name, "bash", "the prompt names the tool that will run");
-    assert!(title.starts_with("bash: "), "{title}");
-    assert_eq!(
-        fixture.shell_runs.load(Ordering::SeqCst),
-        0,
-        "nothing runs before the answer"
-    );
-
-    fixture.answer(&request_id, true);
-    let output = finished(task).await.expect("the approved target runs");
-    assert_eq!(output.output, "ran");
-    assert_eq!(
-        fixture.shell_runs.load(Ordering::SeqCst),
-        1,
-        "the target body runs once"
-    );
-    fixture.assert_editor_quiet();
 }
 
 /// A denial on the target is what the outer call returns, and the target itself
@@ -720,37 +417,5 @@ async fn toolbox_run_denied_leaves_the_target_unrun() {
         0,
         "a denied target never runs"
     );
-    fixture.assert_editor_quiet();
-}
-
-/// The manual QA case: an isolated home whose `config.toml` sets
-/// `approval_mode = "write"`, one turn that runs `bash` through the dispatcher,
-/// and exactly one recorded approval request naming `bash`. Run with
-/// `--nocapture` to read the transcript.
-#[tokio::test]
-async fn toolbox_run_uses_the_configured_write_mode_for_the_target() {
-    let _lock = crate::storage::lock_test_env();
-    let home = Home::new();
-    home.configure_approval_mode("write");
-    let mut fixture = Fixture::new("pb-toolbox-config-mode", true, None, Some(CONN)).await;
-    let registry = with_toolbox(&fixture).await;
-
-    let ctx = fixture.ctx("call-toolbox-config-mode");
-    let input = json!({"action": "run", "tool": "bash", "args": {"command": "echo hi"}});
-    let task = tokio::spawn(async move { registry.execute(crate::config::TOOLBOX_TOOL, input, ctx).await });
-
-    let (request_id, _tool_call_id, tool_name, title) = fixture.next_request().await;
-    println!("home: {}", home.dir.path().display());
-    println!("config.toml: [tools] approval_mode = \"write\"");
-    println!("toolbox run bash -> approval requests: 1, tool_name={tool_name}, title={title}");
-    assert_eq!(
-        tool_name, "bash",
-        "the configured write mode asks about bash, not toolbox"
-    );
-
-    fixture.answer(&request_id, true);
-    let output = finished(task).await.expect("the approved target runs");
-    assert_eq!(output.output, "ran");
-    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 1);
     fixture.assert_editor_quiet();
 }

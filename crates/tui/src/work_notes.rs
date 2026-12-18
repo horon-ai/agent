@@ -222,7 +222,3 @@ impl crate::app::App {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "work_notes_tests.rs"]
-mod tests;

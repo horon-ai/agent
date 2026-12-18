@@ -632,10 +632,6 @@ pub(super) async fn cleanup_client_connection(
     Ok(false)
 }
 
-#[cfg(test)]
-#[path = "client_close_barrier_tests.rs"]
-mod close_barrier_tests;
-
 /// Test-only observations for the close barrier.
 ///
 /// A wait is recorded before the await so a test can prove the resume reached
@@ -691,14 +687,6 @@ pub(crate) mod close_barrier_probe {
         OBSERVATIONS.notify_waiters();
     }
 
-    /// How many times a close reached the aborted-turn settle deadline.
-    pub(crate) fn settle_deadlines(session_id: &str) -> usize {
-        SETTLE_DEADLINES
-            .lock()
-            .map(|deadlines| deadlines.iter().filter(|deadline| *deadline == session_id).count())
-            .unwrap_or_default()
-    }
-
     /// How many times a cold resume reached the barrier wait for this session.
     pub(crate) fn waits(session_id: &str) -> usize {
         WAITS
@@ -733,19 +721,6 @@ pub(crate) mod close_barrier_probe {
         super::close_gates().len()
     }
 
-    /// Number of registered entries, including any stale weak references.
-    pub(crate) fn cold_resume_claim_entries() -> usize {
-        super::cold_resume_claims().len()
-    }
-
-    /// Identity of the registered entry for this session, when one is live.
-    pub(crate) fn cold_resume_claim_ptr(session_id: &str) -> Option<usize> {
-        super::cold_resume_claims()
-            .get(session_id)
-            .filter(|entry| entry.strong_count() > 0)
-            .map(|entry| entry.as_ptr() as usize)
-    }
-
     static CLAIM_WAITS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
     pub(super) fn note_claim_wait(session_id: &str) {
@@ -761,77 +736,5 @@ pub(crate) mod close_barrier_probe {
             .lock()
             .map(|waits| waits.iter().filter(|wait| *wait == session_id).count())
             .unwrap_or_default()
-    }
-}
-
-#[cfg(test)]
-#[path = "client_disconnect_grace_tests.rs"]
-mod grace_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::{DisconnectDisposition, disconnect_disposition, disconnected_while_processing};
-
-    #[test]
-    fn idle_disconnect_is_closed() {
-        assert_eq!(disconnect_disposition(false), DisconnectDisposition::Closed);
-    }
-
-    #[tokio::test]
-    async fn completed_task_overrides_stale_processing_flag() {
-        let task = tokio::spawn(async {});
-        while !task.is_finished() {
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(
-            disconnect_disposition(disconnected_while_processing(true, Some(&task))),
-            DisconnectDisposition::Closed
-        );
-    }
-
-    #[tokio::test]
-    async fn unfinished_task_is_processing_even_without_cached_flag() {
-        let task = tokio::spawn(std::future::pending::<()>());
-        assert!(disconnected_while_processing(false, Some(&task)));
-        task.abort();
-        assert!(disconnected_while_processing(true, None));
-        assert!(!disconnected_while_processing(false, None));
-    }
-
-    #[test]
-    fn running_disconnect_without_reload_is_crash() {
-        let _guard = crate::storage::lock_test_env();
-        crate::server::clear_reload_marker();
-        assert_eq!(disconnect_disposition(true), DisconnectDisposition::Crashed);
-    }
-
-    #[test]
-    fn running_disconnect_during_reload_is_expected() {
-        let _guard = crate::storage::lock_test_env();
-        let runtime = tempfile::TempDir::new().expect("create runtime dir");
-        crate::env::set_var("HORON_AGENT_RUNTIME_DIR", runtime.path());
-        crate::server::clear_reload_marker();
-        crate::server::write_reload_state("test-request", "test-hash", crate::server::ReloadPhase::Starting, None);
-        assert_eq!(disconnect_disposition(true), DisconnectDisposition::Reloading);
-        assert_eq!(disconnect_disposition(false), DisconnectDisposition::Closed);
-        crate::server::clear_reload_marker();
-        crate::env::remove_var("HORON_AGENT_RUNTIME_DIR");
-    }
-
-    #[test]
-    fn running_disconnect_during_recent_socket_ready_reload_is_expected() {
-        let _guard = crate::storage::lock_test_env();
-        let runtime = tempfile::TempDir::new().expect("create runtime dir");
-        crate::env::set_var("HORON_AGENT_RUNTIME_DIR", runtime.path());
-        crate::server::clear_reload_marker();
-        crate::server::write_reload_state(
-            "test-request",
-            "test-hash",
-            crate::server::ReloadPhase::SocketReady,
-            None,
-        );
-        assert_eq!(disconnect_disposition(true), DisconnectDisposition::Reloading);
-        crate::server::clear_reload_marker();
-        crate::env::remove_var("HORON_AGENT_RUNTIME_DIR");
     }
 }

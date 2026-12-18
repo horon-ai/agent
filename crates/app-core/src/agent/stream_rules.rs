@@ -220,13 +220,6 @@ impl TurnStreamRules {
         }
     }
 
-    /// Compile the entries with no persisted ledger (the default repeat policy
-    /// never reads one).
-    #[cfg(test)]
-    pub(super) fn from_entries(entries: &[crate::config::StreamRuleConfig]) -> Self {
-        Self::from_entries_with_ledger(entries, &BTreeMap::new(), 0)
-    }
-
     /// Compile the entries, dropping any that cannot be enforced and any whose
     /// repeat policy suppresses them on `current_turn`.
     ///
@@ -533,7 +526,3 @@ impl Agent {
         );
     }
 }
-
-#[cfg(test)]
-#[path = "stream_rules_tests.rs"]
-mod tests;

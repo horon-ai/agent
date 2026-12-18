@@ -354,8 +354,11 @@ magpie는 `horon.agent.js`를 읽는다. 이 파일은 `~/.horon/config.toml`을
 연결을 끊으면 이전 공급자와 주 모델로 돌아간다.
 
 `horon agents set`을 지원하는 버전에서는 `agent.settings`가 Agents → Horon → Settings에
-기본 역할별로 입력란을 하나씩 표시한다. `magpie horon subagent-scout group/my-plans`는
-`subagents.scout.model`만 바꾼다. `magpie models horon`에 나오는 ID를 입력한다.
+기본 역할별로 모델 입력란과 추론 강도 입력란을 하나씩 표시한다.
+`magpie horon subagent-scout group/my-plans`는 `subagents.scout.model`만,
+`magpie horon subagent-scout-effort high`는 `subagents.scout.effort`만 바꾼다
+(`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `inherit`).
+`magpie models horon`에 나오는 ID를 입력한다.
 부모 모델을 쓰려면 `inherit`를 입력한다. 연결을 끊어도 역할별 설정은 남는다.
 입력란을 비우거나 `magpie horon subagent-scout default`를 실행하면 그 역할의 모델 지정만
 해제된다. 바뀐 설정은 새 세션부터 적용된다.

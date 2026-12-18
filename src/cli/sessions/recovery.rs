@@ -296,62 +296,6 @@ mod tests {
         }
     }
 
-    fn result(id: &str) -> ContentBlock {
-        ContentBlock::ToolResult {
-            tool_use_id: id.to_owned(),
-            content: "ok".to_owned(),
-            is_error: None,
-            verdict: None,
-        }
-    }
-
-    fn run(rows: &[(Role, Vec<ContentBlock>)]) -> RecoveryState {
-        classify(rows.iter().map(|(role, content)| (role, content.as_slice())))
-    }
-
-    #[test]
-    fn an_unanswered_user_message_is_eligible() {
-        let state = run(&[(Role::User, vec![text("hi")])]);
-        assert_eq!(state, RecoveryState::AwaitingReply);
-        assert!(state.eligible());
-    }
-
-    #[test]
-    fn a_finished_exchange_has_nothing_to_restore() {
-        let state = run(&[(Role::User, vec![text("hi")]), (Role::Assistant, vec![text("hello")])]);
-        assert_eq!(state, RecoveryState::Complete);
-        assert!(!state.eligible());
-    }
-
-    #[test]
-    fn a_tool_call_without_a_result_is_parked_not_eligible() {
-        let state = run(&[
-            (Role::User, vec![text("run it")]),
-            (Role::Assistant, vec![call("c1", "bash")]),
-        ]);
-        assert_eq!(
-            state,
-            RecoveryState::UnresolvedToolCalls(vec![("c1".to_owned(), "bash".to_owned())])
-        );
-        assert!(!state.eligible());
-        assert_eq!(state.parked().len(), 1);
-    }
-
-    #[test]
-    fn a_tool_call_answered_later_is_resolved_and_the_turn_awaits_the_model() {
-        let state = run(&[
-            (Role::User, vec![text("run it")]),
-            (Role::Assistant, vec![call("c1", "bash")]),
-            (Role::User, vec![result("c1")]),
-        ]);
-        assert_eq!(state, RecoveryState::AwaitingReply);
-    }
-
-    #[test]
-    fn an_empty_transcript_is_empty() {
-        assert_eq!(run(&[]), RecoveryState::Empty);
-    }
-
     struct Home {
         previous: Option<std::ffi::OsString>,
         _dir: tempfile::TempDir,

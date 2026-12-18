@@ -1165,7 +1165,3 @@ reasoning_effort = "max"
         assert_eq!(std::fs::read_to_string(path).unwrap(), original);
     }
 }
-
-#[cfg(test)]
-#[path = "strict_tests.rs"]
-mod strict_tests;

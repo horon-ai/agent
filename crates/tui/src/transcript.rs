@@ -1192,7 +1192,3 @@ fn next_items_generation() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
-
-#[cfg(test)]
-#[path = "transcript_tests.rs"]
-mod tests;

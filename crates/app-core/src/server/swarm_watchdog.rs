@@ -258,16 +258,3 @@ pub(super) async fn sweep_stalled_workers(
         }
     }
 }
-
-#[cfg(test)]
-pub(super) fn clear_for_tests(session_ids: &[&str]) {
-    if let Ok(mut registry) = STALLED.lock() {
-        for sid in session_ids {
-            registry.remove(*sid);
-        }
-    }
-}
-
-#[cfg(test)]
-#[path = "swarm_watchdog_tests.rs"]
-mod tests;

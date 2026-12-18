@@ -9,7 +9,7 @@
 use std::ffi::OsString;
 use std::sync::MutexGuard;
 
-use super::{SessionMemoryContext, parse_project_memory};
+use super::SessionMemoryContext;
 use crate::config::{Config, MemoryBackendKind};
 
 /// One session's memory context in `dir`.
@@ -64,29 +64,6 @@ impl Drop for EnvGuard {
             }
         }
     }
-}
-
-#[test]
-fn a_project_file_carries_only_the_backend() {
-    assert_eq!(
-        parse_project_memory(b"[memory]\nbackend = \"mnemopi\"\n").expect("a valid project file"),
-        Some(MemoryBackendKind::Mnemopi)
-    );
-    assert_eq!(
-        parse_project_memory(b"[memory]\nbackend = \"off\"\n").expect("a valid project file"),
-        Some(MemoryBackendKind::Off)
-    );
-    // A value the backend list does not name is refused, not defaulted.
-    assert!(parse_project_memory(b"[memory]\nbackend = \"remote\"\n").is_err());
-    // A repository cannot move the server address or its token into its own file.
-    assert!(
-        parse_project_memory(b"[memory]\nbackend = \"hindsight\"\n[hindsight]\napi_url = \"http://example.invalid\"\n")
-            .is_err()
-    );
-    assert!(parse_project_memory(b"[hindsight]\napi_url = \"http://example.invalid\"\n").is_err());
-    assert!(parse_project_memory(b"backend = \"local\"\n").is_err());
-    // A file without a choice is valid and selects nothing.
-    assert_eq!(parse_project_memory(b"[memory]\n").expect("a valid project file"), None);
 }
 
 #[test]

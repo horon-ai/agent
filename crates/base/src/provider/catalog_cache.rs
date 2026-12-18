@@ -166,33 +166,3 @@ fn load_disk_cache_entry_from_path(path: PathBuf) -> Option<DiskCache> {
 pub fn load_disk_cache_entry_for_namespace(namespace: &str) -> Option<DiskCache> {
     load_disk_cache_entry_from_path(cache_path_for_namespace(namespace))
 }
-
-#[cfg(test)]
-pub fn save_disk_cache_with_source_for_namespace(namespace: &str, models: &[ModelInfo], source_api_base: Option<&str>) {
-    let path = cache_path_for_namespace(namespace);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-
-    let now = current_unix_secs().unwrap_or(0);
-
-    let cache = DiskCache {
-        cached_at: now,
-        source_api_base: source_api_base.map(ToString::to_string),
-        models: models.to_vec(),
-    };
-
-    if let Ok(content) = serde_json::to_string(&cache) {
-        let _ = std::fs::write(&path, content);
-    }
-
-    if let Ok(mut memo) = DISK_CACHE_MEMO.lock() {
-        memo.insert(
-            path.clone(),
-            DiskCacheMemoEntry {
-                modified_at: disk_cache_modified_at(&path),
-                cache: Some(cache),
-            },
-        );
-    }
-}

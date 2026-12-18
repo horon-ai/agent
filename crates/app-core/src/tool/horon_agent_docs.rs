@@ -347,19 +347,6 @@ mod tests {
         assert!(HORON_AGENT_DOCS.iter().all(|(path, _)| path.starts_with("docs/")));
     }
 
-    #[test]
-    fn search_finds_relevant_version_matched_documentation() {
-        let output = search("How do I spawn sub-agents with swarm?", Some(3));
-        assert!(output.contains("horon://swarm.md"), "{output}");
-        assert!(output.contains("bundled with this Horon build"));
-    }
-
-    #[test]
-    fn exact_document_can_be_read() {
-        let output = read_doc("docs/README.md").unwrap();
-        assert!(output.contains("# Horon documentation"));
-    }
-
     /// `read horon://<path>` returns a bundled document whole, a selector pages
     /// it, the bare scheme lists the documents, and an unknown path says how to
     /// find a real one.

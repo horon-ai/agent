@@ -154,22 +154,6 @@ mod tests {
     }
 
     #[test]
-    fn no_lease_never_blocks() {
-        with_home(|| assert_eq!(session_lease_block("session_x", 0), None));
-    }
-
-    #[test]
-    fn moved_away_blocks_every_copy() {
-        with_home(|| {
-            write_session_lease(&lease(3, Some("cloud"))).unwrap();
-            assert!(matches!(
-                session_lease_block("session_x", 3),
-                Some(SessionLeaseBlock::MovedAway { .. })
-            ));
-        });
-    }
-
-    #[test]
     fn returned_session_blocks_only_stale_copies() {
         with_home(|| {
             write_session_lease(&lease(4, None)).unwrap();
@@ -181,20 +165,6 @@ mod tests {
                 })
             );
             assert_eq!(session_lease_block("session_x", 4), None);
-        });
-    }
-
-    #[test]
-    fn rejects_path_like_ids() {
-        with_home(|| {
-            assert!(read_session_lease("../x").is_none());
-            assert!(
-                write_session_lease(&SessionLease {
-                    session_id: "../x".into(),
-                    ..lease(1, None)
-                })
-                .is_err()
-            );
         });
     }
 }

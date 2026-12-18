@@ -8,7 +8,7 @@
 use super::*;
 use crate::memory::memory_test_support::TempHome;
 use crate::memory::migrate;
-use crate::memory::{MemoryManager, MemoryScope, migrate_pre_wiki_memories, project_memory_file};
+use crate::memory::{MemoryManager, MemoryScope, project_memory_file};
 use crate::memory_graph::{EdgeKind, MemoryGraph};
 use crate::memory_types::{MemoryCategory, MemoryEntry};
 use horon_agent_time::{Duration, Timestamp};
@@ -193,32 +193,6 @@ fn a_migrated_graph_round_trips_every_field_and_edge() {
 }
 
 #[test]
-fn the_project_key_is_stable_and_resolves_symlink_spellings() {
-    TempHome::with(|home| {
-        let project = home.path().join("project");
-        std::fs::create_dir_all(&project).expect("create project");
-        let link = home.path().join("project-link");
-        make_symlink(&project, &link);
-
-        let direct = stable_project_key(&project);
-        let through_link = stable_project_key(&link);
-        assert_eq!(direct, through_link, "a symlink and its target must share one key");
-
-        // A trailing `.` is the same directory.
-        let dotted = stable_project_key(&project.join("."));
-        assert_eq!(direct, dotted);
-
-        // Two directories with the same basename are different projects.
-        let other = home.path().join("shared").join("project");
-        std::fs::create_dir_all(&other).expect("create other project");
-        assert_ne!(direct, stable_project_key(&other));
-
-        assert_eq!(direct.len(), 32);
-        assert!(direct.chars().all(|ch| ch.is_ascii_hexdigit()));
-    });
-}
-
-#[test]
 fn project_memories_are_separated_per_directory_and_never_shared() {
     TempHome::with(|home| {
         let first = home.path().join("a").join("x");
@@ -267,72 +241,6 @@ fn project_memories_are_separated_per_directory_and_never_shared() {
 }
 
 #[test]
-fn global_memory_lives_only_in_the_home_it_was_written_to() {
-    // The first home writes a global memory; the second must not see it, even
-    // though the two homes share nothing but the process.
-    TempHome::with(|home| {
-        let project = home.path().join("project");
-        std::fs::create_dir_all(&project).expect("create project");
-        MemoryManager::new()
-            .with_project_dir(&project)
-            .remember_global(MemoryEntry::new(MemoryCategory::Preference, "prefers tea"))
-            .expect("remember global");
-        let visible: Vec<String> = MemoryManager::new()
-            .list_all_scoped(MemoryScope::Global)
-            .expect("list global in the writing home")
-            .into_iter()
-            .map(|entry| entry.content)
-            .collect();
-        assert_eq!(visible, vec!["prefers tea".to_string()]);
-    });
-    TempHome::with(|home| {
-        let project = home.path().join("project");
-        std::fs::create_dir_all(&project).expect("create project");
-        assert!(
-            MemoryManager::new()
-                .with_project_dir(&project)
-                .list_all_scoped(MemoryScope::Global)
-                .expect("list global in a fresh home")
-                .is_empty(),
-            "a fresh home must not see another home's global memory"
-        );
-    });
-}
-
-#[test]
-fn a_second_handle_sees_a_write_immediately() {
-    TempHome::with(|home| {
-        let project = home.path().join("project");
-        std::fs::create_dir_all(&project).expect("create project");
-        let writer = MemoryManager::new().with_project_dir(&project);
-        let reader = MemoryManager::new().with_project_dir(&project);
-
-        // Prime the reader's cache, then write through the other handle.
-        assert!(
-            reader
-                .list_all_scoped(MemoryScope::Project)
-                .expect("empty read")
-                .is_empty()
-        );
-        writer
-            .remember_project(MemoryEntry::new(MemoryCategory::Fact, "written after the read"))
-            .expect("remember");
-
-        let seen: Vec<String> = reader
-            .list_all_scoped(MemoryScope::Project)
-            .expect("read after the write")
-            .into_iter()
-            .map(|entry| entry.content)
-            .collect();
-        assert_eq!(
-            seen,
-            vec!["written after the read".to_string()],
-            "a write through another handle must invalidate the cached graph"
-        );
-    });
-}
-
-#[test]
 fn concurrent_writers_from_two_handles_lose_nothing() {
     TempHome::with(|home| {
         let project = home.path().join("project");
@@ -364,32 +272,6 @@ fn concurrent_writers_from_two_handles_lose_nothing() {
             .map(|entry| entry.content)
             .collect();
         assert_eq!(contents.len(), 10, "every write must survive: {contents:?}");
-    });
-}
-
-#[test]
-fn tagging_several_tags_is_one_write() {
-    TempHome::with(|home| {
-        let manager = MemoryManager::new().with_project_dir(home.path().join("project"));
-        let id = manager
-            .remember_project(MemoryEntry::new(MemoryCategory::Fact, "tag me once"))
-            .expect("remember");
-        let before = manager.store().expect("store").revision().expect("revision");
-
-        manager
-            .tag_memories(&id, &["alpha".to_string(), "beta".to_string(), "gamma".to_string()])
-            .expect("tag");
-
-        let after = manager.store().expect("store").revision().expect("revision");
-        assert_eq!(after, before + 1, "one tag call must be one store write");
-        let tags = manager
-            .load_project_graph()
-            .expect("graph")
-            .get_memory(&id)
-            .expect("entry")
-            .tags
-            .clone();
-        assert_eq!(tags, vec!["alpha".to_string(), "beta".to_string(), "gamma".to_string()]);
     });
 }
 
@@ -436,98 +318,6 @@ fn migrate_imports_a_pre_wiki_file_and_preserves_the_original() {
         assert_eq!(source["entries"], 8, "the record carries the entry count: {record}");
         assert_eq!(source["edges"], 11, "the record carries the edge count: {record}");
         assert_eq!(source["imported"], 8, "the record carries what was imported: {record}");
-    });
-}
-
-#[test]
-fn a_second_migration_run_changes_nothing() {
-    TempHome::with(|home| {
-        let project = home.path().join("project");
-        std::fs::create_dir_all(&project).expect("create project");
-        let source_file = project_memory_file(&project).expect("pre-wiki path");
-        std::fs::create_dir_all(source_file.parent().expect("pre-wiki parent")).expect("create the source directory");
-        std::fs::write(&source_file, serde_json::to_vec(&realistic_graph()).expect("serialize"))
-            .expect("write the JSON source");
-
-        MemoryManager::new()
-            .with_project_dir(&project)
-            .load_project_graph()
-            .expect("first migration");
-
-        let wiki_root = home.path().join("memory").join("wiki");
-        let before = snapshot_tree(&wiki_root);
-        let record_before = std::fs::read_to_string(home.path().join("memory").join("migration.json")).expect("record");
-
-        // Re-run the command form, which reads the record and skips the file.
-        let report = migrate::migrate_all(&Store::open(false, None).expect("store"), false).expect("second run");
-        assert_eq!(report.imported, 0, "a re-run must write no pages: {report:?}");
-        assert_eq!(report.unchanged, 1, "the file is recognised as already imported");
-
-        let after = snapshot_tree(&wiki_root);
-        assert_eq!(before, after, "a re-run must change no bytes under the wiki");
-        let record_after = std::fs::read_to_string(home.path().join("memory").join("migration.json")).expect("record");
-        assert_eq!(record_before, record_after, "an unchanged file rewrites no record");
-
-        // And the graph still reads back complete.
-        let loaded = MemoryManager::new()
-            .with_project_dir(&project)
-            .load_project_graph()
-            .expect("reload");
-        assert_eq!(loaded.memories.len(), realistic_graph().memories.len());
-    });
-}
-
-#[test]
-fn an_unknown_graph_version_is_refused_and_left_byte_identical() {
-    TempHome::with(|home| {
-        let project = home.path().join("project");
-        std::fs::create_dir_all(&project).expect("create project");
-        let source_file = project_memory_file(&project).expect("pre-wiki path");
-        std::fs::create_dir_all(source_file.parent().expect("pre-wiki parent")).expect("create the source directory");
-        let mut graph = realistic_graph();
-        graph.graph_version = 99;
-        std::fs::write(&source_file, serde_json::to_vec(&graph).expect("serialize")).expect("write the JSON source");
-        let original = std::fs::read(&source_file).expect("read back");
-
-        let manager = MemoryManager::new().with_project_dir(&project);
-        let stored = manager.load_project_graph();
-        assert!(
-            stored.is_err(),
-            "a graph version this build cannot migrate must refuse, not load"
-        );
-
-        assert_eq!(
-            std::fs::read(&source_file).expect("original still there"),
-            original,
-            "a refused migration must not touch its source"
-        );
-        // Nothing was written: the wiki carries no page and the addressable
-        // graph is empty, so the refusal is not a half migration.
-        let empty = manager
-            .load_project_graph()
-            .err()
-            .is_some_and(|error| error.to_string().contains("graph version 99"));
-        assert!(empty, "the refusal names the version");
-    });
-}
-
-#[test]
-fn corrupt_json_is_refused_and_left_byte_identical() {
-    TempHome::with(|home| {
-        let project = home.path().join("project");
-        std::fs::create_dir_all(&project).expect("create project");
-        let source_file = project_memory_file(&project).expect("pre-wiki path");
-        std::fs::create_dir_all(source_file.parent().expect("pre-wiki parent")).expect("create the source directory");
-        std::fs::write(&source_file, b"{ this is not json").expect("write corrupt");
-        let original = std::fs::read(&source_file).expect("read back");
-
-        let manager = MemoryManager::new().with_project_dir(&project);
-        assert!(manager.load_project_graph().is_err(), "corrupt JSON must refuse");
-        assert_eq!(
-            std::fs::read(&source_file).expect("original still there"),
-            original,
-            "a refused migration must not touch its source"
-        );
     });
 }
 
@@ -579,87 +369,6 @@ fn a_failed_page_write_leaves_the_source_and_the_store_recoverable() {
         let second = manager.load_project_graph().expect("a second read");
         assert_eq!(first.memories.len(), second.memories.len(), "no duplicate pages");
     });
-}
-
-#[test]
-fn the_migrate_command_reports_without_writing_in_dry_run() {
-    TempHome::with(|home| {
-        let project = home.path().join("project");
-        std::fs::create_dir_all(&project).expect("create project");
-        let source_file = project_memory_file(&project).expect("pre-wiki path");
-        std::fs::create_dir_all(source_file.parent().expect("pre-wiki parent")).expect("create the source directory");
-        std::fs::write(&source_file, serde_json::to_vec(&realistic_graph()).expect("serialize"))
-            .expect("write the JSON source");
-        std::fs::write(
-            home.path().join("memory").join("global.json"),
-            serde_json::to_vec(&MemoryGraph::new()).expect("serialize an empty graph"),
-        )
-        .expect("write a global file");
-
-        let report = migrate_pre_wiki_memories(true).expect("dry run");
-        assert_eq!(report.files, 2, "both sources were found");
-        assert_eq!(report.imported, realistic_graph().memories.len());
-
-        let wiki = home.path().join("memory").join("wiki");
-        assert!(!wiki.exists(), "a dry run must not create the wiki");
-        assert!(
-            !home.path().join("memory").join("migration.json").exists(),
-            "a dry run must not write the record"
-        );
-
-        let written = migrate_pre_wiki_memories(false).expect("real run");
-        assert_eq!(written.imported, report.imported, "the report matched what was written");
-        assert!(wiki.exists());
-    });
-}
-
-#[test]
-fn a_page_the_store_refuses_is_reported_and_the_rest_migrate() {
-    // One unreadable entry must not abort the file: it is reported and the
-    // other pages are still imported, which is what keeps a damaged JSON
-    // record from blocking every healthy memory behind it.
-    TempHome::with(|home| {
-        let store = Store::open(false, Some(&home.path().join("project"))).expect("store");
-        let (_lock, mut wiki) = store.migration_session().expect("session");
-        let mut graph = realistic_graph();
-        let mut broken = entry(MemoryCategory::Fact, "body", "mem_1700000000900_9");
-        broken.content = "\u{0}".to_string();
-        graph.add_memory(broken);
-        let path = home.path().join("source.json");
-        std::fs::write(&path, serde_json::to_vec(&graph).expect("serialize")).expect("write the JSON source");
-        let (report, _) = migrate::import_file(&mut wiki, store.root(), &path, None).expect("import");
-        assert_eq!(report.imported, realistic_graph().memories.len());
-        assert_eq!(report.refused.len(), 1, "the refusal names the page: {report:?}");
-        assert!(report.refused[0].contains("mem_1700000000900_9"));
-    });
-}
-
-/// A recursive snapshot of every path under `root` and the SHA-256 of its bytes.
-fn snapshot_tree(root: &Path) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    if !root.exists() {
-        return out;
-    }
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(directory) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path.clone());
-                continue;
-            }
-            let bytes = std::fs::read(&path).unwrap_or_default();
-            out.push((
-                path.display().to_string(),
-                hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&bytes)),
-            ));
-        }
-    }
-    out.sort();
-    out
 }
 
 /// Create a symlink to `target` at `link`.

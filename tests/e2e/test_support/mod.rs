@@ -16,6 +16,7 @@ pub(crate) use horon_agent::session::{Session, StoredCompactionState};
 pub(crate) use horon_agent::tool::Registry;
 pub(crate) use std::ffi::OsString;
 pub(crate) use std::net::TcpListener as StdTcpListener;
+#[cfg(windows)]
 pub(crate) use std::process::{Child, Command, Stdio};
 pub(crate) use std::sync::Arc;
 pub(crate) use std::sync::Mutex;
@@ -717,6 +718,7 @@ pub(crate) async fn run_websocket_transport_scenario() -> Result<TransportScenar
     result
 }
 
+#[cfg(unix)]
 pub(crate) async fn debug_create_headless_session_with_command(
     debug_socket_path: std::path::PathBuf,
     command: &str,
@@ -747,6 +749,7 @@ pub(crate) async fn debug_create_headless_session_with_command(
     anyhow::bail!("Timed out waiting for create_session debug response")
 }
 
+#[cfg(unix)]
 pub(crate) async fn debug_create_headless_session(debug_socket_path: std::path::PathBuf) -> Result<String> {
     debug_create_headless_session_with_command(debug_socket_path, "create_session").await
 }
@@ -803,34 +806,6 @@ pub(crate) async fn debug_run_command_json(
     Ok(serde_json::from_str(&output)?)
 }
 
-pub(crate) fn client_id_map(client_map: &serde_json::Value) -> Result<std::collections::HashMap<String, String>> {
-    let clients = client_map
-        .get("clients")
-        .and_then(|value| value.as_array())
-        .context("clients:map missing clients array")?;
-    let mut mapping = std::collections::HashMap::new();
-    for client in clients {
-        let session_id = client
-            .get("session_id")
-            .and_then(|value| value.as_str())
-            .context("clients:map entry missing session_id")?;
-        let client_id = client
-            .get("client_id")
-            .and_then(|value| value.as_str())
-            .context("clients:map entry missing client_id")?;
-        mapping.insert(session_id.to_string(), client_id.to_string());
-    }
-    Ok(mapping)
-}
-
-pub(crate) fn percentile_ms(sorted: &[u128], percentile: usize) -> u128 {
-    if sorted.is_empty() {
-        return 0;
-    }
-    let idx = ((sorted.len() - 1) * percentile) / 100;
-    sorted[idx]
-}
-
 pub(crate) async fn wait_for_server_client(socket_path: &std::path::Path) -> Result<server::Client> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -880,27 +855,10 @@ pub(crate) async fn wait_for_subscribed_server_client(socket_path: &std::path::P
     Ok(client)
 }
 
+#[cfg(windows)]
 pub(crate) fn kill_child(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
-}
-
-#[cfg(unix)]
-pub(crate) fn current_process_cpu_time() -> Result<Duration> {
-    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
-    let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    let usage = unsafe { usage.assume_init() };
-    let to_duration =
-        |tv: libc::timeval| Duration::from_secs(tv.tv_sec as u64) + Duration::from_micros(tv.tv_usec as u64);
-    Ok(to_duration(usage.ru_utime) + to_duration(usage.ru_stime))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn current_process_cpu_time() -> Result<Duration> {
-    Ok(Duration::ZERO)
 }
 
 pub(crate) fn abort_server_and_cleanup<T>(
@@ -911,34 +869,6 @@ pub(crate) fn abort_server_and_cleanup<T>(
     server_handle.abort();
     let _ = std::fs::remove_file(socket_path);
     let _ = std::fs::remove_file(debug_socket_path);
-}
-
-pub(crate) async fn wait_for_debug_client_count(
-    debug_socket_path: &std::path::Path,
-    expected_count: usize,
-    timeout: Duration,
-) -> Result<()> {
-    let deadline = Instant::now() + timeout;
-    let mut last_count = None;
-
-    while Instant::now() < deadline {
-        let client_map = debug_run_command_json(debug_socket_path.to_path_buf(), "clients:map", None).await?;
-        let count = client_map
-            .get("count")
-            .and_then(|value| value.as_u64())
-            .context("clients:map missing count")? as usize;
-        if count == expected_count {
-            return Ok(());
-        }
-        last_count = Some(count);
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-
-    anyhow::bail!(
-        "timed out waiting for client count {}; last observed {:?}",
-        expected_count,
-        last_count
-    )
 }
 
 mod logs;

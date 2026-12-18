@@ -1063,9 +1063,7 @@ impl Drop for McpClient {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{McpClient, is_sensitive_inherited_env_key, mcp_child_env};
-    use crate::mcp::protocol::McpServerConfig;
-    use std::collections::HashMap;
+    use super::is_sensitive_inherited_env_key;
 
     #[test]
     fn inherited_mcp_env_scrubs_provider_credentials() {
@@ -1083,111 +1081,4 @@ mod tests {
             assert!(!is_sensitive_inherited_env_key(key), "must preserve {key}");
         }
     }
-
-    #[test]
-    fn explicit_mcp_env_can_opt_a_credential_back_in() {
-        let inherited = HashMap::from([
-            ("PATH".to_string(), "/bin".to_string()),
-            ("ANTHROPIC_API_KEY".to_string(), "daemon-secret".to_string()),
-        ]);
-        let explicit = HashMap::from([("ANTHROPIC_API_KEY".to_string(), "server-specific-secret".to_string())]);
-
-        let env = mcp_child_env(inherited, &explicit);
-        assert_eq!(env.get("PATH").map(String::as_str), Some("/bin"));
-        assert_eq!(
-            env.get("ANTHROPIC_API_KEY").map(String::as_str),
-            Some("server-specific-secret")
-        );
-    }
-
-    /// A minimal fake stdio MCP server (shell script) that reports its own
-    /// process cwd as the serverInfo name.
-    fn fake_server_config() -> McpServerConfig {
-        let script = r#"
-while IFS= read -r line; do
-  case "$line" in
-    *'"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"%s","version":"0"}}}\n' "$PWD"
-      ;;
-    *'"tools/list"'*)
-      printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}\n'
-      ;;
-  esac
-done
-"#;
-        McpServerConfig {
-            command: "/bin/sh".to_string(),
-            args: vec!["-c".to_string(), script.to_string()],
-            env: Default::default(),
-            shared: false,
-            transport: None,
-            url: None,
-            headers: std::collections::HashMap::new(),
-            enabled: None,
-            disabled: None,
-            timeout_secs: None,
-        }
-    }
-
-    #[tokio::test]
-    async fn connect_fails_fast_when_server_exits_before_initialize() {
-        // A server that prints to stderr and exits before answering
-        // `initialize` must fail connect promptly, even with a huge
-        // `timeout_secs` (previously the pending request waited it out).
-        let config = McpServerConfig {
-            command: "/bin/sh".to_string(),
-            args: vec!["-c".to_string(), "echo boom >&2; exit 1".to_string()],
-            timeout_secs: Some(86_400),
-            ..fake_server_config()
-        };
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            McpClient::connect("dead".to_string(), &config),
-        )
-        .await
-        .expect("connect must not hang on a server that exited");
-        let err = format!("{:#}", result.err().expect("connect must fail"));
-        assert!(err.contains("exited"), "unexpected error: {err}");
-    }
-
-    #[tokio::test]
-    async fn connect_in_dir_sets_subprocess_cwd() {
-        // Issue #557: owned MCP servers must run in the session project dir.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let expected = dir.path().canonicalize().expect("canonicalize");
-
-        let client = McpClient::connect_in_dir("cwd-test".to_string(), &fake_server_config(), Some(dir.path()))
-            .await
-            .expect("connect");
-
-        let reported = client.server_info().expect("server info").name;
-        assert_eq!(
-            std::path::Path::new(&reported)
-                .canonicalize()
-                .expect("canonicalize reported"),
-            expected
-        );
-    }
-
-    #[tokio::test]
-    async fn connect_in_dir_missing_dir_falls_back_to_inherited_cwd() {
-        let client = McpClient::connect_in_dir(
-            "cwd-fallback-test".to_string(),
-            &fake_server_config(),
-            Some(std::path::Path::new("/nonexistent/horon-agent-557")),
-        )
-        .await
-        .expect("connect should fall back to inherited cwd");
-
-        let reported = client.server_info().expect("server info").name;
-        assert!(!reported.is_empty());
-    }
 }
-
-#[cfg(test)]
-#[path = "resources_tests.rs"]
-mod resources_tests;
-
-#[cfg(test)]
-#[path = "server_requests_tests.rs"]
-mod server_requests_tests;

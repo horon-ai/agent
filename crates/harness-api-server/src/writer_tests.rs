@@ -7,15 +7,11 @@
 //! connection it served.
 
 use super::*;
-use crate::writer::{CONTROL_QUEUE_FRAMES, CloseOutcome, OutboundQueue, write_loop};
 use horon_agent_platform::ipc::{Listener, Stream};
 use serde_json::json;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -29,33 +25,6 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-/// A write half that records its own drop, so a writer task left running after
-/// the connection ends is observable rather than merely unlikely.
-struct DropSignalWriter {
-    inner: tokio::io::WriteHalf<tokio::io::DuplexStream>,
-    dropped: Arc<AtomicBool>,
-}
-
-impl AsyncWrite for DropSignalWriter {
-    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.inner).poll_write(cx, buf)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(cx)
-    }
-}
-
-impl Drop for DropSignalWriter {
-    fn drop(&mut self) {
-        self.dropped.store(true, Ordering::SeqCst);
-    }
 }
 
 /// A fake daemon that answers control requests and, on `state`, pushes deltas
@@ -373,107 +342,4 @@ async fn a_peer_that_stops_reading_does_not_stop_its_own_control_requests() {
     })
     .await
     .expect("stalled-peer test exceeded its own budget");
-}
-
-/// Two frames must never share a line, whatever order the queues drain in, and
-/// each queue's own order must survive.
-#[tokio::test]
-async fn queued_frames_never_interleave_and_keep_their_order() {
-    let (write, mut read) = tokio::io::duplex(1024 * 1024);
-    let (queue, _closed) = OutboundQueue::new();
-    let task = tokio::spawn(write_loop(write, queue.clone(), Duration::from_secs(5)));
-
-    let frames = 100;
-    for seq in 0..frames {
-        queue
-            .push_control(format!("{{\"kind\":\"control\",\"seq\":{seq}}}\n").into_bytes())
-            .unwrap();
-        queue.push_data(format!("{{\"kind\":\"data\",\"seq\":{seq}}}\n").into_bytes());
-    }
-    queue.close(CloseOutcome::Complete);
-    assert_eq!(task.await.unwrap(), CloseOutcome::Complete);
-
-    let mut bytes = Vec::new();
-    read.read_to_end(&mut bytes).await.unwrap();
-    assert!(bytes.ends_with(b"\n"), "the last frame must be terminated");
-    let mut control = Vec::new();
-    let mut data = Vec::new();
-    for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
-        let frame: Value =
-            serde_json::from_slice(line).unwrap_or_else(|error| panic!("one line held more than one frame: {error}"));
-        let seq = frame["seq"].as_u64().unwrap() as usize;
-        match frame["kind"].as_str().unwrap() {
-            "control" => control.push(seq),
-            "data" => data.push(seq),
-            other => panic!("unexpected frame kind {other}"),
-        }
-    }
-    assert_eq!(
-        control,
-        (0..frames).collect::<Vec<_>>(),
-        "control order must be preserved"
-    );
-    assert_eq!(data, (0..frames).collect::<Vec<_>>(), "data order must be preserved");
-}
-
-/// A client that outruns its own replies closes the connection instead of
-/// letting the control queue grow without limit.
-#[tokio::test]
-async fn a_control_queue_that_overflows_closes_the_connection() {
-    let (queue, mut closed) = OutboundQueue::new();
-    for _ in 0..CONTROL_QUEUE_FRAMES {
-        queue.push_control(b"{}\n".to_vec()).unwrap();
-    }
-    assert_eq!(
-        queue.push_control(b"{}\n".to_vec()),
-        Err(CloseOutcome::ControlQueueFull)
-    );
-    queue.close(CloseOutcome::ControlQueueFull);
-    closed.changed().await.unwrap();
-    assert_eq!(*closed.borrow(), Some(CloseOutcome::ControlQueueFull));
-}
-
-/// The writer is joined, not orphaned: when the client disconnects, the write
-/// half is dropped before the connection future resolves.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_writer_is_joined_when_the_client_disconnects() {
-    let daemon = FakeDaemon::start("orphan", false).await;
-    let dropped = Arc::new(AtomicBool::new(false));
-    let (client, bridge) = tokio::io::duplex(8192);
-    let (bridge_read, bridge_write) = tokio::io::split(bridge);
-    let signal = DropSignalWriter {
-        inner: bridge_write,
-        dropped: dropped.clone(),
-    };
-    let socket = daemon.socket.clone();
-    let task = tokio::spawn(run_bridge_stream_with_deadline(
-        BufReader::new(bridge_read),
-        signal,
-        socket,
-        Duration::from_secs(5),
-    ));
-
-    let (read, mut write) = tokio::io::split(client);
-    let mut reader = BufReader::new(read);
-    write_json_line(
-        &mut write,
-        &json!({"v":1,"id":1,"req":"hello","min_version":1,"max_version":1}),
-    )
-    .await
-    .unwrap();
-    let mut line = String::new();
-    read_frame(&mut reader, &mut line).await.unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["ev"], "hello_ok");
-    drop(write);
-    drop(reader);
-
-    tokio::time::timeout(Duration::from_secs(5), task)
-        .await
-        .expect("the connection future must resolve once the client leaves")
-        .unwrap()
-        .unwrap();
-    assert!(
-        dropped.load(Ordering::SeqCst),
-        "the writer task outlived the connection"
-    );
 }

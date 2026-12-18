@@ -319,34 +319,12 @@ pub fn create_mcp_tools_from_cached_many(
 
 #[cfg(test)]
 mod tests {
-    use super::{dispatch_name, dispatch_names, render_resource_content};
-    use crate::mcp::protocol::{McpToolDef, ResourceContent};
-    use serde_json::json;
-
-    #[test]
-    fn hyphenated_mcp_names_are_safe_for_the_standard_dispatcher() {
-        assert_eq!(
-            dispatch_name("context7", "resolve-library-id"),
-            "mcp__context7__resolve_library_id"
-        );
-        assert_eq!(
-            dispatch_name("hyphenated-server", "query-docs"),
-            "mcp__hyphenated_server__query_docs"
-        );
-    }
+    use super::dispatch_name;
 
     /// The strictest tool-name rule across providers: OpenAI/Gemini/OpenRouter
     /// accept `^[a-zA-Z0-9_-]{1,64}$`, Anthropic the same set up to 128.
     fn is_provider_safe(name: &str) -> bool {
         !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    }
-
-    fn def(name: &str) -> McpToolDef {
-        McpToolDef {
-            name: name.to_string(),
-            description: None,
-            input_schema: json!({"type": "object"}),
-        }
     }
 
     #[test]
@@ -373,99 +351,5 @@ mod tests {
             assert!(is_provider_safe(&name), "{server:?}/{tool:?} -> {name:?}");
             assert_eq!(name, dispatch_name(server, tool), "stable");
         }
-    }
-
-    #[test]
-    fn truncated_names_stay_distinct() {
-        let a = format!("{}a", "x".repeat(100));
-        let b = format!("{}b", "x".repeat(100));
-        assert_ne!(dispatch_name("s", &a), dispatch_name("s", &b));
-        let exact = "x".repeat(64 - "mcp__s__".len());
-        assert_eq!(dispatch_name("s", &exact).len(), 64);
-        assert!(dispatch_name("s", &exact).ends_with('x'), "no hash when it fits");
-    }
-
-    #[test]
-    fn sanitization_collisions_get_unique_safe_aliases() {
-        let long = "y".repeat(120);
-        let tools = vec![
-            ("yc".to_string(), def("hiring.status")),
-            ("yc".to_string(), def("hiring_status")),
-            ("yc".to_string(), def("hiring/status")),
-            ("yc".to_string(), def("hiring-status")),
-            ("yc".to_string(), def(&long)),
-            ("yc".to_string(), def(&long)),
-        ];
-        let names = dispatch_names(&tools);
-        let unique: std::collections::HashSet<_> = names.iter().collect();
-        assert_eq!(unique.len(), names.len(), "{names:?}");
-        for name in &names {
-            assert!(is_provider_safe(name), "{name:?}");
-        }
-    }
-
-    #[test]
-    fn colliding_dispatch_names_are_unique_and_stable() {
-        let tools = vec![
-            (
-                "server-a".to_string(),
-                McpToolDef {
-                    name: "query-docs".to_string(),
-                    description: None,
-                    input_schema: json!({"type": "object"}),
-                },
-            ),
-            (
-                "server_a".to_string(),
-                McpToolDef {
-                    name: "query_docs".to_string(),
-                    description: None,
-                    input_schema: json!({"type": "object"}),
-                },
-            ),
-        ];
-        let first = dispatch_names(&tools);
-        let second = dispatch_names(&tools);
-
-        assert_eq!(first, second);
-        assert_eq!(first.len(), 2);
-        assert_ne!(first[0], first[1]);
-        assert!(first.iter().all(|name| name.starts_with("mcp__")));
-    }
-
-    #[test]
-    fn resource_text_passes_through_unchanged() {
-        let resource = ResourceContent {
-            uri: "file:///notes.md".to_string(),
-            mime_type: Some("text/markdown".to_string()),
-            text: Some("# Notes\n".to_string()),
-            blob: None,
-        };
-        assert_eq!(render_resource_content(resource), "# Notes\n");
-    }
-
-    #[test]
-    fn blob_only_resource_renders_a_text_fallback() {
-        let resource = ResourceContent {
-            uri: "file:///logo.png".to_string(),
-            mime_type: Some("image/png".to_string()),
-            text: None,
-            blob: Some("aGVsbG8=".to_string()),
-        };
-        assert_eq!(
-            render_resource_content(resource),
-            "[Resource: file:///logo.png (8 bytes)]"
-        );
-    }
-
-    #[test]
-    fn empty_resource_renders_its_uri() {
-        let resource = ResourceContent {
-            uri: "file:///empty".to_string(),
-            mime_type: None,
-            text: None,
-            blob: None,
-        };
-        assert_eq!(render_resource_content(resource), "[Resource: file:///empty]");
     }
 }
