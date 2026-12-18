@@ -735,6 +735,7 @@ EOF
       ln -sf "$launcher_path" "$alias_path"
     fi
   done
+# >>> horon-tui
   # The interactive client is a glibc build too; its launcher clears the
   # preload the same way and follows the current channel's client.
   tui_launcher_path="$INSTALL_DIR/horon-tui"
@@ -748,6 +749,7 @@ exec "$builds_dir/current/horon-tui" "\$@"
 EOF
     chmod +x "$tui_launcher_path"
   fi
+# <<< horon-tui
 fi
 
 if [ "$OS" = "Darwin" ]; then
