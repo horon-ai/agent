@@ -137,10 +137,10 @@ mod context_tests;
 mod recording_tests;
 
 #[cfg(test)]
+mod report_subagents_tests;
+#[cfg(test)]
 #[path = "report_tests.rs"]
 mod report_tests;
-#[cfg(test)]
-mod report_subagents_tests;
 
 #[cfg(test)]
 #[path = "markdown_tests.rs"]
