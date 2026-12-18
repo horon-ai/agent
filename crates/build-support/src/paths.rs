@@ -68,6 +68,16 @@ pub fn binary_name() -> &'static str {
     }
 }
 
+/// Stem of the interactive client that ships beside `horon-agent` in a release.
+pub fn tui_binary_stem() -> &'static str {
+    "horon-tui"
+}
+
+/// File name of the interactive client (`horon-tui`, `horon-tui.exe` on Windows).
+pub fn tui_binary_name() -> String {
+    format!("{}{}", tui_binary_stem(), std::env::consts::EXE_SUFFIX)
+}
+
 /// Resolve a channel/launcher binary path to the file that actually runs.
 ///
 /// Release archives install a tiny `horon-agent` wrapper script alongside the real
@@ -241,6 +251,11 @@ pub fn launcher_alias_paths() -> Result<Vec<PathBuf>> {
         .collect())
 }
 
+/// Path of the `horon-tui` launcher installed next to `horon-agent`.
+pub fn launcher_tui_path() -> Result<PathBuf> {
+    Ok(launcher_dir()?.join(tui_binary_name()))
+}
+
 /// An alias path is ours to replace when it is absent, a symlink to a
 /// `horon-agent` binary (Unix), or a byte-identical copy of the previous
 /// launcher (Windows, where launchers are copies). Anything else is another
@@ -257,6 +272,39 @@ fn alias_is_replaceable(alias: &Path, previous_launcher: Option<&[u8]>) -> bool 
     }
     meta.is_file()
         && previous_launcher.is_some_and(|previous| std::fs::read(alias).is_ok_and(|bytes| bytes == previous))
+}
+
+/// The `horon-tui` launcher is ours to replace when it is absent, a symlink to a
+/// `horon-tui` file (Unix), or a byte-identical copy of a client in an installed
+/// version directory (Windows, where launchers are copies). A different program
+/// that happens to use the name is left alone.
+fn tui_launcher_is_replaceable(launcher: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(launcher) else {
+        return !launcher.exists();
+    };
+    if meta.file_type().is_symlink() {
+        return match std::fs::read_link(launcher) {
+            Ok(target) => target.file_stem().is_some_and(|stem| stem == tui_binary_stem()),
+            Err(_) => false,
+        };
+    }
+    if !meta.is_file() {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(launcher) else {
+        return false;
+    };
+    let Some(entries) = crate::builds_dir()
+        .ok()
+        .and_then(|builds| std::fs::read_dir(builds.join("versions")).ok())
+    else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let client = entry.path().join(tui_binary_name());
+        std::fs::metadata(&client).is_ok_and(|client_meta| client_meta.len() == meta.len())
+            && std::fs::read(&client).is_ok_and(|client_bytes| client_bytes == bytes)
+    })
 }
 
 fn update_launcher_symlink(target: &Path) -> Result<PathBuf> {
@@ -285,6 +333,22 @@ fn update_launcher_symlink(target: &Path) -> Result<PathBuf> {
     for alias in launcher_alias_paths()? {
         if alias_is_replaceable(&alias, previous_launcher.as_deref()) {
             crate::platform_support::atomic_symlink_swap(target, &alias, &temp)?;
+        }
+    }
+
+    // The interactive client launcher follows the channel's client, so a shell
+    // that runs `horon-tui` gets the same release as `horon`. A channel without a
+    // client (a platform that ships none) leaves the launcher as it is.
+    let channel_tui = target.with_file_name(tui_binary_name());
+    if channel_tui.is_file() {
+        let tui_launcher = launcher_tui_path()?;
+        if tui_launcher_is_replaceable(&tui_launcher) {
+            let tui_temp = launcher.parent().unwrap_or_else(|| Path::new(".")).join(format!(
+                ".{}-launcher-{}",
+                tui_binary_stem(),
+                std::process::id()
+            ));
+            crate::platform_support::atomic_symlink_swap(&channel_tui, &tui_launcher, &tui_temp)?;
         }
     }
     Ok(launcher)
