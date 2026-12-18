@@ -36,3 +36,6 @@ mod durability;
 
 #[path = "final_cache_skip.rs"]
 mod final_cache_skip;
+
+#[path = "compaction_boundary.rs"]
+mod compaction_boundary;
