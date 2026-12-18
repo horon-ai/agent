@@ -857,10 +857,19 @@ pub(super) async fn handle_client(
             done = processing_done_rx.recv() => {
                 if let Some((done_id, result, completion_report)) = done {
                     if Some(done_id) != processing_message_id {
-                        crate::logging::warn(&format!(
+                        let note = format!(
                             "Done event id={} doesn't match processing_message_id={:?}, dropping",
                             done_id, processing_message_id
-                        ));
+                        );
+                        // A cancel or an error already closed the turn this Done
+                        // belongs to, so a late Done with nothing in progress is
+                        // the expected tail of that turn. Another turn in progress
+                        // is not.
+                        if processing_message_id.is_none() {
+                            crate::logging::info(&note);
+                        } else {
+                            crate::logging::warn(&note);
+                        }
                         continue;
                     }
                     crate::logging::info(&format!(
@@ -4334,16 +4343,22 @@ async fn cancel_soft_interrupts_by_id(
 ) {
     // The journal records the cancellation before the queue forgets the
     // message, so a restart cannot resurrect an interrupt the user cancelled.
-    let (durable_cancelled, durable_not_live) =
+    let (durable_cancelled, _durable_not_live) =
         crate::durable_input_runtime::cancel_by_client_ids(session_id, client_ids.to_vec()).await;
-    let (memory_cancelled, not_queued) = session_control.cancel_soft_interrupts_by_id(&durable_not_live);
+    // Every requested id leaves the live queue, including the ones the journal
+    // just cancelled: a queued copy left behind would be drained into the next
+    // turn, refused by the journal, and carried as a dead in-flight entry.
+    let (memory_cancelled, memory_missing) = session_control.cancel_soft_interrupts_by_id(client_ids);
     let mut cancelled: Vec<String> = durable_cancelled;
     for client_id in memory_cancelled {
         if !cancelled.contains(&client_id) {
             cancelled.push(client_id);
         }
     }
-    let mut not_queued = not_queued;
+    let mut not_queued: Vec<String> = memory_missing
+        .into_iter()
+        .filter(|client_id| !cancelled.contains(client_id))
+        .collect();
     // An interrupt sent while no live queue was reachable is parked on disk
     // until the session restores it. It is just as cancellable.
     if !not_queued.is_empty() {
@@ -4480,3 +4495,7 @@ mod target_attach_tests;
 #[cfg(test)]
 #[path = "client_lifecycle_tests/a2ui.rs"]
 mod a2ui_tests;
+
+#[cfg(test)]
+#[path = "client_lifecycle_soft_interrupt_cancel_tests.rs"]
+mod soft_interrupt_cancel_tests;

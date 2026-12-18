@@ -75,8 +75,8 @@ class WorkspaceImpactTests(unittest.TestCase):
     def test_full_fallback_on_shared_files_push_labels_or_metadata_failure(self) -> None:
         full_linux = impact.full_packages_for_os("Linux")
         full_macos = impact.full_packages_for_os("macOS")
-        self.assertEqual(len(full_linux), 26)
-        self.assertEqual(len(full_macos), 25)
+        self.assertEqual(len(full_linux), 27)
+        self.assertEqual(len(full_macos), 26)
 
         for path in (
             "Cargo.toml",

@@ -35,12 +35,13 @@ pub(crate) struct Roles {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Role {
     name: String,
-    source: String,
+    /// Where the definition came from; absent when the daemon did not say.
+    source: Option<String>,
     description: Option<String>,
     model: Option<String>,
     model_from: String,
     effort: Option<String>,
-    effort_from: String,
+    effort_from: Option<String>,
     /// `None` when the role may use every tool.
     tools: Option<Vec<String>>,
     /// Present only when one role was shown.
@@ -78,12 +79,12 @@ impl Role {
         let model_from = text("model_from")?;
         Some(Self {
             name: text("name")?,
-            source: text("source").unwrap_or_default(),
+            source: text("source"),
             description: text("description"),
             model: text("model"),
             model_from,
             effort: text("effort"),
-            effort_from: text("effort_from").unwrap_or_default(),
+            effort_from: text("effort_from"),
             tools: value
                 .get("tools")
                 .and_then(Value::as_array)
@@ -98,7 +99,9 @@ impl Role {
 /// Each role's block starts with `name (source)`; everything above the first
 /// one is a sentence the daemon wrote about the answer as a whole.
 fn notes(message: &str, roles: &[Role]) -> Vec<String> {
-    let first = roles.first().map(|role| format!("{} ({})", role.name, role.source));
+    let first = roles
+        .first()
+        .and_then(|role| role.source.as_ref().map(|source| format!("{} ({source})", role.name)));
     message
         .lines()
         .take_while(|line| first.as_deref().is_none_or(|head| !line.starts_with(head)))
@@ -152,8 +155,8 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
             Span::styled(format!("{bullet} "), accent),
             Span::styled(role.name.clone(), strong),
         ];
-        if !role.source.is_empty() {
-            head.push(Span::styled(format!("  {}", source_label(lang, &role.source)), muted));
+        if let Some(source) = &role.source {
+            head.push(Span::styled(format!("  {}", source_label(lang, source)), muted));
         }
         out.push(Indented::new(Line::from(head), bullet_columns));
         if let Some(description) = &role.description {
@@ -166,15 +169,15 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
             ));
         }
         for (label, value, from) in [
-            (labels[0], role.model.as_deref(), role.model_from.as_str()),
-            (labels[1], role.effort.as_deref(), role.effort_from.as_str()),
+            (labels[0], role.model.as_deref(), Some(role.model_from.as_str())),
+            (labels[1], role.effort.as_deref(), role.effort_from.as_deref()),
         ] {
             let mut spans = vec![label_span(label)];
             match value {
                 Some(value) => spans.push(Span::styled(value.to_string(), plain)),
                 None => spans.push(Span::styled(i18n::ui(lang, UiKey::RolesInherit).to_string(), muted)),
             }
-            if !from.is_empty() {
+            if let Some(from) = from {
                 spans.push(Span::styled(format!(" · {}", origin_label(lang, from)), muted));
             }
             out.push(Indented::new(Line::from(spans), value_column));

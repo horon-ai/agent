@@ -398,7 +398,20 @@ pub(crate) fn structured_details_from_text(text: &str) -> Option<Value> {
     }
 }
 
+/// Whether a child has a session that can read its result.
+///
+/// A swarm member with no report-back session (the coordinator itself, an
+/// unattended root) has no reader: `read` is always asked on behalf of a real
+/// session id, so an entry keyed to an empty owner could never be served and
+/// would only take a slot from a child that can.
+fn has_owner(parent_session_id: &str) -> bool {
+    !parent_session_id.is_empty()
+}
+
 pub(crate) fn publish_running(child_id: &str, parent_session_id: &str, status: &str) {
+    if !has_owner(parent_session_id) {
+        return;
+    }
     let mut store = lock();
     store.insert(
         child_id,
@@ -459,6 +472,9 @@ pub(crate) fn publish_completed(
     text: &str,
     details: Option<Value>,
 ) -> Result<(), AgentUrlError> {
+    if !has_owner(parent_session_id) {
+        return Ok(());
+    }
     let details_bytes = details.as_ref().map(|value| value.to_string().len()).unwrap_or(0);
     let bytes = text.len() + details_bytes;
     let mut store = lock();
@@ -491,6 +507,9 @@ pub(crate) fn publish_completed(
 }
 
 pub(crate) fn publish_failed(child_id: &str, parent_session_id: &str, status: &str, message: &str) {
+    if !has_owner(parent_session_id) {
+        return;
+    }
     // The failure text is retained and served to readers, so it is charged to the budget like
     // any other retained payload. A message past the per-result bound keeps its slot as a typed
     // error instead, so one huge failure cannot push the total past MAX_TOTAL_BYTES.

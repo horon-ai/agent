@@ -133,3 +133,18 @@ fn a_child_id_cannot_escape_the_result_directory() {
     assert!(!is_path_safe("nested/id"));
     assert!(is_path_safe("child-123_a.b"));
 }
+
+#[test]
+fn a_child_with_no_owning_session_is_not_kept() {
+    let _sandbox = StoreSandbox::new();
+    publish_running("child_unowned_running", "", "running");
+    publish_completed("child_unowned_done", "", "the coordinator's own report", None)
+        .expect("a member with no report-back session is not an error");
+    publish_failed("child_unowned_failed", "", "failed", "boom");
+
+    assert!(
+        children_snapshot("").is_empty(),
+        "no session can read an unowned child, so the cache must not keep one"
+    );
+    assert_eq!(accounted_bytes_for_test("child_unowned_done"), None);
+}
