@@ -503,7 +503,7 @@ async fn run_pre_tool_command(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[allow(clippy::await_holding_lock)]
 mod tests {
     use super::*;

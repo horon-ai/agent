@@ -97,7 +97,7 @@ pub(crate) use self::turn_recovery_wiring::AutoContinuation;
 pub use usage::TokenUsage;
 
 use self::streaming::{send_stream_keepalive_mpsc, stream_keepalive_ticker};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use self::tools::tool_output_to_content_blocks;
 use self::tools::{
     cap_sdk_tool_content_for_history, cap_tool_output_for_history, print_tool_summary, tool_output_side_pane_images,

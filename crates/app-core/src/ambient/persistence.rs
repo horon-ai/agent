@@ -739,7 +739,7 @@ impl ResumeClaimStore {
     }
 
     /// Read the claim for `request_id`, or `None` when it was never written.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn get(&self, request_id: &str) -> Result<Option<ResumeClaim>> {
         with_records_lock(|| {
             let path = self.path_for(request_id);

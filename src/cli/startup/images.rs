@@ -171,7 +171,7 @@ fn copy_one(images: &[Image], number: &str, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

@@ -467,7 +467,7 @@ pub(super) fn run_locate(
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;

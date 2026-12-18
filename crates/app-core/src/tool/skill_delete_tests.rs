@@ -77,6 +77,7 @@ fn context_in(dir: &Path) -> ToolContext {
     }
 }
 
+#[cfg(unix)]
 fn managed_dir() -> std::path::PathBuf {
     crate::managed_skills::dir().expect("managed skill directory")
 }

@@ -16,6 +16,8 @@ pub(crate) use horon_agent::session::{Session, StoredCompactionState};
 pub(crate) use horon_agent::tool::Registry;
 pub(crate) use std::ffi::OsString;
 pub(crate) use std::net::TcpListener as StdTcpListener;
+#[cfg(windows)]
+pub(crate) use std::process::{Child, Command, Stdio};
 pub(crate) use std::sync::Arc;
 pub(crate) use std::sync::Mutex;
 pub(crate) use std::time::{Duration, Instant};
@@ -716,6 +718,7 @@ pub(crate) async fn run_websocket_transport_scenario() -> Result<TransportScenar
     result
 }
 
+#[cfg(unix)]
 pub(crate) async fn debug_create_headless_session_with_command(
     debug_socket_path: std::path::PathBuf,
     command: &str,
@@ -746,6 +749,7 @@ pub(crate) async fn debug_create_headless_session_with_command(
     anyhow::bail!("Timed out waiting for create_session debug response")
 }
 
+#[cfg(unix)]
 pub(crate) async fn debug_create_headless_session(debug_socket_path: std::path::PathBuf) -> Result<String> {
     debug_create_headless_session_with_command(debug_socket_path, "create_session").await
 }
@@ -849,6 +853,12 @@ pub(crate) async fn wait_for_subscribed_server_client(socket_path: &std::path::P
     let mut client = wait_for_server_client(socket_path).await?;
     subscribe_client(&mut client).await?;
     Ok(client)
+}
+
+#[cfg(windows)]
+pub(crate) fn kill_child(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 pub(crate) fn abort_server_and_cleanup<T>(

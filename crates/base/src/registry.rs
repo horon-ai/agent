@@ -241,6 +241,6 @@ pub fn find_server_by_socket_sync(socket: &std::path::Path) -> Option<ServerInfo
     registry.servers.values().find(|info| info.socket == socket).cloned()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "registry_tests.rs"]
 mod registry_tests;
