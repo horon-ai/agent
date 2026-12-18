@@ -33,6 +33,7 @@
 //! not depend on parsing the command correctly.
 
 mod gate;
+mod locals;
 mod paths;
 mod tokenize;
 
@@ -195,7 +196,7 @@ pub fn assess(command: &str, ctx: &RiskContext) -> RiskAssessment {
     let mut findings = Vec::new();
     // Keep the trusted context for literal protected paths, but never approve
     // commands whose own assignments can invalidate known-variable expansion.
-    if command.contains("HOME=") || command.contains("HORON_AGENT_SCRATCH_DIR=") {
+    if reassigns_trusted_variable(command) {
         findings.push(RiskFinding {
             level: RiskLevel::Confirm,
             reason: "command reassigns a path variable used by risk assessment".into(),
@@ -203,8 +204,16 @@ pub fn assess(command: &str, ctx: &RiskContext) -> RiskAssessment {
         });
     }
 
-    for segment in tokenize::split_segments(command) {
-        assess_segment(&segment, ctx, &mut findings);
+    // A variable the command itself sets to a literal path is resolved before
+    // classification, so `D=$HORON_AGENT_SCRATCH_DIR/x; cat > $D/a` is judged
+    // by the path it writes instead of as an unknowable runtime value.
+    let locals = locals::Locals::collect(
+        &tokenize::tokenize(command),
+        &tokenize::without_heredoc_bodies(command),
+        ctx,
+    );
+    for (index, segment) in tokenize::split_segments(command).into_iter().enumerate() {
+        assess_segment(&locals.substitute(index, segment), ctx, &mut findings);
     }
 
     // `"$(...)"`, backticks and unquoted heredoc bodies run commands the
@@ -224,6 +233,32 @@ pub fn assess(command: &str, ctx: &RiskContext) -> RiskAssessment {
     RiskAssessment::from_findings(findings)
 }
 
+/// Whether the command assigns `HOME` or `HORON_AGENT_SCRATCH_DIR` itself.
+///
+/// Only the exact names count: `HORON_HOME=` or `CARGO_HOME=` sets another
+/// variable and leaves the trusted expansion of `$HOME` intact.
+fn reassigns_trusted_variable(command: &str) -> bool {
+    const NAMES: [&str; 2] = ["HOME", "HORON_AGENT_SCRATCH_DIR"];
+    // Raw text catches `export NAME=` and `NAME+=`; quote-resolved words catch
+    // a name split by quoting (`H''OME=`) and the builtins that rebind a bare
+    // name (`printf -v NAME`, `read NAME`, `declare NAME`).
+    let raw = NAMES.iter().any(|name| {
+        command.match_indices(name).any(|(start, _)| {
+            let before = command[..start].chars().next_back();
+            let after = &command[start + name.len()..];
+            before.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+                && (after.starts_with('=') || after.starts_with("+=") || after.starts_with('['))
+        })
+    });
+    raw || tokenize::tokenize(command).iter().any(|token| {
+        NAMES.iter().any(|name| {
+            token.text.strip_prefix(name).is_some_and(|after| {
+                after.is_empty() || after.starts_with('=') || after.starts_with("+=") || after.starts_with('[')
+            })
+        })
+    })
+}
+
 fn assess_segment(tokens: &[Token], ctx: &RiskContext, findings: &mut Vec<RiskFinding>) {
     // Shell redirects happen even when a wrapper only prints information.
     for target in tokens.iter().filter(|t| t.is_truncating_redirect_target) {
@@ -238,12 +273,22 @@ fn assess_segment(tokens: &[Token], ctx: &RiskContext, findings: &mut Vec<RiskFi
     // verb underneath is the one we classify. Without this, any common prefix
     // is a complete bypass.
     let mut tokens = tokens;
-    while tokens.len() > 1
-        && tokens
-            .first()
-            .is_some_and(|token| SHELL_CONTROL_PREFIXES.contains(&token.text.as_str()))
-    {
-        tokens = &tokens[1..];
+    // `VAR=value cmd` runs `cmd` with that variable set, so the assignments are
+    // not the program; left in place, `FOO=1 rm -rf ~` was never classified.
+    // A redirect written before the command (`>/dev/null rm`, `2>&1 rm`) is
+    // not the program either.
+    while tokens.len() > 1 {
+        let first = &tokens[0];
+        let descriptor = first.text.chars().all(|c| c.is_ascii_digit()) && tokens[1].is_redirect_operand;
+        if SHELL_CONTROL_PREFIXES.contains(&first.text.as_str())
+            || is_prefix_assignment(first)
+            || first.is_redirect_operand
+            || descriptor
+        {
+            tokens = &tokens[1..];
+        } else {
+            break;
+        }
     }
     let mut wrapped_by: Option<String> = None;
     loop {
@@ -538,6 +583,27 @@ fn read_only_find_payload(tokens: &[Token]) -> bool {
         }
         _ => false,
     }
+}
+
+/// A `NAME=value` word in command position, which sets a variable for the
+/// command that follows instead of naming a program.
+fn is_prefix_assignment(token: &Token) -> bool {
+    if token.is_operator || token.is_truncating_redirect_target {
+        return false;
+    }
+    let Some((name, _)) = token.text.split_once('=') else {
+        return false;
+    };
+    // `NAME+=value` appends and `NAME[i]=value` sets an element; both are
+    // still assignments.
+    let name = name.strip_suffix('+').unwrap_or(name);
+    let name = match name.split_once('[') {
+        Some((base, index)) if index.ends_with(']') => base,
+        _ => name,
+    };
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Conventional bit buckets are safe *redirect* destinations. They remain
