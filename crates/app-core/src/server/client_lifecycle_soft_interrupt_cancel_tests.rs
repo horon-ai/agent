@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::await_holding_lock))]
 //! Cancelling a queued soft interrupt by its caller id.
 //!
 //! A durably accepted interrupt lives in two places: the input journal and the
