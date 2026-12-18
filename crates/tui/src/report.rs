@@ -68,6 +68,8 @@ enum Row {
 pub struct Report {
     title: String,
     rows: Vec<Row>,
+    /// `/subagents`, which has a layout of its own instead of rows.
+    roles: Option<crate::report_subagents::Roles>,
 }
 
 impl Report {
@@ -77,6 +79,17 @@ impl Report {
     /// message is only its rendering. A message with no JSON in it belongs to a
     /// command that reported in words, and the caller shows it unchanged.
     pub fn from_answer(command: RuntimeCommand, data: &Value, message: &str) -> Option<Self> {
+        // `/subagents` reports in prose for a plain terminal; its `data` holds
+        // every field that prose repeats, so the pane draws from that.
+        if matches!(command, RuntimeCommand::Subagents)
+            && let Some(roles) = crate::report_subagents::Roles::from_answer(data, message)
+        {
+            return Some(Self {
+                title: title(command).to_string(),
+                rows: Vec::new(),
+                roles: Some(roles),
+            });
+        }
         let dumped = json_in(message)?;
         let payload = match data {
             Value::Object(fields) if !fields.is_empty() => data,
@@ -86,6 +99,7 @@ impl Report {
         let mut report = Self {
             title: title(command).to_string(),
             rows: Vec::new(),
+            roles: None,
         };
         match payload {
             Value::Object(fields) => report.push_object(fields, 0, None),
@@ -221,6 +235,9 @@ impl Report {
 
 /// The lines the report is drawn with.
 pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
+    if let Some(roles) = &report.roles {
+        return crate::report_subagents::lines(roles, look);
+    }
     let accent = Style::default().fg(look.theme.core.accent).add_modifier(Modifier::BOLD);
     let strong = Style::default().fg(look.theme.core.text).add_modifier(Modifier::BOLD);
     let muted = Style::default().fg(look.theme.core.muted);

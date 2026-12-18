@@ -50,6 +50,7 @@ mod progress;
 pub mod prompts;
 pub mod recording;
 pub mod report;
+mod report_subagents;
 mod resources;
 mod resume_hint;
 pub mod scroll;
@@ -138,6 +139,8 @@ mod recording_tests;
 #[cfg(test)]
 #[path = "report_tests.rs"]
 mod report_tests;
+#[cfg(test)]
+mod report_subagents_tests;
 
 #[cfg(test)]
 #[path = "markdown_tests.rs"]
