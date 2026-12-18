@@ -1,0 +1,28 @@
+{
+  "name": "minimal",
+  "colors": {
+    "accent": "#0070f3",
+    "border": "#555555",
+    "muted": "#555555",
+    "text": "#ededed",
+    "success": "#00c853",
+    "warning": "#f5a623",
+    "error": "#ee0000",
+    "user_text": "#888888",
+    "assistant_text": "#ededed",
+    "tool_title": "#0070f3",
+    "tool_running": "#f5a623",
+    "tool_done": "#00c853",
+    "tool_error": "#ee0000",
+    "notice": "#555555",
+    "prompt_border": "#0070f3",
+    "prompt_text": "#ededed",
+    "selected_bg": "#1a1a1a",
+    "status_bg": "#0a0a0a",
+    "status_text": "#ededed",
+    "status_accent": "#0070f3"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}

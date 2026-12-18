@@ -19,7 +19,9 @@ pub mod symbols;
 
 pub use changes::{Change, ChangePalette};
 pub use load::ThemeLoader;
-pub use schema::{CoreColors, PromptColors, StatusColors, Theme, TranscriptColors, builtin_source, parse};
+pub use schema::{
+    CoreColors, PromptColors, StatusColors, Theme, TranscriptColors, builtin_names, builtin_source, parse,
+};
 pub use symbols::{SymbolPreset, Symbols};
 
 #[cfg(test)]

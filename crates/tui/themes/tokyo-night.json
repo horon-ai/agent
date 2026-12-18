@@ -1,0 +1,28 @@
+{
+  "name": "tokyo-night",
+  "colors": {
+    "accent": "#7aa2f7",
+    "border": "#565f89",
+    "muted": "#565f89",
+    "text": "#c0caf5",
+    "success": "#9ece6a",
+    "warning": "#e0af68",
+    "error": "#f7768e",
+    "user_text": "#bb9af7",
+    "assistant_text": "#c0caf5",
+    "tool_title": "#7aa2f7",
+    "tool_running": "#e0af68",
+    "tool_done": "#9ece6a",
+    "tool_error": "#f7768e",
+    "notice": "#565f89",
+    "prompt_border": "#7aa2f7",
+    "prompt_text": "#c0caf5",
+    "selected_bg": "#343b58",
+    "status_bg": "#1f2335",
+    "status_text": "#c0caf5",
+    "status_accent": "#7aa2f7"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}

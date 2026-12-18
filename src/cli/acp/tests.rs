@@ -5,6 +5,7 @@ use std::path::Path;
 
 mod cancelled_turn;
 mod golden;
+mod inline_images;
 
 #[test]
 fn acp_tool_kind_maps_core_tools() {
@@ -24,24 +25,6 @@ fn json_rpc_parse_errors_use_standard_codes() {
     let (code, message) = JsonRpcMessage::parse(r#"{"method":"initialize"}"#).unwrap_err();
     assert_eq!(code, JSONRPC_INVALID_REQUEST);
     assert!(message.contains("jsonrpc"));
-}
-
-#[test]
-fn prompt_from_params_accepts_text_images_and_resources() {
-    let params = json!({
-        "sessionId": "s1",
-        "prompt": [
-            {"type": "text", "text": "hello"},
-            {"type": "image", "mimeType": "image/png", "data": "abc"},
-            {"type": "resource", "resource": {"uri": "file:///tmp/a.rs", "text": "fn main(){}"}},
-            {"type": "resource_link", "uri": "file:///tmp/b.rs", "name": "b.rs"}
-        ]
-    });
-    let (text, images) = prompt_from_params(&params).unwrap();
-    assert!(text.contains("hello"));
-    assert!(text.contains("Embedded resource: file:///tmp/a.rs"));
-    assert!(text.contains("Resource link: b.rs"));
-    assert_eq!(images, vec![("image/png".to_string(), "abc".to_string())]);
 }
 
 #[test]

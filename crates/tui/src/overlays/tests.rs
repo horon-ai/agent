@@ -159,9 +159,13 @@ fn overlays_theme_change_reaches_the_cell_the_settings_and_the_file() {
     assert!(app.overlay.is_some(), "/settings opens the screen");
     select(&mut app, "theme");
     press(&mut app, KeyCode::Enter);
+    let builtins: Vec<String> = crate::theme::builtin_names()
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
     assert_eq!(
         overlay(&app).choices(),
-        Some(&["dark".to_string(), "light".to_string()][..]),
+        Some(builtins.as_slice()),
         "the built-in themes are offered"
     );
     press(&mut app, KeyCode::Down);
@@ -507,11 +511,116 @@ fn overlays_theme_choices_are_the_built_ins_then_user_files() {
     overlay.refresh(&Settings::defaults());
     overlay.select_id("theme");
     assert_eq!(overlay.on_key(key(KeyCode::Enter)), Outcome::Handled);
+    let mut expected: Vec<String> = crate::theme::builtin_names()
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    expected.push("mine".to_string());
     assert_eq!(
         overlay.choices(),
-        Some(&["dark".to_string(), "light".to_string(), "mine".to_string()][..]),
-        "only `*.json` stems join the two built-ins"
+        Some(expected.as_slice()),
+        "only `*.json` stems join the built-in themes"
     );
+}
+
+#[test]
+fn overlays_theme_pick_previews_without_saving_and_escape_restores() {
+    let fixture = Fixture::new();
+    let mut reloader = fixture.reloader();
+    let (mut app, mut themes) = fixture.app(&reloader);
+    assert_eq!(app.theme.name, "dark");
+
+    open(&mut app);
+    select(&mut app, "theme");
+    press(&mut app, KeyCode::Enter);
+    assert!(overlay(&app).is_theme_pick());
+    press(&mut app, KeyCode::Down);
+    crate::flush_setting_preview(&mut app, &reloader, &mut themes);
+    assert_eq!(app.theme.name, "light", "moving through the list previews the theme");
+    assert!(app.overlay.is_some(), "the pick list stays open while previewing");
+    assert!(!fixture.global().exists(), "a preview must not write tui.toml");
+
+    press(&mut app, KeyCode::Esc);
+    crate::flush_setting_preview(&mut app, &reloader, &mut themes);
+    assert_eq!(app.theme.name, "dark", "esc restores the saved theme");
+    assert!(app.overlay.is_some());
+    assert_eq!(overlay(&app).choices(), None, "esc returns to the row list");
+
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Down);
+    crate::flush_setting_preview(&mut app, &reloader, &mut themes);
+    assert_eq!(app.theme.name, "light");
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Esc);
+    crate::flush_setting_preview(&mut app, &reloader, &mut themes);
+    assert!(app.overlay.is_none(), "the second esc closes the screen");
+    assert_eq!(
+        app.theme.name, "dark",
+        "closing the screen during a preview restores it"
+    );
+    assert!(!fixture.global().exists());
+
+    open(&mut app);
+    select(&mut app, "theme");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Down);
+    crate::flush_setting_preview(&mut app, &reloader, &mut themes);
+    press(&mut app, KeyCode::Enter);
+    crate::flush_setting_change(&mut app, &mut reloader, &mut themes);
+    assert_eq!(app.theme.name, "light");
+    assert_eq!(reloader.settings().text("theme"), Some("light"));
+    let saved = std::fs::read_to_string(fixture.global()).expect("tui.toml was written");
+    assert!(saved.contains("theme = \"light\""), "{saved}");
+}
+
+#[test]
+fn overlays_theme_pick_long_list_stays_inside_the_panel() {
+    let fixture = Fixture::new();
+    let reloader = fixture.reloader();
+    let (mut app, mut themes) = fixture.app(&reloader);
+    open(&mut app);
+    select(&mut app, "theme");
+    press(&mut app, KeyCode::Enter);
+    let names = crate::theme::builtin_names();
+    let last = *names.last().expect("built-in themes exist");
+    for _ in 0..names.len() {
+        press(&mut app, KeyCode::Down);
+        crate::flush_setting_preview(&mut app, &reloader, &mut themes);
+    }
+    assert_eq!(app.theme.name, last);
+
+    let buffer = draw_screen(&mut app, 80, 24);
+    let text = buffer_text(&buffer);
+    assert!(
+        text.contains(last),
+        "the selected theme `{last}` must stay visible:\n{text}"
+    );
+    assert!(
+        text.contains('…'),
+        "the long list is paged rather than drawn past the panel:\n{text}"
+    );
+    let mut top = None;
+    let mut left = 0;
+    let mut right = 0;
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            let symbol = buffer.cell((x, y)).map(|cell| cell.symbol()).unwrap_or("");
+            if symbol == "┌" {
+                top = Some(y);
+                left = x;
+            } else if symbol == "┐" && top.is_some() {
+                right = x;
+            }
+        }
+    }
+    let top = top.expect("the settings panel has a top border");
+    let bottom = (top + 1..buffer.area.height)
+        .find(|&y| buffer.cell((left, y)).map(|cell| cell.symbol()) == Some("└"))
+        .expect("the settings panel has a bottom border");
+    for y in (top + 1)..bottom {
+        let symbol = buffer.cell((right, y)).map(|cell| cell.symbol()).unwrap_or("");
+        assert_eq!(symbol, "│", "row {y} overwrote the panel border:\n{text}");
+    }
 }
 
 #[test]

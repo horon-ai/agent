@@ -84,6 +84,22 @@ pub enum RuntimeCommand {
     /// Answered lock-free so timezone changes take effect immediately from the
     /// next turn without waiting for an active turn to finish.
     Timezone,
+    /// List and manage the named subagent roles and their model and effort.
+    ///
+    /// `args` is `[list | show <name> | set <name|all> model|effort <value> |
+    /// create <name> <description…> | edit <name> <field> <value…> |
+    /// rename <old> <new> | delete <name> | reset <name>]`. The reply's `data`
+    /// is `{defaults, subagents}` for a listing and one entry
+    /// (`name`, `source`, `path`, `builtin`, `description`, `tools`, `model`,
+    /// `model_from`, `effort`, `effort_from`, and `prompt` for `show`) after a
+    /// change to a single role. Changes are written to the user scope and reach
+    /// the session's role roster for its next request.
+    Subagents,
+    /// Inspect, switch or edit personas: the agent's name and voice.
+    ///
+    /// Answered lock-free; a switch or an edit reaches a session's prompt at
+    /// its next turn start, so a running turn keeps its cached prefix.
+    Persona,
 }
 
 /// How one package command runs.

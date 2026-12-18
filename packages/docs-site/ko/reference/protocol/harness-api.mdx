@@ -102,12 +102,13 @@ bind 값은 리터럴 주소로 해석하며 이름을 조회하지 않는다. �
 | --- | --- | --- | --- |
 | `language` | `["session","ko"]` | `["session","reset"]` | `["ko"]` |
 | `timezone` | `["session","Asia/Seoul"]` | `["session","clear"]` | `["Asia/Seoul"]` |
+| `persona` | `["session","mira"]` | `["session","reset"]` | `["use","mira"]` |
 
 ```json
 {"v":1,"id":8,"req":"runtime_command","session_id":"s-1","command":"timezone","args":["session","Asia/Seoul"]}
 ```
 
-`runtime_command_result.data`의 `setting`은 설정값이고 `effective`는 `auto`까지 해석한 값이다. `session_override`는 언어에서는 불리언이고 시간대에서는 설정 문자열 또는 `null`이다. `timezone`에 `["reset"]`을 보내면 전역 설정이 `auto`로 바뀐다. 처리 코드는 `crates/app-core/src/i18n.rs`와 `crates/app-core/src/timezone.rs`에 있다.
+`runtime_command_result.data`의 `setting`은 설정값이고 `effective`는 `auto`까지 해석한 값이다. `session_override`는 언어에서는 불리언이고 시간대에서는 설정 문자열 또는 `null`이다. `timezone`에 `["reset"]`을 보내면 전역 설정이 `auto`로 바뀐다. `persona`는 대신 `active`, `scope`, `name`, `source`로 답하고 [페르소나](/ko/reference/runtime/persona)의 동사도 받으며, 전환은 세션의 다음 턴부터 적용한다. 처리 코드는 `crates/app-core/src/i18n.rs`, `crates/app-core/src/timezone.rs`, `crates/app-core/src/persona_session.rs`에 있다.
 
 ## 내구성 런타임 API(프로토콜 1.14)
 
@@ -477,6 +478,10 @@ TypeScript에서 `listPackageCommands`와 `runPackageCommand`로 노출한다. A
 
 `turn_retry_v1`을 제공하는 데몬은 실패한 턴을 이어가는 `send_message` 요청에서 `expected_run_id`를 검사한다. 같은 세션 잠금에서 검증과 실행을 시작한다. 다른 요청이 이미 실패한 턴을 이어가거나 새 턴을 시작했다면 메시지를 추가하기 전에 거부한다.
 
+## 메시지의 이미지
+
+`send_message`와 `soft_interrupt`는 `content` 옆의 `images`에 `[media_type, base64]` 쌍의 목록으로 이미지를 담는다. 이미지가 놓일 자리를 아는 클라이언트는 `content`의 그 자리에 `[Image #k]`를 쓴다. `k`는 `images`의 이미지를 1부터 센 순서다(오디오 항목은 세지 않는다). TUI와 ACP 어댑터가 이렇게 쓴다. 데몬은 이미지를 글 앞에 저장하고 표식을 해석하지 않으므로, 표식이 없는 메시지도 이미지를 그대로 담고 전송 형식은 바뀌지 않는다.
+
 ## 도구 판정(프로토콜 1.19)
 
 하네스 API는 주 버전 1을 유지하고 부 버전 18에서 19로 옮겼다. 아래 내용은 모두
@@ -753,11 +758,11 @@ id를 지정하므로, 이미 끝난 턴과 경쟁에서 진 취소가 다음 �
 
 ### 허용 목록
 
-`crates/base/src/effective_settings.rs`의 `SPECS`에는 20개 키가 있다. 위 응답은 한 행만 보여 준다. 데몬의 설정값과 세션별 덮어쓰기는 다를 수 있다. 세션의 실제 언어와 시간대는 [런타임 명령](#언어와-시간대)으로 읽는다.
+`crates/base/src/effective_settings.rs`의 `SPECS`에는 19개 키가 있고, `crates/base/src/memory_settings.rs`의 `MEMORY_SETTINGS`가 메모리 백엔드 옵션을 더한다. 아래 표는 21개 키를 보여 주며, 그중 두 개(`sharpshooter.interval_minutes`, `autolearn.enabled`)는 `MEMORY_SETTINGS`에서 온다. 위 응답은 한 행만 보여 준다. 데몬의 설정값과 세션별 덮어쓰기는 다를 수 있다. 세션의 실제 언어와 시간대는 [런타임 명령](#언어와-시간대)으로 읽는다.
 
 | 범위 | 키 |
 | --- | --- |
-| 표시 | `language`, `timezone` |
+| 표시 | `language`, `timezone`, `persona.active` |
 | 프로바이더 | `provider.openai_reasoning_effort`, `provider.anthropic_reasoning_effort`, `provider.stream_idle_timeout_secs`, `provider.max_retries` |
 | 도구 | `tools.profile`, `tools.mcp_tools`, `tools.approval_mode`, `tools.ask_policy`, `tools.secrets_mode` |
 | 대화 | `compaction.mode`, `messages.follow_up_mode`, `messages.steering_mode`, `messages.interrupt_mode` |

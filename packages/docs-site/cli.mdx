@@ -118,16 +118,17 @@ and a session a running daemon has open is refused.
 | `horon stats [--from YYYY-MM-DD] [--through YYYY-MM-DD] [--json]` | Report stored local token usage by UTC date, provider and model. |
 | `horon tokens [TEXT \| --file PATH]` | Estimate tokens in UTF-8 text locally without calling a provider (`alias: toks`). |
 | `horon api-credentials issue\|rotate\|revoke\|list` | Manage bearer tokens accepted by `api-bridge --api-bind`. |
-| `horon package install\|list\|verify\|disable\|remove` | Install and manage user-installed Rust extension and plugin packages (`verify` checks all published catalog records against recorded hashes and takes no `<id>`). |
+| `horon package install\|list\|verify\|disable\|remove` | Install and manage user-installed extension and plugin packages (`verify` checks all published catalog records against recorded hashes and takes no `<id>`). |
 | `horon skills ...` | List skills with their provenance, or install one from an approved source. |
 | `horon mcp list` | Configured MCP servers and their local authentication state, without connecting (refused under `HORON_AGENT_HOSTING_MODE=shared-worker` with `HOSTED_POLICY`, exit `1`). `test <server>`, `login <server>` and `logout <server>` manage one remote server's OAuth credentials; the bare `horon mcp` prints its usage because it needs a subcommand. |
 | `horon memory list\|search\|export\|import\|stats\|migrate [--dry-run]` | Wiki store only, regardless of the active session backend: list by scope and tag, search, export (masking recognizable credentials and writing `0o600` with `O_NOFOLLOW`), import a JSON file, print statistics, or migrate legacy memory files. |
 | `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only built-in locally without a model or session. |
 | `horon diagnostics <files...>` | List language-server diagnostics before edits, or delegate selected ones (`--select` with `--delegate`). |
+| `horon persona list\|show [<selector>]\|use <id>\|new <selector> [--from <selector>]\|set <selector> <key> <value>\|delete <selector>\|reset\|validate <selector>` | Manage personas, the agent's name and voice: list them, show one, choose the default, create one from a commented template, change a field, delete, go back to the built-in `horon`, or check a file. `--json` on `list` and `show`. See [Personas](/reference/runtime/persona). `horon run --persona <selector>` uses one for a single run. |
 | `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, invalid language or timezone, or an unknown `[provider] default_provider`. `get` reads one allow-listed effective key; `set` persists a writable key such as `language`, `timezone` or `memory.backend` in `config.toml`. |
 | `horon images ...` | List generated images of a session or copy one (read-only). |
 | `horon volume ...` | Back up, restore, and delete this user's data volume. |
-| `horon agents` | Inspect named agent definitions without starting a session. |
+| `horon agents [list\|show\|create\|edit\|rename\|delete\|reset\|set]` | List subagent roles with their effective model and effort, and create, edit, rename, delete, reset or configure them without starting a session. |
 | `horon stream-rules [TEXT]` | Validate stream rules and optionally preview a sample. |
 | `horon compact-text <FILE>` | Summarize text from a file or stdin (`-`) without modifying it. |
 | `horon cloud move\|return\|where\|attach\|doctor` | Move a live session to a cloud host, check compatibility (`doctor`), bring its work back, and manage transferred sessions. Hidden commands (`receive`, `activate`, `export`) are the remote ends of those moves and are not shown by `--help`. |

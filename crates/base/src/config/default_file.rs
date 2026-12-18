@@ -554,6 +554,18 @@ idle_hibernation_secs = 1800
 # Swarm root settings and defaults for helper agents (workers, subagents, sidecars).
 # All keys are optional; the values below are the built-in defaults.
 #
+# Default model and reasoning effort for every `task` subagent whose
+# [subagents.<name>] table and definition name none. Unset or "inherit" keeps
+# the parent session's value. A "role:<name>" model uses that profile role.
+# task_model = "inherit"
+# task_effort = "inherit"
+#
+# One subagent's own model and effort win over its definition and the two
+# defaults above (`horon agents set <name>` writes them), for example:
+#   [subagents.worker]
+#   model = "role:aux"
+#   effort = "high"
+#
 # Default model for spawned swarm/subagent sessions.
 # Leave unset (or "inherit"/"coordinator") so workers inherit the model of the
 # session that spawned them. Set a concrete model to change the worker default.
@@ -597,7 +609,8 @@ swarm_spawn_mode = "inline"
 #             the approach is settled
 #   "off"   - no automatic delegation guidance
 # Child sessions, sessions without task, and /effort swarm or swarm-deep
-# never carry it. Bundled roles: scout, reviewer, security-reviewer.
+# never carry it. Bundled roles: default, plan, memory, worker, reviewer, tiny,
+# scout, security-reviewer; `horon agents` lists custom ones too.
 # Env override: HORON_AGENT_SWARM_DELEGATION
 swarm_delegation = "auto"
 #

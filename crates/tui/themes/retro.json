@@ -1,0 +1,28 @@
+{
+  "name": "retro",
+  "colors": {
+    "accent": "#ffcc00",
+    "border": "#665500",
+    "muted": "#665500",
+    "text": "#ffb000",
+    "success": "#33ff00",
+    "warning": "#ffcc00",
+    "error": "#ff0033",
+    "user_text": "#ff6600",
+    "assistant_text": "#ffb000",
+    "tool_title": "#ffcc00",
+    "tool_running": "#ffcc00",
+    "tool_done": "#33ff00",
+    "tool_error": "#ff0033",
+    "notice": "#665500",
+    "prompt_border": "#ffcc00",
+    "prompt_text": "#ffb000",
+    "selected_bg": "#2a2000",
+    "status_bg": "#1a1200",
+    "status_text": "#ffb000",
+    "status_accent": "#ffcc00"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}

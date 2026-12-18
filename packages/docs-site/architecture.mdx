@@ -79,7 +79,7 @@ One engine, two binaries. The split is enforced in CI by
 | `harness-api` | The versioned request and event surface |
 | `harness-api-server` | The bridge and translation between the daemon and that surface |
 | `agent-sdk` | The Rust client, launch and lifecycle |
-| `extension-types` | Data contract shared with user-installed Rust packages (no new runtime deps) |
+| `extension-types` | Data contract shared with user-installed packages (no new runtime deps) |
 | `extension-sdk` | Author-side SDK for extension crates; kept outside `horon-agent` |
 | `tui` | The TUI binary `horon-tui`; it depends on `agent-sdk`, never on the engine |
 

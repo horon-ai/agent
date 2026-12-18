@@ -313,7 +313,6 @@ fn tab_on_a_skill_row_makes_a_block_that_the_send_turns_into_its_address() {
         "/skill:demo-review ",
         "the block is not the address at the place it was typed"
     );
-    assert!(app.attachments.is_empty(), "a skill became a block before the draft");
     assert!(!app.slash.is_open());
 
     // `backspace` right after the block takes the whole address off.
@@ -415,7 +414,8 @@ fn a_listed_address_anywhere_in_the_draft_is_invoked() {
         app.compose_draft("fix /skill:demo review now".to_string()),
         "/skill:demo review fix now"
     );
-    // An image block before the text no longer hides the skill.
+    // An image chip right after an address ends it: the address moves to the
+    // start and the chip stays where it was put.
     let png = {
         let picture = image::RgbImage::from_pixel(1, 1, image::Rgb([1, 2, 3]));
         let mut bytes = Vec::new();
@@ -424,11 +424,13 @@ fn a_listed_address_anywhere_in_the_draft_is_invoked() {
             .expect("encode");
         bytes
     };
-    app.attachments
-        .add_image(crate::attachments::Image::from_bytes(png).expect("image"));
+    let chip = app
+        .attachments
+        .attach_image(crate::attachments::Image::from_bytes(png).expect("image"))
+        .expect("an anchor");
     assert_eq!(
-        app.compose_draft("/skill:demo-review go".to_string()),
-        "/skill:demo-review [Image #1] go"
+        app.compose_draft(format!("fix /skill:demo-review{chip} go")),
+        format!("/skill:demo-review fix{chip} go")
     );
     // Another command, an unlisted name and a plain message are sent as typed.
     for typed in [

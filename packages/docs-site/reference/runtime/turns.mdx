@@ -339,6 +339,9 @@ session's runtime host, including SSH and managed remote runtimes.
   session overrides, or set one; `default` clears the override for that scope.
 - `subagent_model [show|default|<model>]`: view or set the spawned worker model; `default`
   follows the session's model again.
+- `subagents [list|show|create|edit|rename|delete|reset|set] …`: list subagent roles with their
+  effective model and effort, or manage definitions and `[subagents.<name>]` settings through
+  the same store as `horon agents`; a change refreshes the session's role roster.
 - `autoreview`, `autojudge`: show status and keep explicit on/off/toggle.
 - `advisor`: show whether this session's advisor runs (`enabled`, with the configured
   `default_enabled`), or turn it on or off for this session with `on`/`off`. Off stops new

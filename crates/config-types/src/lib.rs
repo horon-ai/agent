@@ -12,11 +12,13 @@ pub mod memory_backends;
 mod memory_backends_tests;
 pub mod model_roles;
 mod named_provider;
+mod persona;
 mod power;
 mod prewalk;
 pub mod rewind_summary;
 mod serde_lenient;
 mod storage;
+mod subagents;
 mod swarm_delegation;
 mod swarm_spawn;
 pub use horon_agent_time::{ParseTimezoneError, Timezone, TimezoneSetting, TimezoneSource};
@@ -35,9 +37,14 @@ pub use {
         MnemopiScoping, RecallRelevanceMode, SharpshooterConfig, resolve_memory_backend_kind,
     },
     named_provider::{NamedProviderAuth, NamedProviderConfig, NamedProviderModelConfig, NamedProviderType},
+    persona::PersonaConfig,
     power::PowerConfig,
     prewalk::{ModelReference, PrewalkConfig, PrewalkConfigError, parse_model_reference},
     storage::{StorageConfig, StorageSyncMode},
+    subagents::{
+        SUBAGENT_EFFORT_LEVELS, SUBAGENT_INHERIT, SUBAGENT_SETTING_KEYS, SubagentSettings, deserialize_subagents,
+        is_subagent_effort,
+    },
     swarm_delegation::SwarmDelegationMode,
     swarm_spawn::SwarmSpawnMode,
 };
@@ -603,6 +610,14 @@ pub struct AuthConfig {
 pub struct AgentsConfig {
     pub task_max_concurrency: usize,
     pub task_max_runtime_secs: u64,
+    /// Default model for every `task` subagent whose `[subagents.<name>]`
+    /// table and definition name none. A session `/subagent_model` choice wins
+    /// over it. Unset or `inherit` runs the child on the parent's model.
+    pub task_model: Option<String>,
+    /// Default reasoning effort for every `task` subagent whose
+    /// `[subagents.<name>]` table and definition name none. Unset or `inherit`
+    /// keeps the parent's effort.
+    pub task_effort: Option<String>,
     /// Optional default model override for spawned swarm/subagent sessions.
     ///
     /// Leave unset (or use `"inherit"` / `"coordinator"`) to have spawned swarm
@@ -742,6 +757,8 @@ impl Default for AgentsConfig {
         Self {
             task_max_concurrency: 32,
             task_max_runtime_secs: 0,
+            task_model: None,
+            task_effort: None,
             swarm_model: None,
             swarm_effort: None,
             swarm_child_runtime_secs: 0,

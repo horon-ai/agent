@@ -36,6 +36,7 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | Setting | Default | Other values |
 | --- | --- | --- |
 | Language (`--language`, `HORON_AGENT_LANGUAGE`, `[display] language` / top-level `language`) | `auto` (reads the host OS/device locale and falls back to `en` when unsupported) | `en`, `ko`, `jp`, `zh`, `es` (aliases `ja -> jp`, `cn -> zh` and regional tags normalize to canonical codes; an explicit setting always overrides OS detection) |
+| Persona (`HORON_AGENT_PERSONA`, `[persona] active`) | `horon` (the built-in name and voice) | a global persona id from `~/.horon/personas/`; a `project:` persona is chosen per session or run only ([persona.md](persona.md)) |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | Timezone (`--timezone` / `--tz`, `HORON_AGENT_TIMEZONE`, `[display] timezone` / top-level `timezone`) | `auto` (detects host OS timezone; falls back to `UTC`) | Any valid IANA timezone name (e.g. `Asia/Seoul`, `America/New_York`, `Europe/London`, `UTC`); stored/wire timestamps stay UTC while prompts, schedules, logs, and UI apply the active timezone |
 | `[acp] profile` | `standard` | `extended`, `full` |
@@ -55,6 +56,8 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | `[agents] swarm_delegation` | `auto` (automatic `task` delegation outside explicit swarm mode) | `eager`, `off`; `HORON_AGENT_SWARM_DELEGATION` per process |
 | `[agents] task_max_concurrency` | 32 independent child tasks | 0 removes the concurrency limit |
 | `[agents] task_max_runtime_secs` | 0 (no deadline) | Positive seconds per running child, excluding queue time |
+| `[agents] task_model`, `task_effort` | unset (children keep the parent's model and effort) | A model id, `role:<name>` or `inherit`; an effort level or `inherit` ([swarm.md](swarm.md#subagent-model-and-effort)) |
+| `[subagents.<name>] model`, `effort` | unset (the role's definition decides) | Same values; written by `horon agents set` and `/subagents set`, which rewrite `config.toml` without its comments |
 | `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |
 | `[features] pricing_refresh` | `false` | `true`; `HORON_AGENT_PRICING_REFRESH=1\|0` per process |

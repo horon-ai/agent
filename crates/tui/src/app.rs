@@ -31,6 +31,7 @@ use self::copy::CopyRequest;
 pub use self::action::Action;
 pub(crate) use self::blocks::skills_apply;
 use self::forks::ForkOrigin;
+pub(crate) use self::settings::PreviewChange;
 
 mod action;
 mod argument_values;
@@ -361,7 +362,8 @@ pub struct App {
     pub motion_frame: usize,
     /// The slash command popup: the commands the draft offers, and its row.
     pub slash: crate::help::SlashPopup,
-    /// The images the draft carries as blocks.
+    /// Every image and long paste this client attached, which the draft's
+    /// anchors name.
     pub attachments: crate::attachments::Attachments,
     /// The skill blocks of the draft lines the last frame showed.
     pub(crate) skill_blocks: crate::dock::SkillBlocks,
@@ -421,6 +423,10 @@ pub struct App {
     pub(crate) pins: pins::SessionPins,
     /// A change the settings screen confirmed, waiting for the caller to save.
     pending_change: Option<SettingChange>,
+    /// A display-only preview from the settings screen, waiting for the event loop.
+    pending_preview: Option<PreviewChange>,
+    /// Whether a preview theme is currently drawn instead of the saved one.
+    previewing: bool,
     /// Configured language preference (`auto` or explicit code).
     pub language_setting: horon_agent_tool_types::LanguageSetting,
     /// Host device language resolved when `language_setting` is `auto`.
@@ -576,6 +582,8 @@ impl App {
             picker: None,
             pins: pins::SessionPins::default(),
             pending_change: None,
+            pending_preview: None,
+            previewing: false,
             language_setting: horon_agent_tool_types::LanguageSetting::Auto,
             detected_language: horon_agent_tool_types::Language::En,
             language: horon_agent_tool_types::Language::En,

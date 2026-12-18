@@ -123,6 +123,8 @@ RuntimeCommand: TypeAlias = Literal[
     "irc",
     "language",
     "timezone",
+    "subagents",
+    "persona",
 ]
 
 PackageCommandKind: TypeAlias = Literal["template", "executable"]

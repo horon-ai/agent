@@ -74,6 +74,7 @@ pub(crate) fn forget_removed_session(session_id: &str, retired_sink: Option<&mps
     }
     crate::session_metrics::forget(session_id);
     crate::session_effort::forget_session_effort(session_id);
+    crate::persona_session::forget_session(session_id);
     // Per-session caches that would otherwise outlive the session: the monitor
     // runtime (and its sampler thread), the observation record, and the durable
     // input store. Without this a daemon that opens and closes sessions forever

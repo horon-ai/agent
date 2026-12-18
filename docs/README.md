@@ -18,6 +18,7 @@ The developer reference (internal design, CI, benchmarks, crate layout) lives on
 | [install.md](install.md) | Installing, updating, reinstalling, or running on a server |
 | [cli.md](cli.md) | Looking for a subcommand or a flag |
 | [configuration.md](configuration.md) | Validate `config.toml`, set language and timezone, find data directories and environment overrides |
+| [persona.md](persona.md) | Giving the agent another name and voice, or switching it per session or run |
 | [providers.md](providers.md) | Connecting a model endpoint, keys, model roles, presets, model errors |
 | [tools.md](tools.md) | Which tools exist, how a session loads them, `toolbox` |
 | [editing.md](editing.md) | Changing files: `read`, `write`, `edit`, `apply_patch`, hashline and AST edits, undo |
@@ -35,7 +36,7 @@ The developer reference (internal design, CI, benchmarks, crate layout) lives on
 | [swarm.md](swarm.md) | Choosing task subagents or explicit swarm orchestration |
 | [irc.md](irc.md) | Exchange messages with live `task` children in `run` or contact sessions in a daemon |
 | [hooks.md](hooks.md) | Running your own commands on agent events |
-| [packages.md](packages.md) | Installing or writing Rust extension and plugin packages |
+| [packages.md](packages.md) | Installing or writing extension and plugin packages |
 | [editors.md](editors.md) | Using Horon from an editor over ACP |
 | [rpc.md](rpc.md) | Driving Horon from a host program over stdio JSONL |
 | [harness-api.md](harness-api.md) | Connect SDKs to `api-bridge`, authenticate TCP clients, change one session’s settings |

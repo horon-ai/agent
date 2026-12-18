@@ -91,6 +91,21 @@ const SPECS: &[Spec] = &[
         value: |config| config.timezone_setting().effective_display(config.effective_timezone()),
     },
     Spec {
+        key: "persona.active",
+        label: "Persona",
+        env: Some(("HORON_AGENT_PERSONA", valid_persona)),
+        file_value: persona_value,
+        value: |config| {
+            config
+                .persona
+                .active
+                .as_deref()
+                .filter(|raw| valid_persona(raw))
+                .unwrap_or(crate::persona::BUILTIN_ID)
+                .to_string()
+        },
+    },
+    Spec {
         key: "provider.openai_reasoning_effort",
         label: "OpenAI reasoning effort",
         env: Some(("HORON_AGENT_OPENAI_REASONING_EFFORT", non_empty)),
@@ -545,6 +560,16 @@ fn valid_mnemopi_scoping(raw: &str) -> bool {
 
 fn valid_hindsight_scoping(raw: &str) -> bool {
     HindsightScoping::parse(raw).is_some()
+}
+
+/// A persona id the daemon applies from the environment or the file: a
+/// built-in or global persona, never a project one.
+fn valid_persona(raw: &str) -> bool {
+    crate::persona::Selector::parse(raw).is_ok_and(|selector| !selector.is_project())
+}
+
+fn persona_value(raw: &toml::Value) -> bool {
+    raw.as_str().is_some_and(valid_persona)
 }
 
 fn valid_language(raw: &str) -> bool {

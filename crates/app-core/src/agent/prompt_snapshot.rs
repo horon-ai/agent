@@ -23,7 +23,36 @@ impl Agent {
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
         let is_subagent = self.session.parent_id.is_some();
         horon_agent_base::rules::register_session_role(&self.session.id, is_subagent);
-        self.static_prompt_sources = crate::prompt::StaticPromptSources::load_for_session(working_dir, is_subagent);
+        self.persona_generation = crate::persona_session::generation();
+        let (persona, mode) = crate::persona_session::resolve_for_session(&self.session.id, working_dir);
+        crate::persona_session::record_applied(&self.session.id, working_dir, &persona);
+        self.static_prompt_sources =
+            crate::prompt::StaticPromptSources::load_with_persona(working_dir, is_subagent, &persona, mode);
+        self.applied_persona_key = crate::persona_session::applied_key(&persona, mode);
+    }
+
+    /// Apply a persona change made since this agent last resolved its persona.
+    ///
+    /// Called at turn start, never mid-turn. Nothing is read unless a
+    /// selection or a persona file changed through the daemon, and the cached
+    /// static prefix moves only when the resolved persona actually differs.
+    /// The base prompt, rules, overlay and preferred-tools files are not read
+    /// again: the persona is re-applied to the captured sources.
+    pub(crate) fn apply_persona_change(&mut self) {
+        let generation = crate::persona_session::generation();
+        if generation == self.persona_generation {
+            return;
+        }
+        self.persona_generation = generation;
+        let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
+        let (persona, mode) = crate::persona_session::resolve_for_session(&self.session.id, working_dir);
+        crate::persona_session::record_applied(&self.session.id, working_dir, &persona);
+        let key = crate::persona_session::applied_key(&persona, mode);
+        if key == self.applied_persona_key {
+            return;
+        }
+        self.static_prompt_sources.apply_persona(&persona, mode);
+        self.applied_persona_key = key;
     }
 
     /// Re-capture the frozen skills list and render its system-prompt section.
@@ -38,12 +67,24 @@ impl Agent {
         }
         self.prompt_skills_snapshot = self.current_prompt_skill_infos();
         self.prompt_skills_section = crate::prompt::build_available_skills_section(&self.prompt_skills_snapshot);
+        self.refresh_subagent_roster();
         self.announced_skills = self
             .prompt_skills_snapshot
             .iter()
             .map(|skill| skill.name.clone())
             .collect();
         self.announced_skills_scan_index = 0;
+    }
+
+    /// Re-capture the custom subagent roles the delegation guidance names.
+    /// Called at session boundaries and after `/subagents` changes a definition.
+    pub(crate) fn refresh_subagent_roster(&mut self) {
+        self.subagent_roster = if self.session.parent_id.is_some() {
+            None
+        } else {
+            let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
+            super::prompting::swarm_delegation::custom_roster(working_dir)
+        };
     }
 
     /// The authored skills, without package entries.

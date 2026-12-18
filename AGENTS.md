@@ -128,7 +128,7 @@ A proposed change fits when it:
 4. does not break ACP v1/v2, the SDKs or stored sessions;
 5. does not reintroduce removed surface under another name.
 
-The user-installed Rust package implementation exercises one exception to item
+The user-installed package implementation exercises one exception to item
 3's graph limit: the internal data-contract crate `extension-types`
 (`crates/extension-types`, package `horon-agent-extension-types`) draws only
 from the existing workspace dependency set and adds no new external runtime
@@ -177,7 +177,7 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
   and `x-goog-api-key` for Gemini; an explicit `auth` always wins. Model calls
   use one provider runtime and reach the endpoint directly. Keep routers and
   provider plugins out of that path. External tools come in over MCP and
-  user-installed Rust packages (`packages/docs-site/reference/runtime/packages.mdx`). When the active
+  user-installed packages (`packages/docs-site/reference/runtime/packages.mdx`). When the active
   profile names `roles.image`, the optional `generate_image` tool POSTs
   `/images/generations` and `/images/edits` on that same profile, with the same
   base URL, credential and `extra_body`. It is a route beside the wires, not a
@@ -185,13 +185,13 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
   role is therefore the one role whose model does not speak Chat Completions,
   it is served only by an `openai-compatible` or `openai-responses` profile,
   and it is the only role with no text fallback.
-- User-installed Rust packages are implemented (`packages/docs-site/reference/runtime/packages.mdx`). An
-  extension declares a Rust executable (`extension.toml`); a plugin bundles one
+- User-installed packages are implemented (`packages/docs-site/reference/runtime/packages.mdx`). An
+  extension declares a native executable or a Node.js script (`extension.toml`); a plugin bundles one
   `extension.toml` and declared resources (`plugin.toml`). Both use
   `horon package install|list|verify|disable|remove` or
   `$HORON_HOME/packages/inbox/<id>/` (reconciled by a running daemon).
   Installation is consent: `PackageStore` validates declarations and native
-  targets, records the SHA-256 of `extension.toml`, applies a new catalog
+  targets or script entries, records the SHA-256 of `extension.toml`, applies a new catalog
   generation at the next turn boundary of an open session, and verifies that
   SHA-256 before spawning each child. Executable calls, package MCP stdio
   servers, and observers run in separate child processes under the user's OS
@@ -290,6 +290,7 @@ Boundaries, each with the gate that enforces it:
 |`[server] idle_hibernation_secs`|`1800`|`0` disables the sweep; `HORON_AGENT_IDLE_HIBERNATION_SECS` overrides it for one process|
 |`HORON_AGENT_HOSTING_MODE`|unset (no hosting)|`per-user-container`, `shared-worker`; any other value is a startup error|
 |`HORON_AGENT_TENANT_ID`|unset|1 to 63 lowercase ASCII letters, digits and hyphens, starting and ending with a letter or digit; required by every hosted mode and used only as an audit label|
+|`[persona] active`, `HORON_AGENT_PERSONA`|unset (the built-in `horon`, which renders nothing)|a global persona id; a `project:` persona is never a default, only a session's or one run's choice|
 |`[hosting] allow_shared_children`|per mode (true only in a per-user container)|`false` narrows; `true` never widens; `[hosting] mode` is ignored with one warning|
 |`[hosting] allowed_mcp_servers`|unset (every server reachable)|a list of exact MCP server names for a hosted process; an empty list refuses every server; narrowing only, never widens a mode, and a process without hosting is unchanged|
 |`HORON_AGENT_API_BIND`, `[harness_api] bind`, `--api-bind`|unset (local socket only)|`IP:PORT` for the authenticated TCP harness API listener; the flag wins over the environment and both win over the file|
@@ -681,6 +682,7 @@ still states the old behaviour. To find the pages:
 |`crates/base/src/memory*`, `crates/memory-types/`, `horon memory migrate`, `horon volume`, `src/cli/volume.rs`|`packages/docs-site/reference/runtime/memory.mdx`, `packages/docs-site/reference/runtime/tools.mdx`, `packages/docs-site/reference/architecture/crates.mdx`, `packages/docs-site/reference/architecture/hosting.mdx`|
 |`crates/provider-*`, `crates/base/src/provider*`, `crates/config-types/`|`packages/docs-site/reference/provider/model.mdx`, `packages/docs-site/images/reference/diagram/04-provider-wires.svg`, "What this build is" above|
 |`crates/tool-types/src/language.rs`, `crates/app-core/src/i18n.rs`, `crates/app-core/src/timezone.rs`, `crates/base/src/effective_settings.rs`, `[display]`|`docs/configuration.md`, `packages/docs-site/reference/protocol/harness-api.mdx`, `packages/docs-site/configuration.mdx`, `packages/docs-site/cli.mdx`, `packages/docs-site/reference/runtime/prompt.mdx`, `packages/docs-site/reference/runtime/tui.mdx`|
+|`crates/base/src/persona.rs`, `crates/base/src/persona/`, `crates/app-core/src/persona_session.rs`, `src/cli/commands/persona_cli.rs`, `[persona]`|`docs/persona.md`, `docs/cli.md`, `docs/configuration.md`, `docs/harness-api.md`, `docs/tui.md`, `packages/docs-site/reference/runtime/persona.mdx`, `packages/docs-site/reference/runtime/prompt.mdx`, `packages/docs-site/reference/runtime/tui.mdx`, `packages/docs-site/reference/protocol/harness-api.mdx`, `packages/docs-site/configuration.mdx`, `packages/docs-site/cli.mdx`|
 |`crates/irc-core/`, `crates/app-core/src/server/irc/`|`packages/docs-site/reference/runtime/irc.mdx`|
 |`crates/app-core/src/agent/swarm_delegation.rs`, `crates/app-core/src/tool/task.rs`, `crates/app-core/src/tool/task/`, `crates/plan/`, `crates/swarm-core/`|`docs/swarm.md`, `packages/docs-site/tools.mdx`, `packages/docs-site/reference/runtime/prompt.mdx`, `packages/docs-site/reference/runtime/swarm-task-graph.mdx`|
 |approval, workspace trust, crash bundles, `scripts/ci/check_security.sh`|`packages/docs-site/reference/safety/safety.mdx`, `packages/docs-site/reference/safety/security.mdx`|

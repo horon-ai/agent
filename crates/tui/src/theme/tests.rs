@@ -118,6 +118,23 @@ fn theme_builtin_dark_and_light_load() {
 }
 
 #[test]
+fn theme_builtin_catalog_loads_every_name() {
+    let names = builtin_names();
+    assert_eq!(names.len(), 15, "{names:?}");
+    assert_eq!(&names[..2], &["dark", "light"]);
+    for (index, name) in names.iter().enumerate() {
+        let text = builtin_source(name).unwrap_or_else(|| panic!("`{name}` has no built-in source"));
+        let theme = parse(text, &format!("built-in theme `{name}`"))
+            .unwrap_or_else(|error| panic!("built-in `{name}` must parse: {error}"));
+        assert_eq!(theme.name, *name);
+        assert!(
+            names[..index].iter().all(|earlier| earlier != name),
+            "duplicate `{name}`"
+        );
+    }
+}
+
+#[test]
 fn theme_user_file_overrides_lookup() {
     let fixture = Fixture::new();
     let path = fixture.write("mine.json", &theme_json("mine", "#123456"));
@@ -495,7 +512,7 @@ fn theme_changes_setting_selects_the_palette() {
 
 #[test]
 fn theme_changes_palette_off_restores_the_selected_theme() {
-    for name in ["dark", "light"] {
+    for name in builtin_names() {
         let theme = builtin(name);
         // Turning the setting on repaints the copy, and the copy carries the
         // palette that drew it.
@@ -526,7 +543,7 @@ fn theme_changes_palette_assumes_a_dark_background_when_the_text_is_the_terminal
 
 #[test]
 fn theme_changes_palette_is_readable_on_both_builtin_appearances() {
-    for name in ["dark", "light"] {
+    for name in builtin_names() {
         let theme = builtin(name);
         let drawn = changes::apply(&theme, ChangePalette::Accessible);
         let (added, removed) = (drawn.core.success, drawn.core.error);
@@ -570,7 +587,7 @@ fn theme_changes_palette_is_readable_on_both_builtin_appearances() {
 fn theme_changes_palette_marks_diff_rows_by_text_not_only_colour() {
     let call = diff_call();
     let symbols = SymbolPreset::Unicode.symbols();
-    for name in ["dark", "light"] {
+    for name in builtin_names() {
         let theme = builtin(name);
         let drawn = changes::apply(&theme, ChangePalette::Accessible);
         let lines = tool_line::lines(&call, &drawn, symbols, 80);
@@ -621,7 +638,7 @@ fn theme_changes_palette_leaves_output_that_is_not_a_diff_alone() {
         0,
     );
     let symbols = SymbolPreset::Unicode.symbols();
-    for name in ["dark", "light"] {
+    for name in builtin_names() {
         let theme = changes::apply(&builtin(name), ChangePalette::Accessible);
         let lines = tool_line::lines(&call, &theme, symbols, 80);
         for line in inside(&lines) {

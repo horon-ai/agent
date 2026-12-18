@@ -127,20 +127,21 @@ Headless mode covers every subcommand below except bare `horon`, which opens TUI
 | `horon api-credentials issue|rotate|revoke|list` | Issue, rotate, revoke or list the bearer tokens a TCP-exposed harness API accepts; the token is printed once ([docs](https://agent.horon.ai/reference/protocol/harness-api)). |
 | `horon acp` | ACP v1 and v2 adapter on stdio, for editors. |
 | `horon stats --from 2026-11-01 --through 2026-11-21` | Report stored token usage by UTC date, provider, and model. Add `--json` for structured output. In the terminal client, `/stats` reports the attached session. |
+| `horon persona list\|show\|use\|new\|set\|delete\|reset\|validate` | Manages personas, the agent's name and voice; `horon run --persona <selector>` uses one for a single run ([docs](https://agent.horon.ai/reference/runtime/persona)). |
 | `horon config show` / `horon config check` | `show` is read-only: lists effective settings with their source layer (`default`, `file`, `env`, `cli`) and never prints credentials (`--json` for structured output). `check` validates `config.toml` with the startup loader (applying one-time legacy `swarm_spawn_mode` migration), rejects malformed TOML, unknown keys, and an unknown `[provider] default_provider`, names the invalid entry, and exits `1` when invalid. |
 | `horon rpc` | stdio JSONL RPC adapter for a host program that owns the process: one JSON command per line in, one frame per line out ([docs](https://agent.horon.ai/reference/protocol/rpc)). `--mode rpc` selects the same adapter. |
 | `horon completions <bash\|zsh\|fish>` | Prints a shell completion script without starting a daemon. |
 | `horon stream-rules [TEXT]` | Validates stream rules and previews matching rules for assistant text offline. |
 | `horon tokens [TEXT]` | Estimates UTF-8 tokens offline from inline text, stdin, or `--file`. `--model` selects a known tokenizer family and the output labels any fallback. |
 | `horon session cache [--apply] [--json]` | Lists the regenerable cache files of sessions no running agent owns and their sizes. It writes nothing until `--apply`, and never touches original logs, blobs or the runtime journal. |
-| `horon agents` | Lists named agent definitions, their sources, and configured model and tools without starting a session. |
+| `horon agents` | Lists subagent roles with their sources, effective model and effort, and tools; `create`, `edit`, `rename`, `delete`, `reset` and `set` manage them without starting a session. |
 | `horon provider status [--json]` | Reports each configured profile's credential source and local status (`authenticated`, `unauthenticated`, or `unknown`) without printing credentials or contacting a provider. |
 | `horon skills list [--json]`, `horon skills install <source> --approve` | Lists skills with the source and commit of installed ones, or installs one through the managed-skill installer from an https, ssh or file source or a local directory. Needs `[tools] managed_skills = true`. |
 | `horon provider failover [--json]` | Shows the failover order the configuration produces and which setting excludes a step. Read-only: no model request, no account or quota change, no credential. |
 | `horon compact-text <FILE\|->` | Summarizes a UTF-8 text file (or stdin, up to 48 KiB, never modified) on stdout and lists what it left out on stderr. `--max-tokens` bounds the summary. |
 | `horon cloud doctor [--host <alias>]` | Checks that an SSH host is reachable and runs a horon-agent that supports `cloud move`, before you move a session. It prints one `ready`, `unreachable` or `incompatible` line with the next step, sends no session data and exits nonzero unless the host is ready. |
 | `horon changelog [VERSION] [--json]` | Prints the published release notes of VERSION (default: the running release) without updating or installing anything. If the notes cannot be read it prints the version and the release page instead. Control characters in the notes are removed. |
-| `horon package install\|list\|verify\|disable\|remove` | Installs, lists, hash-verifies, disables, or removes user-installed Rust extensions and plugins running in separate child processes ([docs](https://agent.horon.ai/reference/runtime/packages)). |
+| `horon package install\|list\|verify\|disable\|remove` | Installs, lists, hash-verifies, disables, or removes user-installed extensions and plugins running in separate child processes ([docs](https://agent.horon.ai/reference/runtime/packages)). |
 | `horon memory migrate [--dry-run]` | Imports the pre-wiki `memory/*.json` files into the per-user markdown wiki, reporting pages written and skipped. Idempotent; the JSON originals are never modified ([docs](https://agent.horon.ai/reference/runtime/memory#migration-from-json)). |
 | `horon memory export <output> [--scope ...]` | Exports stored memory entries to a local file, masking recognizable credentials in exported fields and writing owner-only (`0o600`, `O_NOFOLLOW`) ([docs](https://agent.horon.ai/reference/runtime/memory#exporting-entries)). |
 | `horon volume export\|import\|quiesce\|resume\|key\|delete-user\|deletion-status` | Backs up, restores, freezes for a snapshot or deletes one user's volume. `export` writes a tar of the memory pages with a metadata and manifest file; `import` verifies it into a new, empty home and rebuilds the index; `quiesce` checkpoints and fences writes before a snapshot and `resume` lifts the fence; `delete-user` runs the durable deletion steps and reports `deleted` only after every one finished ([docs](https://agent.horon.ai/reference/runtime/memory#exporting-importing-and-deleting-a-volume)). |
@@ -229,6 +230,7 @@ Both talk the harness API (protocol v1) over the `api-bridge` socket and can sta
 | MCP and skills | `horon mcp` lists configured MCP servers and manages remote-server OAuth credentials; skills are read through `skill://` and managed with `manage_skill`. |
 | Unattended runs | Turn recovery, `horon runtime-state` for durable pending inputs and `horon approvals` for a run that stopped waiting on a person ([docs](https://agent.horon.ai/reference/safety/safety)). |
 | Agent-to-agent messaging | An `irc` mailbox bus, on by default (`[tools] irc = false` removes it), lets agents in one daemon `send`, `wait`, `inbox` and `list` ([docs](https://agent.horon.ai/reference/runtime/irc)). |
+| Personas | Give the agent another name and voice (tone, length, Korean speech level, how it addresses you) from a validated TOML file: `horon persona`, `/persona` in the TUI or `run --persona`. A persona changes prose only, never tools, permissions or safety, and the default `horon` leaves the prompt as it is ([docs](https://agent.horon.ai/reference/runtime/persona)). |
 | Workspace trust | Project-local MCP config is skipped until its digest is trusted, and `--trust-workspace` records the decision ([docs](https://agent.horon.ai/reference/safety/security)). |
 | TLS without OpenSSL | rustls with the union of bundled webpki roots and the OS trust store; the Linux binary needs only glibc, libm and libgcc_s ([docs](https://agent.horon.ai/reference/release/install)). |
 
@@ -305,6 +307,7 @@ These are single-commit CI samples, not a guarantee. The full tables for eight t
 | `[agents] swarm_child_request_notice`, `swarm_max_spawn_effort` | `true`, unset | Turn off the final-request notice or set a maximum reasoning effort at spawn |
 | `[storage] sync` | `full` (power-loss durable) | `fast` |
 | `[server] idle_hibernation_secs` | `1800` | `0` disables |
+| `[persona] active` | unset (built-in `horon`) | a global persona id from `~/.horon/personas/` |
 | Update check on `serve` | not run | `--no-update` skips it everywhere |
 
 </details>

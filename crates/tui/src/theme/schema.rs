@@ -25,6 +25,56 @@ use super::symbols::SymbolPreset;
 pub const BUILTIN_DARK: &str = include_str!("../../themes/dark.json");
 /// The light theme shipped with the binary.
 pub const BUILTIN_LIGHT: &str = include_str!("../../themes/light.json");
+/// Dracula, the purple-and-pink dark palette.
+pub const BUILTIN_DRACULA: &str = include_str!("../../themes/dracula.json");
+/// Catppuccin Mocha, the soft pastel dark palette.
+pub const BUILTIN_CATPPUCCIN: &str = include_str!("../../themes/catppuccin.json");
+/// Nord, the arctic blue-grey dark palette.
+pub const BUILTIN_NORD: &str = include_str!("../../themes/nord.json");
+/// Gruvbox Dark, the warm retro palette.
+pub const BUILTIN_GRUVBOX: &str = include_str!("../../themes/gruvbox.json");
+/// Tokyo Night, the blue-and-purple storm palette.
+pub const BUILTIN_TOKYO_NIGHT: &str = include_str!("../../themes/tokyo-night.json");
+/// Rosé Pine, the muted rose dark palette.
+pub const BUILTIN_ROSE_PINE: &str = include_str!("../../themes/rose-pine.json");
+/// Minimal, the monochrome dark palette with a blue accent.
+pub const BUILTIN_MINIMAL: &str = include_str!("../../themes/minimal.json");
+/// Cyberpunk, the neon cyan-and-magenta dark palette.
+pub const BUILTIN_CYBERPUNK: &str = include_str!("../../themes/cyberpunk.json");
+/// Ocean, the deep sea blue-green palette.
+pub const BUILTIN_OCEAN: &str = include_str!("../../themes/ocean.json");
+/// Retro, the amber CRT palette.
+pub const BUILTIN_RETRO: &str = include_str!("../../themes/retro.json");
+/// Claude Code, the warm terracotta dark palette.
+pub const BUILTIN_CLAUDE_CODE: &str = include_str!("../../themes/claude-code.json");
+/// Codex, the monochrome dark palette with a green accent.
+pub const BUILTIN_CODEX: &str = include_str!("../../themes/codex.json");
+/// Gemini CLI, the blue-and-lavender dark palette.
+pub const BUILTIN_GEMINI_CLI: &str = include_str!("../../themes/gemini-cli.json");
+
+/// The built-in theme names, in the order the settings pick list offers them.
+pub const BUILTIN_NAMES: &[&str] = &[
+    "dark",
+    "light",
+    "dracula",
+    "catppuccin",
+    "nord",
+    "gruvbox",
+    "tokyo-night",
+    "rose-pine",
+    "minimal",
+    "cyberpunk",
+    "ocean",
+    "retro",
+    "claude-code",
+    "gemini-cli",
+    "codex",
+];
+
+/// The built-in theme names, in pick-list order.
+pub fn builtin_names() -> &'static [&'static str] {
+    BUILTIN_NAMES
+}
 
 /// The built-in source for `name`, if one has that name.
 ///
@@ -34,6 +84,19 @@ pub fn builtin_source(name: &str) -> Option<&'static str> {
     match name {
         "dark" => Some(BUILTIN_DARK),
         "light" => Some(BUILTIN_LIGHT),
+        "dracula" => Some(BUILTIN_DRACULA),
+        "catppuccin" => Some(BUILTIN_CATPPUCCIN),
+        "nord" => Some(BUILTIN_NORD),
+        "gruvbox" => Some(BUILTIN_GRUVBOX),
+        "tokyo-night" => Some(BUILTIN_TOKYO_NIGHT),
+        "rose-pine" => Some(BUILTIN_ROSE_PINE),
+        "minimal" => Some(BUILTIN_MINIMAL),
+        "cyberpunk" => Some(BUILTIN_CYBERPUNK),
+        "ocean" => Some(BUILTIN_OCEAN),
+        "retro" => Some(BUILTIN_RETRO),
+        "claude-code" => Some(BUILTIN_CLAUDE_CODE),
+        "codex" => Some(BUILTIN_CODEX),
+        "gemini-cli" => Some(BUILTIN_GEMINI_CLI),
         _ => None,
     }
 }

@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Check and install what Horon needs | `horon setup` | Reports the interactive client, a model provider, git, Python 3.10+ and the Linux clipboard reader, then installs missing packages after one confirmation. `--check` (exit `1` when a required item is missing), `--json`, `--yes`, `--lsp` (language servers). See [install.md](install.md#after-installing-horon-setup) |
 | Terminal client | `horon` | Hands off to `horon-tui`; see [overview.md](overview.md) for the conditions |
-| One task, then exit | `horon run "<message>"` | Exits `1` on a guardrail stop, `length`, or an empty turn. Up to 6 follow-up turns continue unfinished todos (`HORON_AGENT_RUN_AUTO_POKE=0` disables). Supports `--thinking`, `--service-tier`, `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--advisor <on\|off>`, `--config <FILE>`, `--system-prompt` / `--append-system-prompt` / `--system-template`, `--approve-plan`, `--print-thoughts`, `--no-pty`, `--max-cost <USD>`, `--warn-cost <USD>` |
+| One task, then exit | `horon run "<message>"` | Exits `1` on a guardrail stop, `length`, or an empty turn. Up to 6 follow-up turns continue unfinished todos (`HORON_AGENT_RUN_AUTO_POKE=0` disables). Supports `--thinking`, `--service-tier`, `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--advisor <on\|off>`, `--config <FILE>`, `--persona <selector>`, `--system-prompt` / `--append-system-prompt` / `--system-template`, `--approve-plan`, `--print-thoughts`, `--no-pty`, `--max-cost <USD>`, `--warn-cost <USD>` |
 | Line prompt | `horon repl` | No full-screen client |
 | Daemon | `horon serve` | `--server-name <name>` gives it a stable identity |
 | Daemon control | `horon server start\|reload\|stop\|promote` | `reload` keeps live sessions; `stop` needs `--force` |
@@ -60,14 +60,15 @@
 
 | Command | Purpose |
 | --- | --- |
+| `horon persona list\|show [<selector>]\|use <id>\|new <selector>\|set <selector> <key> <value>\|delete <selector>\|reset\|validate <selector>` | Manage personas, the agent's name and voice ([persona.md](persona.md)); `--json` on `list` and `show` |
 | `horon config show\|check [--json] \| get <key> \| set <key> <value>` | Effective configuration / validate `config.toml` (exit `1` on bad TOML, unknown keys, unknown default provider) / read one effective key or persist a writable key such as `language` or `memory.backend` |
 | `horon mcp list\|test\|login\|logout <server>` | MCP servers and remote OAuth ([mcp.md](mcp.md)) |
 | `horon skills ...` | List skills with provenance, install from an approved source ([skills.md](skills.md)) |
-| `horon package install\|list\|verify\|disable\|remove` | Rust extension and plugin packages ([packages.md](packages.md)) |
+| `horon package install\|list\|verify\|disable\|remove` | Extension and plugin packages ([packages.md](packages.md)) |
 | `horon memory list\|search\|export\|import\|stats` / `horon memory migrate` | Stored memories in the wiki store ([memory.md](memory.md)); inspect other backends with `/memory` inside a session |
 | `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only tool without a model |
 | `horon diagnostics <files...>` | Language-server diagnostics |
-| `horon agents` | Named agent definitions ([swarm.md](swarm.md)) |
+| `horon agents [list\|show\|create\|edit\|rename\|delete\|reset\|set]` | List and manage subagent roles, their model and effort ([swarm.md](swarm.md#managing-subagents)) |
 | `horon api-credentials issue\|rotate\|revoke\|list` | Tokens for `api-bridge --api-bind` |
 | `horon volume ...` | Back up, restore, delete this user's data ([hosting.md](hosting.md)) |
 

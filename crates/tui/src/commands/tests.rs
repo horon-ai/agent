@@ -481,3 +481,19 @@ fn commands_tab_completes_the_typed_prefix() {
     }
     assert_eq!(app.completion_hint(), None);
 }
+
+#[test]
+fn commands_persona_reaches_the_harness_with_its_words() {
+    let (_user, _project, state) = registry();
+    match state.resolve("/persona set mira identity.role A pair programmer") {
+        Invocation::Server { command, arguments } => {
+            assert_eq!(command, RuntimeCommand::Persona);
+            assert_eq!(
+                arguments,
+                ["set", "mira", "identity.role", "A", "pair", "programmer"].map(str::to_string)
+            );
+        }
+        other => panic!("expected a server command: {other:?}"),
+    }
+    assert!(crate::i18n::harness_command_desc(crate::i18n::Language::Ko, "persona").contains("페르소나"));
+}

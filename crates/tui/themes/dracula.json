@@ -1,0 +1,28 @@
+{
+  "name": "dracula",
+  "colors": {
+    "accent": "#bd93f9",
+    "border": "#6272a4",
+    "muted": "#6272a4",
+    "text": "#f8f8f2",
+    "success": "#50fa7b",
+    "warning": "#f1fa8c",
+    "error": "#ff5555",
+    "user_text": "#8be9fd",
+    "assistant_text": "#f8f8f2",
+    "tool_title": "#bd93f9",
+    "tool_running": "#f1fa8c",
+    "tool_done": "#50fa7b",
+    "tool_error": "#ff5555",
+    "notice": "#6272a4",
+    "prompt_border": "#bd93f9",
+    "prompt_text": "#f8f8f2",
+    "selected_bg": "#3a3c4e",
+    "status_bg": "#21222c",
+    "status_text": "#f8f8f2",
+    "status_accent": "#bd93f9"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}

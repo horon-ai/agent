@@ -94,6 +94,14 @@ impl App {
         let Some(recorder) = self.recorder.as_mut() else {
             return;
         };
+        // A recording is read without this client's attachments, so a sent
+        // line keeps the `[Image #N]` markers its anchors stand for.
+        let event = match event {
+            Event::User(text) if crate::anchor::contains(&text) => {
+                Event::User(crate::anchor::markers(&text).into_owned())
+            }
+            event => event,
+        };
         if let Err(error) = recorder.push(&event) {
             let path = recorder.path().display().to_string();
             let events = recorder.events();

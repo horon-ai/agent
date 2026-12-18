@@ -91,6 +91,9 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
     if let Some(Command::Config { ref command }) = args.command {
         return commands::config_cli::run(command);
     }
+    if let Some(Command::Persona { ref command }) = args.command {
+        return commands::persona_cli::run(command);
+    }
     // Bare `--resume` on a terminal that can start the interactive client opens
     // that client's session list for this directory. Every other shape (a pipe,
     // `HORON_NO_TUI`, no `horon-tui`) keeps printing the list, which is what
@@ -274,7 +277,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
             unreachable!("handled by startup")
         }
         Some(Command::Changelog { .. }) => unreachable!("handled by startup"),
-        Some(Command::Agents | Command::Images(_) | Command::Setup { .. }) => unreachable!("handled by startup"),
+        Some(Command::Agents(_) | Command::Images(_) | Command::Setup { .. }) => unreachable!("handled by startup"),
         Some(Command::Version { json }) => {
             commands::run_version_command(json)?;
         }
@@ -282,7 +285,11 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
             commands::run_usage_command(json).await?;
         }
         Some(
-            Command::Stats { .. } | Command::Preview { .. } | Command::Diagnostics { .. } | Command::Config { .. },
+            Command::Stats { .. }
+            | Command::Preview { .. }
+            | Command::Diagnostics { .. }
+            | Command::Config { .. }
+            | Command::Persona { .. },
         ) => {
             unreachable!("handled before bootstrap")
         }

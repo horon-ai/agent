@@ -1,0 +1,28 @@
+{
+  "name": "claude-code",
+  "colors": {
+    "accent": "#d77757",
+    "border": "#888888",
+    "muted": "#888888",
+    "text": "#ffffff",
+    "success": "#4eba65",
+    "warning": "#ffc107",
+    "error": "#ff6b80",
+    "user_text": "#fd5db1",
+    "assistant_text": "#ffffff",
+    "tool_title": "#d77757",
+    "tool_running": "#ffc107",
+    "tool_done": "#4eba65",
+    "tool_error": "#ff6b80",
+    "notice": "#888888",
+    "prompt_border": "#d77757",
+    "prompt_text": "#ffffff",
+    "selected_bg": "#373737",
+    "status_bg": "#1a1a1a",
+    "status_text": "#ffffff",
+    "status_accent": "#d77757"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}

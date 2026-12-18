@@ -20,6 +20,20 @@ test("tells magpie where Horon keeps its model and reads the Library", async () 
   expect(new URL(agent.icon).pathname.endsWith("/packages/docs-site/horon-owl.png")).toBe(true)
 })
 
+test("gives each bundled subagent its own editable model in Horon's config", () => {
+  const fields = Object.fromEntries(agent.settings.map(({ key, type, path }) => [key, [type, path]]))
+  expect(fields).toMatchObject({
+    "subagent-default": ["text", "subagents.default.model"],
+    "subagent-plan": ["text", "subagents.plan.model"],
+    "subagent-memory": ["text", "subagents.memory.model"],
+    "subagent-worker": ["text", "subagents.worker.model"],
+    "subagent-reviewer": ["text", "subagents.reviewer.model"],
+    "subagent-tiny": ["text", "subagents.tiny.model"],
+    "subagent-scout": ["text", "subagents.scout.model"],
+    "subagent-security-reviewer": ["text", "subagents.security-reviewer.model"],
+  })
+})
+
 test("points Horon's default profile at magpie's gateway with every model it offers", () => {
   const out = connect({
     gateway: { url: "http://127.0.0.1:3425", v1: "http://127.0.0.1:3425/v1", key: "magpie-horon" },

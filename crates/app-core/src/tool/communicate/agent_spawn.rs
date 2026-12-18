@@ -145,6 +145,7 @@ fn build_request(
     } else {
         definition.as_ref().and_then(|definition| definition.tools.clone())
     };
+    let (configured_model, configured_effort) = configured_selection(definition.as_ref())?;
     Ok(Request::CommSpawn {
         id: REQUEST_ID,
         session_id: ctx.session_id.clone(),
@@ -152,12 +153,8 @@ fn build_request(
         initial_message,
         request_nonce: None,
         spawn_mode: params.spawn_mode.clone(),
-        model: spec
-            .model
-            .or_else(|| definition.as_ref().and_then(|definition| definition.model.clone())),
-        effort: spec
-            .effort
-            .or_else(|| definition.as_ref().and_then(|definition| definition.effort.clone())),
+        model: spec.model.or(configured_model),
+        effort: spec.effort.or(configured_effort),
         label: Some(spec.label),
         isolation: spec.isolation.or_else(|| params.isolation.clone()),
         iso_apply: params.iso_apply.clone(),
@@ -166,6 +163,37 @@ fn build_request(
         source_session: spec.source_session,
         shared_context,
     })
+}
+
+/// The model and effort a named definition spawns with: its
+/// `[subagents.<name>]` setting first, then its own frontmatter. A model of
+/// `inherit` passes through (the server keeps the coordinator's model) and a
+/// `role:<name>` model resolves through the active profile; an effort of
+/// `inherit` leaves the effort unset so the swarm default applies.
+fn configured_selection(definition: Option<&AgentDefinition>) -> Result<(Option<String>, Option<String>)> {
+    let Some(definition) = definition else {
+        return Ok((None, None));
+    };
+    let setting = crate::config::config().subagents.get(&definition.name);
+    let pick = |configured: Option<&String>, own: &Option<String>| {
+        configured
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .or_else(|| own.clone())
+    };
+    let model = pick(setting.and_then(|setting| setting.model.as_ref()), &definition.model)
+        .map(|model| {
+            if model.starts_with("role:") {
+                crate::agent::prewalk::concrete_model_id(&model)
+            } else {
+                Ok(model)
+            }
+        })
+        .transpose()?;
+    let effort = pick(setting.and_then(|setting| setting.effort.as_ref()), &definition.effort)
+        .filter(|effort| !effort.eq_ignore_ascii_case(crate::config::SUBAGENT_INHERIT));
+    Ok((model, effort))
 }
 
 /// The `spawn` action body.

@@ -535,6 +535,12 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      - name: Provide Node.js for JavaScript and TypeScript package tests
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
       - name: Verify Python eval runner
         run: python3 -B -m unittest -v scripts/ci/test_eval_runner.py
 
@@ -983,6 +989,16 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
             --timeout 600 --min-passed 1 \
             -- cli::commands::config_cli::tests:: --nocapture
+
+      - name: Run CLI persona cohort
+        shell: bash
+        # `horon-agent persona` through the real argument parser: the verb
+        # round trip, the JSON shapes and dash-leading `set` values.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent \
+            --timeout 600 --min-passed 3 \
+            -- cli::commands::persona_cli::tests:: --nocapture
 
       - name: Run CLI continue cohort
         shell: bash
@@ -1600,6 +1616,12 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 4 \
             -- i18n::tests:: --nocapture
+          # Per-session persona selection, inheritance by child sessions and
+          # the lock-free `persona` runtime command.
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 8 \
+            -- persona_session::tests:: --nocapture
 
       - name: Verify Python eval host
         shell: bash
@@ -1814,6 +1836,13 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- agent::tests::prompt_prefix_stability --nocapture
+          failed=$((failed | $?))
+          # A persona switch lands at the next turn start, never mid-turn, and
+          # an unchanged turn reads no prompt source.
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- agent::tests::persona_prompt --nocapture
           failed=$((failed | $?))
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -2043,6 +2072,14 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- tool::communicate::tests::spawn_execute_rejects_missing_label_before_sending_request --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::communicate::tests::subagent_settings_apply_to_named_swarm_spawn --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 7 \
+            -- server::subagents_command::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 3 \

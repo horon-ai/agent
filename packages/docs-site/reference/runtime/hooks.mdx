@@ -287,7 +287,7 @@ pre_tool_transform_timeout_ms = 500
 ```
 
 This hook starts a program configured under `[hooks]` and exchanges data over
-standard input and output. The Rust package system gives package observers
+standard input and output. The package system gives package observers
 observation-only events, so a package can never rewrite a call; input
 transformers use the explicit `[hooks]` setting.
 

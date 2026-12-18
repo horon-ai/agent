@@ -60,7 +60,11 @@ impl Registry {
                     }
                     end += 1;
                 }
-                chars.get(end).is_none_or(|next| next.is_whitespace()).then_some(end)
+                // An attachment chip right after the name ends it as a space does.
+                chars
+                    .get(end)
+                    .is_none_or(|next| next.is_whitespace() || crate::anchor::decode(*next).is_some())
+                    .then_some(end)
             })
             .max()
     }

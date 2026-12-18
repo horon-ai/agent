@@ -48,13 +48,22 @@ pub fn effective_language_setting_for_session(session_id: &str) -> (LanguageSett
     if let Some(override_setting) = session_language_override(session_id) {
         return (override_setting, true);
     }
-    (crate::config::config().language_setting(), false)
+    let configured = crate::config::config().language_setting();
+    // A persona's language answers only where the user left the choice to the
+    // device; any explicit setting wins over it.
+    if configured.is_auto()
+        && let Some(language) = crate::persona_session::applied_language(session_id)
+    {
+        return (LanguageSetting::Explicit(language), false);
+    }
+    (configured, false)
 }
 
 /// Resolve the effective [`Language`] for `session_id`:
 /// 1. Per-session override (if set via `/language session <lang>`).
 /// 2. Global config (`config.toml` / `HORON_AGENT_LANGUAGE` / `--language`).
-/// 3. Host OS/device locale when configured as `auto` (fallback `en`).
+/// 3. With `auto`, the language of the session's persona, if it sets one.
+/// 4. Host OS/device locale when configured as `auto` (fallback `en`).
 pub fn effective_language_for_session(session_id: &str) -> Language {
     let (setting, _) = effective_language_setting_for_session(session_id);
     setting.resolve(crate::config::detected_system_language())

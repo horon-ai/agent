@@ -1,4 +1,4 @@
-//! Wire contract shared by the host and a user-installed Rust extension child.
+//! Wire contract shared by the host and a user-installed extension child.
 //!
 //! Both package kinds run the same Rust executable, so both sides read this
 //! module: JSON-RPC 2.0 frames, one UTF-8 JSON object per newline, the

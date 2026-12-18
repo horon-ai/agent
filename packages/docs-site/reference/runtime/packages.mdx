@@ -1,11 +1,11 @@
 ---
-title: "Rust packages"
-description: "A user-installed package is one Rust executable plus declarations."
+title: "Extensions and plugins"
+description: "A package declares a native executable or a JavaScript or TypeScript file."
 ---
 
-A user-installed package is one Rust executable plus declarations. An extension
+A package declares a native executable or a JavaScript or TypeScript file. An extension
 ships `extension.toml`; a plugin ships `plugin.toml` that bundles one
-`extension.toml` with resource files. The host starts the installed executable as
+`extension.toml` with resource files. The host runs the installed entry point as
 a child process and speaks one newline-delimited JSON-RPC contract with it: the
 package receives tool calls and executable commands a session invokes. The
 authoring SDK and the worked example are not dependencies of the
@@ -44,13 +44,29 @@ bundled hook files subscribe to are delivered now.
 
 ## Two package kinds
 
-Both kinds run one Rust binary and declare the same tool, command and event
+Both kinds run one entry point and declare the same tool, command and event
 names. A plugin adds resource files that the host supplies to a session.
 
 | Kind | Root declaration | Carries |
 | --- | --- | --- |
-| Extension | `extension.toml` | the executable only |
-| Plugin | `plugin.toml` | one bundled `extension.toml`, resource files, the executable |
+| Extension | `extension.toml` | a native executable or script |
+| Plugin | `plugin.toml` | one bundled `extension.toml`, resource files, the executable or script |
+
+## JavaScript and TypeScript
+
+Use Node.js 22.18 or newer on the agent's `PATH`. In `extension.toml`, choose `[script]` instead of native `[targets]`. Only `node` is accepted. Both layouts resolve `entry` relative to the directory containing `extension.toml`.
+
+```toml
+[script]
+runtime = "node"
+entry = "hello.mjs"
+```
+
+Install `tests/fixtures/package-node` with `horon package install tests/fixtures/package-node`. Call `ext__node-hello__greet` with `{"name":"Alex"}`. For TypeScript, rename `hello.mjs` to `hello.mts` and change `entry` to match before installation. The `package_tools` integration test runs both languages as extensions and plugins.
+
+Ship a single `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` file. Node strips erasable types without checking them. Bundle imports beyond Node built-ins and compile JSX or TypeScript that needs code generation to JavaScript first. The installer copies declared files only and never runs npm.
+
+The host verifies the installed script's SHA-256 before launch. It finds Node in absolute `PATH` directories outside the installed copy and starts `node -- <script> <root> [args...]` without a shell. The interpreter is provided by the host and is outside the package digest. The script reads the package root from `process.argv[2]` and uses the same JSON-RPC handshake as a native package. Keep stdout for protocol messages and use stderr for diagnostics.
 
 ## The author SDK
 
@@ -86,7 +102,7 @@ fn main() -> ExitCode {
 ## The declaration and its digest
 
 The declaration is the package's identity: id, version, display name, protocol,
-the native targets that ship it, and the tool, command and event names. The
+its native targets or script entry, and the tool, command and event names. The
 installer validates it once and the host compares the child's digest with the
 installation record on every start. The digest is the SHA-256 of the raw
 `extension.toml` bytes, lowercase hex, so a standalone extension and a plugin that
@@ -160,13 +176,13 @@ package/                     plugin root
   resources/                 skills, commands, mcp, rules, prompts
 ```
 
-The standalone layout is the directory holding `extension.toml` and its own
+The standalone native layout is the directory holding `extension.toml` and its own
 `bin/<target>/`. Installation copies declared files only, checks every path
 against the package root and rejects links.
 
 ## Targets
 
-The six supported keys are the release targets. Declare one entry per target that
+For `[targets]`, the six supported keys are the release targets. Declare one entry per target that
 ships a binary; the installer refuses a missing artifact, a fat Mach-O, a wrong
 CPU, a file without the executable bit and a Windows binary without its `.exe`
 suffix.
@@ -246,7 +262,7 @@ have finished.
 ## Starting the installed executable
 
 The launcher retains a lease on the installed copy and checks the recorded
-executable immediately before starting it. The child starts from that copy,
+entry file immediately before starting it. The child starts from that copy,
 with its absolute package root as the first argument. The launcher clears the
 environment and supplies these values.
 
@@ -273,7 +289,7 @@ by cancellation, by dropping the owner, or by the host exiting. Reporting an
 exit means the tree was swept first. A host whose Job Object cannot take another
 process, or a Windows without nested jobs, cannot own a child: the launch is
 refused with a diagnostic rather than starting a process the host could not
-stop. While the child starts, the launcher holds the installed executable open
+stop. While the child starts, the launcher holds the native executable or Node.js interpreter open
 read-only, which denies any concurrent write, rename or delete of that image on
 Windows. The launch is not a sandbox: the child still runs with the user's
 permissions.

@@ -15,7 +15,7 @@
 
 | Scope | Relationship | Permission |
 | --- | --- | --- |
-| Subagents (`task`) | Parent and its live `task` children, and sibling `task` children (daemon or standalone) | Immediate, no prompt (`to: "parent"`, child handle, or session id). Bundled `scout`, `reviewer`, and `security-reviewer` include `irc`. |
+| Subagents (`task`) | Parent and its live `task` children, and sibling `task` children (daemon or standalone) | Immediate, no prompt (`to: "parent"`, child handle, or session id). Every built-in role includes `irc`. |
 | Swarm (`swarm`, `/effort swarm*`, `/subagent`) | Parent and children, siblings in one swarm, or sessions sharing `HORON_AGENT_SWARM_ID` | Immediate, no prompt (`to: "parent"`, unique label/handle, or session id) |
 | External sessions | Independent sessions or another swarm in the same daemon | Consent-gated by `[irc] external_policy` (`ask` default, `allow`, `deny`, `confirm`). Refused in hosted `shared-worker` mode. |
 | Broadcast (`to: "all"`) | Root session only | Reaches live `swarm` and `task` descendants of the sender; never crosses into external sessions |

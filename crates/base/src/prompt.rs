@@ -809,6 +809,7 @@ fn build_system_prompt_split_with_capabilities_and_agents_md(
 ) -> (SplitSystemPrompt, ContextInfo) {
     let (md_content, md_info) = agents_md;
     let captured_len = [
+        sources.persona_section.as_deref(),
         md_content.as_deref(),
         sources.rules.0.as_deref(),
         sources.overlay.0.as_deref(),
@@ -818,10 +819,16 @@ fn build_system_prompt_split_with_capabilities_and_agents_md(
     .iter()
     .map(|section| section.map_or(0, |text| text.len() + 2))
     .sum::<usize>();
-    let mut static_part = String::with_capacity(sources.base.len() + captured_len);
-    static_part.push_str(&sources.base);
+    let base = sources.base();
+    let mut static_part = String::with_capacity(base.len() + captured_len);
+    static_part.push_str(base);
+    // The persona belongs to the base prompt: it follows it directly and is
+    // counted with it, before any project or user instruction file.
+    if let Some(section) = &sources.persona_section {
+        push_static_section(&mut static_part, section);
+    }
     let mut info = ContextInfo {
-        system_prompt_chars: sources.base.len(),
+        system_prompt_chars: static_part.len(),
         ..Default::default()
     };
 
@@ -999,6 +1006,9 @@ fn timezone_line(offset: time::UtcOffset) -> String {
 #[cfg(test)]
 #[path = "prompt_tests.rs"]
 mod prompt_tests;
+
+#[cfg(test)]
+mod persona_tests;
 
 #[cfg(test)]
 mod session_context_tests;

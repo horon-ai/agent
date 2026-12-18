@@ -13,7 +13,9 @@ horon-agent builds the system prompt in several layers. Two of them are files th
 
 1. **Base system prompt**: the built-in `crates/base/src/prompt/system_prompt.md`, replaceable by a
    file (see below). Trailing whitespace is trimmed from the built-in text as it is from a
-   replacement file, so the next layer follows exactly one blank line.
+   replacement file, so the next layer follows exactly one blank line. A selected persona renames the
+   built-in prompt and adds its `# Persona` section right after this layer ([Personas](/reference/runtime/persona));
+   the default `horon` persona adds nothing.
 2. Feature modules (for example the `[[stream_rules]]` guidance below).
 3. `AGENTS.md`: the project's `./AGENTS.md` and the global `~/AGENTS.md` (followed by imported foreign rules when `[features] foreign_rules` is on). An `AGENTS.md` in a subdirectory that this layer does not cover is attached separately to `read` results when `[tools] nested_agents_md` is on ([`packages/docs-site/reference/runtime/tools.mdx`](/reference/runtime/tools)).
 4. Native markdown rules: `# Rules` (always-applied bodies) and `# Available Rules` (summary index of conditional rules), captured in `StaticPromptSources` at session boundaries (see the "Rules" section below).
@@ -138,7 +140,9 @@ read in advance, and unrelated rules take no context.
 - Changes to these files apply to **new sessions**. A running session keeps the prompt it captured
   at start: the base prompt, AGENTS.md, native rules, the overlay, the preferred-tools guidance and
   the skills list are read again only at a session boundary (a new session, a working directory
-  change, a clear, or a restored session).
+  change, a clear, or a restored session). A persona switch made through the daemon is the one
+  change that reaches a running session sooner: it is applied at that session's next turn start
+  ([Personas](/reference/runtime/persona)).
 - Editing the built-in `system_prompt.md` takes a rebuild, because it is embedded with
   `include_str!`.
 - Swarm model routing guidance has a similar dedicated file, `.horon/swarm-prompt.md`.
@@ -155,6 +159,7 @@ For `horon run`, choose the flag that matches the scope you want:
 | `--append-system-prompt <TEXT\|@FILE>` | Adds text after the composed system prompt for this run. It is not saved with the session. After trimming, the text must be nonempty and at most 16 KiB. |
 | `--system-prompt <TEXT\|@FILE>` | Replaces the composed prompt with a session override. In a saved session, the override stays with the session; this is not the same as editing the base file. |
 | `--system-template <FILE>` | Renders a text file of at most 16 KiB once and uses the result as the replacement. Only `{{cwd}}`, `{{date}}`, and `{{model}}` expand; unknown or unclosed placeholders fail. Cannot be combined with `--system-prompt`. |
+| `--persona <SELECTOR>` | Uses a persona for this run: `horon`, a global id, or `project:<id>` from the working directory. It renames the built-in prompt and adds its `# Persona` section; with `--system-prompt` or `--system-template` it has no effect. |
 
 These options do not change tool permissions, the approval mode, or the available tool definitions.
 
@@ -204,6 +209,13 @@ SDK `system_prompt` overrides and explicit `swarm` or `swarm-deep` effort, which
 cohesive work inline and delegates independent work or broad exploration. `eager` favors delegation
 for multi-step work. `off` omits the section. Tool access still follows the profile and
 [named agent definitions](/reference/runtime/swarm-task-graph).
+
+The section names the core roles (`plan`, `worker`, `tiny`, `reviewer`, `memory`, `scout`,
+`security-reviewer`; `default` when `agent` is omitted). A `- Custom roles:` line adds up to 16
+user roles, and project roles only from a trusted workspace, with each description reduced to one
+line without control characters or backticks and cut to 120 characters. The line is captured with
+the skills list at session boundaries (`Agent::refresh_subagent_roster`), so editing a definition
+does not change the cached prefix mid-session; `/subagents` changes refresh it.
 
 ## Per-turn effort keywords
 

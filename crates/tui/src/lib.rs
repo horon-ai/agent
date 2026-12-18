@@ -10,6 +10,7 @@
 //! terminal. [`run`] is the only entry point that touches the real terminal.
 
 pub mod a2ui;
+pub mod anchor;
 pub mod app;
 mod artifact;
 pub mod attachments;
@@ -73,6 +74,10 @@ mod voice;
 mod window;
 mod work_notes;
 mod wrap;
+
+#[cfg(test)]
+#[path = "attach_flow_tests.rs"]
+mod attach_flow_tests;
 
 #[cfg(test)]
 #[path = "streaming_tests.rs"]
@@ -537,12 +542,61 @@ pub(crate) fn apply_settings(app: &mut App, settings: &settings::Settings, theme
     }
     timezone::sync_from_settings(settings);
     app.refresh_settings(settings);
+    apply_theme_display(app, settings, themes);
+}
+
+/// Apply the loaded theme and glyphs to the renderer.
+fn apply_theme_display(app: &mut App, settings: &settings::Settings, themes: &ThemeLoader) {
     // Apply the palette to a copy so reloading can restore the theme exactly.
     app.theme = changes::apply(themes.theme(), ChangePalette::from_settings(settings));
     app.symbols = *themes.symbols();
     let mut status_symbols = app.symbols;
     statusline::apply_appearance(settings, &mut app.theme, &mut status_symbols);
     app.status_separator = Some(status_symbols.separator);
+}
+
+/// Apply or undo a display-only preview from the settings screen.
+///
+/// Previewing never writes a settings file: a pick-list move recolours the
+/// screen only, and `esc` or closing the screen restores the saved value.
+pub(crate) fn flush_setting_preview(app: &mut App, reloader: &settings::Reloader, themes: &mut ThemeLoader) {
+    let Some(preview) = app.take_setting_preview() else {
+        return;
+    };
+    match preview {
+        crate::app::PreviewChange::Apply(change) => {
+            if change.id != "theme" {
+                return;
+            }
+            let crate::settings::SettingValue::Str(name) = &change.value else {
+                return;
+            };
+            let settings = reloader.settings();
+            let preset = match settings.provenance("symbols") {
+                Some(settings::Provenance::Default) | None => None,
+                Some(_) => settings.text("symbols").and_then(crate::theme::SymbolPreset::parse),
+            };
+            let warnings = themes.apply_choice(name, preset);
+            apply_theme_display(app, reloader.settings(), themes);
+            app.set_previewing(true);
+            if warnings.is_empty() {
+                if let Some(overlay) = app.overlay.as_mut() {
+                    overlay.clear_notice();
+                }
+            } else {
+                let text = format!("theme: {}", warnings.join("; "));
+                if let Some(overlay) = app.overlay.as_mut() {
+                    overlay.notice(text);
+                } else {
+                    app.warn(text);
+                }
+            }
+        }
+        crate::app::PreviewChange::Restore => {
+            apply_settings(app, reloader.settings(), themes);
+            app.set_previewing(false);
+        }
+    }
 }
 
 /// Write the change the settings screen confirmed, then re-apply it.
@@ -561,6 +615,7 @@ pub(crate) fn flush_setting_change(app: &mut App, reloader: &mut settings::Reloa
             app.banner = None;
             let settings = reloader.settings().clone();
             apply_settings(app, &settings, themes);
+            app.set_previewing(false);
             let path = reloader.sources().global.display().to_string();
             let notice = i18n::ui(app.language, i18n::UiKey::SettingsSavedNotice)
                 .replace("{id}", change.id)
@@ -575,7 +630,8 @@ pub(crate) fn flush_setting_change(app: &mut App, reloader: &mut settings::Reloa
                 .replace("{error}", &error);
             app.banner = Some(notice);
             let current = reloader.settings().clone();
-            app.refresh_settings(&current);
+            apply_settings(app, &current, themes);
+            app.set_previewing(false);
         }
     }
 }
@@ -739,12 +795,14 @@ where
                     }
                 }
                 flush_setting_change(app, reloader, themes);
+                flush_setting_preview(app, reloader, themes);
             }
             // One paste is one edit of the draft and never a submission: a
             // pasted newline must not send a message the user is still writing.
             Ok(crossterm::event::Event::Paste(text)) => {
                 app.on_paste(&text);
                 flush_setting_change(app, reloader, themes);
+                flush_setting_preview(app, reloader, themes);
             }
             // The wheel and a click in the draft are acted on, and only while
             // the setting holds the capture that makes the terminal report
@@ -818,15 +876,12 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // the transcript's expense: three rows of conversation stay readable on a
     // short terminal, and a taller draft scrolls inside its own pane.
     let marker_width = symbols.prompt_marker_width();
-    // Every row spends the marker and the gap after it. The draft's image
-    // blocks sit after that on its first line only, as spans ahead of the text,
-    // cut to half the row so the line keeps room for the text; a skill block is
-    // drawn inside the text, where its address sits.
+    // Every row spends the marker and the gap after it. An attachment chip and
+    // a skill block are drawn inside the text, where each sits; the band of
+    // attachment cards sits above the status line while the draft holds one.
     let lead_width = marker_width.saturating_add(1);
     let text_width = frame.area().width.saturating_sub(lead_width);
-    let chips = app.attachments.chip_spans(text_width / 2);
-    let first_lead = crate::attachments::Attachments::cells(&chips);
-    let panel_rows = app.attachments.panel_rows();
+    let panel_rows = app.attachments.band_rows(app.input.numbers(), frame.area().width);
     // Messages steered into the running turn wait in the dock beside the
     // follow-ups, labelled apart, until the turn reads them.
     let steering: Vec<app::Message> = app.steering_messages().into_iter().cloned().collect();
@@ -883,7 +938,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         .height
         .saturating_sub(reserved.saturating_add(MIN_TRANSCRIPT_ROWS))
         .clamp(1, MAX_INPUT_ROWS);
-    let view = app.input.view(text_width, input_rows, first_lead);
+    let view = app.input.view(text_width, input_rows);
     let mut constraints = [Constraint::Length(0); 11];
     let mut len = 0usize;
     for (present, constraint) in [
@@ -964,7 +1019,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     if panel_rows > 0 {
         frame.render_widget(
-            Paragraph::new(app.attachments.panel_lines(areas[index].width)),
+            Paragraph::new(app.attachments.band_lines(app.input.numbers(), areas[index].width)),
             areas[index],
         );
         index += 1;
@@ -1025,22 +1080,20 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             x: input_area.x,
             y: input_area.y,
             lead: lead_width,
-            first_lead,
         },
         &view,
     );
-    // One row per visible line of the draft, the image blocks on its first
-    // line and each skill block where its address sits. The ghost suffix was
-    // checked against the exact draft before this frame, so what is drawn is
-    // a suffix of the text already on screen.
+    // One row per visible line of the draft, each attachment chip and skill
+    // block where it sits. The ghost suffix was checked against the exact
+    // draft before this frame, so what is drawn is a suffix of the text
+    // already on screen.
     app.skill_blocks.refresh(&app.input, &app.commands, &view);
     let marker = dock::prompt_marker(symbols.prompt_marker);
     let look = dock::DraftLook {
         marker: &marker,
         lead: lead_width,
         text_width,
-        chips: &chips,
-        first_lead,
+        numbers: app.input.numbers(),
         ghost: app.ghost_suffix(),
         skills: app.skill_blocks.ranges(),
     };
@@ -1074,16 +1127,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             }
         }
         None => {
-            let blocks = if view.first_line + view.cursor_row == 0 {
-                first_lead
-            } else {
-                0
-            };
-            let mut cursor_x = input_area
-                .x
-                .saturating_add(lead_width)
-                .saturating_add(blocks)
-                .saturating_add(view.cursor_cell);
+            let mut cursor_x = input_area.x.saturating_add(lead_width).saturating_add(view.cursor_cell);
             if input_area.width > 0 {
                 // The caret never paints past the pane, and the terminal cannot
                 // place it at the cell after the last column.

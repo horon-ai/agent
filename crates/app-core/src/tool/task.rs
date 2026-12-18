@@ -2,7 +2,8 @@ use super::{
     Registry, Tool, ToolContext, ToolEffects, ToolOutput, WeakRegistry, session_policy, session_tool_policy_shared,
     yield_result,
 };
-use crate::agent_defs::{self, AgentDefinition};
+use crate::agent_defs::selection::{Layers, Selection, select};
+use crate::agent_defs::{self, AgentDefinition, AgentDefinitionError};
 use crate::background;
 use crate::provider::Provider;
 use crate::session::Session;
@@ -64,7 +65,10 @@ struct Prepared {
     name: String,
     label: String,
     prompt: String,
-    role: Option<AgentDefinition>,
+    role: AgentDefinition,
+    /// The name the caller asked for when it does not exist and `default` runs instead.
+    requested: Option<String>,
+    selection: Selection,
     allowed: Vec<String>,
 }
 
@@ -90,6 +94,10 @@ const CHILD_TOOLS: &[&str] = &[
     "irc",
 ];
 
+/// Memory tools a child receives only when its role lists them, and only when
+/// the parent's registry offers them (the active memory backend decides which).
+const MEMORY_CHILD_TOOLS: &[&str] = &["memory", "recall", "retain", "reflect", "memory_edit", "learn"];
+
 fn grants(tools: Option<&[String]>, name: &str) -> bool {
     tools.is_none_or(|tools| {
         tools
@@ -99,21 +107,48 @@ fn grants(tools: Option<&[String]>, name: &str) -> bool {
 }
 
 impl Assignment {
-    fn prepare(self, index: usize, ctx: &ToolContext, permitted: &[&str]) -> Result<Prepared> {
+    fn prepare(
+        self,
+        index: usize,
+        ctx: &ToolContext,
+        permitted: &[&str],
+        session_model: Option<&str>,
+    ) -> Result<Prepared> {
         ensure!(!self.task.trim().is_empty(), "Task {} is empty", index + 1);
-        let agent = self.agent.as_deref().map(str::trim).unwrap_or("task");
+        let agent = self.agent.as_deref().map(str::trim).unwrap_or(agent_defs::TASK_ALIAS);
         ensure!(
             !agent.is_empty() && agent.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_')),
             "Invalid agent name"
         );
-        let role = if agent == "task" {
-            None
+        // Naming no role (or the historical `task`) and naming one that does not
+        // exist both run `default`. A definition that exists but cannot be read
+        // still fails, so a broken file never runs under another role's rules.
+        let working_dir = ctx.working_dir.as_deref();
+        // `default` names the fallback itself, so it reads a project copy only
+        // from a trusted workspace, exactly like an omitted role.
+        let (role, requested) = if agent == agent_defs::TASK_ALIAS || agent == agent_defs::DEFAULT_AGENT {
+            (agent_defs::resolve_fallback(working_dir)?, None)
         } else {
-            Some(agent_defs::resolve(agent, ctx.working_dir.as_deref())?)
+            match agent_defs::resolve(agent, working_dir) {
+                Ok(role) => (role, None),
+                Err(AgentDefinitionError::Unknown { .. }) => {
+                    (agent_defs::resolve_fallback(working_dir)?, Some(agent.to_string()))
+                }
+                Err(error) => return Err(error.into()),
+            }
         };
-        if let Some(schema) = role.as_ref().and_then(|role| role.output_schema.as_ref()) {
+        if let Some(schema) = role.output_schema.as_ref() {
             yield_result::validate_schema(schema)?;
         }
+        let config = crate::config::config();
+        let selection = select(&Layers {
+            setting: config.subagents.get(&role.name),
+            definition_model: role.model.as_deref(),
+            definition_effort: role.effort.as_deref(),
+            session_model,
+            task_model: config.agents.task_model.as_deref(),
+            task_effort: config.agents.task_effort.as_deref(),
+        });
         let name = self.name.as_deref().map(str::trim).filter(|name| !name.is_empty());
         let name = name
             .map(str::to_owned)
@@ -125,10 +160,11 @@ impl Assignment {
                 && !name.contains(" · "),
             "Invalid task label"
         );
-        let role_tools = role.as_ref().and_then(|role| role.tools.as_deref());
+        let role_tools = role.tools.as_deref();
         let allowed = permitted
             .iter()
             .copied()
+            .filter(|name| role_tools.is_some() || !MEMORY_CHILD_TOOLS.contains(name))
             .filter(|name| grants(role_tools, name) && grants(self.tools.as_deref(), name))
             .map(str::to_owned)
             .collect();
@@ -137,6 +173,8 @@ impl Assignment {
             name,
             prompt: self.task,
             role,
+            requested,
+            selection,
             allowed,
         })
     }
@@ -174,7 +212,7 @@ impl Tool for TaskTool {
                 "blocking":{"type":"boolean","description":"Wait for answers. Omit for live IRC."},
                 "tasks":{"type":"array", "items": {"type":"object", "required":["task"], "properties":{
                     "name":{"type":"string"}, "task":{"type":"string"},
-                    "agent":{"type":"string","description":"Optional: scout, reviewer, security-reviewer or named role."},
+                    "agent":{"type":"string","description":"Role: default, plan, worker, tiny, reviewer, memory or custom."},
                     "tools":{"type":"array", "items":{"type":"string"}}
                 }}}
             }
@@ -201,9 +239,16 @@ impl Tool for TaskTool {
         let settings = crate::config::config();
         let shared = crate::spawn_context::validate(input.context.as_deref(), settings.tools.secrets_mode)?
             .map(Arc::<str>::from);
+        let registered = registry.tool_names().await;
         let permitted: Vec<_> = CHILD_TOOLS
             .iter()
             .copied()
+            .chain(
+                MEMORY_CHILD_TOOLS
+                    .iter()
+                    .copied()
+                    .filter(|name| registered.iter().any(|tool| tool == name)),
+            )
             .filter(|name| {
                 (*name != crate::config::IRC_TOOL || settings.tools.irc)
                     && policy
@@ -222,7 +267,7 @@ impl Tool for TaskTool {
             .tasks
             .into_iter()
             .enumerate()
-            .map(|(index, task)| task.prepare(index, &ctx, &permitted))
+            .map(|(index, task)| task.prepare(index, &ctx, &permitted, parent.model.as_deref()))
             .collect::<Result<Vec<_>>>()?;
         let approval = super::run_approval::stricter(
             &ctx.session_id,
@@ -238,7 +283,6 @@ impl Tool for TaskTool {
             parent_soft_interrupts: parent.soft_interrupts.clone(),
             provider,
             registry,
-            model: parent.model.clone(),
             cache_root: parent.cache_root.clone(),
             directory: ctx.working_dir.as_ref().map(|dir| dir.to_string_lossy().into_owned()),
             approval,
@@ -257,6 +301,7 @@ impl Tool for TaskTool {
                 let label = child.label().to_owned();
                 let handle = child.handle().map(str::to_owned);
                 let session_id = child.session_id().to_owned();
+                let role = child.role_fields();
                 let (start, ready) = oneshot::channel::<String>();
                 let job = background::global()
                     .spawn_with_notify_for_tool_call(
@@ -270,7 +315,7 @@ impl Tool for TaskTool {
                         ctx.working_dir.as_deref(),
                         move |output| async move {
                             let task_id = ready.await.context("Task launch interrupted")?;
-                            let result = child.run(task_id, Some(&output)).await;
+                            let (result, _) = child.run(task_id, Some(&output)).await;
                             Ok(match result {
                                 Ok(_) => background::TaskResult::completed(Some(0)),
                                 Err(error) => background::TaskResult::failed(None, error.to_string()),
@@ -284,9 +329,9 @@ impl Tool for TaskTool {
                             rows.push(json!({"name":label, "task_id":job.task_id, "status":"cancelled"}));
                             continue;
                         }
-                        rows.push(
-                            json!({"name":label, "handle":handle, "task_id":job.task_id, "session_id":session_id, "status":"started"}),
-                        );
+                        let mut row = json!({"name":label, "handle":handle, "task_id":job.task_id, "session_id":session_id, "status":"started"});
+                        worker::extend_row(&mut row, role);
+                        rows.push(row);
                     }
                     Err(error) => rows.push(json!({"name":label,"status":"failed","error":error.to_string()})),
                 }
@@ -297,10 +342,14 @@ impl Tool for TaskTool {
                 let label = child.label().to_owned();
                 let handle = child.handle().map(str::to_owned);
                 let id = child.session_id().to_owned();
-                match child.run(id.clone(), None).await {
+                let role = child.role_fields();
+                let (result, profile) = child.run(id.clone(), None).await;
+                let mut row = match result {
                     Ok(text) => json!({"name":label, "handle":handle, "session_id":id, "status":"completed", "result":text}),
                     Err(error) => json!({"name":label, "handle":handle, "session_id":id, "status":"failed", "error":error.to_string()}),
-                }
+                };
+                worker::extend_row(&mut row, profile.map_or(role, worker::Profile::into_fields));
+                row
             });
             futures::future::join_all(runs).await
         };

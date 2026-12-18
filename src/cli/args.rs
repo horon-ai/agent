@@ -30,6 +30,8 @@ pub(crate) use skills::SkillsCommand;
 mod run_options;
 mod session_cache;
 pub(crate) use run_options::RunModelOverrides;
+mod agents;
+pub(crate) use agents::{AgentsArgs, AgentsCommand};
 mod images;
 pub(crate) use images::ImagesArgs;
 mod volume;
@@ -57,6 +59,7 @@ impl Command {
                 approval: None,
                 system_prompt: None,
                 append_system_prompt: None,
+                persona: None,
                 config_overlay: Vec::new(),
                 approve_plan: false,
                 a2ui: false,
@@ -500,6 +503,12 @@ pub(crate) enum Command {
         command: super::commands::ConfigCommand,
     },
 
+    /// Manage personas: the agent's name and voice
+    Persona {
+        #[command(subcommand)]
+        command: super::commands::PersonaCommand,
+    },
+
     /// Inspect and settle durable pending inputs
     RuntimeState(RuntimeStateCommand),
 
@@ -574,8 +583,8 @@ pub(crate) enum Command {
         action: ApprovalsCommand,
     },
 
-    /// Inspect named agent definitions without starting a session
-    Agents,
+    /// Inspect and manage named agent definitions without starting a session
+    Agents(AgentsArgs),
 
     /// Estimate tokens in UTF-8 text without contacting a model provider
     #[command(alias = "toks")]

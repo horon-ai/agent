@@ -1,0 +1,28 @@
+{
+  "name": "gemini-cli",
+  "colors": {
+    "accent": "#87afff",
+    "border": "#808080",
+    "muted": "#808080",
+    "text": "#e0e0e0",
+    "success": "#d7ffd7",
+    "warning": "#ffffaf",
+    "error": "#ff87af",
+    "user_text": "#d7afff",
+    "assistant_text": "#e0e0e0",
+    "tool_title": "#87afff",
+    "tool_running": "#ffffaf",
+    "tool_done": "#d7ffd7",
+    "tool_error": "#ff87af",
+    "notice": "#808080",
+    "prompt_border": "#87afff",
+    "prompt_text": "#e0e0e0",
+    "selected_bg": "#2a2a3e",
+    "status_bg": "#1a1a2e",
+    "status_text": "#e0e0e0",
+    "status_accent": "#87afff"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}

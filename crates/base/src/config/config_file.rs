@@ -233,6 +233,44 @@ impl Config {
         cfg.save()
     }
 
+    /// Replace `[subagents.<name>]` with these values. `None` for both removes
+    /// the table, so an unset subagent leaves no empty entry behind.
+    pub fn set_subagent_setting(name: &str, model: Option<&str>, effort: Option<&str>) -> anyhow::Result<()> {
+        let settings = super::SubagentSettings {
+            model: clean_setting(model),
+            effort: clean_setting(effort),
+        };
+        let mut cfg = Self::load_for_update()?;
+        if settings.is_empty() {
+            if cfg.subagents.remove(name).is_none() {
+                return Ok(());
+            }
+        } else {
+            cfg.subagents.insert(name.to_string(), settings);
+        }
+        cfg.save()
+    }
+
+    /// Move `[subagents.<old>]` to `[subagents.<new>]`, replacing any table the
+    /// new name had. Nothing is written when the old name has no table.
+    pub fn rename_subagent_setting(old: &str, new: &str) -> anyhow::Result<()> {
+        let mut cfg = Self::load_for_update()?;
+        let Some(settings) = cfg.subagents.remove(old) else {
+            return Ok(());
+        };
+        cfg.subagents.insert(new.to_string(), settings);
+        cfg.save()
+    }
+
+    /// Replace the defaults every `task` subagent falls back to
+    /// (`[agents] task_model` and `task_effort`). `None` clears a value.
+    pub fn set_task_defaults(model: Option<&str>, effort: Option<&str>) -> anyhow::Result<()> {
+        let mut cfg = Self::load_for_update()?;
+        cfg.agents.task_model = clean_setting(model);
+        cfg.agents.task_effort = clean_setting(effort);
+        cfg.save()
+    }
+
     /// Persist the Anthropic cache duration for clients and the shared daemon.
     pub fn set_anthropic_cache_ttl_1h(enabled: bool) -> anyhow::Result<()> {
         let mut cfg = Self::load_for_update()?;
@@ -668,6 +706,9 @@ fn collect_unknown_config_keys(document: &toml::Value) -> anyhow::Result<Vec<Str
         }
     }
 
+    // `[subagents]` drops what it cannot read instead of failing, so the strict
+    // pass reports those entries itself.
+    let subagents = root_table.remove("subagents");
     let de = StrictTomlDeserializer {
         inner: toml::Value::Table(root_table),
         path: Vec::new(),
@@ -676,9 +717,38 @@ fn collect_unknown_config_keys(document: &toml::Value) -> anyhow::Result<Vec<Str
     Config::deserialize(de)?;
 
     let mut keys = unknown.into_inner();
+    keys.extend(unknown_subagent_keys(subagents.as_ref()));
     keys.sort();
     keys.dedup();
     Ok(keys)
+}
+
+/// Keys under `[subagents]` the lenient loader would drop: an entry that is not
+/// a table, or a key a subagent table does not have.
+fn unknown_subagent_keys(subagents: Option<&toml::Value>) -> Vec<String> {
+    let Some(entries) = subagents.and_then(toml::Value::as_table) else {
+        return Vec::new();
+    };
+    let mut unknown = Vec::new();
+    for (name, entry) in entries {
+        let Some(table) = entry.as_table() else {
+            unknown.push(format!("subagents.{name}"));
+            continue;
+        };
+        for (key, value) in table {
+            if !horon_agent_config_types::SUBAGENT_SETTING_KEYS.contains(&key.as_str()) || !value.is_str() {
+                unknown.push(format!("subagents.{name}.{key}"));
+            }
+        }
+    }
+    unknown
+}
+
+fn clean_setting(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 struct StrictTomlDeserializer<'a> {

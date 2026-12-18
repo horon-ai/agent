@@ -1,0 +1,28 @@
+{
+  "name": "gruvbox",
+  "colors": {
+    "accent": "#fe8019",
+    "border": "#665c54",
+    "muted": "#665c54",
+    "text": "#ebdbb2",
+    "success": "#b8bb26",
+    "warning": "#fabd2f",
+    "error": "#fb4934",
+    "user_text": "#d3869b",
+    "assistant_text": "#ebdbb2",
+    "tool_title": "#fe8019",
+    "tool_running": "#fabd2f",
+    "tool_done": "#b8bb26",
+    "tool_error": "#fb4934",
+    "notice": "#665c54",
+    "prompt_border": "#fe8019",
+    "prompt_text": "#ebdbb2",
+    "selected_bg": "#3c3836",
+    "status_bg": "#282828",
+    "status_text": "#ebdbb2",
+    "status_accent": "#fe8019"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}

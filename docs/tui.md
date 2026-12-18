@@ -7,13 +7,13 @@
 | File | Purpose |
 | --- | --- |
 | `<home>/tui.toml` | Settings (`language`, `timezone`, `theme`, `symbols`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
-| `<home>/themes/<name>.json` | Colour themes |
+| `<home>/themes/<name>.json` | Colour themes. Built-ins are `dark`, `light`, `dracula`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, `minimal`, `cyberpunk`, `ocean`, `retro`, `claude-code`, `gemini-cli`, `codex`; a user file cannot shadow a built-in name |
 | `<home>/keybindings.toml` | Remapped keys |
 | `<home>/commands/<name>.md`, `<cwd>/.horon/commands/<name>.md` | Your own slash commands (`$1`..`$9`, `$ARGUMENTS`) |
 
 ## Client and daemon settings
 
-Use `/settings` to change the terminal client's preferences. In its list, `/` searches settings by name, pane, and metadata; `F1` opens details for the selected setting. Client settings belong to `tui.toml`.
+Use `/settings` to change the terminal client's preferences. In its list, `/` searches settings by name, pane, and metadata; `F1` opens details for the selected setting. On the `Theme` row, move through the pick list to preview each theme live without saving; `enter` saves it and `esc` or closing the screen restores the saved theme. Client settings belong to `tui.toml`.
 
 The **Memory** tab is different: the daemon saves supported memory settings in `config.toml`, not in `tui.toml`. It exposes backend selection and grouped backend controls; choose a setting with Enter, edit it, then press Enter to save. An environment override can remain effective after a save, so check the effective value and its source. The **Daemon** tab shows effective values but does not edit them; press `r` to refresh it. See [configuration.md](configuration.md).
 
@@ -57,7 +57,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | `pageup`, `pagedown`, `shift+up`, `shift+down` | Scroll the transcript |
 | `cmd+up`/`ctrl+home`, `cmd+down`/`ctrl+end` | Jump to the first message / back to the end |
 | `alt+left`/`alt+b`, `alt+right`/`alt+f` | Move by word |
-| `ctrl+r` / `ctrl+g` / `ctrl+v` | Search sent drafts / edit in `$EDITOR` / attach clipboard image |
+| `ctrl+r` / `ctrl+g` / `ctrl+v` | Search sent drafts / edit in `$EDITOR` / attach clipboard image at the caret |
 | `tab` | Take the slash-menu selection or complete a path |
 | `y` / `a` / `n` | Approve once / always / deny a parked tool call |
 
@@ -89,6 +89,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | Help | `/help [command]`, `/settings` |
 | Timezone | `/timezone [auto\|<IANA>\|status\|reset]` (alias `/tz`; bare opens the searchable picker; syncs with the daemon immediately) |
 | Change only the daemon session | `/tz session Asia/Seoul` to override, `/tz session clear` to use the global setting again. `/tz reset` saves `auto` globally. |
+| Persona (name and voice) | `/persona` shows it; `/persona session <selector>` switches this session from the next turn, `/persona session reset` undoes it; `/persona use <id>` saves the default; `list`, `show`, `new`, `set`, `delete`, `validate` as in [persona.md](persona.md) |
 | Leave | `/quit`, `/exit`; the shell then shows `Resume this session with` and `horon --resume <id>` for a session that has messages |
 
 A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills, anywhere in it: `/skill:` typed anywhere opens the skill list, and the chosen skill is written where it was typed and drawn there as a `✦skill:name` block (`backspace` right after it removes the whole block). Sending moves every listed address to the start of the line, so `/skill:a /skill:b <task>` and `fix /skill:a this /skill:b` both read the two skills.
@@ -103,6 +104,7 @@ Set English menus with `/language ui en` (also in **Settings → Appearance → 
 
 ## Transcript behavior
 
+- A sent image reads as its `📷 #N` chip in your line, where you attached it, both live and after a resume; the model receives `[Image #N]` there.
 - Tool calls are cards titled by their intent; a skill read shows as `✓ Read skill://<name>`. A running call with nothing to show yet (a `wait`) is one line, `◐ <title> · running`, until its result turns it into a card. Card text keeps two blank columns from each edge, and blocks are separated by one blank row.
 - When a built-in file tool returns a verified diff, its collapsed card shows changed paths, added and removed counts, and numbered, highlighted change lines. Expand the card (default: `ctrl+o`) to inspect the original tool output, including context and messages. Outputs without a usable diff still use a plain preview.
 - Tabs in tool output become spaces and other control characters are dropped, so card edges stay aligned.
@@ -110,7 +112,7 @@ Set English menus with `/language ui en` (also in **Settings → Appearance → 
 - A left-button drag selects conversation text. The selection follows the text when you scroll, dragging past the top or bottom edge scrolls that way, and `ctrl+c` (or `cmd+c` where the terminal passes it) copies it, including rows scrolled off screen. Releasing the button copies nothing.
 - The status line shows model, effort, context use (`8%|1M`), tokens and the session's average output speed (`tok/s`).
 - The `Todos` panel disappears when every item is complete or cancelled. Use `/todo` to see the full list or reopen an item.
-- The `Subagents` panel shows up to three queued or running `task` children and their latest tools. Each row disappears on completion, failure or cancellation. The panel closes when the last child finishes or you switch sessions. Ask the agent to read `agent://<session_id>` for a saved answer or cancel an active job with `wait action="cancel" task_id="…"`.
+- The `Subagents` panel shows up to three queued or running `task` children as `name (role · model · effort)` with their latest tools. `/subagents` lists and changes the roles ([swarm.md](swarm.md#managing-subagents)). Each row disappears on completion, failure or cancellation. The panel closes when the last child finishes or you switch sessions. Ask the agent to read `agent://<session_id>` for a saved answer or cancel an active job with `wait action="cancel" task_id="…"`.
 - Incoming IRC messages surface a system notice attributing the sender (`[IRC ← …]` for internal subagents/swarm peers, `[IRC external ← …]` for consented external sessions).
 - While this session's tools run processes, the status line also shows each tool's share of the whole machine, CPU then memory (`bash 31%/4% · eval 2%/1%`); `/resources` lists every process. Shared MCP servers, language servers and the daemon itself are not counted.
 - Each turn you start ends with one dim line, `TPS 145.8 tok/s. Cache hit 99.6%, 14.5s`: the turn's output speed from first to last streamed token, the share of its prompt tokens read from the provider's cache, and its whole duration, tools included. A figure that was not measured is left out (speed needs 500 ms of streaming). `transcript.turn_usage = false` hides the line.

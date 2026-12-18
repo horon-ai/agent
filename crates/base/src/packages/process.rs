@@ -6,8 +6,9 @@
 //! bytes again immediately before it starts the child, so a copy that changed,
 //! or a path that was swapped for a link, is refused instead of executed.
 //!
-//! The child receives an absolute program path, the installed root as its first
-//! argument, its installed copy as the working directory, a dedicated
+//! The entry point receives the installed root as its first argument. For a
+//! script, Node consumes the script path first. The child has its installed
+//! copy as the working directory, a dedicated
 //! owner-private state directory, and an environment cleared of everything the
 //! host process holds. [`PackageProcess`] is the owner of that child: it hands
 //! out the standard streams, stops the process tree, and reaps the leader.
@@ -40,7 +41,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use horon_agent_extension_types::PackageKind;
+use horon_agent_extension_types::{PackageKind, ScriptRuntime};
 use horon_agent_platform::fs::{create_private_dir, is_executable, is_path_link, set_dir_permissions_owner_only};
 use horon_agent_platform::process::package_child::{self, DEFAULT_GRACE, PackageChild, PackageChildSpec};
 
@@ -200,7 +201,7 @@ impl PackageExecutable {
         &self.root
     }
 
-    /// Absolute path of the installed executable.
+    /// Absolute path of the installed native executable or script.
     pub fn executable(&self) -> &Path {
         &self.executable
     }
@@ -251,12 +252,22 @@ impl PackageExecutable {
         // Verify again: the catalog record was read before this call, and the
         // bytes that run are the ones checked here.
         verify_executable(&self.root, &self.record)?;
-        let mut arguments = Vec::with_capacity(extra.len() + 1);
+        let mut arguments = Vec::with_capacity(extra.len() + if self.record.runtime.is_some() { 3 } else { 1 });
+        let interpreter;
+        let program = match self.record.runtime {
+            None => &self.executable,
+            Some(ScriptRuntime::Node) => {
+                interpreter = node_executable(&self.root)?;
+                arguments.push(OsString::from("--"));
+                arguments.push(self.executable.clone().into_os_string());
+                &interpreter
+            }
+        };
         arguments.push(self.root.clone().into_os_string());
         arguments.extend(extra.iter().cloned());
         let kind = kind_name(self.record.kind);
         let spec = PackageChildSpec {
-            program: &self.executable,
+            program,
             arguments: &arguments,
             root: &self.root,
             id: &self.id,
@@ -339,6 +350,29 @@ impl PackageProcess {
     }
 }
 
+/// Resolve before switching to the installed directory. Empty and relative PATH
+/// entries would let the package supply its own interpreter. Ignore links back
+/// into the installed copy as well. Windows must launch node.exe directly.
+fn node_executable(root: &Path) -> Result<PathBuf> {
+    let root = root.canonicalize()?;
+    let name = format!("node{}", std::env::consts::EXE_SUFFIX);
+    let path = std::env::var_os("PATH").context("Node.js needs PATH set in the agent environment")?;
+    for dir in std::env::split_paths(&path).filter(|dir| dir.is_absolute()) {
+        let candidate = dir.join(&name);
+        let file = match candidate.canonicalize() {
+            Ok(file) => file,
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => continue,
+            Err(error) => return Err(error).with_context(|| format!("resolve Node.js at {}", candidate.display())),
+        };
+        if !file.starts_with(&root) && file.is_file() && is_executable(&file) {
+            return Ok(file);
+        }
+    }
+    anyhow::bail!(
+        "Node.js not found on PATH outside the package. Install Node.js 22.18+ for JavaScript or TypeScript packages"
+    )
+}
+
 /// Check the executable `record` names against the bytes under `root`.
 fn verify_executable(root: &Path, record: &PackageRecord) -> Result<()> {
     let relative = record
@@ -365,7 +399,7 @@ fn verify_executable(root: &Path, record: &PackageRecord) -> Result<()> {
         recorded.sha256,
     );
     ensure!(
-        is_executable(&root.join(relative)),
+        record.runtime.is_some() || is_executable(&root.join(relative)),
         "the installed executable of package {} is not runnable: {relative}",
         record.id,
     );

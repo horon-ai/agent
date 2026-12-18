@@ -86,14 +86,18 @@ impl App {
     }
 
     /// Copy the whole draft, line breaks and all.
+    ///
+    /// A pasted text attachment is copied as its text and an image as nothing,
+    /// as omp copies a draft.
     pub(crate) fn copy_draft(&mut self) {
-        let text = self.input.text();
+        let text = self.attachments.plain(&self.input.text()).into_owned();
         self.request_copy("the draft", text);
     }
 
-    /// Copy the line the cursor is on.
+    /// Copy the line the cursor is on, attachments as [`Self::copy_draft`]
+    /// copies them.
     pub(crate) fn copy_line(&mut self) {
-        let text = self.input.current_line();
+        let text = self.attachments.plain(&self.input.current_line()).into_owned();
         self.request_copy("the line under the cursor", text);
     }
 

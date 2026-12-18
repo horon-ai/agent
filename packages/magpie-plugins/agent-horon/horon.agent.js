@@ -6,6 +6,20 @@
 // picked model in both places, so a profile the user wrote keeps its own.
 const ICON = "https://raw.githubusercontent.com/horon-ai/agent/dev/packages/docs-site/horon-owl.png"
 
+// These are Horon's own settings. Keep them outside connect so changing
+// the gateway profile never replaces a role's model or effort.
+const subagentModel = (role) => ({
+  key: `subagent-${role}`,
+  path: `subagents.${role}.model`,
+  type: "text",
+  label: `Subagent model (${role})`,
+  labels: { ko: `하위 에이전트 모델 (${role})` },
+  hint: "Use an ID from magpie models horon or inherit for the parent model. Clear to use Horon's defaults.",
+  hints: {
+    ko: "magpie models horon에 나오는 ID를 입력합니다. 부모 모델을 쓰려면 inherit를 입력하고 기본 설정으로 돌아가려면 비웁니다.",
+  },
+})
+
 export const agent = {
   id: "horon",
   name: "Horon",
@@ -17,11 +31,14 @@ export const agent = {
   config: "~/.horon/config.toml",
   format: "toml",
   model: "provider.default_model",
+  settings: [
+    "default", "plan", "memory", "worker", "reviewer", "tiny", "scout", "security-reviewer",
+  ].map(subagentModel),
   ua: ["horon-agent"],
   // the gateway asks the level picked on the row for a request that names
   // none; /effort in Horon still names its own
   effort: true,
-  notice: "Horon reads config.toml when a session starts: start a new session to use the new model.",
+  notice: "Start a new Horon session to use the new model. Subagent settings require a version with 'horon agents set'.",
   // RULES.md in the home is a sticky rule Horon always applies; mcp.json
   // takes the `mcpServers` map; skills/ holds SKILL.md folders.
   library: {

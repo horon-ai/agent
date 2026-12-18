@@ -32,6 +32,17 @@ Check the result with `horon config get language` and `horon config get timezone
 
 For the memory controls that can be edited from the terminal client or CLI, see the [Memory settings editor](/reference/runtime/memory#memory-settings-editor). The client saves these on the daemon, not in `tui.toml`.
 
+## Persona
+
+A persona gives the agent another name and voice without touching tools, permissions or safety. Create one with `horon persona new mira`, edit fields with `horon persona set mira voice.tone warm,concise`, and make it the default with `horon persona use mira`, which writes:
+
+```toml
+[persona]
+active = "mira"
+```
+
+`HORON_AGENT_PERSONA` overrides the file for one process. Unset means the built-in `horon`, whose prompt is unchanged. A persona in a repository (`.horon/personas/<id>.toml`) is never the default: select it for one session with `/persona session project:<id>` or for one run with `horon run --persona project:<id>`. The file format and the limits are in [Personas](/reference/runtime/persona).
+
 ## Provider profiles
 
 Endpoints are `[providers.<name>]` tables selected with `[provider]
@@ -144,6 +155,8 @@ image = "my-image-model"
 | `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[agents] swarm_delegation` | `auto` suggests `task` for independent work | `eager` suggests it more often. `off` omits the advice. Tool permissions stay unchanged. `HORON_AGENT_SWARM_DELEGATION` overrides it per process. |
 | `[agents] task_max_concurrency`, `task_max_runtime_secs` | `32`, `0` (no deadline) | `0` removes concurrency limit; positive seconds sets per-child timeout |
+| `[agents] task_model`, `task_effort` | unset (children keep the parent's model and effort) | A model id, `role:<name>` or `inherit`; an effort level or `inherit` |
+| `[subagents.<name>] model`, `effort` | unset (the role's definition decides) | Same values, per role; set with `horon agents set` or `/subagents set`, which rewrite `config.toml` without its comments |
 | `[prewalk] enabled` | `false` | `true`, which then requires `into` |
 | `[storage] sync` | `full` | `fast` |
 | `[features] pricing_refresh` | `false` | `true` |

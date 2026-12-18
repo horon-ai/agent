@@ -73,3 +73,26 @@ fn resources_renders_shares_with_one_decimal_and_binary_units() {
          Shares of the whole machine: 10 logical processors, 32.0 GB memory."
     );
 }
+
+#[test]
+fn persona_is_answered_without_the_agent() {
+    let _guard = crate::storage::lock_test_env();
+    let previous = std::env::var_os("HORON_HOME");
+    let home = tempfile::tempdir().unwrap();
+    crate::env::set_var("HORON_HOME", home.path());
+    crate::env::remove_var("HORON_AGENT_PERSONA");
+    crate::config::Config::invalidate_cache();
+
+    let reply = lock_free(RuntimeCommand::Persona, &session("persona"), &["status".to_string()]);
+
+    match previous {
+        Some(value) => crate::env::set_var("HORON_HOME", value),
+        None => crate::env::remove_var("HORON_HOME"),
+    }
+    crate::config::Config::invalidate_cache();
+    let (data, message) = reply
+        .expect("persona is answered while a turn may hold the agent")
+        .expect("a status");
+    assert_eq!(data["active"], "horon");
+    assert!(message.starts_with("Active persona: horon"), "{message}");
+}

@@ -153,6 +153,62 @@ fn a_narrow_panel_truncates_every_row() {
 }
 
 #[test]
+fn a_row_shows_the_profile_the_agent_reported() {
+    let mut panel = Subagents::default();
+    for summary in ["queued", "agent: worker · gpt-x · high", "running"] {
+        observe(&mut panel, "t1", "fix-1", summary, false);
+    }
+    let rows = shown(&panel, 120);
+    assert_eq!(rows.len(), 2, "the profile must not add a row");
+    assert!(rows[1].contains("fix-1 (worker · gpt-x · high) · running"), "{rows:?}");
+
+    observe(
+        &mut panel,
+        "t1",
+        "fix-1",
+        "50% · agent: default (requested nope) · m · low",
+        false,
+    );
+    assert!(shown(&panel, 120)[1].contains("fix-1 (default (requested nope) · m · low)"));
+
+    observe(&mut panel, "t1", "fix-1", "agent: worker · gpt-x", false);
+    assert!(shown(&panel, 120)[1].contains("fix-1 (worker · gpt-x) · running"));
+}
+
+#[test]
+fn an_empty_or_unknown_summary_sets_no_profile() {
+    let mut panel = Subagents::default();
+    observe(&mut panel, "t1", "fix-1", "running", false);
+    let before = shown(&panel, 120);
+    for summary in ["agent: ", "agent:", "agent: \u{1b}\u{7}", "weird: x"] {
+        observe(&mut panel, "t1", "fix-1", summary, false);
+        assert_eq!(shown(&panel, 120), before, "{summary:?}");
+    }
+    assert!(!before[1].contains('('), "{before:?}");
+
+    observe(&mut panel, "t2", "fix-2", "agent: ", false);
+    assert!(!shown(&panel, 120)[2].contains('('));
+}
+
+#[test]
+fn profile_control_characters_are_dropped_and_a_long_profile_stays_in_the_row() {
+    let mut panel = Subagents::default();
+    observe(&mut panel, "t1", "fix-1", "agent: wor\u{1b}[31mker\n· gpt-x", false);
+    assert!(shown(&panel, 120)[1].contains("fix-1 (wor[31mker· gpt-x) · queued"));
+
+    let long = format!("agent: {}", "r".repeat(300));
+    observe(&mut panel, "t1", "fix-1", &long, false);
+    observe(&mut panel, "t1", "fix-1", "tool: read", false);
+    let rows = shown(&panel, 120);
+    assert!(rows[1].contains("tool: read"), "{rows:?}");
+    for width in [10, 30, 60] {
+        for line in shown(&panel, width) {
+            assert!(line.width() <= usize::from(width), "{line:?} is wider than {width}");
+        }
+    }
+}
+
+#[test]
 fn running_rows_displace_finished_ones_and_count_the_hidden() {
     let mut panel = Subagents::default();
     for index in 0..5 {

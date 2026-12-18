@@ -10,9 +10,10 @@ use crate::message::redact_secrets;
 use crate::protocol::ServerEvent;
 use crate::server::irc::local_peers::{self, LocalPeerGuard};
 use crate::tool::run_approval;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use horon_agent_agent_runtime::{SoftInterruptQueue, SoftInterruptSource};
 use horon_agent_time::Timestamp;
+use serde_json::{Map, Value};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +24,6 @@ pub(super) struct Launch {
     pub(super) parent_soft_interrupts: SoftInterruptQueue,
     pub(super) provider: Arc<dyn Provider>,
     pub(super) registry: Registry,
-    pub(super) model: Option<String>,
     pub(super) cache_root: Option<String>,
     pub(super) directory: Option<String>,
     pub(super) approval: ApprovalMode,
@@ -36,11 +36,65 @@ pub(super) struct Launch {
 pub(super) struct Child {
     launch: Arc<Launch>,
     plan: Prepared,
+    /// The role, model and effort the child started with, kept even when it fails.
+    profile: std::sync::Mutex<Option<Profile>>,
     session_id: String,
     child_queue: SoftInterruptQueue,
     peer_guard: Option<LocalPeerGuard>,
     job: Option<String>,
     settled: bool,
+}
+
+/// The role, model and effort one child ran with.
+#[derive(Debug, Clone)]
+pub(super) struct Profile {
+    agent: String,
+    requested: Option<String>,
+    model: String,
+    effort: Option<String>,
+    /// The configured model the provider refused, when the child fell back.
+    fallback_from: Option<String>,
+    model_note: Option<String>,
+}
+
+impl Profile {
+    /// The `agent: <role> · <model> · <effort>` progress summary clients show.
+    fn summary(&self) -> String {
+        let mut summary = format!("agent: {}", self.agent);
+        if let Some(requested) = &self.requested {
+            summary.push_str(&format!(" (requested {requested})"));
+        }
+        summary.push_str(&format!(" · {}", self.model));
+        if let Some(wanted) = &self.fallback_from {
+            summary.push_str(&format!(" (fallback from {wanted})"));
+        }
+        if let Some(effort) = &self.effort {
+            summary.push_str(&format!(" · {effort}"));
+        }
+        summary
+    }
+
+    /// The fields a task result row carries for this child.
+    pub(super) fn into_fields(self) -> Map<String, Value> {
+        let mut fields = Map::new();
+        fields.insert("agent".into(), self.agent.into());
+        if let Some(requested) = self.requested {
+            fields.insert("requested_agent".into(), requested.into());
+        }
+        fields.insert("model".into(), self.model.into());
+        fields.insert("effort".into(), self.effort.map_or(Value::Null, Value::from));
+        if let Some(note) = self.model_note {
+            fields.insert("model_note".into(), note.into());
+        }
+        fields
+    }
+}
+
+/// Add a child's role fields to its task result row.
+pub(super) fn extend_row(row: &mut Value, fields: Map<String, Value>) {
+    if let Some(row) = row.as_object_mut() {
+        row.extend(fields);
+    }
 }
 
 struct Running(Agent);
@@ -53,6 +107,7 @@ impl Drop for Running {
         Agent::clear_appended_system_text(self.0.session_id());
         yield_result::discard(self.0.session_id());
         crate::timezone::clear_session_timezone(self.0.session_id());
+        crate::persona_session::forget_session(self.0.session_id());
     }
 }
 
@@ -78,6 +133,7 @@ impl Child {
         Self {
             launch,
             plan,
+            profile: std::sync::Mutex::new(None),
             session_id,
             child_queue,
             peer_guard,
@@ -94,6 +150,33 @@ impl Child {
     }
     pub(super) fn handle(&self) -> Option<&str> {
         self.peer_guard.as_ref().map(LocalPeerGuard::handle)
+    }
+
+    /// The role fields known before the child starts: its role and the model and
+    /// effort its settings ask for (`null` keeps the parent's).
+    pub(super) fn role_fields(&self) -> Map<String, Value> {
+        let selection = &self.plan.selection;
+        let mut fields = Map::new();
+        fields.insert("agent".into(), self.plan.role.name.clone().into());
+        if let Some(requested) = &self.plan.requested {
+            fields.insert("requested_agent".into(), requested.clone().into());
+        }
+        fields.insert(
+            "configured_model".into(),
+            selection.model.clone().map_or(Value::Null, Value::from),
+        );
+        fields.insert(
+            "configured_effort".into(),
+            selection.effort.clone().map_or(Value::Null, Value::from),
+        );
+        fields
+    }
+
+    fn started_profile(&self) -> Option<Profile> {
+        self.profile
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn report(&self, message: String) {
@@ -117,7 +200,7 @@ impl Child {
         }));
     }
 
-    pub(super) async fn run(mut self, job: String, output: Option<&Path>) -> Result<String> {
+    pub(super) async fn run(mut self, job: String, output: Option<&Path>) -> (Result<String>, Option<Profile>) {
         self.job = Some(job);
         if !self.launch.memory_only {
             agent_result_cache::publish_running(&self.session_id, &self.launch.parent, "running");
@@ -127,11 +210,17 @@ impl Child {
             .run_queued()
             .await
             .map(|text| redact_secrets(&text))
-            .map_err(|error| anyhow::anyhow!(redact_secrets(&error.to_string())));
+            .map_err(|error| anyhow!(redact_secrets(&error.to_string())));
+        let profile = self.started_profile();
         if let Some(path) = output {
             let text = match &result {
-                Ok(answer) => answer.as_str(),
-                Err(error) => &error.to_string(),
+                // A background result is read as text; a fallback the parent
+                // did not see in a result row leads it.
+                Ok(answer) => match profile.as_ref().and_then(|profile| profile.model_note.as_deref()) {
+                    Some(note) if self.plan.role.output_schema.is_none() => format!("Note: {note}\n\n{answer}"),
+                    _ => answer.clone(),
+                },
+                Err(error) => error.to_string(),
             };
             if let Err(error) = tokio::fs::write(path, text).await {
                 result = Err(error.into());
@@ -157,7 +246,7 @@ impl Child {
             }
         }
         self.settled = true;
-        result
+        (result, profile)
     }
 
     async fn run_queued(&self) -> Result<String> {
@@ -168,7 +257,6 @@ impl Child {
         if let Some(guard) = &self.peer_guard {
             guard.mark_running();
         }
-        self.report("running".into());
         let limit = crate::config::config().agents.task_max_runtime_secs;
         if limit == 0 {
             self.execute().await
@@ -179,18 +267,47 @@ impl Child {
         }
     }
 
+    /// Put the child's provider on the model and effort its role asks for.
+    ///
+    /// A model the provider refuses leaves the child on the parent's model and
+    /// says so in the profile. An effort is moved to the nearest level the model
+    /// offers; a model with no selectable level keeps the parent's effort.
+    fn apply_selection(&self, provider: &Arc<dyn Provider>) -> Result<Profile> {
+        let selection = &self.plan.selection;
+        let mut model_note = None;
+        let mut fallback_from = None;
+        if let Some(wanted) = selection.model.as_deref() {
+            let applied = crate::agent::prewalk::concrete_model_id(wanted).and_then(|model| provider.set_model(&model));
+            if let Err(error) = applied {
+                model_note = Some(redact_secrets(&format!(
+                    "{wanted} is unavailable ({error}); ran on {}",
+                    provider.model()
+                )));
+                fallback_from = Some(wanted.to_string());
+            }
+        }
+        let available = provider.available_efforts();
+        if let Some(level) = crate::agent_defs::selection::pick_effort(selection.effort.as_deref(), &available) {
+            provider.set_reasoning_effort(level)?;
+        }
+        Ok(Profile {
+            agent: self.plan.role.name.clone(),
+            requested: self.plan.requested.clone(),
+            model: provider.model(),
+            effort: provider.reasoning_effort(),
+            fallback_from,
+            model_note,
+        })
+    }
+
     async fn execute(&self) -> Result<String> {
         let launch = &self.launch;
-        let role = self.plan.role.as_ref();
+        let role = &self.plan.role;
         let provider = launch.provider.fork();
-        if let Some(model) = role.and_then(|role| role.model.as_ref()).or(launch.model.as_ref()) {
-            provider.set_model(model)?;
-        }
-        if let Some(effort) = role.and_then(|role| role.effort.as_deref())
-            && provider.available_efforts().contains(&effort)
-        {
-            provider.set_reasoning_effort(effort)?;
-        }
+        let profile = self.apply_selection(&provider)?;
+        self.report(profile.summary());
+        *self.profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(profile);
+        self.report("running".into());
         let mut session = Session::create_with_id(
             self.session_id.clone(),
             Some(launch.parent.clone()),
@@ -206,6 +323,11 @@ impl Child {
         let allowed = self.plan.allowed.iter().cloned().collect();
         crate::i18n::inherit_session_language(&launch.parent, &self.session_id);
         crate::timezone::inherit_session_timezone(&launch.parent, &self.session_id);
+        crate::persona_session::inherit_session_persona(
+            &launch.parent,
+            &self.session_id,
+            crate::persona::RenderMode::NameOnly,
+        );
         let mut child = Running(Agent::new_with_session(provider, registry, session, Some(allowed)));
         child.0.set_soft_interrupt_queue(self.child_queue.clone());
         run_approval::set_floor(&self.session_id, launch.approval);
@@ -226,21 +348,21 @@ impl Child {
                 " The parent is blocked until the tasks finish. You may send to `parent` but do not wait for a parent reply."
             });
         }
-        if let Some(role) = role {
+        if !role.prompt.trim().is_empty() {
             instruction.push_str("\n\n");
             instruction.push_str(&role.prompt);
-            if let Some(schema) = &role.output_schema {
-                yield_result::prepare(&self.session_id, schema.clone());
-                child
-                    .0
-                    .registry_sharing_compaction()
-                    .register(
-                        yield_result::YIELD_TOOL.into(),
-                        Arc::new(yield_result::YieldTool::new(schema)),
-                    )
-                    .await;
-                child.0.allow_tool(yield_result::YIELD_TOOL);
-            }
+        }
+        if let Some(schema) = &role.output_schema {
+            yield_result::prepare(&self.session_id, schema.clone());
+            child
+                .0
+                .registry_sharing_compaction()
+                .register(
+                    yield_result::YIELD_TOOL.into(),
+                    Arc::new(yield_result::YieldTool::new(schema)),
+                )
+                .await;
+            child.0.allow_tool(yield_result::YIELD_TOOL);
         }
         if let Some(context) = &launch.context {
             if launch.memory_only {
@@ -299,7 +421,7 @@ impl Child {
                 }
             }
         }
-        if role.is_some_and(|role| role.output_schema.is_some()) {
+        if role.output_schema.is_some() {
             match yield_result::take_completion(&self.session_id) {
                 Some(yield_result::Completion::Yielded { details }) if details["status"] == "error" => {
                     bail!("{}", details["error"])

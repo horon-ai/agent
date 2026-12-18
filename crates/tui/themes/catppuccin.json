@@ -1,0 +1,28 @@
+{
+  "name": "catppuccin",
+  "colors": {
+    "accent": "#cba6f7",
+    "border": "#585b70",
+    "muted": "#585b70",
+    "text": "#cdd6f4",
+    "success": "#a6e3a1",
+    "warning": "#f9e2af",
+    "error": "#f38ba8",
+    "user_text": "#89b4fa",
+    "assistant_text": "#cdd6f4",
+    "tool_title": "#cba6f7",
+    "tool_running": "#f9e2af",
+    "tool_done": "#a6e3a1",
+    "tool_error": "#f38ba8",
+    "notice": "#585b70",
+    "prompt_border": "#cba6f7",
+    "prompt_text": "#cdd6f4",
+    "selected_bg": "#313244",
+    "status_bg": "#181825",
+    "status_text": "#cdd6f4",
+    "status_accent": "#cba6f7"
+  },
+  "symbols": {
+    "preset": "unicode"
+  }
+}
