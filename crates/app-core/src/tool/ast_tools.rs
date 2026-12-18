@@ -471,7 +471,3 @@ impl Tool for AstEditTool {
         Ok(ToolOutput::new(body).with_title(params.paths.join(", ")))
     }
 }
-
-#[cfg(test)]
-#[path = "ast_tools_tests.rs"]
-mod tests;

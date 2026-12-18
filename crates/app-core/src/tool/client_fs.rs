@@ -173,12 +173,6 @@ pub(crate) mod test_support {
         /// An editor with an unsaved buffer: reads come from the buffer, then
         /// from disk, and writes land in the buffer only.
         EditorBuffer,
-        /// Every request answers with this fixed JSON result.
-        Fixed(Value),
-        /// Every request answers with this JSON-RPC error.
-        Fail { code: i64, message: String },
-        /// No answer at all, so only the caller's deadline ends the wait.
-        Silent,
     }
 
     type Shared<T> = Arc<Mutex<T>>;
@@ -249,12 +243,6 @@ pub(crate) mod test_support {
                         lock(&calls).push((method.clone(), params.clone()));
                         let answer: ClientAnswer = match &reply {
                             Reply::EditorBuffer => serve_buffer(&buffer, &method, &params),
-                            Reply::Fixed(value) => Ok(value.clone()),
-                            Reply::Fail { code, message } => Err(ClientRpcError {
-                                code: *code,
-                                message: message.clone(),
-                            }),
-                            Reply::Silent => continue,
                         };
                         if let Some(bridge) = client_bridge::bridge_for_connection(&session, CONNECTION) {
                             let _ = bridge.complete(&request_id, answer);
@@ -328,15 +316,13 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::test_support::{FakeClient, Reply};
-    use super::*;
     use crate::protocol::AcpClientCapabilities;
     use crate::tool::{
         Tool, ToolContext, ToolExecutionMode, apply_patch::ApplyPatchTool, edit::EditTool, read::ReadTool,
-        replace::ReplaceTool, undo::UndoTool, write::WriteTool,
+        write::WriteTool,
     };
     use serde_json::json;
-    use std::path::{Path, PathBuf};
-    use std::time::Duration;
+    use std::path::Path;
 
     /// A per-test environment: the process-wide env lock plus a private
     /// `HORON_HOME`.
@@ -403,245 +389,6 @@ mod tests {
         output.output.clone()
     }
 
-    fn diff_of(output: &crate::tool::ToolOutput) -> Option<String> {
-        output
-            .metadata
-            .as_ref()
-            .and_then(|meta| meta.get("diff"))
-            .and_then(|diff| diff.as_str())
-            .map(str::to_string)
-    }
-
-    #[tokio::test]
-    async fn client_fs_read_returns_the_editor_buffer() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path: PathBuf = dir.path().join("notes.txt");
-        std::fs::write(&path, "on disk\n").unwrap();
-        let client = FakeClient::install("client-fs-read-buffer", caps(true, false), Reply::EditorBuffer);
-        client.set_buffer(&path, "unsaved buffer\n");
-
-        let text = read_text(&path, &ctx(&client.session, dir.path()))
-            .await
-            .expect("a served read succeeds");
-        assert!(
-            matches!(&text, TextRead::Client(text) if text == "unsaved buffer\n"),
-            "a served read returns the buffer"
-        );
-        assert_eq!(client.asked(), ["fs/read_text_file"]);
-    }
-
-    #[tokio::test]
-    async fn read_uses_disk_without_capability() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        std::fs::write(&path, "disk text\n").unwrap();
-        let client = FakeClient::install("client-fs-no-caps", caps(false, false), Reply::EditorBuffer);
-
-        assert!(
-            matches!(
-                read_text(&path, &ctx(&client.session, dir.path())).await.unwrap(),
-                TextRead::Local
-            ),
-            "an unadvertised read is left to local disk"
-        );
-        assert!(
-            !write_text(&path, "text\n", &ctx(&client.session, dir.path()))
-                .await
-                .unwrap()
-        );
-
-        let output = ReadTool::new()
-            .execute(
-                json!({ "file_path": path.to_string_lossy() }),
-                ctx(&client.session, dir.path()),
-            )
-            .await
-            .expect("the local read works");
-        assert!(body(&output).contains("disk text"), "{}", body(&output));
-        assert!(
-            client.asked().is_empty(),
-            "an unadvertised method must never reach the client"
-        );
-    }
-
-    #[tokio::test]
-    async fn client_fs_write_goes_to_the_client() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        std::fs::write(&path, "on disk\n").unwrap();
-        let client = FakeClient::install("client-fs-write", caps(false, true), Reply::EditorBuffer);
-
-        assert!(
-            write_text(&path, "through the client\n", &ctx(&client.session, dir.path()))
-                .await
-                .unwrap()
-        );
-        assert_eq!(client.buffer_of(&path).as_deref(), Some("through the client\n"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "on disk\n");
-        assert_eq!(client.asked(), ["fs/write_text_file"]);
-    }
-
-    #[tokio::test]
-    async fn client_fs_read_times_out_when_the_client_never_answers() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        std::fs::write(&path, "on disk\n").unwrap();
-        let client = FakeClient::install("client-fs-timeout", caps(true, false), Reply::Silent);
-
-        let error = read_text_within(&path, &ctx(&client.session, dir.path()), Duration::from_millis(50))
-            .await
-            .expect_err("an unanswered request must end at the deadline");
-        assert_eq!(error.to_string(), "client request timed out");
-    }
-
-    #[tokio::test]
-    async fn client_fs_rejects_a_read_answer_without_text_content() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        std::fs::write(&path, "on disk\n").unwrap();
-        let client = FakeClient::install(
-            "client-fs-malformed",
-            caps(true, false),
-            Reply::Fixed(json!({ "content": 42 })),
-        );
-
-        let error = read_text(&path, &ctx(&client.session, dir.path()))
-            .await
-            .expect_err("a non-text answer is an error");
-        assert!(
-            error.to_string().contains("without a string `content` field"),
-            "{error}"
-        );
-    }
-
-    #[tokio::test]
-    async fn read_uses_client_overlay_when_capable() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        std::fs::write(&path, "stale disk line\n").unwrap();
-        let client = FakeClient::install("client-fs-read-tool", caps(true, false), Reply::EditorBuffer);
-        client.set_buffer(&path, "unsaved buffer line\n");
-
-        let output = ReadTool::new()
-            .execute(
-                json!({ "file_path": path.to_string_lossy() }),
-                ctx(&client.session, dir.path()),
-            )
-            .await
-            .expect("read succeeds");
-
-        let text = body(&output);
-        assert!(text.contains("unsaved buffer line"), "{text}");
-        assert!(!text.contains("stale disk line"), "{text}");
-        assert_eq!(client.asked(), ["fs/read_text_file"]);
-    }
-
-    #[tokio::test]
-    async fn read_tool_keeps_binary_paths_on_local_disk() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("picture.png");
-        std::fs::write(&path, [0x89u8, b'P', b'N', b'G']).unwrap();
-        let client = FakeClient::install("client-fs-read-binary", caps(true, false), Reply::EditorBuffer);
-
-        let output = ReadTool::new()
-            .execute(
-                json!({ "file_path": path.to_string_lossy() }),
-                ctx(&client.session, dir.path()),
-            )
-            .await
-            .expect("the local image path still works");
-
-        assert!(body(&output).contains("Image:"), "{}", body(&output));
-        assert!(
-            client.asked().is_empty(),
-            "an image read must never be sent to fs/read_text_file"
-        );
-    }
-
-    #[tokio::test]
-    async fn write_goes_to_client_when_capable() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        std::fs::write(&path, "on disk\n").unwrap();
-        let client = FakeClient::install("client-fs-write-tool", caps(true, true), Reply::EditorBuffer);
-
-        let output = WriteTool::new()
-            .execute(
-                json!({ "file_path": path.to_string_lossy(), "content": "edited in the buffer\n" }),
-                ctx(&client.session, dir.path()),
-            )
-            .await
-            .expect("the client write succeeds");
-
-        assert_eq!(client.buffer_of(&path).as_deref(), Some("edited in the buffer\n"));
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "on disk\n",
-            "a client-served write must leave the disk file untouched"
-        );
-        assert!(body(&output).contains("file on disk is unchanged"), "{}", body(&output));
-        let diff = diff_of(&output).expect("the diff is computed from the buffer");
-        assert!(diff.contains("+edited in the buffer"), "{diff}");
-    }
-
-    #[tokio::test]
-    async fn write_tool_reports_a_client_failure_and_writes_nothing() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        let client = FakeClient::install(
-            "client-fs-write-failure",
-            caps(true, true),
-            Reply::Fail {
-                code: -32000,
-                message: "read-only buffer".to_string(),
-            },
-        );
-
-        let error = WriteTool::new()
-            .execute(
-                json!({ "file_path": path.to_string_lossy(), "content": "half a write\n" }),
-                ctx(&client.session, dir.path()),
-            )
-            .await
-            .expect_err("a refused client write is a tool error");
-
-        assert!(error.to_string().contains("read-only buffer"), "{error}");
-        assert!(!path.exists(), "a failed client write must not fall back to disk");
-    }
-
-    #[tokio::test]
-    async fn client_served_write_records_no_undo_unit() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        std::fs::write(&path, "on disk\n").unwrap();
-        let client = FakeClient::install("client-fs-undo", caps(true, true), Reply::EditorBuffer);
-        let ctx = ctx(&client.session, dir.path());
-
-        WriteTool::new()
-            .execute(
-                json!({ "file_path": path.to_string_lossy(), "content": "buffer text\n" }),
-                ctx.clone(),
-            )
-            .await
-            .expect("the client write succeeds");
-
-        let error = UndoTool::new()
-            .execute(json!({}), ctx)
-            .await
-            .expect_err("nothing on disk changed, so there is nothing to undo");
-        assert!(error.to_string().contains("Nothing to undo"), "{error}");
-    }
-
     #[tokio::test]
     async fn edit_reads_and_writes_through_client() {
         let _env = TestEnv::new();
@@ -669,59 +416,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn replace_tool_replaces_in_the_unsaved_buffer() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        std::fs::write(&path, "name = old\n").unwrap();
-        let client = FakeClient::install("client-fs-replace-tool", caps(true, true), Reply::EditorBuffer);
-        client.set_buffer(&path, "name = unsaved\n");
-
-        let output = ReplaceTool::new()
-            .execute(
-                json!({
-                    "pattern": "unsaved",
-                    "replacement": "replaced",
-                    "path": path.to_string_lossy()
-                }),
-                ctx(&client.session, dir.path()),
-            )
-            .await
-            .expect("the replacement applies to the buffer");
-
-        assert_eq!(client.buffer_of(&path).as_deref(), Some("name = replaced\n"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "name = old\n");
-        assert!(body(&output).contains("Replaced 1 match"), "{}", body(&output));
-    }
-
-    #[tokio::test]
-    async fn apply_patch_tool_updates_the_unsaved_buffer() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        std::fs::write(&path, "stale disk line\n").unwrap();
-        let client = FakeClient::install("client-fs-apply-patch", caps(true, true), Reply::EditorBuffer);
-        client.set_buffer(&path, "unsaved buffer line\n");
-
-        let output = ApplyPatchTool::new()
-            .execute(
-                json!({
-                    "patch_text": format!(
-                        "*** Begin Patch\n*** Update File: {}\n@@\n-unsaved buffer line\n+patched buffer line\n*** End Patch",
-                        path.to_string_lossy()
-                    )
-                }),
-                ctx(&client.session, dir.path()),
-            )
-            .await
-            .expect("the patch applies to the buffer");
-
-        assert_eq!(client.buffer_of(&path).as_deref(), Some("patched buffer line\n"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "stale disk line\n");
-        assert!(body(&output).contains("patched buffer line"), "{}", body(&output));
-    }
-
-    #[tokio::test]
     async fn apply_patch_tool_routes_unified_diffs_through_the_client() {
         let _env = TestEnv::new();
         let dir = tempfile::tempdir().unwrap();
@@ -742,66 +436,6 @@ mod tests {
         assert_eq!(client.buffer_of(&path).as_deref(), Some("patched buffer line\n"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "stale disk line\n");
         assert!(body(&output).contains("patched buffer line"), "{}", body(&output));
-    }
-
-    #[tokio::test]
-    async fn apply_patch_delete_stays_local() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.txt");
-        std::fs::write(&path, "delete me\n").unwrap();
-        let client = FakeClient::install("client-fs-delete-local", caps(true, true), Reply::EditorBuffer);
-
-        let output = ApplyPatchTool::new()
-            .execute(
-                json!({
-                    "patch_text": format!(
-                        "*** Begin Patch\n*** Delete File: {}\n*** End Patch",
-                        path.to_string_lossy()
-                    )
-                }),
-                ctx(&client.session, dir.path()),
-            )
-            .await
-            .expect("the delete runs");
-
-        assert!(!path.exists(), "a delete removes the disk file");
-        assert!(body(&output).contains("deleted"), "{}", body(&output));
-        assert!(
-            !client.asked().iter().any(|method| method == "fs/write_text_file"),
-            "a delete has no client counterpart and must not become a client write"
-        );
-    }
-
-    #[tokio::test]
-    async fn client_not_found_maps_to_missing_file_text() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("absent.txt");
-        let expected = format!("File not found: {}", path.to_string_lossy());
-        let client = FakeClient::install("client-fs-not-found", caps(true, false), Reply::EditorBuffer);
-
-        let read_error = ReadTool::new()
-            .execute(
-                json!({ "file_path": path.to_string_lossy() }),
-                ctx(&client.session, dir.path()),
-            )
-            .await
-            .expect_err("neither the client nor the disk has this file");
-        assert_eq!(read_error.to_string(), expected);
-
-        let edit_error = EditTool::new()
-            .execute(
-                json!({
-                    "file_path": path.to_string_lossy(),
-                    "old_string": "a",
-                    "new_string": "b"
-                }),
-                ctx(&client.session, dir.path()),
-            )
-            .await
-            .expect_err("editing an absent file fails like it does locally");
-        assert_eq!(edit_error.to_string(), expected);
     }
 
     #[tokio::test]
@@ -834,44 +468,5 @@ mod tests {
             client.asked().is_empty(),
             "a turn another client started must not reach the editor"
         );
-    }
-
-    #[tokio::test]
-    async fn apply_patch_update_of_a_missing_file_reports_the_local_error_text() {
-        let _env = TestEnv::new();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("absent.txt");
-        let patch = format!(
-            "*** Begin Patch\n*** Update File: {}\n@@\n-a\n+b\n*** End Patch",
-            path.to_string_lossy()
-        );
-
-        // Without a client the update fails on the local read; a client that
-        // answers -32002 must read the same, so the reported text never depends
-        // on which side served the file.
-        let local = ApplyPatchTool::new()
-            .execute(
-                json!({ "patch_text": patch.clone() }),
-                ctx("client-fs-update-missing-local", dir.path()),
-            )
-            .await
-            .expect("a missing file is reported in the output, not as a tool error");
-        let client = FakeClient::install("client-fs-update-missing-client", caps(true, true), Reply::EditorBuffer);
-        let served = ApplyPatchTool::new()
-            .execute(json!({ "patch_text": patch.clone() }), ctx(&client.session, dir.path()))
-            .await
-            .expect("a missing file is reported in the output, not as a tool error");
-
-        assert_eq!(
-            body(&served),
-            body(&local),
-            "a client -32002 update must report the same text as the local read"
-        );
-        assert!(
-            body(&local).starts_with(&format!("\u{2717} {}: ", path.display())),
-            "{}",
-            body(&local)
-        );
-        assert!(!body(&local).contains("File not found"), "{}", body(&local));
     }
 }

@@ -239,34 +239,6 @@ enum MemberSlot {
     Aborted,
 }
 
-/// Run one group's calls concurrently and return their results in request
-/// order.
-///
-/// Each member runs in its own `tokio::spawn`, so a panicking tool becomes that
-/// call's error instead of losing the group. The member's `ToolContext` keeps
-/// the call's own `tc.id`: [`ToolContext::for_subcall`] rewrites the id into a
-/// parent-scoped label, which would break the missing-output repair path
-/// (`tool::inflight`) and Alt+B registration, both of which key on the
-/// provider's `tool_use` id.
-///
-/// When `cancel` fires, members still in flight are aborted and drained; every
-/// index without a result is reported in [`GroupOutcome::unstarted`], and
-/// [`GroupOutcome::stopped`] names what fired.
-///
-/// An urgent interrupt that was already queued when the group started keeps the
-/// per-call reaction the sequential loop had: the first member still runs, and
-/// every member after it is reported unstarted. Dispatching the whole group
-/// there would spend the paid requests the interrupt was meant to save.
-#[cfg(test)]
-pub(crate) async fn run_group(
-    registry: Registry,
-    calls: &[ToolCall],
-    base_ctx: &ToolContext,
-    cancel: Option<GroupCancel>,
-) -> GroupOutcome {
-    run_group_with_own_summaries(registry, calls, base_ctx, cancel, Default::default()).await
-}
-
 pub(super) fn capture_own_summaries(
     session: &crate::session::Session,
     calls: &[ToolCall],

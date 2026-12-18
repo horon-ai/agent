@@ -14,10 +14,8 @@ use std::time::Duration;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Mode {
-    Injected,
     Woken,
     Errored,
-    Unavailable,
 }
 
 pub(crate) struct Inner {
@@ -61,10 +59,8 @@ impl World {
 
     pub(crate) fn result(mode: Mode) -> DeliverResult {
         match mode {
-            Mode::Injected => DeliverResult::Injected,
             Mode::Woken => DeliverResult::Woken,
             Mode::Errored => DeliverResult::Errored("hand-off failed".into()),
-            Mode::Unavailable => DeliverResult::Unavailable("no live session".into()),
         }
     }
 }
@@ -218,25 +214,6 @@ impl Harness {
         self
     }
 
-    pub(crate) fn handle(self, id: &str, handle: &str) -> Self {
-        self.world
-            .inner
-            .lock()
-            .unwrap()
-            .handles
-            .insert(handle.to_string(), id.to_string());
-        self
-    }
-
-    pub(crate) fn parent(self, id: &str, parent: &str) -> Self {
-        let mut inner = self.world.inner.lock().unwrap();
-        if let Some(agent) = inner.agents.iter_mut().find(|agent| agent.id.as_ref() == id) {
-            agent.parent = Some(Arc::from(parent));
-        }
-        drop(inner);
-        self
-    }
-
     pub(crate) fn mode(self, id: &str, mode: Mode) -> Self {
         self.world.inner.lock().unwrap().modes.insert(id.to_string(), mode);
         self
@@ -250,16 +227,6 @@ impl Harness {
             inner.responders.remove(id);
         }
         drop(inner);
-        self
-    }
-
-    pub(crate) fn pending(self, id: &str) -> Self {
-        self.world.inner.lock().unwrap().pending.insert(id.to_string());
-        self
-    }
-
-    pub(crate) fn reply_on_pending(self, from: &str, to: &str, body: &str) -> Self {
-        self.world.inner.lock().unwrap().reply_on_pending = Some((from.to_string(), to.to_string(), body.to_string()));
         self
     }
 
@@ -304,21 +271,6 @@ impl Harness {
                 body: body.to_string(),
                 reply_to: None,
                 progress: true,
-                wake_relay: false,
-                nonce: None,
-                hop: 0,
-            })
-            .await
-    }
-
-    pub(crate) async fn send_broadcast(&self, from: &str, body: &str) -> Result<crate::SendReport, IrcError> {
-        self.bus
-            .send(SendRequest {
-                from: Arc::from(from),
-                to: "all".to_string(),
-                body: body.to_string(),
-                reply_to: None,
-                progress: false,
                 wake_relay: false,
                 nonce: None,
                 hop: 0,

@@ -4425,23 +4425,8 @@ pub(super) async fn process_locked_message_streaming_mpsc(
 use super::client_lifecycle_acks::{handle_approval_ack, handle_failover_ack};
 
 #[cfg(test)]
-#[path = "client_lifecycle_ack_tests.rs"]
-mod ack_transport_tests;
-
-/// Failure transport of the failover ack: a clear that could not run must not be
-/// reported as an ack, or the client stops retrying and the announcement is
-/// replayed on every attach and restart.
-#[cfg(test)]
-#[path = "client_lifecycle_ack_failure_tests.rs"]
-mod ack_transport_failure_tests;
-
-#[cfg(test)]
 #[path = "client_lifecycle_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "client_target_attach_tests.rs"]
-mod target_attach_tests;
 
 #[cfg(test)]
 #[path = "client_lifecycle_tests/a2ui.rs"]

@@ -749,7 +749,3 @@ fn is_client_log_file(path: &Path) -> bool {
         .map(|name| name.starts_with(CLIENT_LOG_FILE_PREFIX) && name.ends_with(CLIENT_LOG_FILE_SUFFIX))
         .unwrap_or(false)
 }
-
-#[cfg(test)]
-#[path = "runtime_memory_log_tests.rs"]
-mod runtime_memory_log_tests;

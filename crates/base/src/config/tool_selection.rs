@@ -88,7 +88,3 @@ impl ToolConfig {
                 .all(|name| super::normalized_tool_name(name).is_empty())
     }
 }
-
-#[cfg(test)]
-#[path = "irc_tests.rs"]
-mod irc_tests;

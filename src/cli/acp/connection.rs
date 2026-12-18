@@ -610,16 +610,6 @@ impl AcpRuntime {
         queues.insert(session_id, queue);
     }
 
-    /// How many per-session FIFOs this connection keeps. Test-only: the map is
-    /// internal bookkeeping whose size no caller needs.
-    #[cfg(test)]
-    pub(super) fn session_queue_len(&self) -> usize {
-        self.session_queues
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
-    }
-
     async fn handle_request(&self, request: IncomingRequest) {
         let id = request.id.clone();
         let method = request.method.clone();

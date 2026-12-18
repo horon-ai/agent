@@ -1705,7 +1705,6 @@ dependencies = [
  "horon-agent-time",
  "jsonschema",
  "libc",
- "rusqlite",
  "rustls",
  "serde",
  "serde_json",
@@ -2267,7 +2266,6 @@ dependencies = [
  "horon-agent-provider-core",
  "horon-agent-session-types",
  "horon-agent-tool-types",
- "rand 0.9.3",
  "serde",
  "serde_json",
 ]
@@ -2356,7 +2354,6 @@ dependencies = [
  "horon-agent-todo-policy",
  "horon-agent-transport",
  "jsonschema",
- "libc",
  "serde",
  "serde_json",
  "tempfile",
@@ -2398,7 +2395,6 @@ dependencies = [
  "dirs",
  "horon-agent-core",
  "horon-agent-platform",
- "libc",
  "rand 0.9.3",
  "serde",
  "serde_json",
@@ -2497,7 +2493,6 @@ name = "horon-agent-usage-types"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
 ]
 
 [[package]]

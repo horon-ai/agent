@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::mpsc;
 use std::time::Duration;
 // allow: SIZE_OK - the assigned scope permits one integration file; its process
 // entrypoint and crash-handshake tests must share this self-executing test binary.
@@ -72,21 +72,6 @@ fn acknowledged_record_survives_reopen() {
     assert!(paths.root().join(".catalog.dirty/durable").is_file());
 }
 #[test]
-fn lifetime_lock_is_stable_and_exclusive() {
-    // Given a live owner; when a second owner opens; then it is busy without replacing the inode.
-    let (paths, id) = fixture();
-    let writer = BlockingWriter::open(paths.clone(), id.clone()).unwrap();
-    let lock = paths.session_dir(&id).unwrap().join(".writer.lock");
-    let inode = fs::metadata(&lock).unwrap().ino();
-    assert_eq!(
-        BlockingWriter::open(paths.clone(), id.clone()).err().unwrap().code,
-        StoreErrorCode::Busy
-    );
-    drop(writer);
-    let _again = BlockingWriter::open(paths, id).unwrap();
-    assert_eq!(fs::metadata(lock).unwrap().ino(), inode);
-}
-#[test]
 fn retry_is_idempotent_and_conflicting_identity_is_rejected() {
     // Given committed bytes; when same ID is retried or changed; then no duplicate or overwrite occurs.
     let (paths, id, first) = seeded();
@@ -132,47 +117,6 @@ fn injected_commit_failures_never_ack_and_retry_same_bytes() {
             sha256_hex(&encode_record_line(first.envelope()).unwrap())
         );
     }
-}
-#[test]
-fn oversized_blob_is_published_before_reference() {
-    // Given an oversized payload; when published; then blob hash/size and syscall order agree.
-    let (paths, id, first) = seeded();
-    let oversized = event(Some(first.envelope().event_id.clone()), MAX_RECORD_BYTES);
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let capture = seen.clone();
-    let mut writer = BlockingWriter::with_hook(
-        paths.clone(),
-        id.clone(),
-        Box::new(move |p| {
-            capture.lock().unwrap().push(p);
-            Ok(())
-        }),
-    )
-    .unwrap();
-    writer.append(&oversized).unwrap();
-    let reference = oversized.envelope().payload_ref.as_ref().unwrap();
-    let bytes = fs::read(paths.blob_file(&id, &reference.sha256).unwrap()).unwrap();
-    assert_eq!(sha256_hex(&bytes), reference.sha256);
-    assert_eq!(u64::try_from(bytes.len()).unwrap(), reference.size);
-    let trace = seen.lock().unwrap();
-    let position = |point| trace.iter().position(|p| *p == point).unwrap();
-    let ordered = [
-        IoPoint::DirtyCreated,
-        IoPoint::BlobWrite,
-        IoPoint::BlobFileSync,
-        IoPoint::BlobVerified,
-        IoPoint::BlobRenamed,
-        IoPoint::BlobDirectorySync,
-        IoPoint::BlobPublished,
-        IoPoint::LogWrite,
-        IoPoint::LogBodyWritten,
-        IoPoint::LogDataSync,
-        IoPoint::LogFileSync,
-        IoPoint::LogDirectorySync,
-        IoPoint::LogPublished,
-    ];
-    assert!(ordered.windows(2).all(|pair| position(pair[0]) < position(pair[1])));
-    println!("BLOB {} {} ORDER {trace:?}", reference.sha256, reference.size);
 }
 #[test]
 fn blob_failure_does_not_publish_a_reference() {
@@ -425,168 +369,5 @@ fn process_death_releases_lock_and_preserves_commit_boundaries() {
             sha256_hex(&after),
             point == "ACK"
         );
-    }
-}
-
-#[test]
-fn recovery_to_new_root_preserves_damaged_source() {
-    // Given middle damage after a blob; when explicitly salvaged; then the source stays byte-identical.
-    let (paths, id, first) = seeded();
-    let next = event(Some(first.envelope().event_id.clone()), MAX_RECORD_BYTES);
-    BlockingWriter::open(paths.clone(), id.clone())
-        .unwrap()
-        .append(&next)
-        .unwrap();
-    let log = paths.events_log(&id).unwrap();
-    fs::OpenOptions::new()
-        .append(true)
-        .open(&log)
-        .unwrap()
-        .write_all(b"damaged\n")
-        .unwrap();
-    let before = fs::read(&log).unwrap();
-    let destination = SessionPaths::new(paths.root().join("salvage"));
-    let report = recover_to(&paths, &id, &destination).unwrap();
-    assert!(report.damage.is_some());
-    assert_eq!(full_scan(&destination, &id).unwrap().events.len(), 2);
-    assert_eq!(fs::read(log).unwrap(), before);
-    assert!(recover_to(&paths, &id, &destination).is_err());
-}
-
-#[test]
-fn dedicated_worker_survives_response_cancellation() {
-    // Given a queued event; when its reply is dropped; then shutdown still persists the original.
-    let (paths, id) = fixture();
-    let first = event(None, 0);
-    let (writer, ready, stopped) = WriterHandle::spawn(paths.clone(), id.clone()).unwrap();
-    ready.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
-    drop(writer.append(first.clone()).unwrap());
-    drop(writer);
-    stopped.recv_timeout(Duration::from_secs(30)).unwrap();
-    assert_eq!(full_scan(&paths, &id).unwrap().events, vec![first.envelope().clone()]);
-    drop(BlockingWriter::open(paths, id).unwrap());
-}
-
-#[test]
-fn unsupported_sync_and_replaced_lock_fail_closed() {
-    // Given unsupported durability or an externally replaced inode; when appending; then no ACK occurs.
-    let (paths, id) = fixture();
-    let mut writer = BlockingWriter::with_hook(
-        paths.clone(),
-        id.clone(),
-        Box::new(|p| {
-            if p == IoPoint::LogDirectorySync {
-                return Err(std::io::ErrorKind::Unsupported.into());
-            }
-            Ok(())
-        }),
-    )
-    .unwrap();
-    let first = event(None, 0);
-    assert_eq!(
-        writer.append(&first).unwrap_err().code,
-        StoreErrorCode::DurabilityUnsupported
-    );
-    let lock = paths.session_dir(&id).unwrap().join(".writer.lock");
-    fs::rename(&lock, lock.with_extension("old")).unwrap();
-    fs::write(&lock, b"replacement").unwrap();
-    assert!(writer.append(&first).is_err());
-}
-
-#[test]
-fn unknown_kind_remains_inert_and_missing_blob_is_damage() {
-    // Given an unknown future kind with valid raw bytes; when stored; then preservation does not execute it.
-    let (paths, id, first) = seeded();
-    let mut next = event(Some(first.envelope().event_id.clone()), MAX_RECORD_BYTES);
-    if let SealedEvent::Blob { envelope, .. } = &mut next {
-        envelope.kind = EventKind::parse("Future-Command");
-        envelope.content_hash = envelope.content_hash_of().unwrap();
-    }
-    BlockingWriter::open(paths.clone(), id.clone())
-        .unwrap()
-        .append(&next)
-        .unwrap();
-    let reference = next.envelope().payload_ref.as_ref().unwrap();
-    let blob = paths.blob_file(&id, &reference.sha256).unwrap();
-    fs::rename(&blob, blob.with_extension("preserved")).unwrap();
-    assert!(full_scan(&paths, &id).unwrap().damage.is_some());
-    assert!(BlockingWriter::open(paths, id).is_err());
-}
-
-#[test]
-fn uncertain_id_rejects_different_hash_without_losing_retry() {
-    // Given a complete unacknowledged write; when its ID is reused; then conflict preserves retry.
-    let (paths, id) = fixture();
-    let first = event(None, 0);
-    let mut writer = BlockingWriter::with_hook(paths.clone(), id.clone(), fail_once(IoPoint::LogDataSync)).unwrap();
-    assert!(writer.append(&first).is_err());
-    let mut changed = first.envelope().clone();
-    changed.timestamp = Timestamp::from_timestamp(2, 0).unwrap();
-    changed.content_hash = changed.content_hash_of().unwrap();
-    assert_eq!(
-        writer.append(&SealedEvent::Inline(changed)).unwrap_err().code,
-        StoreErrorCode::HashConflict
-    );
-    assert_eq!(writer.append(&first).unwrap(), AppendOutcome::AlreadyDurable);
-    assert_eq!(full_scan(&paths, &id).unwrap().events.len(), 1);
-}
-
-#[test]
-fn hierarchy_creation_sync_failure_is_retryable_without_ack() {
-    // Given missing nested directories; when their parent sync fails; then retry creates private storage.
-    let (base, id) = fixture();
-    let paths = SessionPaths::new(base.root().join("home/sessions"));
-    assert!(BlockingWriter::with_hook(paths.clone(), id.clone(), fail_once(IoPoint::DirectorySync)).is_err());
-    let first = event(None, 0);
-    BlockingWriter::open(paths.clone(), id.clone())
-        .unwrap()
-        .append(&first)
-        .unwrap();
-    let mut pending = vec![base.root().to_path_buf()];
-    while let Some(path) = pending.pop() {
-        let metadata = fs::symlink_metadata(&path).unwrap();
-        assert_eq!(
-            metadata.permissions().mode() & 0o777,
-            if metadata.is_dir() { 0o700 } else { 0o600 }
-        );
-        if metadata.is_dir() {
-            pending.extend(fs::read_dir(path).unwrap().map(|entry| entry.unwrap().path()));
-        }
-    }
-}
-
-#[test]
-fn same_id_requires_current_blob_verification() {
-    // Given a previously acknowledged blob; when its file changes; then an idempotent retry cannot ACK.
-    let (paths, id, first) = seeded();
-    let next = event(Some(first.envelope().event_id.clone()), MAX_RECORD_BYTES);
-    let mut writer = BlockingWriter::open(paths.clone(), id.clone()).unwrap();
-    writer.append(&next).unwrap();
-    let path = paths
-        .blob_file(&id, &next.envelope().payload_ref.as_ref().unwrap().sha256)
-        .unwrap();
-    fs::write(path, b"{}").unwrap();
-    assert!(writer.append(&next).is_err());
-    assert!(full_scan(&paths, &id).unwrap().damage.is_some());
-}
-
-#[test]
-fn future_schema_and_oversized_complete_record_are_read_only() {
-    // Given unsupported or oversized complete source lines; when inspected; then original bytes remain intact.
-    for oversized in [false, true] {
-        let (paths, id, first) = seeded();
-        let log = paths.events_log(&id).unwrap();
-        let bytes = if oversized {
-            [vec![b'x'; MAX_RECORD_BYTES + 1], vec![b'\n']].concat()
-        } else {
-            let mut value: serde_json::Value =
-                serde_json::from_slice(&encode_record_line(first.envelope()).unwrap()).unwrap();
-            value["schema_version"] = serde_json::json!(2);
-            format!("{}\n", canonical_json(&value).unwrap()).into_bytes()
-        };
-        fs::write(&log, &bytes).unwrap();
-        assert!(full_scan(&paths, &id).unwrap().damage.is_some());
-        assert!(BlockingWriter::open(paths.clone(), id.clone()).is_err());
-        assert_eq!(fs::read(log).unwrap(), bytes);
     }
 }

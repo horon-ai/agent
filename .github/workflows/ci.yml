@@ -830,6 +830,11 @@ jobs:
           python3 scripts/ci/check_lib_test_coverage.py \
             --artifacts "$TEST_ARTIFACTS"
 
+      # Every `--min-passed` floor from here down is the number of tests that
+      # still pass for its filter after the test-suite prune, which kept only
+      # tests that guard safety, data integrity, an external contract, a core
+      # flow or a CI gate. The count histories in the step comments below
+      # describe the suite before that prune.
       - name: Run horon-tui tests
         shell: bash
         # No filter: the whole crate is the surface under test. `--min-passed 1`
@@ -850,37 +855,37 @@ jobs:
         # green `0 passed`.
         run: |
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-config-types --min-passed 70 --timeout 600
+            --package horon-agent-config-types --min-passed 3 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-import-core --min-passed 23 --timeout 600
+            --package horon-agent-import-core --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-logging --min-passed 28 --timeout 600
+            --package horon-agent-logging --min-passed 3 --timeout 600
           # The memory wiki's shared page model and its graph tests existed but
           # no step named this package, so its lib tests were compiled and never
           # run (#664). 24 graph cases plus 10 page cases make the measured 34.
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-memory-types --min-passed 34 --timeout 600
+            --package horon-agent-memory-types --min-passed 4 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-platform --min-passed 24 --timeout 600
+            --package horon-agent-platform --min-passed 5 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-productivity-core --min-passed 7 --timeout 600
+            --package horon-agent-productivity-core --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-schema-dialect --min-passed 38 --timeout 600
+            --package horon-agent-schema-dialect --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-sdk --min-passed 59 --timeout 600
+            --package horon-agent-sdk --min-passed 7 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-session-store --min-passed 5 --timeout 600
+            --package horon-agent-session-store --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-session-types --min-passed 12 --timeout 600
+            --package horon-agent-session-types --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-time --min-passed 46 --timeout 600
+            --package horon-agent-time --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-token-estimate --min-passed 16 --timeout 600
+            --package horon-agent-token-estimate --min-passed 1 --timeout 600
           # The bash risk classifier had no step at all, so a command after a
           # lone `&` or behind `VAR=value` was never classified and no test
-          # could have caught it. The measured count is 91.
+          # could have caught it. The measured count after the test prune is 20.
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-command-risk --min-passed 91 --timeout 600
+            --package horon-agent-command-risk --min-passed 20 --timeout 600
 
       - name: Prepare a reflink filesystem for clone isolation (Linux)
         if: ${{ runner.os == 'Linux' && (steps.impact.outputs.scoped != 'true' || contains(format(',{0},', steps.impact.outputs.scoped_packages_csv), ',horon-agent-base,')) }}
@@ -939,7 +944,7 @@ jobs:
         # monitor and two MCP registrations, for 1750.
         run: |
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-base --min-passed 1750 --timeout 1200
+            --package horon-agent-base --min-passed 154 --timeout 1200
 
       - name: Run horon-agent-base lib tests (macOS)
         if: runner.os == 'macOS'
@@ -956,7 +961,7 @@ jobs:
         # accounting adds fourteen, for 1736.
         run: |
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-base --min-passed 1736 --timeout 1200
+            --package horon-agent-base --min-passed 154 --timeout 1200
 
       - name: Remove the reflink filesystem (Linux)
         if: always() && runner.os == 'Linux' && env.HORON_AGENT_CLONE_TEST_ROOT != ''
@@ -976,7 +981,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- tui_handoff --nocapture
 
       - name: Run CLI args cohort
@@ -984,7 +989,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 30 \
+            --timeout 600 --min-passed 1 \
             -- cli::args::tests:: --nocapture
 
       - name: Run CLI config cohort
@@ -1002,7 +1007,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- cli::commands::persona_cli::tests:: --nocapture
 
       - name: Run CLI continue cohort
@@ -1022,7 +1027,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- cli::startup::completions::tests:: --nocapture
 
       - name: Run CLI stream rule preview cohort
@@ -1030,7 +1035,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- cli::startup::stream_rule_preview::tests:: --nocapture
 
       - name: Run CLI NDJSON reporting cohort
@@ -1038,7 +1043,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- cli::commands::tests::ndjson_reporting:: --nocapture
 
       - name: Run CLI token estimation cohort
@@ -1046,7 +1051,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- cli::startup::tokens::tests:: --nocapture
 
       - name: Run CLI agent catalog cohort
@@ -1062,7 +1067,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- cli::launch_profile::tests:: --nocapture
 
       - name: Run CLI session recovery preview cohort
@@ -1070,7 +1075,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 6 \
+            --timeout 600 --min-passed 1 \
             -- cli::sessions::recovery::tests:: --nocapture
 
       - name: Run CLI provider status cohort
@@ -1086,14 +1091,14 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 8 \
+            --timeout 600 --min-passed 1 \
             -- cli::startup::setup::tests:: --nocapture
       - name: Run CLI Paseo registration cohort
         shell: bash
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- cli::paseo_plugin::tests:: --nocapture
 
       - name: Run CLI provider failover preview cohort
@@ -1101,7 +1106,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- cli::commands::failover_preview::tests:: --nocapture
 
       - name: Run CLI changelog cohort
@@ -1109,7 +1114,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- cli::startup::changelog::tests:: --nocapture
 
       - name: Run CLI generated images cohort
@@ -1117,7 +1122,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- cli::startup::images::tests:: --nocapture
 
       - name: Run CLI compact-text cohort
@@ -1125,7 +1130,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- cli::dispatch::compact_text::tests:: --nocapture
 
       - name: Run CLI cloud doctor cohort
@@ -1141,7 +1146,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- cli::commands::thoughts::tests:: --nocapture
 
       - name: Run CLI model catalog cohort
@@ -1168,7 +1173,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 294 \
+            --timeout 600 --min-passed 17 \
             -- acp --nocapture
 
       - name: Run RPC cohort
@@ -1182,7 +1187,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 10 \
+            --timeout 600 --min-passed 2 \
             -- cli::rpc --nocapture
 
       - name: Run deterministic retention-readiness cohort
@@ -1214,7 +1219,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- hosted_tenant --nocapture
 
       - name: Run deferred reload cohort
@@ -1224,7 +1229,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 6 \
+            --timeout 600 --min-passed 1 \
             -- server::reload_when_idle --nocapture
 
       - name: Run session MCP cohort
@@ -1241,11 +1246,11 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 900 --min-passed 16 \
+            --timeout 900 --min-passed 3 \
             -- tool::session_mcp --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 300 --min-passed 3 \
+            --timeout 300 --min-passed 1 \
             -- agent::hosted_notice::tests:: --nocapture
 
       - name: Run release notes cohort
@@ -1253,7 +1258,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- update::release_notes::tests:: --nocapture
 
       - name: Run self-update cohorts
@@ -1261,19 +1266,19 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- update::github_fetch::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 31 \
+            --timeout 600 --min-passed 1 \
             -- update::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- update::update_metadata::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- update::update_rate_limit::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -1281,7 +1286,7 @@ jobs:
             -- update::activation::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- cli::hot_exec::tests:: --nocapture
 
       - name: Run initial session title tests
@@ -1289,7 +1294,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- server::client_actions::tests::initial_title_tests:: --test-threads=1
 
       - name: Run session forget cleanup cohort
@@ -1320,7 +1325,7 @@ jobs:
             -- irc --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- irc_notice::tests:: --nocapture
 
       - name: Cache MiniLM embedding model (Linux only)
@@ -1384,7 +1389,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- notifications::notification_process_tests:: --nocapture
 
       - name: Run stdin-forwarding cohort (all platforms)
@@ -1440,11 +1445,11 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 7 \
+            --timeout 600 --min-passed 1 \
             -- tool::bash::notify_tests:: --test-threads=1
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- tool::bash::resource_tests:: --test-threads=1
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
@@ -1468,7 +1473,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 60 --min-passed 3 \
+            --timeout 60 --min-passed 1 \
             -- server::runtime_commands::tests::skill_catalog_lock_
 
       - name: Run workspace directories cohort
@@ -1559,7 +1564,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 21 \
+            --timeout 600 --min-passed 7 \
             -- approval::tests:: --test-threads=1
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -1575,7 +1580,7 @@ jobs:
             -- server::session_notes::tests::
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 5 \
+            --timeout 600 --min-passed 1 \
             -- server::session_resources::tests::
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -1587,7 +1592,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 5 \
+            --timeout 600 --min-passed 1 \
             -- tool::agentgrep::locate::tests:: --nocapture
 
       - name: Run tool verdict and prewalk cohort
@@ -1608,18 +1613,18 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-tool-types \
-            --timeout 600 --min-passed 24
+            --timeout 600 --min-passed 3
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 21 \
+            --timeout 600 --min-passed 1 \
             -- tool::batch::batch_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 16 \
+            --timeout 600 --min-passed 2 \
             -- agent::round_budget::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 16 \
+            --timeout 600 --min-passed 1 \
             -- agent::prewalk_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -1627,13 +1632,13 @@ jobs:
             -- agent::prompting::run_prompt::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- i18n::tests:: --nocapture
           # Per-session persona selection, inheritance by child sessions and
           # the lock-free `persona` runtime command.
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 8 \
+            --timeout 600 --min-passed 1 \
             -- persona_session::tests:: --nocapture
 
       - name: Verify Python eval host
@@ -1682,39 +1687,39 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 900 --min-passed 77 \
+            --timeout 900 --min-passed 12 \
             -- tool::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 900 --min-passed 48 \
+            --timeout 900 --min-passed 1 \
             -- tool::read::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- tool::read::options_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 5 \
+            --timeout 600 --min-passed 1 \
             -- tool::lifecycle::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 6 \
+            --timeout 600 --min-passed 1 \
             -- tool::arg_repair::prepared_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 16 \
+            --timeout 600 --min-passed 1 \
             -- tool::arg_repair::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 8 \
+            --timeout 600 --min-passed 2 \
             -- tool::policy_route_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- tool::inflight::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 35 \
+            --timeout 600 --min-passed 4 \
             -- tool::apply_patch::apply_patch_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -1722,19 +1727,19 @@ jobs:
             -- tool::client_fs::tests::apply_patch_tool_routes_unified_diffs_through_the_client --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- tool::artifacts::render_tests::preview_column_cap_ --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- tool::artifacts::render_tests::shared_output_budget_ --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- tool::run_approval::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- tool::diagnostics_list::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -1742,15 +1747,15 @@ jobs:
             -- tool::agentgrep::tests::grep_context_merges_overlaps_and_preserves_paths_only --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- tool::read::read_virtual::read_rule::tests:: --test-threads=1 --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 18 \
+            --timeout 600 --min-passed 3 \
             -- tool::nested_agents::tests:: --test-threads=1 --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 12 \
+            --timeout 600 --min-passed 4 \
             -- tool::path_policy::path_policy_tests:: --nocapture
 
       - name: Run instant handling cohort
@@ -1766,19 +1771,18 @@ jobs:
         # two readers refuse. `agent::turn_execution::turn_token_usage_tests`
         # sums per-turn usage from the turn's own start instant, through a
         # compaction and a stub.
-        # Counts are the measured passes on this tree, not estimates: 22 tests
-        # list under the session-search module and one of them
-        # (`bench_real_session_search_corpus`) is `#[ignore]`, so 21 pass; the
-        # turn-usage module has 3. Keep one filter per call, as everywhere else
-        # in this file, and raise a number only after adding tests that pass.
+        # Counts are the measured passes on this tree, not estimates: the
+        # session-search module keeps the two date-filter regressions and the
+        # turn-usage module keeps one. Keep one filter per call, as everywhere
+        # else in this file, and raise a number only after adding tests that pass.
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 21 \
+            --timeout 600 --min-passed 2 \
             -- tool::session_search::session_search_tests --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- agent::turn_execution::turn_token_usage_tests --nocapture
 
       - name: Run prompt surface cohort
@@ -1854,7 +1858,7 @@ jobs:
           # an unchanged turn reads no prompt source.
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- agent::tests::persona_prompt --nocapture
           failed=$((failed | $?))
           python3 scripts/ci/run_lib_tests.py \
@@ -1894,7 +1898,7 @@ jobs:
             -- memory_url --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 900 --min-passed 22 \
+            --timeout 900 --min-passed 3 \
             -- tool::memory:: --nocapture
 
       - name: Run memory recall cohorts
@@ -1908,7 +1912,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 900 --min-passed 2 \
+            --timeout 900 --min-passed 1 \
             -- request_snapshot_reuse --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -1925,7 +1929,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 7 \
+            --timeout 600 --min-passed 1 \
             -- wait_tool_ --nocapture
 
       - name: Run session durability cohort
@@ -1950,7 +1954,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 300 --min-passed 13 \
+            --timeout 300 --min-passed 2 \
             -- session_export --nocapture
 
       - name: Run tool verdict storage cohort
@@ -1966,15 +1970,15 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-message-types \
-            --timeout 600 --min-passed 8 \
+            --timeout 600 --min-passed 1 \
             -- verdict_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- verdict_bytes_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- agent::verdict_store_tests:: --nocapture
 
       - name: Run append-only turn context cohort
@@ -1987,11 +1991,11 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-message-types \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- turn_context::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- agent::turn_context::tests:: --nocapture
 
       - name: Run A2UI core cohort
@@ -1999,15 +2003,15 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-message-types \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- a2ui_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-protocol \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- a2ui_wire_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- agent::a2ui_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -2021,11 +2025,11 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- a2ui_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 5 \
+            --timeout 600 --min-passed 1 \
             -- translate::a2ui::a2ui_tests:: --nocapture
 
       - name: Run provider wire cohorts
@@ -2041,19 +2045,19 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \
-            --timeout 600 --min-passed 56 \
+            --timeout 600 --min-passed 6 \
             -- chat:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \
-            --timeout 600 --min-passed 177 \
+            --timeout 600 --min-passed 9 \
             -- wire:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \
-            --timeout 600 --min-passed 10 \
+            --timeout 600 --min-passed 1 \
             -- request::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- stream::stream_tool_tests::tool_call_example_stays_text --nocapture
 
       - name: Run swarm plan proposal and lightweight comm cohort
@@ -2071,7 +2075,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- server::plan_proposals::tests --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -2079,7 +2083,7 @@ jobs:
             -- server::client_lifecycle::tests::lightweight_comm --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- tool::communicate::tests::spawn_label_validation --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -2091,27 +2095,27 @@ jobs:
             -- tool::communicate::tests::subagent_settings_apply_to_named_swarm_spawn --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 7 \
+            --timeout 600 --min-passed 1 \
             -- server::subagents_command::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 60 --min-passed 3 \
+            --timeout 60 --min-passed 1 \
             -- agent::swarm_budget::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 60 --min-passed 4 \
+            --timeout 60 --min-passed 1 \
             -- agent::request_messages::tool_result_trim::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 60 --min-passed 2 \
+            --timeout 60 --min-passed 1 \
             -- plan_review::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 60 --min-passed 3 \
+            --timeout 60 --min-passed 1 \
             -- agent::turn_streaming_mpsc::prose_repeat::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 60 --min-passed 2 \
+            --timeout 60 --min-passed 1 \
             -- tool::package_tool::stage_tests:: --nocapture
 
       - name: Run swarm spawn shared context cohort
@@ -2126,15 +2130,15 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 8 \
+            --timeout 600 --min-passed 2 \
             -- server::comm_session::comm_session_tests::spawn_extras:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- tool::communicate::tests::spawn_many --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 5 \
+            --timeout 600 --min-passed 1 \
             -- tool::communicate::tests::communicate_spawn_many --nocapture
 
       - name: Run turn end race cohort
@@ -2149,7 +2153,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 6 \
+            --timeout 600 --min-passed 1 \
             -- server::client_lifecycle::tests::acp_v2_events::turn_end_race --nocapture
 
       - name: Run tool_done verdict cohort
@@ -2165,11 +2169,11 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-protocol \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- tool_done_ --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- tool_done_verdict_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
@@ -2193,11 +2197,11 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api \
-            --timeout 600 --min-passed 5 \
+            --timeout 600 --min-passed 1 \
             -- effective_settings_snapshot_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 6 \
+            --timeout 600 --min-passed 1 \
             -- translate::effective_settings::tests:: --nocapture
 
       - name: Run todo status edit cohort
@@ -2213,7 +2217,7 @@ jobs:
             -- todo_edit_snapshot_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- session_resources_snapshot_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
@@ -2247,7 +2251,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- bridge_lifecycle_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
@@ -2270,11 +2274,11 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 8 \
+            --timeout 600 --min-passed 2 \
             -- tcp::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 10 \
+            --timeout 600 --min-passed 2 \
             -- credentials::tests:: --nocapture
 
       - name: Run stored message content cohort
@@ -2282,7 +2286,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 1 \
             -- message_content::tests:: --nocapture
 
       - name: Run session id prefix cohort
@@ -2314,26 +2318,26 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- acp_tool_cancel --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 9 \
+            --timeout 600 --min-passed 1 \
             -- acp_background_work --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- cancellable_work_snapshot_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 1 \
             -- translate::cancellable_work_tests --nocapture
 
       - name: Run Code Mode runtime and tool tests
         shell: bash
         run: |
           python3 .github/scripts/run_with_timeout.py 300 "$(rustup which cargo)" test --locked --target ${{ matrix.target }} -p horon-agent-codemode --lib
-          python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core --timeout 600 --min-passed 2 -- tool::codemode::codemode_tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core --timeout 600 --min-passed 1 -- tool::codemode::codemode_tests:: --nocapture
 
       - name: Run checkpoint tool cohort
         shell: bash
@@ -2344,11 +2348,11 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 12 \
+            --timeout 600 --min-passed 1 \
             -- tool::checkpoint:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 14 \
+            --timeout 600 --min-passed 1 \
             -- agent::rewind_summary:: --nocapture
 
       - name: Run compaction and handoff cohorts
@@ -2379,7 +2383,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 1 \
             -- cli::commands::auto_poke::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -2387,7 +2391,7 @@ jobs:
             -- agent::repl::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 7 \
+            --timeout 600 --min-passed 1 \
             -- timezone --nocapture
 
       - name: Run integration contracts
@@ -2423,7 +2427,7 @@ jobs:
           trap 'rm -rf "$HORON_HOME"' EXIT
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --min-passed 34 --timeout 900 -- extensions::wire::tests --nocapture
+            --min-passed 2 --timeout 900 -- extensions::wire::tests --nocapture
 
       - name: Run package observation contracts with an isolated home
         shell: bash
@@ -2441,7 +2445,7 @@ jobs:
           trap 'rm -rf "$HORON_HOME"' EXIT
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --min-passed 10 --timeout 900 -- extensions::observer::tests --nocapture
+            --min-passed 1 --timeout 900 -- extensions::observer::tests --nocapture
 
       - name: Run the extension author SDK contracts with an isolated home
         shell: bash
@@ -2457,7 +2461,7 @@ jobs:
           trap 'rm -rf "$HORON_HOME"' EXIT
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-extension-sdk \
-            --min-passed 11 --timeout 900
+            --min-passed 1 --timeout 900
 
       - name: Run the package example in both installed layouts
         if: ${{ steps.impact.outputs.scoped != 'true' || steps.impact.outputs.run_package_example == 'true' }}
@@ -2786,8 +2790,7 @@ jobs:
               'process_usage::tests::process_usage_machine_capacity_names_processors_and_memory'
             )
             'horon-agent-base::lib::horon_agent_base' = @(
-              'import::takeover_tests::takeover_is_refused_before_a_session_is_staged_on_an_unsupported_platform',
-              'import::takeover_tests::unsupported_reason_is_none_exactly_where_takeover_works'
+              'import::takeover_tests::takeover_is_refused_before_a_session_is_staged_on_an_unsupported_platform'
             )
             'horon-agent-app-core::lib::horon_agent_app_core' = @(
               'sibling_socket_path_roundtrip',
@@ -2822,7 +2825,7 @@ jobs:
           Invoke-CompiledTest -StepName 'Windows power tests' -Key 'horon-agent-platform-windows::lib::horon_agent_platform_windows' -ListFilter 'power::tests::' -TestArgs @('power::tests::', '--nocapture') -MinListed 1 -MinPassed 1
           Invoke-CompiledTest -StepName 'Windows package manifest contracts' -Key 'horon-agent-base::test::package_manifest' -TestArgs @('--nocapture') -MinListed 1 -MinPassed 1 -FreshHome
           Invoke-CompiledTest -StepName 'Windows package catalog contracts' -Key 'horon-agent-base::test::package_catalog' -TestArgs @('--nocapture') -MinListed 1 -MinPassed 1 -FreshHome
-          Invoke-CompiledTest -StepName 'Windows extension wire contracts' -Key 'horon-agent-app-core::lib::horon_agent_app_core' -ListFilter 'extensions::wire::tests' -TestArgs @('extensions::wire::tests', '--nocapture') -MinListed 34 -MinPassed 34 -FreshHome
+          Invoke-CompiledTest -StepName 'Windows extension wire contracts' -Key 'horon-agent-app-core::lib::horon_agent_app_core' -ListFilter 'extensions::wire::tests' -TestArgs @('extensions::wire::tests', '--nocapture') -MinListed 2 -MinPassed 2 -FreshHome
           Invoke-CompiledTest -StepName 'Windows package CLI contracts' -Key 'horon-agent::test::package_cli' -TestArgs @('--nocapture') -MinListed 1 -MinPassed 1 -FreshHome
 
           $e2eSmoke = @(

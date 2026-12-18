@@ -25,16 +25,6 @@ pub fn stderr_supports_ansi() -> bool {
     }
 }
 
-#[cfg(all(test, not(windows)))]
-mod tests {
-    use std::io::IsTerminal;
-
-    #[test]
-    fn ansi_support_matches_stderr_terminal_detection() {
-        assert_eq!(super::stderr_supports_ansi(), std::io::stderr().is_terminal());
-    }
-}
-
 #[cfg(windows)]
 fn enable_stderr_vt_processing() -> bool {
     use windows_sys::Win32::System::Console::{

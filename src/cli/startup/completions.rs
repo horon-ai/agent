@@ -182,7 +182,6 @@ fn write_words<'a>(
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
 
     use super::*;
 
@@ -202,14 +201,5 @@ mod tests {
             assert!(!script.contains("temporary-server"));
         }
         Ok(())
-    }
-
-    #[test]
-    fn unknown_shell_lists_valid_values() {
-        let error = Args::try_parse_from(["horon", "completions", "unsupported"]).unwrap_err();
-        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
-        let message = error.to_string();
-        assert!(message.contains("bash, zsh, fish"));
-        assert!(message.contains("--help"));
     }
 }

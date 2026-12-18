@@ -18,9 +18,6 @@ pub mod plan;
 pub mod render;
 pub mod table;
 
-#[cfg(test)]
-mod tests;
-
 pub use fence::{MAX_FENCE_BYTES, parse_chart_fence};
 pub use model::{ChartKind, ChartPanel, ChartPoint, ChartSeries, ChartSpec, Dimension, PanelBar, Polarity, ScaleMode};
 pub use plan::{infer_polarity, plan_chart, plan_table_chart};

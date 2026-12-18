@@ -52,15 +52,6 @@ pub(crate) struct Index {
     by_id: HashMap<EventId, usize>,
 }
 impl Index {
-    #[cfg(test)]
-    pub(crate) fn from_rows(rows: Vec<Location>) -> Self {
-        let mut by_id = HashMap::with_capacity(rows.len());
-        for (ordinal, row) in rows.iter().enumerate() {
-            by_id.entry(row.id.clone()).or_insert(ordinal);
-        }
-        Self { rows, by_id }
-    }
-
     pub fn from_events(events: &[EventEnvelope]) -> Result<Self, StoreError> {
         let mut index = Self {
             rows: Vec::with_capacity(events.len()),

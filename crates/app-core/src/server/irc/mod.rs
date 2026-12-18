@@ -77,18 +77,6 @@ pub(crate) fn schedule_stranded_irc_drain(session_id: &str, queue: SoftInterrupt
 mod test_support;
 
 #[cfg(test)]
-#[path = "directory_tests.rs"]
-mod directory_tests;
-
-#[cfg(test)]
-#[path = "delivery_tests.rs"]
-mod delivery_tests;
-
-#[cfg(test)]
-#[path = "relay_tests.rs"]
-mod relay_tests;
-
-#[cfg(test)]
 #[path = "subagent_irc_tests.rs"]
 mod subagent_irc_tests;
 

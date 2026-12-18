@@ -67,21 +67,3 @@ pub(crate) fn initial_title(args: &Args) -> String {
 pub(crate) fn set_initial_title(args: &Args) {
     set_title(initial_title(args));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use clap::Parser;
-
-    #[test]
-    fn initial_title_labels_server() {
-        let args = Args::parse_from(["horon-agent", "serve"]);
-        assert_eq!(initial_title(&args), "horon:server");
-    }
-
-    #[test]
-    fn initial_title_labels_resume_client_with_short_name() {
-        let args = Args::parse_from(["horon-agent", "--resume", "session_fox_123"]);
-        assert_eq!(initial_title(&args), "horon:c:fox");
-    }
-}

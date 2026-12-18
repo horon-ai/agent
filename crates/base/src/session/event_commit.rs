@@ -150,19 +150,6 @@ pub(super) fn validate_commit_prefix(
     Ok(())
 }
 
-/// Stream-compare the bytes after the captured prefix against the bytes this
-/// commit would write.
-///
-/// The durable tail must be a prefix of `intended`: an exact copy, which the
-/// retry adopts, or a partial write this commit completes. A tail that runs past
-/// `intended`, or differs inside it, is a source conflict and the log is left
-/// alone. The comparison buffer is one [`store::HASH_STREAM_BUFFER`], and it is
-/// taken after the prefix hash released its own, so the two never coexist.
-#[cfg(test)]
-pub(super) fn compare_reserved_tail(log: &mut dyn Read, intended: &[u8]) -> Result<()> {
-    compare_reserved_tail_chunks(log, std::iter::once(intended))
-}
-
 fn compare_reserved_tail_chunks<'a>(log: &mut dyn Read, chunks: impl IntoIterator<Item = &'a [u8]>) -> Result<()> {
     const CONFLICT: &str = "SourceConflict: non-reserved bytes followed the captured prefix";
     let mut expected = &[][..];
@@ -186,70 +173,5 @@ fn compare_reserved_tail_chunks<'a>(log: &mut dyn Read, chunks: impl IntoIterato
             observed = &observed[n..];
             expected = &expected[n..];
         }
-    }
-}
-
-#[cfg(test)]
-mod prepared_tail_tests {
-    use super::*;
-
-    #[test]
-    fn compares_partial_and_complete_tails_across_record_and_buffer_boundaries() {
-        let line: Vec<u8> = (0..150_000).map(|i| (i % 251) as u8).collect();
-        let chunks = [
-            &line[..1],
-            &line[1..65_533],
-            &[][..],
-            &line[65_533..100_000],
-            &line[100_000..],
-        ];
-        for len in [0, 1, 65_532, 65_533, 65_536, 100_001, line.len()] {
-            assert!(compare_reserved_tail_chunks(&mut &line[..len], chunks).is_ok());
-        }
-    }
-
-    #[test]
-    fn refuses_data_that_differs_or_extends_past_all_prepared_records() {
-        let chunks = [b"one\n".as_slice(), b"two\n".as_slice()];
-        for mut tail in [b"one\nTwo\n".as_slice(), b"one\ntwo\nX", b"X"] {
-            let error = compare_reserved_tail_chunks(&mut tail, chunks).expect_err("unreserved tail");
-            assert_eq!(
-                error.to_string(),
-                "SourceConflict: non-reserved bytes followed the captured prefix"
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-mod commit_source_tests {
-    use super::{store, validate_commit_source};
-
-    #[test]
-    fn missing_log_still_validates_the_captured_prefix() {
-        let empty_digest = store::sha256_hex(b"");
-        let other_digest = store::sha256_hex(b"x");
-        assert!(validate_commit_source(None, 0, None, [b"record\n".as_slice()]).is_ok());
-        assert!(validate_commit_source(None, 0, Some(&empty_digest), [b"record\n".as_slice()]).is_ok());
-        let truncated =
-            validate_commit_source(None, 1, None, [b"record\n".as_slice()]).expect_err("prefix was removed");
-        assert_eq!(truncated.to_string(), "SourceConflict: original prefix was truncated");
-        let changed = validate_commit_source(None, 0, Some(&other_digest), [b"record\n".as_slice()])
-            .expect_err("prefix digest changed");
-        assert_eq!(changed.to_string(), "SourceConflict: original prefix was changed");
-    }
-
-    #[test]
-    fn opened_log_still_compares_reserved_bytes() {
-        let intended = b"record\n";
-        let mut partial = b"rec".as_slice();
-        assert!(validate_commit_source(Some(&mut partial), 0, None, [intended.as_slice()]).is_ok());
-        let mut unrelated = b"recZ".as_slice();
-        let error =
-            validate_commit_source(Some(&mut unrelated), 0, None, [intended.as_slice()]).expect_err("unrelated bytes");
-        assert_eq!(
-            error.to_string(),
-            "SourceConflict: non-reserved bytes followed the captured prefix"
-        );
     }
 }

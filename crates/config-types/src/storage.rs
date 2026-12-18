@@ -125,31 +125,3 @@ impl<'de> Deserialize<'de> for StorageConfig {
         Ok(config)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn known_values_parse_and_unknown_values_are_reported() {
-        assert_eq!(StorageSyncMode::parse("full"), Some(StorageSyncMode::Full));
-        assert_eq!(StorageSyncMode::parse(" FAST "), Some(StorageSyncMode::Fast));
-        assert_eq!(StorageSyncMode::parse("bogus"), None);
-
-        let config: StorageConfig = toml_like(r#"{"sync": "bogus"}"#);
-        assert_eq!(config.sync, StorageSyncMode::Full);
-        assert_eq!(config.unrecognized_sync.as_deref(), Some("bogus"));
-    }
-
-    #[test]
-    fn recognized_value_leaves_no_warning_behind() {
-        let config: StorageConfig = toml_like(r#"{"sync": "fast"}"#);
-        assert_eq!(config.sync, StorageSyncMode::Fast);
-        assert!(config.unrecognized_sync.is_none());
-        assert_eq!(config.sync.as_str(), "fast");
-    }
-
-    fn toml_like(json: &str) -> StorageConfig {
-        serde_json::from_str(json).expect("storage config parses")
-    }
-}

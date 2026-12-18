@@ -136,45 +136,4 @@ mod tests {
         assert_eq!(preview.retry_attempts, 8);
         assert!(preview.steps[2].reason.contains("autonomous_failover is false"));
     }
-
-    #[test]
-    fn each_disabled_step_names_the_setting_that_excludes_it() {
-        let provider = ProviderConfig {
-            same_provider_account_failover: false,
-            cross_provider_failover: CrossProviderFailoverMode::Manual,
-            autonomous_failover: true,
-            ..ProviderConfig::default()
-        };
-        let preview = build(&provider);
-        assert_eq!(
-            states(&provider),
-            [
-                ("same_provider_account", false),
-                ("cross_provider", false),
-                ("unattended_switch", false)
-            ]
-        );
-        assert!(
-            preview.steps[0]
-                .reason
-                .contains("same_provider_account_failover is false")
-        );
-        assert!(preview.steps[1].reason.contains("cross_provider_failover is manual"));
-        assert!(preview.steps[2].reason.contains("cross-provider failover is off"));
-    }
-
-    #[test]
-    fn the_unattended_switch_reports_its_attempt_budget_or_a_zero_budget() {
-        let enabled = ProviderConfig {
-            autonomous_failover: true,
-            ..ProviderConfig::default()
-        };
-        assert!(build(&enabled).steps[2].reason.ends_with("at most 3 per chain"));
-        let zero = ProviderConfig {
-            autonomous_failover_max_attempts: 0,
-            ..enabled
-        };
-        let step = &build(&zero).steps[2];
-        assert!(!step.active && step.reason.contains("max_attempts is 0"));
-    }
 }

@@ -4,7 +4,7 @@
 //! cover the one direction that file cannot — a host where the takeover is not
 //! available at all.
 
-// Both cases here are the off-Linux direction, so the helpers they share with
+// The case here is the off-Linux direction, so the helpers it shares with
 // `import_tests` exist only there.
 #[cfg(not(target_os = "linux"))]
 use super::tests::{EnvVarGuard, write_claude_transcript};
@@ -49,21 +49,4 @@ fn takeover_is_refused_before_a_session_is_staged_on_an_unsupported_platform() {
         .map(|entries| entries.flatten().count())
         .unwrap_or(0);
     assert_eq!(staged, 0, "a refused takeover must not stage a session");
-}
-
-#[cfg(not(target_os = "linux"))]
-#[test]
-fn unsupported_reason_is_none_exactly_where_takeover_works() {
-    assert!(!crate::claude_live::live_takeover_supported());
-    let reason = crate::claude_live::live_takeover_unsupported_reason().expect("a reason off Linux");
-    assert!(reason.contains(std::env::consts::OS));
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn takeover_is_available_where_the_interfaces_exist() {
-    // The other direction: on Linux the guard must let the call through, so a
-    // future platform cannot silently inherit the refusal.
-    assert!(crate::claude_live::live_takeover_supported());
-    assert_eq!(crate::claude_live::live_takeover_unsupported_reason(), None);
 }

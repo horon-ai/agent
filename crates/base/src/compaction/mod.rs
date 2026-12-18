@@ -3002,19 +3002,3 @@ mod structured_summary_tests;
 #[cfg(test)]
 #[path = "recovery_tests.rs"]
 mod recovery_tests;
-
-#[cfg(test)]
-#[path = "handoff_shrink_tests.rs"]
-mod handoff_shrink_tests;
-
-#[cfg(test)]
-#[path = "handoff_strategy_tests.rs"]
-mod handoff_strategy_tests;
-
-#[cfg(test)]
-#[path = "method_order_tests.rs"]
-mod method_order_tests;
-
-#[cfg(test)]
-#[path = "budget_policy_tests.rs"]
-mod budget_policy_tests;

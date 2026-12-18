@@ -54,12 +54,6 @@ impl MockProvider {
         }
     }
 
-    pub fn with_routes(routes: Vec<ModelRoute>) -> Self {
-        let mut provider = Self::new();
-        provider.routes = routes;
-        provider
-    }
-
     /// Queue a response (sequence of StreamEvents) to be returned on next complete() call
     pub fn queue_response(&self, events: Vec<StreamEvent>) {
         self.queue_stream(events.into_iter().map(Ok).collect());
@@ -67,18 +61,6 @@ impl MockProvider {
 
     pub fn queue_stream(&self, events: Vec<Result<StreamEvent>>) {
         self.responses.lock().unwrap().push_back(events);
-    }
-
-    pub fn queue_error(&self, error: anyhow::Error) {
-        self.errors.lock().unwrap().push_back(error);
-    }
-
-    pub fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
-    }
-
-    pub fn applied_routes(&self) -> Vec<RouteSelection> {
-        self.applied_routes.lock().unwrap().clone()
     }
 }
 

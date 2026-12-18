@@ -217,12 +217,6 @@ impl Voice {
         Self::with_cell(std::cell::OnceCell::new())
     }
 
-    /// A voice state over a capability already decided.
-    #[cfg(test)]
-    pub(crate) fn with_capability(capability: Capability) -> Self {
-        Self::with_cell(std::cell::OnceCell::from(capability))
-    }
-
     fn with_cell(capability: std::cell::OnceCell<Capability>) -> Self {
         let (sender, events) = mpsc::channel();
         Self {

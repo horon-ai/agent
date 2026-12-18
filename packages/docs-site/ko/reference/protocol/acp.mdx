@@ -383,6 +383,6 @@ ACP_TCK_REQUIRE_PASS=<요구사항 id,...> bash scripts/test/acp_tck.sh
 cargo test --locked -p horon-agent --test acp_tck -- --ignored --nocapture
 ```
 
-`cargo test --locked -p horon-agent --test acp_conformance`는 `tests/acp_conformance.rs`의 시험 열한 개를 돌린다. 셋은 v2 스키마가 정한 프레임 수준 `id` 규칙을 확인한다. `Error` 응답은 `null`을 담을 수 있지만 `Result` 응답과 요청은 담을 수 없다. 넷은 `replay_complete`를 고정한다. cursor를 담은 재개가 끝난 턴 뒤에 보내는 업데이트 하나, 빈 기록이 보내는 업데이트 하나, cursor를 빼거나 쓸 수 없는 값을 보냈을 때 오지 않는다는 점이다. 넷은 `systemPrompt`를 고정한다. `null`은 v1과 v2에서 세션을 만들고, 그 밖의 값은 두 버전의 모든 생명주기 메서드에서 거절한다. v2 실행은 각자 데몬을 띄우고 모든 프레임을 `tests/fixtures/acp/schema-v2.0.0-alpha.16.json`으로 검증한다.
+`cargo test --locked -p horon-agent --test acp_conformance`는 `tests/acp_conformance.rs`의 시험 열 개를 돌린다. 둘은 v2 스키마가 정한 프레임 수준 `id` 규칙을 확인한다. `Result` 응답과 요청은 `null`을 담을 수 없다. `Error` 응답이 담을 수 있는 `null`은 `tests/acp_stdio_v2.rs`가 에이전트의 실제 응답으로 확인한다. 넷은 `replay_complete`를 고정한다. cursor를 담은 재개가 끝난 턴 뒤에 보내는 업데이트 하나, 빈 기록이 보내는 업데이트 하나, cursor를 빼거나 쓸 수 없는 값을 보냈을 때 오지 않는다는 점이다. 넷은 `systemPrompt`를 고정한다. `null`은 v1과 v2에서 세션을 만들고, 그 밖의 값은 두 버전의 모든 생명주기 메서드에서 거절한다. v2 실행은 각자 데몬을 띄우고 모든 프레임을 `tests/fixtures/acp/schema-v2.0.0-alpha.16.json`으로 검증한다.
 
 세션 생명주기와 인증은 `tests/acp_lifecycle.rs`가, 테스트 지원 코드는 `tests/acp_infra.rs`가 다룬다. 공식 스키마 사본과 출처는 `tests/fixtures/acp/README.md`에 있다.

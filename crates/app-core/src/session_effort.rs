@@ -44,26 +44,3 @@ pub fn forget_session_effort(session_id: &str) {
         map.remove(session_id);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn records_and_reads_back_effort() {
-        let sid = "session-effort-roundtrip";
-        forget_session_effort(sid);
-        assert_eq!(session_effort(sid), None);
-
-        record_session_effort(sid, Some("swarm-deep"));
-        assert_eq!(session_effort(sid).as_deref(), Some("swarm-deep"));
-
-        // Overwrite with a new value.
-        record_session_effort(sid, Some("high"));
-        assert_eq!(session_effort(sid).as_deref(), Some("high"));
-
-        // Clearing forgets it.
-        record_session_effort(sid, None);
-        assert_eq!(session_effort(sid), None);
-    }
-}

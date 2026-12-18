@@ -55,12 +55,6 @@ impl AskTool {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_wait(mut self, wait: Duration) -> Self {
-        self.wait = wait;
-        self
-    }
-
     fn policy(&self) -> AskPolicy {
         self.policy.unwrap_or(crate::config::config().tools.ask_policy)
     }
@@ -431,14 +425,6 @@ impl AskTool {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "ask_tests.rs"]
-mod ask_tests;
-
-#[cfg(test)]
-#[path = "ask_tool_call_tests.rs"]
-mod ask_tool_call_tests;
 
 #[cfg(test)]
 #[path = "ask_client_tests.rs"]

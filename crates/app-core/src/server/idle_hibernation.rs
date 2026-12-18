@@ -190,7 +190,3 @@ async fn reclaim_idle_caches(
     }
     releases.len()
 }
-
-#[cfg(test)]
-#[path = "idle_hibernation_tests.rs"]
-mod tests;

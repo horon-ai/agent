@@ -80,11 +80,6 @@ thread_local! {
 }
 
 #[cfg(test)]
-pub(super) fn parses_for_tests() -> u64 {
-    PARSES.with(std::cell::Cell::get)
-}
-
-#[cfg(test)]
 pub(super) fn clear_cache_for_tests() {
     cache().clear();
 }

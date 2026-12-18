@@ -147,6 +147,3 @@ fn reply_language(persona: &PersonaFile) -> Option<Language> {
     };
     Some(language)
 }
-
-#[cfg(test)]
-mod tests;

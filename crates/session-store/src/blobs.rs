@@ -250,9 +250,4 @@ pub(crate) mod observation {
     pub(crate) fn note(point: IoPoint, mode: SyncMode) {
         OBSERVED.with(|log| log.borrow_mut().push((point, mode)));
     }
-
-    /// Take the boundaries observed on this thread since the last call.
-    pub(crate) fn take() -> Vec<(IoPoint, SyncMode)> {
-        OBSERVED.with(|log| std::mem::take(&mut *log.borrow_mut()))
-    }
 }

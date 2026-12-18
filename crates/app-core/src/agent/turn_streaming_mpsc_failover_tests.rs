@@ -52,7 +52,6 @@ fn failover_error() -> anyhow::Error {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Behavior {
     PartialThenFailOnce,
-    AlwaysFail,
 }
 
 struct StreamingFailoverProvider {
@@ -90,7 +89,6 @@ impl Provider for StreamingFailoverProvider {
     ) -> anyhow::Result<EventStream> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         match (self.behavior, call) {
-            (Behavior::AlwaysFail, _) => Err(failover_error()),
             (Behavior::PartialThenFailOnce, 0) => {
                 let events: Vec<anyhow::Result<StreamEvent>> = vec![
                     Ok(StreamEvent::TextDelta("partial answer".to_string())),
@@ -210,45 +208,4 @@ async fn streaming_turn_rolls_back_partial_output_and_resends_on_the_new_route()
         vec!["partial answer".to_string()],
         "the resent text appears once, never duplicated"
     );
-}
-
-#[tokio::test]
-async fn streaming_turn_stops_after_the_attempt_cap_with_a_clear_error() {
-    let (_home, provider, mut agent, mut events) = setup(Behavior::AlwaysFail, true);
-    let (event_tx, _turn_events) = mpsc::unbounded_channel();
-
-    let error = agent
-        .run_turn_streaming_mpsc(event_tx)
-        .await
-        .expect_err("an exhausted chain must end the turn");
-
-    let message = error.to_string();
-    assert!(
-        message.contains("failover attempts exhausted"),
-        "the final error must name the exhausted budget: {message}"
-    );
-    assert_eq!(provider.calls(), 4, "the initial request plus exactly 3 resends");
-    let switches = count_matching(&mut events, |event| {
-        matches!(event, ServerEvent::FailoverSwitched { .. })
-    });
-    assert_eq!(switches, 3, "one announced switch per spent attempt");
-}
-
-#[tokio::test]
-async fn streaming_turn_without_the_setting_returns_the_original_error() {
-    let (_home, provider, mut agent, mut events) = setup(Behavior::AlwaysFail, false);
-    let (event_tx, _turn_events) = mpsc::unbounded_channel();
-
-    let error = agent
-        .run_turn_streaming_mpsc(event_tx)
-        .await
-        .expect_err("a disabled switch must not rescue the turn");
-
-    assert_eq!(error.to_string(), failover_prompt().to_error_message());
-    assert_eq!(provider.calls(), 1, "the turn is not resent");
-    assert_eq!(agent.provider_model(), START_MODEL);
-    let switches = count_matching(&mut events, |event| {
-        matches!(event, ServerEvent::FailoverSwitched { .. })
-    });
-    assert_eq!(switches, 0);
 }

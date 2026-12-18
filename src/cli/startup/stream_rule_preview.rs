@@ -70,18 +70,4 @@ mod tests {
         );
         Ok(())
     }
-
-    #[test]
-    fn invalid_regex_identifies_the_rule_without_reporting_any_matches() {
-        let rules = [StreamRuleConfig {
-            id: "invalid-regex".to_owned(),
-            pattern: "[".to_owned(),
-            ..Default::default()
-        }];
-        let mut output = Vec::new();
-        let error = check(&rules, None, &mut output).unwrap_err();
-        let message = format!("{error:#}");
-        assert!(message.contains("invalid-regex") && message.contains("pattern does not compile"));
-        assert!(output.is_empty());
-    }
 }

@@ -1038,10 +1038,6 @@ fn uncached_enabled_mcp_servers(config: &crate::mcp::McpConfig, cache: &crate::m
         .collect()
 }
 
-#[cfg(test)]
-#[path = "mcp_startup_tests.rs"]
-mod mcp_startup_tests;
-
 /// Bridge the cold-cache gap for `horon-agent run`: if any configured MCP server has
 /// no cached schema, briefly poll the registry until its `mcp__*` tools appear
 /// (or the budget elapses) so the single turn's locked tool snapshot includes

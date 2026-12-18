@@ -509,31 +509,6 @@ pub fn populate_account_models_for_scope(scope: &str, slugs: Vec<String>) {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn merge_openai_model_ids(dynamic_models: Vec<String>) -> Vec<String> {
-    let mut models = openai_static_model_ids();
-    let mut seen: HashSet<String> = models.iter().map(|model| normalize_model_id(model)).collect();
-    let mut extras = Vec::new();
-
-    for model in dynamic_models {
-        let trimmed = model.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-
-        let normalized = normalize_model_id(trimmed);
-        if normalized.is_empty() || !seen.insert(normalized) {
-            continue;
-        }
-
-        extras.push(trimmed.to_string());
-    }
-
-    extras.sort();
-    models.extend(extras);
-    models
-}
-
 /// True when an OpenAI platform API key is configured (env or openai.env).
 /// Deliberately a direct credential probe: routing/list decisions must not
 /// populate the process-global cached `AuthStatus` snapshot as a side effect

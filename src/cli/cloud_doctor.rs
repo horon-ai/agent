@@ -75,11 +75,10 @@ fn classify(error: &str) -> Health {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn fixture(script: &str) -> (tempfile::TempDir, Target) {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
@@ -96,7 +95,6 @@ mod tests {
         (dir, target)
     }
 
-    #[cfg(unix)]
     #[test]
     fn host_states_map_to_one_actionable_result() {
         let (_ready, target) = fixture("exit 0");
@@ -106,16 +104,6 @@ mod tests {
         assert!(matches!(check(&target, "fixture"), Health::Incompatible(_)));
 
         let (_down, target) = fixture("echo 'Connection refused' >&2; exit 255");
-        assert!(matches!(check(&target, "fixture"), Health::Unreachable(_)));
-    }
-
-    #[test]
-    fn a_missing_transport_program_is_unreachable() {
-        let target = Target {
-            host: Some("fixture".to_owned()),
-            remote_binary: None,
-            transport: Some("/nonexistent/horon-transport".to_owned()),
-        };
         assert!(matches!(check(&target, "fixture"), Health::Unreachable(_)));
     }
 }

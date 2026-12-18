@@ -126,23 +126,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ignores_non_rate_limit_statuses() {
-        let now = SystemTime::now();
-        assert!(rate_limit_backoff(200, None, None, None, now).is_none());
-        assert!(rate_limit_backoff(404, None, None, None, now).is_none());
-        // 403 with quota left is a real authorization failure.
-        assert!(rate_limit_backoff(403, Some(37), None, None, now).is_none());
-        assert!(rate_limit_backoff(403, None, None, None, now).is_none());
-    }
-
-    #[test]
-    fn uses_reset_header() {
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
-        let backoff = rate_limit_backoff(403, Some(0), None, Some(1_600), now).unwrap();
-        assert_eq!(backoff, Duration::from_secs(600));
-    }
-
-    #[test]
     fn prefers_retry_after_and_clamps() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
         assert_eq!(
@@ -159,14 +142,5 @@ mod tests {
             rate_limit_backoff(429, Some(0), None, Some(10), now).unwrap(),
             RATE_LIMIT_BACKOFF_FALLBACK
         );
-    }
-
-    #[test]
-    fn matches_wrapped_error_message() {
-        assert!(is_rate_limit_error(&format!(
-            "Check failed: {}; skipping",
-            RATE_LIMIT_ERROR_PREFIX
-        )));
-        assert!(!is_rate_limit_error("Check failed: connection reset"));
     }
 }

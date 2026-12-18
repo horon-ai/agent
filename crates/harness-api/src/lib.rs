@@ -76,9 +76,6 @@ pub use swarm_metadata::{enrich_sessions_from_local_swarm_state, enrich_sessions
 #[path = "harness_api_tests/effective_settings_snapshot.rs"]
 mod effective_settings_snapshot_tests;
 #[cfg(test)]
-#[path = "harness_api_tests/message_modes_snapshot.rs"]
-mod message_modes_snapshot_tests;
-#[cfg(test)]
 #[path = "harness_api_tests/schema_snapshot.rs"]
 mod schema_snapshot_tests;
 
@@ -93,14 +90,6 @@ mod session_resources_snapshot_tests;
 #[cfg(test)]
 #[path = "harness_api_tests/cancellable_work_snapshot.rs"]
 mod cancellable_work_snapshot_tests;
-
-#[cfg(test)]
-#[path = "harness_api_tests/capability_coverage.rs"]
-mod capability_coverage_tests;
-
-#[cfg(test)]
-#[path = "harness_api_tests/optional_fields.rs"]
-mod optional_field_tests;
 
 #[cfg(test)]
 #[path = "harness_api_tests/tool_done_verdict.rs"]

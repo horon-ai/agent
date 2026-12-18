@@ -29,15 +29,6 @@ pub(super) fn register_members(members: MembersRef) {
     *slot = Some(members);
 }
 
-#[cfg(test)]
-pub(super) fn clear_registered_members_for_tests() {
-    let mut slot = match REGISTERED_MEMBERS.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    *slot = None;
-}
-
 fn current_members() -> Option<MembersRef> {
     let slot = match REGISTERED_MEMBERS.lock() {
         Ok(guard) => guard,

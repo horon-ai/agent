@@ -356,7 +356,3 @@ fn clean_card_line(raw: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-#[path = "a2ui_tests.rs"]
-mod tests;

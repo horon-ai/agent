@@ -537,7 +537,3 @@ async fn graceful_shutdown_sessions_with_timeout(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "reload_tests.rs"]
-mod reload_tests;

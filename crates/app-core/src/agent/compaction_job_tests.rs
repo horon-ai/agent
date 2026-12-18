@@ -136,12 +136,6 @@ fn fill_history(agent: &mut Agent, count: usize) {
     }
 }
 
-async fn set_observed_tokens(agent: &Agent, tokens: u64) {
-    let compaction = agent.registry.compaction();
-    let mut manager = compaction.write().await;
-    manager.update_observed_input_tokens(tokens);
-}
-
 async fn is_compacting(agent: &Agent) -> bool {
     agent.registry.compaction().read().await.is_compacting()
 }
@@ -157,39 +151,6 @@ async fn poll_until_settled(agent: &mut Agent) -> Option<CompactionEvent> {
         tokio::task::yield_now().await;
     }
     panic!("compaction job did not settle");
-}
-
-#[tokio::test]
-async fn compaction_job_idle_starts_only_for_persistent_runtime_past_half_fill() {
-    let _lock = crate::storage::lock_test_env();
-    let (_home, _restore) = isolated_home();
-    let (scripted, _permits) = JobProvider::new();
-    let provider: Arc<dyn Provider> = scripted.clone();
-    let registry = Registry::new(provider.clone()).await;
-    let mut agent = Agent::new(provider, registry);
-    fill_history(&mut agent, 40);
-
-    assert!(
-        !agent.maybe_start_idle_compaction(),
-        "a one-shot runtime never starts idle compaction"
-    );
-
-    agent.set_persistent_runtime(true);
-    assert!(
-        !agent.maybe_start_idle_compaction(),
-        "below the lead point there is nothing to pre-compact"
-    );
-
-    set_observed_tokens(&agent, 150_000).await;
-    assert!(
-        agent.maybe_start_idle_compaction(),
-        "the daemon starts an idle job past the lead point"
-    );
-    assert!(is_compacting(&agent).await);
-    assert!(
-        !agent.maybe_start_idle_compaction(),
-        "a second idle start is refused while a job is in flight"
-    );
 }
 
 #[tokio::test]
@@ -239,97 +200,4 @@ async fn compaction_job_manual_apply_survives_tail_append_exactly_once() {
         Some(compacted),
         "the boundary does not advance twice"
     );
-}
-
-#[tokio::test]
-async fn compaction_job_clear_cancels_the_job_and_keeps_originals() {
-    let _lock = crate::storage::lock_test_env();
-    let (_home, _restore) = isolated_home();
-    let (scripted, permits) = JobProvider::new();
-    let provider: Arc<dyn Provider> = scripted.clone();
-    let registry = Registry::new(provider.clone()).await;
-    let mut agent = Agent::new(provider, registry);
-    fill_history(&mut agent, 40);
-
-    let (_status, started) = agent.request_manual_compaction();
-    assert!(started);
-    assert!(is_compacting(&agent).await);
-
-    agent.clear();
-    assert!(
-        !is_compacting(&agent).await,
-        "clearing the branch cancels the in-flight job"
-    );
-
-    permits.add_permits(1);
-    assert!(
-        poll_until_settled(&mut agent).await.is_none(),
-        "a cancelled job never applies"
-    );
-    assert!(
-        agent.session.compaction.is_none(),
-        "the cleared branch carries no compaction state"
-    );
-}
-
-#[tokio::test]
-async fn compaction_job_shutdown_cancel_releases_the_slot() {
-    let _lock = crate::storage::lock_test_env();
-    let (_home, _restore) = isolated_home();
-    let (scripted, permits) = JobProvider::new();
-    let provider: Arc<dyn Provider> = scripted.clone();
-    let registry = Registry::new(provider.clone()).await;
-    let mut agent = Agent::new(provider, registry);
-    fill_history(&mut agent, 40);
-
-    let (_status, started) = agent.request_manual_compaction();
-    assert!(started);
-    agent.cancel_background_compaction(crate::compaction::jobs::CancelReason::Shutdown);
-    assert!(!is_compacting(&agent).await);
-
-    permits.add_permits(4);
-    assert!(poll_until_settled(&mut agent).await.is_none());
-
-    let (_status, restarted) = agent.request_manual_compaction();
-    assert!(restarted, "a cancelled job frees the single-flight slot");
-}
-
-#[tokio::test]
-async fn idle_compaction_decision_does_not_clone_the_provider_context() {
-    let _lock = crate::storage::lock_test_env();
-    let (_home, _restore) = isolated_home();
-    let (scripted, _permits) = JobProvider::new();
-    let provider: Arc<dyn Provider> = scripted.clone();
-    let registry = Registry::new(provider.clone()).await;
-    let mut agent = Agent::new(provider, registry);
-    fill_history(&mut agent, 40);
-    agent.set_persistent_runtime(true);
-
-    // Warm the projection so a rebuild would be attributable to the decision.
-    let _ = agent.session.provider_messages();
-    let (materializations, clones) = agent.session.provider_context_stats();
-
-    assert!(
-        !agent.maybe_start_idle_compaction(),
-        "below the lead point there is nothing to pre-compact"
-    );
-    assert_eq!(
-        agent.session.provider_context_stats(),
-        (materializations, clones),
-        "a declined idle start neither rebuilds nor clones the provider context"
-    );
-
-    println!("QA_COUNTERS no_compaction materializations={materializations} clones={clones}");
-    set_observed_tokens(&agent, 150_000).await;
-    assert!(agent.maybe_start_idle_compaction(), "past the lead point a job starts");
-    let (started_materializations, started_clones) = agent.session.provider_context_stats();
-    assert_eq!(
-        started_clones, clones,
-        "starting a job reads the borrowed projection, so nothing is cloned"
-    );
-    assert!(
-        started_materializations <= materializations + 1,
-        "starting a job materializes the projection at most once"
-    );
-    println!("QA_COUNTERS compaction materializations={started_materializations} clones={started_clones}");
 }

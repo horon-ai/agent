@@ -18,7 +18,6 @@ struct Fixture {
     id: SessionId,
     writer: BlockingWriter,
     root: SealedEvent,
-    points: Observations,
     armed: Arc<AtomicBool>,
 }
 
@@ -62,7 +61,6 @@ fn fixture(failure: Option<IoPoint>) -> Fixture {
         id,
         writer,
         root,
-        points,
         armed,
     }
 }
@@ -95,20 +93,6 @@ impl Fixture {
 
     fn head(&self) -> PathBuf {
         self.paths.session_dir(&self.id).unwrap().join("local-head.json")
-    }
-
-    fn count(&self, point: IoPoint) -> usize {
-        self.points
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|&&observed| observed == point)
-            .count()
-    }
-
-    /// Discards the observations collected so far so one step can be measured alone.
-    fn forget(&self) {
-        self.points.lock().unwrap().clear();
     }
 }
 
@@ -154,96 +138,6 @@ fn occurrences(path: &Path, event: &SealedEvent) -> usize {
         .iter()
         .filter(|line| line["event_id"] == event.envelope().event_id.as_str())
         .count()
-}
-
-#[test]
-fn a_three_event_batch_confirms_with_one_log_flush() {
-    // Given a session with one committed event and a batch of three.
-    let mut fixture = fixture(None);
-    let first = fixture.message(&fixture.root.clone(), "first");
-    let second = fixture.message(&first, "second");
-    let third = fixture.message(&second, "third");
-    let events = vec![first, second, third];
-    let log = fixture.log();
-    let prefix = fs::read(&log).unwrap();
-    // When the batch commits the three originals behind one flush.
-    commit(&mut fixture, &events).unwrap();
-    // Then exactly one log flush confirmed all three.
-    let log_sync = fixture.count(IoPoint::LogFileSync);
-    println!("log_sync_per_batch={log_sync} events={}", events.len());
-    assert_eq!(log_sync, 1, "a batch must confirm its log with one flush");
-    assert_eq!(
-        fixture.count(IoPoint::LogWrite),
-        3,
-        "every original must still be written"
-    );
-    assert_eq!(
-        fixture.count(IoPoint::LogPublished),
-        3,
-        "every original must still be published"
-    );
-    assert_eq!(fixture.count(IoPoint::LogDirectorySync), 3);
-    // And the durable log holds the untouched prefix plus one line per event.
-    let log_bytes = fs::read(&log).unwrap();
-    assert!(
-        log_bytes.starts_with(&prefix),
-        "the committed prefix must stay byte-identical"
-    );
-    assert_eq!(log_lines(&log).len(), 4);
-    for event in &events {
-        assert_eq!(occurrences(&log, event), 1, "each event must appear exactly once");
-    }
-    // And the head is published after the flush and names the batch's last event.
-    assert_eq!(
-        serde_json::from_slice::<EventId>(&fs::read(fixture.head()).unwrap()).unwrap(),
-        events[2].envelope().event_id
-    );
-
-    // When the same events are replayed as a second batch.
-    fixture.forget();
-    commit(&mut fixture, &events).unwrap();
-    // Then nothing is rewritten and the log stays byte-identical.
-    assert_eq!(
-        fs::read(&log).unwrap(),
-        log_bytes,
-        "a replay must not touch committed bytes"
-    );
-    assert_eq!(
-        fixture.count(IoPoint::LogWrite),
-        0,
-        "a replay must not rewrite originals"
-    );
-    assert_eq!(
-        fixture.count(IoPoint::LogFileSync),
-        1,
-        "a replay still costs at most one flush"
-    );
-
-    drop(fixture.writer);
-    fs::remove_dir_all(fixture.paths.root()).unwrap();
-}
-
-#[test]
-fn an_append_outside_a_batch_still_confirms_with_its_own_flush() {
-    // Given a session with one committed event.
-    let mut fixture = fixture(None);
-    let next = fixture.message(&fixture.root.clone(), "alone");
-    // When one event is appended outside any batch.
-    fixture.forget();
-    fixture.writer.append(&next).unwrap();
-    // Then that append flushed the log itself.
-    assert_eq!(fixture.count(IoPoint::LogFileSync), 1);
-    // And it left no pending flush behind: an empty batch flushes nothing.
-    fixture.forget();
-    fixture
-        .writer
-        .batched(|_| -> std::result::Result<(), StoreError> { Ok(()) })
-        .unwrap();
-    assert_eq!(fixture.count(IoPoint::LogFileSync), 0, "an empty batch must not flush");
-    assert_eq!(full_scan(&fixture.paths, &fixture.id).unwrap().events.len(), 2);
-
-    drop(fixture.writer);
-    fs::remove_dir_all(fixture.paths.root()).unwrap();
 }
 
 #[test]

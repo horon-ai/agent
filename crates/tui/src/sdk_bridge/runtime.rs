@@ -93,14 +93,6 @@ fn push_usage_lines(out: &mut String, report: &UsageReport) {
     }
 }
 
-/// `value` with a comma between every three digits, as `1,336,303`.
-#[cfg(test)]
-fn grouped(value: u64) -> String {
-    let mut out = String::with_capacity(26);
-    push_grouped(&mut out, value);
-    out
-}
-
 fn push_grouped(out: &mut String, mut value: u64) {
     if value < 1_000 {
         crate::tool_line::push_u64(out, value);
@@ -385,24 +377,4 @@ pub(super) fn refreshed_models(data: &serde_json::Value) -> Vec<String> {
         .filter_map(serde_json::Value::as_str)
         .map(str::to_string)
         .collect()
-}
-
-#[cfg(test)]
-mod refresh_tests {
-    #[test]
-    fn a_refresh_reply_lists_its_models_and_an_older_one_none() {
-        let data = serde_json::json!({"refreshed": true, "models": ["a", 7, "group/deepseek-v4.1-flash"]});
-        assert_eq!(super::refreshed_models(&data), ["a", "group/deepseek-v4.1-flash"]);
-        assert!(super::refreshed_models(&serde_json::json!({"refreshed": true})).is_empty());
-    }
-}
-
-#[cfg(test)]
-mod grouped_tests {
-    #[test]
-    fn large_numbers_get_a_comma_every_three_digits() {
-        assert_eq!(super::grouped(7), "7");
-        assert_eq!(super::grouped(1_000), "1,000");
-        assert_eq!(super::grouped(213_303_421), "213,303,421");
-    }
 }

@@ -250,14 +250,6 @@ pub(crate) fn set_session_tool_policy(
 }
 
 #[cfg(test)]
-pub(crate) fn set_session_listed_mcp_for_test(session_id: &str, listed: bool) {
-    let mut policies = SESSION_TOOL_POLICIES
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    Arc::make_mut(policies.entry(session_id.to_string()).or_default()).listed_mcp_surface = listed;
-}
-
-#[cfg(test)]
 pub(crate) fn clear_session_tool_policy(session_id: &str) {
     let mut policies = SESSION_TOOL_POLICIES
         .write()
@@ -307,14 +299,6 @@ pub(crate) fn session_tool_policy_allows_tool_for_test(session_id: &str, tool_na
             .is_none_or(|allowed| tool_name_is_allowed(allowed, tool_name))
             && !tool_name_is_disabled(&policy.disabled_tools, tool_name)
     })
-}
-
-/// Apply the current session policy to an MCP server tool invoked through a
-/// fixed deferred surface. Explicitly enabling the fixed surface authorizes its
-/// underlying MCP calls, while per-tool allow/deny entries remain effective.
-#[cfg(test)]
-pub(crate) fn session_mcp_dispatch_is_allowed(session_id: &str, dispatched_name: &str, fixed_surface: &str) -> bool {
-    session_mcp_alias_is_allowed(session_id, dispatched_name, dispatched_name, fixed_surface)
 }
 
 /// Enforce both the actual alias and the legacy normalized identity. A deny on

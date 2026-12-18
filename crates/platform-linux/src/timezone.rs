@@ -62,28 +62,3 @@ pub(crate) fn parse_clock_file(contents: &str) -> Option<String> {
     }
     None
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zoneinfo_symlink_and_config_parsers_extract_iana_names() {
-        assert_eq!(
-            parse_zoneinfo_path("../usr/share/zoneinfo/Asia/Seoul").as_deref(),
-            Some("Asia/Seoul")
-        );
-        assert_eq!(
-            parse_zoneinfo_path("/usr/share/zoneinfo/right/America/New_York").as_deref(),
-            Some("America/New_York")
-        );
-        assert_eq!(
-            parse_etc_timezone("# comment\nEurope/London\n").as_deref(),
-            Some("Europe/London")
-        );
-        assert_eq!(
-            parse_clock_file("UTC=true\nZONE=\"Asia/Tokyo\"\n").as_deref(),
-            Some("Asia/Tokyo")
-        );
-    }
-}

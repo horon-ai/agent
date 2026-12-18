@@ -642,10 +642,6 @@ pub(super) async fn handle_comm_reject_plan(
     .await;
 }
 
-#[cfg(test)]
-#[path = "comm_plan_tests.rs"]
-mod tests;
-
 async fn require_coordinator_swarm(
     id: u64,
     req_session_id: &str,

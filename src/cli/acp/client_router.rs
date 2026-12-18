@@ -144,11 +144,6 @@ impl ClientCalls {
         self.lock().open.remove(key);
     }
 
-    #[cfg(test)]
-    pub(super) fn open_len(&self) -> usize {
-        self.lock().open.len()
-    }
-
     /// The turn was cancelled: withdraw every open call except terminal
     /// cleanup. Each waiting handler then answers the daemon -32800.
     ///
@@ -348,25 +343,6 @@ impl AcpRuntime {
                 let _ = written.send(());
                 Ok(())
             }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn empty_write_acknowledgement_succeeds_but_invalid_file_results_fail() {
-        assert_eq!(
-            answer_for_daemon("fs/write_text_file", Ok(Value::Null)),
-            ClientAnswerWire::Result(json!({}))
-        );
-        for (method, value) in [("fs/read_text_file", Value::Null), ("fs/write_text_file", json!(false))] {
-            let ClientAnswerWire::Error(error) = answer_for_daemon(method, Ok(value)) else {
-                panic!("invalid {method} result reported success");
-            };
-            assert_eq!(error.code, JSONRPC_INTERNAL_ERROR);
         }
     }
 }

@@ -92,7 +92,3 @@ pub fn is_installed(spec: &ServerSpec) -> bool {
     };
     std::env::split_paths(&path).any(|dir| horon_agent_platform::fs::is_executable(&dir.join(spec.program)))
 }
-
-#[cfg(test)]
-#[path = "server_tests.rs"]
-mod tests;

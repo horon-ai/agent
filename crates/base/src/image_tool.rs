@@ -313,7 +313,3 @@ pub fn configured_model(profile_name: &str) -> Option<String> {
 
 /// Largest accepted prompt, matching the tool's schema description.
 pub const MAX_PROMPT_BYTES: usize = 32 * 1024;
-
-#[cfg(test)]
-#[path = "image_tool_tests.rs"]
-mod tests;

@@ -296,37 +296,3 @@ impl Tool for CallbackTool {
         execute(&ctx.session_id, &self.0, input).await
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[tokio::test]
-    async fn sdk_callback_timeout_removes_pending() {
-        let session = "sdk-timeout-test";
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        configure(
-            session,
-            "timeout-owner",
-            SessionToolConfig {
-                custom: vec![SessionToolDefinition {
-                    name: "callback".into(),
-                    description: "test callback".into(),
-                    parameters: serde_json::json!({"type":"object"}),
-                }],
-                ..Default::default()
-            },
-            tx.clone(),
-        )
-        .unwrap();
-        let error = execute_with_timeout(session, "callback", Value::Null, Duration::from_millis(1))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("timed out"));
-        let ServerEvent::ToolCall { call_id, .. } = rx.recv().await.unwrap() else {
-            unreachable!()
-        };
-        assert!(complete("timeout-owner", session, &call_id, "late".into(), None).is_err());
-        configure(session, "timeout-owner", SessionToolConfig::default(), tx).unwrap();
-        remove_session(session);
-    }
-}

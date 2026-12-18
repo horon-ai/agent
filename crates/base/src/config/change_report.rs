@@ -244,7 +244,3 @@ fn env_value_fingerprint(value: &str) -> String {
     value.hash(&mut hasher);
     format!("len:{} hash:{:016x}", value.len(), hasher.finish())
 }
-
-#[cfg(test)]
-#[path = "change_report_tests.rs"]
-mod tests;

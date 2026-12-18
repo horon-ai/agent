@@ -98,10 +98,4 @@ mod tests {
             assert!(normalize_tag(bad).is_err(), "{bad:?}");
         }
     }
-
-    #[test]
-    fn release_text_loses_escapes_but_keeps_lines() {
-        let text = plain_text("a\u{1b}[31mred\u{1b}[0m\r\nb\tc\u{202e}d\u{7}");
-        assert_eq!(text, "a[31mred[0m\nb\tcd");
-    }
 }

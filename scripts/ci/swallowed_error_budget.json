@@ -1,9 +1,9 @@
 {
-  "total": 1795,
+  "total": 1792,
   "totals_by_pattern": {
     "dot_ok": 672,
-    "let_underscore": 684,
-    "unwrap_or_default": 439
+    "let_underscore": 682,
+    "unwrap_or_default": 438
   },
   "tracked_files": {
     "crates/agent-sdk/src/client.rs": {
@@ -228,7 +228,7 @@
     },
     "crates/app-core/src/server/client_lifecycle.rs": {
       "dot_ok": 2,
-      "let_underscore": 60,
+      "let_underscore": 59,
       "unwrap_or_default": 2
     },
     "crates/app-core/src/server/client_lifecycle_logging.rs": {
@@ -1093,8 +1093,8 @@
     },
     "crates/base/src/session/persistence.rs": {
       "dot_ok": 2,
-      "let_underscore": 1,
-      "unwrap_or_default": 1
+      "let_underscore": 0,
+      "unwrap_or_default": 0
     },
     "crates/base/src/session/storage_paths.rs": {
       "dot_ok": 0,

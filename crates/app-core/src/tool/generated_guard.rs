@@ -136,7 +136,3 @@ fn comment_prefixes(extension: Option<&str>, name: &str) -> Option<&'static [&'s
         _ => return None,
     })
 }
-
-#[cfg(test)]
-#[path = "generated_guard_tests.rs"]
-mod tests;

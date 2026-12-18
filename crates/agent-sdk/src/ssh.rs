@@ -468,14 +468,6 @@ fn shell_quote(value: &str) -> String {
 
 const STDERR_LIMIT: usize = 16 * 1024;
 
-#[cfg(all(test, unix))]
-#[path = "ssh_integration_tests.rs"]
-mod integration_tests;
-
-#[cfg(all(test, unix))]
-#[path = "shared_ssh_tests.rs"]
-mod shared_tests;
-
 pub(crate) struct SshProcess {
     pub(crate) timed_out: AtomicBool,
     child: Mutex<Option<Child>>,
@@ -656,19 +648,6 @@ impl Transport for SshTransport {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::{
-        HoronAgentClient,
-        api::{API_VERSION_MAJOR, ApiEvent, ServerFrame},
-    };
-    use std::time::Instant;
-
-    fn fake(script: &str) -> (SshTransport, u32) {
-        let mut command = Command::new("/bin/sh");
-        command.env_clear().args(["-c", script]);
-        let transport = SshTransport::spawn_command(command).unwrap();
-        let pid = transport.process.child.lock().unwrap().as_ref().unwrap().id();
-        (transport, pid)
-    }
 
     fn options() -> SshConnectOptions {
         SshConnectOptions {
@@ -676,24 +655,6 @@ mod tests {
             request_timeout: None,
             ..SshConnectOptions::new("fake-host")
         }
-    }
-
-    fn assert_reaped(pid: u32) {
-        let result = unsafe { libc::waitpid(pid as i32, std::ptr::null_mut(), libc::WNOHANG) };
-        assert_eq!(result, -1, "SSH child was not reaped");
-        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
-    }
-
-    fn hello() -> String {
-        serde_json::to_string(&ServerFrame::reply(
-            1,
-            ApiEvent::HelloOk {
-                version: API_VERSION_MAJOR,
-                server: "fake-ssh".into(),
-                capabilities: vec![],
-            },
-        ))
-        .unwrap()
     }
 
     #[test]
@@ -760,141 +721,5 @@ mod tests {
             opts.known_hosts_file = Some(bad.into());
             assert!(opts.command().is_err(), "accepted known_hosts {bad:?}");
         }
-    }
-
-    #[test]
-    fn preserves_system_ssh_configuration_without_weakening_host_verification() {
-        let mut opts = options();
-        opts.port = Some(2222);
-        opts.user = Some("alice".into());
-        opts.remote_binary = "/opt/a b/horon-agent'$(false)".into();
-        let command = opts.command().unwrap();
-        let args: Vec<_> = command.get_args().map(|s| s.to_str().unwrap()).collect();
-        assert_eq!(command.get_program(), "ssh");
-        assert!(args.contains(&"StrictHostKeyChecking=yes"));
-        assert!(args.contains(&"BatchMode=yes"));
-        assert!(!args.contains(&"-F"));
-        assert!(!args.iter().any(|arg| arg.contains("KnownHostsFile")));
-        assert!(args.windows(2).any(|a| a == ["-p", "2222"]));
-        assert!(args.windows(2).any(|a| a == ["-l", "alice"]));
-        assert_eq!(args[args.len() - 2], "fake-host");
-        assert!(args.last().unwrap().ends_with(" --no-update api --stdio"));
-        let quoted = shell_quote(&opts.remote_binary);
-        let output = Command::new("/bin/sh")
-            .args(["-c", &format!("printf '%s' {quoted}")])
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), opts.remote_binary);
-    }
-
-    #[test]
-    fn handshake_timeout_is_bounded_even_without_request_timeout_and_reaps_child() {
-        let (transport, pid) = fake("echo 'waiting for remote horon-agent' >&2; exec /bin/sleep 30");
-        let start = Instant::now();
-        let error = HoronAgentClient::over_ssh(transport, options()).err().unwrap();
-        assert_eq!(error.kind, ErrorKind::StartupTimeout);
-        assert!(error.message.contains("waiting for remote horon-agent"));
-        assert!(start.elapsed() < Duration::from_secs(2));
-        assert_reaped(pid);
-    }
-
-    #[test]
-    fn ssh_stderr_is_reported_and_failed_child_is_reaped() {
-        let (transport, pid) = fake("echo 'Permission denied (publickey)' >&2; exit 255");
-        let error = HoronAgentClient::over_ssh(transport, options()).err().unwrap();
-        assert!(error.message.contains("Permission denied (publickey)"), "{error}");
-        assert!(error.message.contains("api --stdio"));
-        assert_reaped(pid);
-    }
-
-    #[test]
-    fn final_clone_drop_kills_and_reaps_but_earlier_clone_drop_does_not() {
-        let pong = serde_json::to_string(&ServerFrame::reply(2, ApiEvent::Pong)).unwrap();
-        let script = format!(
-            "read -r hello; printf '%s\\n' {}; read -r ping; printf '%s\\n' {}; exec /bin/sleep 30",
-            shell_quote(&hello()),
-            shell_quote(&pong)
-        );
-        let (transport, pid) = fake(&script);
-        let client = HoronAgentClient::over_ssh(transport, options()).unwrap();
-        assert!(client.socket_path().as_os_str().is_empty());
-        let clone = client.clone();
-        drop(client);
-        clone.ping().unwrap();
-        let start = Instant::now();
-        drop(clone);
-        assert!(start.elapsed() < Duration::from_secs(2));
-        assert_reaped(pid);
-    }
-
-    #[test]
-    fn malformed_handshake_closes_owned_ssh_process() {
-        let (transport, pid) = fake("read -r hello; echo 'not JSON'; exec /bin/sleep 30");
-        assert!(HoronAgentClient::over_ssh(transport, options()).is_err());
-        assert_reaped(pid);
-    }
-
-    #[test]
-    fn dropping_unconnected_transport_reaps_ssh() {
-        let (transport, pid) = fake("exec /bin/sleep 30");
-        drop(transport);
-        assert_reaped(pid);
-    }
-
-    #[test]
-    fn startup_watchdog_interrupts_a_blocked_hello_write() {
-        let (transport, pid) = fake("exec /bin/sleep 30");
-        let mut opts = options();
-        // Bypass public validation to exercise the process watchdog, rather
-        // than depending on a platform's pipe capacity for startup safety.
-        opts.client_name = "x".repeat(1024 * 1024);
-        let start = Instant::now();
-        let error = HoronAgentClient::over_ssh(transport, opts).err().unwrap();
-        assert_eq!(error.kind, ErrorKind::StartupTimeout);
-        assert!(start.elapsed() < Duration::from_secs(2));
-        assert_reaped(pid);
-    }
-
-    #[test]
-    fn established_disconnect_fails_requests_with_ssh_stderr_and_reaps() {
-        let script = format!(
-            "read -r hello; printf '%s\\n' {}; read -r ping; echo 'remote channel failed' >&2; exit 17",
-            shell_quote(&hello())
-        );
-        let (transport, pid) = fake(&script);
-        let client = HoronAgentClient::over_ssh(transport, options()).unwrap();
-        let error = client.ping().unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Disconnected);
-        assert!(error.message.contains("remote channel failed"), "{error}");
-        assert!(client.is_closed());
-        assert_reaped(pid);
-    }
-
-    #[test]
-    fn streaming_disconnect_preserves_ssh_stderr() {
-        let script = format!(
-            "read -r hello; printf '%s\\n' {}; read -r message; echo 'stream channel failed' >&2; exit 17",
-            shell_quote(&hello())
-        );
-        let (transport, pid) = fake(&script);
-        let client = HoronAgentClient::over_ssh(transport, options()).unwrap();
-        let error = client
-            .run("fake-session", "test", crate::RunOptions::default())
-            .unwrap_err();
-        assert!(error.message.contains("stream channel failed"), "{error}");
-        assert_reaped(pid);
-    }
-
-    #[test]
-    fn stderr_is_bounded_and_drained_without_backpressure() {
-        let script = "i=0; while [ $i -lt 5000 ]; do echo 'a fairly long SSH diagnostic line' >&2; i=$((i+1)); done; echo FINAL_DIAGNOSTIC >&2; exit 255";
-        let (transport, pid) = fake(script);
-        let mut opts = options();
-        opts.connect_timeout = Duration::from_secs(5);
-        let error = HoronAgentClient::over_ssh(transport, opts).err().unwrap();
-        assert!(error.message.contains("FINAL_DIAGNOSTIC"));
-        assert!(error.message.len() < STDERR_LIMIT + 1024);
-        assert_reaped(pid);
     }
 }

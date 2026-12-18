@@ -210,7 +210,3 @@ fn parse_goal_budget(value: Option<&str>) -> Result<u64, &'static str> {
     }
     Ok(budget)
 }
-
-#[cfg(test)]
-#[path = "cli_args_tests.rs"]
-mod tests;

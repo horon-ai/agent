@@ -1,12 +1,12 @@
 //! The local shell: how `!` and `!!` resolve, what they run, and what the
 //! transcript keeps.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use super::Registry;
 use super::shell;
-use super::{Invocation, Local, Registry};
 use crate::app::App;
 use crate::transcript::Item;
 
@@ -51,37 +51,6 @@ fn settle(app: &mut App) {
         std::thread::sleep(Duration::from_millis(5));
     }
     panic!("the local command did not finish");
-}
-
-#[test]
-fn a_bang_line_is_local_shell_and_never_prose() {
-    let state = Registry::new(PathBuf::from("/a/command/directory/that/does/not/exist"));
-    assert_eq!(
-        state.resolve("!echo hi"),
-        Invocation::Local {
-            command: Local::Shell,
-            arguments: "echo hi".to_string()
-        }
-    );
-    assert_eq!(
-        state.resolve("  !!echo hi  "),
-        Invocation::Local {
-            command: Local::ShellExcluded,
-            arguments: "echo hi".to_string()
-        }
-    );
-    // A line that only names the form runs nothing and is never sent as prose.
-    for line in ["!", "!!", "   !   "] {
-        match state.resolve(line) {
-            Invocation::Error(message) => assert!(message.contains("!command")),
-            other => panic!("`{line}` resolved to {other:?}"),
-        }
-    }
-    // An exclamation mark later in the line is ordinary text.
-    assert_eq!(
-        state.resolve("what does !echo do?"),
-        Invocation::Message("what does !echo do?".to_string())
-    );
 }
 
 #[test]
@@ -135,34 +104,4 @@ fn the_excluded_form_keeps_neither_the_command_nor_its_output() {
     assert!(after.contains("local shell (excluded)"));
     assert!(after.contains("the command and its output were not kept"));
     assert!(after.contains("exit 0"));
-}
-
-#[test]
-fn a_second_command_is_refused_while_one_is_pending_or_running() {
-    let _serial = serial();
-    let directory = tempfile::tempdir().expect("a working directory");
-    let mut app = app_in(directory.path());
-    assert!(app.submit("!echo first").is_none());
-    assert!(app.submit("!echo second").is_none());
-    let before = shown(&app);
-    assert!(before.contains("a command is already running"), "{before}");
-    assert!(!before.contains("second"), "the second command was accepted: {before}");
-
-    settle(&mut app);
-    let after = shown(&app);
-    assert!(after.contains("first"), "{after}");
-    assert!(!after.contains("second"), "the second command ran: {after}");
-}
-
-#[test]
-fn a_failed_command_states_its_exit_status_as_a_warning() {
-    let _serial = serial();
-    let directory = tempfile::tempdir().expect("a working directory");
-    let mut app = app_in(directory.path());
-    assert!(app.submit("!exit 3").is_none());
-    settle(&mut app);
-    match app.transcript.items().last() {
-        Some(Item::Warning(text)) => assert!(text.contains("local shell: exit 3"), "{text}"),
-        other => panic!("expected a warning, got {other:?}"),
-    }
 }

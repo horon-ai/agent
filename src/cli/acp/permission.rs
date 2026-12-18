@@ -121,11 +121,6 @@ impl PermissionState {
         self.lock().open.remove(request_id).is_some_and(|call| call.withdrawn)
     }
 
-    #[cfg(test)]
-    pub(super) fn open_len(&self) -> usize {
-        self.lock().open.len()
-    }
-
     /// The request was decided on another surface: withdraw its client call,
     /// or remember the id when the call has not opened yet.
     pub(super) async fn withdraw(&self, request_id: &str, peer: &RpcPeer) {

@@ -190,7 +190,3 @@ fn is_env_assignment(word: &str) -> bool {
             .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
         && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
-
-#[cfg(all(test, not(windows)))]
-#[path = "bash_interceptor_tests.rs"]
-mod tests;

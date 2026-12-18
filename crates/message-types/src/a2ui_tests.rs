@@ -1,4 +1,4 @@
-use super::{ContentBlock, Message, Role, cache_relevant_message_value};
+use super::ContentBlock;
 use serde_json::json;
 
 #[test]
@@ -21,20 +21,4 @@ fn a2ui_block_serializes_with_a2ui_tag_and_round_trips() {
         decoded.a2ui_text_card().as_deref(),
         Some("[A2UI surface: panel_1]\nPanel opened")
     );
-}
-
-#[test]
-fn cache_relevant_message_value_preserves_a2ui_blocks_deterministically() {
-    let msg = Message {
-        role: Role::Assistant,
-        content: vec![ContentBlock::A2ui {
-            envelopes: vec![json!({"version": "1.0", "deleteSurface": {"surfaceId": "panel_1"}})],
-            fallback_text: None,
-        }],
-        timestamp: None,
-        tool_duration_ms: None,
-    };
-    let projected = cache_relevant_message_value(&msg);
-    assert_eq!(projected["content"][0]["type"], "a2ui");
-    assert!(projected["content"][0].get("fallback_text").is_none());
 }

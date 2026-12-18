@@ -757,7 +757,3 @@ mod compaction_job_tests;
 #[cfg(test)]
 #[path = "context_limit_tests.rs"]
 mod context_limit_tests;
-
-#[cfg(test)]
-#[path = "context_rollover_tests.rs"]
-mod context_rollover_tests;

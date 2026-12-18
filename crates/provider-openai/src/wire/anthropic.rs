@@ -923,7 +923,3 @@ fn error_text(error: &Value) -> String {
         _ => error.to_string(),
     }
 }
-
-#[cfg(test)]
-#[path = "anthropic_tests.rs"]
-mod anthropic_tests;

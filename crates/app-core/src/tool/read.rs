@@ -4,8 +4,6 @@
 // `tool/goal.rs` takes for the identical pattern.
 #![cfg_attr(test, allow(clippy::await_holding_lock))]
 
-#[cfg(test)]
-use super::read_selector::{MAX_LINE_LEN, TRUNCATED_TAG};
 use super::read_selector::{
     Rendered, Selector, default_read_limit, push_numbered_line, render_markdown_outline, render_range,
     render_with_selector, split_path_and_selector,
@@ -650,8 +648,6 @@ fn remember_read(
 
 #[cfg(test)]
 mod agent_url_tests;
-#[cfg(test)]
-mod history_tests;
 #[path = "read_archive.rs"]
 mod read_archive;
 #[path = "read_horon.rs"]

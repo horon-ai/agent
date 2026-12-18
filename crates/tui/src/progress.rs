@@ -368,24 +368,6 @@ impl Signals<Stdout> {
 }
 
 impl<W: Write> Signals<W> {
-    /// Signals written to `output`, or nowhere when `terminal` is false.
-    ///
-    /// The test cases build a writer over a buffer, which is why a capability
-    /// set is a parameter rather than always read from the environment.
-    #[cfg(test)]
-    pub(crate) fn with(capabilities: Capabilities, output: W, terminal: bool) -> Self {
-        Self {
-            output,
-            terminal,
-            capabilities,
-            pane: None,
-            track: false,
-            status: None,
-            bar: None,
-            broken: false,
-        }
-    }
-
     /// Bring the terminal up to date with `signal`.
     ///
     /// Called once a frame; a state the terminal already holds writes nothing.
@@ -519,12 +501,6 @@ impl<W: Write> Signals<W> {
     fn emit(&mut self, sequence: &str) -> std::io::Result<()> {
         self.output.write_all(sequence.as_bytes())?;
         self.output.flush()
-    }
-
-    /// What the signals have written so far.
-    #[cfg(test)]
-    pub(crate) fn written(&self) -> &W {
-        &self.output
     }
 }
 

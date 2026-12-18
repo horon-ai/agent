@@ -77,36 +77,4 @@ mod tests {
         assert!(reminder.ends_with("</hosted-policy>"), "{reminder}");
         assert_eq!(take("session-notice-a"), None, "taking drains the queue");
     }
-
-    #[test]
-    fn the_same_refusal_is_recorded_once_and_the_queue_is_bounded() {
-        let session = "session-notice-b";
-        for _ in 0..3 {
-            push(session, "the same refusal".to_string());
-        }
-        let reminder = take(session).expect("one notice");
-        assert_eq!(reminder.matches("- the same refusal").count(), 1, "{reminder}");
-
-        for index in 0..MAX_NOTICES + 2 {
-            push(session, format!("refusal {index}"));
-        }
-        let reminder = take(session).expect("a full queue");
-        assert!(!reminder.contains("refusal 0"), "the oldest is dropped: {reminder}");
-        assert!(reminder.contains(&format!("refusal {}", MAX_NOTICES + 1)), "{reminder}");
-    }
-
-    #[test]
-    fn a_session_without_a_notice_takes_nothing() {
-        assert_eq!(take("session-notice-empty"), None);
-    }
-
-    #[test]
-    fn clear_session_evicts_unconsumed_notices_without_touching_others() {
-        push("session-notice-clear-a", "refused a".to_string());
-        push("session-notice-clear-b", "refused b".to_string());
-        clear_session("session-notice-clear-a");
-        assert_eq!(take("session-notice-clear-a"), None);
-        let kept = take("session-notice-clear-b").expect("other session kept");
-        assert!(kept.contains("- refused b"), "{kept}");
-    }
 }

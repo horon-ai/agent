@@ -306,12 +306,6 @@ impl<W: Write> Title<W> {
         self.output.write_all(sequence.as_bytes())?;
         self.output.flush()
     }
-
-    /// What the title has written so far.
-    #[cfg(test)]
-    pub(crate) fn written(&self) -> &W {
-        &self.output
-    }
 }
 
 /// Give the terminal its title back, and say whether it took the sequence.

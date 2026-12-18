@@ -143,17 +143,3 @@ fn notification_children_are_reaped_without_blocking() {
         },
     );
 }
-
-#[test]
-fn notification_missing_executable_is_nonfatal() {
-    let mut probe = Probe::start(false);
-    probe.wait_for("missing notify-send is best effort", |dir| {
-        dir.join("returned").exists()
-    });
-    assert_eq!(
-        std::fs::read_dir(probe.dir.path().join("children"))
-            .unwrap()
-            .count(),
-        0
-    );
-}

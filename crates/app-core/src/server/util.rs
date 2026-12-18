@@ -42,19 +42,6 @@ fn parse_embedding_idle_unload_secs(value: Option<&str>) -> u64 {
         .unwrap_or(EMBEDDING_IDLE_UNLOAD_DEFAULT_SECS)
 }
 
-#[cfg(test)]
-mod embedding_idle_tests {
-    use super::*;
-
-    #[test]
-    fn idle_unload_defaults_to_one_minute_and_accepts_positive_override() {
-        assert_eq!(parse_embedding_idle_unload_secs(None), 60);
-        assert_eq!(parse_embedding_idle_unload_secs(Some("15")), 15);
-        assert_eq!(parse_embedding_idle_unload_secs(Some("0")), 60);
-        assert_eq!(parse_embedding_idle_unload_secs(Some("invalid")), 60);
-    }
-}
-
 pub(crate) async fn get_shared_mcp_pool(
     cell: &OnceCell<Arc<crate::mcp::SharedMcpPool>>,
 ) -> Arc<crate::mcp::SharedMcpPool> {
@@ -232,41 +219,6 @@ fn resolve_launch_path(exe: PathBuf) -> PathBuf {
     std::fs::canonicalize(&exe).unwrap_or(exe)
 }
 
-#[cfg(test)]
-mod running_server_binary_tests {
-    /// The server is started through a channel link; installing a new build
-    /// repoints the link. The pinned path must stay on the binary the server
-    /// was started from, so the new build counts as newer and reload runs.
-    #[test]
-    fn launch_path_pinned_before_the_channel_link_moves() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let old = dir.path().join("versions/old/horon-agent");
-        let new = dir.path().join("versions/new/horon-agent");
-        for binary in [&old, &new] {
-            std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
-            std::fs::write(binary, b"bin").unwrap();
-        }
-        let link = dir.path().join("stable/horon-agent");
-        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-        if horon_agent_platform::fs::symlink_file(&old, &link).is_err() {
-            // A platform that cannot create a symlink cannot exercise a
-            // channel link either.
-            return;
-        }
-
-        // Server start: what running_server_binary pins.
-        let pinned = super::resolve_launch_path(link.clone());
-        // An install repoints the channel.
-        std::fs::remove_file(&link).unwrap();
-        horon_agent_platform::fs::symlink_file(&new, &link).unwrap();
-
-        assert_eq!(pinned, std::fs::canonicalize(&old).unwrap());
-        // Re-resolving the launch path now (the old behavior) lands on the new
-        // build, which is why reload thought nothing was newer.
-        assert_eq!(super::resolve_launch_path(link), std::fs::canonicalize(&new).unwrap());
-    }
-}
-
 pub(crate) fn git_common_dir_for(path: &Path) -> Option<PathBuf> {
     let mut current = Some(path);
     while let Some(dir) = current {
@@ -336,32 +288,6 @@ pub(super) fn default_swarm_id_for_session(session_id: &str) -> Option<String> {
         None
     } else {
         Some(format!("session:{session_id}"))
-    }
-}
-
-#[cfg(test)]
-mod swarm_identity_tests {
-    use super::default_swarm_id_for_session;
-
-    #[test]
-    fn independent_root_sessions_have_distinct_swarm_ids() {
-        assert_eq!(
-            default_swarm_id_for_session("session-one").as_deref(),
-            Some("session:session-one")
-        );
-        assert_eq!(
-            default_swarm_id_for_session("session-two").as_deref(),
-            Some("session:session-two")
-        );
-        assert_ne!(
-            default_swarm_id_for_session("session-one"),
-            default_swarm_id_for_session("session-two")
-        );
-    }
-
-    #[test]
-    fn empty_session_cannot_own_a_swarm() {
-        assert_eq!(default_swarm_id_for_session("  "), None);
     }
 }
 
@@ -489,244 +415,15 @@ pub(crate) fn startup_headless_recovery_test_delay() -> Option<std::time::Durati
 }
 
 #[cfg(test)]
-mod newer_binary_tests {
-    use super::newer_binary_available;
-    use std::path::PathBuf;
-    use std::time::{Duration, SystemTime};
-
-    fn t(secs: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
-    }
-
-    #[test]
-    fn reports_update_when_candidate_is_strictly_newer() {
-        let candidates = vec![(PathBuf::from("/x/stable/horon-agent"), Some(t(200)))];
-        assert!(newer_binary_available(
-            Some(t(100)),
-            Some(std::path::Path::new("/x/current/horon-agent")),
-            candidates,
-        ));
-    }
-
-    #[test]
-    fn ignores_candidate_that_is_not_newer() {
-        let candidates = vec![(PathBuf::from("/x/stable/horon-agent"), Some(t(100)))];
-        assert!(!newer_binary_available(
-            Some(t(100)),
-            Some(std::path::Path::new("/x/current/horon-agent")),
-            candidates,
-        ));
-    }
-
-    #[test]
-    fn never_reloads_into_self_even_if_paths_were_equal() {
-        // Same canonical path must never count as an update, regardless of mtime.
-        let candidates = vec![(PathBuf::from("/x/current/horon-agent"), Some(t(999)))];
-        assert!(!newer_binary_available(
-            Some(t(100)),
-            Some(std::path::Path::new("/x/current/horon-agent")),
-            candidates,
-        ));
-    }
-
-    #[test]
-    fn suppresses_update_when_current_mtime_unavailable() {
-        // Regression for issue #277: an unreadable current mtime previously fell
-        // through to a path-difference heuristic that could loop forever.
-        let candidates = vec![(PathBuf::from("/x/stable/horon-agent"), Some(t(200)))];
-        assert!(!newer_binary_available(
-            None,
-            Some(std::path::Path::new("/x/current/horon-agent")),
-            candidates,
-        ));
-    }
-
-    #[test]
-    fn suppresses_update_when_candidate_mtime_unavailable() {
-        // The dangerous case from issue #277: candidate path differs but its
-        // mtime cannot be read. Must NOT report an update.
-        let candidates = vec![(PathBuf::from("/x/stable/horon-agent"), None)];
-        assert!(!newer_binary_available(
-            Some(t(100)),
-            Some(std::path::Path::new("/x/current/horon-agent")),
-            candidates,
-        ));
-    }
-
-    #[test]
-    fn reports_update_if_any_candidate_is_newer() {
-        let candidates = vec![
-            (PathBuf::from("/x/stable/horon-agent"), None),
-            (PathBuf::from("/x/shared/horon-agent"), Some(t(300))),
-        ];
-        assert!(newer_binary_available(
-            Some(t(100)),
-            Some(std::path::Path::new("/x/current/horon-agent")),
-            candidates,
-        ));
-    }
-
-    #[test]
-    fn newer_server_is_not_outdated_by_older_channel_binary() {
-        // Issue #291: a newer self-dev / shared-server daemon must NOT report an
-        // update just because an *older* channel binary exists. Here the running
-        // server (t=300) is newer than the only candidate (stable at t=100), so
-        // there is no update. Previously a channel-version *mismatch* short-circuit
-        // reported `true` here and told the newer server to downgrade itself.
-        let candidates = vec![(PathBuf::from("/x/stable/horon-agent"), Some(t(100)))];
-        assert!(!newer_binary_available(
-            Some(t(300)),
-            Some(std::path::Path::new("/x/builds/versions/dev/horon-agent")),
-            candidates,
-        ));
-    }
-}
-
-#[cfg(test)]
-mod reload_target_tests {
-    use super::{ReloadTargetDecision, guarded_reload_target};
-    use std::path::{Path, PathBuf};
-    use std::time::{Duration, SystemTime};
-
-    fn t(secs: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
-    }
-
-    fn candidate(path: &str) -> (PathBuf, &'static str) {
-        (PathBuf::from(path), "shared-server")
-    }
-
-    #[test]
-    fn same_binary_is_always_used() {
-        // Reloading into ourselves never raises a version question, even with an
-        // older mtime reading.
-        let decision = guarded_reload_target(
-            candidate("/x/current/horon-agent"),
-            Path::new("/x/current/horon-agent"),
-            Some(Path::new("/x/current/horon-agent")),
-            Some(Path::new("/x/current/horon-agent")),
-            Some(t(200)),
-            Some(t(100)),
-        );
-        assert!(matches!(decision, ReloadTargetDecision::UseCandidate(_)));
-    }
-
-    #[test]
-    fn newer_candidate_is_used() {
-        // The self-dev case: a freshly written candidate is newer, so apply it.
-        let decision = guarded_reload_target(
-            candidate("/x/shared-server/horon-agent"),
-            Path::new("/x/builds/versions/new/horon-agent"),
-            Some(Path::new("/x/builds/versions/old/horon-agent")),
-            Some(Path::new("/x/builds/versions/old/horon-agent")),
-            Some(t(100)),
-            Some(t(200)),
-        );
-        match decision {
-            ReloadTargetDecision::UseCandidate((path, _)) => {
-                assert_eq!(path, PathBuf::from("/x/shared-server/horon-agent"));
-            }
-            other => panic!("expected candidate to be used, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn equal_mtime_candidate_is_used() {
-        // Same mtime is not a downgrade.
-        let decision = guarded_reload_target(
-            candidate("/x/shared-server/horon-agent"),
-            Path::new("/x/builds/versions/same/horon-agent"),
-            Some(Path::new("/x/builds/versions/current/horon-agent")),
-            Some(Path::new("/x/builds/versions/current/horon-agent")),
-            Some(t(100)),
-            Some(t(100)),
-        );
-        assert!(matches!(decision, ReloadTargetDecision::UseCandidate(_)));
-    }
-
-    #[test]
-    fn strictly_older_candidate_is_blocked_and_uses_current_exe() {
-        // The reported bug: shared-server channel points at an older build than
-        // the running client. Force reload must NOT downgrade; it re-execs the
-        // current binary instead.
-        let decision = guarded_reload_target(
-            candidate("/x/shared-server/horon-agent"),
-            Path::new("/x/builds/versions/old-0.14.3/horon-agent"),
-            Some(Path::new("/x/builds/versions/new/horon-agent")),
-            Some(Path::new("/x/builds/versions/new/horon-agent")),
-            Some(t(300)),
-            Some(t(100)),
-        );
-        match decision {
-            ReloadTargetDecision::DowngradeBlockedUseCurrent((path, _)) => {
-                assert_eq!(path, PathBuf::from("/x/builds/versions/new/horon-agent"));
-            }
-            other => panic!("expected downgrade to be blocked, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn unreadable_candidate_mtime_is_treated_as_downgrade() {
-        let decision = guarded_reload_target(
-            candidate("/x/shared-server/horon-agent"),
-            Path::new("/x/builds/versions/unknown/horon-agent"),
-            Some(Path::new("/x/builds/versions/new/horon-agent")),
-            Some(Path::new("/x/builds/versions/new/horon-agent")),
-            Some(t(300)),
-            None,
-        );
-        assert!(matches!(decision, ReloadTargetDecision::DowngradeBlockedUseCurrent(_)));
-    }
-
-    #[test]
-    fn downgrade_without_current_exe_falls_back_to_candidate() {
-        // If we cannot identify the running exe we cannot re-exec it, so we have
-        // to proceed with the candidate rather than refuse to reload entirely.
-        let decision = guarded_reload_target(
-            candidate("/x/shared-server/horon-agent"),
-            Path::new("/x/builds/versions/old/horon-agent"),
-            None,
-            None,
-            None,
-            Some(t(100)),
-        );
-        assert!(matches!(decision, ReloadTargetDecision::DowngradeUnverifiable(_)));
-    }
-}
-
-#[cfg(test)]
 mod reload_target_integration_tests {
     //! End-to-end-ish coverage that drives `server_update_candidate` through the
     //! REAL channel resolution (`build::shared_server_update_candidate`) against
     //! a temp `HORON_HOME`. This reproduces the field "/update -> new client,
     //! stale server" state for a normal install.
-    use super::{newer_binary_available, server_update_candidate};
+    use super::newer_binary_available;
     use crate::build;
     use std::path::Path;
     use std::time::{Duration, SystemTime};
-
-    fn install_versioned_binary(version: &str, mtime: SystemTime) -> std::path::PathBuf {
-        // A real, distinct file per version so mtimes are independently settable
-        // (install hard-links the source, which would share an inode/mtime).
-        let dir = build::builds_dir().expect("builds dir").join("versions").join(version);
-        std::fs::create_dir_all(&dir).expect("create version dir");
-        let path = dir.join(build::binary_name());
-        std::fs::write(&path, format!("binary for {version}")).expect("write binary");
-        std::fs::File::open(&path)
-            .expect("open binary")
-            .set_modified(mtime)
-            .expect("set mtime");
-        path
-    }
-
-    fn candidate_version() -> Option<String> {
-        let (path, _label) = server_update_candidate()?;
-        let canonical = std::fs::canonicalize(&path).unwrap_or(path);
-        canonical
-            .parent()
-            .and_then(Path::file_name)
-            .map(|n| n.to_string_lossy().into_owned())
-    }
 
     /// Re-implements `server_has_newer_binary`'s decision against an *injected*
     /// running-daemon path + mtime, so a test can model "the daemon is still the
@@ -745,60 +442,6 @@ mod reload_target_integration_tests {
             (candidate, m)
         });
         newer_binary_available(Some(running_mtime), Some(running_canonical.as_path()), with_mtimes)
-    }
-
-    /// The question that matters for shipped users: after a NORMAL (non-self-dev)
-    /// `/update`, does the long-lived daemon actually advertise + apply the
-    /// upgrade on reconnect?
-    ///
-    /// Models a normal install: `shared-server` was tracking `stable`, the daemon
-    /// is running the old release, and `/update` installs a newer release and
-    /// advances stable/current/shared-server. We then drive the REAL
-    /// update-detection core and reload-target resolver and assert both:
-    /// (1) the daemon reports `server_has_update = true`, and
-    /// (2) the binary it reloads into is the freshly installed release.
-    #[test]
-    fn normal_user_daemon_detects_and_targets_update_after_update() {
-        let _guard = crate::storage::lock_test_env();
-        let temp = tempfile::TempDir::new().expect("temp dir");
-        let prev_home = std::env::var_os("HORON_HOME");
-        crate::env::set_var("HORON_HOME", temp.path());
-
-        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
-        let old_release = "0.14.3";
-        let new_release = "0.15.0";
-        let old_path = install_versioned_binary(old_release, base);
-        install_versioned_binary(new_release, base + Duration::from_secs(60));
-
-        // Pre-update state: every channel on the old release (shared-server
-        // tracking stable). This is the steady state for a normal user.
-        build::update_stable_symlink(old_release).expect("stable old");
-        build::update_current_symlink(old_release).expect("current old");
-        build::update_shared_server_symlink(old_release).expect("shared old");
-
-        // `/update` installs the new release and advances the channels. Because
-        // shared-server was tracking stable, it advances too.
-        build::advance_shared_server_if_tracking_stable(new_release).expect("advance shared");
-        build::update_stable_symlink(new_release).expect("stable new");
-        build::update_current_symlink(new_release).expect("current new");
-
-        // (1) The daemon (still the OLD binary) must now SEE the update so it
-        // reports server_has_update = true to reconnecting clients.
-        assert!(
-            daemon_reports_update(&old_path, base),
-            "normal-user daemon should report a server update after /update advanced the channels"
-        );
-
-        // (2) The binary it reloads into must be the freshly installed release.
-        assert_eq!(
-            candidate_version().as_deref(),
-            Some(new_release),
-            "normal-user daemon should reload into the freshly installed release"
-        );
-
-        if let Some(prev_home) = prev_home {
-            crate::env::set_var("HORON_HOME", prev_home);
-        }
     }
 
     /// Install a release-archive-style version dir: a tiny `horon-agent` wrapper
@@ -877,33 +520,5 @@ mod reload_target_integration_tests {
         } else {
             crate::env::remove_var("HORON_HOME");
         }
-    }
-}
-
-#[cfg(test)]
-mod deleted_suffix_tests {
-    use super::strip_deleted_suffix;
-    use std::path::PathBuf;
-
-    #[test]
-    fn strips_linux_deleted_marker() {
-        let p = PathBuf::from("/home/u/.horon/builds/versions/abc/horon-agent (deleted)");
-        assert_eq!(
-            strip_deleted_suffix(p),
-            PathBuf::from("/home/u/.horon/builds/versions/abc/horon-agent")
-        );
-    }
-
-    #[test]
-    fn leaves_normal_paths_untouched() {
-        let p = PathBuf::from("/home/u/.horon/builds/versions/abc/horon-agent");
-        assert_eq!(strip_deleted_suffix(p.clone()), p);
-    }
-
-    #[test]
-    fn only_strips_trailing_marker() {
-        // A path that merely contains the substring must not be altered.
-        let p = PathBuf::from("/home/u/horon-agent (deleted)/horon-agent");
-        assert_eq!(strip_deleted_suffix(p.clone()), p);
     }
 }

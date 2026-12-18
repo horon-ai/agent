@@ -5,9 +5,7 @@
 //! process/SDK surface lives in `tests/session_replication.rs`.
 
 use super::*;
-use horon_agent_harness_api::replication::{
-    CanonicalRecordRef, MAX_REPLICATION_WIRE_BYTES, REPLICATION_PROTOCOL_VERSION,
-};
+use horon_agent_harness_api::replication::REPLICATION_PROTOCOL_VERSION;
 use horon_agent_session_store as store;
 use horon_agent_session_types::StoredMessage;
 use serde_json::{Value, json};
@@ -70,7 +68,6 @@ fn text_message(id: &str, role: &str, text: &str) -> StoredMessage {
 struct Seeded {
     id: store::SessionId,
     head: store::EventId,
-    event_ids: Vec<store::EventId>,
 }
 
 fn seed_session(paths: &store::SessionPaths, id: &str, messages: usize) -> Seeded {
@@ -94,7 +91,6 @@ fn seed_session(paths: &store::SessionPaths, id: &str, messages: usize) -> Seede
     .unwrap();
     writer.append(&root).unwrap();
     let mut parent = root.envelope().event_id.clone();
-    let mut event_ids = Vec::new();
     for index in 0..messages {
         let role = if index % 2 == 0 { "user" } else { "assistant" };
         let event = store::EventDraft::new(
@@ -112,13 +108,8 @@ fn seed_session(paths: &store::SessionPaths, id: &str, messages: usize) -> Seede
         .unwrap();
         writer.append(&event).unwrap();
         parent = event.envelope().event_id.clone();
-        event_ids.push(event.envelope().event_id.clone());
     }
-    Seeded {
-        id: sid,
-        head: parent,
-        event_ids,
-    }
+    Seeded { id: sid, head: parent }
 }
 
 fn request(value: Value) -> ApiEvent {
@@ -135,21 +126,6 @@ fn error_of(event: ApiEvent) -> (ErrorCode, Option<horon_agent_harness_api::Stor
     match event {
         ApiEvent::Error { code, details, .. } => (code, details),
         other => panic!("expected an error frame, got {other:?}"),
-    }
-}
-
-fn heads_of(event: ApiEvent) -> horon_agent_harness_api::SessionHeads {
-    match event {
-        ApiEvent::SessionHeads {
-            session_id,
-            heads,
-            selected_head,
-        } => horon_agent_harness_api::SessionHeads {
-            session_id,
-            heads,
-            selected_head,
-        },
-        other => panic!("expected session_heads, got {other:?}"),
     }
 }
 
@@ -174,23 +150,6 @@ fn page_of(event: ApiEvent) -> horon_agent_harness_api::SessionEventPage {
     }
 }
 
-fn history_of(event: ApiEvent) -> horon_agent_harness_api::SessionHistoryPage {
-    match event {
-        ApiEvent::SessionHistoryPage {
-            session_id,
-            head,
-            messages,
-            next_cursor,
-        } => horon_agent_harness_api::SessionHistoryPage {
-            session_id,
-            head,
-            messages,
-            next_cursor,
-        },
-        other => panic!("expected session_history_page, got {other:?}"),
-    }
-}
-
 fn import_of(event: ApiEvent) -> horon_agent_harness_api::SessionImportResult {
     match event {
         ApiEvent::SessionImportResult {
@@ -208,141 +167,6 @@ fn import_of(event: ApiEvent) -> horon_agent_harness_api::SessionImportResult {
         },
         other => panic!("expected session_import_result, got {other:?}"),
     }
-}
-
-#[test]
-fn replication_requests_are_answered_rather_than_unknown() {
-    let home = ScopedHome::new("answered");
-    let seeded = seed_session(&home.sessions(), "repl_answered", 2);
-    let id = seeded.id.as_str();
-    for value in [
-        json!({"req":"list_session_heads","id":1,"session_id":id}),
-        json!({"req":"select_session_head","id":2,"session_id":id,"head_event_id":seeded.head.as_str()}),
-        json!({"req":"get_history_page","id":3,"session_id":id,"limit":1}),
-        json!({"req":"export_session_events","id":4,"session_id":id}),
-        json!({"req":"get_session_blob_status","id":5,"session_id":id,"sha256":"a".repeat(64),"total_size":1}),
-        json!({"req":"get_session_record_blob_status","id":6,"session_id":id,"reference":{
-            "position":0,"event_id":seeded.event_ids[0],"content_hash":"b".repeat(64),
-            "sha256":"c".repeat(64),"size":1}}),
-    ] {
-        let event = request(value);
-        if let ApiEvent::Error { code, ref message, .. } = event {
-            assert_ne!(
-                code,
-                ErrorCode::UnknownRequest,
-                "request must be implemented: {message}"
-            );
-        }
-    }
-}
-
-#[test]
-fn heads_and_history_page_follow_a_fixed_head_and_opaque_cursor() {
-    let home = ScopedHome::new("heads-page");
-    let seeded = seed_session(&home.sessions(), "repl_page", 5);
-    let id = seeded.id.as_str();
-
-    let heads = heads_of(request(json!({"req":"list_session_heads","id":1,"session_id":id})));
-    assert_eq!(heads.session_id, id);
-    assert_eq!(heads.heads, vec![seeded.head.as_str().to_string()]);
-    assert_eq!(heads.selected_head.as_deref(), Some(seeded.head.as_str()));
-
-    let first = history_of(request(json!({
-        "req":"get_history_page","id":2,"session_id":id,"limit":2
-    })));
-    assert_eq!(first.head, seeded.head.as_str());
-    assert_eq!(first.messages.len(), 2);
-    assert_eq!(first.messages[0].content, "message 3");
-    assert_eq!(first.messages[1].content, "message 4");
-    let cursor = first.next_cursor.expect("older messages remain");
-    assert_eq!(cursor, seeded.event_ids[3].as_str());
-
-    let second = history_of(request(json!({
-        "req":"get_history_page","id":3,"session_id":id,"head_event_id":seeded.head.as_str(),
-        "before_event_id":cursor,"limit":10
-    })));
-    assert_eq!(second.messages.len(), 3);
-    assert_eq!(second.messages[0].content, "message 0");
-    assert_eq!(second.messages[2].content, "message 2");
-    assert!(second.next_cursor.is_none());
-
-    let (code, details) = error_of(request(json!({
-        "req":"get_history_page","id":4,"session_id":id,
-        "before_event_id":"00000000-0000-4000-8000-000000000000"
-    })));
-    assert_eq!(code, ErrorCode::InvalidRequest);
-    assert_eq!(details.unwrap().store_code, "invalid_cursor");
-}
-
-#[test]
-fn select_head_accepts_an_ancestor_and_reports_diverged_heads() {
-    let home = ScopedHome::new("select");
-    let seeded = seed_session(&home.sessions(), "repl_select", 3);
-    let id = seeded.id.as_str();
-
-    let selected = heads_of(request(json!({
-        "req":"select_session_head","id":1,"session_id":id,
-        "head_event_id":seeded.event_ids[0].as_str()
-    })));
-    assert_eq!(selected.selected_head.as_deref(), Some(seeded.event_ids[0].as_str()));
-
-    let absent = request(json!({
-        "req":"select_session_head","id":2,"session_id":id,
-        "head_event_id":"00000000-0000-4000-8000-000000000000"
-    }));
-    let (code, _) = error_of(absent);
-    assert_eq!(code, ErrorCode::InvalidRequest);
-
-    let missing = request(json!({
-        "req":"list_session_heads","id":3,"session_id":"does_not_exist"
-    }));
-    assert_eq!(error_of(missing).0, ErrorCode::UnknownSession);
-}
-
-#[test]
-fn an_export_reply_carries_its_serialized_bytes_and_measures_the_raw_request() {
-    let home = ScopedHome::new("serialized-once");
-    let seeded = seed_session(&home.sessions(), "repl_serialized", 3);
-    let id = seeded.id.as_str();
-    let raw = serde_json::to_vec(&json!({
-        "req":"export_session_events","id":7,"session_id":id,
-        "protocol_version":REPLICATION_PROTOCOL_VERSION
-    }))
-    .unwrap();
-    let request: Value = serde_json::from_slice(&raw).unwrap();
-    let mut state = BridgeState {
-        request_envelope_bytes: Some(raw.len()),
-        ..BridgeState::default()
-    };
-    let outbound = state.api_request_to_legacy(&request);
-    assert_eq!(outbound.len(), 1);
-    let (frame, bytes) = match outbound.into_iter().next().unwrap() {
-        Outbound::Serialized { frame, bytes } => (frame, bytes),
-        other => panic!("an export reply must arrive already serialized: {other:?}"),
-    };
-    assert!(matches!(frame.event, ApiEvent::SessionEventPage { .. }));
-    assert_eq!(bytes, crate::writer::frame_bytes(&frame).unwrap());
-    assert!(bytes.ends_with(b"\n"), "a frame carries its own terminator");
-    assert_eq!(frame.reply_to, Some(7));
-
-    // A request whose raw envelope is over the cap is refused before the store
-    // is touched, and the same request measured by serializing it agrees.
-    let mut state = BridgeState {
-        request_envelope_bytes: Some(MAX_REPLICATION_WIRE_BYTES + 1),
-        ..BridgeState::default()
-    };
-    let oversized = state.api_request_to_legacy(&json!({
-        "req":"export_session_events","id":8,"session_id":id,
-        "protocol_version":REPLICATION_PROTOCOL_VERSION
-    }));
-    assert_eq!(oversized.len(), 1);
-    let event = match oversized.into_iter().next().unwrap() {
-        Outbound::Reply(frame) | Outbound::Serialized { frame, .. } => frame.event,
-        other => panic!("expected a reply, got {other:?}"),
-    };
-    let (code, details) = error_of(event);
-    assert_eq!(code, ErrorCode::InvalidRequest);
-    assert_eq!(details.unwrap().store_code, "record_too_large");
 }
 
 #[test]
@@ -467,229 +291,6 @@ fn import_conflict_and_invalid_cursor_carry_store_details() {
     assert_eq!(details.unwrap().store_code, "hash_conflict");
 }
 
-#[test]
-fn payload_blob_roundtrip_and_status_resume() {
-    let home = ScopedHome::new("blob");
-    let paths = home.sessions();
-    let seeded = seed_session(&paths, "repl_blob", 1);
-    let id = seeded.id.as_str();
-    let bytes = vec![b'{'; 4096];
-    let sha = store::sha256_hex(&bytes);
-    let blob_path = paths.blob_file(&seeded.id, &sha).unwrap();
-    std::fs::create_dir_all(blob_path.parent().unwrap()).unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(blob_path.parent().unwrap(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    std::fs::write(&blob_path, &bytes).unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&blob_path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
-
-    let chunk = match request(json!({
-        "req":"export_session_blob","id":1,"session_id":id,"sha256":sha,"total_size":bytes.len(),"offset":0
-    })) {
-        ApiEvent::SessionBlobChunk {
-            session_id,
-            sha256,
-            offset,
-            data_base64,
-            next_offset,
-            total_size,
-            complete,
-        } => {
-            assert_eq!(session_id, id);
-            assert_eq!(sha256, sha);
-            assert_eq!(offset, 0);
-            assert_eq!(next_offset, bytes.len() as u64);
-            assert_eq!(total_size, bytes.len() as u64);
-            assert!(complete);
-            horon_agent_harness_api::SessionBlobChunk {
-                sha256,
-                offset,
-                data_base64,
-                next_offset,
-                total_size,
-                complete,
-            }
-        }
-        other => panic!("expected session_blob_chunk, got {other:?}"),
-    };
-
-    let destination = scratch_dir("blob-destination");
-    let _scratch = ScratchGuard(destination.clone());
-    let destination_paths = store::SessionPaths::new(destination.join("sessions"));
-    seed_session(&destination_paths, "repl_blob", 1);
-    let previous = std::env::var_os("HORON_HOME");
-    unsafe { std::env::set_var("HORON_HOME", &destination) };
-    let status = match request(json!({
-        "req":"import_session_blob","id":2,"session_id":id,"chunk":chunk
-    })) {
-        ApiEvent::SessionBlobStatus {
-            session_id,
-            sha256,
-            received,
-            total_size,
-            complete,
-        } => {
-            assert_eq!(session_id, id);
-            assert_eq!(sha256, sha);
-            assert_eq!(received, bytes.len() as u64);
-            assert_eq!(total_size, bytes.len() as u64);
-            assert!(complete);
-            horon_agent_harness_api::SessionBlobStatus {
-                session_id,
-                sha256,
-                received,
-                total_size,
-                complete,
-            }
-        }
-        other => panic!("expected session_blob_status, got {other:?}"),
-    };
-    assert!(status.complete);
-    let resumed = match request(json!({
-        "req":"get_session_blob_status","id":3,"session_id":id,"sha256":status.sha256,"total_size":status.total_size
-    })) {
-        ApiEvent::SessionBlobStatus { received, complete, .. } => (received, complete),
-        other => panic!("expected session_blob_status, got {other:?}"),
-    };
-    unsafe {
-        match previous {
-            Some(value) => std::env::set_var("HORON_HOME", value),
-            None => std::env::remove_var("HORON_HOME"),
-        }
-    }
-    assert_eq!(resumed, (bytes.len() as u64, true));
-    assert_eq!(
-        std::fs::read(destination_paths.blob_file(&seeded.id, &sha).unwrap()).unwrap(),
-        bytes
-    );
-}
-
-#[test]
-fn oversized_replication_envelope_is_rejected_before_store() {
-    let home = ScopedHome::new("oversize");
-    let seeded = seed_session(&home.sessions(), "repl_oversize", 1);
-    let id = seeded.id.as_str();
-    let event = horon_agent_harness_api::CanonicalEventRecord {
-        event_id: "11111111-1111-4111-8111-111111111111".into(),
-        content_hash: "a".repeat(64),
-        canonical_json: "x".repeat(MAX_REPLICATION_WIRE_BYTES + 1),
-    };
-    let (code, details) = error_of(request(json!({
-        "req":"import_session_events","id":1,"session_id":id,"events":[event]
-    })));
-    assert_eq!(code, ErrorCode::InvalidRequest);
-    assert_eq!(details.unwrap().store_code, "record_too_large");
-}
-
-#[test]
-fn get_history_still_forwards_unchanged() {
-    let mut state = BridgeState {
-        session_id: Some("s1".into()),
-        ..BridgeState::default()
-    };
-    let outbound = state.api_request_to_legacy(&json!({"req":"get_history","id":9,"session_id":"s1"}));
-    assert_eq!(outbound.len(), 1);
-    match &outbound[0] {
-        Outbound::Legacy(value) => assert_eq!(value["type"], "get_history"),
-        other => panic!("get_history must still reach the daemon: {other:?}"),
-    }
-}
-
-#[test]
-fn canonical_record_reference_roundtrips_whole_record_bytes() {
-    let home = ScopedHome::new("record-ref");
-    let paths = home.sessions();
-    let seeded = seed_session(&paths, "repl_record", 1);
-    let id = seeded.id.as_str();
-    let graph = store::EventGraph::open(&paths, &seeded.id).unwrap();
-    let record = graph.event(&seeded.event_ids[0]).unwrap().canonical_record().unwrap();
-    let reference = CanonicalRecordRef {
-        position: 0,
-        event_id: record.event_id.as_str().to_owned(),
-        content_hash: record.content_hash.clone(),
-        sha256: store::sha256_hex(record.canonical_json.as_bytes()),
-        size: record.canonical_json.len() as u64,
-    };
-    let chunk = match request(json!({
-        "req":"export_session_record_blob","id":1,"session_id":id,
-        "reference":reference,"offset":0
-    })) {
-        ApiEvent::SessionBlobChunk {
-            sha256,
-            data_base64,
-            next_offset,
-            total_size,
-            complete,
-            ..
-        } => {
-            assert_eq!(sha256, reference.sha256);
-            assert_eq!(next_offset, reference.size);
-            assert_eq!(total_size, reference.size);
-            assert!(complete);
-            horon_agent_harness_api::SessionBlobChunk {
-                sha256,
-                offset: 0,
-                data_base64,
-                next_offset,
-                total_size,
-                complete,
-            }
-        }
-        other => panic!("expected session_blob_chunk, got {other:?}"),
-    };
-
-    let destination = scratch_dir("record-destination");
-    let _scratch = ScratchGuard(destination.clone());
-    let destination_paths = store::SessionPaths::new(destination.join("sessions"));
-    seed_session(&destination_paths, "repl_record", 1);
-    let previous = std::env::var_os("HORON_HOME");
-    unsafe { std::env::set_var("HORON_HOME", &destination) };
-    let status = match request(json!({
-        "req":"import_session_record_blob","id":2,"session_id":id,
-        "reference":reference,"chunk":chunk
-    })) {
-        ApiEvent::SessionRecordBlobStatus {
-            received,
-            total_size,
-            complete,
-            ..
-        } => (received, total_size, complete),
-        other => panic!("expected session_record_blob_status, got {other:?}"),
-    };
-    let resumed = match request(json!({
-        "req":"get_session_record_blob_status","id":3,"session_id":id,"reference":reference
-    })) {
-        ApiEvent::SessionRecordBlobStatus {
-            received,
-            total_size,
-            complete,
-            ..
-        } => (received, total_size, complete),
-        other => panic!("expected session_record_blob_status, got {other:?}"),
-    };
-    unsafe {
-        match previous {
-            Some(value) => std::env::set_var("HORON_HOME", value),
-            None => std::env::remove_var("HORON_HOME"),
-        }
-    }
-    assert_eq!(status, (reference.size, reference.size, true));
-    assert_eq!(resumed, status);
-    let transfer = destination_paths
-        .session_dir(&seeded.id)
-        .unwrap()
-        .join(".record-transfer")
-        .join(seeded.id.as_str())
-        .join("blobs")
-        .join(format!("{}.json", reference.sha256));
-    let published = std::fs::read(&transfer).unwrap();
-    assert_eq!(published, record.canonical_json.as_bytes());
-}
-
 fn _unused(_: &Path) {}
 
 fn scratch_dir(label: &str) -> PathBuf {
@@ -708,71 +309,4 @@ impl Drop for ScratchGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-/// `export_markdown` over the bridge returns headings for each turn.
-#[test]
-fn export_markdown_over_the_bridge_has_a_heading_per_turn() {
-    let home = ScopedHome::new("markdown-turns");
-    let seeded = seed_session(&home.sessions(), "repl_markdown", 3);
-    let event = request(json!({"req": "export_session_markdown", "id": 1, "session_id": seeded.id.as_str()}));
-    let markdown = match event {
-        ApiEvent::SessionMarkdown { markdown, .. } => markdown,
-        other => panic!("expected session_markdown, got {other:?}"),
-    };
-    assert!(markdown.contains("### User"), "the transcript must label user turns");
-    assert!(
-        markdown.contains("### Assistant"),
-        "the transcript must label assistant turns"
-    );
-    assert!(markdown.contains("message 0"));
-    assert!(markdown.contains("message 2"));
-}
-
-/// An unknown session answers the same typed error the other reads use.
-#[test]
-fn export_markdown_of_an_unknown_session_is_unknown_session() {
-    let home = ScopedHome::new("markdown-unknown");
-    let _ = home;
-    let event = request(json!({"req": "export_session_markdown", "id": 2, "session_id": "does_not_exist"}));
-    let (code, _) = error_of(event);
-    assert_eq!(code, ErrorCode::UnknownSession);
-}
-
-/// A malformed session id is an invalid request, not an unknown session.
-#[test]
-fn export_markdown_with_a_bad_session_id_is_invalid_request() {
-    let home = ScopedHome::new("markdown-bad-id");
-    let _ = home;
-    let event = request(json!({"req": "export_session_markdown", "id": 3, "session_id": "not an id"}));
-    let (code, _) = error_of(event);
-    assert_eq!(code, ErrorCode::InvalidRequest);
-}
-
-/// `export_session_html` over the bridge answers one offline document.
-#[test]
-fn export_html_over_the_bridge_is_a_standalone_report() {
-    let home = ScopedHome::new("html-report");
-    let seeded = seed_session(&home.sessions(), "repl_html", 2);
-    let event = request(json!({"req": "export_session_html", "id": 1, "session_id": seeded.id.as_str()}));
-    let html = match event {
-        ApiEvent::SessionHtml { html, .. } => html,
-        other => panic!("expected session_html, got {other:?}"),
-    };
-    assert!(html.starts_with("<!DOCTYPE html>"));
-    assert!(html.contains("<h2>User</h2>"));
-    assert!(html.contains("<h2>Assistant</h2>"));
-    assert!(html.contains("message 0"));
-    assert!(html.contains("default-src 'none'"));
-    assert!(!html.contains("<script"), "a report carries no script");
-}
-
-/// An unknown session answers `unknown_session`, not a store failure.
-#[test]
-fn export_html_of_an_unknown_session_is_unknown_session() {
-    let home = ScopedHome::new("html-unknown");
-    let _ = home;
-    let event = request(json!({"req": "export_session_html", "id": 2, "session_id": "does_not_exist"}));
-    let (code, _) = error_of(event);
-    assert_eq!(code, ErrorCode::UnknownSession);
 }

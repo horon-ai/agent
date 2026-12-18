@@ -226,13 +226,6 @@ impl SessionDeliver {
         }
     }
 
-    /// The counters shared with session removal; a test hook for observing the
-    /// relay mark a wake leaves behind.
-    #[cfg(test)]
-    pub(super) fn pending_relays(&self) -> PendingRelays {
-        Arc::clone(&self.pending_relays)
-    }
-
     fn swarm_context(&self) -> LiveTurnSwarmContext {
         LiveTurnSwarmContext::new(
             &self.members,

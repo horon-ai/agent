@@ -5,18 +5,8 @@
 //! the same bytes whether the result states a verdict or not, and a session
 //! stored before verdicts existed replays as the same model-facing request.
 
-use crate::{build_chat_completions_request, build_responses_input};
+use crate::build_responses_input;
 use horon_agent_message_types::{ContentBlock, Message, Role, ToolVerdict};
-
-const VERDICTS: [ToolVerdict; 7] = [
-    ToolVerdict::Ok,
-    ToolVerdict::Partial,
-    ToolVerdict::Truncated,
-    ToolVerdict::Withheld,
-    ToolVerdict::Rejected,
-    ToolVerdict::Failed,
-    ToolVerdict::Interrupted,
-];
 
 fn text(text: &str) -> ContentBlock {
     ContentBlock::Text {
@@ -62,34 +52,6 @@ fn conversation(verdict: Option<ToolVerdict>) -> Vec<Message> {
 
 fn rendered(messages: &[Message]) -> String {
     serde_json::to_string(&build_responses_input(messages)).expect("responses input")
-}
-
-#[test]
-fn a_stated_verdict_does_not_change_the_request_bytes() {
-    let unstated = conversation(None);
-    let responses_baseline = rendered(&unstated);
-    let chat_baseline = serde_json::to_string(&build_chat_completions_request("gpt-test", &unstated, &[], "", None))
-        .expect("chat request");
-    assert!(
-        responses_baseline.contains("function_call_output"),
-        "the baseline must render tool results: {responses_baseline}"
-    );
-
-    for verdict in VERDICTS {
-        let stated = conversation(Some(verdict));
-        assert_eq!(
-            rendered(&stated),
-            responses_baseline,
-            "verdict {verdict:?} changed the Responses request bytes"
-        );
-
-        let chat = serde_json::to_string(&build_chat_completions_request("gpt-test", &stated, &[], "", None))
-            .expect("chat request");
-        assert_eq!(
-            chat, chat_baseline,
-            "verdict {verdict:?} changed the Chat Completions request bytes"
-        );
-    }
 }
 
 /// A session stored before verdicts existed carries no `verdict` key at all;

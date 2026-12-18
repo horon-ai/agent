@@ -220,16 +220,6 @@ impl Agent {
             .is_some()
     }
 
-    /// The index rows, or `None` while the index has not been built.
-    #[cfg(test)]
-    pub(super) fn listed_tools_rows(&self) -> Option<Vec<(String, String)>> {
-        self.listed_tools_index
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
-            .map(|index| index.rows.clone())
-    }
-
     /// Whether the stored index names `mcp_search`, without cloning its rows.
     pub(super) fn listed_tools_names_mcp_surface(&self) -> Option<bool> {
         self.listed_tools_index
@@ -330,11 +320,9 @@ pub(crate) fn compute_eager_tools_signature(tools: &[ToolDefinition]) -> EagerTo
     }
 }
 
-/// The listed-tools index of a session: its rows and the prompt section
-/// rendered from them when they were stored.
+/// The listed-tools index of a session: the prompt section rendered from its
+/// rows when they were stored.
 pub(crate) struct ListedToolsIndex {
-    #[cfg(test)]
-    pub(super) rows: Vec<(String, String)>,
     pub(super) names_mcp_surface: bool,
     pub(super) section: Option<String>,
 }
@@ -344,8 +332,6 @@ impl ListedToolsIndex {
         let names_mcp_surface = rows.iter().any(|(name, _)| name == "mcp_search");
         let section = crate::prompt::build_additional_tools_section(&rows);
         Self {
-            #[cfg(test)]
-            rows,
             names_mcp_surface,
             section,
         }

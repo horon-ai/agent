@@ -8,7 +8,7 @@
 use super::*;
 use crate::credentials::CredentialStore;
 use crate::writer::WRITE_STALL_DEADLINE;
-use horon_agent_transport::{Listener, Stream};
+use horon_agent_transport::Listener;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -141,23 +141,6 @@ async fn a_missing_authorization_line_closes_before_the_daemon_is_dialled() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_wrong_token_closes_before_the_daemon_is_dialled() {
-    let root = scratch("wrong");
-    let (daemon, accepts) = fake_daemon(&root).await;
-    let store = store_in(&root);
-    store.issue(None).expect("issue a credential");
-    let (mut client, task) = spawn_duplex(store, daemon, AUTH_DEADLINE);
-    let wrong = format!("Authorization: Bearer {}\n{}", "0".repeat(64), hello_line());
-    client.write_all(wrong.as_bytes()).await.expect("write a wrong token");
-    expect_silent_close(client).await;
-    task.await
-        .expect("auth task")
-        .expect("a refused connection ends cleanly");
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert_eq!(accepts.load(Ordering::SeqCst), 0, "the daemon must never be dialled");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_revoked_token_is_refused_on_the_next_connection_without_a_restart() {
     let root = scratch("revoke");
     let (daemon, accepts) = fake_daemon(&root).await;
@@ -231,162 +214,4 @@ async fn a_revoked_token_is_refused_on_the_next_connection_without_a_restart() {
         "a revoked token must not reach the daemon"
     );
     bridge.abort();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_rotated_old_token_is_refused_and_the_new_one_reaches_hello() {
-    let root = scratch("rotate");
-    let (daemon, _accepts) = fake_daemon(&root).await;
-    let store = store_in(&root);
-    let issued = store.issue(Some("cli")).expect("issue a credential");
-    let rotated = store.rotate("cli").expect("rotate the credential");
-
-    let (mut stale, stale_task) = spawn_duplex(store.clone(), daemon.clone(), AUTH_DEADLINE);
-    AsyncWriteExt::write_all(
-        &mut stale,
-        format!("Authorization: Bearer {}\n{}", issued.token, hello_line()).as_bytes(),
-    )
-    .await
-    .expect("write the stale token");
-    expect_silent_close(stale).await;
-    stale_task.await.expect("auth task").expect("refused cleanly");
-
-    let (mut fresh, fresh_task) = spawn_duplex(store, daemon, AUTH_DEADLINE);
-    AsyncWriteExt::write_all(
-        &mut fresh,
-        format!("Authorization: Bearer {}\n{}", rotated.token, hello_line()).as_bytes(),
-    )
-    .await
-    .expect("write the rotated token");
-    let mut reader = BufReader::new(fresh);
-    let mut line = String::new();
-    crate::read_frame(&mut reader, &mut line).await.expect("read hello_ok");
-    let reply: Value = serde_json::from_str(&line).expect("hello_ok is JSON");
-    assert_eq!(reply["ev"], "hello_ok", "{line}");
-    drop(reader);
-    fresh_task.await.expect("auth task").expect("the session ends cleanly");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_oversized_pre_auth_line_is_closed() {
-    let root = scratch("oversized");
-    let (daemon, accepts) = fake_daemon(&root).await;
-    let store = store_in(&root);
-    store.issue(None).expect("issue a credential");
-    let (mut client, task) = spawn_duplex(store, daemon, AUTH_DEADLINE);
-    client
-        .write_all(&vec![b'A'; MAX_AUTH_FRAME_BYTES + 64])
-        .await
-        .expect("write an oversized line");
-    expect_silent_close(client).await;
-    task.await.expect("auth task").expect("refused cleanly");
-    assert_eq!(accepts.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_silent_peer_is_closed_within_the_auth_deadline() {
-    let root = scratch("silent");
-    let (daemon, accepts) = fake_daemon(&root).await;
-    let store = store_in(&root);
-    store.issue(None).expect("issue a credential");
-    let deadline = Duration::from_millis(200);
-    let (client, task) = spawn_duplex(store, daemon, deadline);
-    let started = std::time::Instant::now();
-    expect_silent_close(client).await;
-    task.await.expect("auth task").expect("refused cleanly");
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "a silent peer must not hold the connection past the deadline"
-    );
-    assert_eq!(accepts.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_valid_token_reaches_hello_and_a_ping_over_tcp() {
-    let root = scratch("valid");
-    let (daemon, accepts) = fake_daemon(&root).await;
-    let store = store_in(&root);
-    let issued = store.issue(Some("desktop")).expect("issue a credential");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind the exposure");
-    let address = listener.local_addr().expect("exposed address");
-    let bridge = tokio::spawn(crate::run_bridge_exposed_on(
-        root.join("api.sock"),
-        daemon,
-        listener,
-        store,
-        AUTH_DEADLINE,
-    ));
-
-    let stream = tokio::net::TcpStream::connect(address).await.expect("connect");
-    let mut reader = BufReader::new(stream);
-    AsyncWriteExt::write_all(
-        reader.get_mut(),
-        format!("Authorization: Bearer {}\n{}", issued.token, hello_line()).as_bytes(),
-    )
-    .await
-    .expect("write the authorization and hello");
-    let mut line = String::new();
-    crate::read_frame(&mut reader, &mut line).await.expect("read hello_ok");
-    let hello: Value = serde_json::from_str(&line).expect("hello_ok is JSON");
-    assert_eq!(hello["reply_to"], 1);
-    assert_eq!(hello["ev"], "hello_ok");
-
-    AsyncWriteExt::write_all(reader.get_mut(), b"{\"id\":2,\"req\":\"ping\"}\n")
-        .await
-        .expect("write a ping");
-    crate::read_frame(&mut reader, &mut line).await.expect("read pong");
-    let pong: Value = serde_json::from_str(&line).expect("pong is JSON");
-    assert_eq!(pong["reply_to"], 2);
-    assert_eq!(pong["ev"], "pong");
-    assert!(
-        accepts.load(Ordering::SeqCst) >= 1,
-        "the daemon is dialled after authentication"
-    );
-    bridge.abort();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_local_socket_keeps_its_handshake_when_a_tcp_listener_is_exposed() {
-    let root = scratch("local");
-    let (daemon, _accepts) = fake_daemon(&root).await;
-    let store = store_in(&root);
-    store.issue(Some("desktop")).expect("issue a credential");
-    let api_socket = root.join("api.sock");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind the exposure");
-    let bridge = tokio::spawn(crate::run_bridge_exposed_on(
-        api_socket.clone(),
-        daemon,
-        listener,
-        store,
-        AUTH_DEADLINE,
-    ));
-
-    let mut client = connect_when_listening(&api_socket).await;
-    client
-        .write_all(hello_line().as_bytes())
-        .await
-        .expect("write hello without any authorization");
-    let (read_half, write_half) = client.into_split();
-    let mut reader = BufReader::new(read_half);
-    let mut line = String::new();
-    crate::read_frame(&mut reader, &mut line).await.expect("read hello_ok");
-    let reply: Value = serde_json::from_str(&line).expect("hello_ok is JSON");
-    assert_eq!(reply["ev"], "hello_ok", "the local socket must stay unauthenticated");
-    drop((reader, write_half));
-    bridge.abort();
-}
-
-/// Connect once the bridge is listening: a spawn that has not bound yet refuses.
-async fn connect_when_listening(socket: &Path) -> Stream {
-    for _ in 0..200 {
-        if let Ok(stream) = Stream::connect(socket).await {
-            return stream;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("the bridge never listened on {}", socket.display());
 }

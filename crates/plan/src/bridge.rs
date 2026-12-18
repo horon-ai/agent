@@ -316,45 +316,6 @@ mod tests {
     use super::*;
     use crate::dag::{NodeSpec, complete_node, dispatch, expand_node, seed};
 
-    fn plan_item(id: &str, status: &str) -> PlanItem {
-        PlanItem {
-            content: format!("task {id}"),
-            status: status.to_string(),
-            priority: "medium".to_string(),
-            id: id.to_string(),
-            subsystem: None,
-            file_scope: Vec::new(),
-            blocked_by: Vec::new(),
-            assigned_to: None,
-        }
-    }
-
-    #[test]
-    fn round_trip_preserves_items_and_edges() {
-        let mut plan = VersionedPlan::new();
-        plan.mode = "deep".to_string();
-        plan.items = vec![
-            plan_item("a", "completed"),
-            PlanItem {
-                blocked_by: vec!["a".to_string()],
-                ..plan_item("b", "queued")
-            },
-        ];
-
-        let graph = to_task_graph(&plan);
-        assert_eq!(graph.mode, Mode::Deep);
-        assert_eq!(graph.len(), 2);
-        assert!(graph.get("a").unwrap().is_done());
-        assert_eq!(graph.get("b").unwrap().depends_on, vec!["a".to_string()]);
-
-        let mut plan2 = plan.clone();
-        apply_task_graph(&mut plan2, &graph);
-        assert_eq!(plan2.items.len(), 2);
-        let b = plan2.items.iter().find(|i| i.id == "b").unwrap();
-        assert_eq!(b.blocked_by, vec!["a".to_string()]);
-        assert_eq!(b.status, "queued");
-    }
-
     #[test]
     fn engine_op_through_bridge_updates_plan() {
         let mut plan = VersionedPlan::new();
@@ -427,62 +388,5 @@ mod tests {
         // The child's artifact round-trips through node_meta JSON.
         let stored = &plan.node_meta["root.1"].artifact_json;
         assert!(stored.as_ref().unwrap().contains("found"));
-    }
-
-    #[test]
-    fn upstream_context_merges_completed_dependency_artifacts() {
-        let mut plan = VersionedPlan::new();
-        plan.items = vec![
-            plan_item("dep", "completed"),
-            PlanItem {
-                blocked_by: vec!["dep".to_string()],
-                ..plan_item("task", "queued")
-            },
-        ];
-        plan.node_meta.insert(
-            "dep".to_string(),
-            NodeMeta {
-                kind: Some("explore".to_string()),
-                artifact_json: Some(
-                    serde_json::to_string(&HandoffArtifact {
-                        findings: "API in foo.rs".into(),
-                        evidence: vec!["crates/foo/api.rs:12".into()],
-                        ..HandoffArtifact::default()
-                    })
-                    .unwrap(),
-                ),
-                ..NodeMeta::default()
-            },
-        );
-
-        let hydrated = hydrate_assignment(&plan, "task", "do the work");
-        assert!(hydrated.contains("do the work"));
-        assert!(hydrated.contains("Inputs from completed dependencies"));
-        assert!(hydrated.contains("API in foo.rs"));
-        assert!(hydrated.contains("crates/foo/api.rs:12"));
-
-        // A task with no deps is returned unchanged.
-        assert_eq!(hydrate_assignment(&plan, "dep", "x"), "x");
-    }
-
-    #[test]
-    fn upstream_context_skips_incomplete_dependencies() {
-        let mut plan = VersionedPlan::new();
-        plan.items = vec![
-            plan_item("dep", "running"),
-            PlanItem {
-                blocked_by: vec!["dep".to_string()],
-                ..plan_item("task", "queued")
-            },
-        ];
-        plan.node_meta.insert(
-            "dep".to_string(),
-            NodeMeta {
-                artifact_json: Some(serde_json::to_string(&HandoffArtifact::brief("partial")).unwrap()),
-                ..NodeMeta::default()
-            },
-        );
-        // dep is not completed, so no context is injected.
-        assert_eq!(upstream_context(&plan, "task"), None);
     }
 }

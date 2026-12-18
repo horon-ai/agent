@@ -385,7 +385,3 @@ impl ConfidenceSummary {
             .unwrap_or_else(|| "unknown".to_string())
     }
 }
-
-#[cfg(test)]
-#[path = "followup_tests.rs"]
-mod tests;

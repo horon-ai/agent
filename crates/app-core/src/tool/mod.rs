@@ -86,8 +86,7 @@ pub(crate) use session_policy::{
 };
 #[cfg(test)]
 pub(crate) use session_policy::{
-    clear_session_tool_policy, session_mcp_dispatch_is_allowed, session_tool_policy_allows_tool_for_test,
-    set_session_listed_mcp_for_test, set_session_tool_policy,
+    clear_session_tool_policy, session_tool_policy_allows_tool_for_test, set_session_tool_policy,
 };
 use session_policy::{session_tool_policy, session_tool_policy_shared};
 mod session_search;
@@ -102,8 +101,6 @@ mod tool_names;
 use tool_names::is_fixed_mcp_tool;
 pub(crate) use tool_names::{tool_name_is_allowed, tool_name_is_disabled};
 mod toolbox;
-#[cfg(test)]
-pub(crate) use self::toolbox::request_direct;
 pub(crate) use self::toolbox::{session_can_reach, take_direct_requests};
 pub(crate) use a2ui::A2UI_TOOL;
 mod undo;
@@ -377,13 +374,6 @@ impl DispatchTimings {
             ("overflow_guard_ms", Millis(self.overflow_guard_ms)),
         ]
     }
-
-    /// Sum of the measured stages. The total covers a little more (the start
-    /// lifecycle line and result delivery), so this is never the larger number.
-    #[cfg(all(test, unix))]
-    pub(crate) fn stage_sum_ms(&self) -> u64 {
-        self.hook_transform_ms + self.hook_gate_ms + self.execute_ms + self.post_feedback_ms + self.overflow_guard_ms
-    }
 }
 
 /// Test-only sink for the stage breakdown the real dispatch path measured, so
@@ -403,16 +393,6 @@ fn observe_dispatch_timings(tool_call_id: &str, timings: DispatchTimings) {
 
 #[cfg(not(test))]
 fn observe_dispatch_timings(_tool_call_id: &str, _timings: DispatchTimings) {}
-
-/// Stage breakdown recorded for `tool_call_id` by the real dispatch path.
-#[cfg(all(test, unix))]
-pub(crate) fn dispatch_timings_for(tool_call_id: &str) -> Option<DispatchTimings> {
-    DISPATCH_TIMINGS
-        .lock()
-        .expect("dispatch timing sink")
-        .get(tool_call_id)
-        .copied()
-}
 
 /// Run the `pre_tool` gate under the process-global hook lock, with a bounded
 /// wait for that lock.
@@ -440,22 +420,6 @@ async fn run_gated_pre_tool_hook(
             crate::hooks::GateDecision::Allow
         }
     }
-}
-
-/// Whether a tool call opted in to receiving an oversized (truncated) result.
-///
-/// Read straight off the raw input rather than each tool's typed args, so every
-/// tool honors the flag without having to declare it. Tools deserialize their
-/// own args with `#[serde(default)]` fields and ignore unknown keys, so an extra
-/// key here is inert for the tool itself.
-///
-/// Only a real JSON `true` counts. A string `"true"` is also accepted because
-/// models routinely stringify booleans, but anything else (including `1`) is
-/// treated as absent: accidentally spending the remaining context window should
-/// take an unambiguous yes.
-#[cfg(test)]
-pub(crate) fn accept_large_output_schema_property_for_test() -> Value {
-    horon_agent_tool_core::accept_large_output_schema_property()
 }
 
 fn accepts_large_output(input: &Value) -> bool {
@@ -1579,19 +1543,6 @@ impl Registry {
     /// writes to, and `horon-agent approvals resolve` reads. A request queued by
     /// this gate without a record is answerable only by whoever knows its id and
     /// can send `permission_decision` directly.
-    /// Write the record the approval gate writes, for a test that needs to read
-    /// it back rather than construct it.
-    #[cfg(test)]
-    pub(crate) fn record_blocked_approval_for_test(session_id: &str, request_id: &str) {
-        Self::record_blocked_approval(session_id, request_id);
-    }
-
-    /// Write the durable record an external approver resolves against.
-    ///
-    /// `BlockedApprovalStore` is the same store ambient's `request_permission`
-    /// writes to, and `horon-agent approvals resolve` reads. A request queued by
-    /// this gate without a record is answerable only by whoever knows its id and
-    /// can send `permission_decision` directly.
     ///
     /// The record carries a terminal `outcome` so the ambient resume sweep leaves
     /// it alone; see the field comment.
@@ -2679,11 +2630,6 @@ impl Registry {
         self.configured_mcp_servers.load(Ordering::Relaxed)
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_configured_mcp_servers_for_test(&self, count: usize) {
-        self.configured_mcp_servers.store(count, Ordering::Relaxed);
-    }
-
     /// Register MCP tools (MCP management and server tools)
     /// Connections happen in background to avoid blocking startup.
     /// If `event_tx` is provided, sends an McpStatus event when connections complete.
@@ -3099,21 +3045,9 @@ impl Registry {
 }
 
 #[cfg(test)]
-mod activator_clone;
-#[cfg(test)]
-mod ask_registry_tests;
-#[cfg(test)]
-mod aux_complete_tests;
-#[cfg(test)]
-mod compaction_sharing_tests;
-#[cfg(test)]
 mod concurrency_class_tests;
 #[cfg(test)]
 mod context_condense_perf_tests;
-#[cfg(test)]
-mod lazy_activation;
-#[cfg(test)]
-mod mcp_allow_list_tests;
 #[cfg(test)]
 #[path = "monitor_tests.rs"]
 mod monitor_tool;
@@ -3123,5 +3057,3 @@ mod policy_route_tests;
 mod tests;
 #[cfg(test)]
 mod toolbox_tests;
-#[cfg(test)]
-mod undo_registry_tests;

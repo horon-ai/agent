@@ -27,8 +27,6 @@ use crate::auth;
 use crate::message::{Message, ToolDefinition};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
-#[cfg(test)]
-use horon_agent_provider_core::FailoverDecision;
 use registry::ProviderRegistry;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};

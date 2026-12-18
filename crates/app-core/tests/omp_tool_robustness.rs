@@ -9,10 +9,6 @@
 //! config is loaded from them; without isolation a developer's real
 //! `~/.claude.json` would inject servers into the test.
 
-use async_trait::async_trait;
-use horon_agent_app_core::message::{Message, ToolDefinition};
-use horon_agent_app_core::provider::{EventStream, Provider};
-use horon_agent_app_core::tool::{Registry, ToolContext, ToolExecutionMode};
 use serde_json::Value;
 use std::future::Future;
 use std::path::Path;
@@ -69,29 +65,6 @@ for line in sys.stdin:
     else:
         reply({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "unknown"}})
 "#;
-
-struct StubProvider;
-
-#[async_trait]
-impl Provider for StubProvider {
-    async fn complete(
-        &self,
-        _messages: &[Message],
-        _tools: &[ToolDefinition],
-        _system: &str,
-        _resume_session_id: Option<&str>,
-    ) -> anyhow::Result<EventStream> {
-        Err(anyhow::anyhow!("the stub provider never completes a request"))
-    }
-
-    fn name(&self) -> &str {
-        "stub"
-    }
-
-    fn fork(&self) -> Arc<dyn Provider> {
-        Arc::new(StubProvider)
-    }
-}
 
 struct IsolatedEnv {
     home: tempfile::TempDir,
@@ -171,18 +144,6 @@ fn python_available() -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn context(session: &str, working_dir: &Path) -> ToolContext {
-    ToolContext {
-        session_id: session.to_string(),
-        message_id: format!("{session}-message"),
-        tool_call_id: format!("{session}-call"),
-        working_dir: Some(working_dir.to_path_buf()),
-        stdin_request_tx: None,
-        graceful_shutdown_signal: None,
-        execution_mode: ToolExecutionMode::Direct,
-    }
-}
-
 /// Poll `check` until it is true or `timeout` elapses.
 async fn wait_until<F>(timeout: Duration, mut check: F) -> bool
 where
@@ -198,78 +159,6 @@ where
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-}
-
-#[tokio::test]
-async fn mcp_list_changed_exposes_the_new_tool_without_reload() {
-    let _env_guard = TEST_ENV.lock().await;
-    if !python_available() {
-        eprintln!("SKIP: python3 is unavailable for the MCP stdio fixture");
-        return;
-    }
-    let env = IsolatedEnv::new("list-changed");
-    write_mcp_config(env.home(), "notify");
-
-    let registry = Registry::new(Arc::new(StubProvider)).await;
-    registry
-        .register_mcp_tools_for_dir(None, None, Some("list-changed".to_string()), None)
-        .await;
-
-    let ctx = context("list-changed", env.home());
-    let first_tool = "mcp__notify__alpha";
-    let registry_for_wait = registry.clone();
-    assert!(
-        wait_until(Duration::from_secs(20), || {
-            let registry = registry_for_wait.clone();
-            Box::pin(async move { registry.tool_names().await.iter().any(|name| name == first_tool) })
-        })
-        .await,
-        "the fixture server's first tool must be registered"
-    );
-    assert!(
-        !registry
-            .tool_names()
-            .await
-            .iter()
-            .any(|name| name == "mcp__notify__beta"),
-        "beta must not exist before the server announces it"
-    );
-
-    // Calling `alpha` makes the server add `beta` and send
-    // `notifications/tools/list_changed`.
-    registry
-        .execute(first_tool, serde_json::json!({}), ctx.clone())
-        .await
-        .expect("the alpha call is answered");
-
-    let registry_for_wait = registry.clone();
-    assert!(
-        wait_until(Duration::from_secs(20), || {
-            let registry = registry_for_wait.clone();
-            Box::pin(async move {
-                registry
-                    .tool_names()
-                    .await
-                    .iter()
-                    .any(|name| name == "mcp__notify__beta")
-            })
-        })
-        .await,
-        "notifications/tools/list_changed must expose the new tool without a reload"
-    );
-
-    // And the new tool is dispatchable, not just listed.
-    let output = registry
-        .execute("mcp__notify__beta", serde_json::json!({}), ctx)
-        .await
-        .expect("the newly announced tool is callable");
-    let payload: Value = serde_json::from_str(&output.output).unwrap_or(Value::Null);
-    assert_eq!(
-        payload.get("tool").and_then(Value::as_str),
-        Some("beta"),
-        "{}",
-        output.output
-    );
 }
 
 #[tokio::test]

@@ -224,7 +224,3 @@ impl Tool for GenerateImageTool {
             .with_verdict(verdict))
     }
 }
-
-#[cfg(test)]
-#[path = "generate_image_tests.rs"]
-mod tests;

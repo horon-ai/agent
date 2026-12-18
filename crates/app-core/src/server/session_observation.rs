@@ -230,16 +230,6 @@ impl SessionObservation {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_processing(&self, processing: bool) -> u64 {
-        self.mutate("processing", |value| value.processing = processing)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn seq(&self) -> u64 {
-        self.lock().seq
-    }
-
     /// Capture one consistent view of this session.
     ///
     /// The capture and the marker identity happen under the owner lock, so a

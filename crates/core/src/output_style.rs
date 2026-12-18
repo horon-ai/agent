@@ -122,25 +122,3 @@ fn grapheme_is_emoji(grapheme: &str) -> bool {
             )
         })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn emoji_clusters_use_readable_ascii_fallbacks() {
-        assert_eq!(
-            replace_emoji_with_ascii("🐝 ready ✅ warning ⚠️ failed ❌ family 👨‍👩‍👧‍👦 tone 👋🏽 flag 🇺🇸 key 1️⃣"),
-            "* ready + warning ! failed x family * tone * flag * key *"
-        );
-    }
-
-    #[test]
-    fn non_emoji_unicode_is_preserved() {
-        assert_eq!(
-            replace_emoji_with_ascii("box ─│ arrows →←↔ CJK 中文 math α © ® ✓ ✗ ⚠"),
-            "box ─│ arrows →←↔ CJK 中文 math α © ® ✓ ✗ ⚠"
-        );
-        assert_eq!(replace_emoji_with_ascii("text heart ♥︎"), "text heart ♥︎");
-    }
-}

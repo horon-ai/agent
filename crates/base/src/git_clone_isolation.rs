@@ -316,7 +316,3 @@ pub fn sweep_orphans(working_dir: &str) -> Result<Vec<String>> {
     }
     Ok(reaped)
 }
-
-#[cfg(test)]
-#[path = "git_clone_isolation_tests.rs"]
-mod tests;

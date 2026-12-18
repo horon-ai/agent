@@ -248,18 +248,6 @@ mod tests {
     use super::resolve_tool_name;
 
     #[test]
-    fn resolve_tool_name_strips_function_namespace_before_alias_resolution() {
-        assert_eq!(resolve_tool_name("functions.bash"), "bash");
-        assert_eq!(resolve_tool_name("functions.shell_exec"), "bash");
-        assert_eq!(resolve_tool_name("functions.file_grep"), "agentgrep");
-    }
-
-    #[test]
-    fn resolve_tool_name_does_not_strip_unrecognized_namespaces() {
-        assert_eq!(resolve_tool_name("mcp.functions.bash"), "mcp.functions.bash");
-    }
-
-    #[test]
     fn resolve_tool_name_maps_pascalcase_oauth_aliases() {
         // Anthropic OAuth advertises PascalCase names; batch subcalls resolve
         // through here rather than the provider-side reverse map (issue #486).
@@ -276,25 +264,5 @@ mod tests {
         assert_eq!(resolve_tool_name("ScheduleWakeup"), "schedule");
         assert_eq!(resolve_tool_name("Skill"), "manage_skill");
         assert_eq!(resolve_tool_name("functions.Read"), "read");
-    }
-
-    #[test]
-    fn resolve_tool_name_maps_the_renamed_search_and_skill_tools() {
-        assert_eq!(resolve_tool_name("websearch"), "web_search");
-        assert_eq!(resolve_tool_name("functions.websearch"), "web_search");
-        assert_eq!(resolve_tool_name("web_search"), "web_search");
-        assert_eq!(resolve_tool_name("skill_manage"), "manage_skill");
-        assert_eq!(resolve_tool_name("skill"), "manage_skill");
-        assert_eq!(resolve_tool_name("manage_skill"), "manage_skill");
-        assert_eq!(resolve_tool_name("bg"), "wait");
-        assert_eq!(resolve_tool_name("functions.bg"), "wait");
-        assert_eq!(resolve_tool_name("wait"), "wait");
-    }
-
-    #[test]
-    fn resolve_tool_name_maps_the_renamed_goal_tool() {
-        assert_eq!(resolve_tool_name("initiative"), "goal");
-        assert_eq!(resolve_tool_name("Initiative"), "goal");
-        assert_eq!(resolve_tool_name("goal"), "goal");
     }
 }

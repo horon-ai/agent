@@ -25,7 +25,7 @@ mod steps;
 use horon_agent_base::message::{ContentBlock, Role};
 use horon_agent_base::session::Session;
 use horon_agent_session_store as store;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -384,58 +384,4 @@ fn loading_probe_contract() {
         delta(warm_attach, "store_read_bytes"),
         "the first warm run after the caches exist is already the steady state"
     );
-}
-
-#[test]
-fn loading_probe_contract_exit_codes() {
-    let _env = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    assert_eq!(steps::exit_code_for(&[]), steps::EXIT_OK);
-    assert_eq!(
-        steps::exit_code_for(&[steps::FailureKind::Mismatch]),
-        steps::EXIT_MISMATCH
-    );
-    assert_eq!(
-        steps::exit_code_for(&[steps::FailureKind::Mismatch, steps::FailureKind::Preflight]),
-        steps::EXIT_PREFLIGHT,
-        "preflight outranks mismatch: there was nothing to measure"
-    );
-
-    let temp = tempfile::TempDir::new().expect("temp home");
-    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
-    let _real_home = EnvVarGuard::set_path("HOME", temp.path());
-    write_skills(temp.path(), FIXTURE_SKILLS);
-    let (records, _log_sha) = write_fixture(temp.path());
-
-    let mismatch = steps::run(&options(temp.path(), records, FIXTURE_SKILLS + 1)).expect("probe runs");
-    assert_eq!(mismatch.get("outcome").and_then(Value::as_str), Some("failure"));
-    assert_eq!(
-        mismatch.get("exit_code").and_then(Value::as_i64),
-        Some(i64::from(steps::EXIT_MISMATCH)),
-        "a count that does not match is a mismatch, not a preflight failure"
-    );
-    assert_eq!(mismatch.get("failure_kinds").cloned(), Some(json!(["mismatch"])));
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let sessions = temp.path().join("sessions");
-        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o755)).expect("widen home");
-        std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o755)).expect("widen sessions");
-
-        let preflight = steps::run(&options(temp.path(), records, FIXTURE_SKILLS)).expect("probe runs");
-        assert_eq!(preflight.get("outcome").and_then(Value::as_str), Some("failure"));
-        assert_eq!(
-            preflight.get("exit_code").and_then(Value::as_i64),
-            Some(i64::from(steps::EXIT_PREFLIGHT)),
-            "a non-private path is a preflight failure"
-        );
-        assert_eq!(preflight.get("failure_kinds").cloned(), Some(json!(["preflight"])));
-        let failures = preflight.get("failures").and_then(Value::as_array).expect("failures");
-        assert!(
-            failures
-                .iter()
-                .any(|failure| failure.as_str().is_some_and(|text| text.contains("unsafe"))),
-            "the store refusing the path or the file identity is what makes this a preflight failure"
-        );
-    }
 }

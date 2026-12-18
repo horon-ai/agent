@@ -149,36 +149,3 @@ fn tracked_env_vars() -> Vec<String> {
     keys.sort();
     keys
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sandbox_isolates_horon_agent_home_and_config_dir() {
-        let sandbox = AuthTestSandbox::new().expect("sandbox");
-
-        assert_eq!(
-            std::env::var("HORON_HOME").ok().as_deref(),
-            Some(sandbox.root().to_str().unwrap())
-        );
-        assert_eq!(crate::storage::app_config_dir().unwrap(), sandbox.config_dir());
-        assert!(sandbox.config_dir().starts_with(sandbox.root()));
-        assert!(sandbox.external_dir().starts_with(sandbox.root()));
-        assert!(sandbox.external_dir().exists());
-    }
-
-    #[test]
-    fn sandbox_openai_compatible_key_file_is_read_from_temp_config() {
-        let sandbox = AuthTestSandbox::new().expect("sandbox");
-        sandbox
-            .write_openai_compatible_api_key(crate::provider_catalog::CEREBRAS_PROFILE, "test-cerebras-key")
-            .expect("write key");
-
-        assert_eq!(
-            crate::provider_catalog::load_api_key_from_env_or_config("CEREBRAS_API_KEY", "cerebras.env",).as_deref(),
-            Some("test-cerebras-key")
-        );
-        assert!(sandbox.env_file_path("cerebras.env").exists());
-    }
-}

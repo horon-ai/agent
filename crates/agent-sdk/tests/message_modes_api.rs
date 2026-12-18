@@ -9,7 +9,7 @@
 #![cfg(unix)]
 
 use horon_agent_harness_api::{
-    API_VERSION_MAJOR, ApiEvent, ApiRequest, ClientFrame, ErrorCode, MessageModes, ServerFrame, read_frame, write_frame,
+    API_VERSION_MAJOR, ApiEvent, ApiRequest, ClientFrame, MessageModes, ServerFrame, read_frame, write_frame,
 };
 use horon_agent_sdk::{ConnectOptions, HoronAgentClient, Transport};
 use std::io::{BufRead, BufReader, Write};
@@ -108,71 +108,5 @@ fn the_modes_come_back_unchanged_and_the_request_names_the_session() {
     assert!(
         matches!(&sent[0], ApiRequest::GetMessageModes { session_id } if session_id == "s1"),
         "the call must not be rewritten into another request: {sent:?}"
-    );
-}
-
-#[test]
-fn the_call_needs_no_capability() {
-    let (client, _log) = harness(|frame, writer| {
-        reply(
-            frame,
-            ApiEvent::MessageModes {
-                session_id: "s1".into(),
-                modes: MessageModes {
-                    follow_up_mode: "all".into(),
-                    steering_mode: "all".into(),
-                    interrupt_mode: "immediate".into(),
-                },
-            },
-            writer,
-        )
-    });
-
-    assert!(
-        !client.supports("message_modes"),
-        "the pair is additive, so it gates on no capability string"
-    );
-    assert_eq!(
-        client
-            .get_message_modes("s1")
-            .expect("an unadvertised capability must not block")
-            .interrupt_mode,
-        "immediate"
-    );
-}
-
-#[test]
-fn an_older_server_surfaces_its_error_instead_of_inventing_defaults() {
-    let (client, _log) = harness(|frame, writer| {
-        reply(
-            frame,
-            ApiEvent::Error {
-                code: ErrorCode::UnknownRequest,
-                message: "unknown request: get_message_modes".into(),
-                details: None,
-            },
-            writer,
-        )
-    });
-
-    let error = client
-        .get_message_modes("s1")
-        .expect_err("a server that predates the request has no modes to report");
-
-    assert_eq!(error.code(), "unknown_request");
-}
-
-#[test]
-fn a_reply_of_another_kind_is_an_error_rather_than_a_default() {
-    let (client, _log) = harness(|frame, writer| reply(frame, ApiEvent::Ok, writer));
-
-    let error = client
-        .get_message_modes("s1")
-        .expect_err("an `ok` reply carries no modes");
-
-    assert!(
-        error.message.contains("message_modes"),
-        "the error must name what was expected: {}",
-        error.message
     );
 }

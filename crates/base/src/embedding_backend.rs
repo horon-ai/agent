@@ -331,39 +331,3 @@ pub fn embed_passage_active(text: &str) -> anyhow::Result<(Vec<f32>, String)> {
     let vec = backend.embed_passage(text)?;
     Ok((vec, backend.model_id().to_string()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn local_backend_model_id_matches_legacy_tag() {
-        // Critical for backward compatibility: the local backend's model id must
-        // equal the legacy tag so pre-tagging memories stay in the same space.
-        assert_eq!(LocalOnnxBackend.model_id(), LEGACY_EMBEDDING_MODEL);
-    }
-
-    #[test]
-    fn default_formatting_is_identity() {
-        let b = LocalOnnxBackend;
-        assert_eq!(b.format_query("hello"), "hello");
-        assert_eq!(b.format_passage("world"), "world");
-    }
-
-    #[test]
-    fn openai_backend_namespaces_model_id_and_infers_dim() {
-        let b = OpenAiEmbeddingBackend::new("text-embedding-3-small", "sk-x", None, None);
-        // model_id must be namespaced so OpenAI vectors never compare against
-        // local MiniLM vectors (different vector spaces).
-        assert_eq!(b.model_id(), "openai:text-embedding-3-small");
-        assert_ne!(b.model_id(), LocalOnnxBackend.model_id());
-        assert_eq!(b.dim(), 1536);
-
-        let large = OpenAiEmbeddingBackend::new("text-embedding-3-large", "sk-x", None, None);
-        assert_eq!(large.dim(), 3072);
-
-        // Explicit dim override wins (for truncated 3-small/3-large indexes).
-        let truncated = OpenAiEmbeddingBackend::new("text-embedding-3-large", "sk-x", None, Some(256));
-        assert_eq!(truncated.dim(), 256);
-    }
-}

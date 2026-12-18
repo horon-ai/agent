@@ -534,15 +534,10 @@ pub(crate) fn publish_failed(child_id: &str, parent_session_id: &str, status: &s
     publish_terminal(parent_session_id, child_id, status);
 }
 
-/// Test-only view of the retention ledger: what one child is charged and the running total.
+/// Test-only view of the retention ledger: what one child is charged.
 #[cfg(test)]
 pub(crate) fn accounted_bytes_for_test(child_id: &str) -> Option<usize> {
     lock().entries.get(child_id).map(|entry| entry.bytes)
-}
-
-#[cfg(test)]
-pub(crate) fn total_bytes_for_test() -> usize {
-    lock().total_bytes
 }
 
 /// The returned text has the secret-redaction pass applied, so a token that a

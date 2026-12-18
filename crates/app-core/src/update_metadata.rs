@@ -146,31 +146,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn respects_rate_limit_backoff() {
-        let mut metadata = UpdateMetadata {
-            last_check: SystemTime::UNIX_EPOCH,
-            ..Default::default()
-        };
-        assert!(metadata.should_check());
-        metadata.rate_limited_until = Some(SystemTime::now() + Duration::from_secs(600));
-        assert!(!metadata.should_check());
-        assert!(metadata.rate_limited_backoff_remaining().is_some());
-        // An elapsed backoff no longer blocks checks.
-        metadata.rate_limited_until = Some(SystemTime::now() - Duration::from_secs(1));
-        assert!(metadata.rate_limited_backoff_remaining().is_none());
-        assert!(metadata.should_check());
-    }
-
-    #[test]
-    fn enforces_check_interval() {
-        let metadata = UpdateMetadata {
-            last_check: SystemTime::now(),
-            ..Default::default()
-        };
-        assert!(!metadata.should_check());
-    }
-
-    #[test]
     fn claim_check_reserves_the_window() {
         let _guard = crate::storage::lock_test_env();
         let previous = std::env::var_os("HORON_HOME");

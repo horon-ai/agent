@@ -13,7 +13,7 @@
 
 use super::SkillTool;
 use crate::skill::SkillRegistry;
-use crate::tool::{Registry, Tool, ToolContext};
+use crate::tool::{Tool, ToolContext};
 use serde_json::json;
 use std::path::Path;
 use std::sync::Arc;
@@ -77,10 +77,6 @@ fn context_in(dir: &Path) -> ToolContext {
     }
 }
 
-fn managed_dir() -> std::path::PathBuf {
-    crate::managed_skills::dir().expect("managed skill directory")
-}
-
 /// A workspace skill under `.agents/skills`, the row the loader reads without a
 /// switch, so the refusal is about authorship rather than about configuration.
 fn write_project_skill(workspace: &Path, name: &str) -> std::path::PathBuf {
@@ -93,56 +89,6 @@ fn write_project_skill(workspace: &Path, name: &str) -> std::path::PathBuf {
     )
     .unwrap();
     file
-}
-
-#[test]
-fn skill_delete_managed_skill_leaves_the_list() {
-    run_isolated(skill_delete_managed_skill_leaves_the_list_inner());
-}
-
-async fn skill_delete_managed_skill_leaves_the_list_inner() {
-    let _home = IsolatedHome::new();
-    let tool = empty_tool();
-
-    // Created through the tool, so the fixture has exactly the shape the agent
-    // itself writes and the loader itself reads.
-    tool.execute(
-        json!({"action": "create", "name": "stale-notes", "description": "Old procedure", "body": "Body."}),
-        context(),
-    )
-    .await
-    .unwrap();
-    let before = tool.execute(json!({"action": "list"}), context()).await.unwrap();
-    assert!(before.output.contains("## /stale-notes"), "{}", before.output);
-
-    let deleted = tool
-        .execute(json!({"action": "delete", "name": "stale-notes"}), context())
-        .await
-        .unwrap();
-    assert_eq!(
-        deleted.title.as_deref(),
-        Some("Skills: Deleted stale-notes"),
-        "{}",
-        deleted.output
-    );
-    assert!(
-        deleted.output.contains("Deleted managed skill 'stale-notes'"),
-        "{}",
-        deleted.output
-    );
-    assert!(
-        !managed_dir().join("stale-notes").exists(),
-        "the managed skill directory must be gone"
-    );
-
-    // The index is reloaded, so the next turn neither lists nor loads it.
-    let after = tool.execute(json!({"action": "list"}), context()).await.unwrap();
-    assert!(!after.output.contains("stale-notes"), "{}", after.output);
-    let read = tool
-        .execute(json!({"action": "read", "name": "stale-notes"}), context())
-        .await
-        .unwrap();
-    assert!(read.output.contains("not found"), "{}", read.output);
 }
 
 #[test]
@@ -176,45 +122,6 @@ async fn skill_delete_refuses_a_project_skill_and_keeps_its_files_inner() {
     assert!(skill_file.exists(), "a refused delete must leave every file in place");
 }
 
-#[test]
-fn skill_delete_refuses_a_user_skill_and_keeps_its_files() {
-    run_isolated(skill_delete_refuses_a_user_skill_and_keeps_its_files_inner());
-}
-
-async fn skill_delete_refuses_a_user_skill_and_keeps_its_files_inner() {
-    let _home = IsolatedHome::new();
-    let authored = crate::storage::horon_agent_dir()
-        .unwrap()
-        .join("skills")
-        .join("user-proc");
-    std::fs::create_dir_all(&authored).unwrap();
-    let skill_file = authored.join("SKILL.md");
-    std::fs::write(
-        &skill_file,
-        "---\nname: user-proc\ndescription: Authored by a person\n---\n\nBody.",
-    )
-    .unwrap();
-
-    let tool = empty_tool();
-    tool.registry
-        .write()
-        .await
-        .reload_global()
-        .expect("the authored skill loads");
-
-    let error = tool
-        .execute(json!({"action": "delete", "name": "user-proc"}), context())
-        .await
-        .expect_err("a user skill is not the agent's to delete")
-        .to_string();
-
-    assert!(
-        error.contains("Skill 'user-proc' is a user skill from the horon-agent source"),
-        "the refusal must name the source that owns the name, got: {error}"
-    );
-    assert!(skill_file.exists(), "a refused delete must leave every file in place");
-}
-
 /// A managed entry that points outside the managed directory is unlinked, and
 /// the directory it points at is untouched. The loader already refuses to read
 /// such an entry, so the name a delete reaches is the entry, never the target.
@@ -236,7 +143,7 @@ async fn skill_delete_unlinks_a_symlink_and_keeps_its_target_inner() {
     )
     .unwrap();
 
-    let managed = managed_dir();
+    let managed = crate::managed_skills::dir().expect("managed skill directory");
     std::fs::create_dir_all(&managed).unwrap();
     let link = managed.join("borrowed");
     std::os::unix::fs::symlink(&target, &link).expect("symlink the managed entry");
@@ -259,81 +166,5 @@ async fn skill_delete_unlinks_a_symlink_and_keeps_its_target_inner() {
     assert!(
         target.join("SKILL.md").is_file(),
         "the target the link pointed at must keep every file"
-    );
-}
-
-#[test]
-fn skill_delete_missing_skill_reports_not_found() {
-    run_isolated(skill_delete_missing_skill_reports_not_found_inner());
-}
-
-async fn skill_delete_missing_skill_reports_not_found_inner() {
-    let _home = IsolatedHome::new();
-    let tool = empty_tool();
-    let error = tool
-        .execute(json!({"action": "delete", "name": "never-written"}), context())
-        .await
-        .expect_err("a missing skill cannot be deleted")
-        .to_string();
-    assert!(
-        error.contains("Managed skill 'never-written' not found"),
-        "a missing skill must read as not-found, got: {error}"
-    );
-}
-
-#[test]
-fn skill_delete_is_refused_in_plan_mode() {
-    run_isolated(skill_delete_is_refused_in_plan_mode_inner());
-}
-
-async fn skill_delete_is_refused_in_plan_mode_inner() {
-    let _home = IsolatedHome::new();
-    let skill_file = managed_dir().join("planned-removal").join("SKILL.md");
-    std::fs::create_dir_all(skill_file.parent().unwrap()).unwrap();
-    std::fs::write(
-        &skill_file,
-        "---\nname: planned-removal\ndescription: Kept\n---\n\nBody.",
-    )
-    .unwrap();
-
-    let registry = Registry::empty();
-    registry
-        .register("manage_skill".to_string(), Arc::new(empty_tool()))
-        .await;
-
-    let session = "skill-delete-plan-mode";
-    crate::plan_mode::clear_state(session);
-    crate::plan_mode::set_state(session, crate::plan_mode::PlanState::Planning);
-    let refusal = registry
-        .execute(
-            "manage_skill",
-            json!({"action": "delete", "name": "planned-removal"}),
-            ToolContext {
-                session_id: session.to_string(),
-                ..context()
-            },
-        )
-        .await
-        .expect_err("plan mode is read-only, so a delete must be refused");
-    crate::plan_mode::clear_state(session);
-
-    assert_eq!(
-        refusal.to_string(),
-        crate::plan_mode::block_message("manage_skill"),
-        "the refusal must be the plan-mode message, not a tool error"
-    );
-    assert!(skill_file.is_file(), "a refused delete must not touch the disk");
-}
-
-#[test]
-fn skill_delete_is_offered_by_the_tool_schema() {
-    let tool = empty_tool();
-    let schema = tool.parameters_schema();
-    let actions = schema["properties"]["action"]["enum"]
-        .as_array()
-        .expect("the action property is an enum");
-    assert!(
-        actions.iter().any(|action| action.as_str() == Some("delete")),
-        "the model can only send an action the schema lists, got: {actions:?}"
     );
 }

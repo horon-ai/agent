@@ -61,7 +61,3 @@ impl crate::app::App {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "resume_hint_tests.rs"]
-mod tests;

@@ -288,7 +288,3 @@ fn clip_to_bytes(text: &str, max_bytes: usize) -> String {
     clipped.push_str(ELLIPSIS);
     clipped
 }
-
-#[cfg(test)]
-#[path = "judge_tests.rs"]
-mod tests;

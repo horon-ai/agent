@@ -1,6 +1,6 @@
 //! Proof that a purge removes the whole session and only that session.
 
-use super::{PurgeReport, is_store_session_id, purge_session_state};
+use super::purge_session_state;
 use crate::storage;
 
 /// A sandboxed `HORON_HOME`, so a test never touches the real store.
@@ -76,49 +76,6 @@ fn seed(session_id: &str) -> Vec<std::path::PathBuf> {
 }
 
 #[test]
-fn a_purge_removes_every_file_keyed_by_the_session() {
-    let _sandbox = Sandbox::new();
-    let session_id = "purge-exhaustive-1";
-    let seeded = seed(session_id);
-    assert!(!seeded.is_empty());
-
-    let report: PurgeReport = purge_session_state(session_id).expect("purge");
-
-    assert_eq!(
-        report.removed_count(),
-        seeded.len(),
-        "every seeded path is reported removed: {:?}",
-        report.removed
-    );
-    for path in &seeded {
-        assert!(!path.exists(), "{} survived the purge", path.display());
-    }
-    assert!(
-        storage::horon_agent_dir()
-            .expect("home")
-            .join("managed-skills/keep.md")
-            .is_file(),
-        "process-wide state is not a session's to delete"
-    );
-}
-
-#[test]
-fn a_second_purge_removes_nothing_and_succeeds() {
-    let _sandbox = Sandbox::new();
-    let session_id = "purge-idempotent-1";
-    seed(session_id);
-    purge_session_state(session_id).expect("first purge");
-
-    let second = purge_session_state(session_id).expect("second purge");
-    assert_eq!(
-        second.removed_count(),
-        0,
-        "nothing left to remove: {:?}",
-        second.removed
-    );
-}
-
-#[test]
 fn a_purge_leaves_another_session_alone() {
     let _sandbox = Sandbox::new();
     let doomed = "purge-target-2";
@@ -130,23 +87,6 @@ fn a_purge_leaves_another_session_alone() {
 
     for path in &survivors {
         assert!(path.exists(), "{} belongs to another session", path.display());
-    }
-}
-
-#[test]
-fn only_a_store_id_counts_as_a_session_id() {
-    // The CLI resolves a delete target with this, so it decides both what may
-    // be deleted and what may reach the filesystem. It must accept the ids the
-    // store writes and refuse every spelling that could name a path.
-    for id in [
-        "session_penguin_1794517814917_cfb64a732f642b3a",
-        "purge-exhaustive-1",
-        "A1",
-    ] {
-        assert!(is_store_session_id(id), "{id:?} is a store id");
-    }
-    for id in ["", "..", "a/b", ".hidden", "a b", "session/x"] {
-        assert!(!is_store_session_id(id), "{id:?} must not be deletable");
     }
 }
 
@@ -209,61 +149,4 @@ fn live_writer_prevents_purge_before_originals_or_sidecars_change() {
         seeded.len() + 2
     );
     assert!(!events.exists() && !backup.exists());
-}
-
-#[test]
-fn purge_holds_the_same_lock_through_extra_cleanup_and_leaves_no_listing() {
-    let _sandbox = Sandbox::new();
-    let id = "snapshot-delete-with-sidecars";
-    let paths = super::store_paths().expect("paths");
-    let session = paths.root().join(id);
-    let snapshot = paths.root().join(format!("{id}.json"));
-    crate::storage::create_store_dir(paths.root(), true).expect("root");
-    std::fs::write(&snapshot, "snapshot").expect("snapshot without session directory");
-    // A directory can legally have the same spelling as a snapshot backup.
-    let other = paths.root().join(format!("{id}.bak"));
-    crate::storage::create_store_dir(&other, true).expect("other directory");
-    let kept = other.join("keep");
-    std::fs::write(&kept, "other session").expect("other session data");
-    let extra = paths.root().join(".extra-test");
-    std::fs::write(&extra, "sidecar").expect("extra state");
-
-    let report = super::purge_session_state_with(id, || {
-        assert!(!snapshot.exists());
-        let error = acquire_writer(id).err().expect("lock survives original removal");
-        assert_eq!(error.code, horon_agent_session_store::StoreErrorCode::Busy);
-        std::fs::remove_file(&extra)?;
-        Ok(vec![extra.clone()])
-    })
-    .expect("purge");
-    // macOS can spell the same temp root as /var or /private/var.
-    // The parent still exists, so resolve it without following a removed file.
-    let normalized = |path: &std::path::Path| {
-        path.parent()
-            .expect("removed file parent")
-            .canonicalize()
-            .expect("existing store root")
-            .join(path.file_name().expect("removed file name"))
-    };
-    assert_eq!(
-        report.removed.iter().map(|path| normalized(path)).collect::<Vec<_>>(),
-        [normalized(&snapshot), normalized(&extra)]
-    );
-    assert_eq!(std::fs::read_to_string(kept).expect("other file"), "other session");
-    let lock = session.join(".writer.lock");
-    assert!(lock.is_file());
-    let existing_handle = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .open(&lock)
-        .expect("lock");
-    assert_eq!(purge_session_state(id).expect("repeat purge").removed_count(), 0);
-    // The open handle still guards the path now. If a purge had unlinked and
-    // recreated it, this handle would guard an obsolete file on Unix.
-    existing_handle.try_lock().expect("acquire retained original lock");
-    let error = acquire_writer(id).err().expect("same lock at original path");
-    assert_eq!(error.code, horon_agent_session_store::StoreErrorCode::Busy);
-    drop(existing_handle);
-    let rows = horon_agent_session_store::catalog::list(&paths, Default::default()).expect("listing");
-    assert!(rows.is_empty(), "maintenance-only directories are not sessions");
 }

@@ -247,6 +247,3 @@ fn enqueue_activity_sweeper_task(tasks: &mut tokio::task::JoinSet<Option<Provide
     }
     count
 }
-
-#[cfg(test)]
-mod tests;

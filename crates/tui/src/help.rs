@@ -276,16 +276,6 @@ pub fn text_in(lang: horon_agent_tool_types::Language, entries: &[Entry], bindin
     lines.join("\n")
 }
 
-/// `/keys`: the header and rows of the listing's key section, and nothing else.
-///
-/// The action ids are the map's own names, not what a user types, so the
-/// listing shows the keys in force and the words for what each does; an action
-/// nobody bound still gets a row, marked unbound.
-#[cfg(test)]
-pub(crate) fn key_text(bindings: &Bindings) -> String {
-    key_text_in(horon_agent_tool_types::Language::En, bindings)
-}
-
 /// Localized `/keys` listing.
 pub(crate) fn key_text_in(lang: horon_agent_tool_types::Language, bindings: &Bindings) -> String {
     let rows = key_rows_in(lang, bindings);

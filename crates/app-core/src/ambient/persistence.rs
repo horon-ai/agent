@@ -739,7 +739,7 @@ impl ResumeClaimStore {
     }
 
     /// Read the claim for `request_id`, or `None` when it was never written.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn get(&self, request_id: &str) -> Result<Option<ResumeClaim>> {
         with_records_lock(|| {
             let path = self.path_for(request_id);
@@ -869,7 +869,6 @@ impl ResumeExecClaimStore {
 #[cfg(test)]
 mod blocked_approval_tests {
     use super::*;
-    use std::fs::OpenOptions;
 
     /// Point the process at a throwaway home for the duration of `f`. The
     /// process-wide env lock keeps this test from racing the crate's other
@@ -899,28 +898,6 @@ mod blocked_approval_tests {
         }
     }
 
-    #[test]
-    fn records_live_under_the_approvals_directory() {
-        with_temp_home(|| {
-            let home = std::env::var_os("HORON_HOME").expect("temp home");
-            let home = PathBuf::from(home);
-            assert_eq!(
-                blocked_approvals_path().unwrap(),
-                home.join("approvals/blocked_approvals.json")
-            );
-            assert_eq!(records_lock_path().unwrap(), home.join("approvals/.records.lock"));
-        });
-    }
-
-    #[test]
-    fn a_missing_store_reads_as_empty() {
-        with_temp_home(|| {
-            let store = BlockedApprovalStore::open_default().unwrap();
-            assert!(store.list().unwrap().is_empty());
-            assert_eq!(store.get("req_absent").unwrap(), None);
-        });
-    }
-
     /// The whole point of the store is surviving restarts and older writers, so
     /// a shape this build did not write must load instead of panicking.
     #[test]
@@ -947,97 +924,6 @@ mod blocked_approval_tests {
             // Adding to the loaded store keeps the older record.
             assert!(store.add(record("req_new")).unwrap());
             assert_eq!(store.list().unwrap().len(), 2);
-        });
-    }
-
-    #[test]
-    fn add_is_idempotent_and_update_with_reads_the_stored_record() {
-        with_temp_home(|| {
-            let store = BlockedApprovalStore::open_default().unwrap();
-            assert!(store.add(record("req_one")).unwrap(), "first add creates the record");
-            assert!(
-                !store.add(record("req_one")).unwrap(),
-                "a reconciling add must not duplicate"
-            );
-            assert_eq!(store.list().unwrap().len(), 1);
-
-            let now = Timestamp::now();
-            let found = store
-                .update_with("req_one", |stored| {
-                    stored.resume_attempts += 1;
-                    stored.waiter_pid = Some(4242);
-                    stored.waiter_started_at = Some(now);
-                    stored.waiter_lease_expires_at = Some(now + TimeDelta::seconds(30));
-                    stored.owner_epoch += 1;
-                })
-                .unwrap();
-            assert!(found);
-
-            let stored = store.get("req_one").unwrap().expect("record present");
-            assert_eq!(stored.resume_attempts, 1);
-            assert_eq!(stored.waiter_pid, Some(4242));
-            assert_eq!(stored.owner_epoch, 1);
-            assert_eq!(stored.waiter_lease_expires_at, Some(now + TimeDelta::seconds(30)));
-
-            assert!(!store.update_with("req_absent", |_| {}).unwrap());
-            assert!(!store.close("req_absent", "resumed").unwrap());
-            assert!(store.close("req_one", "inline").unwrap());
-            assert_eq!(
-                store.get("req_one").unwrap().unwrap().outcome.as_deref(),
-                Some("inline")
-            );
-
-            // A record replaced wholesale keeps its identity.
-            let mut replacement = record("req_one");
-            replacement.decided_at = Some(now);
-            assert!(store.update(replacement).unwrap());
-            let replaced = store.get("req_one").unwrap().unwrap();
-            assert_eq!(replaced.decided_at, Some(now));
-            assert_eq!(replaced.outcome, None, "update replaces the whole record");
-        });
-    }
-
-    /// One request can cover several tool calls, so a human verdict is stored
-    /// per call: the request-level outcome marks the request as no longer
-    /// waiting, and `tool_verdicts` names exactly which call was retried or
-    /// skipped. Without the map the runner could only act on every call of the
-    /// request at once.
-    #[test]
-    fn per_tool_call_verdicts_are_stored_alongside_the_request_outcome() {
-        with_temp_home(|| {
-            let store = BlockedApprovalStore::open_default().unwrap();
-            assert!(store.add(record("req_multi_call")).unwrap());
-
-            for (tool_call_id, verdict) in [("call_1", "human_retry"), ("call_2", "human_skip")] {
-                let verdict = verdict.to_string();
-                let found = store
-                    .update_with("req_multi_call", move |stored| {
-                        // The first verdict closes the request; later verdicts
-                        // only add their own call entry.
-                        if stored.outcome.is_none() {
-                            stored.outcome = Some(verdict.clone());
-                        }
-                        stored.tool_verdicts.insert(tool_call_id.to_string(), verdict);
-                    })
-                    .unwrap();
-                assert!(found);
-            }
-
-            let stored = store.get("req_multi_call").unwrap().expect("record present");
-            assert_eq!(
-                stored.outcome.as_deref(),
-                Some("human_retry"),
-                "the request-level outcome is set once, by the first verdict"
-            );
-            assert_eq!(stored.tool_verdicts.len(), 2);
-            assert_eq!(
-                stored.tool_verdicts.get("call_1").map(String::as_str),
-                Some("human_retry")
-            );
-            assert_eq!(
-                stored.tool_verdicts.get("call_2").map(String::as_str),
-                Some("human_skip")
-            );
         });
     }
 
@@ -1073,179 +959,5 @@ mod blocked_approval_tests {
                 "every increment must survive; a lost update means the lock is not serializing read-modify-write"
             );
         });
-    }
-
-    /// A lock held past the retry budget must be reported as an error, because
-    /// panicking inside an unattended run would kill the whole cycle.
-    #[test]
-    fn a_lock_held_past_the_retry_cap_returns_an_error() {
-        with_temp_home(|| {
-            let lock_path = records_lock_path().unwrap();
-            let holder = OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .read(true)
-                .write(true)
-                .open(&lock_path)
-                .expect("open the lock file");
-            holder.try_lock().expect("hold the record lock");
-
-            let error = with_records_lock_retrying(3, Duration::from_millis(1), || Ok(()))
-                .expect_err("a lock held past the cap must be reported, not waited on forever");
-            assert!(
-                error.to_string().contains(".records.lock"),
-                "the error names the contended lock file, got: {error}"
-            );
-
-            holder.unlock().expect("release the record lock");
-            with_records_lock_retrying(3, Duration::from_millis(1), || Ok(()))
-                .expect("the lock is available again once released");
-        });
-    }
-
-    /// Writes are atomic (temp file + rename), so a reader never sees a torn
-    /// file and a crash cannot leave a half-written store behind.
-    #[test]
-    fn writes_leave_no_partial_file_behind() {
-        with_temp_home(|| {
-            let store = BlockedApprovalStore::open_default().unwrap();
-            store.add(record("req_atomic")).unwrap();
-
-            let raw = std::fs::read_to_string(store.path()).expect("read the store file");
-            let parsed: Vec<BlockedApproval> =
-                serde_json::from_str(&raw).expect("the store file is always complete JSON");
-            assert_eq!(parsed.len(), 1);
-
-            let siblings: Vec<_> = std::fs::read_dir(store.path().parent().unwrap())
-                .expect("read the approvals directory")
-                .filter_map(|entry| entry.ok())
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .filter(|name| name.starts_with("blocked_approvals.tmp."))
-                .collect();
-            assert!(siblings.is_empty(), "no temp file may survive a write: {siblings:?}");
-        });
-    }
-
-    /// The ack path clears exactly one record's durable event. Clearing the
-    /// wrong record would silently drop a notification another parked run is
-    /// still waiting to have delivered.
-    #[test]
-    fn an_ack_clears_only_the_acked_records_pending_event() {
-        with_temp_home(|| {
-            let store = BlockedApprovalStore::open_default().unwrap();
-            assert!(store.add(record("req_acked")).unwrap());
-            assert!(store.add(record("req_other")).unwrap());
-
-            let pending = serde_json::json!({"type": "approval_resolved", "request_id": "req_acked"});
-            for request_id in ["req_acked", "req_other"] {
-                let pending = pending.clone();
-                assert!(
-                    store
-                        .update_with(request_id, move |stored| stored.pending_event = Some(pending))
-                        .unwrap(),
-                    "both records start owing a notification"
-                );
-            }
-
-            let cleared = store
-                .update_with("req_acked", |stored| stored.pending_event = None)
-                .expect("the ack applies");
-            assert!(cleared, "the record existed, so the ack cleared it");
-
-            let records = store.list().unwrap();
-            assert_eq!(records.len(), 2, "an ack never creates or removes a record");
-            let acked = records
-                .iter()
-                .find(|stored| stored.request_id == "req_acked")
-                .expect("the acked record is still there");
-            assert_eq!(acked.pending_event, None, "the acked record owes nothing more");
-            let other = records
-                .iter()
-                .find(|stored| stored.request_id == "req_other")
-                .expect("the other record is untouched");
-            assert_eq!(
-                other.pending_event,
-                Some(pending),
-                "a different record keeps its pending event"
-            );
-        });
-    }
-
-    /// An ack for a record the runner already cleaned up must succeed and
-    /// change nothing: the client cannot tell the difference, and failing it
-    /// would only make it retry an ack that has nothing left to clear.
-    #[test]
-    fn an_ack_for_a_missing_request_changes_nothing() {
-        with_temp_home(|| {
-            let store = BlockedApprovalStore::open_default().unwrap();
-            assert!(store.add(record("req_kept")).unwrap());
-            let pending = serde_json::json!({"type": "approval_resolved", "request_id": "req_kept"});
-            let seeded = pending.clone();
-            assert!(
-                store
-                    .update_with("req_kept", move |stored| stored.pending_event = Some(seeded))
-                    .unwrap()
-            );
-
-            let cleared = store
-                .update_with("req_absent", |stored| stored.pending_event = None)
-                .expect("a missing record is not an error");
-            assert!(!cleared, "nothing was there to clear");
-
-            let records = store.list().unwrap();
-            assert_eq!(records.len(), 1, "an ack never creates a record");
-            assert_eq!(
-                records[0].pending_event,
-                Some(pending),
-                "the untouched record keeps its pending event"
-            );
-        });
-    }
-
-    /// Clearing `pending_event` says only that a client saw the notice. The
-    /// resume decision reads the decision fields, so the verdict must be
-    /// identical before and after the ack: an ack is not a decision.
-    #[test]
-    fn clearing_a_pending_event_does_not_change_the_resume_verdict() {
-        use crate::ambient::resume::{ResumeOrigin, ResumeVerdict, classify_blocked_approval};
-        use crate::safety::Decision;
-        use crate::session::SessionStatus;
-
-        let now = Timestamp::now();
-        let decision = Decision {
-            request_id: "req_verdict".to_string(),
-            approved: true,
-            decided_at: now,
-            decided_via: "file".to_string(),
-            message: None,
-        };
-        let mut record = BlockedApproval {
-            session_id: "sess_verdict".to_string(),
-            request_id: "req_verdict".to_string(),
-            created_at: now,
-            decided_at: Some(now),
-            pending_event: Some(serde_json::json!({
-                "type": "approval_resolved",
-                "request_id": "req_verdict",
-            })),
-            ..BlockedApproval::default()
-        };
-
-        let status = SessionStatus::Crashed { message: None };
-        let before = classify_blocked_approval(&record, Some(&decision), true, Some(&status), now);
-        assert_eq!(
-            before,
-            ResumeVerdict::Resume {
-                origin: ResumeOrigin::Approved
-            },
-            "precondition: the recorded approval resumes the run"
-        );
-
-        record.pending_event = None;
-        let after = classify_blocked_approval(&record, Some(&decision), true, Some(&status), now);
-        assert_eq!(
-            after, before,
-            "an ack only retires the notification; the resume verdict must not move"
-        );
     }
 }

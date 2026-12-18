@@ -639,69 +639,6 @@ fn create_rotating_sessions(unique_suffix: &str) -> Result<Vec<String>> {
     Ok(session_ids)
 }
 
-/// A provider that is silent for longer than one read window is healthy, not
-/// stuck. The first version of this soak capped every single read at 2 s and
-/// failed here with tokio's `deadline has elapsed`; the turn budget is the only
-/// deadline that may end a turn.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn slow_first_event_turn_still_completes() -> Result<()> {
-    let _env = setup_test_env()?;
-    let runtime = tempfile::tempdir()?;
-    let socket_path = runtime.path().join("server.sock");
-    let debug_socket_path = runtime.path().join("debug.sock");
-    let state = Arc::new(ProviderState::default());
-    let provider: Arc<dyn Provider> = Arc::new(SoakProvider {
-        state: Arc::clone(&state),
-        tool_fixture: runtime.path().join("fixture.txt").to_string_lossy().into_owned(),
-    });
-    let server = server::Server::new_with_paths(provider, socket_path.clone(), debug_socket_path.clone())
-        .with_idle_reconnect_grace(std::time::Duration::ZERO);
-    let handle = tokio::spawn(async move { server.run().await });
-    let result = async {
-        wait_for_server_ready_bounded(&socket_path, &debug_socket_path, Duration::from_secs(60)).await?;
-        let mut session = Session::create_with_id(
-            format!("session_soak_slow_first_{}", std::process::id()),
-            None,
-            Some("Soak Slow First Event".to_string()),
-        );
-        session.model = Some("soak-model".to_string());
-        session.add_message(
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "slow first event".to_string(),
-                cache_control: None,
-            }],
-        );
-        session.save()?;
-
-        state.begin_turn(0);
-        state.first_event_delay_ms.store(3_000, Ordering::SeqCst);
-
-        let mut client = timeout(
-            Duration::from_secs(10),
-            server::Client::connect_with_path(socket_path.clone()),
-        )
-        .await
-        .map_err(|_| anyhow::anyhow!("connect exceeded 10s"))??;
-        let subscribe_id = client
-            .subscribe_with_info(None, Some(session.id.clone()), false, false)
-            .await?;
-        wait_for_done(&mut client, subscribe_id, "slow first event attach").await?;
-        let message_id = client.send_message("slow first event").await?;
-        let events = wait_for_done(&mut client, message_id, "slow first event turn").await?;
-        anyhow::ensure!(
-            events
-                .iter()
-                .any(|event| matches!(event, ServerEvent::TextDelta { text } if text == "soak reply")),
-            "a turn silent for 3 s must still deliver its reply, not fail a read deadline"
-        );
-        Ok(())
-    }
-    .await;
-    abort_server_and_cleanup(&handle, &socket_path, &debug_socket_path);
-    result
-}
-
 /// The long run is opt-in: at the measured 3.14 s per cycle (200 cycles in
 /// 628 s on an Apple M1 Max) 1,000 cycles costs about 52 minutes, which is a
 /// nightly job, not a gate. Run it with

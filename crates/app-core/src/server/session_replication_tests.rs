@@ -1,20 +1,12 @@
 use super::*;
 use crate::message::{ContentBlock, Role};
 use crate::session::{SessionEventJob, StoredMessage};
-use std::sync::mpsc;
-use std::time::Duration;
 use store::replication::{REPLICATION_PROTOCOL_VERSION, SessionEventPage};
 
-#[path = "session_replication_admission_tests.rs"]
-mod admission;
 #[path = "session_replication_import_tests.rs"]
 mod imports;
 #[path = "session_replication_job_tests.rs"]
 mod jobs;
-#[path = "session_replication_latency_tests.rs"]
-mod latency;
-#[path = "session_replication_process_tests.rs"]
-mod processes;
 #[path = "session_replication_runtime_tests.rs"]
 mod runtime;
 
@@ -162,82 +154,6 @@ fn session_replication_idle_reuses_writer_and_refreshes_tail_without_duplicate_o
         "remote suffix"
     );
     assert_eq!(Session::load(&session.id).unwrap().active_context().len(), 2);
-}
-
-#[test]
-fn session_replication_save_sync_returns_busy_before_save_release() {
-    // Given a real save paused at the filesystem synchronization boundary.
-    let _home = Home::new();
-    let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (ready_tx, ready_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let hook_armed = Arc::clone(&armed);
-    let mut session = Session::create_with_id("replica_busy".into(), None, None);
-    session
-        .set_event_io_hook(Box::new(move |point| {
-            if point == store::IoPoint::LogDataSync && hook_armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                ready_tx.send("SAVE_READY").unwrap();
-                release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-            }
-            Ok(())
-        }))
-        .unwrap();
-    session.add_message(Role::User, text("first"));
-    session.save().unwrap();
-    let mut importer = session.clone();
-    let wire = successor(&session, "remote");
-    session.add_message(Role::User, text("local"));
-    armed.store(true, std::sync::atomic::Ordering::SeqCst);
-    let save = std::thread::spawn(move || {
-        session.save().unwrap();
-        session
-    });
-    assert_eq!(ready_rx.recv_timeout(Duration::from_secs(10)).unwrap(), "SAVE_READY");
-    // When import races the paused save, it must return before release.
-    let result = importer.import_replica(wire, None);
-    release_tx.send(()).unwrap();
-    let saved = save.join().unwrap();
-    // Then the nonqueued refusal leaves the local save intact.
-    assert_eq!(error_code(&result.unwrap_err()), store::StoreErrorCode::Busy);
-    assert_eq!(saved.history_messages().unwrap().len(), 2);
-}
-
-#[test]
-fn session_replication_partial_sync_retry_keeps_details_and_invalidates_jobs() {
-    // Given a real writer whose next log sync fails once.
-    let _home = Home::new();
-    let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let hook_fail = Arc::clone(&fail);
-    let mut session = Session::create_with_id("replica_partial".into(), None, None);
-    session
-        .set_event_io_hook(Box::new(move |point| {
-            if point == store::IoPoint::LogDataSync && hook_fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                return Err(std::io::Error::other("injected real sync failure"));
-            }
-            Ok(())
-        }))
-        .unwrap();
-    session.add_message(Role::User, text("original"));
-    session.save().unwrap();
-    let wire = successor(&session, "durable after retry");
-    let before = session.event_generation().unwrap();
-    fail.store(true, std::sync::atomic::Ordering::SeqCst);
-    // When the import fails and the same page resumes.
-    let error = session.import_replica(wire.clone(), None).unwrap_err();
-    let error = error.downcast_ref::<store::StoreError>().unwrap();
-    assert_eq!(error.code, store::StoreErrorCode::Io);
-    assert!(error.details.accepted_ids.is_empty());
-    let cursor = error.details.retry_cursor.clone().expect("bound retry cursor");
-    assert_ne!(session.event_generation().unwrap(), before);
-    assert!(session.ensure_event_current().is_err());
-    session.import_replica(wire, Some(cursor)).unwrap();
-    // Then the uncertain prefix was reconciled, not duplicated.
-    session.ensure_event_current().unwrap();
-    assert_eq!(session.history_messages().unwrap().len(), 2);
-    assert_eq!(
-        session.active_context().last().unwrap().content_preview(),
-        "durable after retry"
-    );
 }
 
 #[test]

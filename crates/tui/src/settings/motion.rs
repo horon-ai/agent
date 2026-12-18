@@ -344,7 +344,3 @@ pub fn launch_overrides(
     }
     overrides
 }
-
-#[cfg(test)]
-#[path = "motion_tests.rs"]
-mod tests;

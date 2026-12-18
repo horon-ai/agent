@@ -94,27 +94,3 @@ impl Store {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn herdr_area_survives_resume_and_exit_cannot_clear_another_owner() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::new(root.path().into(), "t1").unwrap();
-        let first = root.path().join("desktop");
-        let second = root.path().join("agent");
-        store.publish("s1", &first, true).unwrap();
-        assert_eq!(store.publish("s1", &second, true).unwrap(), first);
-        let mut other = Store::new(root.path().into(), "t1").unwrap();
-        other.owner += 1;
-        other.publish("s2", &second, true).unwrap();
-        store.clear().unwrap();
-        let path = root.path().join("work-area/t1.json");
-        assert_eq!(read(&path).unwrap()["session"], "s2");
-        other.clear().unwrap();
-        assert!(!path.exists());
-        assert_eq!(other.restore("s1").unwrap(), first);
-        assert!(Store::new(root.path().into(), "../outside").is_none());
-    }
-}

@@ -114,13 +114,6 @@ fn row_id(message: &HistoryMessage, index: usize) -> String {
     message.message_id.clone().unwrap_or_else(|| format!("replay-{index}"))
 }
 
-/// Every replay update of `messages`, in order. `images` are the history's
-/// rendered images; those attached to a user prompt follow its text.
-#[cfg(test)]
-pub(crate) fn replay_updates(messages: &[HistoryMessage], images: &[RenderedImage], cwd: &Path) -> Vec<Value> {
-    replay_updates_with_a2ui(messages, images, cwd, false)
-}
-
 /// Replay stored history with A2UI negotiation flag governing whether A2UI payloads
 /// render as `EmbeddedResource` (`a2ui_enabled = true`) or readable text cards.
 pub(crate) fn replay_updates_with_a2ui(
@@ -130,13 +123,6 @@ pub(crate) fn replay_updates_with_a2ui(
     a2ui_enabled: bool,
 ) -> Vec<Value> {
     walk_history(messages, images, cwd, a2ui_enabled).0
-}
-
-/// The id state the last turn of `messages` ends in; `None` for a history
-/// with no turn. The same walk as [`replay_updates`], so the two never differ.
-#[cfg(test)]
-pub(crate) fn resume_position(messages: &[HistoryMessage]) -> Option<Position> {
-    resume_position_with_a2ui(messages, false)
 }
 
 /// Position counterpart to [`replay_updates_with_a2ui`].

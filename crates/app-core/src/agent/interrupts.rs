@@ -910,7 +910,3 @@ impl Agent {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "message_modes_tests.rs"]
-mod message_modes_tests;

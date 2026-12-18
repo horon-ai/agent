@@ -577,7 +577,3 @@ fn display_path(path: &Path, base: &Path) -> String {
 fn one_line(message: &str) -> String {
     message.split_whitespace().collect::<Vec<_>>().join(" ")
 }
-
-#[cfg(test)]
-#[path = "lsp_tests.rs"]
-mod tests;

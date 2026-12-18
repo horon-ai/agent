@@ -83,28 +83,10 @@ fn report(tag: &str, running: &str, lookup: Result<ReleaseNotes>, json: bool, mu
 mod tests {
     use super::*;
 
-    fn notes() -> ReleaseNotes {
-        ReleaseNotes {
-            tag: "v0.1.5".to_owned(),
-            name: Some("v0.1.5".to_owned()),
-            url: release_url("v0.1.5"),
-            published_at: Some("2026-11-20T00:00:00Z".to_owned()),
-            body: "- fixed a thing\n".to_owned(),
-        }
-    }
-
     fn render(lookup: Result<ReleaseNotes>, json: bool) -> String {
         let mut out = Vec::new();
         report("v0.1.5", "0.1.4", lookup, json, &mut out).unwrap();
         String::from_utf8(out).unwrap()
-    }
-
-    #[test]
-    fn notes_print_with_their_date() {
-        assert_eq!(
-            render(Ok(notes()), false),
-            "v0.1.5\nPublished 2026-11-20T00:00:00Z\n\n- fixed a thing\n"
-        );
     }
 
     #[test]

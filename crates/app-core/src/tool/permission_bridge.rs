@@ -214,24 +214,6 @@ impl PermissionBridge {
         self.state().pending.len()
     }
 
-    #[cfg(test)]
-    pub(crate) fn waiters(&self, request_id: &str) -> usize {
-        self.state().pending.get(request_id).map_or(0, |entry| entry.waiters)
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn waiters_reach(&self, request_id: &str, count: usize) {
-        loop {
-            let changed = self.waiters_changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            if self.waiters(request_id) >= count {
-                return;
-            }
-            changed.await;
-        }
-    }
-
     /// Mark the editor's answer to `request_id` as in flight.
     ///
     /// Called before the answer is recorded, so a waiter that sees the recorded

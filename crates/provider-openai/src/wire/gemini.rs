@@ -614,7 +614,3 @@ fn close_text(parser: &mut GeminiParser, out: &mut VecDeque<StreamEvent>) {
         out.push_back(StreamEvent::TextDone);
     }
 }
-
-#[cfg(test)]
-#[path = "gemini_tests.rs"]
-mod gemini_tests;

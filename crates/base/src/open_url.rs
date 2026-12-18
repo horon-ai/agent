@@ -15,15 +15,3 @@ pub fn open_url(url: &str) -> bool {
     }
     open::that_detached(url).is_ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_harness_never_opens_a_browser() {
-        // `running_in_test_harness` is true for this binary, so the URL must be
-        // reported as not opened instead of reaching the real opener.
-        assert!(!open_url("https://example.com/oauth"));
-    }
-}

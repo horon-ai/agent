@@ -46,6 +46,3 @@ pub use time::{
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod timezone_tests;

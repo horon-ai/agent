@@ -1570,11 +1570,6 @@ fn format_context_history(target: &str, messages: &[HistoryMessage]) -> ToolOutp
     ToolOutput::new(format_comm_context_history(target, messages))
 }
 
-#[cfg(test)]
-fn format_awaited_members(completed: bool, summary: &str, members: &[AwaitedMemberStatus]) -> ToolOutput {
-    format_awaited_members_with_reports(completed, summary, members, &HashMap::new())
-}
-
 fn latest_assistant_report(messages: &[HistoryMessage]) -> Option<String> {
     latest_assistant_comm_report(messages)
 }

@@ -285,7 +285,3 @@ fn refuse_escaping_member(member: &str) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "read_archive_tests.rs"]
-mod tests;

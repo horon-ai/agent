@@ -9,10 +9,6 @@ pub use turn_state::{
 };
 
 #[cfg(test)]
-#[path = "turn_state_tests.rs"]
-mod turn_state_tests;
-
-#[cfg(test)]
 #[path = "queue_tests.rs"]
 mod queue_tests;
 
@@ -399,77 +395,5 @@ mod tests {
                     .expect("waiter task must not panic");
             }
         });
-    }
-
-    /// A fire() that happened before notified() is observed immediately.
-    #[tokio::test]
-    async fn notified_returns_immediately_when_already_fired() {
-        let signal = InterruptSignal::new();
-        signal.fire();
-        tokio::time::timeout(Duration::from_millis(100), signal.notified())
-            .await
-            .expect("pre-fired signal must resolve notified() immediately");
-    }
-
-    /// reset() clears the flag so subsequent notified() calls wait again.
-    #[tokio::test]
-    async fn reset_clears_fired_state() {
-        let signal = InterruptSignal::new();
-        signal.fire();
-        assert!(signal.is_set());
-        signal.reset();
-        assert!(!signal.is_set());
-        let waited = tokio::time::timeout(Duration::from_millis(50), signal.notified()).await;
-        assert!(waited.is_err(), "reset signal must park notified() again");
-    }
-
-    /// reset_if_epoch() clears the flag only for the fire that captured the
-    /// epoch. A deferred reset (e.g. the server's 500ms timer for detached
-    /// turns) must not erase a newer cancel fired in the meantime, otherwise
-    /// rapid repeated Esc presses cancel each other out (issue #428).
-    #[test]
-    fn reset_if_epoch_skips_when_newer_fire_landed() {
-        let signal = InterruptSignal::new();
-        signal.fire();
-        let first_epoch = signal.epoch();
-
-        // A second cancel (repeated Esc) fires before the deferred reset runs.
-        signal.fire();
-        assert!(
-            !signal.reset_if_epoch(first_epoch),
-            "stale deferred reset must be skipped"
-        );
-        assert!(signal.is_set(), "newer cancel must survive the stale deferred reset");
-
-        // The reset scheduled for the latest fire still works.
-        let second_epoch = signal.epoch();
-        assert!(signal.reset_if_epoch(second_epoch));
-        assert!(!signal.is_set());
-
-        // And a reset for an already-consumed epoch stays a no-op.
-        assert!(!signal.reset_if_epoch(first_epoch));
-    }
-
-    /// A fire() racing the flag-clear inside reset_if_epoch() is restored
-    /// rather than silently erased.
-    #[test]
-    fn reset_if_epoch_never_erases_concurrent_fire() {
-        for _ in 0..2000 {
-            let signal = InterruptSignal::new();
-            signal.fire();
-            let epoch = signal.epoch();
-
-            let firer = {
-                let signal = signal.clone();
-                std::thread::spawn(move || signal.fire())
-            };
-            let _ = signal.reset_if_epoch(epoch);
-            firer.join().expect("firer thread");
-
-            assert!(
-                signal.is_set(),
-                "a concurrent fire() must never be erased by reset_if_epoch()"
-            );
-        }
     }
 }

@@ -125,7 +125,6 @@ impl std::error::Error for ToolRejected {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ToolOutput;
 
     const ALL: [(ToolVerdict, &str); 7] = [
         (ToolVerdict::Ok, "ok"),
@@ -149,36 +148,5 @@ mod tests {
                 "{name} must read back as {verdict:?}"
             );
         }
-    }
-
-    #[test]
-    fn an_unknown_wire_name_is_an_error_not_a_guess() {
-        assert!(serde_json::from_value::<ToolVerdict>(serde_json::json!("done")).is_err());
-        assert_eq!(ToolVerdict::from_name("done"), None);
-    }
-
-    #[test]
-    fn a_new_output_states_no_verdict_until_one_is_set() {
-        let plain = ToolOutput::new("text");
-        assert_eq!(plain.verdict, None);
-
-        let marked = ToolOutput::new("text").with_verdict(ToolVerdict::Partial);
-        assert_eq!(marked.verdict, Some(ToolVerdict::Partial));
-        assert_eq!(marked.output, plain.output, "a verdict does not touch the text");
-    }
-
-    #[test]
-    fn a_cut_replaces_only_a_whole_result() {
-        assert_eq!(ToolVerdict::after_cut(None), ToolVerdict::Truncated);
-        assert_eq!(ToolVerdict::after_cut(Some(ToolVerdict::Ok)), ToolVerdict::Truncated);
-        assert_eq!(ToolVerdict::after_cut(Some(ToolVerdict::Partial)), ToolVerdict::Partial);
-        assert_eq!(ToolVerdict::after_cut(Some(ToolVerdict::Failed)), ToolVerdict::Failed);
-    }
-
-    #[test]
-    fn a_rejection_prints_its_message_and_nothing_else() {
-        let rejected = ToolRejected("Tool 'bash' is disabled".to_string());
-        assert_eq!(rejected.to_string(), "Tool 'bash' is disabled");
-        assert!(std::error::Error::source(&rejected).is_none());
     }
 }

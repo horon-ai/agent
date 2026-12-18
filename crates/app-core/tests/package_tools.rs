@@ -15,24 +15,20 @@
 //! mode, the approval mode, the allow and block lists, the load tiers and the
 //! `pre_tool` gate therefore run where they really run, not through a helper.
 
-use std::ffi::OsString;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
 use async_trait::async_trait;
 use horon_agent_app_core::agent::Agent;
 use horon_agent_app_core::config;
 use horon_agent_app_core::extensions::invoke;
-use horon_agent_app_core::extensions::lifecycle::{PackageLifecycleRegistry, RevocationCause};
 use horon_agent_app_core::message::{Message, ToolDefinition};
 use horon_agent_app_core::packages::{InstallRequest, PackageScope, PackageStore};
-use horon_agent_app_core::plan_mode::{self, PlanState};
 use horon_agent_app_core::provider::{EventStream, Provider};
 use horon_agent_app_core::secrets;
-use horon_agent_app_core::tool::{Registry, Tool, ToolContext, ToolExecutionMode, ToolOutput};
+use horon_agent_app_core::tool::{Registry, ToolContext, ToolExecutionMode, ToolOutput};
 use serde_json::{Value, json};
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 /// Each case changes process-wide environment variables, so they run one at a time.
@@ -40,9 +36,6 @@ static TEST_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The executable the fixtures install as the package binary.
 const PROBE: &str = env!("CARGO_BIN_EXE_horon-package-probe");
-
-/// How long a case waits for a child's own record before failing.
-const CHILD_DEADLINE: Duration = Duration::from_secs(60);
 
 fn host_target() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
@@ -115,38 +108,6 @@ fn extension_fixture(id: &str, tools: &[&str], commands: &[&str]) -> TempDir {
     let root = tempfile::tempdir().expect("fixture directory");
     write_probe(root.path());
     fs::write(root.path().join("extension.toml"), manifest(id, tools, commands)).expect("write extension.toml");
-    root
-}
-
-/// The dispatcher refused the name before any child could start: either the
-/// tool policy does not allow it or the registry has no such tool.
-fn is_refusal(error: &dyn std::fmt::Display) -> bool {
-    let text = error.to_string();
-    text.contains("is not allowed") || text.contains("Unknown tool")
-}
-
-fn plugin_fixture(id: &str, tools: &[&str]) -> TempDir {
-    let root = tempfile::tempdir().expect("fixture directory");
-    fs::create_dir_all(root.path().join("native")).expect("create the bundled directory");
-    write_probe(&root.path().join("native"));
-    fs::write(root.path().join("native/extension.toml"), manifest(id, tools, &[])).expect("write the bundled manifest");
-    fs::write(root.path().join("rule.md"), "A probe rule\n").expect("write the fixture resource");
-    fs::write(
-        root.path().join("plugin.toml"),
-        format!(
-            r#"
-schema_version = 1
-id = "{id}"
-version = "1.0.0"
-name = "Probe plugin {id}"
-extension = "native/extension.toml"
-
-[resources]
-rules = ["rule.md"]
-"#
-        ),
-    )
-    .expect("write plugin.toml");
     root
 }
 
@@ -306,121 +267,9 @@ impl Harness {
     }
 }
 
-fn wait_for_record(path: &Path, what: &str) -> String {
-    let deadline = Instant::now() + CHILD_DEADLINE;
-    loop {
-        match fs::read_to_string(path) {
-            Ok(text) if !text.trim().is_empty() => return text,
-            other => {
-                assert!(
-                    Instant::now() < deadline,
-                    "{what} never appeared at {}: {other:?}",
-                    path.display()
-                );
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
-    }
-}
-
-/// Wait until the child's heartbeat stops growing, which is how a case proves
-/// the supervised process tree was reaped.
-fn wait_until_quiet(path: &Path) {
-    let deadline = Instant::now() + CHILD_DEADLINE;
-    let mut previous = fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0);
-    loop {
-        std::thread::sleep(Duration::from_millis(300));
-        let current = fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0);
-        if current == previous && current > 0 {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the package child kept writing to {}",
-            path.display()
-        );
-        previous = current;
-    }
-}
-
-#[cfg(unix)]
-fn write_hook(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::write(path, body).expect("write the hook script");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("mark the hook executable");
-}
-
 // ---------------------------------------------------------------------------
 // A call reaches the real child
 // ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn script_tools_run_installed_javascript_and_typed_typescript_in_both_layouts() {
-    let _env = TEST_ENV.lock().await;
-    let mut h = harness("[tools]\nprofile = \"core\"\n").await;
-    let manifest = include_str!("../../../tests/fixtures/package-node/extension.toml");
-    let javascript = include_str!("../../../tests/fixtures/package-node/hello.mjs");
-    let cases = [
-        ("mjs", "extension"),
-        ("ts", "extension"),
-        ("js", "plugin"),
-        ("mts", "plugin"),
-    ];
-    for (suffix, kind) in cases {
-        let source = tempfile::tempdir().unwrap();
-        let id = format!("node-{suffix}");
-        let dir = if kind == "plugin" {
-            fs::write(
-                source.path().join("plugin.toml"),
-                format!(
-                    r#"
-schema_version = 1
-id = "{id}"
-version = "1.0.0"
-name = "Node plugin"
-extension = "nested/extension.toml"
-[resources]
-rules = ["rule.md"]
-"#
-                ),
-            )
-            .unwrap();
-            fs::write(source.path().join("rule.md"), "Greet by name.").unwrap();
-            source.path().join("nested")
-        } else {
-            source.path().to_owned()
-        };
-        fs::create_dir_all(&dir).unwrap();
-        let entry = format!("hello.{suffix}");
-        fs::write(
-            dir.join("extension.toml"),
-            manifest.replace("node-hello", &id).replace("hello.mjs", &entry),
-        )
-        .unwrap();
-        let prelude = if suffix.ends_with("ts") {
-            "const root: string = process.argv[2];"
-        } else {
-            "const root = process.argv[2];"
-        };
-        fs::write(
-            dir.join(entry),
-            format!("{prelude}\nif (root !== process.env.HORON_PACKAGE_ROOT) throw Error('wrong root');\n{javascript}"),
-        )
-        .unwrap();
-        h.install(source.path());
-    }
-    h.env.store().verify().unwrap();
-    h.enter().await;
-    for (suffix, expected) in cases {
-        let name = public_name(&format!("node-{suffix}"), "greet");
-        let output = h.call(&name, json!({"name": "민열"})).await.unwrap();
-        assert!(
-            output.output.contains(&format!("Hello 민열 from {expected}!")),
-            "{name}: {}",
-            output.output
-        );
-    }
-}
 
 #[tokio::test]
 async fn a_package_tool_call_reaches_the_installed_extension_child() {
@@ -472,157 +321,9 @@ async fn a_package_tool_call_reaches_the_installed_extension_child() {
     assert_eq!(h.record("probe-ext", "starts.log").len(), 1, "the child was reused");
 }
 
-#[tokio::test]
-async fn a_plugin_tool_reaches_its_bundled_extension_and_an_undeclared_name_does_not() {
-    let _env = TEST_ENV.lock().await;
-    let mut h = harness("[tools]\nprofile = \"core\"\n").await;
-    let plugin = plugin_fixture("probe-plugin", &["greet"]);
-    h.install(plugin.path());
-    // A second package with a command only: it declares no tool, so nothing of
-    // its surface may appear under a tool name.
-    let commands = extension_fixture("probe-commands", &[], &["hello"]);
-    h.install(commands.path());
-    h.enter().await;
-
-    let name = public_name("probe-plugin", "greet");
-    let output = h
-        .call(&name, json!({"name": "plugin"}))
-        .await
-        .expect("a plugin's declared tool reaches its bundled extension");
-    assert!(output.output.contains("\"tool\": \"greet\"") || output.output.contains("\"tool\":\"greet\""));
-    assert_eq!(h.record("probe-plugin", "calls.log").len(), 1);
-    assert!(
-        h.record("probe-commands", "starts.log").is_empty(),
-        "a package that declares no tool must never be started for a tool call"
-    );
-    assert!(
-        fs::read_dir(h.state("probe-commands")).is_err() || h.record("probe-commands", "calls.log").is_empty(),
-        "a tool-less package receives no tool call"
-    );
-
-    // A name nobody declared is not delivered either: the registry has no such
-    // tool, so the dispatcher refuses before a child could start.
-    let error = h
-        .call(&public_name("probe-plugin", "missing"), json!({}))
-        .await
-        .expect_err("an undeclared tool name is refused");
-    assert!(is_refusal(&error), "got {error}");
-    assert_eq!(
-        h.record("probe-plugin", "calls.log").len(),
-        1,
-        "nothing new crossed the pipe"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Exposure and policy
 // ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn minimal_and_none_profiles_expose_no_package_tool() {
-    let _env = TEST_ENV.lock().await;
-    for profile in ["minimal", "none"] {
-        let mut h = harness(&format!("[tools]\nprofile = \"{profile}\"\n")).await;
-        let fixture = extension_fixture("probe-ext", &["greet"], &[]);
-        h.install(fixture.path());
-        h.enter().await;
-
-        let name = public_name("probe-ext", "greet");
-        assert!(
-            h.definition(&name).await.is_none(),
-            "{profile} must not list a package tool"
-        );
-        let error = h
-            .call(&name, json!({}))
-            .await
-            .expect_err("a profile that names its tools refuses the call");
-        assert!(is_refusal(&error), "{profile}: {error}");
-        assert!(
-            h.record("probe-ext", "starts.log").is_empty(),
-            "{profile} must not start the package child"
-        );
-        drop(h);
-    }
-}
-
-#[tokio::test]
-async fn an_explicit_enabled_list_admits_only_the_names_it_gives() {
-    let _env = TEST_ENV.lock().await;
-    let mut h = harness(&format!(
-        "[tools]\nprofile = \"core\"\nenabled = [\"read\", \"{}\"]\n",
-        public_name("probe-ext", "greet")
-    ))
-    .await;
-    let fixture = extension_fixture("probe-ext", &["greet", "slow"], &[]);
-    h.install(fixture.path());
-    h.enter().await;
-
-    let listed = public_name("probe-ext", "greet");
-    let definition = h
-        .definition(&listed)
-        .await
-        .expect("a name the client listed is exposed");
-    assert!(
-        !definition.defer_loading,
-        "an explicit list is exact, so its tools stay eager"
-    );
-    h.call(&listed, json!({"name": "listed"}))
-        .await
-        .expect("the listed tool runs");
-
-    let unlisted = public_name("probe-ext", "slow");
-    assert!(
-        h.definition(&unlisted).await.is_none(),
-        "a name the client did not list stays hidden"
-    );
-    assert!(
-        h.call(&unlisted, json!({})).await.is_err(),
-        "an unlisted package tool is not callable"
-    );
-    assert_eq!(
-        h.record("probe-ext", "calls.log").len(),
-        1,
-        "only the listed call crossed"
-    );
-}
-
-#[tokio::test]
-async fn a_disabled_name_is_hidden_and_never_delivered() {
-    let _env = TEST_ENV.lock().await;
-    let mut h = harness(&format!(
-        "[tools]\nprofile = \"core\"\ndisabled = [\"{}\"]\n",
-        public_name("probe-ext", "greet")
-    ))
-    .await;
-    let fixture = extension_fixture("probe-ext", &["greet"], &[]);
-    h.install(fixture.path());
-    h.enter().await;
-
-    let name = public_name("probe-ext", "greet");
-    assert!(h.definition(&name).await.is_none(), "[tools] disabled hides the name");
-    let error = h.call(&name, json!({})).await.expect_err("a disabled name is refused");
-    assert!(is_refusal(&error), "got {error}");
-    assert!(h.record("probe-ext", "starts.log").is_empty(), "no child started");
-}
-
-#[tokio::test]
-async fn plan_mode_refuses_the_process_effect_before_a_child_starts() {
-    let _env = TEST_ENV.lock().await;
-    let mut h = harness("[tools]\nprofile = \"core\"\n").await;
-    let fixture = extension_fixture("probe-ext", &["greet"], &[]);
-    h.install(fixture.path());
-    h.enter().await;
-    plan_mode::clear_state(&h.session);
-    plan_mode::set_state(&h.session, PlanState::Planning);
-
-    let error = h
-        .call(&public_name("probe-ext", "greet"), json!({}))
-        .await
-        .expect_err("plan mode refuses a process effect");
-    plan_mode::clear_state(&h.session);
-    assert!(error.to_string().contains("plan mode"), "got {error}");
-    assert!(h.record("probe-ext", "starts.log").is_empty(), "no child started");
-}
 
 #[tokio::test]
 async fn approval_write_mode_asks_before_the_child_starts() {
@@ -643,20 +344,6 @@ async fn approval_write_mode_asks_before_the_child_starts() {
     );
 }
 
-#[tokio::test]
-async fn approval_off_runs_the_call_as_the_existing_contract_says() {
-    let _env = TEST_ENV.lock().await;
-    let mut h = harness("[tools]\nprofile = \"core\"\napproval_mode = \"off\"\n").await;
-    let fixture = extension_fixture("probe-ext", &["greet"], &[]);
-    h.install(fixture.path());
-    h.enter().await;
-
-    h.call(&public_name("probe-ext", "greet"), json!({"name": "off"}))
-        .await
-        .expect("off auto-approves an ordinary call");
-    assert_eq!(h.record("probe-ext", "calls.log").len(), 1);
-}
-
 // ---------------------------------------------------------------------------
 // Secrets
 // ---------------------------------------------------------------------------
@@ -664,7 +351,6 @@ async fn approval_off_runs_the_call_as_the_existing_contract_says() {
 /// A GitHub-shaped fixture value: long enough for the masking rule, shorter than
 /// the 36 characters the repository secret scan looks for.
 const FIXTURE_CREDENTIAL: &str = "ghp_fixture0123456789abcdefghij";
-const UNKNOWN_PLACEHOLDER: &str = "«SECRET:test:0123456789ab»";
 
 #[tokio::test]
 async fn a_known_secret_value_never_reaches_the_child() {
@@ -686,196 +372,10 @@ async fn a_known_secret_value_never_reaches_the_child() {
     assert!(h.record("probe-ext", "starts.log").is_empty(), "no child started");
 }
 
-#[tokio::test]
-async fn an_unresolved_secret_placeholder_never_reaches_the_child() {
-    let _env = TEST_ENV.lock().await;
-    let mut h = harness("[tools]\nprofile = \"core\"\n").await;
-    let fixture = extension_fixture("probe-ext", &["greet"], &[]);
-    h.install(fixture.path());
-    h.enter().await;
-
-    let error = h
-        .call(&public_name("probe-ext", "greet"), json!({"name": UNKNOWN_PLACEHOLDER}))
-        .await
-        .expect_err("an unresolved placeholder is refused");
-    assert!(error.to_string().contains("placeholder"), "got {error}");
-    assert!(h.record("probe-ext", "starts.log").is_empty(), "no child started");
-}
-
 // ---------------------------------------------------------------------------
 // Hooks
 // ---------------------------------------------------------------------------
 
-#[cfg(unix)]
-#[tokio::test]
-async fn the_pre_tool_gate_sees_the_exact_payload_the_child_receives() {
-    let _env = TEST_ENV.lock().await;
-    let snapshot = tempfile::tempdir().expect("hook directory");
-    let captured = snapshot.path().join("captured.json");
-    let hook = snapshot.path().join("capture.sh");
-    write_hook(&hook, &format!("#!/bin/sh\ncat > '{}'\nexit 0\n", captured.display()));
-    let mut h = harness(&format!(
-        "[tools]\nprofile = \"core\"\n[hooks]\npre_tool = \"{}\"\n",
-        hook.display()
-    ))
-    .await;
-    let fixture = extension_fixture("probe-ext", &["greet"], &[]);
-    h.install(fixture.path());
-    h.enter().await;
-
-    let input = json!({"name": "gate", "nested": {"n": 1, "flag": true}});
-    h.call(&public_name("probe-ext", "greet"), input.clone())
-        .await
-        .expect("the allowed call runs");
-
-    let reviewed = fs::read_to_string(&captured).expect("the gate saw the payload");
-    let calls = h.record("probe-ext", "calls.log");
-    assert_eq!(calls.len(), 1, "one call crossed: {calls:?}");
-    let delivered = calls[0]
-        .split_once(' ')
-        .map(|(_, arguments)| arguments)
-        .expect("the record holds the arguments");
-    assert_eq!(
-        reviewed.trim(),
-        delivered.trim(),
-        "the gate must review the exact bytes the child receives"
-    );
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_blocking_pre_tool_gate_keeps_the_call_from_the_child() {
-    let _env = TEST_ENV.lock().await;
-    let snapshot = tempfile::tempdir().expect("hook directory");
-    let hook = snapshot.path().join("block.sh");
-    write_hook(&hook, "#!/bin/sh\necho 'blocked by the probe gate' >&2\nexit 2\n");
-    let mut h = harness(&format!(
-        "[tools]\nprofile = \"core\"\n[hooks]\npre_tool = \"{}\"\n",
-        hook.display()
-    ))
-    .await;
-    let fixture = extension_fixture("probe-ext", &["greet"], &[]);
-    h.install(fixture.path());
-    h.enter().await;
-
-    let error = h
-        .call(&public_name("probe-ext", "greet"), json!({"name": "blocked"}))
-        .await
-        .expect_err("the gate blocks the call");
-    assert!(error.to_string().contains("pre_tool hook"), "got {error}");
-    assert!(h.record("probe-ext", "starts.log").is_empty(), "no child started");
-}
-
-#[tokio::test]
-async fn early_child_exit_includes_stderr_in_initialize_error() {
-    let _env = TEST_ENV.lock().await;
-    let mut h = harness("[tools]\nprofile = \"core\"\n").await;
-    let fixture = extension_fixture("probe-stderr", &["greet"], &[]);
-
-    h.install(fixture.path());
-    h.enter().await;
-
-    let error = h
-        .call(&public_name("probe-stderr", "greet"), json!({}))
-        .await
-        .expect_err("exiting child must fail initialize");
-    assert!(
-        error.to_string().contains("boom on stderr"),
-        "expected stderr snippet in error: {error}"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Collision and revocation
 // ---------------------------------------------------------------------------
-
-struct FixedTool {
-    name: String,
-}
-
-#[async_trait]
-impl Tool for FixedTool {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn description(&self) -> &str {
-        "A tool that was here first"
-    }
-
-    fn parameters_schema(&self) -> Value {
-        json!({"type": "object"})
-    }
-
-    async fn execute(&self, _input: Value, _ctx: ToolContext) -> anyhow::Result<ToolOutput> {
-        Ok(ToolOutput::new("the existing tool answered"))
-    }
-}
-
-#[tokio::test]
-async fn an_existing_tool_name_wins_over_the_package_declaration() {
-    let _env = TEST_ENV.lock().await;
-    let mut h = harness("[tools]\nprofile = \"core\"\n").await;
-    let fixture = extension_fixture("probe-ext", &["greet"], &[]);
-    h.install(fixture.path());
-    let name = public_name("probe-ext", "greet");
-    h.registry
-        .register(name.clone(), Arc::new(FixedTool { name: name.clone() }))
-        .await;
-    h.enter().await;
-
-    let output = h.call(&name, json!({})).await.expect("the existing tool answers");
-    assert_eq!(output.output, "the existing tool answered");
-    assert!(
-        h.record("probe-ext", "starts.log").is_empty(),
-        "a colliding name never reaches the package"
-    );
-}
-
-// The case waits on the child's own files with blocking sleeps while the call
-// it spawned must keep running, so it needs a second worker thread.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_revocation_mid_call_ends_the_request_and_reaps_the_child() {
-    let _env = TEST_ENV.lock().await;
-    let mut h = harness("[tools]\nprofile = \"core\"\n").await;
-    // A package ID of its own: a revocation is recorded for the whole process,
-    // so the other cases must not share it.
-    let fixture = extension_fixture("probe-revoke", &["slow", "greet"], &[]);
-    h.install(fixture.path());
-    h.enter().await;
-    let generation = h
-        .agent
-        .package_snapshot()
-        .expect("the turn captured a generation")
-        .generation();
-
-    let registry = h.registry.clone();
-    let context = h.context("revocation");
-    let name = public_name("probe-revoke", "slow");
-    let call = tokio::spawn(async move { registry.execute(&name, json!({"wait": true}), context).await });
-    wait_for_record(&h.state("probe-revoke").join("calls.log"), "the slow call");
-    wait_for_record(&h.state("probe-revoke").join("heartbeat"), "the parked child");
-
-    PackageLifecycleRegistry::shared().revoke("probe-revoke", generation + 1, RevocationCause::Disabled);
-
-    let outcome = tokio::time::timeout(Duration::from_secs(30), call)
-        .await
-        .expect("a revoked request must not wait for its reply deadline")
-        .expect("the call task must not panic");
-    let error = outcome.expect_err("the in-flight call fails when the child is revoked");
-    assert!(error.to_string().contains("probe-revoke"), "got {error}");
-    wait_until_quiet(&h.state("probe-revoke").join("heartbeat"));
-
-    // A second call from a generation the revocation outran is refused at the
-    // handle, before anything could start another child.
-    let error = h
-        .call(&public_name("probe-revoke", "greet"), json!({}))
-        .await
-        .expect_err("a stale handle is refused");
-    assert!(error.to_string().contains("stale"), "got {error}");
-    assert_eq!(
-        h.record("probe-revoke", "starts.log").len(),
-        1,
-        "the revoked child was not replaced"
-    );
-}

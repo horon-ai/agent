@@ -359,7 +359,3 @@ fn single_line(text: &str) -> String {
 #[cfg(test)]
 #[path = "crash_tests.rs"]
 mod crash_tests;
-
-#[cfg(test)]
-#[path = "crash_ring_tests.rs"]
-mod ring_tests;

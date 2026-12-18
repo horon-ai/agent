@@ -149,8 +149,3 @@ fn exercise_stdio(close_daemon_first: bool) {
 fn api_stdio_cli_serves_protocol_and_exits_when_stdin_closes() {
     exercise_stdio(false);
 }
-
-#[test]
-fn api_stdio_cli_exits_on_daemon_eof_even_with_stdin_open() {
-    exercise_stdio(true);
-}

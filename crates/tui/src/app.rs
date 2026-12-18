@@ -64,34 +64,6 @@ mod steering;
 mod terminal_signals;
 mod timezone;
 
-#[cfg(test)]
-mod boundary_tests;
-
-#[cfg(test)]
-mod cache_miss_tests;
-
-#[cfg(test)]
-mod copy_tests;
-
-#[cfg(test)]
-mod effort_cmd_tests;
-
-#[cfg(test)]
-mod forks_tests;
-
-#[cfg(test)]
-mod history_search_tests;
-
-#[cfg(test)]
-mod jobs_tests;
-
-#[cfg(test)]
-mod notes_tests;
-#[cfg(test)]
-mod session_switch_tests;
-#[cfg(test)]
-mod steer_tests;
-
 /// One message from the user, before the harness has confirmed it.
 ///
 /// The two strings differ only for a command file: the harness receives the

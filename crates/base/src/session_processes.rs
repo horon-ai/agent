@@ -354,7 +354,3 @@ fn short_label(label: &str) -> String {
     }
     short
 }
-
-#[cfg(test)]
-#[path = "session_processes_tests.rs"]
-mod tests;

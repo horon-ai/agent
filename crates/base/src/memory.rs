@@ -59,8 +59,6 @@ pub use activity::{
     activity_snapshot, add_event, apply_remote_activity_snapshot, check_staleness, clear_activity, get_activity,
     pipeline_start, pipeline_update, record_injected_prompt, set_state,
 };
-#[cfg(test)]
-use pending::backdate_injected_memory_for_test;
 pub use pending::{
     PendingMemory, clear_all_injected_memories, clear_all_pending_memory, clear_injected_memories,
     clear_pending_memory, has_pending_memory, is_memory_injected, mark_memories_injected, mark_memories_known,
@@ -98,18 +96,6 @@ pub fn register_synthetic_entry_provider(provider: SyntheticEntryProvider) {
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .push(provider);
-}
-
-#[cfg(test)]
-fn collect_synthetic_entries() -> Vec<MemoryEntry> {
-    let providers = SYNTHETIC_ENTRY_PROVIDERS
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut entries = Vec::new();
-    for provider in providers.iter() {
-        entries.extend(provider());
-    }
-    entries
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
@@ -316,29 +302,6 @@ impl MemoryManager {
         id
     }
 
-    #[cfg(test)]
-    fn collect_memories_scoped(&self, scope: MemoryScope) -> Result<Vec<MemoryEntry>> {
-        retrieval::collect_memories_scoped(self, scope)
-    }
-
-    #[cfg(test)]
-    fn synthetic_skill_entries(&self) -> Vec<MemoryEntry> {
-        if !self.include_skills {
-            return Vec::new();
-        }
-
-        collect_synthetic_entries()
-    }
-
-    #[cfg(test)]
-    fn collect_retrieval_candidates_scoped(&self, scope: MemoryScope) -> Result<Vec<MemoryEntry>> {
-        let mut entries = self.collect_memories_scoped(scope)?;
-        if scope.includes_global() {
-            entries.extend(self.synthetic_skill_entries());
-        }
-        Ok(entries)
-    }
-
     /// Find memories similar to `text` through the active embedding backend.
     pub fn find_similar(&self, text: &str, threshold: f32, limit: usize) -> Result<Vec<(MemoryEntry, f32)>> {
         retrieval::find_similar(self, text, threshold, limit)
@@ -394,18 +357,6 @@ impl MemoryManager {
         retrieval::find_similar_hybrid_scoped(self, query_text, query_embedding, limit, scope)
     }
 
-    /// Score and filter candidates against one query vector.
-    #[cfg(test)]
-    fn score_and_filter(
-        entries: Vec<MemoryEntry>,
-        query_embedding: &[f32],
-        query_text: &str,
-        threshold: f32,
-        limit: usize,
-    ) -> Result<Vec<(MemoryEntry, f32)>> {
-        retrieval::score_and_filter(entries, query_embedding, query_text, threshold, limit)
-    }
-
     /// Generate the missing embeddings of every stored memory.
     ///
     /// The wiki does not keep vectors, so nothing is written here: the counts
@@ -414,17 +365,6 @@ impl MemoryManager {
     /// vector embeds the content when it needs one.
     pub fn backfill_embeddings(&self) -> Result<(usize, usize)> {
         Ok((0, 0))
-    }
-
-    /// Fuse a dense ranking and a lexical ranking with reciprocal rank fusion.
-    #[cfg(test)]
-    fn hybrid_fuse(
-        entries: Vec<MemoryEntry>,
-        query_text: &str,
-        query_embedding: &[f32],
-        limit: usize,
-    ) -> Vec<(MemoryEntry, f32)> {
-        retrieval::hybrid_fuse(entries, query_text, query_embedding, limit)
     }
 
     pub fn get_prompt_memories(&self, limit: usize) -> Option<String> {

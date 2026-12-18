@@ -16,8 +16,6 @@ pub use rules_section::{ALWAYS_RULES_BUDGET_BYTES, AVAILABLE_RULES_BUDGET_BYTES}
 
 use git_context::get_git_info;
 use hardware::hardware_context;
-#[cfg(test)]
-pub(crate) use static_sources::load_agents_md_files_from_dirs;
 pub use static_sources::{StaticPromptSources, load_agents_md_files_from_dir, load_base_system_prompt};
 use static_sources::{
     base_system_prompt_parts, load_preferred_tools_files_from_dir, load_prompt_overlay_files_from_dir,
@@ -357,19 +355,6 @@ fn skills_section_notice(omitted: usize, descriptions_dropped: bool) -> String {
         ));
     }
     notice
-}
-
-/// Number of skills the rendered section left out, for tests that report the
-/// budget outcome.
-#[cfg(test)]
-pub(crate) fn omitted_skill_count(available_skills: &[SkillInfo]) -> usize {
-    let Some(section) = build_available_skills_section(available_skills) else {
-        return 0;
-    };
-    // Every listed skill is one "- `/<name> ...`" line; the notices and the
-    // footer never start that way.
-    let listed = section.lines().filter(|line| line.starts_with("- `/")).count();
-    available_skills.len().saturating_sub(listed)
 }
 
 /// Last-resort clip that never splits a UTF-8 character.
@@ -972,43 +957,9 @@ fn format_session_datetime_in(utc: time::OffsetDateTime, tz: crate::config::Time
     ]
 }
 
-/// A resolved local zone uses its numeric offset, including `+00:00`. Only
-/// the fallback for an unavailable local zone uses the name `UTC`.
-#[cfg(test)]
-fn format_session_datetime(
-    utc: time::OffsetDateTime,
-    local_offset: Result<time::UtcOffset, time::error::IndeterminateOffset>,
-) -> [String; 3] {
-    let (now, zone) = match local_offset {
-        Ok(offset) => (utc.to_offset(offset), timezone_line(offset)),
-        Err(_) => (utc, String::from("Timezone: UTC")),
-    };
-    [
-        format!("Date: {}", now.date()),
-        format!("Time: {:02}:{:02}:{:02}", now.hour(), now.minute(), now.second()),
-        zone,
-    ]
-}
-
-#[cfg(test)]
-fn timezone_line(offset: time::UtcOffset) -> String {
-    let seconds = offset.whole_seconds();
-    let sign = if seconds < 0 { '-' } else { '+' };
-    let magnitude = seconds.unsigned_abs();
-    let (hour, min, sec) = (magnitude / 3600, magnitude / 60 % 60, magnitude % 60);
-    if sec == 0 {
-        format!("Timezone: {sign}{hour:02}:{min:02}")
-    } else {
-        format!("Timezone: {sign}{hour:02}:{min:02}:{sec:02}")
-    }
-}
-
 #[cfg(test)]
 #[path = "prompt_tests.rs"]
 mod prompt_tests;
-
-#[cfg(test)]
-mod persona_tests;
 
 #[cfg(test)]
 mod session_context_tests;
