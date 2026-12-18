@@ -90,8 +90,12 @@ impl Session {
                         crate::logging::warn(&format!(
                             "Session originals committed; derived cache needs repair: {error}"
                         ));
-                    } else if let Some(warning) = writer.cache_warning() {
-                        crate::logging::warn(&format!("Session originals committed; {warning}"));
+                    } else if let Some(deferred) = writer.cache_warning() {
+                        // After a successful rebuild the only warning left is a
+                        // listing row deferred because another writer held the
+                        // shared catalog. Its dirty marker keeps it due and the
+                        // next listing publishes it, so it is routine contention.
+                        crate::logging::debug(&format!("Session originals committed; {deferred}"));
                     }
                 }
                 Ok(())

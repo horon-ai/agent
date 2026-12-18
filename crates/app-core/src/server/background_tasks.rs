@@ -74,8 +74,8 @@ pub(super) async fn dispatch_background_task_completion(
         .await
             == 0
     {
-        crate::logging::warn(&format!(
-            "Failed to notify attached clients for background task completion on session {}",
+        crate::logging::debug(&format!(
+            "No attached client received the notice for background task completion on session {}",
             task.session_id
         ));
     }
@@ -168,8 +168,8 @@ pub(super) async fn dispatch_background_task_stalled(
         .await
             == 0
     {
-        crate::logging::warn(&format!(
-            "Failed to notify attached clients for background task stall on session {}",
+        crate::logging::debug(&format!(
+            "No attached client received the notice for background task stall on session {}",
             task.session_id
         ));
     }
@@ -251,8 +251,8 @@ pub(super) async fn dispatch_swarm_await_completion(
         .await
             == 0
     {
-        crate::logging::warn(&format!(
-            "Failed to notify attached clients for swarm await completion on session {}",
+        crate::logging::debug(&format!(
+            "No attached client received the notice for swarm await completion on session {}",
             event.session_id
         ));
     }
@@ -331,8 +331,8 @@ pub(super) async fn dispatch_background_task_progress(
     .await
         == 0
     {
-        crate::logging::warn(&format!(
-            "Failed to notify attached clients for background task progress on session {}",
+        crate::logging::debug(&format!(
+            "No attached client received the notice for background task progress on session {}",
             task.session_id
         ));
     }
@@ -646,8 +646,8 @@ pub(super) async fn dispatch_ui_activity(
     .await
         == 0
     {
-        crate::logging::warn(&format!(
-            "Failed to notify attached clients for UI activity on session {}",
+        crate::logging::debug(&format!(
+            "No attached client received the notice for UI activity on session {}",
             session_id
         ));
     }
