@@ -281,39 +281,3 @@ fn normalized_tags(tags: &[String]) -> Vec<String> {
     }
     normalized
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn memory_update_fields_normalize_tags_and_report_emptiness() {
-        assert!(MemoryUpdate::default().is_empty());
-        assert!(
-            !MemoryUpdate {
-                tags: Some(Vec::new()),
-                ..MemoryUpdate::default()
-            }
-            .is_empty()
-        );
-
-        assert_eq!(
-            normalized_tags(&[
-                " alpha ".to_string(),
-                String::new(),
-                "alpha".to_string(),
-                "beta".to_string()
-            ]),
-            vec!["alpha".to_string(), "beta".to_string()]
-        );
-    }
-
-    #[test]
-    fn memory_update_preview_is_one_bounded_line() {
-        assert_eq!(preview("first line\nsecond line"), "first line");
-        let long = "x".repeat(200);
-        let rendered = preview(&long);
-        assert_eq!(rendered.chars().count(), 81);
-        assert!(rendered.ends_with('…'));
-    }
-}

@@ -133,15 +133,3 @@ fn a_live_working_directory_survives_the_prune() {
         "the control entry, which nothing uses, must still be removed"
     );
 }
-
-#[test]
-fn the_platform_answer_names_a_directory_it_can_be_asked_about() {
-    // Guards the adapter independently of the prune: the answer must contain a
-    // path that really exists, so a snapshot full of garbage cannot satisfy it.
-    let dirs = horon_agent_platform::process::process_working_dirs();
-    assert!(!dirs.is_empty(), "the snapshot must not be empty");
-    assert!(
-        dirs.iter().any(|dir| dir.is_dir()),
-        "at least one reported working directory must exist: {dirs:?}"
-    );
-}

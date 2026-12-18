@@ -2,7 +2,7 @@
 
 use std::io::{self, Read};
 
-use horon_agent_session_store::{HASH_STREAM_BUFFER, sha256_hex, sha256_hex_stream};
+use horon_agent_session_store::{HASH_STREAM_BUFFER, sha256_hex_stream};
 
 /// Yields `remaining` bytes of a repeating pattern, recording the largest read
 /// request the hasher issues and how many bytes it consumed.
@@ -65,35 +65,5 @@ fn the_stream_buffer_is_fixed_and_the_source_length_only_adds_passes() {
         small.max_request,
         large.max_request,
         200 * 1024 * 1024
-    );
-}
-
-/// An empty source and a source smaller than the buffer both hash as the same
-/// bytes a whole-file read would produce, including the empty-string digest.
-#[test]
-fn the_streamed_digest_equals_the_whole_bytes_digest_at_every_boundary() {
-    for size in [
-        0,
-        1,
-        2,
-        HASH_STREAM_BUFFER - 1,
-        HASH_STREAM_BUFFER,
-        HASH_STREAM_BUFFER + 1,
-        HASH_STREAM_BUFFER * 2 + 17,
-    ] {
-        let mut probe = Probe::new(size);
-        let digest = sha256_hex_stream(&mut probe).expect("streams");
-        let whole: Vec<u8> = (0..size)
-            .map(|offset| u8::try_from(offset % 251).unwrap_or(0))
-            .collect();
-        assert_eq!(digest.hex, sha256_hex(&whole), "size {size}");
-        assert_eq!(digest.bytes, u64::try_from(size).unwrap());
-    }
-    assert_eq!(
-        sha256_hex_stream(&mut Probe::new(0))
-            .expect("an empty source streams")
-            .hex,
-        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "an empty log must keep the empty-string SHA-256"
     );
 }

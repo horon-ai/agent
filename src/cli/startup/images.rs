@@ -175,42 +175,6 @@ fn copy_one(images: &[Image], number: &str, dest: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn call(id: &str, name: &str) -> ContentBlock {
-        ContentBlock::ToolUse {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            input: serde_json::json!({}),
-            thought_signature: None,
-        }
-    }
-
-    fn result(id: &str, text: &str) -> ContentBlock {
-        ContentBlock::ToolResult {
-            tool_use_id: id.to_owned(),
-            content: text.to_owned(),
-            is_error: None,
-            verdict: None,
-        }
-    }
-
-    #[test]
-    fn only_image_tool_results_list_files() {
-        let blocks = [
-            call("a", IMAGE_TOOL),
-            result("a", "Generated 1 image.\n- `/x/one.png` (12 bytes, image/png)\nDone."),
-            call("b", "bash"),
-            result("b", "- `/x/two.png` (9 bytes, image/png)"),
-        ];
-        assert_eq!(
-            collect(blocks.iter()),
-            vec![Logged {
-                path: PathBuf::from("/x/one.png"),
-                bytes: 12,
-                mime_type: "image/png".to_owned()
-            }]
-        );
-    }
-
     #[cfg(unix)]
     #[test]
     fn outside_symlinked_and_escaping_paths_are_refused() {

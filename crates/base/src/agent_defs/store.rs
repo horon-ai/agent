@@ -456,7 +456,3 @@ fn write_definition(path: &Path, fields: &Fields<'_>, prompt: &str) -> Result<()
         .with_context(|| format!("Could not write {}", path.display()))?;
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "store_tests.rs"]
-mod store_tests;

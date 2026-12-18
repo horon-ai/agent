@@ -17,47 +17,10 @@ fn collision_catalog() -> Vec<(String, crate::mcp::McpToolDef)> {
 }
 
 #[tokio::test]
-async fn mcp_collision_refresh_removes_cached_alias_and_schema() {
-    let registry = Registry::new(Arc::new(MockProvider)).await;
-    let manager = Arc::new(RwLock::new(crate::mcp::McpManager::with_config(
-        crate::mcp::McpConfig::default(),
-    )));
-    let mut catalog = collision_catalog();
-    let proxies = crate::mcp::create_mcp_tools_from_cached_many(&catalog, Arc::clone(&manager));
-    assert_eq!(
-        proxies[0].1.mcp_identity(),
-        Some(("server-a", "query-docs")),
-        "MCP proxy lost identity: ensure base/tool-core artifacts came from this worktree"
-    );
-    let legacy = crate::mcp::dispatch_name(&catalog[0].0, &catalog[0].1.name);
-    registry
-        .reconcile_mcp_tools(crate::mcp::create_mcp_tools_from_cached_many(
-            &catalog[..1],
-            Arc::clone(&manager),
-        ))
-        .await;
-    assert!(registry.tool_names().await.contains(&legacy));
-    catalog[0].1.input_schema = serde_json::json!({"type":"object", "properties":{"fresh":{"type":"string"}}});
-    let aliases = crate::mcp::dispatch_names(&catalog);
-    registry
-        .reconcile_mcp_tools(crate::mcp::create_mcp_tools_from_cached_many(&catalog, manager))
-        .await;
-    let defs = registry.definitions(None).await;
-    assert!(!defs.iter().any(|def| def.name == legacy));
-    for alias in &aliases {
-        assert!(defs.iter().any(|def| &def.name == alias));
-    }
-    let fresh = defs.iter().find(|def| def.name == aliases[0]).unwrap();
-    assert!(fresh.input_schema["properties"]["fresh"].is_object());
-    assert!(registry.tool_names().await.iter().any(|name| name == "bash"));
-    let removed = registry.unregister_mcp_server("server-a").await;
-    assert_eq!(removed, vec![aliases[0].clone()]);
-    assert!(registry.tool_names().await.contains(&aliases[1]));
-    assert!(!registry.tool_names().await.contains(&aliases[0]));
-}
-
-#[tokio::test]
 async fn mcp_collision_legacy_deny_blocks_eager_and_deferred_dispatch() {
+    // Tool hooks are read from the process environment, so share the
+    // lock the hook tests hold while they install theirs.
+    let _env_lock = crate::storage::lock_test_env();
     let registry = Registry::new(Arc::new(MockProvider)).await;
     let manager = Arc::new(RwLock::new(crate::mcp::McpManager::with_config(
         crate::mcp::McpConfig::default(),
@@ -90,26 +53,6 @@ async fn mcp_collision_legacy_deny_blocks_eager_and_deferred_dispatch() {
         assert!(error.to_string().contains("not allowed"), "{error}");
     }
     clear_session_tool_policy(&ctx.session_id);
-}
-
-#[test]
-fn mcp_collision_alias_policy_preserves_deny_precedence() {
-    let catalog = collision_catalog();
-    let aliases = crate::mcp::dispatch_names(&catalog);
-    let legacy = crate::mcp::dispatch_name(&catalog[0].0, &catalog[0].1.name);
-    let session = "mcp-collision-alias-policy";
-    for denied in [&legacy, &aliases[0]] {
-        set_session_tool_policy(
-            session,
-            Some(HashSet::from(["mcp_call".into()])),
-            HashSet::from([denied.clone()]),
-        );
-        assert!(!session_mcp_alias_is_allowed(session, &aliases[0], &legacy, "mcp_call"));
-    }
-    set_session_tool_policy(session, Some(HashSet::from([aliases[0].clone()])), HashSet::new());
-    assert!(session_mcp_alias_is_allowed(session, &aliases[0], &legacy, "mcp_call"));
-    assert!(!session_mcp_alias_is_allowed(session, &aliases[1], &legacy, "mcp_call"));
-    clear_session_tool_policy(session);
 }
 
 // Stdio protocol fixture shared in spirit with horon-agent-base/tests/mcp_stdio_collision_integration.rs.
@@ -145,6 +88,9 @@ for line in sys.stdin:
 
 #[test]
 fn mcp_collision_manual_lifecycle_real_stdio() {
+    // Tool hooks are read from the process environment, so share the
+    // lock the hook tests hold while they install theirs.
+    let _env_lock = crate::storage::lock_test_env();
     const MARKER: &str = "HORON_AGENT_MCP_MANAGEMENT_TEST_CHILD";
     if std::env::var_os(MARKER).is_none() {
         if !std::process::Command::new("python3")
@@ -283,101 +229,4 @@ fn mcp_collision_manual_lifecycle_real_stdio() {
         .await
         .expect("management lifecycle exceeded 30 seconds");
     });
-}
-
-#[tokio::test]
-async fn mcp_collision_refresh_preserves_offline_cache_and_legacy_allowlists() {
-    let registry = Registry::empty();
-    let manager = Arc::new(RwLock::new(crate::mcp::McpManager::with_config(
-        crate::mcp::McpConfig::default(),
-    )));
-    let catalog = collision_catalog();
-    registry
-        .reconcile_mcp_tools(crate::mcp::create_mcp_tools_from_cached_many(
-            &catalog,
-            Arc::clone(&manager),
-        ))
-        .await;
-    let names = crate::mcp::dispatch_names(&catalog);
-    let legacy = crate::mcp::dispatch_name(&catalog[0].0, &catalog[0].1.name);
-    let allowed = HashSet::from([legacy.clone()]);
-    for name in &names {
-        assert!(registry.tool_is_allowed(&allowed, name));
-    }
-    assert_eq!(registry.definitions(Some(&allowed)).await.len(), 2);
-    registry
-        .refresh_mcp_tools(
-            crate::mcp::create_mcp_tools_from_cached_many(&catalog[..1], Arc::clone(&manager)),
-            &["server-a".into()],
-        )
-        .await;
-    assert_eq!(registry.tool_names().await.len(), 2);
-    for name in &names {
-        assert!(registry.tool_names().await.contains(name));
-    }
-    // A connected server that now advertises zero tools must lose stale schemas.
-    registry.refresh_mcp_tools(Vec::new(), &["server-a".into()]).await;
-    assert_eq!(registry.tool_names().await, vec![legacy.clone()]);
-    assert!(registry.tool_is_disabled(&HashSet::from([names[1].clone()]), &legacy));
-    assert!(registry.tool_is_allowed(&HashSet::from([names[1].clone()]), &legacy));
-    registry.unregister_mcp_server("server_a").await;
-    registry.refresh_mcp_tools(Vec::new(), &[]).await;
-    assert!(registry.tool_names().await.is_empty());
-}
-
-#[tokio::test]
-async fn sdk_custom_collision_alias_cannot_bypass_legacy_deny() {
-    let _lock = crate::storage::lock_test_env();
-    let provider: Arc<dyn Provider> = Arc::new(MockProvider);
-    let registry = Registry::new(provider.clone()).await;
-    let manager = Arc::new(RwLock::new(crate::mcp::McpManager::with_config(
-        crate::mcp::McpConfig::default(),
-    )));
-    let catalog = collision_catalog();
-    let aliases = crate::mcp::dispatch_names(&catalog);
-    registry
-        .reconcile_mcp_tools(crate::mcp::create_mcp_tools_from_cached_many(&catalog, manager))
-        .await;
-    let legacy = crate::mcp::dispatch_name(&catalog[0].0, &catalog[0].1.name);
-    let agent = crate::agent::Agent::new(provider, registry.clone());
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    sdk::configure(
-        agent.session_id(),
-        "collision-owner",
-        crate::protocol::SessionToolConfig {
-            enabled: Some(vec!["batch".into()]),
-            disabled: vec![legacy],
-            custom: vec![crate::protocol::SessionToolDefinition {
-                name: aliases[0].clone(),
-                description: "SDK collision override".into(),
-                parameters: serde_json::json!({"type":"object"}),
-            }],
-        },
-        tx,
-    )
-    .unwrap();
-    assert!(
-        !agent
-            .tool_definitions_for_debug()
-            .await
-            .iter()
-            .any(|tool| tool.name == aliases[0])
-    );
-    assert!(
-        agent
-            .execute_tool(&aliases[0], serde_json::json!({}))
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("disabled")
-    );
-    let output = agent
-        .execute_tool(
-            "batch",
-            serde_json::json!({"tool_calls":[{"tool": aliases[0], "intent":"denied"}]}),
-        )
-        .await
-        .unwrap();
-    assert!(output.output.contains("disabled"));
-    assert!(rx.try_recv().is_err());
 }

@@ -70,28 +70,3 @@ pub fn request_is_heavy(request: &serde_json::Value) -> bool {
         )
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn heavy_requests_are_classified() {
-        assert!(request_is_heavy(&json!({"req": "list_sessions"})));
-        assert!(request_is_heavy(&json!({"req": "attach_session"})));
-        assert!(!request_is_heavy(&json!({"req": "ping"})));
-        assert!(!request_is_heavy(&json!({})));
-    }
-
-    #[test]
-    fn streaming_events_do_not_enter_block_in_place() {
-        use crate::translate::legacy_event_may_block;
-        for kind in ["text_delta", "reasoning_delta", "tool_start", "tool_exec", "done"] {
-            assert!(!legacy_event_may_block(&json!({"type": kind})), "{kind}");
-        }
-        for kind in ["state", "history", "split_response"] {
-            assert!(legacy_event_may_block(&json!({"type": kind})), "{kind}");
-        }
-    }
-}

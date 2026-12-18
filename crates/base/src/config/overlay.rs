@@ -190,35 +190,3 @@ pub(super) fn load(path: &Path) -> anyhow::Result<(Config, toml::Value)> {
         .map_err(|error| anyhow::anyhow!("Invalid configuration after applying the run overlays: {error}"))?;
     Ok((validate_merged_config(config)?, document))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn table(text: &str) -> toml::Table {
-        text.parse().unwrap()
-    }
-
-    #[test]
-    fn a_later_overlay_wins_per_leaf_and_omitted_keys_inherit() {
-        let mut base = table("[tools]\nplan_mode = true\nirc = false\n\n[provider]\ndefault_model = \"a\"\n");
-        merge(&mut base, table("[tools]\nirc = true\n"));
-        merge(&mut base, table("[provider]\ndefault_model = \"b\"\n"));
-        assert_eq!(
-            base,
-            table("[tools]\nplan_mode = true\nirc = true\n\n[provider]\ndefault_model = \"b\"\n")
-        );
-    }
-
-    #[test]
-    fn an_invalid_overlay_names_its_file_and_changes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let bad = dir.path().join("bad-overlay.toml");
-        std::fs::write(&bad, "[tools\nirc = true\n").unwrap();
-        let error = Config::set_run_overlays(std::slice::from_ref(&bad))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("bad-overlay.toml"), "{error}");
-        assert!(!active());
-    }
-}

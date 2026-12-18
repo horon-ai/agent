@@ -221,9 +221,6 @@ enum Probe {
 /// How the daemon ends a turn a consumer released early.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StaleTail {
-    /// One `Done`/`Error` for the turn's request.
-    #[cfg(test)]
-    Terminal,
     /// The tail of a turn the daemon interrupted: the worker may send its own
     /// `Done` first, and the cancel path closes the turn with `Interrupted`
     /// and then its `Done` (crates/app-core/src/server/client_lifecycle.rs:
@@ -298,8 +295,6 @@ impl Routes {
         match self.stale?.tail {
             StaleTail::AfterInterrupt | StaleTail::WorkerTerminal => Some(TURN_TAIL_WAIT),
             StaleTail::StrayCancelNote => None,
-            #[cfg(test)]
-            StaleTail::Terminal => None,
         }
     }
     /// Discard an event that cannot belong to the turn a consumer is waiting
@@ -359,8 +354,6 @@ impl Routes {
                 return true;
             }
             StaleTail::AfterInterrupt => {}
-            #[cfg(test)]
-            StaleTail::Terminal => {}
         }
         if cancel_note {
             if let Some(stale) = self.stale.as_mut() {
@@ -371,8 +364,6 @@ impl Routes {
         if stale_terminal {
             let ends_turn = match stale.tail {
                 StaleTail::AfterInterrupt => stale.interrupted,
-                #[cfg(test)]
-                StaleTail::Terminal => true,
                 StaleTail::StrayCancelNote | StaleTail::WorkerTerminal => false,
             };
             if ends_turn {
@@ -757,16 +748,6 @@ impl DaemonSession {
     }
 
     #[cfg(test)]
-    pub(super) fn foreground(&self, reply_id: Option<u64>) -> EventStream {
-        self.take_foreground(reply_id)
-    }
-
-    #[cfg(test)]
-    pub(super) fn has_waiter(&self, id: u64) -> bool {
-        lock_routes(&self.routes).waiters.contains_key(&id)
-    }
-
-    #[cfg(test)]
     fn record_send(&self, request: &Request) {
         let Some(id) = serde_json::to_value(request)
             .ok()
@@ -786,17 +767,6 @@ impl DaemonSession {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(record);
-    }
-
-    #[cfg(test)]
-    pub(super) fn sent(&self, id: u64) -> Option<SendRecord> {
-        self.send_log
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .rev()
-            .find(|record| record.id == id)
-            .copied()
     }
 }
 
@@ -822,19 +792,6 @@ impl EventStream {
     /// The next item, local updates included, for the prompt that writes them.
     pub(super) async fn next_routed(&mut self) -> Result<Routed> {
         self.rx.recv().await.ok_or_else(|| anyhow::anyhow!(DAEMON_DISCONNECTED))
-    }
-
-    /// Release the stream and keep the rest of its turn away from the next
-    /// consumer: the daemon is still winding that turn down, so every event it
-    /// sends until the turn's own terminal reply is discarded rather than
-    /// handed to whoever takes the foreground next. `turn_id` is the daemon's
-    /// id for the turn's request, the id its `Done`/`Error` carries.
-    ///
-    /// Only the pump's own tests release a turn this way: every turn a prompt
-    /// answers early was cancelled, which is [`Self::drain_cancelled_turn`].
-    #[cfg(test)]
-    pub(super) fn drain_turn(mut self, turn_id: u64) {
-        self.release(Some((turn_id, StaleTail::Terminal)));
     }
 
     /// [`Self::drain_turn`] for a turn that was cancelled: the daemon closes it

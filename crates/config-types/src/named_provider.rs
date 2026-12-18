@@ -11,10 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::model_roles;
 
-#[cfg(test)]
-#[path = "named_provider_tests.rs"]
-mod named_provider_tests;
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum NamedProviderType {

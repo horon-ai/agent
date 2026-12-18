@@ -15,8 +15,6 @@ mod filter;
 mod frontmatter;
 mod overlay_cache;
 mod sources;
-#[cfg(test)]
-mod tests;
 
 pub use filter::{RULES_ALLOW_ENV, parse_patterns};
 

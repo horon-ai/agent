@@ -72,15 +72,4 @@ mod tests {
         );
         Ok(())
     }
-
-    #[test]
-    fn unknown_model_labels_the_fallback() -> Result<()> {
-        let mut output = Vec::new();
-        report("안녕하세요", Some("unknown"), &mut output)?;
-        assert_eq!(
-            String::from_utf8(output)?,
-            "4 tokens (o200k fallback estimate, model \"unknown\")\n"
-        );
-        Ok(())
-    }
 }

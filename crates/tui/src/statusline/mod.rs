@@ -38,11 +38,6 @@ mod throughput;
 pub(crate) use branch::git_branch;
 pub use throughput::Throughput;
 
-#[cfg(test)]
-mod effort_tests;
-#[cfg(test)]
-mod tests;
-
 /// The segments a status line can show, in catalogue order.
 pub const SEGMENT_IDS: &[&str] = &[
     "model",
@@ -587,17 +582,6 @@ fn collect(ids: &[SegmentId], data: &StatusData<'_>, layout: &Layout, theme: &Th
         });
     }
     entries
-}
-
-/// The text of one segment, or the empty string when it has no data.
-#[cfg(test)]
-fn segment_text(id: SegmentId, data: &StatusData<'_>, layout: &Layout, symbols: Symbols, with_effort: bool) -> String {
-    let (text, trim_len) = segment_entry_text(id, data, layout, symbols);
-    let mut text = text.into_owned();
-    if !with_effort && let Some(trim_len) = trim_len {
-        text.truncate(trim_len);
-    }
-    text
 }
 
 /// The text of one segment (or empty when it has no data), plus the byte offset

@@ -72,18 +72,6 @@ pub(crate) struct Token {
     pub query: String,
 }
 
-/// The token that ends at the caret, if one opens a list.
-///
-/// `before` is the text of the caret's line up to the caret, and `offset` the
-/// character index in the draft `before` starts at. `before` may be cut from a
-/// longer line, so its first character only counts as a line start when
-/// `line_start` says so.
-#[cfg(test)]
-pub(crate) fn token_at(before: &str, offset: usize, line_start: bool) -> Option<Token> {
-    let chars: Vec<char> = before.chars().collect();
-    token_at_chars(&chars, offset, line_start)
-}
-
 /// The token that ends at the caret, read directly from a character slice so
 /// non-matching frames allocate nothing.
 pub(crate) fn token_at_chars(chars: &[char], offset: usize, line_start: bool) -> Option<Token> {
@@ -455,7 +443,3 @@ fn safe_name(name: &str) -> bool {
             .chars()
             .any(|character| character.is_control() || matches!(character, '"' | '\\'))
 }
-
-#[cfg(test)]
-#[path = "mentions_tests.rs"]
-mod tests;

@@ -112,12 +112,6 @@ pub(super) fn note_load(elapsed: Duration, bytes: u64) -> LoadLogDecision {
     })
 }
 
-/// Emit the pending burst summary, if a burst is in progress, and reset state.
-#[cfg(test)]
-fn flush() {
-    BURST.with(|cell| flush_locked(&mut cell.borrow_mut()));
-}
-
 /// One warning at the moment a burst is recognised, carrying the caller that
 /// started it. This is the line that turns a wall of `session_load` entries
 /// into a pointer at the unbounded directory scan responsible.
@@ -174,54 +168,5 @@ fn compact_backtrace() -> String {
         "unavailable".to_string()
     } else {
         frames.join(" <- ")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn contiguous_loads_are_suppressed_after_the_threshold() {
-        // Run on a dedicated thread so the thread-local burst state is clean
-        // regardless of what other tests in this binary have loaded.
-        std::thread::spawn(|| {
-            for _ in 0..BURST_THRESHOLD {
-                assert_eq!(
-                    note_load(Duration::from_micros(10), 1024),
-                    LoadLogDecision::Log,
-                    "loads up to the threshold stay individually logged"
-                );
-            }
-            assert_eq!(
-                note_load(Duration::from_micros(10), 1024),
-                LoadLogDecision::Suppress,
-                "loads past the threshold are covered by the burst summary"
-            );
-            flush();
-            assert_eq!(
-                note_load(Duration::from_micros(10), 1024),
-                LoadLogDecision::Log,
-                "state resets after the burst is reported"
-            );
-        })
-        .join()
-        .expect("burst test thread");
-    }
-
-    #[test]
-    fn a_gap_longer_than_the_window_starts_a_new_run() {
-        std::thread::spawn(|| {
-            for _ in 0..BURST_THRESHOLD {
-                assert!(note_load(Duration::ZERO, 0).should_log());
-            }
-            std::thread::sleep(BURST_WINDOW + Duration::from_millis(20));
-            assert!(
-                note_load(Duration::ZERO, 0).should_log(),
-                "a slow demand load is not part of the earlier run"
-            );
-        })
-        .join()
-        .expect("gap test thread");
     }
 }

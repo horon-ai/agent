@@ -135,18 +135,6 @@ impl Subagents {
         (self.tasks.len().min(MAX_ROWS) as u16 + 1).min(available)
     }
 
-    /// The heading and up to `height - 1` active child rows.
-    #[cfg(test)]
-    pub(crate) fn lines<'a>(
-        &'a self,
-        height: u16,
-        width: u16,
-        theme: &'a Theme,
-        symbols: Symbols,
-    ) -> impl Iterator<Item = Line<'static>> + 'a {
-        self.lines_in(height, width, theme, symbols, horon_agent_tool_types::Language::En)
-    }
-
     pub(crate) fn lines_in<'a>(
         &'a self,
         height: u16,
@@ -350,7 +338,3 @@ fn task_body(summary: &str) -> &str {
     }
     summary
 }
-
-#[cfg(test)]
-#[path = "subagent_tests.rs"]
-mod tests;

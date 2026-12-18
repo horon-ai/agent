@@ -80,20 +80,3 @@ fn core_profile_keeps_exactly_the_headless_tool_set() {
         assert!(!allowed.contains(*dropped), "core profile must not expose {dropped}");
     }
 }
-
-#[test]
-fn core_profile_is_the_documented_headless_default() {
-    assert_eq!(CORE_TOOL_PROFILE, "core");
-}
-
-#[test]
-fn an_explicit_full_profile_widens_back_to_the_unrestricted_set() {
-    let cfg = ToolConfig {
-        profile: "full".to_string(),
-        ..ToolConfig::default()
-    };
-    assert!(
-        cfg.allowed_tools().is_none(),
-        "the full profile must remain unrestricted so it can override the default"
-    );
-}

@@ -295,11 +295,6 @@ fn parse_progress_marker_with_checkpoint(line: &str) -> Option<(BackgroundTaskPr
     ))
 }
 
-#[cfg(all(test, not(windows)))]
-fn parse_progress_marker(line: &str) -> Option<BackgroundTaskProgress> {
-    parse_progress_marker_with_checkpoint(line).map(|(progress, _)| progress)
-}
-
 fn parse_checkpoint_marker(line: &str) -> Option<BackgroundTaskProgress> {
     let payload = line.trim().strip_prefix(CHECKPOINT_MARKER_PREFIX)?.trim();
     let marker: ProgressMarker = serde_json::from_str(payload).unwrap_or_else(|_| ProgressMarker {
@@ -786,13 +781,6 @@ fn non_interactive_env_enabled() -> bool {
 #[cfg(test)]
 static BASH_NON_INTERACTIVE_ENV_TEST_OVERRIDE: Mutex<Option<bool>> = Mutex::new(None);
 
-#[cfg(all(test, not(windows)))]
-fn set_bash_non_interactive_env_test_override(value: Option<bool>) {
-    *BASH_NON_INTERACTIVE_ENV_TEST_OVERRIDE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
-}
-
 /// Whether bash output is passed through the opt-in output minimizer. The
 /// switch is off by default because it rewrites what the model reads.
 fn bash_minimizer_enabled() -> bool {
@@ -808,13 +796,6 @@ fn bash_minimizer_enabled() -> bool {
 
 #[cfg(test)]
 static BASH_MINIMIZER_TEST_OVERRIDE: Mutex<Option<bool>> = Mutex::new(None);
-
-#[cfg(all(test, not(windows)))]
-fn set_bash_minimizer_test_override(value: Option<bool>) {
-    *BASH_MINIMIZER_TEST_OVERRIDE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
-}
 
 /// Build the shell command for `cmd_str` and apply the non-interactive
 /// environment to it.
@@ -908,21 +889,6 @@ fn bash_session_cwd_enabled() -> bool {
 /// instead of rewriting the config file every other test in this binary reads.
 #[cfg(test)]
 static BASH_SESSION_CWD_TEST_OVERRIDE: Mutex<Option<bool>> = Mutex::new(None);
-
-#[cfg(all(test, not(windows)))]
-fn set_bash_session_cwd_test_override(value: Option<bool>) {
-    *BASH_SESSION_CWD_TEST_OVERRIDE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
-}
-
-#[cfg(all(test, not(windows)))]
-fn forget_bash_session_cwd(session_id: &str) {
-    bash_session_cwds()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(session_id);
-}
 
 /// Reject an explicit `cwd` that cannot be entered before anything is spawned.
 ///
@@ -1659,39 +1625,6 @@ fn file_edit_hint(command: &str) -> Option<&'static str> {
             || compact.contains("write_text(")
             || compact.contains("writeFileSync("));
     (sed_in_place || perl_in_place || script_rewrite).then_some(FILE_EDIT_HINT)
-}
-
-#[cfg(test)]
-mod file_edit_hint_tests {
-    use super::file_edit_hint;
-
-    #[test]
-    fn flags_in_place_edits() {
-        for command in [
-            "sed -i 's/a/b/' src/main.rs",
-            "cd x && sed -Ei 's/a/b/g' f.rs",
-            "sed --in-place=.bak 's/a/b/' f",
-            "perl -pi -e 's/a/b/' f.rs",
-            "python3 - <<'EOF'\ns=open(p).read()\ns=s.replace('a','b')\nopen(p,'w').write(s)\nEOF",
-            "python3 -c \"import pathlib;p=pathlib.Path('f');p.write_text(p.read_text().replace('a','b'))\"",
-        ] {
-            assert!(file_edit_hint(command).is_some(), "{command}");
-        }
-    }
-
-    #[test]
-    fn ignores_read_only_commands() {
-        for command in [
-            "sed -n '1,20p' f.rs",
-            "sed 's/a/b/' f.rs",
-            "grep -i foo f.rs",
-            "cargo test -p horon-agent-app-core",
-            "python3 -c \"print('a'.replace('a','b'))\"",
-            "git diff --ignore-space-change",
-        ] {
-            assert!(file_edit_hint(command).is_none(), "{command}");
-        }
-    }
 }
 
 impl BashTool {

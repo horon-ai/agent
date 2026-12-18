@@ -44,9 +44,9 @@ open is deliberate - a signal invented without measurement would trade a known
 23.8% error for an unknown one. The follow-up task is to measure a
 structure-aware signal against the same five JSON files before changing anything.
 
-`json_aggregate_residual_is_documented` in `tests/measured_baseline.rs` pins a
-floor of 76% of the measured count for the JSON sample, so a change that makes
-this worse fails the suite rather than passing silently.
+`json_sample_within_15_percent` in `tests/measured_baseline.rs` holds the JSON
+sample within 15% of the measured count, so a change that makes this worse fails
+the suite rather than passing silently.
 
 ## Two constants, not one
 

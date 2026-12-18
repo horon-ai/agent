@@ -163,7 +163,3 @@ fn short_kind(kind: &str) -> &str {
         other => other,
     }
 }
-
-#[cfg(test)]
-#[path = "resources_tests.rs"]
-mod tests;

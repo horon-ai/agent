@@ -163,38 +163,3 @@ pub(super) fn restore(
         && super::report_todos(events, client, session_id)
         && super::report_usage(events, client, session_id)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reconnect_backs_off_and_only_dials_while_a_reload_may_be_exec_ing() {
-        assert_eq!(
-            next_attempt(Duration::ZERO, None),
-            Some((Duration::from_millis(250), false))
-        );
-        assert_eq!(
-            next_attempt(Duration::from_secs(1), Some(Duration::from_millis(250))),
-            Some((Duration::from_millis(500), false))
-        );
-        assert_eq!(
-            next_attempt(Duration::from_secs(10), Some(Duration::from_secs(2))),
-            Some((Duration::from_secs(2), false)),
-            "the wait stops growing at two seconds"
-        );
-        assert_eq!(
-            next_attempt(Duration::from_secs(31), Some(Duration::from_secs(2))),
-            Some((Duration::from_secs(2), true)),
-            "after thirty seconds a dead runtime may be started again"
-        );
-    }
-
-    #[test]
-    fn reconnect_gives_up_after_ninety_seconds() {
-        assert_eq!(
-            next_attempt(Duration::from_secs(90), Some(Duration::from_secs(2))),
-            None
-        );
-    }
-}

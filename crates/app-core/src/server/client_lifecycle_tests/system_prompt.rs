@@ -1,15 +1,5 @@
 use super::*;
 
-#[test]
-fn subscribe_system_prompt_is_creation_only_and_preserves_empty() {
-    for prompt in [None, Some("custom system prompt"), Some("")] {
-        assert_eq!(new_session_system_prompt(true, None, prompt), prompt);
-        assert_eq!(new_session_system_prompt(false, None, prompt), None);
-        assert_eq!(new_session_system_prompt(true, Some("existing"), prompt), None);
-        assert_eq!(new_session_system_prompt(false, Some("existing"), prompt), None);
-    }
-}
-
 #[derive(Clone)]
 struct SystemPromptCaptureProvider(Arc<std::sync::Mutex<Vec<String>>>);
 

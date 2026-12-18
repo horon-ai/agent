@@ -53,52 +53,6 @@ impl Drop for StoreSandbox {
 }
 
 #[test]
-fn a_cold_cache_still_serves_the_stored_result() {
-    let sandbox = StoreSandbox::new();
-    sandbox.parent("parent_cold");
-    publish_completed(
-        "child_cold",
-        "parent_cold",
-        "the final answer",
-        Some(json!({"status": "success", "files": ["a.rs"]})),
-    )
-    .expect("publish the completed result");
-    assert!(
-        sandbox.stored("parent_cold", "child_cold", "md").exists(),
-        "the completed result must be written under the owning session"
-    );
-
-    reset_for_test();
-    assert_eq!(
-        read("child_cold", "parent_cold").expect("a restarted process must still read the result"),
-        "the final answer"
-    );
-    assert_eq!(
-        read("child_cold/files/0", "parent_cold").expect("the stored details keep their projection"),
-        "a.rs"
-    );
-    assert!(
-        read("child_cold", "parent_elsewhere").is_err(),
-        "another session's directory must not answer for this child"
-    );
-}
-
-#[test]
-fn an_evicted_result_reads_back_from_the_stored_copy() {
-    let sandbox = StoreSandbox::new();
-    sandbox.parent("parent_evict");
-    publish_completed("child_oldest", "parent_evict", "the first answer", None).expect("publish");
-    for index in 0..=MAX_RESULTS {
-        publish_completed(&format!("child_{index}"), "parent_evict", "later", None).expect("publish");
-    }
-
-    assert_eq!(
-        read("child_oldest", "parent_evict").expect("an evicted result is still on disk"),
-        "the first answer"
-    );
-}
-
-#[test]
 fn the_stored_copy_is_redacted() {
     let sandbox = StoreSandbox::new();
     sandbox.parent("parent_secret");

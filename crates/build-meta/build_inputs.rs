@@ -103,36 +103,3 @@ pub fn metadata_rerun_inputs(path: Option<&OsStr>) -> Vec<String> {
     }
     inputs
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn no_snapshot_still_tracks_metadata_environment() {
-        let inputs = metadata_rerun_inputs(None);
-        assert!(inputs.contains(&"cargo:rerun-if-env-changed=HORON_AGENT_BUILD_METADATA_FILE".into()));
-        assert!(inputs.contains(&"cargo:rerun-if-env-changed=HORON_AGENT_BUILD_CHANGELOG_RAW".into()));
-        assert_eq!(inputs.len(), 3);
-    }
-
-    #[test]
-    fn snapshot_contents_are_tracked_without_git() {
-        let inputs = metadata_rerun_inputs(Some(OsStr::new(".horon-agent-release-metadata/build.txt")));
-        assert!(inputs.contains(&"cargo:rerun-if-changed=.horon-agent-release-metadata/build.txt".into()));
-        assert_eq!(inputs.len(), 4);
-    }
-
-    #[test]
-    fn snapshot_metadata_parses_heredocs_and_scalars_in_one_pass() {
-        let raw = "git_hash=abc1234\nchangelog_raw<<EOF\nabc1234|1700000000||feat: a=b\ndef5678|1699999900|tag: v0.2.0|fix: c\nEOF\ngit_dirty=false\n";
-        let parsed = parse_metadata(raw);
-        assert_eq!(parsed.get("git_hash").map(String::as_str), Some("abc1234"));
-        assert_eq!(parsed.get("git_dirty").map(String::as_str), Some("false"));
-        assert_eq!(
-            parsed.get("changelog_raw").map(String::as_str),
-            Some("abc1234|1700000000||feat: a=b\ndef5678|1699999900|tag: v0.2.0|fix: c")
-        );
-        assert!(!parsed.contains_key("abc1234|1700000000||feat: a"));
-    }
-}

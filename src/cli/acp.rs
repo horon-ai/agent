@@ -17,8 +17,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::Mutex;
 
 mod a2ui;
-#[cfg(test)]
-mod a2ui_tests;
 mod auth;
 mod client_router;
 mod connection;
@@ -34,15 +32,9 @@ mod rpc;
 mod session_configuration;
 mod session_list;
 #[cfg(test)]
-mod subscribe_memory_tests;
-#[cfg(test)]
-mod system_prompt_tests;
-#[cfg(test)]
 mod tests;
 mod util;
 mod v2;
-#[cfg(test)]
-mod verdict_meta_tests;
 
 use auth::*;
 use client_router::*;

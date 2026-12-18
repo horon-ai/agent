@@ -184,13 +184,6 @@ impl Transcript {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn measure_turn_at(&mut self, event: &ApiEvent, now: Instant) {
-        if let Some(turn) = self.turn.as_mut() {
-            turn.observe(event, now);
-        }
-    }
-
     /// Close the turn being measured and draw its footer under it.
     ///
     /// Nothing is drawn for a turn this client did not start, or while

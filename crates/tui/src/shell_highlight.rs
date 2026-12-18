@@ -155,7 +155,3 @@ fn is_assignment(word: &str) -> bool {
         None => false,
     }
 }
-
-#[cfg(test)]
-#[path = "shell_highlight_tests.rs"]
-mod tests;

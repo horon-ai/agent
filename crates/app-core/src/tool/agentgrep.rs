@@ -30,11 +30,7 @@ use self::args::{
     build_find_args, build_grep_args_with_note, build_outline_args, build_smart_args_and_query, resolve_search_root,
     summarize_agentgrep_request,
 };
-#[cfg(test)]
-use self::args::{build_grep_args, trace_or_smart_terms_owned};
 use self::context::maybe_write_context_json;
-#[cfg(test)]
-use self::context::{collect_bash_exposure, collect_trace_exposure, tune_known_file, tune_known_region};
 use ::agentgrep::render::{render_find_output, render_grep_output, render_outline_output, render_smart_output};
 
 #[derive(Debug, Deserialize)]

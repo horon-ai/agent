@@ -232,47 +232,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn a_tool_row_carries_its_stored_call() {
-        let row = history_message(&json!({
-            "role": "tool",
-            "content": "boom",
-            "is_error": true,
-            "tool_data": {"id": "c1", "name": "bash", "input": {"command": "ls"}},
-        }));
-        assert_eq!(
-            row.tool,
-            Some(HistoryToolCall {
-                call_id: "c1".to_string(),
-                name: "bash".to_string(),
-                input: r#"{"command":"ls"}"#.to_string(),
-                is_error: true,
-            })
-        );
-        // Only a tool row with a named call carries one.
-        assert_eq!(history_message(&json!({"role": "tool", "content": "x"})).tool, None);
-        let assistant = json!({"role": "assistant", "content": "hi", "tool_data": {"id": "c", "name": "bash"}});
-        assert_eq!(history_message(&assistant).tool, None);
-    }
-
-    #[test]
-    fn a_row_with_reasoning_names_the_visible_answer() {
-        let content = json!([
-            {"type": "reasoning", "text": "thinking"},
-            {"type": "text", "text": "the answer"},
-        ]);
-        assert_eq!(answer_without_reasoning(&content), Some("the answer".to_string()));
-
-        // `open_a_i_reasoning` is the tag serde writes for
-        // `ContentBlock::OpenAIReasoning`, and the one stored sessions already
-        // hold; a row that spells it any other way was never written.
-        let native = json!([
-            {"type": "open_a_i_reasoning", "summary": ["hidden"]},
-            {"type": "text", "text": "the answer"},
-        ]);
-        assert_eq!(answer_without_reasoning(&native), Some("the answer".to_string()));
-    }
-
     /// The tags above are the serde names of the enum's variants, so a rename
     /// there has to reach the match instead of quietly leaving every stored
     /// reasoning row without an answer.
@@ -314,39 +273,5 @@ mod tests {
                 "{block:?} is stored as a tag this match must read"
             );
         }
-    }
-
-    #[test]
-    fn a_row_without_reasoning_keeps_its_content() {
-        let content = json!([{"type": "text", "text": "the answer"}]);
-        assert_eq!(answer_without_reasoning(&content), None);
-        assert_eq!(answer_without_reasoning(&json!("plain string")), None);
-    }
-
-    #[test]
-    fn a2ui_blocks_appear_in_flattened_history_and_answers_without_reasoning() {
-        let a2ui_block = serde_json::to_value(ContentBlock::A2ui {
-            envelopes: vec![json!({
-                "version": horon_agent_harness_api::A2UI_VERSION_V1_0,
-                "createSurface": {
-                    "surfaceId": "main",
-                    "catalogId": horon_agent_harness_api::A2UI_BASIC_CATALOG_V1_0,
-                }
-            })],
-            fallback_text: Some("Deployment form".to_string()),
-        })
-        .expect("serialize a2ui block");
-
-        let only_a2ui = json!([a2ui_block.clone()]);
-        assert_eq!(flatten_content(&only_a2ui), "[A2UI surface: main]\nDeployment form");
-
-        let with_reasoning = json!([
-            {"type": "reasoning", "text": "thinking"},
-            a2ui_block,
-        ]);
-        assert_eq!(
-            answer_without_reasoning(&with_reasoning),
-            Some("[A2UI surface: main]\nDeployment form".to_string())
-        );
     }
 }

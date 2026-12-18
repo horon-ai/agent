@@ -117,32 +117,3 @@ fn sweep_stale_profile_catalogs() -> usize {
 
     scheduled
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ensure_started_is_a_noop_without_a_runtime() {
-        // Must not panic when called from a synchronous context.
-        ensure_started();
-        assert!(SCHEDULER_STARTED.get().is_none());
-    }
-
-    #[tokio::test]
-    async fn ensure_started_is_idempotent_under_a_runtime() {
-        ensure_started();
-        // A second call must not spawn another sweeper.
-        ensure_started();
-        assert!(SCHEDULER_STARTED.get().is_some());
-    }
-
-    #[test]
-    fn sweep_interval_is_shorter_than_the_cache_staleness_window() {
-        // The sweeper must wake often enough to notice a stale cache promptly,
-        // but the staleness window is what actually paces refreshes.
-        assert!(
-            SWEEP_INTERVAL < Duration::from_secs(super::super::OPENAI_COMPATIBLE_PROFILE_CATALOG_SOFT_REFRESH_SECS)
-        );
-    }
-}

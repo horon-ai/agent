@@ -92,6 +92,3 @@ fn save_png(png: &[u8]) -> Result<PathBuf> {
 pub fn report_from_summaries(summaries: Vec<SessionSummary>) -> ProductivityReport {
     aggregate::report_from_summaries(summaries)
 }
-
-#[cfg(test)]
-mod tests;

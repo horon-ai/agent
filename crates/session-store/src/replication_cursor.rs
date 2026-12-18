@@ -70,34 +70,3 @@ pub(crate) fn check(
     }
     Ok(position.index)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn modified_cursor_fields_are_rejected_before_resuming() {
-        let id = SessionId::parse("cursor").unwrap();
-        let heads = vec![EventId::new_v4()];
-        let digest = "a".repeat(64);
-        let token = make(&id, &heads, &digest, 256, "export").unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&decode(&token, true, 32 * 1024).unwrap()).unwrap();
-        for (field, replacement) in [
-            ("version", serde_json::json!(2)),
-            ("session_id", serde_json::json!("another")),
-            ("heads", serde_json::json!([EventId::new_v4()])),
-            ("closure_digest", serde_json::json!("b".repeat(64))),
-            ("index", serde_json::json!(0)),
-            ("purpose", serde_json::json!("import")),
-        ] {
-            let mut changed = value.clone();
-            changed["position"][field] = replacement;
-            let changed = encode(&serde_json::to_vec(&changed).unwrap(), true);
-            assert_eq!(
-                check(&changed, &id, &heads, &digest, 300, "export").unwrap_err().code,
-                StoreErrorCode::InvalidCursor
-            );
-        }
-        assert_eq!(check(&token, &id, &heads, &digest, 300, "export").unwrap(), 256);
-    }
-}

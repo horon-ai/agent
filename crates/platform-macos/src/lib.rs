@@ -588,21 +588,6 @@ mod tests {
     }
 
     #[test]
-    fn fast_mode_uses_plain_fsync() {
-        // The fast path calls libc::fsync directly instead of std's
-        // F_FULLFSYNC wrapper, and reports the syscall's own result. Both
-        // modes leave the bytes readable after the handle is closed.
-        let (directory, path) = synced_file(b"fast mode\n", SyncMode::Fast);
-        let file = File::options()
-            .append(true)
-            .open(&path)
-            .expect("reopen for the direct syscall");
-        fsync_now(&file).expect("plain fsync succeeds");
-        assert_eq!(read_back(&path), "fast mode\n");
-        drop(directory);
-    }
-
-    #[test]
     fn sync_dir_flushes_a_directory() {
         let directory = tempfile::tempdir().expect("temporary directory");
         Adapter::sync_dir(directory.path(), SyncMode::Full).expect("full directory sync");

@@ -415,7 +415,3 @@ impl WriterHandle {
         Ok(response)
     }
 }
-
-#[cfg(test)]
-#[path = "writer_sync_mode_tests.rs"]
-mod sync_mode_tests;

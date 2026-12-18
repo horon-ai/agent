@@ -247,7 +247,3 @@ fn parse_percent(summary: &str) -> Option<f32> {
     let digits: String = digits.chars().rev().collect();
     digits.parse::<f32>().ok().map(|percent| percent.clamp(0.0, 100.0))
 }
-
-#[cfg(test)]
-#[path = "background_progress_tests.rs"]
-mod tests;

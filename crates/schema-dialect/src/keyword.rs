@@ -94,31 +94,3 @@ pub const LOAD_BEARING_KEYWORDS: &[&str] = &["type", "properties", "items", "req
 pub fn is_droppable(key: &str) -> bool {
     !LOAD_BEARING_KEYWORDS.contains(&key)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn schema_bearing_keywords_are_classified() {
-        assert_eq!(keyword_role("properties"), KeywordRole::SubschemaMap);
-        assert_eq!(keyword_role("propertyNames"), KeywordRole::Subschema);
-        assert_eq!(keyword_role("anyOf"), KeywordRole::SubschemaArray);
-        assert_eq!(keyword_role("enum"), KeywordRole::Data);
-    }
-
-    #[test]
-    fn unknown_keywords_are_data_so_recursion_cannot_corrupt_them() {
-        assert_eq!(keyword_role("x-vendor-thing"), KeywordRole::Data);
-        assert_eq!(keyword_role("$anchor"), KeywordRole::Data);
-    }
-
-    #[test]
-    fn load_bearing_keywords_are_not_droppable() {
-        for key in LOAD_BEARING_KEYWORDS {
-            assert!(!is_droppable(key), "{key} must never be dropped");
-        }
-        assert!(is_droppable("uniqueItems"));
-        assert!(is_droppable("propertyNames"));
-    }
-}

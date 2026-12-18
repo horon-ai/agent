@@ -68,7 +68,3 @@ fn normalize(authored: &str) -> String {
     }
     rest.trim_end_matches('/').to_string()
 }
-
-#[cfg(test)]
-#[path = "path_suffix_tests.rs"]
-mod tests;

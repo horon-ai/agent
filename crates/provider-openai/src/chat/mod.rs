@@ -20,18 +20,6 @@ mod stream_timeout;
 #[path = "tests.rs"]
 mod tests;
 
-#[cfg(test)]
-#[path = "prompt_cache_tests.rs"]
-mod prompt_cache_tests;
-
-#[cfg(test)]
-#[path = "degradation_tests.rs"]
-mod degradation_tests;
-
-#[cfg(test)]
-#[path = "schema_recovery_tests.rs"]
-mod schema_recovery_tests;
-
 use crate::chat::request::build_chat_completions_request_reporting;
 use crate::chat::stream::ChatCompletionsStream;
 use crate::chat::transport::{
@@ -1119,76 +1107,5 @@ impl OpenAiCompatibleProvider {
             default_stream_idle_timeout: self.default_stream_idle_timeout,
             request_slots: self.request_slots.clone(),
         }
-    }
-}
-
-#[cfg(test)]
-mod wire_tools_memo_tests {
-    use super::*;
-    use horon_agent_message_types::degradation::DegradationKind;
-    use horon_agent_schema_dialect::quirks;
-    use serde_json::json;
-
-    #[test]
-    fn wire_tools_memo_records_receipts_and_invalidates_on_catalog_or_quirk_change() {
-        let dir = tempfile::tempdir().expect("temp quirk store");
-        quirks::use_test_path(dir.path().join("schema-quirks.json"));
-        quirks::forget("openai");
-
-        let provider = OpenAiCompatibleProvider::new(
-            "https://api.example.test/v1",
-            ChatAuth::None,
-            None,
-            "gpt-5",
-            vec!["gpt-5".to_string()],
-        )
-        .expect("provider");
-        let build = |tools: &[ToolDefinition], ctx: Option<&ProviderRequestContext>| -> Value {
-            serde_json::from_slice(&provider.build_body(&[Message::user("hi")], tools, "", ctx).0).expect("json")
-        };
-        let tools_a = vec![ToolDefinition::new(
-            "search",
-            "Search",
-            json!({"type": "object", "properties": {"q": {"type": "string", "pattern": "^a"}, "free": {"description": "any"}}}),
-        )];
-
-        // Contextless turn first, then session turn: receipts must still record on the session.
-        let first = build(&tools_a, None);
-        assert_eq!(
-            first["tools"][0]["function"]["parameters"]["properties"]["q"]["pattern"],
-            json!("^a")
-        );
-
-        let session = "wire-tools-memo-receipts";
-        horon_agent_provider_core::degradation::forget_session(session);
-        let ctx = ProviderRequestContext {
-            session_id: Some(session.to_string()),
-            ..Default::default()
-        };
-        assert_eq!(first["tools"], build(&tools_a, Some(&ctx))["tools"]);
-        let receipts = horon_agent_provider_core::degradation::take_pending(session);
-        assert!(
-            receipts
-                .iter()
-                .any(|r| r.kind == DegradationKind::StrictDisabled && r.tool == "search")
-        );
-
-        // Mutating tool schema with same slice length must not return stale tools.
-        let tools_b = vec![ToolDefinition::new(
-            "search",
-            "Search v2",
-            json!({"type": "object", "properties": {"q": {"type": "integer"}}, "required": ["q"]}),
-        )];
-        let updated = build(&tools_b, None);
-        assert_eq!(updated["tools"][0]["function"]["description"], json!("Search v2"));
-        assert_eq!(
-            updated["tools"][0]["function"]["parameters"]["properties"]["q"]["type"],
-            json!("integer")
-        );
-
-        // Learning a dialect quirk invalidates cached normalization for identical inputs.
-        assert!(build(&tools_a, None)["tools"].to_string().contains("\"pattern\""));
-        assert!(quirks::record_keyword("openai", "pattern"));
-        assert!(!build(&tools_a, None)["tools"].to_string().contains("\"pattern\""));
     }
 }

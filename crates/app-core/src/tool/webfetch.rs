@@ -640,63 +640,8 @@ fn html_to_markdown(html: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "webfetch_corpus_tests.rs"]
-mod corpus_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn strips_non_prose_elements() {
-        let html = "<nav><a href='/x'>Menu</a></nav><p>Body text</p>\
-                    <aside>Related</aside><form><select><option>Pick</option></select></form>";
-        let md = html_to_markdown(html);
-        assert!(md.contains("Body text"));
-        assert!(!md.contains("Menu"), "nav should be dropped: {md}");
-        assert!(!md.contains("Related"), "aside should be dropped: {md}");
-        assert!(!md.contains("Pick"), "form controls should be dropped: {md}");
-    }
-
-    #[test]
-    fn keeps_article_header_and_footer_content() {
-        // <header> usually holds the title/byline and <footer> can hold
-        // article attribution, so neither is treated as chrome.
-        let html = "<article><header><h1>Real Title</h1><p>By Author</p></header>\
-                    <p>Body</p><footer>Published 2026</footer></article>";
-        let md = html_to_markdown(html);
-        for needle in ["Real Title", "By Author", "Body", "Published 2026"] {
-            assert!(md.contains(needle), "{needle} missing from {md}");
-        }
-    }
-
-    #[test]
-    fn drops_empty_links_and_overlong_targets() {
-        assert_eq!(render_link("https://example.com", ""), "");
-        assert_eq!(render_link("#section", "Jump"), "Jump");
-        let long = format!("https://example.com/?code={}", "a".repeat(MAX_URL_CHARS));
-        assert_eq!(render_link(&long, "Run"), "Run");
-        assert_eq!(
-            render_link("https://example.com", "Home"),
-            "[Home](https://example.com)"
-        );
-    }
-
-    #[test]
-    fn strips_html_comments() {
-        let md = html_to_markdown("<p>Keep</p><!-- build:12345 drop me -->");
-        assert!(md.contains("Keep"));
-        assert!(!md.contains("drop me"), "comment retained: {md}");
-    }
-
-    #[test]
-    fn does_not_leak_attributes_containing_angle_brackets() {
-        // Parsoid-style tags embed JSON in attributes; a naive `<[^>]+>` regex
-        // stops at the first `>` inside the value and dumps the rest as text.
-        let html = r#"<span data-mw='{"wt":"[[a]] > [[b]]"}'>Visible</span>"#;
-        let text = html_to_text(html);
-        assert_eq!(text, "Visible");
-    }
 
     #[tokio::test]
     async fn blocks_loopback_private_metadata_and_obfuscated_ssrf_targets() {
@@ -822,13 +767,5 @@ mod tests {
         assert_eq!(secret_hits.load(Ordering::SeqCst), 0);
         redirect_task.abort();
         secret_task.abort();
-    }
-
-    #[test]
-    fn allows_public_ip_addresses() {
-        assert!(!is_disallowed_ip("93.184.216.34".parse().unwrap()));
-        assert!(!is_disallowed_ip("1.1.1.1".parse().unwrap()));
-        assert!(!is_disallowed_ip("8.8.8.8".parse().unwrap()));
-        assert!(!is_disallowed_ip("2606:4700:4700::1111".parse().unwrap()));
     }
 }

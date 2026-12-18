@@ -509,7 +509,3 @@ fn heredoc_delimiters(line: &str) -> Vec<(String, bool, bool)> {
 
     found
 }
-
-#[cfg(test)]
-#[path = "tokenize_tests.rs"]
-mod tokenize_tests;

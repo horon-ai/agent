@@ -1,5 +1,5 @@
 {
-  "total": 99,
+  "total": 92,
   "tracked_files": {
     "crates/agent-sdk/src/ssh.rs": 8,
     "crates/agent-sdk/src/structured.rs": 1,
@@ -9,13 +9,10 @@
     "crates/app-core/src/agent/tool_markup_recovery.rs": 2,
     "crates/app-core/src/agent/turn_loops.rs": 1,
     "crates/app-core/src/server/foreground_state.rs": 2,
-    "crates/app-core/src/server/state.rs": 1,
-    "crates/app-core/src/tool/activator_clone.rs": 4,
     "crates/app-core/src/tool/artifacts.rs": 1,
     "crates/app-core/src/tool/bash.rs": 2,
     "crates/app-core/src/tool/communicate.rs": 1,
     "crates/app-core/src/tool/generated_guard.rs": 2,
-    "crates/app-core/src/tool/lazy_activation.rs": 1,
     "crates/app-core/src/tool/mod.rs": 1,
     "crates/app-core/src/tool/sdk.rs": 1,
     "crates/app-core/src/tool/write.rs": 2,

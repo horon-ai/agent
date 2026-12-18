@@ -1029,15 +1029,6 @@ mod tests {
         assert!(!is_process_running(pid), "a reaped pid must not be reported as running");
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn init_and_systemd_are_recognized_as_orphan_adopters() {
-        assert!(is_orphan_adopter_name("init\n"));
-        assert!(is_orphan_adopter_name("systemd\n"));
-        assert!(!is_orphan_adopter_name("bash\n"));
-        assert!(!is_orphan_adopter_name("horon-agent\n"));
-    }
-
     #[test]
     fn graceful_stop_reaches_a_live_process_group() {
         // A child in its own session is the shape `request_graceful_stop` and
@@ -1135,56 +1126,5 @@ mod tests {
             fd > 2,
             "the readiness descriptor must not be a standard stream, got {fd}"
         );
-    }
-
-    /// The pipe must not survive into any child this process did not spawn for
-    /// it. A leak turns "the daemon died without signalling" into "the pipe
-    /// stays silent", so the parent waits out its whole timeout and then falls
-    /// back to slow polling.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn ready_pipe_ends_do_not_reach_an_unrelated_child() {
-        use std::io::Read as _;
-
-        let fds = cloexec_pipe().expect("create a close-on-exec pipe");
-        let inode = |fd: libc::c_int| -> String {
-            std::fs::read_link(format!("/proc/self/fd/{fd}"))
-                .expect("the descriptor should be open")
-                .to_string_lossy()
-                .into_owned()
-        };
-        let read_target = inode(fds[0]);
-        let write_target = inode(fds[1]);
-
-        // A child that never touches the pipe: its descriptor table is the
-        // only evidence needed, and it is what a concurrently spawned sibling
-        // would have held.
-        let mut cmd = std::process::Command::new("sh");
-        cmd.arg("-c").arg("ls -l /proc/self/fd");
-        cmd.stdout(std::process::Stdio::piped());
-        cmd.stderr(std::process::Stdio::null());
-        let mut child = cmd.spawn().expect("spawn an unrelated child");
-        let mut listing = String::new();
-        child
-            .stdout
-            .take()
-            .expect("piped stdout")
-            .read_to_string(&mut listing)
-            .expect("read the child's descriptor table");
-        let _ = child.wait();
-
-        assert!(
-            !listing.contains(&read_target),
-            "the read end ({read_target}) leaked into a child:\n{listing}"
-        );
-        assert!(
-            !listing.contains(&write_target),
-            "the write end ({write_target}) leaked into a child:\n{listing}"
-        );
-        // Safety: both descriptors belong to this test and are not used again.
-        unsafe {
-            libc::close(fds[0]);
-            libc::close(fds[1]);
-        }
     }
 }

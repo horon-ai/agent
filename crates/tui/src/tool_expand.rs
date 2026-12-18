@@ -247,18 +247,6 @@ impl ExpandState {
         self.follow = true;
     }
 
-    /// The calls holding kept text, oldest first.
-    #[cfg(test)]
-    pub(crate) fn calls(&self) -> impl Iterator<Item = &str> {
-        self.kept.iter().map(|kept| kept.call_id.as_str())
-    }
-
-    /// Whether `call_id`'s whole output is being drawn.
-    #[cfg(test)]
-    pub(crate) fn is_expanded(&self, call_id: &str) -> bool {
-        self.kept.iter().any(|kept| kept.call_id == call_id && kept.expanded)
-    }
-
     /// What the line of `call_id` draws beyond the preview.
     ///
     /// The key is named only on the selected call, which is the one the key

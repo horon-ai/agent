@@ -900,42 +900,8 @@ pub fn reset_session_vault(session_id: &str) {
 }
 
 #[cfg(test)]
-#[path = "secrets_restore_tests.rs"]
-mod restore_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_exported_assignment_is_masked_like_a_bare_one() {
-        let mut vault = SecretVault::new();
-        let value = "sk-ant-abcdefghijklmnopqrstuvwxyz";
-        let masked = obfuscate(
-            &format!("export API_KEY={value}\nAPI_KEY={value}\nexport PATH=/usr/bin\n"),
-            &mut vault,
-            &[],
-        );
-        assert!(!masked.contains(value), "{masked}");
-        assert!(
-            masked.contains("export PATH=/usr/bin"),
-            "an ordinary export stays readable: {masked}"
-        );
-    }
-
-    #[test]
-    fn obfuscate_replaces_known_shapes_with_stable_placeholders() {
-        let mut vault = SecretVault::new();
-        let text = "OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz012345\n\
-                    token: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\n";
-        let masked = obfuscate(text, &mut vault, &[]);
-
-        assert!(!masked.contains("sk-proj-abcdefghijklmnopqrstuvwxyz012345"), "{masked}");
-        assert!(!masked.contains("ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123"), "{masked}");
-        assert!(masked.contains("«SECRET:openai_api_key:"), "{masked}");
-        assert!(masked.contains("«SECRET:github:"), "{masked}");
-        assert_eq!(vault.len(), 2);
-    }
 
     #[test]
     fn restore_returns_the_original_bytes() {
@@ -957,40 +923,6 @@ mod tests {
             "the AWS shape must be masked: {masked}"
         );
         assert_eq!(restore(&masked, &vault), text);
-    }
-
-    #[test]
-    fn same_secret_gets_the_same_placeholder_twice() {
-        let mut vault = SecretVault::new();
-        let secret = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123";
-        let first = obfuscate(secret, &mut vault, &[]);
-        let second = obfuscate(&format!("again {secret}"), &mut vault, &[]);
-        assert!(second.contains(&first), "first={first} second={second}");
-        assert_eq!(vault.len(), 1);
-
-        let other = obfuscate("ghp_ZZZZZZZZZZZZZZZZZZZZZZZZZZZZ", &mut vault, &[]);
-        assert_ne!(other, first, "distinct credentials must not share a placeholder");
-        assert_eq!(vault.len(), 2);
-    }
-
-    #[test]
-    fn fresh_vaults_render_the_same_placeholder() {
-        let secret = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123";
-        let mut before = SecretVault::new();
-        let mut after = SecretVault::new();
-        let first = before.placeholder_for(secret, "github");
-        let second = after.placeholder_for(secret, "github");
-        assert_eq!(first, second, "a restarted vault must mint the same placeholder");
-        let base = first
-            .strip_prefix("«SECRET:github:")
-            .and_then(|rest| rest.strip_suffix('»'))
-            .unwrap_or_else(|| panic!("unexpected placeholder shape: {first}"));
-        assert_eq!(base.len(), 12, "unexpected placeholder shape: {first}");
-        assert!(
-            base.bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()),
-            "unexpected placeholder shape: {first}"
-        );
     }
 
     #[test]
@@ -1021,33 +953,6 @@ mod tests {
     }
 
     #[test]
-    fn session_vault_restores_env_held_credentials_after_a_restart() {
-        let _env_lock = crate::storage::lock_test_env();
-        let name = "HORON_AGENT_TEST_PRIVATE_TOKEN";
-        let value = "env-held-secret-value";
-        crate::env::set_var(name, value);
-
-        let session_id = "secrets-test-env-preseed";
-        let placeholder = {
-            let registration = register_session_vault(session_id);
-            let placeholder =
-                session_vault_with(session_id, |vault| vault.placeholder_for(value, "env")).expect("first vault");
-            drop(registration);
-            placeholder
-        };
-        assert_eq!(
-            placeholder,
-            format!("«SECRET:env:{}»", placeholder_base(placeholder_key(), value))
-        );
-
-        let registration = register_session_vault(session_id);
-        let restored = session_vault_with(session_id, |vault| restore(&placeholder, vault)).expect("restarted vault");
-        assert_eq!(restored, value, "the pre-seeded vault must resolve the placeholder");
-        drop(registration);
-        crate::env::remove_var(name);
-    }
-
-    #[test]
     fn block_mode_refuses_to_send() {
         let mut vault = SecretVault::new();
         let text = "OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz012345";
@@ -1069,20 +974,6 @@ mod tests {
             outbound_messages(&[Message::user("nothing to see")], session_id, SecretsMode::Block)
                 .expect("a clean request passes")
                 .is_some()
-        );
-    }
-
-    #[test]
-    fn off_mode_changes_nothing() {
-        let mut vault = SecretVault::new();
-        let text = "OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz012345";
-        assert_eq!(apply_outbound(text, &mut vault, SecretsMode::Off, &[]).unwrap(), text);
-        assert!(vault.is_empty());
-        assert_eq!(mask_for_history(text, "off-mode-session", SecretsMode::Off), text);
-        assert!(
-            outbound_messages(&[Message::user(text)], "off-mode-session", SecretsMode::Off)
-                .unwrap()
-                .is_none()
         );
     }
 

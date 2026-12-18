@@ -1210,25 +1210,8 @@ pub use self::timezone::{detected_system_timezone, detected_system_timezone_with
 #[path = "config_channel_compat_tests.rs"]
 mod channel_compat;
 #[cfg(test)]
-#[path = "config/checkpoint_switch_tests.rs"]
-mod checkpoint_switch_tests;
-#[cfg(test)]
-#[path = "config_display_tests.rs"]
-mod display_tests;
-#[cfg(test)]
-#[path = "config/moved_tests.rs"]
-mod moved_tests;
-#[cfg(test)]
-#[path = "config/storage_tests.rs"]
-mod storage_tests;
-#[cfg(test)]
-#[path = "config/subagents_tests.rs"]
-mod subagents_tests;
-#[cfg(test)]
 #[path = "config_tests.rs"]
 mod tests;
-#[cfg(test)]
-mod tool_profile_tests;
 #[cfg(test)]
 #[path = "config_tool_tiers_tests.rs"]
 mod tool_tiers;

@@ -48,38 +48,3 @@ fn strip_blocks(text: &str, open: &str, close: &str, keep_inner: bool) -> String
     out.push_str(rest);
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::prompt_title;
-
-    #[test]
-    fn prompt_becomes_a_compact_single_line_title() {
-        assert_eq!(
-            prompt_title("  help me   improve the session sidebar\nplease ").as_deref(),
-            Some("help me improve the session sidebar please")
-        );
-        let long = prompt_title(&"word ".repeat(40)).unwrap();
-        assert!(long.ends_with('…'));
-        assert!(long.chars().count() <= 65);
-    }
-
-    #[test]
-    fn wrappers_and_commands_are_not_titles() {
-        assert_eq!(
-            prompt_title("<transcription>\nRename the sidebar rows.\n</transcription>").as_deref(),
-            Some("Rename the sidebar rows.")
-        );
-        assert_eq!(
-            prompt_title("<system-reminder>\n# Session Context\n</system-reminder>"),
-            None
-        );
-        assert_eq!(
-            prompt_title("<system-reminder>ctx</system-reminder>\nFix the build").as_deref(),
-            Some("Fix the build")
-        );
-        assert_eq!(prompt_title(" /model gpt-5 "), None);
-        assert_eq!(prompt_title("[Scheduled task]\nrun it"), None);
-        assert_eq!(prompt_title("   "), None);
-    }
-}

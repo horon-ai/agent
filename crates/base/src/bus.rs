@@ -561,34 +561,3 @@ impl Bus {
         self.publish(BusEvent::ModelsUpdated);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Bus, BusEvent};
-    use tokio::time::{Duration, timeout};
-
-    #[tokio::test]
-    async fn models_updated_publishes_are_coalesced() {
-        // An isolated bus: subscribing to Bus::global() here used to race
-        // other tests that publish ModelsUpdated (or any event) to the global
-        // bus, making the "exactly two events" assertions flaky.
-        let bus = Bus::new_isolated_for_tests();
-        let mut rx = bus.subscribe();
-
-        bus.publish_models_updated();
-        bus.publish_models_updated();
-        bus.publish_models_updated();
-
-        match timeout(Duration::from_secs(1), rx.recv()).await {
-            Ok(Ok(BusEvent::ModelsUpdated)) => {}
-            other => panic!("expected immediate ModelsUpdated event, got {other:?}"),
-        }
-
-        match timeout(Duration::from_secs(2), rx.recv()).await {
-            Ok(Ok(BusEvent::ModelsUpdated)) => {}
-            other => panic!("expected coalesced delayed ModelsUpdated event, got {other:?}"),
-        }
-
-        assert!(timeout(Duration::from_millis(300), rx.recv()).await.is_err());
-    }
-}

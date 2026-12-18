@@ -633,12 +633,6 @@ impl ControlLedger {
         })
         .await
     }
-
-    /// Test-only: make the terminal append fail without touching the journal.
-    #[cfg(test)]
-    fn fail_terminal_writes(&self) {
-        self.fail_terminal.store(true, std::sync::atomic::Ordering::SeqCst);
-    }
 }
 
 /// The run an `abort_run` names, when the action is an abort.

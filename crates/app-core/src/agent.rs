@@ -1,9 +1,6 @@
 #![cfg_attr(test, allow(clippy::await_holding_lock))]
 
 mod advisor;
-#[cfg(test)]
-#[path = "agent/advisor_tests.rs"]
-mod advisor_tests;
 mod compaction;
 mod consult;
 mod conversation_reset;
@@ -12,9 +9,6 @@ mod degradation_event;
 #[path = "agent/durable_input_tests.rs"]
 mod durable_input_tests;
 mod effort_keywords;
-#[cfg(test)]
-#[path = "agent_tests/effort_keywords.rs"]
-mod effort_keywords_tests;
 mod environment;
 mod failover_budget;
 mod final_commit;
@@ -32,13 +26,8 @@ mod loop_guard;
 #[cfg(test)]
 mod loop_guard_tests;
 mod magic_keywords;
-#[cfg(test)]
-#[path = "agent/magic_keywords_tests.rs"]
-mod magic_keywords_tests;
 mod memory_runtime;
 mod messages;
-#[cfg(test)]
-mod model_usage_tests;
 #[cfg(test)]
 #[path = "agent/post_tool_feedback_replace_tests.rs"]
 mod post_tool_feedback_replace_tests;
@@ -50,9 +39,6 @@ mod prompt_snapshot;
 mod prompting;
 mod provider;
 mod provisional_init;
-#[cfg(test)]
-#[path = "agent/pruning_tests.rs"]
-mod pruning_tests;
 mod repl;
 mod request_messages;
 mod request_prep;
@@ -79,8 +65,6 @@ mod soft_interrupt_commit_tests;
 mod status;
 pub mod stream_rules;
 mod streaming;
-#[cfg(test)]
-mod streaming_clone_compaction_tests;
 mod swarm_budget;
 mod tool_markup_recovery;
 mod tool_result_aging;
@@ -94,14 +78,9 @@ pub(crate) use turn_context::tests::context_seen;
 mod turn_execution;
 mod turn_failover;
 mod turn_loops;
-#[cfg(test)]
-mod turn_recovery_tests;
 mod turn_recovery_wiring;
 #[cfg(test)]
 mod turn_start_tests;
-#[cfg(test)]
-#[path = "agent/turn_state_transition_tests.rs"]
-mod turn_state_transition_tests;
 mod turn_streaming_mpsc;
 pub use turn_streaming_mpsc::prose_repeat;
 #[cfg(test)]

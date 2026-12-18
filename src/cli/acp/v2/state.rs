@@ -276,17 +276,6 @@ impl V2Session {
         self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Observe the moment between opening an inserted prompt's turn and taking
-    /// the prompt. The test's assertion pins that order: the prompt is still
-    /// pending there, so a close never reads the session as settled in between.
-    #[cfg(test)]
-    pub(crate) fn set_inserted_probe(&self, probe: InsertedProbe) {
-        *self
-            .inserted_probe
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(probe);
-    }
-
     #[cfg(test)]
     fn probe_inserted(&self, daemon_id: u64, pending: bool) {
         if let Some(probe) = self
@@ -297,18 +286,6 @@ impl V2Session {
         {
             probe(daemon_id, pending);
         }
-    }
-
-    /// The stream task's receivers, for a test that plays that task itself (or
-    /// ends it) instead of starting [`AcpRuntime::start_v2_stream`].
-    #[cfg(test)]
-    pub(crate) fn take_stream_receivers(
-        &self,
-    ) -> Option<(mpsc::UnboundedReceiver<Control>, mpsc::UnboundedReceiver<Routed>)> {
-        self.start
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
     }
 
     /// Register a prompt under its daemon `message` id. Called with

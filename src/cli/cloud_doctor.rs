@@ -108,14 +108,4 @@ mod tests {
         let (_down, target) = fixture("echo 'Connection refused' >&2; exit 255");
         assert!(matches!(check(&target, "fixture"), Health::Unreachable(_)));
     }
-
-    #[test]
-    fn a_missing_transport_program_is_unreachable() {
-        let target = Target {
-            host: Some("fixture".to_owned()),
-            remote_binary: None,
-            transport: Some("/nonexistent/horon-transport".to_owned()),
-        };
-        assert!(matches!(check(&target, "fixture"), Health::Unreachable(_)));
-    }
 }

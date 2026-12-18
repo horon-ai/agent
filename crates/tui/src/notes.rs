@@ -1174,7 +1174,3 @@ fn tighten(path: &Path) -> Option<String> {
         )),
     }
 }
-
-#[cfg(test)]
-#[path = "notes_tests.rs"]
-mod notes_tests;

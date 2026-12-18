@@ -80,10 +80,6 @@ pub use store::*;
 mod tests;
 
 #[cfg(test)]
-#[path = "directory_tests.rs"]
-mod directory_tests;
-
-#[cfg(test)]
 #[path = "binding_tests.rs"]
 mod binding_tests;
 

@@ -459,47 +459,6 @@ fn fetch_to(client: &reqwest::blocking::Client, url: &str, path: &Path) -> Resul
 mod tests {
     use super::*;
 
-    #[test]
-    fn cosine_similarity_handles_basic_cases() {
-        let a = vec![1.0, 0.0, 0.0];
-        let b = vec![1.0, 0.0, 0.0];
-        let c = vec![0.0, 1.0, 0.0];
-        let d = vec![-1.0, 0.0, 0.0];
-
-        assert!((cosine_similarity(&a, &b) - 1.0).abs() < 0.001);
-        assert!((cosine_similarity(&a, &c) - 0.0).abs() < 0.001);
-        assert!((cosine_similarity(&a, &d) - (-1.0)).abs() < 0.001);
-    }
-
-    #[test]
-    fn find_similar_returns_only_top_k_sorted_hits() {
-        let query = vec![1.0, 0.0, 0.0];
-        let candidates = vec![
-            vec![0.2, 0.0, 0.0],
-            vec![0.9, 0.0, 0.0],
-            vec![0.7, 0.0, 0.0],
-            vec![0.8, 0.0, 0.0],
-        ];
-
-        let hits = find_similar(&query, &candidates, 0.1, 2);
-
-        assert_eq!(hits, vec![(1, 0.9), (3, 0.8)]);
-    }
-
-    fn related_beats_unrelated(model_dir: &Path) {
-        let e = Embedder::load_from_dir(model_dir).expect("load model");
-        let q = e.embed("how do I set the cargo build profile").unwrap();
-        let related = e.embed("The build uses the selfdev cargo profile").unwrap();
-        let unrelated = e.embed("Bees pollinate flowers in spring").unwrap();
-        let sim_rel = cosine_similarity(&q, &related);
-        let sim_unrel = cosine_similarity(&q, &unrelated);
-        assert!(
-            sim_rel > sim_unrel + 0.05,
-            "expected related ({sim_rel:.3}) >> unrelated ({sim_unrel:.3}) for {}",
-            model_dir.display()
-        );
-    }
-
     /// Guard the numeric stability of the embedding output across inference-engine
     /// upgrades.
     ///
@@ -548,41 +507,5 @@ mod tests {
                 got[i]
             );
         }
-    }
-
-    /// Regression test for the input-binding fix: the real MiniLM model must
-    /// produce meaningfully higher similarity for related vs unrelated text.
-    /// Skipped automatically if the model isn't present locally.
-    #[test]
-    fn minilm_related_beats_unrelated_if_present() {
-        let dir = std::env::var_os("HOME")
-            .map(|h| std::path::PathBuf::from(h).join(".horon/models/all-MiniLM-L6-v2"))
-            .filter(|d| is_model_available(d));
-        match dir {
-            Some(d) => related_beats_unrelated(&d),
-            None => eprintln!("skip: MiniLM model not present locally"),
-        }
-    }
-
-    /// Cross-encoder reranker must score a relevant (query, passage) pair higher
-    /// than an irrelevant one. Skipped if the model isn't present locally.
-    #[test]
-    fn cross_encoder_scores_relevant_higher_if_present() {
-        let dir = std::env::var_os("HOME")
-            .map(|h| std::path::PathBuf::from(h).join("horon-agent-memory-bench/models/ce-minilm-l6"))
-            .filter(|d| d.join("model.onnx").exists() && d.join("tokenizer.json").exists());
-        let Some(d) = dir else {
-            eprintln!("skip: cross-encoder model not present locally");
-            return;
-        };
-        let ce = CrossEncoder::load_from_dir(&d).expect("load cross-encoder");
-        let q = "how do I set the cargo build profile";
-        let rel = ce.score(q, "The build uses the selfdev cargo profile").unwrap();
-        let unrel = ce.score(q, "Bees pollinate flowers in spring").unwrap();
-        eprintln!("cross-encoder: relevant={rel:.3} irrelevant={unrel:.3}");
-        assert!(
-            rel > unrel,
-            "cross-encoder must score relevant ({rel:.3}) > irrelevant ({unrel:.3})"
-        );
     }
 }

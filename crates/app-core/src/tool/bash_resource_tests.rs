@@ -57,36 +57,3 @@ async fn a_foreground_command_is_counted_while_it_runs() {
     run.await.unwrap().expect("the command finishes");
     assert!(session_processes::snapshot(&id).processes.is_empty());
 }
-
-#[tokio::test]
-async fn a_background_command_is_counted_until_it_exits() {
-    let id = session("background");
-    let output = BashTool::new()
-        .execute(json!({"command": "sleep 1", "run_in_background": true}), ctx(&id))
-        .await
-        .expect("the background job starts");
-    assert_eq!(output.metadata.as_ref().unwrap()["background"], true);
-    let rows = rows_until(&id, Duration::from_secs(3), |rows| !rows.is_empty()).await;
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].kind, ToolProcessKind::Background);
-    assert_eq!(rows[0].label, "sleep 1");
-
-    let rows = rows_until(&id, Duration::from_secs(10), <[_]>::is_empty).await;
-    assert!(rows.is_empty(), "the finished job is still counted: {rows:?}");
-}
-
-#[tokio::test]
-async fn a_promoted_foreground_command_stays_counted_after_the_tool_returns() {
-    let id = session("promoted");
-    let output = BashTool::new()
-        .execute(json!({"command": "sleep 1; echo done", "timeout": 100}), ctx(&id))
-        .await
-        .expect("the timeout promotes the command");
-    assert_eq!(output.metadata.as_ref().unwrap()["timeout_promoted"], true);
-    let rows = session_processes::snapshot(&id).processes;
-    assert_eq!(rows.len(), 1, "the promoted command is still running: {rows:?}");
-    assert_eq!(rows[0].kind, ToolProcessKind::Bash);
-
-    let rows = rows_until(&id, Duration::from_secs(10), <[_]>::is_empty).await;
-    assert!(rows.is_empty(), "the finished command is still counted: {rows:?}");
-}

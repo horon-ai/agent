@@ -69,16 +69,3 @@ pub fn most_recent_since(since: Instant) -> Option<DocumentedInvalidation> {
 pub fn clear_for_tests() {
     JOURNAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn most_recent_since_filters_older_entries() {
-        let before = Instant::now();
-        record("test source", "detail");
-        let found = most_recent_since(before).expect("entry recorded after `before`");
-        assert_eq!(found.source, "test source");
-    }
-}

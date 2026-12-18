@@ -324,7 +324,3 @@ fn collapse_repeats(lines: &[String]) -> String {
     rendered.push('\n');
     rendered
 }
-
-#[cfg(test)]
-#[path = "minimizer_tests.rs"]
-mod tests;

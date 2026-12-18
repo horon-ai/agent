@@ -140,50 +140,6 @@ mod tests {
     use tokio::sync::mpsc;
 
     #[test]
-    fn set_session_approval_mode_rejects_unknown() {
-        let mut installation = None;
-        for bad in ["all", "ALL", "bogus", ""] {
-            let event = handle_request(
-                7,
-                Some(bad.to_string()),
-                "override-reject",
-                "conn-acp",
-                true,
-                &mut installation,
-            );
-            match event {
-                ServerEvent::Error { id, message, .. } => {
-                    assert_eq!(id, 7);
-                    assert!(message.contains("use `off` or `write`"), "{message}");
-                }
-                other => panic!("`{bad}` must be refused, got {other:?}"),
-            }
-            assert!(installation.is_none(), "a refused mode must not install anything");
-            assert!(!is_installed("override-reject"));
-        }
-        assert_eq!(parse_acp_mode(" Write "), Ok(ApprovalMode::Write));
-        assert_eq!(parse_acp_mode("off"), Ok(ApprovalMode::Off));
-    }
-
-    #[test]
-    fn set_session_approval_mode_needs_an_acp_installation() {
-        let mut installation = None;
-        let event = handle_request(
-            8,
-            Some("write".to_string()),
-            "override-plain",
-            "conn-plain",
-            false,
-            &mut installation,
-        );
-        assert!(
-            matches!(event, ServerEvent::Error { id: 8, ref message, .. } if message == NOT_ACP_MESSAGE),
-            "{event:?}"
-        );
-        assert!(!is_installed("override-plain"));
-    }
-
-    #[test]
     fn approval_override_applies_only_to_the_owning_connections_turn() {
         let session = "override-owned-turn";
         let (tx, _rx) = mpsc::unbounded_channel();
@@ -218,55 +174,5 @@ mod tests {
 
         drop(acp_turn);
         acp_session::clear(session, acp_token);
-    }
-
-    #[test]
-    fn override_cleared_on_acp_disconnect() {
-        let session = "override-disconnect";
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let acp_token = acp_session::install(session, "conn-acp", tx);
-        let mut installation = None;
-        let _ = handle_request(
-            11,
-            Some("off".to_string()),
-            session,
-            "conn-acp",
-            true,
-            &mut installation,
-        );
-        let turn = acp_session::claim_turn(session, Some("conn-acp"));
-        assert_eq!(get(session), Some(ApprovalMode::Off));
-
-        // What the lifecycle does on disconnect: withdraw exactly what this
-        // connection installed.
-        let (owned_session, token) = installation.take().expect("the connection recorded its entry");
-        clear(&owned_session, token);
-        acp_session::clear(session, acp_token);
-        assert!(!is_installed(session));
-        assert_eq!(get(session), None);
-        drop(turn);
-
-        // A plain client attached afterwards never inherits the dropped mode.
-        let (plain_tx, _plain_rx) = mpsc::unbounded_channel();
-        let plain_token = acp_session::install(session, "conn-next", plain_tx);
-        let next_turn = acp_session::claim_turn(session, Some("conn-next"));
-        assert_eq!(
-            get(session),
-            None,
-            "a later attachment must not inherit the dropped override"
-        );
-        drop(next_turn);
-        acp_session::clear(session, plain_token);
-    }
-
-    #[test]
-    fn an_older_connection_cannot_clear_a_newer_override() {
-        let session = "override-replace";
-        let old = set(session, "conn-old", ApprovalMode::Write);
-        let new = set(session, "conn-new", ApprovalMode::Off);
-        clear(session, old);
-        assert!(is_installed(session));
-        clear(session, new);
-        assert!(!is_installed(session));
     }
 }

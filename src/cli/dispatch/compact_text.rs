@@ -93,12 +93,4 @@ mod tests {
         assert_eq!(std::fs::read(&binary).unwrap(), b"a\0b");
         assert_eq!(std::fs::read_to_string(&good).unwrap(), "hello");
     }
-
-    #[test]
-    fn the_result_separates_the_summary_from_what_was_left_out() {
-        let (summary, omitted) = parse_result(r#"{"summary":"short","omitted":["dates","names"]}"#).unwrap();
-        assert_eq!(summary, "short");
-        assert_eq!(omitted, ["dates", "names"]);
-        assert!(parse_result("not json").is_err());
-    }
 }

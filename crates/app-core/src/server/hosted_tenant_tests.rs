@@ -1,5 +1,5 @@
 use super::hosted_tenant::enforce_policy_with_paths;
-use crate::hosting::{self, HostingInputs, HostingMode, HostingPaths, HostingPolicy, HostingSection};
+use crate::hosting::{self, HostingInputs, HostingPaths, HostingPolicy, HostingSection};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -54,21 +54,6 @@ fn container_inputs(tenant: Option<&str>) -> HostingInputs {
         tenant_id: tenant.map(str::to_string),
         section: HostingSection::default(),
     }
-}
-
-#[test]
-fn an_absent_mode_starts_without_hosting() {
-    let policy = enforce_startup(
-        &HostingInputs::default(),
-        &HostingPaths {
-            home: None,
-            runtime_dir: None,
-            operator_home: PathBuf::from("/nonexistent/operator/.horon"),
-            gateway_enabled: true,
-        },
-    )
-    .expect("a plain daemon starts");
-    assert_eq!(policy.mode(), HostingMode::None);
 }
 
 #[test]

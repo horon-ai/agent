@@ -113,38 +113,6 @@ impl Agent {
         self.clear_pending_resume();
         self.session.detach_writer_for_delete()
     }
-
-    /// Seed the tool index from the transcript the way a turn start does.
-    #[cfg(test)]
-    pub(crate) fn seed_idle_tool_index(&mut self) -> usize {
-        self.repair_missing_tool_outputs()
-    }
-
-    /// Materialize the provider projection the way an idle compaction check does.
-    #[cfg(test)]
-    pub(crate) fn materialize_idle_provider_cache(&mut self) -> usize {
-        self.session.messages_for_provider_ref().len()
-    }
-
-    /// `(tool_call_ids, tool_result_ids, tool_output_scan_index)` for the sweep tests.
-    #[cfg(test)]
-    pub(crate) fn idle_index_snapshot(&self) -> (usize, usize, usize) {
-        (
-            self.tool_call_ids.len(),
-            self.tool_result_ids.len(),
-            self.tool_output_scan_index,
-        )
-    }
-
-    /// `(provider_cache_message_count, provider_cache_json_bytes)`.
-    #[cfg(test)]
-    pub(crate) fn idle_provider_cache_snapshot(&mut self) -> (usize, usize) {
-        let snapshot = self.session.memory_profile_snapshot();
-        (
-            snapshot.provider_cache_message_count,
-            snapshot.provider_cache_json_bytes,
-        )
-    }
 }
 
 #[cfg(test)]

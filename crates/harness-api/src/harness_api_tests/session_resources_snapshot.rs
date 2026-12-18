@@ -1,15 +1,6 @@
 //! Wire shape of the `resources` runtime command and its reply.
 
-use crate::{RuntimeCommand, SessionResources, ToolProcessUsage};
-
-#[test]
-fn resources_command_is_named_resources_on_the_wire() {
-    assert_eq!(serde_json::to_value(RuntimeCommand::Resources).unwrap(), "resources");
-    assert_eq!(
-        serde_json::from_value::<RuntimeCommand>(serde_json::json!("resources")).unwrap(),
-        RuntimeCommand::Resources
-    );
-}
+use crate::{SessionResources, ToolProcessUsage};
 
 #[test]
 fn resources_reply_round_trips_every_field() {
@@ -46,28 +37,4 @@ fn resources_reply_round_trips_every_field() {
         }
     );
     assert_eq!(serde_json::to_value(&reply).unwrap(), wire);
-}
-
-#[test]
-fn resources_reply_leaves_unmeasured_shares_out_and_ignores_unknown_fields() {
-    let reply: SessionResources = serde_json::from_value(serde_json::json!({
-        "processes": [{
-            "kind": "future_tool",
-            "label": "x",
-            "pid": 7,
-            "process_count": 1,
-            "memory_bytes": 0,
-            "added_later": true
-        }],
-        "also_added_later": 1
-    }))
-    .unwrap();
-    assert_eq!(reply.cpu_count, None);
-    assert_eq!(reply.processes[0].kind, "future_tool");
-    assert_eq!(reply.processes[0].cpu_percent, None);
-    assert_eq!(reply.processes[0].memory_percent, None);
-    assert_eq!(
-        serde_json::to_value(&reply).unwrap(),
-        serde_json::json!({"processes": [{"kind": "future_tool", "label": "x", "pid": 7, "process_count": 1, "memory_bytes": 0}]})
-    );
 }

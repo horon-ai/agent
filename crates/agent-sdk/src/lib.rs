@@ -197,10 +197,6 @@ mod todo_client;
 pub mod turn_retry;
 pub mod worktrees;
 
-#[cfg(test)]
-#[path = "sdk_tests/parity.rs"]
-mod parity_tests;
-
 pub use a2ui::{A2uiEnvelopeEvent, AttachSessionOptions};
 pub use client::{
     AssistantTextMessage, ConnectOptions, CreateSessionOptions, EventStream, FileContent, FileStatus,

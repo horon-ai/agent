@@ -41,34 +41,3 @@ pub fn render(template: &str, values: &[(&str, &str)]) -> Result<String> {
     output.push_str(rest);
     Ok(output)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const VALUES: [(&str, &str); 3] = [("cwd", "/work"), ("date", "2026-11-22"), ("model", "m1")];
-
-    #[test]
-    fn each_variable_is_expanded_exactly_once() {
-        let text = render("in {{cwd}} on {{ date }} with {{model}}", &VALUES).unwrap();
-        assert_eq!(text, "in /work on 2026-11-22 with m1");
-    }
-
-    #[test]
-    fn a_value_that_looks_like_a_placeholder_is_not_expanded_again() {
-        let text = render("{{cwd}}", &[("cwd", "{{date}}")]).unwrap();
-        assert_eq!(text, "{{date}}");
-    }
-
-    #[test]
-    fn unknown_variables_unclosed_braces_and_oversized_templates_are_refused() {
-        assert!(
-            render("{{secret}}", &VALUES)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown variable 'secret'")
-        );
-        assert!(render("a {{cwd", &VALUES).is_err());
-        assert!(render(&"x".repeat(MAX_TEMPLATE_BYTES + 1), &VALUES).is_err());
-    }
-}

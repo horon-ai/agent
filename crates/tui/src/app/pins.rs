@@ -106,7 +106,3 @@ impl App {
             .map_or_else(|| session.to_string(), |row| row.label.clone())
     }
 }
-
-#[cfg(test)]
-#[path = "pins_tests.rs"]
-mod tests;

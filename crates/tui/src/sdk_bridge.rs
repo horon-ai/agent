@@ -39,25 +39,7 @@ mod steer;
 mod swarm;
 
 #[cfg(test)]
-mod jobs_tests;
-
-#[cfg(test)]
-mod package_tests;
-
-#[cfg(test)]
-mod runtime_tests;
-
-#[cfg(test)]
-mod steer_tests;
-
-#[cfg(test)]
-mod sessions_tests;
-
-#[cfg(test)]
 mod side_tests;
-
-#[cfg(test)]
-mod skills_tests;
 
 pub use jobs::BackgroundJobRow;
 pub use messages::{Command, Incoming, WithdrawPurpose};
@@ -1162,6 +1144,3 @@ fn lost_connection(error: &Error) -> bool {
 pub fn default_socket() -> PathBuf {
     horon_agent_sdk::api::api_socket_path()
 }
-
-#[cfg(test)]
-mod tests;

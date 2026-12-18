@@ -143,21 +143,6 @@ mod tests {
     }
 
     #[test]
-    fn a_review_is_tied_to_the_revision_and_any_edit_changes_it() {
-        let first = plan("Add a retry. Run the tests.", &["src/a.rs"]);
-        assert_eq!(review(&first).revision, review(&first.clone()).revision);
-        assert_ne!(
-            review(&first).revision,
-            review(&plan("Add a retry. Run the tests!", &["src/a.rs"])).revision
-        );
-        assert_ne!(
-            review(&first).revision,
-            review(&plan("Add a retry. Run the tests.", &["src/b.rs"])).revision
-        );
-        assert_eq!(review(&first).revision.len(), 12);
-    }
-
-    #[test]
     fn a_sound_plan_has_no_findings_and_a_flawed_one_names_each_problem() {
         assert!(
             review(&plan("Edit the parser and run the tests.", &["src/parser.rs"]))

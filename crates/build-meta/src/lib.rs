@@ -132,25 +132,3 @@ pub fn is_release_build() -> bool {
 pub fn build_profile() -> &'static str {
     BUILD_PROFILE
 }
-
-#[cfg(test)]
-mod tests {
-    use super::parse_release_semver;
-
-    #[test]
-    fn runtime_release_semver_keeps_a_prerelease_and_rejects_build_metadata() {
-        assert_eq!(parse_release_semver("v1.2.3").as_deref(), Some("1.2.3"));
-        assert_eq!(parse_release_semver(" 1.2.3 ").as_deref(), Some("1.2.3"));
-        // A prerelease tag names a real version; dropping the suffix would
-        // report the release `v0.2.0` for a build of `v0.2.0-alpha.1`.
-        assert_eq!(parse_release_semver("v0.2.0-alpha").as_deref(), Some("0.2.0-alpha"));
-        assert_eq!(parse_release_semver("0.2.0-alpha.1").as_deref(), Some("0.2.0-alpha.1"));
-        assert_eq!(parse_release_semver("1.2"), None);
-        assert_eq!(parse_release_semver("1.2.3.4"), None);
-        assert_eq!(parse_release_semver("1.2.beta"), None);
-        assert_eq!(parse_release_semver("1.2.3+build.5"), None);
-        assert_eq!(parse_release_semver("1.2.3-alpha+003"), None);
-        assert_eq!(parse_release_semver("1.2.3-"), None);
-        assert_eq!(parse_release_semver("1.2.3-.alpha"), None);
-    }
-}

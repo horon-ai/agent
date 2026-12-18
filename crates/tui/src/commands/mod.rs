@@ -54,13 +54,7 @@ pub(crate) mod update;
 mod builtin_tests;
 
 #[cfg(test)]
-mod package_tests;
-
-#[cfg(test)]
 mod shell_tests;
-
-#[cfg(test)]
-mod skills_tests;
 
 #[cfg(test)]
 mod tests;

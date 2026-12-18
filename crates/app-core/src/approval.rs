@@ -384,18 +384,6 @@ fn observe_audit(tool: &str, mode: ApprovalMode, reason: &str, tool_call_id: &st
 #[cfg(not(test))]
 fn observe_audit(_tool: &str, _mode: ApprovalMode, _reason: &str, _tool_call_id: &str) {}
 
-/// Audit records this process produced for `tool_call_id`.
-#[cfg(test)]
-pub(crate) fn audit_records_for(tool_call_id: &str) -> Vec<AuditRecord> {
-    AUDIT_SINK
-        .lock()
-        .expect("approval audit sink")
-        .iter()
-        .filter(|record| record.tool_call_id == tool_call_id)
-        .cloned()
-        .collect()
-}
-
 #[cfg(test)]
 #[path = "approval_tests.rs"]
 mod tests;

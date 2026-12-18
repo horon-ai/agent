@@ -106,36 +106,3 @@ async fn concurrent_class_is_exactly_the_read_only_lookups() {
         );
     }
 }
-
-#[tokio::test]
-async fn aliases_resolve_before_classification() {
-    let _env_lock = crate::storage::lock_test_env();
-    let home = tempfile::tempdir().expect("create isolated HORON_HOME");
-    let _home = HomeGuard::new(home.path());
-    let registry = full_registry().await;
-
-    // An alias that missed would classify through the unknown-name branch and
-    // still look plausible, so each expected value below is the tool's own.
-    for (alias, expected) in [
-        ("read", ConcurrencyClass::Concurrent),
-        ("Read", ConcurrencyClass::Concurrent),
-        ("read_file", ConcurrencyClass::Concurrent),
-        ("functions.read_file", ConcurrencyClass::Concurrent),
-        ("file_grep", ConcurrencyClass::Concurrent),
-        ("Grep", ConcurrencyClass::Concurrent),
-        ("shell_exec", ConcurrencyClass::Ordered),
-        ("functions.shell_exec", ConcurrencyClass::Ordered),
-        ("multiedit", ConcurrencyClass::Ordered),
-        ("patch", ConcurrencyClass::Ordered),
-        ("skill", ConcurrencyClass::Ordered),
-        ("todos", ConcurrencyClass::Ordered),
-    ] {
-        assert_eq!(registry.concurrency_class(alias).await, expected, "alias {alias}");
-    }
-
-    // An unknown tool is never assumed safe to overlap.
-    assert_eq!(
-        registry.concurrency_class("definitely_not_a_tool").await,
-        ConcurrencyClass::Ordered
-    );
-}

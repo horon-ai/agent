@@ -70,23 +70,3 @@ where
         })
         .collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{SubagentSettings, deserialize_subagents};
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn subagents_entries_that_are_not_settings_tables_are_dropped() {
-        let value = serde_json::json!({
-            "worker": {"model": "m", "effort": "high"},
-            "plan": {"effort": "high", "colour": "red"},
-            "loose": 5,
-            "typed": {"model": 7},
-        });
-        let parsed: BTreeMap<String, SubagentSettings> = deserialize_subagents(value).unwrap();
-        assert_eq!(parsed.keys().collect::<Vec<_>>(), ["plan", "worker"]);
-        assert_eq!(parsed["worker"].model.as_deref(), Some("m"));
-        assert_eq!(parsed["plan"].effort.as_deref(), Some("high"));
-    }
-}

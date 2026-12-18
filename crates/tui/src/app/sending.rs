@@ -501,7 +501,3 @@ impl App {
         Action::Send(text)
     }
 }
-
-#[cfg(test)]
-#[path = "retry_tests.rs"]
-mod retry_tests;

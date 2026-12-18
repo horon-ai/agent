@@ -166,14 +166,3 @@ pub fn has_pending_memory(session_id: &str) -> bool {
         .and_then(|guard| guard.as_ref().map(|outer| outer.contains_key(session_id)))
         .unwrap_or(false)
 }
-
-#[cfg(test)]
-pub(super) fn backdate_injected_memory_for_test(session_id: &str, id: &str, age: std::time::Duration) {
-    if let Ok(mut guard) = INJECTED_MEMORY_IDS.lock()
-        && let Some(outer) = guard.as_mut()
-        && let Some(set) = outer.get_mut(session_id)
-        && let Some(at) = set.get_mut(id)
-    {
-        *at = Instant::now() - age;
-    }
-}

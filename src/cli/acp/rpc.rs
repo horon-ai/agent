@@ -306,15 +306,6 @@ impl RpcPeer {
         self.outbound.take(&call.id);
     }
 
-    /// Send a request to the client and wait for its response. The waiter is
-    /// registered before the request is written, so a fast response cannot be
-    /// lost. On timeout the request is cancelled with `$/cancel_request`.
-    #[cfg(test)]
-    pub(super) async fn call_client(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError> {
-        self.finish_call_within(self.begin_call(), method, params, Some(timeout))
-            .await
-    }
-
     /// [`Self::finish_call`] with an optional deadline. On expiry the request
     /// is cancelled with `$/cancel_request` and answers -32800.
     pub(super) async fn finish_call_within(

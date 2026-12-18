@@ -22,8 +22,6 @@ use crate::tool::{Tool, ToolContext, ToolEffects, ToolOutput};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::{Value, json};
-#[cfg(test)]
-use std::collections::HashMap;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -302,55 +300,6 @@ pub(crate) fn is_advisor_session(session_id: &str) -> bool {
     advisor_sessions().contains(session_id)
 }
 
-#[cfg(test)]
-struct TestAdvisor {
-    sink: Arc<Sink>,
-    child_session_id: String,
-}
-
-#[cfg(test)]
-static TEST_ADVISORS: LazyLock<Mutex<HashMap<String, TestAdvisor>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
-#[cfg(test)]
-fn register_test_advisor(parent_session_id: &str, sink: Arc<Sink>, child_session_id: &str) {
-    TEST_ADVISORS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(
-            parent_session_id.to_string(),
-            TestAdvisor {
-                sink,
-                child_session_id: child_session_id.to_string(),
-            },
-        );
-}
-
-/// The notes the advisor has queued but the main agent has not drained yet.
-#[cfg(test)]
-pub(crate) fn test_pending_notes(parent_session_id: &str) -> Option<Vec<(Severity, String)>> {
-    let advisors = TEST_ADVISORS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let advisor = advisors.get(parent_session_id)?;
-    Some(
-        advisor
-            .sink
-            .guard()
-            .pending
-            .iter()
-            .map(|note| (note.severity, note.text.clone()))
-            .collect(),
-    )
-}
-
-/// The child session id the advisor runs in, for transcript assertions.
-#[cfg(test)]
-pub(crate) fn test_child_session_id(parent_session_id: &str) -> Option<String> {
-    TEST_ADVISORS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(parent_session_id)
-        .map(|advisor| advisor.child_session_id.clone())
-}
-
 /// The prompt the advisor session runs with, with its budget filled in.
 pub(crate) fn system_prompt(max_notes: u32) -> String {
     ADVISOR_SYSTEM_PROMPT.replace("{max}", &max_notes.to_string())
@@ -538,8 +487,6 @@ impl Agent {
         let disabled = Arc::new(AtomicBool::new(false));
         let parent_session_id = self.session.id.clone();
         advisor_sessions().insert(child_session_id.clone());
-        #[cfg(test)]
-        register_test_advisor(&parent_session_id, Arc::clone(&sink), &child_session_id);
 
         let worker_sink = Arc::clone(&sink);
         let worker_disabled = Arc::clone(&disabled);

@@ -131,13 +131,6 @@ fn worker(key: &Key) -> Option<&'static Worker> {
     slot(key).map(|index| &POOL[index])
 }
 
-/// Index of the worker that owns `key`, for tests that need two sessions on
-/// different workers (or on the same one).
-#[cfg(test)]
-pub(super) fn worker_index(key: &Key) -> usize {
-    slot(key).unwrap_or(0)
-}
-
 /// Queue `command` on the worker that owns `key` and hand back that worker's
 /// sender for the facade's later jobs.
 ///

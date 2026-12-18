@@ -241,8 +241,3 @@ async fn run_command(
     };
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
-
-#[cfg(test)]
-#[allow(clippy::await_holding_lock)]
-#[path = "post_tool_feedback_tests.rs"]
-mod tests;

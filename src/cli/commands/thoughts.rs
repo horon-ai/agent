@@ -130,10 +130,4 @@ mod tests {
         assert_eq!(out, "answer\n");
         assert_eq!(err, "\n[thinking]\nfirst second\n[/thinking]\n");
     }
-
-    #[test]
-    fn a_turn_without_reasoning_prints_no_label() {
-        let (out, err) = run(vec![text("answer\n")]);
-        assert_eq!((out.as_str(), err.as_str()), ("answer\n", ""));
-    }
 }

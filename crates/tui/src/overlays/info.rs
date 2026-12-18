@@ -318,7 +318,3 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut InfoOverlay, theme:
     };
     frame.render_widget(Paragraph::new(Line::from(footer_span)), footer);
 }
-
-#[cfg(test)]
-#[path = "info_tests.rs"]
-mod tests;

@@ -4,12 +4,6 @@ use horon_agent_tool_types::Language;
 use horon_agent_tool_types::i18n::{AgentTextKey, agent_text, format_incomplete_turn_stop};
 use std::panic::AssertUnwindSafe;
 
-/// Called only after automatic continuations have been exhausted.
-#[cfg(test)]
-pub(super) fn incomplete_turn_stop(stop_reason: Option<&str>) -> Option<ServerEvent> {
-    incomplete_turn_stop_for_lang(stop_reason, Language::En)
-}
-
 /// Localized variant of [`incomplete_turn_stop`] for the session's active language.
 pub(super) fn incomplete_turn_stop_for_lang(stop_reason: Option<&str>, lang: Language) -> Option<ServerEvent> {
     let reason = stop_reason?;

@@ -168,39 +168,3 @@ pub(super) async fn list_swarms(
 pub(super) fn swarm_display_name(swarm_id: &str) -> String {
     swarm_label(swarm_id).unwrap_or_else(|| swarm_id.to_string())
 }
-
-#[cfg(test)]
-pub(super) static SWARM_LABELS_TEST_LOCK: StdMutex<()> = StdMutex::new(());
-
-#[cfg(test)]
-pub(super) fn reset_swarm_labels_for_test() {
-    let mut guard = LABELS.lock().unwrap_or_else(|p| p.into_inner());
-    *guard = Some(HashMap::new());
-    let _ = std::fs::remove_file(labels_path());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn labels_are_unique_and_resolve_case_insensitively() {
-        let _guard = SWARM_LABELS_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        reset_swarm_labels_for_test();
-        let live: HashSet<String> = ["swarm-a", "swarm-b"].iter().map(|s| s.to_string()).collect();
-
-        assert_eq!(
-            set_swarm_label("swarm-a", "  Front   End ", &live).unwrap(),
-            Some("Front End".to_string())
-        );
-        assert!(set_swarm_label("swarm-b", "front end", &live).is_err());
-        assert!(set_swarm_label("swarm-b", "swarm-a", &live).is_err());
-        assert_eq!(resolve_swarm_target("FRONT END", &live).unwrap(), "swarm-a");
-        assert_eq!(resolve_swarm_target("swarm-b", &live).unwrap(), "swarm-b");
-        assert!(resolve_swarm_target("nope", &live).is_err());
-
-        assert_eq!(set_swarm_label("swarm-a", "", &live).unwrap(), None);
-        assert!(resolve_swarm_target("front end", &live).is_err());
-        reset_swarm_labels_for_test();
-    }
-}

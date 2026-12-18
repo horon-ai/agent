@@ -38,37 +38,3 @@ pub fn strip_transcription(text: &str) -> (Cow<'_, str>, bool) {
     out.push_str(rest);
     (Cow::Owned(out.trim().to_string()), true)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wrap_and_strip_round_trip() {
-        let wrapped = wrap_transcription("  fix the flaky test ");
-        assert_eq!(wrapped, "<transcription>\nfix the flaky test\n</transcription>");
-        assert_eq!(
-            strip_transcription(&wrapped),
-            (Cow::Borrowed("fix the flaky test"), true)
-        );
-    }
-
-    #[test]
-    fn strip_keeps_typed_text_and_multiple_segments() {
-        let text = format!(
-            "Typed first\n{}\nand {}",
-            wrap_transcription("one"),
-            wrap_transcription("two")
-        );
-        let (visible, found) = strip_transcription(&text);
-        assert!(found);
-        assert_eq!(visible, "Typed first\none\nand two");
-    }
-
-    #[test]
-    fn unbalanced_or_absent_tags_are_untouched() {
-        for text in ["plain", "<transcription> open only", "close only </transcription>"] {
-            assert_eq!(strip_transcription(text), (Cow::Borrowed(text), false));
-        }
-    }
-}

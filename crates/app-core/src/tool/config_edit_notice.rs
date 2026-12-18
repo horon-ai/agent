@@ -112,7 +112,3 @@ impl ConfigEditWatch {
         append_config_edit_notice(body, &path, &self.before, &after);
     }
 }
-
-#[cfg(test)]
-#[path = "config_edit_notice_tests.rs"]
-mod tests;

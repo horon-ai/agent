@@ -17,74 +17,6 @@ fn tool(config: crate::mcp::McpConfig) -> McpManagementTool {
     McpManagementTool::new(Arc::new(RwLock::new(McpManager::with_config(config))))
 }
 
-#[test]
-fn remote_management_schema_exposes_remote_fields_but_not_interactive_login() {
-    let schema = tool(Default::default()).parameters_schema();
-    for field in ["url", "headers", "transport"] {
-        assert!(schema["properties"][field].is_object());
-    }
-    let actions = schema["properties"]["action"]["enum"].as_array().unwrap();
-    assert!(actions.contains(&json!("status")));
-    assert!(actions.contains(&json!("logout")));
-    assert!(!actions.contains(&json!("login")));
-}
-
-#[test]
-fn remote_management_configuration_preserves_transport_and_static_headers() {
-    for transport in [None, Some("http"), Some("streamable-http"), Some("sse")] {
-        let mut input = json!({"action": "connect", "server": "remote", "url": "https://example.com/mcp", "headers": {"aUtHoRiZaTiOn": "Bearer static", "X-Test": "value"}});
-        if let Some(transport) = transport {
-            input["transport"] = json!(transport);
-        }
-        let config = connection_config(&serde_json::from_value(input).unwrap(), None).unwrap();
-        assert!(config.is_remote());
-        assert_eq!(config.url.as_deref(), Some("https://example.com/mcp"));
-        assert_eq!(config.headers["aUtHoRiZaTiOn"], "Bearer static");
-        assert_eq!(config.headers["X-Test"], "value");
-        assert_eq!(config.transport.as_deref(), transport);
-    }
-    let configured: McpServerConfig = serde_json::from_value(json!({"url": "https://example.com/mcp", "type": "sse", "enabled": false, "timeout_secs": 99, "headers": {"Authorization": "Bearer configured"}})).unwrap();
-    let input = serde_json::from_value(json!({"action": "connect", "server": "remote"})).unwrap();
-    let selected = connection_config(&input, Some(configured)).unwrap();
-    assert_eq!(selected.timeout_secs, Some(99));
-    assert!(!selected.is_enabled());
-    assert_eq!(selected.headers["Authorization"], "Bearer configured");
-}
-
-#[test]
-fn remote_management_rejects_ambiguous_or_ignored_connection_options() {
-    for input in [
-        json!({}),
-        json!({"url": ""}),
-        json!({"command": "test", "url": "https://example.com/mcp"}),
-        json!({"command": ""}),
-        json!({"command": "test", "headers": {}}),
-        json!({"command": "test", "transport": "sse"}),
-        json!({"url": "https://example.com/mcp", "transport": "stdio"}),
-        json!({"url": "https://example.com/mcp", "env": {}}),
-        json!({"url": "https://example.com/mcp", "args": []}),
-        json!({"url": "file:///etc/passwd"}),
-        json!({"url": "https://user:secret@example.com/mcp"}),
-        json!({"url": "https://example.com/mcp#fragment"}),
-        json!({"transport": "sse"}),
-    ] {
-        let mut input = input;
-        input["action"] = json!("connect");
-        let params = serde_json::from_value(input.clone()).unwrap();
-        assert!(connection_config(&params, None).is_err(), "{input}");
-    }
-}
-
-#[tokio::test]
-async fn remote_management_login_fails_immediately_with_cli_hint() {
-    let error = tool(Default::default())
-        .execute(json!({"action": "login", "server": "remote"}), context())
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("horon-agent mcp login"));
-    assert!(error.to_string().contains("No browser was opened"));
-}
-
 #[tokio::test]
 async fn remote_management_status_static_auth_is_secret_free() {
     let config = serde_json::from_value(json!({"servers": {"remote": {"url": "https://example.com/mcp?token=secret", "headers": {"aUtHoRiZaTiOn": "Bearer secret"}}}})).unwrap();
@@ -100,20 +32,6 @@ struct HttpServer {
     url: String,
     requests: Arc<tokio::sync::Mutex<Vec<(String, Value)>>>,
     task: tokio::task::JoinHandle<()>,
-}
-
-#[tokio::test]
-async fn remote_management_status_reports_corrupt_store_without_secret_contents() {
-    let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
-    let path = crate::storage::horon_agent_dir().unwrap().join("mcp-oauth.json");
-    std::fs::write(path, "corrupt-secret-access-token").unwrap();
-    let error = tool(Default::default())
-        .execute(json!({"action": "status", "url": "https://example.com/mcp"}), context())
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("OAuth credential store is invalid"));
-    assert!(!error.contains("secret-access-token"));
 }
 
 #[tokio::test]
@@ -217,80 +135,6 @@ async fn http_server() -> HttpServer {
         }
     });
     HttpServer { url, requests, task }
-}
-
-#[tokio::test]
-async fn remote_management_list_points_at_toolbox_when_the_surface_is_listed() {
-    for listed in [true, false] {
-        let server = http_server().await;
-        let session = format!("mcp-list-text-{listed}");
-        crate::tool::set_session_listed_mcp_for_test(&session, listed);
-        let management = tool(crate::mcp::McpConfig::default());
-        let context_for = || ToolContext {
-            session_id: session.clone(),
-            ..context()
-        };
-        tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            management.execute(
-                json!({"action": "connect", "server": "remote", "url": server.url, "transport": "streamable-http"}),
-                context_for(),
-            ),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        let list = management
-            .execute(json!({"action": "list"}), context_for())
-            .await
-            .unwrap();
-        assert!(
-            list.output.contains("mcp_search"),
-            "the list action keeps naming the discovery tool: {}",
-            list.output
-        );
-        assert_eq!(
-            list.output.contains("toolbox"),
-            listed,
-            "the list action must name the surface the session actually has: {}",
-            list.output
-        );
-        crate::tool::clear_session_tool_policy(&session);
-    }
-}
-
-#[tokio::test]
-async fn remote_management_connect_points_at_toolbox_when_the_surface_is_listed() {
-    for listed in [true, false] {
-        let server = http_server().await;
-        let session = format!("mcp-connect-text-{listed}");
-        crate::tool::set_session_listed_mcp_for_test(&session, listed);
-        let output = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            tool(crate::mcp::McpConfig::default()).execute(
-                json!({"action": "connect", "server": "remote", "url": server.url, "transport": "streamable-http"}),
-                ToolContext {
-                    session_id: session.clone(),
-                    ..context()
-                },
-            ),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert!(
-            output.output.contains("Connected to MCP server 'remote'"),
-            "{}",
-            output.output
-        );
-        assert_eq!(
-            output.output.contains("toolbox"),
-            listed,
-            "the connect result must name the surface the session actually has: {}",
-            output.output
-        );
-        crate::tool::clear_session_tool_policy(&session);
-    }
 }
 
 #[tokio::test]

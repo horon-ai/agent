@@ -628,7 +628,3 @@ pub(crate) fn push_numbered_line(out: &mut String, line_no: usize, line: &str, h
     }
     false
 }
-
-#[cfg(test)]
-#[path = "read_selector_tests.rs"]
-mod tests;

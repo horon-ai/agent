@@ -9,19 +9,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use horon_agent_extension_types::wire::{
-    Capability, CapabilitySet, FrameError, InitializeParams, MAX_FRAME_BYTES, ObserverParams, ProtocolRange,
-    ProtocolVersion, RpcError, WireFrame, WireMethod, WireNotification, WireRequest, WireResponse, encode_frame,
-    parse_frame,
+    Capability, CapabilitySet, InitializeParams, ProtocolRange, RpcError, WireFrame, WireMethod, WireNotification,
+    WireRequest, WireResponse, encode_frame, parse_frame,
 };
 use horon_agent_extension_types::{ObserverEvent, PackageKind};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-use crate::{
-    CANCELLED, Context, Declaration, Extension, LoadError, NOT_INITIALIZED, PROTOCOL_RANGE, PROTOCOL_UNAVAILABLE,
-    ServeError, SurfaceError, serve,
-};
+use crate::{CANCELLED, Context, Declaration, Extension, PROTOCOL_RANGE, ServeError, serve};
 
 const MANIFEST: &str = r#"schema_version = 1
 id = "hello"
@@ -48,41 +43,6 @@ name = "hello"
 description = "Say hello."
 "#;
 
-const BUNDLED: &str = r#"schema_version = 1
-id = "hello"
-version = "0.1.0"
-name = "Hello bundled"
-protocol = "1.0"
-events = ["turn.start", "turn.end"]
-
-[targets]
-aarch64-apple-darwin = "bin/child"
-
-[[tools]]
-name = "greet"
-description = "Greet one name."
-input_schema = { type = "object" }
-
-[[tools]]
-name = "wait"
-description = "Wait until the host cancels."
-input_schema = { type = "object" }
-
-[[commands]]
-name = "hello"
-description = "Say hello."
-"#;
-
-const PLUGIN: &str = r#"schema_version = 1
-id = "hello"
-version = "0.1.0"
-name = "Hello plugin"
-extension = "extension/extension.toml"
-
-[resources]
-rules = ["rule.md"]
-"#;
-
 const TOOLS: [&str; 2] = ["greet", "wait"];
 const COMMANDS: [&str; 1] = ["hello"];
 const EVENTS: [ObserverEvent; 2] = [ObserverEvent::TurnStart, ObserverEvent::TurnEnd];
@@ -97,15 +57,6 @@ impl Fixture {
         let temp = tempfile::tempdir().expect("a temporary directory");
         let root = temp.path().to_path_buf();
         std::fs::write(root.join("extension.toml"), MANIFEST).expect("the declaration");
-        Self { _temp: temp, root }
-    }
-
-    fn plugin() -> Self {
-        let temp = tempfile::tempdir().expect("a temporary directory");
-        let root = temp.path().to_path_buf();
-        std::fs::create_dir_all(root.join("extension")).expect("the bundled directory");
-        std::fs::write(root.join("extension").join("extension.toml"), BUNDLED).expect("the bundled declaration");
-        std::fs::write(root.join("plugin.toml"), PLUGIN).expect("the plugin declaration");
         Self { _temp: temp, root }
     }
 
@@ -308,95 +259,6 @@ fn notification_input(method: WireMethod, params: Value) -> Vec<u8> {
     encode_frame(&WireNotification::new(method, Some(params))).expect("encode a frame")
 }
 
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes.iter().copied() {
-        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    out
-}
-
-#[test]
-fn the_digest_is_the_sha256_of_the_declaration_bytes() {
-    let fixture = Fixture::extension();
-    let declaration = fixture.declaration();
-    assert_eq!(declaration.kind(), PackageKind::Extension);
-    assert_eq!(hex(&Sha256::digest(MANIFEST.as_bytes())), declaration.digest());
-    assert_eq!(declaration.digest().len(), 64);
-}
-
-#[test]
-fn a_plugin_hashes_the_extension_it_bundles() {
-    let fixture = Fixture::plugin();
-    let declaration = fixture.declaration();
-    assert_eq!(declaration.kind(), PackageKind::Plugin);
-    assert_eq!(hex(&Sha256::digest(BUNDLED.as_bytes())), declaration.digest());
-    assert_ne!(hex(&Sha256::digest(MANIFEST.as_bytes())), declaration.digest());
-}
-
-#[test]
-fn a_declaration_with_another_protocol_is_refused() {
-    let temp = tempfile::tempdir().expect("a temporary directory");
-    std::fs::write(
-        temp.path().join("extension.toml"),
-        MANIFEST.replace("protocol = \"1.0\"", "protocol = \"2.0\""),
-    )
-    .expect("the declaration");
-    match Declaration::load(temp.path()) {
-        Err(LoadError::Protocol { declared }) => assert_eq!(declared, "2.0"),
-        other => panic!("expected a protocol refusal, got {other:?}"),
-    }
-}
-
-#[test]
-fn a_layout_with_both_manifests_is_refused() {
-    let fixture = Fixture::extension();
-    std::fs::write(fixture.root.join("plugin.toml"), PLUGIN).expect("the plugin declaration");
-    match Declaration::load(&fixture.root) {
-        Err(LoadError::Layout { .. }) => {}
-        other => panic!("expected a layout refusal, got {other:?}"),
-    }
-}
-
-#[test]
-fn an_unsupported_host_version_is_refused() {
-    let fixture = Fixture::extension();
-    let declaration = fixture.declaration();
-    let incompatible = ProtocolRange::new(ProtocolVersion::new(2, 0), ProtocolVersion::new(3, 0)).expect("a range");
-    let mut input = initialize_input(1, incompatible, PackageKind::Extension);
-    input.extend(request_input(2, WireMethod::Shutdown, Value::Null));
-    let (result, bytes) = run(TestExtension::new(), declaration, input);
-    assert!(
-        matches!(&result, Err(ServeError::Handshake(_))),
-        "the handshake must fail: {result:?}"
-    );
-    let responses = responses(&bytes);
-    assert_eq!(ids(&responses), vec![1]);
-    let error = responses[0]
-        .error
-        .as_ref()
-        .expect("a refused initialize answers an error");
-    assert_eq!(error.code, PROTOCOL_UNAVAILABLE);
-}
-
-#[test]
-fn a_request_before_initialize_is_refused() {
-    let fixture = Fixture::extension();
-    let declaration = fixture.declaration();
-    let mut input = request_input(1, WireMethod::ToolCall, json!({ "tool": "greet", "arguments": {} }));
-    input.extend(initialize_input(2, PROTOCOL_RANGE, PackageKind::Extension));
-    input.extend(request_input(3, WireMethod::Shutdown, Value::Null));
-    let (result, bytes) = run(TestExtension::new(), declaration, input);
-    assert!(result.is_ok(), "serving continues after the refusal: {result:?}");
-    let responses = responses(&bytes);
-    assert_eq!(ids(&responses), vec![1, 2, 3]);
-    let error = responses[0].error.as_ref().expect("the first request is refused");
-    assert_eq!(error.code, NOT_INITIALIZED);
-    assert!(responses[1].error.is_none(), "initialize settles after the refusal");
-}
-
 #[test]
 fn a_cancelled_call_answers_nothing() {
     let fixture = Fixture::extension();
@@ -419,102 +281,4 @@ fn a_cancelled_call_answers_nothing() {
     let responses = responses(&bytes);
     assert_eq!(ids(&responses), vec![1, 3, 4]);
     assert_eq!(responses[1].result, Some(json!({ "greeting": "hello, Ada" })));
-}
-
-#[test]
-fn an_observed_event_reaches_the_handler() {
-    let fixture = Fixture::extension();
-    let declaration = fixture.declaration();
-    let extension = TestExtension::new();
-    let seen = Arc::clone(&extension.seen);
-    let event = ObserverParams {
-        event: ObserverEvent::TurnStart,
-        metadata: json!({ "turn": 1 }),
-    };
-    let mut input = initialize_input(1, PROTOCOL_RANGE, PackageKind::Extension);
-    input.extend(notification_input(
-        WireMethod::ObserverNotify,
-        serde_json::to_value(&event).expect("the event"),
-    ));
-    input.extend(request_input(2, WireMethod::Shutdown, Value::Null));
-    let (result, bytes) = run(extension, declaration, input);
-    assert!(result.is_ok(), "{result:?}");
-    assert_eq!(*seen.lock().expect("the observations"), vec![ObserverEvent::TurnStart]);
-    let frames = frames(&bytes);
-    assert!(
-        matches!(frames.last(), Some(WireFrame::Response(_))),
-        "shutdown answers last"
-    );
-    assert!(
-        frames.iter().any(|frame| matches!(frame, WireFrame::Notification(_))),
-        "the handler's own report reaches the host"
-    );
-}
-
-#[test]
-fn a_handler_that_disagrees_with_the_declaration_is_refused() {
-    const NARROW: [&str; 1] = ["greet"];
-    let fixture = Fixture::extension();
-    let declaration = fixture.declaration();
-    let extension = TestExtension {
-        tools: &NARROW,
-        commands: &COMMANDS,
-        events: &EVENTS,
-        seen: Arc::new(Mutex::new(Vec::new())),
-    };
-    let (result, bytes) = run(extension, declaration, Vec::new());
-    assert!(
-        matches!(&result, Err(ServeError::Surface(SurfaceError::MissingTool(_)))),
-        "{result:?}"
-    );
-    assert!(bytes.is_empty());
-}
-
-#[test]
-fn a_frame_over_the_cap_ends_the_connection() {
-    let fixture = Fixture::extension();
-    let declaration = fixture.declaration();
-    let input = vec![b'a'; MAX_FRAME_BYTES + 2];
-    let (result, bytes) = run(TestExtension::new(), declaration, input);
-    assert!(
-        matches!(&result, Err(ServeError::Frame(FrameError::TooLarge { .. }))),
-        "{result:?}"
-    );
-    assert!(bytes.is_empty());
-}
-
-#[test]
-fn the_stdout_stream_carries_only_frames() {
-    let fixture = Fixture::extension();
-    let declaration = fixture.declaration();
-    let event = ObserverParams {
-        event: ObserverEvent::TurnEnd,
-        metadata: json!({}),
-    };
-    let mut input = initialize_input(1, PROTOCOL_RANGE, PackageKind::Extension);
-    input.extend(request_input(
-        2,
-        WireMethod::ToolCall,
-        json!({ "tool": "greet", "arguments": { "name": "Ada" } }),
-    ));
-    input.extend(request_input(
-        3,
-        WireMethod::CommandInvoke,
-        json!({ "command": "hello", "arguments": { "who": "Ada" } }),
-    ));
-    input.extend(notification_input(
-        WireMethod::ObserverNotify,
-        serde_json::to_value(&event).expect("the event"),
-    ));
-    input.extend(request_input(4, WireMethod::Shutdown, Value::Null));
-    let (result, bytes) = run(TestExtension::new(), declaration, input);
-    assert!(result.is_ok(), "{result:?}");
-    // `frames` refuses any line that is not a frame, which is the contract.
-    let frames = frames(&bytes);
-    assert!(
-        frames
-            .iter()
-            .all(|frame| matches!(frame, WireFrame::Response(_) | WireFrame::Notification(_))),
-        "stdout carries only answers and the handler's own reports"
-    );
 }

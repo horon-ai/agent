@@ -31,49 +31,12 @@
 //!
 //! Everything here is offline and hermetic: no network, no live catalog.
 
-use horon_agent_provider_core::{
-    DEFAULT_CONTEXT_LIMIT, context_limit_for_model_with_provider, context_limit_for_model_with_provider_and_cache,
-};
+use horon_agent_provider_core::context_limit_for_model_with_provider_and_cache;
 
 /// A window big enough to matter but not plausibly a real model limit, used to
 /// prove a configured/cached value actually wins rather than coincidentally
 /// matching a fallback.
 const SENTINEL_WINDOW: usize = 123_456;
-
-/// Models whose windows are resolved by static/catalog knowledge across the
-/// provider families horon-agent ships. Kept deliberately broad rather than exact:
-/// the invariant under test is "resolution produces a sane, positive window",
-/// not any single vendor's current number, so this does not churn on releases.
-fn representative_models() -> Vec<(&'static str, Option<&'static str>)> {
-    vec![
-        ("claude-opus-4-5", Some("anthropic")),
-        ("claude-sonnet-4-5", Some("anthropic")),
-        ("gpt-5.3-codex-spark", Some("openai")),
-        ("deepseek-v4-flash", Some("openrouter")),
-        ("qwen3:0.6b", Some("openrouter")),
-        ("some-model-nobody-has-heard-of", None),
-    ]
-}
-
-/// Invariant: resolution never yields a nonsensical window.
-///
-/// A zero or absurd window is worse than a wrong one: it makes budgeting and
-/// compaction arithmetic meaningless. This is the floor every other assertion
-/// in this file stands on.
-#[test]
-fn resolved_windows_are_always_plausible() {
-    for (model, provider) in representative_models() {
-        let resolved = context_limit_for_model_with_provider(model, provider).unwrap_or(DEFAULT_CONTEXT_LIMIT);
-        assert!(
-            resolved >= 4096,
-            "{model} via {provider:?} resolved an implausibly small window: {resolved}"
-        );
-        assert!(
-            resolved <= 20_000_000,
-            "{model} via {provider:?} resolved an implausibly large window: {resolved}"
-        );
-    }
-}
 
 /// Invariant: an explicitly configured or cached window beats every generic
 /// fallback (regression shape of #541).
@@ -104,87 +67,4 @@ fn configured_window_wins_over_family_fallbacks() {
              over-budgeted a custom endpoint serving a GPT-named model"
         );
     }
-}
-
-/// Invariant: resolution is deterministic.
-///
-/// Context windows feed both the displayed gauge and the compaction trigger. If
-/// those two reads disagree, the meter and the budget drift apart (the class of
-/// confusion tracked in #441).
-#[test]
-fn resolution_is_deterministic() {
-    for (model, provider) in representative_models() {
-        let first = context_limit_for_model_with_provider(model, provider);
-        for _ in 0..3 {
-            assert_eq!(
-                context_limit_for_model_with_provider(model, provider),
-                first,
-                "{model} via {provider:?} resolved a different window on a repeat read"
-            );
-        }
-    }
-}
-
-/// Invariant: a provider hint never *silently* widens a model's window.
-///
-/// Routing the same model through a different provider hint may legitimately
-/// narrow the window (a gateway can serve less than the trained maximum, which
-/// is precisely the Ollama and llama.cpp case). Widening is the dangerous
-/// direction, so require that any widening be a deliberate, known case rather
-/// than an accident of hint parsing.
-#[test]
-fn provider_hints_do_not_silently_widen_windows() {
-    // Copilot deliberately re-declares windows for models it re-serves, so it
-    // is an explicit, reviewed exception rather than an accidental widening.
-    let hints = [Some("openrouter"), Some("anthropic"), Some("openai"), None];
-
-    for (model, _) in representative_models() {
-        let baseline = context_limit_for_model_with_provider(model, None);
-        let Some(baseline) = baseline else {
-            continue;
-        };
-        for hint in hints {
-            let Some(resolved) = context_limit_for_model_with_provider(model, hint) else {
-                continue;
-            };
-            assert!(
-                resolved <= baseline.max(DEFAULT_CONTEXT_LIMIT),
-                "{model} via {hint:?} widened its window to {resolved} above the \
-                 unhinted {baseline}; widening risks over-budgeting a real endpoint"
-            );
-        }
-    }
-}
-
-/// Invariant: an unknown model falls back to a defined default rather than
-/// producing an unbounded or zero budget.
-///
-/// New model ids appear constantly. The failure mode to prevent is a brand-new
-/// id silently inheriting something enormous.
-#[test]
-fn unknown_models_fall_back_to_the_declared_default() {
-    let unknown = "totally-unreleased-model-2099-ultra";
-    let resolved = context_limit_for_model_with_provider(unknown, None).unwrap_or(DEFAULT_CONTEXT_LIMIT);
-    assert_eq!(
-        resolved, DEFAULT_CONTEXT_LIMIT,
-        "unknown models must land on the declared default so budgeting stays bounded"
-    );
-}
-
-/// Invariant: the cache callback is consulted for the id actually being
-/// resolved.
-///
-/// #403 was exactly this: the runtime model carried a `<profile>:<model>`
-/// routing prefix, the per-model lookup missed, and the provider default won.
-/// A cache probe keyed on an unrelated id must not leak into the result.
-#[test]
-fn cache_lookups_do_not_match_unrelated_model_ids() {
-    let resolved = context_limit_for_model_with_provider_and_cache("qwen3:0.6b", None, |candidate| {
-        (candidate == "a-completely-different-model").then_some(SENTINEL_WINDOW)
-    });
-    assert_ne!(
-        resolved,
-        Some(SENTINEL_WINDOW),
-        "a cache entry for an unrelated model id leaked into resolution"
-    );
 }

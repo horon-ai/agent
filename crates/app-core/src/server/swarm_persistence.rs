@@ -581,13 +581,6 @@ pub(super) fn persist_swarm_state(
     }
 }
 
-#[cfg(test)]
-pub(super) fn remove_swarm_state(swarm_id: &str) {
-    let file_lock = swarm_file_lock(swarm_id);
-    let _guard = file_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _ = remove_snapshot_files(swarm_id);
-}
-
 pub(super) fn remove_swarm_state_if_version(swarm_id: &str, expected: &SwarmStateFileVersion) -> bool {
     let file_lock = swarm_file_lock(swarm_id);
     let _guard = file_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

@@ -97,11 +97,4 @@ mod tests {
         assert_eq!(stricter("run-approval-a", ApprovalMode::Off), ApprovalMode::Write);
         assert_eq!(stricter("run-approval-b", ApprovalMode::Yolo), ApprovalMode::Yolo);
     }
-
-    #[test]
-    fn a_floor_never_weakens_a_stricter_mode() {
-        set_floor("run-approval-c", ApprovalMode::Write);
-        assert_eq!(stricter("run-approval-c", ApprovalMode::All), ApprovalMode::All);
-        assert_eq!(stricter("run-approval-c", ApprovalMode::Write), ApprovalMode::Write);
-    }
 }

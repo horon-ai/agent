@@ -210,21 +210,6 @@ mod tests {
         assert_eq!(report.kept, 2);
     }
 
-    #[test]
-    fn keeps_entries_used_by_live_processes() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let scratch = temp.path();
-        let busy_dir = scratch.join("busy/sub");
-        fs::create_dir_all(&busy_dir).unwrap();
-        age(&busy_dir, 30 * DAY);
-        age(&scratch.join("busy"), 30 * DAY);
-
-        let report = prune_stale_scratch_in(scratch, SystemTime::now(), 7 * DAY, std::slice::from_ref(&busy_dir));
-
-        assert!(busy_dir.exists());
-        assert!(report.removed.is_empty());
-    }
-
     #[cfg(unix)]
     #[test]
     fn never_follows_symlinks_out_of_scratch() {

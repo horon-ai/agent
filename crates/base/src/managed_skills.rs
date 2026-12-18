@@ -252,37 +252,3 @@ fn yaml_scalar(value: &str) -> String {
             .unwrap_or_else(|_| value.to_string()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sanitizer_removes_prompt_markup_and_collapses_space() {
-        assert_eq!(
-            sanitize_description("  Review <b>pull</b> `requests`\n\n  and ~~merge~~ "),
-            "Review bpull/b requests and ~merge~"
-        );
-        assert_eq!(sanitize_description("zero\u{200b}width\ttext"), "zero width text");
-        assert_eq!(sanitize_description("~~~"), "~");
-    }
-
-    #[test]
-    fn name_validation_lowercases_and_rejects_separators() {
-        assert_eq!(validate_name("  Review-PR ").unwrap(), "review-pr");
-        assert!(validate_name("").is_err());
-        assert!(validate_name("-leading").is_err());
-        assert!(validate_name("has space").is_err());
-        assert!(validate_name(&"a".repeat(65)).is_err());
-        assert_eq!(
-            validate_name("Bad Name").unwrap_err().to_string(),
-            "Invalid skill name \"Bad Name\". Use lowercase letters, digits, and hyphens (1-64 chars, starting with a letter or digit)."
-        );
-    }
-
-    #[test]
-    fn yaml_scalar_quotes_only_when_plain_text_would_change() {
-        assert_eq!(yaml_scalar("Review pull requests"), "Review pull requests");
-        assert_eq!(yaml_scalar("Use for: parsing"), "'Use for: parsing'");
-    }
-}

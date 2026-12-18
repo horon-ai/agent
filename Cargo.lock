@@ -2267,7 +2267,6 @@ dependencies = [
  "horon-agent-provider-core",
  "horon-agent-session-types",
  "horon-agent-tool-types",
- "rand 0.9.3",
  "serde",
  "serde_json",
 ]

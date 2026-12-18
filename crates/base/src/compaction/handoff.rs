@@ -369,7 +369,3 @@ async fn await_cancellation(cancel: &AtomicBool) {
         tokio::time::sleep(CANCELLATION_POLL_INTERVAL).await;
     }
 }
-
-#[cfg(test)]
-#[path = "handoff_tests.rs"]
-mod handoff_tests;

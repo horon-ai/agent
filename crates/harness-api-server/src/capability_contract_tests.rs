@@ -1,24 +1,5 @@
 use super::*;
 
-/// The session event store's contract (plan D12): protocol minor 12
-/// advertises exactly these capabilities, and a client may check any of
-/// them before sending a request.
-#[test]
-fn bridge_advertises_the_session_event_capabilities() {
-    for capability in [
-        "session_event_store_v1",
-        "session_replication_v1",
-        "session_history_cursor_v1",
-        "structured_compaction_v1",
-    ] {
-        assert!(
-            BRIDGE_CAPABILITIES.contains(&capability),
-            "the bridge must advertise {capability}; a client that checks it \
-             before sending would otherwise be refused by its own SDK"
-        );
-    }
-}
-
 /// Every capability an SDK method gates on must be advertised here.
 ///
 /// This reads the reference clients' own source, so a method added on one

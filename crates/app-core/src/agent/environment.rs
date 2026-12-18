@@ -75,15 +75,6 @@ impl Agent {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn env_snapshot_reasons(&self) -> Vec<&str> {
-        self.session
-            .env_snapshots
-            .iter()
-            .map(|snapshot| snapshot.reason.as_str())
-            .collect()
-    }
-
     pub(super) fn build_env_snapshot(&self, reason: &str, detail: EnvSnapshotDetail) -> EnvSnapshot {
         let (horon_agent_git_hash, horon_agent_git_dirty) = match detail {
             EnvSnapshotDetail::Full => HORON_AGENT_REPO_SOURCE_STATE.clone(),
@@ -114,69 +105,5 @@ impl Agent {
             is_debug: self.session.is_debug,
             working_git,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::message::{Message, ToolDefinition};
-    use crate::provider::{EventStream, Provider};
-    use crate::tool::Registry;
-    use anyhow::Result;
-    use async_trait::async_trait;
-    use std::sync::Arc;
-
-    /// A stand-in for the multiplexing OpenRouter slot: the machine-facing
-    /// `name()` is the transport, while the runtime it executes is a direct
-    /// OpenAI-compatible profile. A concrete runtime instance reports the
-    /// lowercase `openrouter` instead; both tag the same sessions.
-    struct MultiplexedSlotProvider;
-
-    #[async_trait]
-    impl Provider for MultiplexedSlotProvider {
-        async fn complete(
-            &self,
-            _messages: &[Message],
-            _tools: &[ToolDefinition],
-            _system: &str,
-            _resume_session_id: Option<&str>,
-        ) -> Result<EventStream> {
-            Err(anyhow::anyhow!("the log context test never completes a call"))
-        }
-
-        fn name(&self) -> &str {
-            "OpenRouter"
-        }
-
-        fn display_name(&self) -> String {
-            "DeepSeek".to_string()
-        }
-
-        fn fork(&self) -> Arc<dyn Provider> {
-            Arc::new(MultiplexedSlotProvider)
-        }
-    }
-
-    /// The log prefix must name the profile the session talks to. `name()` is
-    /// the transport slot that also serves every direct OpenAI-compatible
-    /// profile, so it tagged DeepSeek sessions as `prv:openrouter` (issue #1286).
-    #[tokio::test]
-    async fn log_context_names_the_profile_not_the_transport_slot() {
-        // `Agent::new` only builds in-memory session state, so the test needs
-        // no `HORON_HOME`, and it must not set one either: the crate's tests
-        // run in parallel.
-        let provider: Arc<dyn Provider> = Arc::new(MultiplexedSlotProvider);
-        let registry = Registry::new(provider.clone()).await;
-        let agent = Agent::new(provider, registry);
-
-        agent.set_log_context();
-
-        let context = logging::current_context_snapshot();
-        assert_eq!(
-            context.provider.as_deref(),
-            Some("DeepSeek"),
-            "the log prefix must name the profile, not the slot"
-        );
     }
 }

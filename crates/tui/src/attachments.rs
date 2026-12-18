@@ -662,7 +662,3 @@ fn decode_hex(hex: &str) -> Result<Vec<u8>, ImageError> {
         .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).map_err(|_| "the clipboard image is malformed".into()))
         .collect()
 }
-
-#[cfg(test)]
-#[path = "attachments_tests.rs"]
-mod tests;

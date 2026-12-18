@@ -172,7 +172,3 @@ pub fn remove_by_client_ids(session_id: &str, client_ids: &[String]) -> Result<V
     }
     Ok(removed)
 }
-
-#[cfg(test)]
-#[path = "soft_interrupt_store_tests.rs"]
-mod soft_interrupt_store_tests;

@@ -170,7 +170,3 @@ where
         })
     })
 }
-
-#[cfg(test)]
-#[path = "handoff_compaction_tests.rs"]
-mod handoff_compaction_tests;

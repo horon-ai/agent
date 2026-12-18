@@ -103,14 +103,6 @@ fn dispatch_decision_notification(decision: &Decision) {
     }
 }
 
-#[cfg(test)]
-fn reset_decision_notifiers_for_tests() {
-    DECISION_NOTIFIERS
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
-}
-
 // ---------------------------------------------------------------------------
 // Action classification
 // ---------------------------------------------------------------------------

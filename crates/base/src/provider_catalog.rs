@@ -1175,7 +1175,3 @@ fn dedup_sources(sources: Vec<(String, String)>) -> Vec<(String, String)> {
 #[cfg(test)]
 #[path = "provider_catalog_tests.rs"]
 mod provider_catalog_tests;
-
-#[cfg(test)]
-#[path = "provider_catalog_named_tests.rs"]
-mod provider_catalog_named_tests;

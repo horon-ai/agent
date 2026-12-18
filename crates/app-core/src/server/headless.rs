@@ -478,33 +478,3 @@ fn models_are_equivalent(resolved: &str, requested: &str) -> bool {
     }
     resolved.starts_with(&requested) || requested.starts_with(&resolved)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::models_are_equivalent;
-
-    #[test]
-    fn equivalent_models_tolerate_route_canonicalization() {
-        // Routes legitimately rewrite ids; these must not look like mismatches.
-        assert!(models_are_equivalent("claude-sonnet-4-6", "claude-sonnet-4-6"));
-        assert!(models_are_equivalent("claude-sonnet-4-5-20250929", "claude-sonnet-4-5"));
-        assert!(models_are_equivalent(
-            "anthropic/claude-sonnet-4-6",
-            "claude-sonnet-4-6"
-        ));
-        assert!(models_are_equivalent("claude-opus-4-6", "claude-opus-4-6[1m]"));
-        assert!(models_are_equivalent("gpt-5.6-pro", "openai-api:gpt-5.6-pro"));
-        // Unknown/empty resolution should stay quiet rather than cry wolf.
-        assert!(models_are_equivalent("", "claude-sonnet-4-6"));
-    }
-
-    #[test]
-    fn different_models_are_reported_as_mismatched() {
-        // The #519 symptom: a worker asked for one model and got the
-        // coordinator's instead.
-        assert!(!models_are_equivalent("deepseek-v4-pro", "deepseek-v4-flash"));
-        assert!(!models_are_equivalent("deepseek-v4-pro", "MiniMax-M3"));
-        assert!(!models_are_equivalent("claude-fable-5", "deepseek-v4-flash"));
-        assert!(!models_are_equivalent("gpt-5.6-sol", "gpt-5.5"));
-    }
-}

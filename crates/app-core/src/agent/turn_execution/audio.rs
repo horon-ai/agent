@@ -35,7 +35,3 @@ pub(in crate::agent) fn attachment_blocks(attachments: Vec<(String, String)>) ->
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "audio_tests.rs"]
-mod audio_tests;

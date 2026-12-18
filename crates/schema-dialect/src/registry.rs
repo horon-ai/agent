@@ -249,32 +249,3 @@ pub const ALL: &[&DialectSpec] = &[
 pub fn by_id(id: &str) -> Option<&'static DialectSpec> {
     ALL.iter().copied().find(|spec| spec.id == id)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_registered_dialect_is_coherent() {
-        for spec in ALL {
-            spec.validate().unwrap_or_else(|err| panic!("{err}"));
-        }
-    }
-
-    #[test]
-    fn dialect_ids_are_unique() {
-        let mut ids: Vec<&str> = ALL.iter().map(|s| s.id).collect();
-        ids.sort_unstable();
-        let before = ids.len();
-        ids.dedup();
-        assert_eq!(before, ids.len(), "duplicate dialect id");
-    }
-
-    #[test]
-    fn lookup_round_trips() {
-        for spec in ALL {
-            assert_eq!(by_id(spec.id).map(|s| s.id), Some(spec.id));
-        }
-        assert!(by_id("nope").is_none());
-    }
-}

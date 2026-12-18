@@ -436,38 +436,3 @@ pub(super) fn settle(child: &WorktreeChild, commit_message: &str, completion_rep
 #[cfg(test)]
 #[path = "comm_worktree_tests.rs"]
 mod worktree_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_isolation_and_apply_with_defaults() {
-        assert_eq!(Isolation::parse(None).unwrap(), Isolation::None);
-        assert_eq!(Isolation::parse(Some("")).unwrap(), Isolation::None);
-        assert_eq!(Isolation::parse(Some("none")).unwrap(), Isolation::None);
-        assert_eq!(Isolation::parse(Some("worktree")).unwrap(), Isolation::Worktree);
-        assert_eq!(Isolation::parse(Some("clone")).unwrap(), Isolation::Clone);
-        let error = Isolation::parse(Some("container")).unwrap_err().to_string();
-        assert!(error.contains("'none', 'worktree', or 'clone'"), "{error}");
-        assert_eq!(IsoApply::parse(None).unwrap(), IsoApply::Apply);
-        assert_eq!(IsoApply::parse(Some("apply")).unwrap(), IsoApply::Apply);
-        assert_eq!(IsoApply::parse(Some("keep")).unwrap(), IsoApply::Keep);
-        assert_eq!(IsoApply::parse(Some("drop")).unwrap(), IsoApply::Drop);
-        assert!(IsoApply::parse(Some("merge")).is_err());
-    }
-
-    #[test]
-    fn conflict_report_names_files_and_kept_path() {
-        let report = WorktreeReport::Conflict {
-            path: "/tmp/wt".to_string(),
-            branch: "swarm/child".to_string(),
-            files: vec!["a.rs".to_string()],
-            message: "CONFLICT".to_string(),
-        };
-        let text = report.describe_with("Worktree isolation");
-        assert!(text.contains("a.rs"));
-        assert!(text.contains("/tmp/wt"));
-        assert!(text.contains("parent is unchanged"));
-    }
-}

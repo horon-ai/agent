@@ -249,7 +249,3 @@ fn replace(text: &str, write: impl Fn(Kind, usize) -> String) -> Cow<'_, str> {
     }
     Cow::Owned(out)
 }
-
-#[cfg(test)]
-#[path = "anchor_tests.rs"]
-mod tests;

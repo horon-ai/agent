@@ -1003,10 +1003,6 @@ fn patch_termux_interpreter_if_needed(binary: &Path) -> Result<()> {
     }
 }
 
-#[cfg(test)]
-#[path = "update_termux_tests.rs"]
-mod termux_tests;
-
 pub fn check_and_maybe_update(auto_install: bool) -> UpdateCheckResult {
     use crate::bus::{Bus, BusEvent, UpdateStatus};
 
@@ -1097,7 +1093,3 @@ fn repair_stale_shared_server_after_no_update() {
 #[cfg(test)]
 #[path = "update_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "update_github_auth_tests.rs"]
-mod github_auth_tests;

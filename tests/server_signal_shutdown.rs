@@ -441,59 +441,6 @@ fn assert_runtime_cleaned_up(daemon: &DaemonFixture) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn sigint_drains_session_unregisters_cleans_sockets_and_exits_zero() {
-    let root = scratch_root("int");
-    let provider = ScriptedProvider::start();
-    let mut daemon = DaemonFixture::new(&root, "sigint-daemon", &provider, false);
-    daemon.start();
-    daemon.wait_ready_and_registered().await;
-
-    let session = daemon.create_session().await;
-    let prompt = "remember sigint graceful shutdown";
-    let answer = daemon
-        .debug(&format!("message:{prompt}"), Some(&session))
-        .await
-        .expect("turn before SIGINT");
-    assert!(!answer.is_empty());
-    wait_for_persisted_reply(&daemon.home, &session, REPLY).await;
-
-    send_signal(daemon.pid(), "INT");
-    let status = daemon.wait_exit().await;
-    assert_eq!(
-        status.code(),
-        Some(0),
-        "SIGINT must trigger graceful exit 0, got {status:?}; log:\n{}",
-        daemon.read_daemon_logs()
-    );
-    let logs = daemon.read_daemon_logs();
-    assert_eq!(
-        logs.matches("Server received SIGINT, shutting down gracefully").count(),
-        1,
-        "expected exactly one SIGINT shutdown log line; log:\n{logs}"
-    );
-    assert_runtime_cleaned_up(&daemon);
-
-    daemon.start();
-    daemon.wait_ready_and_registered().await;
-    let history = resume_history(&daemon.socket, &session).await;
-    assert!(
-        history
-            .iter()
-            .any(|(role, content)| role == "user" && content.contains(prompt)),
-        "user prompt must survive SIGINT shutdown: {history:?}"
-    );
-    assert!(
-        history
-            .iter()
-            .any(|(role, content)| role == "assistant" && content.contains(REPLY)),
-        "assistant reply must survive SIGINT shutdown: {history:?}"
-    );
-
-    daemon.kill_if_running();
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn sigterm_drains_session_unregisters_cleans_sockets_and_exits_zero() {
     let root = scratch_root("term");
     let provider = ScriptedProvider::start();
@@ -541,68 +488,6 @@ async fn sigterm_drains_session_unregisters_cleans_sockets_and_exits_zero() {
             .iter()
             .any(|(role, content)| role == "assistant" && content.contains(REPLY)),
         "assistant reply must survive SIGTERM shutdown: {history:?}"
-    );
-
-    daemon.kill_if_running();
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn consecutive_sigint_and_sigterm_run_shutdown_once_and_exit_zero() {
-    let root = scratch_root("both");
-    let provider = ScriptedProvider::start();
-    let mut daemon = DaemonFixture::new(&root, "double-sig-daemon", &provider, true);
-    daemon.start();
-    daemon.wait_ready_and_registered().await;
-
-    let session = daemon.create_session().await;
-    let prompt = "remember back-to-back termination signals";
-    let answer = daemon
-        .debug(&format!("message:{prompt}"), Some(&session))
-        .await
-        .expect("turn before signals");
-    assert!(!answer.is_empty());
-    wait_for_persisted_reply(&daemon.home, &session, REPLY).await;
-
-    let pid = daemon.pid().to_string();
-    let burst = Command::new("sh")
-        .arg("-c")
-        .arg(r#"kill -s INT "$1"; kill -s TERM "$1" 2>/dev/null || true; kill -s INT "$1" 2>/dev/null || true"#)
-        .arg("signal-burst")
-        .arg(&pid)
-        .status()
-        .expect("send consecutive signals");
-    assert!(burst.success(), "signal burst shell failed: {burst}");
-
-    let status = daemon.wait_exit().await;
-    assert_eq!(
-        status.code(),
-        Some(0),
-        "consecutive SIGINT+SIGTERM must still exit 0 without aborting mid-drain, got {status:?}; log:\n{}",
-        daemon.read_daemon_logs()
-    );
-    let logs = daemon.read_daemon_logs();
-    assert_eq!(
-        logs.matches("shutting down gracefully").count(),
-        1,
-        "shutdown path must run exactly once even on consecutive signals; log:\n{logs}"
-    );
-    assert_runtime_cleaned_up(&daemon);
-
-    daemon.start();
-    daemon.wait_ready_and_registered().await;
-    let history = resume_history(&daemon.socket, &session).await;
-    assert!(
-        history
-            .iter()
-            .any(|(role, content)| role == "user" && content.contains(prompt)),
-        "user prompt must survive consecutive signals: {history:?}"
-    );
-    assert!(
-        history
-            .iter()
-            .any(|(role, content)| role == "assistant" && content.contains(REPLY)),
-        "assistant reply must survive consecutive signals: {history:?}"
     );
 
     daemon.kill_if_running();

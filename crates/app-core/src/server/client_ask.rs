@@ -508,15 +508,3 @@ pub(super) fn install_subscribe_permission_bridge(
     };
     Some((session_id.to_owned(), token))
 }
-
-#[cfg(test)]
-#[path = "client_ask_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "client_ask_tool_call_tests.rs"]
-mod tool_call_tests;
-
-#[cfg(test)]
-#[path = "client_ask_receipt_tests.rs"]
-mod receipt_tests;

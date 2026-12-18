@@ -66,8 +66,3 @@ pub fn preference(id: &str, title: &str, body: &str, seconds: i64) -> MemoryPage
 pub fn fact(id: &str, title: &str, body: &str, seconds: i64) -> MemoryPage {
     page(id, PageKind::Fact, MemoryCategory::Fact, title, body, seconds)
 }
-
-/// A dated event page.
-pub fn event(id: &str, title: &str, body: &str, seconds: i64) -> MemoryPage {
-    page(id, PageKind::Event, MemoryCategory::Fact, title, body, seconds)
-}

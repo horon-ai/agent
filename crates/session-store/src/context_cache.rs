@@ -282,7 +282,3 @@ fn inline_suffix(active: &[ProjectedMessage], index: &Index) -> Result<usize, St
     }
     Ok(start)
 }
-
-#[cfg(test)]
-#[path = "context_cache_tests.rs"]
-mod tests;

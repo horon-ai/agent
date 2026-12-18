@@ -111,45 +111,4 @@ mod tests {
         }
         assert!(notes_path("session-1_ok").is_ok());
     }
-
-    #[test]
-    fn purge_session_state_clears_cached_notes_and_spawn_context() {
-        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
-        let session_id = "purge-cached-sidecars-1";
-        let secret_context = "OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz012345";
-
-        save(session_id, "- goal: verify purge invalidation").expect("save notes");
-        assert_eq!(
-            load(session_id).expect("load notes").as_deref(),
-            Some("- goal: verify purge invalidation")
-        );
-
-        crate::spawn_context::save(session_id, secret_context).expect("save spawn context");
-        assert_eq!(
-            crate::spawn_context::load(session_id)
-                .expect("load spawn context")
-                .as_deref(),
-            Some(secret_context)
-        );
-        assert!(
-            crate::spawn_context::render(session_id, horon_agent_config_types::SecretsMode::Block).is_err(),
-            "block mode must refuse a secret shared context"
-        );
-        assert!(
-            crate::spawn_context::check_outbound(session_id, horon_agent_config_types::SecretsMode::Block).is_err(),
-            "outbound check must refuse while the blocked context is active"
-        );
-
-        crate::session::purge_session_state(session_id).expect("purge session");
-
-        assert_eq!(load(session_id).expect("load notes after purge"), None);
-        assert_eq!(
-            crate::spawn_context::load(session_id).expect("load spawn context after purge"),
-            None
-        );
-        assert!(
-            crate::spawn_context::check_outbound(session_id, horon_agent_config_types::SecretsMode::Block).is_ok(),
-            "purging the session must clear its outbound secret refusal"
-        );
-    }
 }

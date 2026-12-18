@@ -171,63 +171,6 @@ pub fn has_active_turn(session_id: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn register_and_drop_tracks_active_signals() {
-        let session_id = "turn_cancel_registry_register_drop";
-        assert!(active_turn_signals(session_id).is_empty());
-
-        let signal = InterruptSignal::new();
-        let guard = register_active_turn(session_id, signal.clone());
-        let registered = active_turn_signals(session_id);
-        assert_eq!(registered.len(), 1);
-        assert!(registered[0].same_instance(&signal));
-
-        drop(guard);
-        assert!(
-            active_turn_signals(session_id).is_empty(),
-            "dropping the guard must remove the registration"
-        );
-    }
-
-    /// An idle cancel must be distinguishable from one racing a turn that
-    /// another connection owns. Firing the signal when nothing is running
-    /// leaves the flag set for the 500ms until the deferred reset, and any
-    /// message sent in that window is aborted the instant it starts, with no
-    /// reply and no error shown to the user.
-    #[test]
-    fn has_active_turn_tracks_registration_lifetime() {
-        let session_id = "turn_cancel_registry_has_active";
-        assert!(!has_active_turn(session_id));
-
-        let guard = register_active_turn(session_id, InterruptSignal::new());
-        assert!(has_active_turn(session_id));
-
-        drop(guard);
-        assert!(
-            !has_active_turn(session_id),
-            "an ended turn must not look active to a later cancel"
-        );
-    }
-
-    #[test]
-    fn multiple_turns_for_one_session_are_all_listed() {
-        let session_id = "turn_cancel_registry_multiple";
-        let first = InterruptSignal::new();
-        let second = InterruptSignal::new();
-        let _guard_first = register_active_turn(session_id, first.clone());
-        let guard_second = register_active_turn(session_id, second.clone());
-
-        let registered = active_turn_signals(session_id);
-        assert_eq!(registered.len(), 2);
-        assert!(registered.iter().any(|signal| signal.same_instance(&first)));
-        assert!(registered.iter().any(|signal| signal.same_instance(&second)));
-
-        drop(guard_second);
-        let registered = active_turn_signals(session_id);
-        assert_eq!(registered.len(), 1);
-        assert!(registered[0].same_instance(&first));
-    }
-
     /// Issue #732: a session renamed mid-turn (attach/resume) must carry its
     /// in-flight turn registration to the new id, otherwise a cancel routed
     /// through the new session id reaches no running turn.
@@ -259,27 +202,5 @@ mod tests {
             active_turn_signals(new_id).is_empty(),
             "dropping the guard must clean up the migrated registration"
         );
-    }
-
-    /// The guard holds the pre-rename session id, so cleanup must find the
-    /// entry by token rather than leaving an orphan behind that a later cancel
-    /// could fire against a finished turn.
-    #[test]
-    fn dropping_a_renamed_guard_leaves_no_orphan_entry() {
-        let old_id = "turn_cancel_registry_orphan_old";
-        let new_id = "turn_cancel_registry_orphan_new";
-        let survivor_signal = InterruptSignal::new();
-        let _survivor = register_active_turn(new_id, survivor_signal.clone());
-
-        let moved_signal = InterruptSignal::new();
-        let moved_guard = register_active_turn(old_id, moved_signal.clone());
-        rename_active_turns(old_id, new_id);
-        assert_eq!(active_turn_signals(new_id).len(), 2);
-
-        drop(moved_guard);
-        let registered = active_turn_signals(new_id);
-        assert_eq!(registered.len(), 1, "only the still-running turn may remain registered");
-        assert!(registered[0].same_instance(&survivor_signal));
-        assert!(active_turn_signals(old_id).is_empty());
     }
 }

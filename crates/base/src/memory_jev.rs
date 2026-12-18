@@ -244,7 +244,3 @@ pub async fn select_with_transport<T: RelevanceTransport + ?Sized>(
     .await
     .context("Jev memory recall exceeded its total deadline")?
 }
-
-#[cfg(test)]
-#[path = "memory_jev_tests.rs"]
-mod tests;

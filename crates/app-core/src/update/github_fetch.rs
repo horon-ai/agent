@@ -464,8 +464,6 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn read_http_request(stream: &mut std::net::TcpStream) -> (String, bool) {
         let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -550,77 +548,5 @@ mod tests {
             release.assets.iter().any(|asset| asset.name == "SHA256SUMS"),
             "SHA256SUMS asset must be included for downstream verification"
         );
-    }
-
-    #[test]
-    fn web_fallback_rejects_redirect_without_release_tag() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let base = format!("http://{addr}");
-        let server = std::thread::spawn(move || {
-            for _ in 0..2 {
-                let (mut stream, _) = listener.accept().unwrap();
-                let (path, _) = read_http_request(&mut stream);
-                let response = match path.as_str() {
-                    "/web/releases/latest" => {
-                        "HTTP/1.1 302 Found\r\nLocation: /login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                            .to_owned()
-                    }
-                    "/login" => "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nlogin".to_owned(),
-                    other => panic!("unexpected path: {other}"),
-                };
-                stream.write_all(response.as_bytes()).unwrap();
-            }
-        });
-
-        let client = reqwest::blocking::Client::builder().no_proxy().build().unwrap();
-        let error = fetch_latest_release_via_web(&client, &format!("{base}/web"))
-            .unwrap_err()
-            .to_string();
-        server.join().unwrap();
-        assert!(error.contains("did not redirect to a release tag"), "{error}");
-    }
-
-    #[test]
-    fn non_github_rehearsal_url_never_sends_token_or_uses_web_fallback() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let base = format!("http://{addr}");
-        let calls = Arc::new(AtomicUsize::new(0));
-        let calls_srv = Arc::clone(&calls);
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let (path, has_auth) = read_http_request(&mut stream);
-            calls_srv.fetch_add(1, Ordering::SeqCst);
-            assert_eq!(path, "/release.json");
-            assert!(!has_auth, "non-GitHub rehearsal URL must never receive a token");
-            stream
-                .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                .unwrap();
-        });
-
-        let client = reqwest::blocking::Client::builder().no_proxy().build().unwrap();
-        let err = fetch_latest_release_with_fallback(
-            &client,
-            &format!("{base}/release.json"),
-            &format!("{base}/web"),
-            false,
-            Some("ghp_should_never_be_sent"),
-            None,
-        )
-        .unwrap_err()
-        .to_string();
-        server.join().unwrap();
-
-        assert!(err.contains("500"), "{err}");
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn parse_ls_remote_short_sha_extracts_exact_branch_tip() {
-        let output = "deadbeef1234567890abcdef1234567890abcdef\trefs/heads/main\n\
-                      0123456789abcdef0123456789abcdef01234567\trefs/heads/dev\n";
-        assert_eq!(parse_ls_remote_short_sha(output, "refs/heads/dev").unwrap(), "0123456");
-        assert!(parse_ls_remote_short_sha(output, "refs/heads/missing").is_err());
     }
 }

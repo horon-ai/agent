@@ -92,7 +92,3 @@ pub(super) fn strip_relative_age_text(text: &str) -> String {
     out.push_str(&text[copied..]);
     out
 }
-
-#[cfg(test)]
-#[path = "client_lifecycle_catalog_dedup_tests.rs"]
-mod tests;

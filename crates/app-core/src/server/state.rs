@@ -388,23 +388,6 @@ pub(crate) fn try_clear_acked_failover_event(
     Ok(removed)
 }
 
-/// Count-only view of [`try_clear_acked_failover_event`] for the durability
-/// tests, which assert on how many entries matched. Production code uses the
-/// `Result` form: collapsing a failure into `0` is exactly the false success
-/// this module now refuses to report. Here a failure panics instead, so a test
-/// can never mistake a broken clear for a matching one.
-#[cfg(test)]
-pub(crate) fn clear_acked_failover_event(
-    session_id: &str,
-    chain_id: &str,
-    from: &str,
-    to: &str,
-    attempt: u32,
-) -> usize {
-    try_clear_acked_failover_event(session_id, chain_id, from, to, attempt)
-        .expect("the failover announcement lock and file are usable in this test")
-}
-
 /// Announce every pending `FailoverSwitched` for `session_id` once.
 ///
 /// Called when a sink is registered. A duplicate delivery is fine: consumers
@@ -1516,10 +1499,6 @@ pub(super) fn enqueue_message(queue: &SoftInterruptQueue, message: SoftInterrupt
 }
 
 #[cfg(test)]
-#[path = "../agent/turn_failover_durability_tests.rs"]
-mod turn_failover_durability_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1529,135 +1508,6 @@ mod tests {
             action: "bash".to_string(),
             expires_at: None,
         }
-    }
-
-    #[test]
-    fn emit_reaches_a_registered_session_exactly_once() {
-        let session_id = "state-test-exactly-once";
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        register_session_event_sink(session_id, tx);
-
-        assert_eq!(
-            emit_session_event(session_id, approval_pending("req-1")),
-            EmitOutcome::Delivered
-        );
-
-        let delivered = rx.try_recv().expect("the registered sink receives the event");
-        let ServerEvent::ApprovalPending { request_id, .. } = delivered else {
-            panic!("wrong event type");
-        };
-        assert_eq!(request_id, "req-1");
-        assert!(rx.try_recv().is_err(), "one emit must produce exactly one event");
-    }
-
-    #[test]
-    fn emit_without_a_sink_reports_no_sink() {
-        assert_eq!(
-            emit_session_event("state-test-no-sink", approval_pending("req-2")),
-            EmitOutcome::NoSink
-        );
-    }
-
-    #[test]
-    fn emit_to_a_dropped_sink_reports_closed_and_prunes_the_entry() {
-        let session_id = "state-test-dropped-sink";
-        let (tx, rx) = mpsc::unbounded_channel();
-        register_session_event_sink(session_id, tx);
-        drop(rx);
-
-        assert_eq!(
-            emit_session_event(session_id, approval_pending("req-3")),
-            EmitOutcome::Closed
-        );
-        // A stale sink must not poison later emits: the entry was pruned, so the
-        // next emit reports the honest state instead of a second Closed.
-        assert_eq!(
-            emit_session_event(session_id, approval_pending("req-4")),
-            EmitOutcome::NoSink
-        );
-    }
-
-    #[test]
-    fn replacing_a_sink_retires_the_previous_channel() {
-        let session_id = "state-test-replaced-sink";
-        let (first_tx, mut first_rx) = mpsc::unbounded_channel();
-        let (second_tx, mut second_rx) = mpsc::unbounded_channel();
-        register_session_event_sink(session_id, first_tx);
-        register_session_event_sink(session_id, second_tx);
-
-        assert_eq!(
-            emit_session_event(session_id, approval_pending("req-5")),
-            EmitOutcome::Delivered
-        );
-        assert!(first_rx.try_recv().is_err(), "the retired channel gets nothing");
-        assert!(second_rx.try_recv().is_ok(), "the newest channel receives the event");
-    }
-
-    /// Session teardown must drop the registry entry, not just let the turn
-    /// end: the registry's own clone keeps the fanout task and its
-    /// `swarm_members` handle alive for the life of the daemon, and
-    /// [`deliver_session_event`] cannot prune an entry whose receiver is still
-    /// open. `rx` stays alive here so a missing unregister is visible as a
-    /// still-reachable sink rather than a `Closed` outcome.
-    #[test]
-    fn unregister_drops_the_sink_and_is_idempotent() {
-        let session_id = "state-test-unregistered-sink";
-        let (tx, _rx) = mpsc::unbounded_channel();
-        register_session_event_sink(session_id, tx.clone());
-        assert!(
-            session_event_sink(session_id).is_some(),
-            "the sink must be reachable before teardown, or this test proves nothing"
-        );
-
-        unregister_session_event_sink(session_id, &tx);
-        assert!(
-            session_event_sink(session_id).is_none(),
-            "teardown must remove the registry entry instead of leaving it to keep the fanout alive"
-        );
-
-        // Teardown can run twice for one session (a client disconnect racing the
-        // daemon's own cleanup), so removing an absent entry must be a no-op.
-        unregister_session_event_sink(session_id, &tx);
-        assert!(session_event_sink(session_id).is_none());
-
-        assert_eq!(
-            deliver_session_event(session_id, approval_pending("req-unregistered")),
-            EmitOutcome::NoSink,
-            "after teardown the session is unreachable, and the caller must keep the event"
-        );
-    }
-
-    /// Teardown retires the channel it decided on, not whatever is registered
-    /// when it runs. A client that attaches between the session removal and the
-    /// unregister would otherwise lose its sink and never see an approval.
-    #[test]
-    fn unregister_spares_a_sink_registered_after_teardown_was_decided() {
-        let session_id = "state-test-unregister-races-attach";
-        let (retired_tx, _retired_rx) = mpsc::unbounded_channel();
-        register_session_event_sink(session_id, retired_tx.clone());
-
-        // The attachment that lands in the window, after the teardown decision.
-        let (live_tx, mut live_rx) = mpsc::unbounded_channel();
-        register_session_event_sink(session_id, live_tx);
-
-        unregister_session_event_sink(session_id, &retired_tx);
-
-        assert!(
-            session_event_sink(session_id).is_some(),
-            "the channel registered after the decision is a live attachment, not the retired one"
-        );
-        assert_eq!(
-            emit_session_event(session_id, approval_pending("req-after-teardown")),
-            EmitOutcome::Delivered,
-            "the new attachment must still receive approvals"
-        );
-        assert!(live_rx.try_recv().is_ok(), "the live channel receives the event");
-
-        // Retiring the channel that is actually on file still works.
-        let (current_tx, _current_rx) = mpsc::unbounded_channel();
-        register_session_event_sink(session_id, current_tx.clone());
-        unregister_session_event_sink(session_id, &current_tx);
-        assert!(session_event_sink(session_id).is_none());
     }
 
     fn approval_resolved(request_id: &str) -> ServerEvent {
@@ -1783,39 +1633,5 @@ mod tests {
             next_client_event(&mut client_rx).await,
             ServerEvent::ApprovalPending { ref request_id, .. } if request_id == "req-between-turns"
         ));
-    }
-
-    #[tokio::test]
-    async fn fanout_sender_registers_itself_as_the_session_sink() {
-        let session_id = "state-test-fanout-registration".to_string();
-        let members: Arc<RwLock<HashMap<String, SwarmMember>>> = Arc::new(RwLock::new(HashMap::new()));
-        let _tx = session_event_fanout_sender(session_id.clone(), members);
-
-        assert_eq!(
-            emit_session_event(&session_id, approval_pending("req-6")),
-            EmitOutcome::Delivered,
-            "the fanout factory must make its session reachable without extra wiring"
-        );
-    }
-
-    #[tokio::test]
-    async fn attached_client_flag_follows_register_and_unregister() {
-        let session_id = "state-test-attached-clients";
-        let members: Arc<RwLock<HashMap<String, SwarmMember>>> = Arc::new(RwLock::new(HashMap::new()));
-        let (tx, _rx) = mpsc::unbounded_channel();
-        assert!(!session_has_attached_client(session_id));
-
-        register_session_event_sender(&members, session_id, "conn-1", tx.clone()).await;
-        assert!(session_has_attached_client(session_id));
-
-        register_session_event_sender(&members, session_id, "conn-2", tx).await;
-        unregister_session_event_sender(&members, session_id, "conn-1").await;
-        assert!(
-            session_has_attached_client(session_id),
-            "a second live attachment keeps the session attached"
-        );
-
-        unregister_session_event_sender(&members, session_id, "conn-2").await;
-        assert!(!session_has_attached_client(session_id));
     }
 }

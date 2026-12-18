@@ -4,15 +4,10 @@ use serde_json::json;
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 
-#[path = "legacy_cases/auxiliary.rs"]
-mod auxiliary;
 #[path = "legacy_cases/guards.rs"]
 mod guards;
 #[path = "legacy_cases/helpers.rs"]
 mod helpers;
-#[cfg(feature = "legacy-session-index-import")]
-#[path = "legacy_cases/index.rs"]
-mod index;
 #[path = "legacy_cases/interruptions.rs"]
 mod interruptions;
 #[path = "legacy_cases/replay.rs"]

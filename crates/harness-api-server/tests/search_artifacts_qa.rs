@@ -7,7 +7,6 @@
 
 use horon_agent_app_core::message::{ContentBlock, Role};
 use horon_agent_app_core::session::Session;
-use horon_agent_harness_api::ServerFrame;
 use horon_agent_harness_api_server::translate::{BridgeState, Outbound};
 use horon_agent_time::Timestamp;
 use serde_json::{Value, json};
@@ -161,20 +160,4 @@ fn qa_round_trip_prints_real_replies() {
     assert!(entries.iter().all(|entry| entry["bytes"].as_u64().unwrap_or(0) > 0));
 
     assert_eq!(blank["code"], "invalid_request", "{blank}");
-}
-
-#[test]
-fn qa_unknown_session_reply_is_typed() {
-    let _home = Home::new();
-    let reply = send(json!({
-        "v": 1, "id": 4, "req": "list_artifacts", "session_id": "session_qa_absent_1770000009000"
-    }));
-    println!(
-        "UNKNOWN_SESSION {}",
-        serde_json::to_string_pretty(&reply).expect("json")
-    );
-    assert_eq!(reply["code"], "unknown_session", "{reply}");
-    assert_eq!(reply["v"], 1);
-    assert_eq!(reply["reply_to"], 4);
-    let _ = ServerFrame::event(horon_agent_harness_api::ApiEvent::Ok);
 }

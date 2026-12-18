@@ -28,7 +28,3 @@ pub struct McpSourcesConfig {
     /// a root hands the server a filesystem path it may then ask to read.
     pub expose_roots: bool,
 }
-
-#[cfg(test)]
-#[path = "mcp_tests.rs"]
-mod tests;

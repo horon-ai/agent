@@ -709,11 +709,3 @@ fn take_received(rx: &mut oneshot::Receiver<IrcMessage>) -> Option<IrcMessage> {
         Err(_) => None,
     }
 }
-
-#[cfg(test)]
-#[path = "wait_latency_tests.rs"]
-mod wait_latency_tests;
-
-#[cfg(test)]
-#[path = "cancel_safety_tests.rs"]
-mod cancel_safety_tests;

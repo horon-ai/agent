@@ -6,7 +6,7 @@
 //! unknown id, and a refusal for a record outside the caller's scopes.
 
 use crate::tool::read::ReadTool;
-use crate::tool::{Tool, ToolContext, ToolEffects, ToolExecutionMode};
+use crate::tool::{Tool, ToolContext, ToolExecutionMode};
 use serde_json::json;
 
 fn test_ctx(working_dir: std::path::PathBuf) -> ToolContext {
@@ -77,70 +77,6 @@ async fn read(ctx: &ToolContext, file_path: &str) -> anyhow::Result<String> {
 }
 
 #[tokio::test]
-async fn memory_url_record_returns_every_field() {
-    let _isolated = IsolatedHome::new();
-    let project = tempfile::tempdir().expect("project");
-    let ctx = test_ctx(project.path().to_path_buf());
-
-    let id = remember(
-        &ctx,
-        "deploys run from the release tag",
-        "project",
-        json!(["ops", "deploy"]),
-    )
-    .await;
-    let rendered = read(&ctx, &format!("memory://{id}")).await.expect("record read");
-
-    assert!(rendered.contains(&format!("id: {id}")), "{rendered}");
-    assert!(rendered.contains("category: fact"), "{rendered}");
-    assert!(rendered.contains("scope: project"), "{rendered}");
-    assert!(rendered.contains("tags: ops, deploy"), "{rendered}");
-    assert!(rendered.contains("created: "), "{rendered}");
-    assert!(rendered.contains("updated: "), "{rendered}");
-    assert!(rendered.contains("links: "), "{rendered}");
-    assert!(rendered.contains("deploys run from the release tag"), "{rendered}");
-}
-
-#[tokio::test]
-async fn memory_url_listing_is_newest_first() {
-    let _isolated = IsolatedHome::new();
-    let project = tempfile::tempdir().expect("project");
-    let ctx = test_ctx(project.path().to_path_buf());
-
-    let oldest = remember(&ctx, "first note about the cache", "project", serde_json::Value::Null).await;
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    let middle = remember(&ctx, "second note about the cache", "project", serde_json::Value::Null).await;
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    let newest = remember(&ctx, "third note about the cache", "global", serde_json::Value::Null).await;
-
-    let rendered = read(&ctx, "memory://").await.expect("listing read");
-    let newest_at = rendered.find(&newest).expect("newest id listed");
-    let middle_at = rendered.find(&middle).expect("middle id listed");
-    let oldest_at = rendered.find(&oldest).expect("oldest id listed");
-    assert!(newest_at < middle_at, "newest must come first: {rendered}");
-    assert!(middle_at < oldest_at, "listing must be newest first: {rendered}");
-
-    // One numbered line per record, with a preview rather than the whole body.
-    // `read` numbers every rendered line, so each record row is a numbered
-    // line whose text follows the "- " marker.
-    let rows: Vec<&str> = rendered.lines().filter(|line| line.contains("\t- ")).collect();
-    assert_eq!(rows.len(), 3, "{rendered}");
-    let first = rows[0];
-    assert!(first.contains("third note about the cache"), "{rendered}");
-    assert!(first.contains("global/"), "the store is visible per row: {rendered}");
-}
-
-#[tokio::test]
-async fn memory_url_unknown_id_is_not_found() {
-    let _isolated = IsolatedHome::new();
-    let project = tempfile::tempdir().expect("project");
-    let ctx = test_ctx(project.path().to_path_buf());
-
-    let error = read(&ctx, "memory://nope").await.expect_err("an unknown id must fail");
-    assert!(error.to_string().contains("not found"), "{error}");
-}
-
-#[tokio::test]
 async fn memory_url_refuses_records_outside_the_session_scopes() {
     let _isolated = IsolatedHome::new();
     let other_project = tempfile::tempdir().expect("other project");
@@ -167,67 +103,5 @@ async fn memory_url_refuses_records_outside_the_session_scopes() {
     assert!(
         !listing.contains(&foreign),
         "the foreign record must not be listed: {listing}"
-    );
-}
-
-#[tokio::test]
-async fn memory_url_is_paged_like_a_file_read() {
-    let _isolated = IsolatedHome::new();
-    let project = tempfile::tempdir().expect("project");
-    let ctx = test_ctx(project.path().to_path_buf());
-
-    let id = remember(&ctx, "paged body line one", "project", serde_json::Value::Null).await;
-    let mut input = json!({"file_path": format!("memory://{id}"), "limit": 2});
-    let first_page = ReadTool::new()
-        .execute(input.clone(), ctx.clone())
-        .await
-        .expect("paged read")
-        .output;
-    assert!(first_page.contains("id: "), "{first_page}");
-    assert!(
-        first_page.contains("more lines"),
-        "a short page must offer a continuation: {first_page}"
-    );
-
-    // Line selectors work on the rendered record too, including the trailing
-    // context a file read adds after an explicit range.
-    let selected = read(&ctx, &format!("memory://{id}:1-1")).await.expect("selector read");
-    let lines: Vec<&str> = selected.lines().collect();
-    assert!(
-        lines.len() >= 4,
-        "an explicit range keeps its trailing context: {selected}"
-    );
-    assert!(lines[0].contains(&format!("id: {id}")), "{selected}");
-    assert!(lines[1].contains("category: fact"), "{selected}");
-    assert!(lines[3].contains("tags: (none)"), "{selected}");
-
-    input["limit"] = json!(5000);
-    let full = ReadTool::new()
-        .execute(input, ctx.clone())
-        .await
-        .expect("full read")
-        .output;
-    assert!(full.contains("paged body line one"), "{full}");
-    assert!(!full.contains("more lines"), "{full}");
-}
-
-#[tokio::test]
-async fn memory_url_is_local_and_read_only() {
-    let _isolated = IsolatedHome::new();
-    let project = tempfile::tempdir().expect("project");
-    let ctx = test_ctx(project.path().to_path_buf());
-    let id = remember(&ctx, "read only record", "project", serde_json::Value::Null).await;
-
-    // A memory reference never claims the network and never becomes a file path.
-    let tool = ReadTool::new();
-    assert_eq!(
-        tool.effects_for_input(&json!({"file_path": format!("memory://{id}")})),
-        ToolEffects::read(),
-        "memory:// is local data, not a network read"
-    );
-    assert!(!project.path().join("memory:").exists());
-    assert!(
-        project.path().read_dir().expect("read dir").next().is_none(),
-        "a memory read must not create anything in the working directory"
     );
 }

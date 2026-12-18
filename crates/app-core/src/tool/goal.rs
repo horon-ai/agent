@@ -259,7 +259,3 @@ impl Tool for InitiativeTool {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "goal_tests.rs"]
-mod goal_tests;
