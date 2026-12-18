@@ -336,3 +336,61 @@ fn relevant_excerpt(body: &str, terms: &[String]) -> String {
         format!("{}…", best.chars().take(MAX_SECTION_CHARS).collect::<String>())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corpus_is_the_docs_folder() {
+        assert!(HORON_AGENT_DOCS.iter().any(|(path, _)| *path == "docs/README.md"));
+        assert!(HORON_AGENT_DOCS.iter().all(|(path, _)| path.starts_with("docs/")));
+    }
+
+    /// `read horon://<path>` returns a bundled document whole, a selector pages
+    /// it, the bare scheme lists the documents, and an unknown path says how to
+    /// find a real one.
+    #[tokio::test]
+    async fn read_resolves_horon_addresses() {
+        use crate::tool::{Tool, ToolContext, ToolExecutionMode};
+        let workspace = tempfile::tempdir().expect("workspace");
+        let read = |path: &str| {
+            let input = json!({ "file_path": path });
+            let context = ToolContext {
+                session_id: "horon-url-session".to_string(),
+                message_id: "horon-url-message".to_string(),
+                tool_call_id: "horon-url-call".to_string(),
+                working_dir: Some(workspace.path().to_path_buf()),
+                stdin_request_tx: None,
+                graceful_shutdown_signal: None,
+                execution_mode: ToolExecutionMode::Direct,
+            };
+            async move { crate::tool::read::ReadTool::new().execute(input, context).await }
+        };
+
+        // `docs/` is the root of the scheme.
+        let whole = read("horon://README.md").await.expect("bundled doc").output;
+        assert!(
+            whole.starts_with("Source: horon://README.md (bundled with this Horon build)\n\n# Horon documentation"),
+            "{whole}"
+        );
+        // `.md`, letter case and a spelled-out `docs/` are forgiven.
+        for loose in ["horon://tools.md", "horon://Tools", "horon://docs/tools.md"] {
+            let output = read(loose).await.expect("loose address").output;
+            assert!(output.starts_with("Source: horon://tools.md "), "{loose}: {output}");
+        }
+        let first_line = read("horon://README.md:1").await.expect("selector").output;
+        assert!(first_line.contains("# Horon documentation"), "{first_line}");
+        assert!(
+            !first_line.contains("\n## "),
+            "a selector reads only its lines: {first_line}"
+        );
+
+        let list = read("horon://").await.expect("list").output;
+        assert!(list.contains("- horon://tools.md: Tools"), "{list}");
+        assert!(list.contains("- horon://troubleshooting.md: Troubleshooting"), "{list}");
+
+        let missing = read("horon://nope").await.expect_err("unknown doc").to_string();
+        assert!(missing.contains("horon://nope names no bundled document"), "{missing}");
+    }
+}

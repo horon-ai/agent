@@ -1467,6 +1467,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- server::client_lifecycle::soft_interrupt_cancel::tests:: --test-threads=1
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 2 \
+            -- tool::horon_agent_docs::tests::
 
       - name: Run startup skill catalog lock cohort
         shell: bash
