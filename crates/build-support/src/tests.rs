@@ -688,3 +688,66 @@ fn a_source_install_keeps_the_interactive_client_beside_the_agent() {
         assert_eq!(std::fs::read(&carried).expect("carried client"), b"client one");
     });
 }
+
+/// Install an agent and its interactive client as `version`, the way a release lands.
+fn install_release_pair(version: &str, agent: &[u8], client: &[u8]) {
+    let build = tempfile::tempdir().expect("build dir");
+    let agent_path = build.path().join(binary_name());
+    std::fs::write(&agent_path, agent).expect("agent");
+    std::fs::write(build.path().join(tui_binary_name()), client).expect("client");
+    install_binary_at_version(&agent_path, version).expect("install version");
+}
+
+#[test]
+fn activation_moves_the_interactive_client_with_the_agent() {
+    with_temp_horon_agent_home(|| {
+        install_release_pair("1.0.0", b"agent one", b"client one");
+        update_stable_symlink("1.0.0").expect("stable");
+        update_current_symlink("1.0.0").expect("current");
+        update_launcher_symlink_to_current().expect("launcher");
+        assert_eq!(
+            std::fs::read(launcher_tui_path().unwrap()).expect("launcher client"),
+            b"client one"
+        );
+
+        install_release_pair("2.0.0", b"agent two", b"client two");
+        update_stable_symlink("2.0.0").expect("stable");
+        update_current_symlink("2.0.0").expect("current");
+        update_launcher_symlink_to_current().expect("launcher");
+
+        assert_eq!(
+            std::fs::read(stable_tui_path().unwrap()).expect("stable client"),
+            b"client two"
+        );
+        assert_eq!(
+            std::fs::read(current_tui_path().unwrap()).expect("current client"),
+            b"client two"
+        );
+        assert_eq!(
+            std::fs::read(launcher_tui_path().unwrap()).expect("launcher client"),
+            b"client two"
+        );
+        assert_eq!(
+            std::fs::read(launcher_binary_path().unwrap()).expect("launcher"),
+            b"agent two"
+        );
+    });
+}
+
+#[test]
+fn launcher_update_never_replaces_an_unrelated_program_named_horon_tui() {
+    with_temp_horon_agent_home(|| {
+        install_release_pair("1.0.0", b"agent one", b"client one");
+        update_current_symlink("1.0.0").expect("current");
+        let foreign = launcher_tui_path().expect("launcher client path");
+        std::fs::create_dir_all(foreign.parent().unwrap()).expect("bin dir");
+        std::fs::write(&foreign, "#!/bin/sh\necho other\n").expect("foreign file");
+
+        update_launcher_symlink_to_current().expect("update launcher");
+
+        assert_eq!(
+            std::fs::read_to_string(&foreign).expect("foreign intact"),
+            "#!/bin/sh\necho other\n"
+        );
+    });
+}

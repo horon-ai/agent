@@ -1,4 +1,4 @@
-use super::{MigrationContext, binary_name};
+use super::{MigrationContext, binary_name, tui_binary_name};
 use anyhow::Result;
 use horon_agent_storage as storage;
 use std::path::PathBuf;
@@ -53,6 +53,21 @@ pub fn stable_binary_path() -> Result<PathBuf> {
 /// Get path to current symlink (active local build channel)
 pub fn current_binary_path() -> Result<PathBuf> {
     Ok(builds_dir()?.join("current").join(binary_name()))
+}
+
+/// Path of the interactive client in a specific version directory.
+pub fn version_tui_path(version: &str) -> Result<PathBuf> {
+    Ok(builds_dir()?.join("versions").join(version).join(tui_binary_name()))
+}
+
+/// Path of the `stable` channel's interactive client link.
+pub fn stable_tui_path() -> Result<PathBuf> {
+    Ok(builds_dir()?.join("stable").join(tui_binary_name()))
+}
+
+/// Path of the `current` channel's interactive client link.
+pub fn current_tui_path() -> Result<PathBuf> {
+    Ok(builds_dir()?.join("current").join(tui_binary_name()))
 }
 
 /// Get path to the shared server symlink (approved daemon channel).

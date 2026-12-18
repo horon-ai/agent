@@ -67,7 +67,7 @@ Every run writes `$HORON_HOME/setup.json`; delete it to have the installer or th
 | npm | `npm i -g @horon-ai/horon`; the launcher sets `HORON_AGENT_NO_AUTO_UPDATE=1` so the agent's own updater stays off |
 | Container | Pull a newer image tag |
 
-`horon update` and `/update` in the TUI install the release immediately. Keep working in open sessions. Even between turns, clients stay connected to the same server. New clients also use it while the update is pending. Restart `horon-tui` when you want the new client.
+`horon update` and `/update` in the TUI install the release immediately. Keep working in open sessions. Even between turns, clients stay connected to the same server. New clients also use it while the update is pending. The update moves `horon-tui` (the `horon-tui` launcher and `builds/current/horon-tui`) to the new release together with `horon`, so a newly started client is always the same release. Restart `horon-tui` when you want the new client.
 
 The shared server switches versions automatically after the last client disconnects, the reconnect grace expires and all work finishes. There is no forced timeout. A server without safe reload support picks up the installed version on its next start. After a separate installation, `horon server reload --when-idle` requests the same behavior. A plain `horon server reload` restarts the server immediately and clients have to reconnect.
 

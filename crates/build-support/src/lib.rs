@@ -8,9 +8,9 @@ mod version_gc;
 pub use paths::{
     LAUNCHER_ALIASES, binary_name, binary_stem, client_update_candidate, current_binary_build_time_string,
     current_binary_built_at, find_repo_in_ancestors, get_repo_dir, is_horon_agent_repo, launcher_alias_paths,
-    launcher_binary_path, launcher_dir, preferred_reload_candidate, release_binary_path, resolve_binary_payload,
-    shared_server_update_candidate, update_launcher_symlink_to_current, update_launcher_symlink_to_stable,
-    version_matches_installed_channel,
+    launcher_binary_path, launcher_dir, launcher_tui_path, preferred_reload_candidate, release_binary_path,
+    resolve_binary_payload, shared_server_update_candidate, tui_binary_name, tui_binary_stem,
+    update_launcher_symlink_to_current, update_launcher_symlink_to_stable, version_matches_installed_channel,
 };
 pub use source_state::{
     current_build_info, current_git_diff, current_git_hash, current_git_hash_full, current_source_state,
@@ -19,10 +19,10 @@ pub use source_state::{
 };
 pub use storage_helpers::{
     build_log_path, build_progress_path, builds_dir, clear_build_progress, clear_migration_context,
-    current_binary_path, current_version_file, load_migration_context, manifest_path, migration_context_path,
-    read_build_progress, read_current_version, read_shared_server_version, read_stable_version, save_migration_context,
-    shared_server_binary_path, shared_server_version_file, stable_binary_path, stable_version_file,
-    version_binary_path, write_build_progress,
+    current_binary_path, current_tui_path, current_version_file, load_migration_context, manifest_path,
+    migration_context_path, read_build_progress, read_current_version, read_shared_server_version, read_stable_version,
+    save_migration_context, shared_server_binary_path, shared_server_version_file, stable_binary_path, stable_tui_path,
+    stable_version_file, version_binary_path, version_tui_path, write_build_progress,
 };
 pub use version_gc::{
     DEFAULT_KEEP_RECENT_VERSIONS, KEEP_VERSIONS_ENV, VersionPruneReport, prune_old_versions, prune_old_versions_in,
@@ -103,11 +103,6 @@ pub fn install_binary_at_version(source: &std::path::Path, version: &str) -> Res
     stage_tui_beside(source, &dest_dir)?;
 
     Ok(dest)
-}
-
-/// File name of the interactive client that bare `horon` hands over to.
-fn tui_binary_name() -> String {
-    format!("horon-tui{}", std::env::consts::EXE_SUFFIX)
 }
 
 /// Put the interactive client beside a freshly installed agent.
@@ -391,9 +386,27 @@ fn update_channel_symlink(channel: &str, version: &str) -> Result<PathBuf> {
     Ok(link_path)
 }
 
+/// Point `<channel>/horon-tui` at the interactive client of `version`, so the
+/// client always comes from the same release as the channel's agent. A version
+/// without a client (a platform that ships none, or a release missing the
+/// asset) leaves the channel's client link as it is instead of taking it away.
+fn update_channel_tui_symlink(channel: &str, version: &str) -> Result<()> {
+    let target = version_tui_path(version)?;
+    if !target.is_file() {
+        return Ok(());
+    }
+    let channel_dir = builds_dir()?.join(channel);
+    storage::ensure_dir(&channel_dir)?;
+    let link_path = channel_dir.join(tui_binary_name());
+    let temp = channel_dir.join(format!(".{}-{}-{}", tui_binary_stem(), channel, std::process::id()));
+    crate::platform_support::atomic_symlink_swap(&target, &link_path, &temp)?;
+    Ok(())
+}
+
 /// Update stable symlink to point to a version and publish stable-version marker.
 pub fn update_stable_symlink(version: &str) -> Result<PathBuf> {
     let stable_link = update_channel_symlink("stable", version)?;
+    update_channel_tui_symlink("stable", version)?;
     std::fs::write(stable_version_file()?, version)?;
     Ok(stable_link)
 }
@@ -401,6 +414,7 @@ pub fn update_stable_symlink(version: &str) -> Result<PathBuf> {
 /// Update current symlink to point to a version and publish current-version marker.
 pub fn update_current_symlink(version: &str) -> Result<PathBuf> {
     let current_link = update_channel_symlink("current", version)?;
+    update_channel_tui_symlink("current", version)?;
     std::fs::write(current_version_file()?, version)?;
     Ok(current_link)
 }
