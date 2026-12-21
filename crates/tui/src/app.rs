@@ -112,6 +112,10 @@ pub struct App {
     pub waiting_prompts: VecDeque<Prompt>,
     /// A fatal or connection-level sentence drawn across the top.
     pub banner: Option<String>,
+    /// Whether the bridge is dialling the server again after the connection
+    /// closed; the banner then says so in the warning colour, with the
+    /// turning mark, rather than as a failure.
+    pub reconnecting: bool,
     /// Whether the loop should keep going.
     pub running: bool,
     /// What `run` returns once the loop ends.
@@ -462,6 +466,7 @@ impl App {
             prompt: None,
             waiting_prompts: VecDeque::new(),
             banner: None,
+            reconnecting: false,
             running: true,
             exit_code: 0,
             input_blocked: false,

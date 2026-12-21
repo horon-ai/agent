@@ -558,7 +558,7 @@ mod tests {
         let mut loading = Picker::loading(Kind::Models, "Models", "no models reported");
         loading.set_spin("⠹");
         let rows = render(&mut loading, 60, 10, SymbolPreset::Unicode);
-        assert!(rows.iter().any(|row| row.contains(" ⠹ loading… ")), "{rows:?}");
+        assert!(rows.iter().any(|row| row.contains(" ⠹ loading ")), "{rows:?}");
     }
 
     #[test]

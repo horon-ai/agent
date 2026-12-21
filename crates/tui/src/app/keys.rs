@@ -260,6 +260,13 @@ impl App {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let pressed = Key::from_event(key);
         let bound = pressed.and_then(|pressed| self.bindings.resolve_editing(&pressed));
+        // The "nothing matches" row is a popup too: `esc` closes it rather
+        // than reaching the turn behind it, so a mistyped command never stops
+        // the work the reader was only trying to look past.
+        if self.slash.empty().is_some() && (key.code == KeyCode::Esc || bound == Some(keys::ids::APP_INTERRUPT)) {
+            self.slash.dismiss();
+            return None;
+        }
         // The popup sits above the editor and below the prompt, so while it is
         // open the keys that pick a row are its own: `up` and `down` move the
         // selection instead of the history, `esc` closes the list rather than

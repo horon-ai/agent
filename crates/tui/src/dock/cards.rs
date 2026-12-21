@@ -92,7 +92,7 @@ fn approval_rows(app: &App, approval: &Approval, width: u16) -> Vec<Line<'static
             .trim()
             .replace("{n}", &waiting.to_string());
         let right = vec![Span::styled(more, muted)];
-        if look::spans_width(&title) + look::spans_width(&right) + 1 <= inner {
+        if look::spans_width(&title) + look::spans_width(&right) < inner {
             card.push((look::split_row(title, right, inner, sides.fill, symbols.ellipsis), 0));
         } else {
             // Neither the title nor the count is cut: the count takes its own row.

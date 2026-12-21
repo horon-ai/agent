@@ -109,8 +109,18 @@ impl Subagents {
         self.observe_at(session_id, task_id, label, summary, done, Instant::now());
     }
 
-    /// [`Self::observe`] with the moment the tick arrived.
-    fn observe_at(&mut self, session_id: &str, task_id: &str, label: &str, summary: &str, done: bool, now: Instant) {
+    /// [`Self::observe`] with the moment the tick arrived: the offline gallery
+    /// replays children that ran for a while, so their times read as they do
+    /// in a session.
+    pub(crate) fn observe_at(
+        &mut self,
+        session_id: &str,
+        task_id: &str,
+        label: &str,
+        summary: &str,
+        done: bool,
+        now: Instant,
+    ) {
         let Some(name) = task_name(label) else {
             return;
         };
@@ -232,10 +242,7 @@ impl Subagents {
         frame: &mut Frame<'_>,
         area: Rect,
         height: u16,
-        theme: &Theme,
-        symbols: Symbols,
-        spin: &'static str,
-        lang: horon_agent_tool_types::Language,
+        paint: crate::look::Paint<'_>,
     ) -> bool {
         if height == 0 {
             return false;
@@ -243,10 +250,10 @@ impl Subagents {
         let rows: Vec<_> = self
             .lines_in(
                 Size::new(area.width, height),
-                theme,
-                symbols,
-                spin,
-                lang,
+                paint.theme,
+                paint.symbols,
+                paint.spin,
+                paint.lang,
                 Instant::now(),
             )
             .collect();
@@ -490,7 +497,7 @@ mod tests {
         tick(&mut panel, "beta", "cancelled", false, start + Duration::from_secs(1));
         let rows = drawn(&panel, 4, 40, SymbolPreset::Ascii, start + Duration::from_secs(2));
         assert_eq!(rows[1], aligned("  - alpha | running", "2.0s", 40));
-        assert_eq!(rows[2], aligned("  - beta | cancelled", "1.0s", 40));
+        assert_eq!(rows[2], aligned("  = beta | cancelled", "1.0s", 40));
         let unicode = drawn(&panel, 4, 40, SymbolPreset::Unicode, start + Duration::from_secs(2));
         assert!(unicode[2].starts_with("  ⏹ beta"), "{unicode:?}");
     }
@@ -521,7 +528,9 @@ mod tests {
             start,
         );
         let rows = drawn(&panel, 2, 20, SymbolPreset::Unicode, start);
-        assert_eq!(rows[1], "  ⠋ 아주아주아주아…");
+        // The cut leaves the row one column short of a whole wide character,
+        // so it is padded to the pane's edge rather than left ragged.
+        assert_eq!(rows[1], "  ⠋ 아주아주아주아… ");
         assert!(
             rows[1]
                 .chars()

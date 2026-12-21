@@ -52,10 +52,11 @@ pub(crate) fn draw(
         symbols,
         edge,
     );
+    let hints = crate::look::key_names(hints.trim(), symbols);
     let bottom = bar(
         border.bottom_left,
         border.bottom_right,
-        hints.trim(),
+        &hints,
         hint_style,
         width,
         symbols,

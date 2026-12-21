@@ -403,6 +403,9 @@ impl Transcript {
     /// preview, so a smaller number cannot shorten a line already drawn.
     pub fn set_tool_output_lines(&mut self, lines: usize) {
         self.tool_output_lines = lines.min(tool_line::MAX_OUTPUT_LINES);
+        // A call that kept no preview says "no output" only when previews
+        // are on; with them off, the empty card is the setting, not the call.
+        self.expand.set_previews(lines > 0);
     }
 
     /// How many rows of a finished call's output the preview keeps.

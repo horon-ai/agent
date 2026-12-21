@@ -1029,8 +1029,11 @@ impl App {
         // A status change that failed on the wire will never be answered, so
         // its marker must not keep the next key from being sent.
         self.todos.clear_edit();
-        if self.picker.as_ref().is_some_and(Picker::is_loading) {
-            self.picker = None;
+        // A list still waiting for its rows will never get them: it stays open
+        // and says why in place of the rows, where the reader is looking,
+        // instead of closing onto a warning the overlay hid. `esc` closes it.
+        if let Some(picker) = self.picker.as_mut().filter(|picker| picker.is_loading()) {
+            picker.fail(message);
         }
         self.warn(message);
     }

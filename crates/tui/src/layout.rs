@@ -54,6 +54,9 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // before anything borrows the app to draw.
     app.sync_slash();
     app.sync_suggestions();
+    // The turning mark of this frame, read before the overlays are borrowed
+    // mutably to draw.
+    let spin = app.spin();
     let theme: &Theme = &app.theme;
     let symbols = app.symbols;
     let boxed = dock_frame::is_boxed(frame.area());
@@ -165,9 +168,16 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let areas = Layout::vertical(&constraints[..len]).split(frame.area());
     let mut index = 0;
     if let Some(banner) = app.banner.as_deref() {
-        let style = Style::default().fg(theme.core.error).add_modifier(Modifier::REVERSED);
+        // A retry in progress is a warning with the turning mark; anything
+        // else on the banner is a failure.
+        let (color, mark) = if app.reconnecting {
+            (theme.core.warning, spin)
+        } else {
+            (theme.core.error, symbols.warning)
+        };
+        let style = Style::default().fg(color).add_modifier(Modifier::REVERSED);
         frame.render_widget(
-            Paragraph::new(banner_line(banner, &symbols, app.language)).style(style),
+            Paragraph::new(banner_line(banner, mark, app.language)).style(style),
             areas[index],
         );
         index += 1;
@@ -202,22 +212,20 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     }
     index += 1;
 
-    if app.subagents.draw_in(
-        frame,
-        areas[index],
-        subagent_rows,
+    let paint = crate::look::Paint {
         theme,
         symbols,
-        app.spin(),
-        app.language,
-    ) {
+        spin,
+        lang: app.language,
+    };
+    if app.subagents.draw_in(frame, areas[index], subagent_rows, paint) {
         index += 1;
     }
 
     if todo_rows > 0 {
         let lines: Vec<_> = app
             .todos
-            .lines_in(todo_rows, theme, symbols, app.spin(), app.language)
+            .lines_sized(todo_rows, areas[index].width, theme, symbols, spin, app.language)
             .collect();
         frame.render_widget(Paragraph::new(lines), areas[index]);
         index += 1;
@@ -232,7 +240,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         frame.render_widget(
             Paragraph::new(
                 app.attachments
-                    .band_lines(app.input.numbers(), areas[index].width, symbols),
+                    .band_lines(app.input.numbers(), areas[index].width, symbols, theme),
             ),
             areas[index],
         );
@@ -333,6 +341,8 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         lead: metrics.draft_lead,
         text_width: metrics.text_width,
         numbers: app.input.numbers(),
+        symbols: &symbols,
+        theme,
         ghost: app.ghost_suffix(),
         skills: app.skill_blocks.ranges(),
         skill_mark: symbols.brand,
@@ -371,6 +381,8 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     }
     // A side question or a report panel covers the conversation and takes every key.
     if let Some(side) = app.side.as_mut() {
+        side.set_spin(spin);
+        side.set_language(app.language);
         overlays::side::draw(frame, transcript_area, side, theme, symbols);
         return;
     }
@@ -381,6 +393,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // closing it reveals the transcript unchanged and the message being typed
     // stays visible under it; a picker covers the same area and sits above it.
     if let Some(picker) = app.picker.as_mut() {
+        picker.set_spin(spin);
         overlays::picker::draw(frame, transcript_area, picker, theme, symbols);
         return;
     }
@@ -411,17 +424,13 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     crate::selection::paint(frame, app);
 }
 
-/// The banner's row: the first line of the message after the warning glyph,
-/// and how many lines follow it when there are more.
-fn banner_line(
-    message: &str,
-    symbols: &crate::theme::Symbols,
-    lang: horon_agent_tool_types::Language,
-) -> Line<'static> {
+/// The banner's row: the first line of the message after `mark`, and how many
+/// lines follow it when there are more.
+fn banner_line(message: &str, mark: &str, lang: horon_agent_tool_types::Language) -> Line<'static> {
     let mut lines = message.lines();
     let first = lines.next().unwrap_or("");
     let more = lines.count();
-    let mut text = format!("{} {first}", symbols.warning);
+    let mut text = format!("{mark} {first}");
     if more > 0 {
         text.push(' ');
         text.push_str(&screen(lang, ScreenKey::BannerMoreLines).replace("{n}", &more.to_string()));

@@ -132,6 +132,24 @@ fn submit_sends_and_quit_leaves() {
     assert_eq!(app.on_key(key(crossterm::event::KeyCode::Enter)), Some(Action::Quit));
 }
 
+/// `esc` on the "no matching commands" row closes the row; the running turn
+/// behind it is not interrupted.
+#[test]
+fn esc_on_an_empty_command_list_closes_it_without_stopping_the_turn() {
+    let mut app = app_with(None);
+    app.pending_turn = true;
+    for character in "/zzzz".chars() {
+        app.on_key(key(crossterm::event::KeyCode::Char(character)));
+    }
+    let screen = draw_to_string(&mut app);
+    assert!(screen.contains("no matching commands"), "{screen}");
+    assert_eq!(app.on_key(key(crossterm::event::KeyCode::Esc)), None);
+    assert!(app.pending_turn);
+    let screen = draw_to_string(&mut app);
+    assert!(!screen.contains("no matching commands"), "{screen}");
+    assert_eq!(app.input.text(), "/zzzz");
+}
+
 #[test]
 fn ctrl_c_cancels_a_turn_and_ctrl_d_leaves_once_it_stops() {
     let mut app = app_with(None);
@@ -162,4 +180,38 @@ fn ctrl_c_cancels_a_turn_and_ctrl_d_leaves_once_it_stops() {
 
 fn key(code: crossterm::event::KeyCode) -> crossterm::event::KeyEvent {
     crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE)
+}
+
+/// Copying a range of the conversation keeps what the cards say and drops the
+/// rails that mark them: a user message and a code block paste as text.
+#[test]
+fn copied_conversation_text_leaves_the_rails_behind() {
+    use crate::selection::{Point, Selection};
+    let mut app = app_with(None);
+    app.transcript.push_user("copy this line");
+    app.transcript
+        .push_assistant("```rust\nfn main() {\n    println!(\"hi\");\n}\n```".to_string());
+    let screen = draw_to_string(&mut app);
+    assert!(screen.contains(app.symbols.rail), "{screen}");
+    let mut selection = Selection::start(Point {
+        column: 0,
+        distance: 12,
+    });
+    selection.extend(
+        Point {
+            column: 200,
+            distance: 0,
+        },
+        None,
+    );
+    selection.finish();
+    app.selection = Some(selection);
+    assert!(app.copy_mouse_selection());
+    let copied = app.take_copy().expect("a copy request").text;
+    assert!(copied.contains("copy this line"), "{copied:?}");
+    assert!(copied.contains("    println!(\"hi\");"), "{copied:?}");
+    for rail in [app.symbols.rail, app.symbols.rail_thin] {
+        assert!(!copied.contains(rail), "{rail:?} in {copied:?}");
+    }
+    assert!(copied.lines().any(|line| line == "copy this line"), "{copied:?}");
 }

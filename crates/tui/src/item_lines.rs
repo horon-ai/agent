@@ -242,23 +242,26 @@ pub(crate) fn source<'a>(item: &Item, look: &Look<'_>, expand: Option<&tool_expa
     retained.language = look.language;
     match tool_line::rows_with(call, look.theme, look.symbols, look.width, retained, look.spin) {
         tool_line::CallRows::Built(rows) => wrap::Source::built(rows),
-        tool_line::CallRows::Expanded {
-            head,
-            text,
-            style,
-            sides,
-            foot,
-        } => wrap::Source::Output {
-            head,
-            text,
-            style,
-            indent: 0,
-            sides: Some(sides),
-            // A note never lands on a tool row: only user and assistant
-            // messages can be addressed, so the card's closing row is the
-            // only line below the output.
-            tail: vec![foot],
-        },
+        tool_line::CallRows::Expanded(expanded) => {
+            let tool_line::Expanded {
+                head,
+                text,
+                style,
+                sides,
+                foot,
+            } = *expanded;
+            wrap::Source::Output {
+                head,
+                text,
+                style,
+                indent: 0,
+                sides: Some(sides),
+                // A note never lands on a tool row: only user and assistant
+                // messages can be addressed, so the card's closing row is the
+                // only line below the output.
+                tail: vec![foot],
+            }
+        }
     }
 }
 
@@ -385,7 +388,7 @@ fn user_card(text: &str, look: &Look<'_>) -> Vec<Indented> {
         let spans = if line.is_empty() {
             vec![Span::styled(" ", style)]
         } else {
-            chip_spans(line, style)
+            chip_spans(line, style, &look.symbols, look.theme)
         };
         Indented::boxed(Line::from(spans), 0, sides)
     }));
@@ -394,7 +397,7 @@ fn user_card(text: &str, look: &Look<'_>) -> Vec<Indented> {
 
 /// `line` in `style`, with each `[Image #N]` marker drawn as the `📷 #N` chip
 /// the draft showed, in the colour of its card.
-pub(crate) fn chip_spans(line: &str, style: Style) -> Vec<Span<'static>> {
+pub(crate) fn chip_spans(line: &str, style: Style, symbols: &Symbols, theme: &Theme) -> Vec<Span<'static>> {
     const MARKER: &str = "[Image #";
     let mut spans = Vec::new();
     let mut rest = line;
@@ -408,10 +411,10 @@ pub(crate) fn chip_spans(line: &str, style: Style) -> Vec<Span<'static>> {
                     spans.push(Span::styled(std::mem::take(&mut plain), style));
                 }
                 let chip = style
-                    .fg(crate::anchor::color(crate::anchor::Kind::Image, number))
+                    .fg(crate::anchor::color_in(crate::anchor::Kind::Image, number, theme))
                     .add_modifier(Modifier::BOLD);
                 spans.push(Span::styled(
-                    crate::anchor::label(crate::anchor::Kind::Image, number),
+                    crate::anchor::label_in(crate::anchor::Kind::Image, number, symbols),
                     chip,
                 ));
                 rest = &after[taken..];

@@ -323,11 +323,11 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Zh, K::PickerEmpty) => "无可显示项目",
         (L::Es, K::PickerEmpty) => "nada que mostrar",
 
-        (L::En, K::PickerLoading) => "loading…",
-        (L::Ko, K::PickerLoading) => "불러오는 중…",
-        (L::Jp, K::PickerLoading) => "読み込み中…",
-        (L::Zh, K::PickerLoading) => "加载中…",
-        (L::Es, K::PickerLoading) => "cargando…",
+        (L::En, K::PickerLoading) => "loading",
+        (L::Ko, K::PickerLoading) => "불러오는 중",
+        (L::Jp, K::PickerLoading) => "読み込み中",
+        (L::Zh, K::PickerLoading) => "加载中",
+        (L::Es, K::PickerLoading) => "cargando",
 
         (L::En, K::PromptQuestion) => "question",
         (L::Ko, K::PromptQuestion) => "질문",
@@ -335,11 +335,11 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Zh, K::PromptQuestion) => "问题",
         (L::Es, K::PromptQuestion) => "pregunta",
 
-        (L::En, K::BannerReconnecting) => "reconnecting…",
-        (L::Ko, K::BannerReconnecting) => "다시 연결하는 중…",
-        (L::Jp, K::BannerReconnecting) => "再接続中…",
-        (L::Zh, K::BannerReconnecting) => "正在重新连接…",
-        (L::Es, K::BannerReconnecting) => "reconectando…",
+        (L::En, K::BannerReconnecting) => "reconnecting",
+        (L::Ko, K::BannerReconnecting) => "다시 연결하는 중",
+        (L::Jp, K::BannerReconnecting) => "再接続中",
+        (L::Zh, K::BannerReconnecting) => "正在重新连接",
+        (L::Es, K::BannerReconnecting) => "reconectando",
 
         (L::En, K::BannerMoreLines) => "+{n} lines",
         (L::Ko, K::BannerMoreLines) => "+{n}줄",

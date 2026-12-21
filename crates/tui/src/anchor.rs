@@ -128,17 +128,10 @@ pub fn label_cells_in(kind: Kind, number: usize, symbols: &Symbols) -> usize {
     icon(kind, symbols).width() + 2 + digits
 }
 
-/// The chip of the default glyph preset.
-///
-/// Kept for callers that have no glyph preset at hand; [`label_in`] draws the
-/// preset the screen was configured with.
-pub fn label(kind: Kind, number: usize) -> String {
+/// The chip of the default glyph preset, as stored text rather than drawn:
+/// what [`markers`] writes for a text anchor that never went through a send.
+fn label(kind: Kind, number: usize) -> String {
     label_in(kind, number, &Symbols::default())
-}
-
-/// The cells of [`label`], for callers that have no glyph preset at hand.
-pub fn label_cells(number: usize) -> usize {
-    label_cells_in(Kind::Image, number, &Symbols::default())
 }
 
 /// The colour of chip `number` of `kind` and of its card, taken from the
@@ -158,24 +151,6 @@ pub fn color_in(kind: Kind, number: usize, theme: &Theme) -> Color {
         Kind::Text => 2,
     };
     palette[(number + offset) % palette.len()]
-}
-
-/// The chip colour for callers that have no theme at hand: the terminal's own
-/// named colours, which every colour depth keeps.
-pub fn color(kind: Kind, number: usize) -> Color {
-    const NAMED: [Color; 6] = [
-        Color::Yellow,
-        Color::Cyan,
-        Color::Magenta,
-        Color::Green,
-        Color::LightMagenta,
-        Color::LightYellow,
-    ];
-    let offset = match kind {
-        Kind::Image => NAMED.len() - 1,
-        Kind::Text => 2,
-    };
-    NAMED[(number + offset) % NAMED.len()]
 }
 
 /// The numbers the anchors of one text carry.
@@ -254,21 +229,12 @@ impl Numbers {
             .sum();
         u16::try_from(cells).unwrap_or(u16::MAX)
     }
-
-    /// [`Self::cluster_cells_in`] for the default glyph preset.
-    pub fn cluster_cells(&self, cluster: &str) -> usize {
-        self.cluster_cells_in(cluster, &Symbols::default())
-    }
-
-    /// [`Self::text_cells_in`] for the default glyph preset.
-    pub fn text_cells(&self, text: &str) -> u16 {
-        self.text_cells_in(text, &Symbols::default())
-    }
 }
 
-/// `text` with each anchor written as its chip, for a one-line preview.
-pub fn labels(text: &str) -> Cow<'_, str> {
-    replace(text, label)
+/// `text` with each anchor written as its chip in the preset `symbols`, for a
+/// one-line preview.
+pub fn labels_in<'a>(text: &'a str, symbols: &Symbols) -> Cow<'a, str> {
+    replace(text, |kind, number| label_in(kind, number, symbols))
 }
 
 /// `text` as a sent message reads: an image anchor becomes the `[Image #N]`

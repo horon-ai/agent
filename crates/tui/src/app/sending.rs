@@ -191,7 +191,7 @@ impl App {
             .enumerate()
             .map(|(index, message)| {
                 // An attachment reads as its chip, as the editor draws it.
-                let display = crate::anchor::labels(&message.display);
+                let display = crate::anchor::labels_in(&message.display, &self.symbols);
                 let lines: Vec<String> = display.split('\n').map(str::to_string).collect();
                 let label = display.split_once('\n').map_or(display.as_ref(), |(first, _)| first);
                 Row::new(label.to_owned(), index.to_string())

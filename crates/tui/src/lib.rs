@@ -92,6 +92,10 @@ mod prompt_queue_tests;
 mod scroll_tests;
 
 #[cfg(test)]
+#[path = "gallery_tests.rs"]
+mod gallery_tests;
+
+#[cfg(test)]
 mod report_subagents_tests;
 #[cfg(test)]
 #[path = "report_tests.rs"]
@@ -470,18 +474,20 @@ pub(crate) fn apply_settings(app: &mut App, settings: &settings::Settings, theme
 
 /// Apply the loaded theme and glyphs to the renderer.
 fn apply_theme_display(app: &mut App, settings: &settings::Settings, themes: &ThemeLoader) {
-    // Apply the palette to a copy so reloading can restore the theme exactly,
-    // then bring that copy down to the colours this terminal shows.
+    // Bring a copy down to the colours this terminal shows, so reloading can
+    // restore the theme exactly, then apply the change palette to that copy:
+    // the accessible pair reads the depth to pick colours the terminal has.
     let depth = settings
         .text("appearance.colors")
         .and_then(crate::theme::ColorSetting::parse)
         .unwrap_or(crate::theme::ColorSetting::Auto)
         .resolve();
-    app.theme = crate::theme::depth::adapt(
-        &changes::apply(themes.theme(), ChangePalette::from_settings(settings)),
-        depth,
+    app.theme = changes::apply(
+        &crate::theme::depth::adapt(themes.theme(), depth),
+        ChangePalette::from_settings(settings),
     );
     app.symbols = *themes.symbols();
+    app.input.set_symbols(app.symbols);
     let mut status_symbols = app.symbols;
     statusline::apply_appearance(settings, &mut app.theme, &mut status_symbols);
     app.status_separator = Some(status_symbols.separator);

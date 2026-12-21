@@ -38,6 +38,19 @@ impl Transcript {
         }
     }
 
+    /// Move the start mark of the call `call_id` back by `ago`, so the call
+    /// reads as having run that long: its running card counts from then and
+    /// its finished card says how long it took.
+    ///
+    /// For the offline gallery, whose fixtures replay a session in an instant
+    /// but must still show the times a real one shows. An unknown id changes
+    /// nothing.
+    pub(crate) fn started_ago(&mut self, call_id: &str, ago: std::time::Duration) {
+        if let Some(start) = self.starts.iter_mut().find(|start| start.call_id == call_id) {
+            start.at = start.at.checked_sub(ago).unwrap_or(start.at);
+        }
+    }
+
     /// End every tool line that never reported a result.
     ///
     /// `stopped` says the reader interrupted the turn; any other end (a failed

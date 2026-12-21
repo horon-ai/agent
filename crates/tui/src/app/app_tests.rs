@@ -66,3 +66,18 @@ fn only_an_interrupted_turn_cancels_its_running_calls() {
         assert_eq!(call.state, ToolState::Failed(expected.to_string()), "{reason:?}");
     }
 }
+
+/// A closed connection the bridge is dialling again reads as a retry in
+/// progress, and a retry that gave up reads as the failure it is.
+#[test]
+fn the_banner_follows_a_reconnect_from_retry_to_failure() {
+    let mut app = app();
+    app.disconnect("the harness connection closed");
+    app.reconnecting();
+    assert!(app.reconnecting);
+    assert_eq!(app.banner.as_deref(), Some("reconnecting"));
+    app.reconnect_failed("cannot reach /tmp/horon.sock".to_string());
+    assert!(!app.reconnecting);
+    assert!(app.disconnected);
+    assert_eq!(app.banner.as_deref(), Some("cannot reach /tmp/horon.sock"));
+}

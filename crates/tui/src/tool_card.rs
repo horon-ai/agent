@@ -234,13 +234,13 @@ pub(crate) fn rows_with<'a>(
         // carries. The output stays a borrowed str: a row is made only where the
         // pane draws one.
         rows.push(divider(&card));
-        return CallRows::Expanded {
+        return CallRows::Expanded(Box::new(super::Expanded {
             head: rows,
             text,
             style: RowStyle::for_theme(theme, plain, || changes::looks_like_diff_text(text)),
             sides: card.body_sides(face),
             foot: fold_row(&card, retained),
-        };
+        }));
     }
     let output = call.output.as_ref().filter(|_| !settled);
     if let Some(output) = output {

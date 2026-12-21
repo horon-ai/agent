@@ -80,6 +80,10 @@ impl SymbolPreset {
                 image: "📷",
                 file: "📄",
                 arrow: "→",
+                tokens_in: "↑",
+                tokens_out: "↓",
+                tokens_total: "Σ",
+                tokens_cache: "⚡",
             },
             Self::Nerd => Symbols {
                 bullet: "\u{f111}",
@@ -126,6 +130,10 @@ impl SymbolPreset {
                 image: "\u{f03e}",
                 file: "\u{f15b}",
                 arrow: "\u{2192}",
+                tokens_in: "\u{2191}",
+                tokens_out: "\u{2193}",
+                tokens_total: "\u{3a3}",
+                tokens_cache: "\u{f0e7}",
             },
             Self::Ascii => Symbols {
                 bullet: "*",
@@ -169,6 +177,10 @@ impl SymbolPreset {
                 image: "[img]",
                 file: "[file]",
                 arrow: "->",
+                tokens_in: "in:",
+                tokens_out: "out:",
+                tokens_total: "total ",
+                tokens_cache: "cache:",
             },
         }
     }
@@ -269,6 +281,15 @@ pub struct Symbols {
     pub file: &'static str,
     /// An arrow from one value to another.
     pub arrow: &'static str,
+    /// Before the tokens a request sent.
+    pub tokens_in: &'static str,
+    /// Before the tokens a request received.
+    pub tokens_out: &'static str,
+    /// Before a session's running token totals, to tell them from the last
+    /// request's.
+    pub tokens_total: &'static str,
+    /// Before the tokens served from the provider's cache.
+    pub tokens_cache: &'static str,
 }
 
 /// The pieces of a card's box, each one column wide.
@@ -379,6 +400,10 @@ mod tests {
             symbols.image,
             symbols.file,
             symbols.arrow,
+            symbols.tokens_in,
+            symbols.tokens_out,
+            symbols.tokens_total,
+            symbols.tokens_cache,
             border.top_left,
             border.top_right,
             border.bottom_left,

@@ -44,6 +44,9 @@ pub(crate) struct DraftLook<'a> {
     /// The numbers of the draft's attachments, which their chips are drawn
     /// with where each sits.
     pub numbers: &'a crate::anchor::Numbers,
+    /// The glyph preset and theme the chips are drawn in.
+    pub symbols: &'a Symbols,
+    pub theme: &'a Theme,
     /// The suggested rest of the draft, drawn after the caret.
     pub ghost: Option<&'a str>,
     /// The draft's skill blocks: the character ranges of the listed skill
@@ -140,7 +143,9 @@ pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>
             if row == view.cursor_row
                 && let Some(ghost) = look.ghost
             {
-                let room = look.text_width.saturating_sub(look.numbers.text_cells(text));
+                let room = look
+                    .text_width
+                    .saturating_sub(look.numbers.text_cells_in(text, look.symbols));
                 let tail = crate::input::clip_cells_str(ghost, room);
                 if !tail.is_empty() {
                     spans.push(Span::styled(tail, Style::default().fg(theme.core.muted)));
@@ -175,7 +180,7 @@ fn push_row_text<'a>(
         .filter(|range| range.start < end && range.end > start)
         .peekable();
     if shown.peek().is_none() {
-        push_with_chips(spans, text, plain, look.numbers);
+        push_with_chips(spans, text, plain, look);
         return;
     }
     let byte = |offset: usize| text.char_indices().nth(offset).map_or(text.len(), |(at, _)| at);
@@ -184,7 +189,7 @@ fn push_row_text<'a>(
         let from = range.start.max(start) - start;
         let to = range.end.min(end) - start;
         if from > done {
-            push_with_chips(spans, &text[byte(done)..byte(from)], plain, look.numbers);
+            push_with_chips(spans, &text[byte(done)..byte(from)], plain, look);
         }
         let mut body = byte(from);
         if range.start >= start && text[body..].starts_with('/') {
@@ -197,13 +202,14 @@ fn push_row_text<'a>(
         done = to;
     }
     if done < length {
-        push_with_chips(spans, &text[byte(done)..], plain, look.numbers);
+        push_with_chips(spans, &text[byte(done)..], plain, look);
     }
 }
 
 /// `text` in `style`, with each attachment anchor in it drawn as its chip:
-/// `📷 #N` or `📄 #N` in the attachment's colour, as omp draws it.
-fn push_with_chips<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, style: Style, numbers: &crate::anchor::Numbers) {
+/// the preset's image or file icon and `#N`, in the attachment's colour.
+fn push_with_chips<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, style: Style, look: &DraftLook<'_>) {
+    let numbers = look.numbers;
     let mut rest = text;
     while let Some((at, anchor)) = rest
         .char_indices()
@@ -214,9 +220,9 @@ fn push_with_chips<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, style: Style, n
         }
         if let Some((kind, number)) = numbers.number(anchor) {
             let chip = Style::default()
-                .fg(crate::anchor::color(kind, number))
+                .fg(crate::anchor::color_in(kind, number, look.theme))
                 .add_modifier(Modifier::BOLD);
-            spans.push(Span::styled(crate::anchor::label(kind, number), chip));
+            spans.push(Span::styled(crate::anchor::label_in(kind, number, look.symbols), chip));
         }
         rest = &rest[at + anchor.len_utf8()..];
     }
@@ -282,7 +288,7 @@ pub(crate) fn queue_lines_in(
                 first.to_owned()
             };
             let mut spans = vec![Span::styled(prefix.clone(), muted)];
-            spans.extend(crate::item_lines::chip_spans(&body, text));
+            spans.extend(crate::item_lines::chip_spans(&body, text, symbols, theme));
             Line::from(crate::look::truncate_spans(spans, width, symbols.ellipsis))
         })
         .collect();

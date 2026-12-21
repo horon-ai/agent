@@ -18,6 +18,21 @@ pub(crate) const REPLACED: &str =
     "reconnected: the server restarted; the session had stored nothing yet, so a new one started in the same directory";
 
 impl App {
+    /// The bridge is dialling the server again: the banner says so until the
+    /// connection comes back or the bridge gives up.
+    pub(crate) fn reconnecting(&mut self) {
+        self.reconnecting = true;
+        self.banner = Some(crate::i18n::screen(self.language, crate::i18n::ScreenKey::BannerReconnecting).to_string());
+    }
+
+    /// The bridge gave up: the banner names the reason as the failure it is,
+    /// and the transcript keeps it.
+    pub(crate) fn reconnect_failed(&mut self, reason: String) {
+        self.reconnecting = false;
+        self.banner = Some(reason.clone());
+        self.warn(reason);
+    }
+
     /// Attach to the session the bridge reached again after a closed connection.
     ///
     /// `replaced` says the harness no longer had the session, which happens
@@ -40,6 +55,7 @@ impl App {
         }
         self.apply_session_directory(working_dir.as_deref());
         self.disconnected = false;
+        self.reconnecting = false;
         self.banner = None;
         self.exit_code = 0;
         let line = if replaced { REPLACED } else { RECONNECTED };

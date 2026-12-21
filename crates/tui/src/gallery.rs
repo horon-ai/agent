@@ -32,13 +32,17 @@ use crate::statusline::{Layout, Preset, SegmentId, TokenTotals};
 use crate::theme::SymbolPreset;
 use crate::theme::depth::{ColorDepth, ColorSetting, adapt};
 
+mod overlay_scenes;
 mod scenes;
 
+use self::overlay_scenes::{
+    info, picker_empty, picker_failed, picker_loading, picker_models, picker_sessions, settings, settings_editing,
+    side_done, side_failed, side_starting, side_streaming,
+};
 use self::scenes::{
     a2ui, approval, approval_diff, ask, attachments, bash, charts, code, context_report, conversation, diff,
-    empty_values, error, info, input_multiline, korean_long, markdown, mention_popup, narrow, notices, picker_empty,
-    picker_loading, picker_models, picker_sessions, prompt, queue, reconnecting, scroll_held, settings, side_done,
-    side_failed, side_streaming, slash, slash_empty, statusline_usage, streaming, subagents, tables, thinking, todos,
+    empty_values, error, input_multiline, korean_long, markdown, mention_popup, narrow, notices, prompt, queue,
+    reconnecting, scroll_held, slash, slash_empty, statusline_usage, streaming, subagents, tables, thinking, todos,
     tools, tools_expanded, tools_output, tools_states, unicode, welcome,
 };
 
@@ -95,8 +99,11 @@ pub const SCENES: &[Scene] = &[
     scene("picker-models", picker_models),
     scene("picker-empty", picker_empty),
     scene("picker-loading", picker_loading),
+    scene("picker-failed", picker_failed),
     scene("settings", settings),
+    scene("settings-editing", settings_editing),
     scene("info", info),
+    scene("side-starting", side_starting),
     scene("side-streaming", side_streaming),
     scene("side-done", side_done),
     scene("side-failed", side_failed),
@@ -378,8 +385,11 @@ mod tests {
         "picker-models",
         "picker-empty",
         "picker-loading",
+        "picker-failed",
         "settings",
+        "settings-editing",
         "info",
+        "side-starting",
         "side-streaming",
         "side-done",
         "side-failed",

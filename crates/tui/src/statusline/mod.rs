@@ -647,9 +647,10 @@ fn segment_entry_text(
         SegmentId::Tokens => match data.tokens {
             Some(tokens) => {
                 let mut text = String::with_capacity(if data.tps.is_some() { 32 } else { 20 });
-                text.push('↑');
+                text.push_str(symbols.tokens_in);
                 push_compact(&mut text, tokens.input);
-                text.push_str(" ↓");
+                text.push(' ');
+                text.push_str(symbols.tokens_out);
                 push_compact(&mut text, tokens.output);
                 if let Some(tps) = data.tps {
                     text.push(' ');
@@ -661,7 +662,7 @@ fn segment_entry_text(
             None => String::new(),
         },
         SegmentId::ContextPct => context_text(data, layout.capacity(data)),
-        SegmentId::Usage => usage_text(data.usage),
+        SegmentId::Usage => usage_text(data.usage, symbols),
         SegmentId::Cost => cost_text(data.cost),
         SegmentId::Time => match data.now {
             Some(now) => format!("{:02}:{:02}", now.hour(), now.minute()),
@@ -875,7 +876,7 @@ pub(crate) fn compact(value: u64) -> String {
 /// accounting prints `Σ↑in ↓out`, never a zero for it. The `Σ` is what tells a
 /// cumulative figure from the last request's `↑in ↓out`, which the `tokens`
 /// segment draws.
-fn usage_text(usage: Option<UsageTotals>) -> String {
+fn usage_text(usage: Option<UsageTotals>, symbols: Symbols) -> String {
     let Some(usage) = usage else {
         return String::new();
     };
@@ -894,23 +895,23 @@ fn usage_text(usage: Option<UsageTotals>) -> String {
     // frame, and writing compact counts directly avoids per-part allocations
     // and a reallocation on the three-part UTF-8 case.
     let mut text = String::with_capacity(2 + parts * 10);
-    text.push('Σ');
+    text.push_str(symbols.tokens_total);
     if let Some(input) = usage.input {
-        text.push('↑');
+        text.push_str(symbols.tokens_in);
         push_compact(&mut text, input);
     }
     if let Some(output) = usage.output {
         if usage.input.is_some() {
             text.push(' ');
         }
-        text.push('↓');
+        text.push_str(symbols.tokens_out);
         push_compact(&mut text, output);
     }
     if cache > 0 {
         if usage.input.is_some() || usage.output.is_some() {
             text.push(' ');
         }
-        text.push('⚡');
+        text.push_str(symbols.tokens_cache);
         push_compact(&mut text, cache);
     }
     text

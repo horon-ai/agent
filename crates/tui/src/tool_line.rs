@@ -566,13 +566,14 @@ pub fn lines_with(
 ) -> Vec<Indented> {
     match rows_with(call, theme, symbols, width, retained, spin) {
         CallRows::Built(rows) => rows,
-        CallRows::Expanded {
-            mut head,
-            text,
-            style,
-            sides,
-            foot,
-        } => {
+        CallRows::Expanded(expanded) => {
+            let Expanded {
+                mut head,
+                text,
+                style,
+                sides,
+                foot,
+            } = *expanded;
             // The whole output, one row at a time: a caller that draws it builds
             // every row, which is what the pane avoids by keeping the text.
             for row in text.lines() {
@@ -600,22 +601,27 @@ pub(crate) enum CallRows<'a> {
     /// and its marker.
     Built(Vec<Indented>),
     /// The lines above the output, the output itself, and the row under it.
-    Expanded {
-        /// The lines above the output: the header, the argument, a failure's
-        /// message and the `Output` divider.
-        head: Vec<Indented>,
-        /// The whole kept output, one row per line.
-        text: &'a str,
-        /// The style every output row is drawn in, or the styles that tell an
-        /// added line and a removed one apart.
-        style: RowStyle,
-        /// The card's rail, widened so an output row starts under the header's
-        /// title like every other body row of the card.
-        sides: Sides,
-        /// The row under the output: the key that folds the call again, or a
-        /// blank row of the card when no key is bound.
-        foot: Indented,
-    },
+    ///
+    /// Boxed: it is the rare variant and several times the size of the other.
+    Expanded(Box<Expanded<'a>>),
+}
+
+/// The parts of an expanded call (see [`CallRows::Expanded`]).
+pub(crate) struct Expanded<'a> {
+    /// The lines above the output: the header, the argument, a failure's
+    /// message and the `Output` divider.
+    pub(crate) head: Vec<Indented>,
+    /// The whole kept output, one row per line.
+    pub(crate) text: &'a str,
+    /// The style every output row is drawn in, or the styles that tell an
+    /// added line and a removed one apart.
+    pub(crate) style: RowStyle,
+    /// The card's rail, widened so an output row starts under the header's
+    /// title like every other body row of the card.
+    pub(crate) sides: Sides,
+    /// The row under the output: the key that folds the call again, or a
+    /// blank row of the card when no key is bound.
+    pub(crate) foot: Indented,
 }
 
 /// When a call started, so a finished line can say how long it took.

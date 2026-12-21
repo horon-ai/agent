@@ -182,7 +182,7 @@ impl InfoOverlay {
         let total = self.cache.rows.len();
         let end = total.checked_sub(newest)?;
         let start = end.saturating_sub(count);
-        let text = selection.text(&self.cache.rows[start..end], self.geometry.width);
+        let text = selection.text(&self.cache.rows[start..end], self.geometry.width, &[]);
         (!text.trim().is_empty()).then_some(text)
     }
 

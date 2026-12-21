@@ -5,6 +5,8 @@
 //! (the viewer, the scene list, the glyph and colour selection) live in the
 //! parent module.
 
+use std::time::{Duration, Instant};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use horon_agent_sdk::RuntimeCommand;
 use horon_agent_sdk::api::{ApiEvent, TurnStopReason};
@@ -13,10 +15,6 @@ use serde_json::json;
 
 use crate::app::{App, Message};
 use crate::context::ContextReport;
-use crate::overlays::info::InfoOverlay;
-use crate::overlays::picker::{Kind, Picker, Row};
-use crate::overlays::settings::SettingsOverlay;
-use crate::overlays::side::SideOverlay;
 use crate::prompts::Prompt;
 use crate::statusline::{SegmentId, TokenTotals, UsageTotals};
 use crate::transcript::Decision;
@@ -40,6 +38,22 @@ fn running(app: &mut App, id: &str, name: &str, input: &serde_json::Value) {
     app.transcript.tool_start(id, name);
     app.transcript.tool_input(id, &input.to_string());
     app.transcript.tool_exec(id);
+}
+
+/// A call that ran for `ran` and then reported `output` or `error`, so its
+/// card says how long it took.
+fn finished(
+    app: &mut App,
+    id: &str,
+    name: &str,
+    input: &serde_json::Value,
+    ran: Duration,
+    output: Option<&str>,
+    error: Option<&str>,
+) {
+    running(app, id, name, input);
+    app.transcript.started_ago(id, ran);
+    app.transcript.tool_done(id, name, output, error);
 }
 
 /// The sentence the approval gate refuses a call with; the request id in it is
@@ -271,19 +285,21 @@ pub(super) fn tables(app: &mut App) {
 /// start, because a stop ends every call still running.
 pub(super) fn tools_states(app: &mut App) {
     app.transcript.push_user("run the checks and tell me what happened");
-    replay(
+    finished(
         app,
         "s-done",
         "read",
-        json!({ "path": "crates/tui/src/layout.rs" }),
+        &json!({ "path": "crates/tui/src/layout.rs" }),
+        Duration::from_millis(240),
         Some("fn render(app: &mut App) {}\n"),
         None,
     );
-    replay(
+    finished(
         app,
         "s-failed",
         "bash",
-        command("cargo test --locked"),
+        &command("cargo test --locked"),
+        Duration::from_millis(12_300),
         Some("error[E0308]: mismatched types\n"),
         Some("exit status 101"),
     );
@@ -315,6 +331,7 @@ pub(super) fn tools_states(app: &mut App) {
     app.transcript.tool_start("s-prep", "bash");
     app.transcript.tool_input("s-prep", "{\"command\":\"cargo build --lo");
     running(app, "s-run", "read", &json!({ "path": "crates/tui/src/transcript.rs" }));
+    app.transcript.started_ago("s-run", Duration::from_secs(4));
     busy(app);
 }
 
@@ -563,6 +580,10 @@ pub(super) fn ask(app: &mut App) {
             },
         ],
     ));
+    // The reader moved off the recommended option with the arrow key.
+    if let Some(prompt) = app.prompt.as_mut() {
+        prompt.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -609,17 +630,24 @@ pub(super) fn subagents(app: &mut App) {
     busy(app);
     app.transcript
         .push_user("review the diff, run the tests and update the docs in parallel");
-    let mut tick = |id: &str, name: &str, summary: &str| {
+    let now = Instant::now();
+    // Each tick at the moment it arrived: a child's row counts from its first
+    // tick, and a finished one keeps the time it took.
+    let mut tick = |id: &str, name: &str, summary: &str, seconds_ago: u64| {
+        let at = now.checked_sub(Duration::from_secs(seconds_ago)).unwrap_or(now);
         app.subagents
-            .observe(SESSION, id, &format!("task: {name}"), summary, false);
+            .observe_at(SESSION, id, &format!("task: {name}"), summary, false, at);
     };
-    tick("c1", "reviewer", "agent: reviewer · deepseek-chat · high");
-    tick("c1", "reviewer", "tool: grep");
-    tick("c2", "tests", "running");
-    tick("c2", "tests", "done: bash");
-    tick("c3", "docs", "queued");
-    tick("c4", "benchmarks", "queued");
-    tick("c5", "release notes", "queued");
+    tick("c1", "reviewer", "agent: reviewer · deepseek-chat · high", 95);
+    tick("c1", "reviewer", "tool: grep", 10);
+    tick("c2", "tests", "running", 61);
+    tick("c2", "tests", "completed", 20);
+    tick("c3", "lint", "running", 50);
+    tick("c3", "lint", "failed: clippy found 2 warnings", 5);
+    tick("c4", "benchmarks", "running", 40);
+    tick("c4", "benchmarks", "cancelled", 8);
+    tick("c5", "docs", "queued", 3);
+    tick("c6", "release notes", "queued", 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -722,6 +750,9 @@ pub(super) fn queue(app: &mut App) {
     ] {
         app.queue.push(Message::new(text.to_string(), None));
     }
+    // Steered into the running turn: it waits above the follow-ups, labelled
+    // apart, until the turn reads it.
+    app.steer(Message::new("use the rail glyph for queued rows too".to_string(), None));
 }
 
 // ---------------------------------------------------------------------------
@@ -784,9 +815,8 @@ pub(super) fn error(app: &mut App) {
 
 /// A banner while the client retries the connection.
 pub(super) fn reconnecting(app: &mut App) {
-    app.disconnected = true;
-    app.session_status = Some("reconnecting".to_string());
-    app.banner = Some(crate::i18n::screen(app.language, crate::i18n::ScreenKey::BannerReconnecting).to_string());
+    app.disconnect("the harness connection closed");
+    app.reconnecting();
     app.transcript.push_user("keep going with the migration");
     app.transcript
         .push_assistant("Running the migration in the background; I will report when it ends.");
@@ -878,148 +908,6 @@ pub(super) fn a2ui(app: &mut App) {
         .push_a2ui_card(crate::a2ui::A2uiCard::from_rendered_block(&format!(
             "[A2UI surface: inventory]\n{long}"
         )));
-}
-
-// ---------------------------------------------------------------------------
-// Overlays.
-// ---------------------------------------------------------------------------
-
-/// Stored sessions: a current one, a pinned one, wide titles and long ones.
-pub(super) fn picker_sessions(app: &mut App) {
-    let rows = vec![
-        Row::new("Redesign the terminal UI", "01J9A")
-            .with_detail("3 min ago")
-            .marked(true),
-        Row::new("Fix the reconnect loop", "01J9B")
-            .with_detail("2 h ago")
-            .pinned(true),
-        Row::new(
-            "한글 입력이 깨지는 문제를 조사하고 폭 계산을 고치는 긴 세션 제목",
-            "01J9C",
-        )
-        .with_detail("yesterday"),
-        Row::new(
-            "A session whose title is far longer than any picker is wide, so it has to be cut with an ellipsis",
-            "01J9D",
-        )
-        .with_detail("3 days ago"),
-        Row::new("漢字と🙂 テスト", "01J9E").with_detail("last week"),
-        Row::new("Benchmark the frame profile", "01J9F").with_detail("2 weeks ago"),
-        Row::new("Docs pass", "01J9G").with_detail("a month ago"),
-        Row::new("Release notes", "01J9H").with_detail("2 months ago"),
-        Row::new("Clean the worktrees", "01J9I").with_detail("3 months ago"),
-        Row::new("Try the new theme", "01J9J").with_detail("3 months ago"),
-        Row::new("Memory parity", "01J9K").with_detail("4 months ago"),
-        Row::new("Bridge retries", "01J9L").with_detail("5 months ago"),
-    ];
-    app.picker = Some(Picker::at(
-        Kind::Sessions,
-        "Resume a session",
-        rows,
-        "no sessions stored",
-        2,
-    ));
-}
-
-/// The models the session can switch to, filtered by what was typed.
-pub(super) fn picker_models(app: &mut App) {
-    let rows = vec![
-        Row::new("deepseek-chat", "deepseek-chat")
-            .with_detail("128K · $0.27/M")
-            .marked(true),
-        Row::new("deepseek-reasoner", "deepseek-reasoner").with_detail("128K · $0.55/M"),
-        Row::new("claude-sonnet-5-5", "claude-sonnet-5-5").with_detail("1M · $3/M"),
-        Row::new("claude-haiku-5-5", "claude-haiku-5-5").with_detail("200K · $0.8/M"),
-        Row::new("gpt-5-mini", "gpt-5-mini").with_detail("400K · $0.25/M"),
-    ];
-    let mut picker = Picker::new(Kind::Models, "Switch model", rows, "no models");
-    for character in "chat".chars() {
-        picker.on_key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
-    }
-    app.picker = Some(picker);
-}
-
-/// A list with nothing to offer.
-pub(super) fn picker_empty(app: &mut App) {
-    app.picker = Some(Picker::new(
-        Kind::Sessions,
-        "Resume a session",
-        Vec::new(),
-        "no sessions stored for this directory",
-    ));
-}
-
-/// A list whose rows are still on their way from the harness.
-pub(super) fn picker_loading(app: &mut App) {
-    app.picker = Some(Picker::loading(
-        Kind::Models,
-        "Switch model",
-        "asking the harness for its models…",
-    ));
-}
-
-/// The settings screen on a tab with toggles, choices and numbers.
-pub(super) fn settings(app: &mut App) {
-    let mut overlay = SettingsOverlay::with_settings(
-        std::path::PathBuf::from("/Users/dev/.horon-agent/themes"),
-        &app.settings,
-    );
-    overlay.select_tab("Appearance");
-    app.overlay = Some(overlay);
-}
-
-/// The information panel: a report longer than the panel, with wide text.
-pub(super) fn info(app: &mut App) {
-    let rows = (1..=40)
-        .map(|n| {
-            format!(
-                "row {n:02}  session 01J9GALLERY{n:02}  모델 deepseek-chat  漢字 {}",
-                n * 913
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    app.info = Some(InfoOverlay::new("session info", format!("Session\n\n{rows}\n")));
-}
-
-/// A side question while its answer streams in.
-pub(super) fn side_streaming(app: &mut App) {
-    let mut side = SideOverlay::starting(
-        1,
-        "why does the dock hide its hint row on short terminals?".to_string(),
-        None,
-    );
-    side.started("side-1".to_string());
-    side.progress("reading crates/tui/src/layout.rs".to_string());
-    side.append("The dock switches to its frameless form below fourteen rows, ");
-    side.append("and the hint moves into the border only when the box is drawn");
-    app.side = Some(side);
-}
-
-/// A side question that was answered.
-pub(super) fn side_done(app: &mut App) {
-    let mut side = SideOverlay::starting(
-        2,
-        "why does the dock hide its hint row on short terminals?".to_string(),
-        None,
-    );
-    side.started("side-2".to_string());
-    side.done(
-        "Below fourteen rows the dock keeps today's frameless layout: a status row, the draft rows and a hint row.\n\nOnly the boxed form folds the hint into its bottom border."
-            .to_string(),
-    );
-    app.side = Some(side);
-}
-
-/// A side question that failed.
-pub(super) fn side_failed(app: &mut App) {
-    let mut side = SideOverlay::starting(
-        3,
-        "why does the dock hide its hint row on short terminals?".to_string(),
-        None,
-    );
-    side.failed("the side question could not start: connection refused (/run/user/501/horon/agent.sock)".to_string());
-    app.side = Some(side);
 }
 
 // ---------------------------------------------------------------------------

@@ -138,21 +138,6 @@ impl TodoPanel {
         (self.rows.len() as u16 + 1).min(available)
     }
 
-    /// The panel's rows, with the header's counts one gap after its bar.
-    ///
-    /// The width-aware form, [`Self::lines_sized`], right-aligns the counts and
-    /// cuts long rows; this one keeps the frozen call shape of the layout.
-    pub(crate) fn lines_in<'a>(
-        &'a self,
-        height: u16,
-        theme: &'a Theme,
-        symbols: Symbols,
-        spin: &'static str,
-        lang: horon_agent_tool_types::Language,
-    ) -> impl Iterator<Item = Line<'a>> {
-        self.build(height, None, theme, symbols, spin, lang)
-    }
-
     /// The panel's rows for a pane `width` columns wide: the counts sit against
     /// the right edge and a row longer than the pane ends in the ellipsis.
     pub(crate) fn lines_sized<'a>(
@@ -164,18 +149,7 @@ impl TodoPanel {
         spin: &'static str,
         lang: horon_agent_tool_types::Language,
     ) -> impl Iterator<Item = Line<'a>> {
-        self.build(height, Some(usize::from(width)), theme, symbols, spin, lang)
-    }
-
-    fn build<'a>(
-        &'a self,
-        height: u16,
-        width: Option<usize>,
-        theme: &'a Theme,
-        symbols: Symbols,
-        spin: &'static str,
-        lang: horon_agent_tool_types::Language,
-    ) -> impl Iterator<Item = Line<'a>> {
+        let width = usize::from(width);
         let shown = usize::from(height.saturating_sub(1));
         // A panel shorter than the list gives up its finished rows first, in
         // stored order, so the open work stays on screen.
@@ -220,20 +194,13 @@ impl TodoPanel {
                 i18n::ui(lang, UiKey::TodosMore)
             ));
         }
-        let heading = match width {
-            Some(width) => look::split_row(
-                left,
-                vec![Span::styled(counts, muted)],
-                width,
-                Style::default(),
-                symbols.ellipsis,
-            ),
-            None => {
-                left.push(Span::raw("  "));
-                left.push(Span::styled(counts, muted));
-                Line::from(left)
-            }
-        };
+        let heading = look::split_row(
+            left,
+            vec![Span::styled(counts, muted)],
+            width,
+            Style::default(),
+            symbols.ellipsis,
+        );
         let heading = (height > 0 && !self.rows.is_empty()).then_some(heading);
         heading.into_iter().chain(kept.into_iter().map(move |row| {
             let text = Style::default().fg(theme.core.text);
@@ -250,14 +217,11 @@ impl TodoPanel {
                 _ => (symbols.todo_pending, muted, text),
             };
             let lead = format!("{ROW_INDENT}{glyph} ");
-            let body: Cow<'a, str> = match width {
-                Some(width) => look::truncate_text(
-                    &row.text,
-                    width.saturating_sub(look::spans_width(&[Span::raw(lead.as_str())])),
-                    symbols.ellipsis,
-                ),
-                None => Cow::Borrowed(row.text.as_str()),
-            };
+            let body: Cow<'a, str> = look::truncate_text(
+                &row.text,
+                width.saturating_sub(look::spans_width(&[Span::raw(lead.as_str())])),
+                symbols.ellipsis,
+            );
             Line::from(vec![Span::styled(lead, glyph_style), Span::styled(body, text_style)])
         }))
     }

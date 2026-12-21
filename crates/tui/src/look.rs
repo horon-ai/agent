@@ -104,6 +104,16 @@ impl Phase {
     }
 }
 
+/// What one frame paints a panel with: the theme, the glyph preset, the
+/// turning mark of this frame and the reader's language.
+#[derive(Clone, Copy)]
+pub(crate) struct Paint<'a> {
+    pub(crate) theme: &'a Theme,
+    pub(crate) symbols: Symbols,
+    pub(crate) spin: &'static str,
+    pub(crate) lang: horon_agent_tool_types::Language,
+}
+
 /// The rail sides a card's rows are drawn between: the heavy rail in `rail`,
 /// one blank column after it, and the face filled to the pane's right edge.
 pub(crate) fn rail_sides(symbols: &Symbols, rail: Style, face: Option<ratatui::style::Color>) -> wrap::Sides {
@@ -164,7 +174,7 @@ pub(crate) fn split_row(
 ) -> Line<'static> {
     let left_width = spans_width(&left);
     let right_width = spans_width(&right);
-    let mut spans = if left_width + right_width + 1 <= width {
+    let mut spans = if left_width + right_width < width {
         let gap = width - left_width - right_width;
         let mut spans = left;
         spans.push(Span::styled(wrap::padding(gap).content, fill));
@@ -254,6 +264,28 @@ pub(crate) fn truncate_text<'a>(text: &'a str, width: usize, ellipsis: &'static 
     Cow::Owned(out)
 }
 
+/// `text` with the arrow keys it names spelled out when the preset draws no
+/// arrows: `↑↓ move` reads `up/down move` in the ascii preset, as it is typed
+/// on a keyboard, and is borrowed unchanged everywhere else.
+pub(crate) fn key_names<'a>(text: &'a str, symbols: &Symbols) -> Cow<'a, str> {
+    const NAMES: [(&str, &str); 6] = [
+        ("↑↓", "up/down"),
+        ("←→", "left/right"),
+        ("↑", "up"),
+        ("↓", "down"),
+        ("←", "left"),
+        ("→", "right"),
+    ];
+    if !symbols.arrow.is_ascii() || !text.contains(['↑', '↓', '←', '→']) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = text.to_string();
+    for (arrows, name) in NAMES {
+        out = out.replace(arrows, name);
+    }
+    Cow::Owned(out)
+}
+
 /// A thin progress bar `cells` wide, `done` of `total` filled.
 pub(crate) fn progress_bar(
     done: usize,
@@ -339,6 +371,17 @@ mod tests {
             unique.dedup();
             assert_eq!(unique.len(), glyphs.len(), "{preset:?}: {glyphs:?}");
         }
+    }
+
+    #[test]
+    fn arrow_keys_are_spelled_out_only_where_the_preset_draws_no_arrows() {
+        let ascii = SymbolPreset::Ascii.symbols();
+        assert_eq!(
+            key_names(" ↑↓ move · ↑/↓ scroll", &ascii),
+            " up/down move · up/down scroll"
+        );
+        let unicode = SymbolPreset::Unicode.symbols();
+        assert_eq!(key_names(" ↑↓ move", &unicode), " ↑↓ move");
     }
 
     #[test]

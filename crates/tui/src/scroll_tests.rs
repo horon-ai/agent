@@ -46,7 +46,7 @@ fn unreadable_approval_waits_for_a_visible_choice() {
     }
     let screen = draw_at(&mut app, 100, 28);
     assert!(
-        screen.contains("tui-smoke.txt") && screen.contains("[esc] deny"),
+        screen.contains("tui-smoke.txt") && screen.contains("esc deny"),
         "{screen}"
     );
     assert!(matches!(
@@ -57,4 +57,17 @@ fn unreadable_approval_waits_for_a_visible_choice() {
             ..
         })
     ));
+}
+
+/// A list whose rows failed to load stays open and shows why, rather than
+/// closing onto a warning the overlay was covering.
+#[test]
+fn a_list_that_failed_to_load_shows_the_failure_in_place() {
+    use crate::overlays::picker::{Kind, Picker};
+    let mut app = app();
+    app.picker = Some(Picker::loading(Kind::Sessions, "Sessions", "no sessions"));
+    app.request_failed("list sessions: the daemon refused");
+    assert!(app.picker.as_ref().is_some_and(|picker| !picker.is_loading()));
+    let screen = draw_at(&mut app, 80, 24);
+    assert!(screen.contains("the daemon refused"), "{screen}");
 }

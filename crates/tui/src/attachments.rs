@@ -24,7 +24,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use crate::theme::Symbols;
+use crate::theme::{Symbols, Theme};
 
 /// Columns of image inside one thumbnail card, the inside of omp's 12×4 card.
 const THUMB_COLS: u32 = 12;
@@ -167,9 +167,9 @@ fn scaled_side(side: u32, fit: f64, cap: u32) -> u32 {
     }
 }
 
-/// A drawn band, with the anchors in order, the width and the glyphs it was
-/// drawn with.
-type DrawnBand = (Vec<char>, u16, Symbols, Vec<Line<'static>>);
+/// The band a frame drew, with what it was drawn from: the anchors in order,
+/// the width, the glyph preset and the theme the chips are coloured by.
+type DrawnBand = (Vec<char>, u16, Symbols, Box<Theme>, Vec<Line<'static>>);
 
 #[derive(Debug, Default)]
 struct RenderCache {
@@ -356,14 +356,21 @@ impl Attachments {
 
     /// The attachment band: a blank row, then one card per attachment of the
     /// draft in the order the draft holds them, as many as fit `width`.
-    pub fn band_lines(&self, numbers: &crate::anchor::Numbers, width: u16, symbols: Symbols) -> Vec<Line<'static>> {
+    pub fn band_lines(
+        &self,
+        numbers: &crate::anchor::Numbers,
+        width: u16,
+        symbols: Symbols,
+        theme: &Theme,
+    ) -> Vec<Line<'static>> {
         if self.band_rows(numbers, width) == 0 {
             return Vec::new();
         }
-        if let Some((order, cached_width, cached_symbols, lines)) = self.cache.band.borrow().as_ref()
+        if let Some((order, cached_width, cached_symbols, cached_theme, lines)) = self.cache.band.borrow().as_ref()
             && order.as_slice() == numbers.order()
             && *cached_width == width
             && *cached_symbols == symbols
+            && **cached_theme == *theme
         {
             return lines.clone();
         }
@@ -374,7 +381,7 @@ impl Attachments {
             if drawn == fits {
                 break;
             }
-            let Some(card) = self.card(numbers, *anchor, &symbols) else {
+            let Some(card) = self.card(numbers, *anchor, &symbols, theme) else {
                 continue;
             };
             for (row, spans) in rows[1..].iter_mut().zip(card) {
@@ -386,7 +393,13 @@ impl Attachments {
             drawn += 1;
         }
         let built: Vec<Line<'static>> = rows.into_iter().map(Line::from).collect();
-        *self.cache.band.borrow_mut() = Some((numbers.order().to_vec(), width, symbols, built.clone()));
+        *self.cache.band.borrow_mut() = Some((
+            numbers.order().to_vec(),
+            width,
+            symbols,
+            Box::new(theme.clone()),
+            built.clone(),
+        ));
         built
     }
 
@@ -396,10 +409,11 @@ impl Attachments {
         numbers: &crate::anchor::Numbers,
         anchor: char,
         symbols: &Symbols,
+        theme: &Theme,
     ) -> Option<Vec<Vec<Span<'static>>>> {
         let (kind, number) = numbers.number(anchor)?;
         let (_, id) = crate::anchor::decode(anchor)?;
-        let edge = Style::default().fg(crate::anchor::color(kind, number));
+        let edge = Style::default().fg(crate::anchor::color_in(kind, number, theme));
         let border = symbols.border;
         let side = Span::styled(border.vertical, edge);
         let (interior, caption) = match kind {
@@ -416,7 +430,7 @@ impl Attachments {
         rows.push(rule(
             [border.top_left, border.top_right],
             border.horizontal,
-            &crate::anchor::label(kind, number),
+            &crate::anchor::label_in(kind, number, symbols),
             edge,
         ));
         for row in interior {
