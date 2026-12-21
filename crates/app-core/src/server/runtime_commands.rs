@@ -51,6 +51,36 @@ fn status_only(args: &[String]) -> Result<()> {
     }
 }
 
+/// The task of a reviewer. `request` may start with a pull request, as `pr://12`
+/// or `#12`; the rest is what the user wants looked at.
+fn review_prompt(request: &str) -> String {
+    let (first, rest) = request.split_once(char::is_whitespace).unwrap_or((request, ""));
+    let number = first.strip_prefix('#').filter(|number| number.parse::<u64>().is_ok());
+    let pull = number.map(|number| format!("pr://{number}")).or_else(|| {
+        first
+            .starts_with("pr://")
+            .then(|| first.trim_end_matches('/').to_string())
+    });
+    let (change, focus) = match pull {
+        Some(pull) => (
+            format!("the pull request {pull}: `read {pull}` shows its text, checks and comments, and `read {pull}/diff` its changes. The checked-out files can differ from it"),
+            rest.trim(),
+        ),
+        None => (
+            "the staged, unstaged and untracked changes of this working tree or, when there are none, the commits of this branch that its base branch lacks".to_string(),
+            request.trim(),
+        ),
+    };
+    let focus = if focus.is_empty() {
+        String::new()
+    } else {
+        format!(" The user wants you to look at: {focus}")
+    };
+    format!(
+        "Review {change}. Read the code around each change and its callers, not only the diff. Look for wrong results, regressions, security holes, lost data and missing tests. Do not edit files.{focus}\n\nReport only defects that this change introduces and that you confirmed in the code, the worst first, one per line: `[P0] path:line: what breaks, and for which input`. P0 stops everyone, P1 has to be fixed before merging, P2 should be fixed, P3 is minor. Leave out style and praise. End with `Verdict: correct` or `Verdict: needs changes`."
+    )
+}
+
 pub(super) async fn execute(
     agent: &mut Agent,
     command: RuntimeCommand,
@@ -68,9 +98,7 @@ pub(super) async fn execute(
             };
             let (explicit_model, label, requested) = role_args(args, role)?;
             let prompt = match command {
-                RuntimeCommand::Review => format!(
-                    "Independently review the current working tree changes. Inspect the diff, correctness, regressions, security and tests. Report concrete findings with file references. Do not edit files. User focus: {requested}"
-                ),
+                RuntimeCommand::Review => review_prompt(&requested),
                 RuntimeCommand::Judge => format!(
                     "Independently judge the current implementation against the user request. Inspect actual changes and verification evidence, identify unmet acceptance criteria and missing tests. Do not edit files. User focus: {requested}"
                 ),
@@ -442,6 +470,22 @@ fn skills_report(data: &Value) -> String {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_review_names_the_pull_request_or_the_working_tree() {
+        for request in ["pr://12 the parser", "#12 the parser", "pr://12/ the parser"] {
+            let prompt = review_prompt(request);
+            assert!(prompt.contains("`read pr://12/diff`"), "{request}: {prompt}");
+            assert!(prompt.contains("look at: the parser\n"), "{request}: {prompt}");
+        }
+        let elsewhere = review_prompt("pr://horon-ai/agent/7");
+        assert!(elsewhere.contains("`read pr://horon-ai/agent/7/diff`") && !elsewhere.contains("look at:"));
+        let local = review_prompt("#parser names");
+        assert!(
+            local.contains("working tree") && local.contains("look at: #parser names\n"),
+            "{local}"
+        );
+    }
 
     #[tokio::test]
     async fn skill_catalog_lock_idle_waits_for_the_existing_guard_and_then_reads() {

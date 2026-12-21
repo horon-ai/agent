@@ -87,6 +87,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | A side question that does not touch the session | `/side <question>` (alias `/btw`, supports `--at <id>`) |
 | Copy, voice, session replay | `/copy [last\|code]`, `/voice`, `/live`, `/record [path]`, `/replay [path]` |
 | Tokens | `/stats` |
+| Review by a second agent that does not edit | `/review [focus]` for the changes in the working tree, `/review #12 [focus]` or `/review pr://12` for a pull request; findings come with a priority and a verdict |
 | Review and commit | `/diff [staged\|unstaged]`, `/commit <message>` |
 | Export | `/export <path>` (offline HTML) |
 | Skills, tools, MCP | `/skills`, `/tools`, `/mcp` |
