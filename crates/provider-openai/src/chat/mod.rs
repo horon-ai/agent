@@ -41,8 +41,8 @@ use futures::StreamExt;
 use horon_agent_message_types::degradation::DegradationReceipt;
 use horon_agent_message_types::{Message, ToolDefinition, messages_with_dynamic_system_context};
 use horon_agent_provider_core::{
-    EventStream, ModelCatalogRefreshSummary, ModelRoute, Provider, ProviderRequestContext, shared_http_client,
-    summarize_model_catalog_refresh, transport::send_with_initial_response_timeout,
+    EventStream, ModelCatalogRefreshSummary, ModelRoute, Provider, ProviderRequestContext, http_tls,
+    shared_http_client, summarize_model_catalog_refresh, transport::send_with_initial_response_timeout,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -175,6 +175,7 @@ impl OpenAiCompatibleProvider {
         if !lower.starts_with("http://") && !lower.starts_with("https://") {
             anyhow::bail!("the openai-compatible base_url must be an absolute http:// or https:// URL");
         }
+        http_tls::prepare_for(&base_url);
         let default_model = default_model.into();
         let default_model = default_model.trim().to_string();
         let models = normalize_models(models);

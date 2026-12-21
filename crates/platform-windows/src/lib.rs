@@ -32,7 +32,9 @@ use horon_agent_platform_api::{
     FileIds, FileStamp, PlatformAdapter, PlatformResources, ProcessMemoryFacts, ReadyChild, SleepAssertion, StdinState,
     StopRequest, SyncMode,
 };
-use rustls::ClientConfig;
+use rustls::client::danger::ServerCertVerifier;
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::CertificateDer;
 
 /// Windows implementation of [`PlatformAdapter`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -62,8 +64,11 @@ impl PlatformAdapter for Adapter {
         false
     }
 
-    fn tls_client_config() -> Arc<ClientConfig> {
-        tls::client_config()
+    fn server_verifier(
+        extra_roots: Vec<CertificateDer<'static>>,
+        provider: Arc<CryptoProvider>,
+    ) -> Result<Arc<dyn ServerCertVerifier>, rustls::Error> {
+        tls::server_verifier(extra_roots, provider)
     }
 
     fn is_process_running(pid: u32) -> bool {
@@ -627,19 +632,6 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
-impl Adapter {
-    /// Build a client configuration that also trusts `extra_roots`.
-    ///
-    /// Production code takes the cached configuration from
-    /// [`PlatformAdapter::tls_client_config`]; this hook lets tests inject a
-    /// private CA and prove it is accepted beside the real trust set.
-    #[doc(hidden)]
-    pub fn client_config_with_extra_roots(
-        extra_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
-    ) -> Result<ClientConfig, rustls::Error> {
-        tls::build(extra_roots)
-    }
-}
 /// Inert sleep-prevention assertion: only macOS can keep the machine awake.
 pub struct PowerAssertion;
 

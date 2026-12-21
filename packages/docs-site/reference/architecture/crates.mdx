@@ -114,7 +114,7 @@ The roots an HTTPS client trusts are the union of the built-in webpki roots and 
 
 - ALPN is `h2`, then `http/1.1`.
 - The crypto provider is explicitly aws-lc-rs.
-- `horon_agent_platform::tls_client_config()` builds it once behind a `LazyLock` and returns the same `Arc`. Many clients still prepare the OS verifier once per process, and `tls_config_builds()` exposes that count.
+- `horon_agent_platform::tls_client_config()` builds it once behind a `LazyLock` and returns the same `Arc`. `tls_config_builds()` exposes how many were built. The trusted roots are not part of that build: a `DeferredVerifier` (`crates/platform-api/src/tls.rs`) loads them once per process, when the first server certificate has to be checked, so a process that talks only to a plain HTTP endpoint never pays for them. A provider profile with an `https://` base URL asks for them on a helper thread at startup (`prepare_tls_roots`), and a handshake that arrives before they are ready waits for that load. A load that fails refuses every handshake.
 - The failing build path uses only the webpki roots, a subset of the fixed union, so it never widens what is accepted.
 - Every reqwest declaration uses `rustls-tls-manual-roots` and each client is built with `.use_preconfigured_tls(tls_client_config().as_ref().clone())`. A client that bypasses the adapter fails HTTPS, so the TLS setup path cannot fork in two.
 - Tests use `tls_client_config_with_extra_roots` to check that a root the OS trusts and webpki does not still works. They never touch the real trust store.

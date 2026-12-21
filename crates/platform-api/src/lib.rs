@@ -13,7 +13,9 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::ClientConfig;
+use rustls::client::danger::ServerCertVerifier;
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::CertificateDer;
 
 mod fs;
 pub mod log;
@@ -23,6 +25,7 @@ mod process;
 pub mod process_usage;
 pub mod resources;
 mod term;
+pub mod tls;
 
 pub use fs::{FileIds, FileStamp};
 pub use power::{InhibitorState, SleepInhibitor};
@@ -113,11 +116,16 @@ pub trait PlatformAdapter {
     /// flushing the file itself.
     fn directory_sync_is_effective() -> bool;
 
-    /// Build the client TLS configuration this operating system trusts.
+    /// Load the roots a TLS server is checked against on this operating system.
     ///
     /// The trust set is the bundled webpki roots plus the roots the operating
-    /// system trusts, and it is never narrower than that union.
-    fn tls_client_config() -> Arc<ClientConfig>;
+    /// system trusts, and it is never narrower than that union. `extra_roots`
+    /// joins it; production passes none, and tests inject a private CA to prove
+    /// it is accepted beside the real trust set.
+    fn server_verifier(
+        extra_roots: Vec<CertificateDer<'static>>,
+        provider: Arc<CryptoProvider>,
+    ) -> Result<Arc<dyn ServerCertVerifier>, rustls::Error>;
 
     /// Whether a process with `pid` exists.
     ///

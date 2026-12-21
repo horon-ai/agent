@@ -1,21 +1,31 @@
-//! macOS TLS client configuration: the system certificate verifier plus the
-//! bundled webpki roots.
+//! macOS trusted roots: the system certificate verifier plus the bundled
+//! webpki roots.
 
 use std::sync::Arc;
 
 use horon_agent_platform_api::log::{PlatformLogLevel as Level, log as report};
-use rustls::ClientConfig;
+use horon_agent_platform_api::tls;
+use rustls::client::danger::ServerCertVerifier;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::CertificateDer;
+use rustls::{Error, RootCertStore};
 use rustls_platform_verifier::Verifier;
 
-/// Protocol order the client offers: HTTP/2 first, HTTP/1.1 as the fallback.
-const ALPN_PROTOCOLS: [&[u8]; 2] = [b"h2", b"http/1.1"];
-
-/// The process-wide configuration built on first use.
-pub(crate) fn client_config() -> Arc<ClientConfig> {
-    match build(Vec::new()) {
-        Ok(config) => Arc::new(config),
+/// Trust the system roots, the bundled webpki roots, and `extra_roots`.
+///
+/// Production passes no extra roots. Tests inject a private CA here to prove
+/// that a root the system trusts and webpki does not is accepted.
+pub(crate) fn server_verifier(
+    extra_roots: Vec<CertificateDer<'static>>,
+    provider: Arc<CryptoProvider>,
+) -> Result<Arc<dyn ServerCertVerifier>, Error> {
+    let mut roots = Vec::from(webpki_root_certs::TLS_SERVER_ROOT_CERTS);
+    roots.extend(extra_roots);
+    // `new_with_extra_roots` keeps the system anchors and adds these to them,
+    // so the trust set is the union the adapter promises. No keychain-wide
+    // certificate enumeration happens on this path.
+    match Verifier::new_with_extra_roots(roots, provider.clone()) {
+        Ok(verifier) => Ok(Arc::new(verifier)),
         // The system verifier could not be attached (a certificate it cannot
         // parse, a store this process may not read). The fallback trusts only
         // the bundled webpki roots, a subset of the documented webpki union, so
@@ -27,72 +37,9 @@ pub(crate) fn client_config() -> Arc<ClientConfig> {
                     "[tls] the system certificate verifier is unavailable ({error}); trusting the bundled roots only"
                 ),
             );
-            Arc::new(bundled_roots_only())
-        }
-    }
-}
-
-/// Build a configuration that trusts the system roots, the bundled webpki
-/// roots, and `extra_roots`.
-///
-/// Production passes no extra roots. Tests inject a private CA here to prove
-/// that a root the system trusts and webpki does not is accepted.
-pub(crate) fn build(extra_roots: Vec<CertificateDer<'static>>) -> Result<ClientConfig, rustls::Error> {
-    let provider = provider();
-    let mut roots = Vec::from(webpki_root_certs::TLS_SERVER_ROOT_CERTS);
-    roots.extend(extra_roots);
-    // `new_with_extra_roots` keeps the system anchors and adds these to them,
-    // so the trust set is the union the adapter promises. No keychain-wide
-    // certificate enumeration happens on this path.
-    let verifier = Verifier::new_with_extra_roots(roots, provider.clone())?;
-    let mut config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_no_client_auth();
-    config.alpn_protocols = alpn();
-    Ok(config)
-}
-
-fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
-}
-
-fn alpn() -> Vec<Vec<u8>> {
-    ALPN_PROTOCOLS.iter().map(|protocol| protocol.to_vec()).collect()
-}
-
-/// The webpki half of the trust set, for the path where the system verifier
-/// could not be built.
-///
-/// The provider is named here instead of taken from the process default, so a
-/// library process (the SDK, the harness bridge) that never ran the binary's
-/// `main` gets a configuration rather than a panic. Version selection is the
-/// only step left that can reject it, and it depends solely on that provider;
-/// if it ever does, the provider is installed as the process default and
-/// rustls's own builder finishes the configuration, which is then the only
-/// construction that can still produce one.
-fn bundled_roots_only() -> ClientConfig {
-    let provider = provider();
-    let mut roots = rustls::RootCertStore::empty();
-    roots.add_parsable_certificates(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned());
-    match ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions() {
-        Ok(versions) => {
-            let mut config = versions.with_root_certificates(roots).with_no_client_auth();
-            config.alpn_protocols = alpn();
-            config
-        }
-        Err(error) => {
-            report(
-                Level::Error,
-                &format!("[tls] no protocol version is usable with this crypto provider ({error})"),
-            );
-            drop(provider.as_ref().clone().install_default());
-            let mut config = ClientConfig::builder()
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-            config.alpn_protocols = alpn();
-            config
+            let mut roots = RootCertStore::empty();
+            roots.add_parsable_certificates(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned());
+            tls::webpki_verifier(roots, provider)
         }
     }
 }
@@ -108,9 +55,14 @@ mod tests {
         BasicConstraints, CertificateParams, CertifiedIssuer, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose,
     };
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
-    use rustls::{ClientConnection, ServerConfig, ServerConnection, StreamOwned};
+    use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection, StreamOwned};
 
     use super::*;
+
+    fn build(extra_roots: Vec<CertificateDer<'static>>) -> Result<ClientConfig, Error> {
+        let verifier = server_verifier(extra_roots, tls::provider())?;
+        Ok(tls::client_config(verifier, tls::provider()))
+    }
 
     /// A private CA and a server certificate it signed. Neither is in the
     /// bundled webpki roots.
