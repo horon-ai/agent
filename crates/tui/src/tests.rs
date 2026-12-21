@@ -215,3 +215,43 @@ fn copied_conversation_text_leaves_the_rails_behind() {
     }
     assert!(copied.lines().any(|line| line == "copy this line"), "{copied:?}");
 }
+
+/// A writer that keeps what it was given where the test can read it.
+#[derive(Clone, Default)]
+struct Tap(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+impl std::io::Write for Tap {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_frame_drawn_on_a_terminal_is_one_synchronized_update_of_the_same_screen() {
+    use ratatui::layout::Rect;
+    use ratatui::{TerminalOptions, Viewport};
+
+    let mut app = app_with(None);
+    app.apply_event(&text_event("Hello world"));
+    let tap = Tap::default();
+    let mut terminal = Terminal::with_options(
+        ratatui::backend::CrosstermBackend::new(tap.clone()),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 60, 12)),
+        },
+    )
+    .expect("terminal over a buffer");
+    draw_synchronized(&mut terminal, &mut app).expect("draw");
+    let bytes = tap.0.borrow().clone();
+    assert!(bytes.starts_with(b"\x1b[?2026h"), "{}", bytes.escape_ascii());
+    assert!(bytes.ends_with(b"\x1b[?2026l"), "{}", bytes.escape_ascii());
+    let drawn = String::from_utf8_lossy(&bytes);
+    assert!(drawn.contains("Hello world"), "{drawn:?}");
+    assert_eq!(drawn.matches("\x1b[?2026h").count(), 1);
+    assert_eq!(drawn.matches("\x1b[?2026l").count(), 1);
+}

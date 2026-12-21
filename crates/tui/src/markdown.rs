@@ -153,8 +153,32 @@ impl Default for Options {
 /// rather than carrying its own fixed length, and a diagram wider than it stays
 /// as the source the model wrote.
 pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, options: Options) -> Vec<Indented> {
+    render_settling(text, theme, symbols, width, options).lines
+}
+
+/// What [`render_settling`] drew, and how much of it no later text can change.
+pub(crate) struct Rendered {
+    /// Every line of the text.
+    pub(crate) lines: Vec<Indented>,
+    /// Bytes at the start of the text, ending after a line break, such that the
+    /// lines they made are the first [`Self::settled_lines`] of `lines` however
+    /// much text follows: rendering `text[settled_bytes..]` alone draws the
+    /// rest. Zero while the first block is still open.
+    pub(crate) settled_bytes: usize,
+    /// How many of `lines` those bytes made.
+    pub(crate) settled_lines: usize,
+}
+
+/// [`render`], also naming the part of the text a longer text cannot redraw.
+///
+/// The renderer reads one line at a time and carries only an open fence and the
+/// buffered rows of a table, so once a line has left both empty the lines before
+/// it are final: nothing after it is read against them. A streaming answer keeps
+/// that part and renders only what came after it.
+pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width: u16, options: Options) -> Rendered {
     let palette = Palette::new(theme, symbols);
     let mut rows: Vec<Indented> = Vec::new();
+    let mut settled = (0usize, 0usize);
     let mut fence: Option<Fence<'_>> = None;
     let mut table_buf: Vec<(usize, &str)> = Vec::new();
     let tctx = TableCtx {
@@ -166,6 +190,11 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
     };
     let mut lines = text.lines().peekable();
     while let Some(raw) = lines.next() {
+        // Everything before this line is read, and a line follows a break. With
+        // no fence open and no table buffered nothing before it is read again.
+        if fence.is_none() && table_buf.is_empty() {
+            settled = (raw.as_ptr().addr() - text.as_ptr().addr(), rows.len());
+        }
         // An opening fence that is the last line of a message with no newline
         // after it may still be growing, so nothing is drawn for it yet: a
         // half-received ` ```ru ` must not flash a label that then changes.
@@ -275,6 +304,11 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
         // Syntax the renderer does not claim stays as typed.
         rows.push(with_indent(indent, inline(body, palette.text, &palette, 0)));
     }
+    // Every line before the last was read to its break; the last one is whole
+    // only when the text ends with one, and a half-received line may still grow.
+    if fence.is_none() && table_buf.is_empty() && text.ends_with('\n') {
+        settled = (text.len(), rows.len());
+    }
     if !table_buf.is_empty() {
         let settled = !options.streaming || ends_with_blank_line(text);
         flush_table(&mut table_buf, settled, &tctx, &mut rows);
@@ -286,7 +320,11 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
         Some(Fence::Chart(chart)) => rows.extend(fence_source(CHART_TAG, chart, theme, &palette)),
         _ => {}
     }
-    rows
+    Rendered {
+        lines: rows,
+        settled_bytes: settled.0,
+        settled_lines: settled.1,
+    }
 }
 
 /// The info-string word that opens a diagram fence.
@@ -799,6 +837,36 @@ mod tests {
             .iter()
             .find(|span| span.content.trim() == content)
             .unwrap_or_else(|| panic!("no span {content:?} in {:?}", plain(line)))
+    }
+
+    #[test]
+    fn text_split_where_the_lines_settle_draws_the_same_as_the_text_whole() {
+        let sample = "# Title\r\n\r\nwords with `code`\n- one\n- two\n\n| a | b |\n| - | - |\n| 1 | 2 |\nafter the table\n\n\
+            ```rust\nfn main() {\n\n}\n```\n```diagram\nA --> B\n```\n```chart\nbar\n```\n> quote\n---\n한글 문장\ntail";
+        let theme = Theme::default();
+        let symbols = SymbolPreset::Unicode.symbols();
+        let options = Options {
+            streaming: true,
+            ..Options::default()
+        };
+        let mut settled_somewhere = false;
+        for end in (0..=sample.len()).filter(|end| sample.is_char_boundary(*end)) {
+            let text = &sample[..end];
+            let whole = render_settling(text, &theme, symbols, 40, options);
+            let (head, tail) = text.split_at(whole.settled_bytes);
+            let mut halves = render(head, &theme, symbols, 40, options);
+            assert_eq!(halves.len(), whole.settled_lines, "after {text:?}");
+            halves.extend(render(tail, &theme, symbols, 40, options));
+            assert_eq!(halves, whole.lines, "after {text:?}");
+            assert_eq!(
+                whole.lines,
+                render(text, &theme, symbols, 40, options),
+                "after {text:?}"
+            );
+            assert!(head.is_empty() || head.ends_with('\n'), "after {text:?}");
+            settled_somewhere |= whole.settled_bytes > 0;
+        }
+        assert!(settled_somewhere);
     }
 
     #[test]

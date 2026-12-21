@@ -347,6 +347,9 @@ pub struct App {
     pub selection: Option<crate::selection::Selection>,
     /// Where the conversation rows sat on the last frame, for the mouse.
     pub pane: crate::selection::Geometry,
+    /// The rows the conversation pane built in earlier frames, reused while the
+    /// blocks they came from are unchanged.
+    pub(crate) render_cache: crate::render_cache::RenderCache,
     /// The local draft suggestion: a ghost suffix offered from drafts already
     /// in memory, shown only for the exact text it was computed from.
     pub(crate) suggestions: Suggestions,
@@ -543,6 +546,7 @@ impl App {
             skill_blocks: crate::dock::SkillBlocks::default(),
             selection: None,
             pane: crate::selection::Geometry::default(),
+            render_cache: crate::render_cache::RenderCache::default(),
             suggestions: Suggestions::new(),
             suggestions_enabled: false,
             commands: Registry::default(),

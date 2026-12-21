@@ -3,7 +3,9 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use crate::{app::App, item_lines, notes, scroll, tool_expand, transcript::Item, wrap};
+use crate::render_cache::{Part, Probe, RenderCache, Rows, ToolStamp};
+use crate::transcript::{Item, ToolState, Transcript};
+use crate::{app::App, item_lines, notes, scroll, tool_expand, wrap};
 
 #[path = "welcome.rs"]
 mod welcome;
@@ -46,6 +48,10 @@ pub(crate) fn transcript_pane(app: &mut App, width: u16, height: u16) -> Pane {
     {
         app.note_keys.refresh(&app.transcript);
     }
+    // Taken out of the app for the frame, so the walks below may borrow the rest
+    // of it; it goes back before the frame returns.
+    let mut cache = std::mem::take(&mut app.render_cache);
+    cache.begin_frame(&item_lines::Look::new(app, width));
     let view = usize::from(height.max(1));
     // The indicator spends the pane's bottom row while it is drawn, so the
     // content is measured against the rows it may actually fill.
@@ -56,7 +62,7 @@ pub(crate) fn transcript_pane(app: &mut App, width: u16, height: u16) -> Pane {
         view
     };
     if held_before {
-        measure_transcript(app, width, measure_rows);
+        measure_transcript(app, &mut cache, width, measure_rows);
     } else {
         // A frame at the end measures nothing, so it must say so: the next held
         // frame takes its height baseline fresh rather than trusting the last
@@ -67,10 +73,12 @@ pub(crate) fn transcript_pane(app: &mut App, width: u16, height: u16) -> Pane {
     let indicator = offset > 0 && view > 1;
     let capacity = if indicator { view - 1 } else { view };
     let rows = if offset > 0 {
-        held_rows(app, width, offset, capacity)
+        held_rows(app, &mut cache, width, offset, capacity)
     } else {
-        follow_rows(app, width, capacity)
+        follow_rows(app, &mut cache, width, capacity)
     };
+    cache.end_frame();
+    app.render_cache = cache;
     let indicator = if offset > 0 && view > 1 {
         Some(indicator_line(app, offset, width))
     } else {
@@ -85,16 +93,21 @@ pub(crate) fn transcript_pane(app: &mut App, width: u16, height: u16) -> Pane {
 /// `count` conversation rows ending `below` rows above the last one, oldest
 /// first, as the pane draws them; fewer when the conversation is shorter.
 pub(crate) fn rows_ending_at(app: &App, width: u16, below: usize, count: usize) -> Vec<Line<'static>> {
-    if below == 0 {
-        follow_rows(app, width, count)
+    // Asked for by a selection, between frames: the rows are built for this call
+    // alone and leave nothing behind.
+    let mut cache = RenderCache::default();
+    cache.begin_frame(&item_lines::Look::new(app, width));
+    let rows = if below == 0 {
+        follow_rows(app, &mut cache, width, count)
     } else {
-        held_rows(app, width, below, count)
-    }
+        held_rows(app, &mut cache, width, below, count)
+    };
+    rows.to_vec()
 }
 
 /// The rows the pane shows, and the line that says it is not at the end.
 pub(crate) struct Pane {
-    pub(crate) rows: Vec<Line<'static>>,
+    pub(crate) rows: Rows,
     pub(crate) indicator: Option<Line<'static>>,
 }
 
@@ -207,7 +220,7 @@ fn block_source<'a>(
 /// wrapped, so a view held during a long turn does not re-wrap the conversation.
 /// The block still streaming is counted every frame, because it is the one block
 /// whose height changes while the view is held.
-fn measure_transcript(app: &mut App, width: u16, view: usize) {
+fn measure_transcript(app: &mut App, cache: &mut RenderCache, width: u16, view: usize) {
     let items = app.transcript.items().len();
     let changed_from = app.transcript.take_changed_from();
     // Read before the fields are borrowed apart: a measurement draws a
@@ -241,8 +254,10 @@ fn measure_transcript(app: &mut App, width: u16, view: usize) {
     let reasoning_first = items == 0;
     let answer_first = reasoning_first && transcript.open_reasoning().is_none();
     let open = [
-        open_rows(transcript.open_reasoning(), &look, true, reasoning_first),
-        open_rows(transcript.open_text(), &look, false, answer_first),
+        open_reasoning_rows(transcript.open_reasoning(), &look, reasoning_first),
+        transcript
+            .open_text()
+            .map_or(0, |text| cache.answer_height(text, &look, answer_first)),
     ];
     // An expanded call is one row taller per row of its whole output, so the
     // height measured here has to know about the expansion: a view held above
@@ -261,46 +276,105 @@ fn measure_transcript(app: &mut App, width: u16, view: usize) {
     });
 }
 
-/// Wrapped rows of one open buffer, as the pane would draw it, with the blank
+/// Wrapped rows of the open reasoning, as the pane would draw it, with the blank
 /// row before it unless it is the conversation's first block.
-fn open_rows(text: Option<&str>, look: &item_lines::Look<'_>, reasoning: bool, first: bool) -> usize {
+fn open_reasoning_rows(text: Option<&str>, look: &item_lines::Look<'_>, first: bool) -> usize {
     let gap = usize::from(!first);
-    match text {
-        Some(text) if reasoning => {
-            gap + wrap::Source::built(item_lines::reasoning(text, look, true)).height(look.width)
+    text.map_or(0, |text| {
+        gap + wrap::Source::built(item_lines::reasoning(text, look, true)).height(look.width)
+    })
+}
+
+/// What one frame draws its blocks with, gathered once.
+struct Walk<'a> {
+    look: item_lines::Look<'a>,
+    expand: tool_expand::Frame<'a>,
+    notes: notes::Frame<'a>,
+    transcript: &'a Transcript,
+    reasoning: Option<&'a str>,
+    answer: Option<&'a str>,
+}
+
+impl<'a> Walk<'a> {
+    fn new(app: &'a App, width: u16) -> Self {
+        Self {
+            look: item_lines::Look::new(app, width),
+            expand: tool_expand::Frame::new(app.transcript.expand_state(), &app.bindings),
+            notes: notes::Frame::new(app),
+            transcript: &app.transcript,
+            reasoning: app.transcript.open_reasoning(),
+            answer: app.transcript.open_text(),
         }
-        Some(text) => gap + wrap::Source::built(item_lines::open_answer(text, look)).height(look.width),
-        None => 0,
+    }
+
+    /// How many blocks there are to draw.
+    fn count(&self) -> usize {
+        block_count(self.transcript.items().len(), self.reasoning, self.answer)
+    }
+
+    /// The rows of the block at `index` that `want` names, pushed onto `out`
+    /// with the newest rows first; how many rows that is.
+    ///
+    /// A committed block is asked of the cache, which builds it only when what
+    /// decides its cells changed since the rows it holds were built. The two
+    /// open buffers are the blocks that change as text arrives: the open answer
+    /// keeps the rows of the lines no later text redraws, and the open reasoning
+    /// is built for the frame.
+    fn rows(&self, cache: &mut RenderCache, index: usize, want: wrap::FromEnd, out: &mut Vec<Part>) -> usize {
+        let items = self.transcript.items();
+        let Some(block) = block_at(items, self.reasoning, self.answer, index) else {
+            return 0;
+        };
+        let first = index == 0;
+        let note = self.notes.at(index);
+        let build = || block_source(&block, &self.look, Some(&self.expand), first, &self.notes, index);
+        match block {
+            Block::Answer(text) if note.is_none() => cache.answer_rows(text, &self.look, first, want, out),
+            Block::Item(item) => match self.transcript.stamp(index) {
+                Some(revision) => {
+                    let (tool, spin) = match item {
+                        Item::Tool(call) => (
+                            Some(ToolStamp::of(
+                                &self.expand.retained(&call.call_id),
+                                self.expand.hides_finished(),
+                            )),
+                            (call.state == ToolState::Running).then_some(self.look.spin),
+                        ),
+                        _ => (None, None),
+                    };
+                    let probe = Probe {
+                        revision,
+                        first,
+                        note,
+                        tool,
+                        spin,
+                    };
+                    cache.item_rows(index, &probe, self.look.width, want, build, out)
+                }
+                None => RenderCache::fresh_rows(build().rows_from_end(self.look.width, want), out),
+            },
+            Block::Reasoning(_) | Block::Answer(_) => {
+                RenderCache::fresh_rows(build().rows_from_end(self.look.width, want), out)
+            }
+        }
     }
 }
 
 /// The newest rows, following the end of the conversation.
-fn follow_rows(app: &App, width: u16, capacity: usize) -> Vec<Line<'static>> {
-    let look = item_lines::Look::new(app, width);
-    let expand = tool_expand::Frame::new(app.transcript.expand_state(), &app.bindings);
-    let frame = notes::Frame::new(app);
-    let mut rows: Vec<Line<'static>> = Vec::new();
-    let items = app.transcript.items();
-    let reasoning = app.transcript.open_reasoning();
-    let answer = app.transcript.open_text();
-    let count = block_count(items.len(), reasoning, answer);
-    for index in (0..count).rev() {
-        if rows.len() >= capacity {
+fn follow_rows(app: &App, cache: &mut RenderCache, width: u16, capacity: usize) -> Rows {
+    let walk = Walk::new(app, width);
+    let mut parts: Vec<Part> = Vec::new();
+    let mut taken = 0;
+    for index in (0..walk.count()).rev() {
+        if taken >= capacity {
             break;
         }
-        let Some(block) = block_at(items, reasoning, answer, index) else {
-            continue;
-        };
         // Only the rows this block contributes to the pane are built, and they
         // are built from the end: a block taller than the pane costs the pane's
         // rows, not its own.
-        let source = block_source(&block, &look, Some(&expand), index == 0, &frame, index);
-        let wanted = capacity - rows.len();
-        let window = source.rows_from_end(width, wrap::FromEnd::new(0, wanted));
-        rows.extend(window.into_iter().rev());
+        taken += walk.rows(cache, index, wrap::FromEnd::new(0, capacity - taken), &mut parts);
     }
-    rows.reverse();
-    placeholder(app, rows, width, capacity)
+    placeholder(app, Rows::from_newest_first(parts), width, capacity)
 }
 
 /// The rows a view held `offset` rows above the end shows.
@@ -308,19 +382,15 @@ fn follow_rows(app: &App, width: u16, capacity: usize) -> Vec<Line<'static>> {
 /// Blocks below the view are skipped by their measured height, so the rows the
 /// user scrolled past are not wrapped again. Only the block that holds the bottom
 /// edge of the view is wrapped, and only for the rows above that edge.
-fn held_rows(app: &App, width: u16, offset: usize, capacity: usize) -> Vec<Line<'static>> {
-    let look = item_lines::Look::new(app, width);
-    let expand = tool_expand::Frame::new(app.transcript.expand_state(), &app.bindings);
-    let frame = notes::Frame::new(app);
-    let items = app.transcript.items();
-    let reasoning = app.transcript.open_reasoning();
-    let answer = app.transcript.open_text();
-    let count = block_count(items.len(), reasoning, answer);
+fn held_rows(app: &App, cache: &mut RenderCache, width: u16, offset: usize, capacity: usize) -> Rows {
+    let walk = Walk::new(app, width);
+    let count = walk.count();
     let measured = block_heights(app);
     // A measurement taken before the block list changed says nothing about this
     // one, so it is dropped rather than read against the wrong block.
     let heights = (measured.len() == count).then_some(&measured);
-    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut parts: Vec<Part> = Vec::new();
+    let mut taken = 0;
     let mut below = offset;
     for index in (0..count).rev() {
         // Wholly below the view: its height is known, so it is skipped without
@@ -332,22 +402,15 @@ fn held_rows(app: &App, width: u16, offset: usize, capacity: usize) -> Vec<Line<
             below -= height;
             continue;
         }
-        if rows.len() >= capacity {
+        if taken >= capacity {
             break;
         }
-        let Some(block) = block_at(items, reasoning, answer, index) else {
-            continue;
-        };
-        let source = block_source(&block, &look, Some(&expand), index == 0, &frame, index);
-        let wanted = capacity - rows.len();
         // The rows below the view's bottom edge are counted and dropped; what
         // is built is the window above them that the pane fills with.
-        let window = source.rows_from_end(width, wrap::FromEnd::new(below, wanted));
-        rows.extend(window.into_iter().rev());
+        taken += walk.rows(cache, index, wrap::FromEnd::new(below, capacity - taken), &mut parts);
         below = 0;
     }
-    rows.reverse();
-    rows
+    Rows::from_newest_first(parts)
 }
 
 /// The measured height of every block, in the order the pane draws them.
@@ -443,13 +506,13 @@ fn indicator_line(app: &App, below: usize, width: u16) -> Line<'static> {
 }
 
 /// What an empty transcript says instead of nothing: the start screen.
-fn placeholder(app: &App, rows: Vec<Line<'static>>, width: u16, height: usize) -> Vec<Line<'static>> {
+fn placeholder(app: &App, rows: Rows, width: u16, height: usize) -> Rows {
     // A conversation whose only rows are hidden tool calls still has content:
     // asking the reader to send a message would misread what is on screen.
     if !rows.is_empty() || !app.transcript.items().is_empty() {
         return rows;
     }
-    welcome::rows(app, width, height)
+    Rows::from_lines(welcome::rows(app, width, height))
 }
 
 #[cfg(test)]

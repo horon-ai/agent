@@ -296,14 +296,30 @@ pub(crate) fn open_answer(text: &str, look: &Look<'_>) -> Vec<Indented> {
 
 fn answer_with(text: &str, look: &Look<'_>, streaming: bool) -> Vec<Indented> {
     if look.markdown {
-        let options = markdown::Options {
-            visual_blocks: look.visual_blocks,
-            charts: look.charts,
-            streaming,
-        };
-        return markdown::render(text, look.theme, look.symbols, look.width, options);
+        return markdown::render(
+            text,
+            look.theme,
+            look.symbols,
+            look.width,
+            markdown_options(look, streaming),
+        );
     }
     plain_lines(text, Style::default().fg(look.theme.transcript.assistant_text), 0)
+}
+
+fn markdown_options(look: &Look<'_>, streaming: bool) -> markdown::Options {
+    markdown::Options {
+        visual_blocks: look.visual_blocks,
+        charts: look.charts,
+        streaming,
+    }
+}
+
+/// An assistant message still streaming, drawn as Markdown, with the part of it
+/// that more text cannot redraw; `None` when Markdown is off.
+pub(crate) fn open_answer_settling(text: &str, look: &Look<'_>) -> Option<markdown::Rendered> {
+    look.markdown
+        .then(|| markdown::render_settling(text, look.theme, look.symbols, look.width, markdown_options(look, true)))
 }
 
 /// A message's reasoning: a header row, then the thought on a thin rail in

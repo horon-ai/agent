@@ -115,6 +115,9 @@ pub struct ToolCall {
     pub output: Option<OutputHead>,
     /// Whether the harness said the call started executing (`ToolExec`).
     pub executing: bool,
+    /// What the card drew from `input` the last time, so a card drawn again for
+    /// another reason does not parse the arguments again.
+    pub args_memo: tool_line::ArgsMemo,
 }
 
 impl ToolCall {
@@ -127,6 +130,7 @@ impl ToolCall {
             duration_ms: None,
             output: None,
             executing: false,
+            args_memo: tool_line::ArgsMemo::default(),
         }
     }
 
@@ -342,6 +346,14 @@ pub struct Transcript {
     items_generation: u64,
     /// The first item that changed in place since the scroll tally read it.
     changed_from: Option<usize>,
+    /// A value no other item state in this process has held, one per item and
+    /// aligned with `items`: the item's revision.
+    ///
+    /// Every push draws a fresh one and every in-place edit replaces it
+    /// (`mark_changed`), so what the pane drew for a stamp is what the item still
+    /// draws as long as the stamp is the same. A removal shifts the items after
+    /// it and their stamps with them.
+    stamps: Vec<u64>,
     /// The requests this session has decided, newest last.
     ///
     /// A refusal can reach the client after its prompt was answered, and the
@@ -383,6 +395,7 @@ impl Default for Transcript {
             revision: 0,
             items_generation: next_items_generation(),
             changed_from: None,
+            stamps: Vec::new(),
             decided: Vec::new(),
             turn: None,
             turn_usage: false,
@@ -480,6 +493,7 @@ impl Transcript {
         debug_assert_eq!(self.stored.len(), self.items.len(), "stored ids must track items");
         self.items.push(item);
         self.stored.push(stored);
+        self.stamps.push(next_items_generation());
         self.items_generation = next_items_generation();
     }
 
@@ -487,6 +501,7 @@ impl Transcript {
     fn remove_item(&mut self, index: usize) -> Item {
         debug_assert_eq!(self.stored.len(), self.items.len(), "stored ids must track items");
         self.stored.remove(index);
+        self.stamps.remove(index);
         self.items_generation = next_items_generation();
         self.mark_changed(index);
         self.items.remove(index)
@@ -551,6 +566,7 @@ impl Transcript {
         self.items_generation = next_items_generation();
         self.changed_from = None;
         self.stored.clear();
+        self.stamps.clear();
         self.streaming = Streaming::default();
         self.reasoned = Reasoned::default();
         self.starts.clear();
@@ -977,7 +993,9 @@ impl Transcript {
         }
         let mut earliest_changed: Option<usize> = None;
         {
-            let Self { items, expand, .. } = self;
+            let Self {
+                items, expand, stamps, ..
+            } = self;
             for (index, item) in items.iter_mut().enumerate() {
                 if let Item::Tool(call) = item
                     && let ToolState::Failed(msg) | ToolState::Waiting(msg) | ToolState::Settled(_, msg) = &call.state
@@ -987,6 +1005,7 @@ impl Transcript {
                     match restate(prev) {
                         Ok(next) => {
                             call.state = next;
+                            stamps[index] = next_items_generation();
                             if earliest_changed.is_none() {
                                 earliest_changed = Some(index);
                             }

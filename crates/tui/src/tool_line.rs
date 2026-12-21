@@ -9,7 +9,7 @@
 //! decided: a rail in the colour of the call's phase, a header row, the
 //! argument, the preview and its marker.
 
-use std::borrow::Cow;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use ratatui::text::{Line, Span};
@@ -154,8 +154,8 @@ const TOOLBOX: &str = "toolbox";
 /// itself; `manage_skill` (`skill_manage` in sessions recorded before the
 /// rename) loads by name, and `load` is its default action.
 #[derive(Clone)]
-struct CardMeta<'a> {
-    name: Cow<'a, str>,
+struct CardMeta {
+    name: String,
     intent: Option<String>,
     skill: Option<String>,
     primary: Option<(&'static str, String)>,
@@ -164,11 +164,19 @@ struct CardMeta<'a> {
     complete: bool,
 }
 
-impl<'a> CardMeta<'a> {
-    fn of(call: &'a ToolCall) -> Self {
+impl CardMeta {
+    /// The meta of `call`, parsed once for as long as its name and arguments stay
+    /// what they were: a card is drawn again for many reasons that leave both alone
+    /// (a turning mark, a key that moved), and each of them would otherwise parse
+    /// the arguments again.
+    fn cached(call: &ToolCall) -> Arc<Self> {
+        call.args_memo.meta(call, Self::of)
+    }
+
+    fn of(call: &ToolCall) -> Self {
         if call.input.trim().is_empty() {
             return Self {
-                name: Cow::Borrowed(call.name.as_str()),
+                name: call.name.clone(),
                 intent: None,
                 skill: None,
                 primary: None,
@@ -184,14 +192,14 @@ impl<'a> CardMeta<'a> {
         Self::from_partial(call.name.as_str(), &call.input)
     }
 
-    fn from_value(call_name: &'a str, value: serde_json::Value) -> Self {
+    fn from_value(call_name: &str, value: serde_json::Value) -> Self {
         let mut intent = string_field(&value, "intent");
-        let mut name = Cow::Borrowed(call_name);
+        let mut name = call_name.to_string();
         let mut target = value;
         if call_name == TOOLBOX
             && let Some(inner) = string_field(&target, "tool")
         {
-            name = Cow::Owned(inner);
+            name = inner;
             if let serde_json::Value::Object(mut outer) = target {
                 if let Some(args) = outer.remove("args") {
                     if intent.is_none() {
@@ -204,7 +212,7 @@ impl<'a> CardMeta<'a> {
             }
         }
         let mut skill = None;
-        if matches!(name.as_ref(), "manage_skill" | "skill_manage")
+        if matches!(name.as_str(), "manage_skill" | "skill_manage")
             && let serde_json::Value::Object(fields) = &target
         {
             let action = fields.get("action").and_then(serde_json::Value::as_str);
@@ -225,7 +233,7 @@ impl<'a> CardMeta<'a> {
         } else {
             None
         };
-        if name.as_ref() == "read"
+        if name.as_str() == "read"
             && let Some((_, ref value)) = primary
             && value.trim_start().starts_with("skill://")
         {
@@ -241,21 +249,21 @@ impl<'a> CardMeta<'a> {
         }
     }
 
-    fn from_partial(call_name: &'a str, input: &str) -> Self {
+    fn from_partial(call_name: &str, input: &str) -> Self {
         let intent = scan_string(input, "intent")
             .map(|text| one_line(&text))
             .filter(|text| !text.is_empty());
-        let mut name = Cow::Borrowed(call_name);
+        let mut name = call_name.to_string();
         if call_name == TOOLBOX
             && let Some(inner) = scan_string(input, "tool")
                 .map(|text| one_line(&text))
                 .filter(|text| !text.is_empty())
         {
             // Still streaming: the name arrives before the arguments.
-            name = Cow::Owned(inner);
+            name = inner;
         }
         let mut skill = None;
-        if matches!(name.as_ref(), "manage_skill" | "skill_manage") {
+        if matches!(name.as_str(), "manage_skill" | "skill_manage") {
             let action = scan_string(input, "action");
             if !action.as_deref().is_some_and(|action| action != "load") {
                 skill = scan_string(input, "name")
@@ -269,7 +277,7 @@ impl<'a> CardMeta<'a> {
         } else {
             None
         };
-        if name.as_ref() == "read"
+        if name.as_str() == "read"
             && let Some((_, ref value)) = primary
             && value.trim_start().starts_with("skill://")
         {
@@ -283,6 +291,61 @@ impl<'a> CardMeta<'a> {
             primary,
             complete: false,
         }
+    }
+}
+
+/// What a call's arguments parsed to, kept with the name and text it was parsed
+/// from.
+///
+/// A copy starts empty and parses for itself, and two calls are the same call
+/// whatever either has kept. The kept meta is used only while the call's name and
+/// arguments are what they were when it was parsed, so an edit to either (by any
+/// path) is read again rather than trusted.
+#[derive(Default)]
+pub struct ArgsMemo(Mutex<Option<Memoed>>);
+
+struct Memoed {
+    name: String,
+    input: String,
+    meta: Arc<CardMeta>,
+}
+
+impl ArgsMemo {
+    fn meta(&self, call: &ToolCall, parse: impl FnOnce(&ToolCall) -> CardMeta) -> Arc<CardMeta> {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(memoed) = kept.as_ref()
+            && memoed.name == call.name
+            && memoed.input == call.input
+        {
+            return Arc::clone(&memoed.meta);
+        }
+        let meta = Arc::new(parse(call));
+        *kept = Some(Memoed {
+            name: call.name.clone(),
+            input: call.input.clone(),
+            meta: Arc::clone(&meta),
+        });
+        meta
+    }
+}
+
+impl Clone for ArgsMemo {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for ArgsMemo {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for ArgsMemo {}
+
+impl std::fmt::Debug for ArgsMemo {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ArgsMemo")
     }
 }
 

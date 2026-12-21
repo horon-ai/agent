@@ -7,6 +7,11 @@
 //! crossterm backend into memory, so it counts what the terminal would receive
 //! as well as the time and the heap allocations a frame costs.
 //!
+//! `synchronized` is true when every frame of the stream scenario, as the terminal
+//! receives it, starts with the begin and ends with the end of a synchronized
+//! update (`ESC[?2026h` ... `ESC[?2026l`). `bytes_per_frame` leaves those 16 bytes
+//! out: it counts what the frame draws.
+//!
 //! The counts are deterministic for a given build: the transcript is fixed, the
 //! terminal is fixed in size and nothing reads the clock into the frame. The
 //! timings are a local reference only; the repository proves performance in
@@ -36,7 +41,7 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use horon_agent_sdk::api::ApiEvent;
 use horon_tui::app::App;
-use horon_tui::draw;
+use horon_tui::draw_synchronized;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
@@ -170,12 +175,12 @@ impl Measure {
         tap.0.borrow_mut().clear();
         let before = ALLOCATIONS.load(Ordering::Relaxed);
         let start = Instant::now();
-        draw(screen, app).map_err(|error| error.to_string())?;
+        draw_synchronized(screen, app).map_err(|error| error.to_string())?;
         let micros = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
         let allocations = ALLOCATIONS.load(Ordering::Relaxed) - before;
         let written = std::mem::take(&mut *tap.0.borrow_mut());
         self.allocations.push(allocations);
-        self.bytes.push(written.len());
+        self.bytes.push(written.len() - bracket(&written));
         self.micros.push(micros);
         Ok(written)
     }
@@ -191,6 +196,18 @@ impl Measure {
             percentile(&micros, 50),
             percentile(&micros, 95)
         )
+    }
+}
+
+/// Bytes of the synchronized-output bracket a frame carries, none when the frame
+/// is not bracketed. The bracket is checked (`synchronized`) and not counted, so
+/// `bytes_per_frame` is what the frame draws and compares with a run made before
+/// the client bracketed its frames.
+fn bracket(frame: &[u8]) -> usize {
+    if frame.starts_with(SYNC_BEGIN) && frame.ends_with(SYNC_END) && frame.len() >= SYNC_BEGIN.len() + SYNC_END.len() {
+        SYNC_BEGIN.len() + SYNC_END.len()
+    } else {
+        0
     }
 }
 

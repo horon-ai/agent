@@ -51,6 +51,7 @@ mod path_completion;
 mod progress;
 pub mod prompts;
 pub mod recording;
+mod render_cache;
 pub mod report;
 mod report_subagents;
 mod resources;
@@ -105,8 +106,9 @@ mod report_tests;
 #[path = "git_review_tests.rs"]
 mod git_review_tests;
 
+use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 use ratatui::Terminal;
-use ratatui::backend::Backend;
+use ratatui::backend::{Backend, CrosstermBackend};
 
 use crate::app::App;
 use crate::progress::Channels;
@@ -579,8 +581,8 @@ pub(crate) fn flush_setting_change(app: &mut App, reloader: &mut settings::Reloa
 /// A failure that ends the loop is returned instead of printed: the alternate
 /// screen and raw mode are still on here, so a line written to stderr now would
 /// be wiped by the restore. The caller restores first and prints afterwards.
-fn event_loop<B>(
-    terminal: &mut Terminal<B>,
+fn event_loop<W>(
+    terminal: &mut Terminal<CrosstermBackend<W>>,
     app: &mut App,
     channels: Channels<'_>,
     commands: &std::sync::mpsc::Sender<Command>,
@@ -589,8 +591,7 @@ fn event_loop<B>(
     keys: &mut keys::Loader,
 ) -> (i32, Option<String>)
 where
-    B: Backend,
-    B::Error: std::fmt::Display,
+    W: std::io::Write,
 {
     let mut failure = None;
     let mut mouse_captured = false;
@@ -774,6 +775,23 @@ where
         terminal.clear()?;
     }
     terminal.draw(|frame| layout::render(frame, app)).map(|_| ())
+}
+
+/// [`draw`] on a terminal, as one synchronized update.
+///
+/// The frame is bracketed with the begin and end of synchronized output (mode
+/// 2026), so a terminal that supports it shows the whole frame at once instead of
+/// the half of it that arrived when it last painted. A terminal that does not
+/// know the mode ignores both sequences. The end is written even when the frame
+/// failed, so the terminal is never left holding its screen back.
+pub fn draw_synchronized<W>(terminal: &mut Terminal<CrosstermBackend<W>>, app: &mut App) -> std::io::Result<()>
+where
+    W: std::io::Write,
+{
+    crossterm::queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+    let drawn = draw(terminal, app);
+    let ended = crossterm::execute!(terminal.backend_mut(), EndSynchronizedUpdate);
+    drawn.and(ended)
 }
 
 #[cfg(test)]

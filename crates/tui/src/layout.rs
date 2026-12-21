@@ -14,7 +14,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::app::{self, App};
+use crate::app::App;
 use crate::dock::frame::{self as dock_frame, Edge};
 use crate::i18n::{ScreenKey, screen};
 use crate::pane::transcript_pane;
@@ -82,8 +82,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let panel_rows = app.attachments.band_rows(app.input.numbers(), frame.area().width);
     // Messages steered into the running turn wait in the dock beside the
     // follow-ups, labelled apart, until the turn reads them.
-    let steering: Vec<app::Message> = app.steering_messages().into_iter().cloned().collect();
-    let queue_rows = dock::queue_rows(steering.len() + app.queue.len());
+    let queue_rows = dock::queue_rows(app.steering_messages().len() + app.queue.len());
     // The box spends two rows on its borders; the frameless dock spends one on
     // the status line and one on the hint when there is one.
     let chrome = if boxed { 2 } else { 1 + u16::from(hint.is_some()) };
@@ -200,7 +199,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         width: content_width,
         ..transcript_area
     };
-    frame.render_widget(Paragraph::new(pane.rows), rows_area);
+    frame.render_widget(Paragraph::new(pane.rows.borrowed()), rows_area);
     dock::draw_scrollbar(frame.buffer_mut(), transcript_area, rows_height, app);
     if let Some(indicator) = pane.indicator {
         let indicator_area = Rect {
@@ -248,7 +247,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     }
 
     if queue_rows > 0 {
-        let steering: Vec<&app::Message> = steering.iter().collect();
+        let steering = app.steering_messages();
         let look = dock::QueueLook {
             theme,
             symbols: &symbols,

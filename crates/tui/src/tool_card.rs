@@ -137,7 +137,7 @@ impl Card<'_> {
 /// A running call is only preparing while the model is still writing its
 /// arguments: the harness has not said it started executing and the arguments
 /// are not yet a whole JSON value.
-fn phase_of(call: &ToolCall, meta: &CardMeta<'_>) -> Phase {
+fn phase_of(call: &ToolCall, meta: &CardMeta) -> Phase {
     match &call.state {
         ToolState::Running if !call.executing && call.output.is_none() && !meta.complete => Phase::Preparing,
         ToolState::Running => Phase::Running,
@@ -188,7 +188,7 @@ pub(crate) fn rows_with<'a>(
     retained: Retained<'a>,
     spin: &'static str,
 ) -> CallRows<'a> {
-    let meta = CardMeta::of(call);
+    let meta = CardMeta::cached(call);
     let phase = phase_of(call, &meta);
     let rail = Style::default().fg(phase.rail_color(theme));
     let face = phase.face(theme);
@@ -289,7 +289,7 @@ pub(crate) fn rows_with<'a>(
 fn header<'m>(
     card: &Card<'_>,
     call: &ToolCall,
-    meta: &'m CardMeta<'_>,
+    meta: &'m CardMeta,
     phase: Phase,
     selected: bool,
     spin: &'static str,
@@ -563,7 +563,7 @@ mod tests {
     use crate::keys::Key;
     use crate::theme::SymbolPreset;
     use crate::theme::depth::{ColorDepth, adapt};
-    use crate::tool_line::{OutputHead, lines_with};
+    use crate::tool_line::{ArgsMemo, OutputHead, lines_with};
     use crate::wrap::FromEnd;
 
     const SPIN: &str = "⠋";
@@ -577,6 +577,7 @@ mod tests {
             duration_ms: None,
             output: None,
             executing: true,
+            args_memo: ArgsMemo::default(),
         }
     }
 

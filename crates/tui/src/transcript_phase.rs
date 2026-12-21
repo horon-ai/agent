@@ -65,6 +65,7 @@ impl Transcript {
                 && call.state == ToolState::Running
             {
                 call.state = ToolState::Failed(sentence.to_string());
+                self.stamps[index] = super::next_items_generation();
                 first.get_or_insert(index);
             }
         }

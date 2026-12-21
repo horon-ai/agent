@@ -22,13 +22,15 @@ impl Transcript {
         fallback_text: Option<String>,
     ) -> bool {
         if !tool_call_id.is_empty()
-            && let Some(Item::A2ui(card)) = self
+            && let Some((index, Item::A2ui(card))) = self
                 .items
                 .iter_mut()
+                .enumerate()
                 .rev()
-                .find(|item| matches!(item, Item::A2ui(card) if card.call_id == tool_call_id))
+                .find(|(_, item)| matches!(item, Item::A2ui(card) if card.call_id == tool_call_id))
         {
             card.apply_envelope(sequence, envelope, fallback_text);
+            self.stamps[index] = next_items_generation();
             self.items_generation = next_items_generation();
             return true;
         }
