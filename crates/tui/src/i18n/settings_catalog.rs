@@ -312,6 +312,12 @@ pub fn lookup_label(lang: Language, id: &str) -> Option<&'static str> {
         (L::Zh, "editor.submit_on_enter") => "Enter 发送",
         (L::Es, "editor.submit_on_enter") => "Enter envía",
 
+        (L::En, "editor.vim") => "Vim keys",
+        (L::Ko, "editor.vim") => "Vim 키",
+        (L::Jp, "editor.vim") => "Vim キー",
+        (L::Zh, "editor.vim") => "Vim 按键",
+        (L::Es, "editor.vim") => "Teclas de Vim",
+
         (L::En, "editor.suggestions") => "Local suggestions",
         (L::Ko, "editor.suggestions") => "로컬 제안",
         (L::Jp, "editor.suggestions") => "ローカル候補",
@@ -657,6 +663,20 @@ pub fn lookup_description(lang: Language, id: &str) -> Option<&'static str> {
         (L::Zh, "editor.submit_on_enter") => "关闭后按 Enter 换行，默认快捷键使用 Alt+S 发送。",
         (L::Es, "editor.submit_on_enter") => {
             "Desactivado hace que Enter inserte salto de línea; usa Alt+S para enviar."
+        }
+
+        (L::En, "editor.vim") => {
+            "Edit the draft with Vim's normal, visual and insert modes. Esc leaves insert mode first, then stops the turn."
+        }
+        (L::Ko, "editor.vim") => {
+            "Vim의 일반, 비주얼, 입력 모드로 초안을 편집합니다. Esc는 먼저 입력 모드를 끝내고, 그다음에 턴을 멈춥니다."
+        }
+        (L::Jp, "editor.vim") => {
+            "Vim のノーマル、ビジュアル、挿入モードで下書きを編集します。Esc はまず挿入モードを終え、次にターンを止めます。"
+        }
+        (L::Zh, "editor.vim") => "使用 Vim 的普通、可视和插入模式编辑草稿。Esc 先退出插入模式，再停止当前回合。",
+        (L::Es, "editor.vim") => {
+            "Edita el borrador con los modos normal, visual e inserción de Vim. Esc sale primero de la inserción y después detiene el turno."
         }
 
         (L::En, "editor.suggestions") => {

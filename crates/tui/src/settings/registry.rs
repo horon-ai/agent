@@ -379,6 +379,18 @@ pub const REGISTRY: &[SettingSpec] = &[
         },
     },
     SettingSpec {
+        id: "editor.vim",
+        kind: SettingKind::Bool,
+        env: "HORON_TUI_EDITOR_VIM",
+        default: DefaultValue::Bool(false),
+        ui: UiMeta {
+            tab: "Editor",
+            group: "Keys",
+            label: "Vim keys",
+            description: "Edit the draft with Vim's normal, visual and insert modes. Esc leaves insert mode first, then stops the turn.",
+        },
+    },
+    SettingSpec {
         id: "editor.suggestions",
         kind: SettingKind::Bool,
         env: "HORON_TUI_EDITOR_SUGGESTIONS",

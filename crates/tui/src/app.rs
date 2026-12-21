@@ -353,6 +353,8 @@ pub struct App {
     /// The local draft suggestion: a ghost suffix offered from drafts already
     /// in memory, shown only for the exact text it was computed from.
     pub(crate) suggestions: Suggestions,
+    /// The Vim keys of the draft, off unless `editor.vim` turns them on.
+    pub(crate) vim: crate::vim::Vim,
     /// Whether `editor.suggestions` allows local draft suggestions.
     pub(crate) suggestions_enabled: bool,
     /// The slash commands in force, re-read when a command directory changes.
@@ -548,6 +550,7 @@ impl App {
             pane: crate::selection::Geometry::default(),
             render_cache: crate::render_cache::RenderCache::default(),
             suggestions: Suggestions::new(),
+            vim: crate::vim::Vim::default(),
             suggestions_enabled: false,
             commands: Registry::default(),
             skills: Vec::new(),
