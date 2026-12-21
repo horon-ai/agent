@@ -82,7 +82,7 @@ class WorkflowGuardTests(unittest.TestCase):
                     self.assertRegex(step, r'if: \$\{\{ !cancelled\(\)')
                 self.assertNotRegex(step, r'\bcontinue-on-error:\s*true\b')
         self.assertNotIn('continue-on-error: true', quality)
-        self.assertIn('cargo clippy --locked --all-targets --all-features -- -D warnings', quality)
+        self.assertIn('cargo clippy --locked --keep-going --all-targets --all-features -- -D warnings', quality)
         for script in ('check_code_size.py', 'check_test_size.py',
                        'check_panics.py', 'check_swallowed_errors.py',
                        'check_growth_ratchets.py'):

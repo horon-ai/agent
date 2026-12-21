@@ -448,6 +448,19 @@ When `write` creates a new file whose content starts with `#!`, it also grants t
 - The result body gains a sentence saying the file was made executable. It is absent when permissions were not changed.
 - Windows has no execute bit, so nothing happens. The same-named function under `#[cfg(not(unix))]` returns `false`.
 
+## Todo updates
+
+A plan of ten steps changes twenty times, and output is the slowest part of a request. So `todo` takes a whole list once and single changes after that (`crates/app-core/src/tool/todo_update.rs`).
+
+| Argument | Effect |
+|---|---|
+| `todos` | Replaces the list |
+| `update` | Changes the todos it names by `id`, and only the fields it carries. An unknown id with `content` adds a todo, and one without it is refused. A refused update changes nothing. |
+| `plan`, `goals` | The assessment of the request and of each group. The list stays. |
+| none | Returns the list, the plan and the goals |
+
+A write answers with one line of counts (`Saved 3 todos: 1 in_progress, 1 pending, 1 completed.`), because the model just sent the content. Clients read the whole list from the result's metadata. An ACP replay rebuilds the plan by applying every stored write in order (`todo_call_plan`).
+
 ## The blocked state in todo
 
 The `todo` tool accepts `blocked` as a status. Writing a task that cannot proceed for an external reason as `pending` or `in_progress` loses the reason, and the list alone no longer says what is being awaited.
@@ -457,7 +470,7 @@ The `todo` tool accepts `blocked` as a status. Writing a task that cannot procee
 - Surrounding whitespace is trimmed before saving.
 - Completion checks do not treat `blocked` as done. A list whose only remaining item is `blocked` is not complete, and the automatic nudge counts that item as remaining work (`crates/todo-policy/src/followup.rs` `is_incomplete_todo`). It also does not count as `in_progress` for the rule that allows only one in-progress item.
 - ACP plan entries have only three states, so `blocked` is exported as `pending` (`crates/app-core/src/tool/todo.rs` `plan_entries`). That means an open item nobody is working on right now, and the reason stays on the item's own `blocker`.
-- The tool result JSON includes `blocker`, so whoever reads the list can read the reason.
+- A read includes `blocker`, so whoever reads the list can read the reason.
 
 ## Live background output notices
 

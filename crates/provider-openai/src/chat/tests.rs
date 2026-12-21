@@ -103,6 +103,41 @@ fn tools_become_chat_function_definitions() {
     assert_eq!(body["tool_choice"], json!("auto"));
 }
 
+/// A model writes only the arguments it uses: neither wire asks for the others
+/// as null. A reference is inlined, for servers that do not follow one.
+#[test]
+fn optional_arguments_stay_optional() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "path": { "type": "string" },
+            "limit": { "type": "integer" },
+            "range": { "$ref": "#/$defs/range" }
+        },
+        "required": ["path"],
+        "$defs": { "range": { "type": "object", "properties": { "from": { "type": "integer" } } } }
+    });
+    let tools = vec![ToolDefinition::new("read", "Read a file", schema)];
+
+    let body = build_chat_completions_request("test-model", &[], &tools, "", None);
+    let chat = &body["tools"][0]["function"];
+    assert_eq!(chat.get("strict"), None);
+    let responses = &crate::request::build_tools(&tools)[0];
+    assert_eq!(
+        responses["strict"],
+        json!(false),
+        "Responses takes a missing value for true"
+    );
+    for parameters in [&chat["parameters"], &responses["parameters"]] {
+        assert_eq!(parameters["required"], json!(["path"]));
+        assert_eq!(parameters["properties"]["limit"], json!({ "type": "integer" }));
+        assert_eq!(
+            parameters["properties"]["range"]["properties"]["from"],
+            json!({ "type": "integer" })
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // (b') one function-parameters root for a multi-action tool (#596)
 

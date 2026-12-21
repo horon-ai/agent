@@ -15,10 +15,7 @@ use anyhow::{Result, bail};
 ///
 /// A note on an item that moved on would outlive the block it describes and
 /// read as a live reason, so the status alone decides whether a note is stored.
-pub(super) fn normalize(todos: &mut Option<Vec<TodoItem>>) -> Result<()> {
-    let Some(todos) = todos.as_mut() else {
-        return Ok(());
-    };
+pub(super) fn normalize(todos: &mut [TodoItem]) -> Result<()> {
     for todo in todos.iter_mut() {
         let note = todo
             .blocker
