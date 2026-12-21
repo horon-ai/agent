@@ -7,7 +7,7 @@
   "colors": {
     "accent": "ink",
     "border": "#a8b3c4",
-    "muted": "#5f6b7a",
+    "muted": "#59646f",
     "text": "fg",
     "success": "#2f7d32",
     "warning": "#a86400",
@@ -19,7 +19,7 @@
     "tool_running": "#a86400",
     "tool_done": "#2f7d32",
     "tool_error": "#c62828",
-    "notice": "#5f6b7a",
+    "notice": "#59646f",
 
     "prompt_border": "ink",
     "prompt_text": "fg",
@@ -45,7 +45,7 @@
     "syntax_keyword": "#6a3ab2",
     "syntax_string": "#2f7d32",
     "syntax_number": "#a86400",
-    "syntax_comment": "#5f6b7a",
+    "syntax_comment": "#59646f",
     "syntax_function": "ink",
     "syntax_type": "#0b5fa5"
   },

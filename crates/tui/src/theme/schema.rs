@@ -671,8 +671,13 @@ mod tests {
     fn the_default_themes_keep_secondary_text_readable() {
         for name in ["dark", "light"] {
             let theme = parse(builtin_source(name).unwrap(), name).unwrap();
-            let ratio = contrast(theme.core.muted, theme.surface.surface).unwrap();
-            assert!(ratio >= 4.5, "{name}: muted on surface is {ratio:.2}:1");
+            for (face, background) in [
+                ("surface", theme.surface.surface),
+                ("status line", theme.status.status_bg),
+            ] {
+                let ratio = contrast(theme.core.muted, background).unwrap();
+                assert!(ratio >= 4.5, "{name}: muted on {face} is {ratio:.2}:1");
+            }
         }
     }
 }

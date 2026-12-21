@@ -175,7 +175,14 @@ pub(crate) fn split_row(
         spans.push(Span::styled(wrap::padding(width - left_width).content, fill));
         spans
     } else {
-        truncate_spans(left, width, ellipsis)
+        let mut spans = truncate_spans(left, width, ellipsis);
+        // A wide character dropped at the edge leaves a column short; the
+        // row is padded so a face behind it has no hole.
+        let used = spans_width(&spans);
+        if used < width {
+            spans.push(Span::styled(wrap::padding(width - used).content, fill));
+        }
+        spans
     };
     spans.shrink_to_fit();
     Line::from(spans)
@@ -300,6 +307,8 @@ mod tests {
 
     #[test]
     fn truncation_never_splits_a_wide_character() {
+        let row = split_row(vec![Span::raw("한글한글한글")], vec![], 6, Style::default(), "…");
+        assert_eq!(spans_width(&row.spans), 6);
         let cut = truncate_spans(vec![Span::raw("한글한글한글")], 6, "…");
         assert_eq!(text(&cut), "한글…");
         assert!(spans_width(&cut) <= 6);

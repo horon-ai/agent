@@ -857,10 +857,15 @@ mod rail_tests {
         assert!(joined.contains("한글"));
     }
 
+    /// A pane narrower than the rail and its blanks (the client refuses
+    /// anything under 20 columns, so this is a guard, not a layout): every
+    /// character is still drawn exactly once, one per row.
     #[test]
-    fn a_rail_in_a_one_column_pane_still_draws_a_row() {
+    fn a_rail_in_a_one_column_pane_keeps_every_character_once() {
         let sides = Sides::rail("|", Style::default(), Style::default());
         let rows = wrap_rows(vec![Indented::boxed(Line::from("abc"), 0, sides)], 1);
-        assert!(!rows.is_empty());
+        assert_eq!(rows.len(), 3);
+        let text: String = rows.iter().map(|row| drawn(row).1.replace(['|', ' '], "")).collect();
+        assert_eq!(text, "abc");
     }
 }

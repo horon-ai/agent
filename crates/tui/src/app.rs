@@ -674,11 +674,6 @@ impl App {
         }
     }
 
-    /// Fold one protocol event into the state.
-    ///
-    /// A live event that changes the conversation ends a replay rather than
-    /// landing on top of the recording: the pane shows one conversation, and the
-    /// recording is only accurate until the session moves on.
     /// The glyph running work is drawn with on this frame: the spinner's
     /// current frame, its first frame under `reduced` motion, and the still
     /// running glyph under `static`, so a running card keeps its mark.
@@ -688,6 +683,11 @@ impl App {
             .unwrap_or(self.symbols.tool_running)
     }
 
+    /// Fold one protocol event into the state.
+    ///
+    /// A live event that changes the conversation ends a replay rather than
+    /// landing on top of the recording: the pane shows one conversation, and the
+    /// recording is only accurate until the session moves on.
     pub fn apply_event(&mut self, event: &ApiEvent) {
         if self.replay.is_some() && record::ends_replay(event) {
             self.stop_replay("ended by live activity");

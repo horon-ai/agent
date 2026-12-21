@@ -53,8 +53,8 @@ impl ColorDepth {
         }
         if let Some(program) = var("TERM_PROGRAM")
             && matches!(
-                program.as_str(),
-                "iTerm.app" | "WezTerm" | "ghostty" | "vscode" | "Tern"
+                program.to_ascii_lowercase().as_str(),
+                "iterm.app" | "wezterm" | "ghostty" | "vscode" | "tern"
             )
         {
             return Self::TrueColor;
@@ -226,6 +226,11 @@ fn adapt_color(color: Color, role: Role, depth: ColorDepth, light: bool) -> Colo
             | Role::AddEmph
             | Role::RemoveEmph => Color::Reset,
         },
+        // A colour the theme already wrote as a palette index or as the
+        // terminal's own (`""`) is kept: the fixed entries below stand in for
+        // RGB faces only, so a light terminal's default background is never
+        // replaced by a dark palette entry.
+        ColorDepth::Ansi256 if !matches!(color, Color::Rgb(..)) => color,
         ColorDepth::Ansi256 => match role {
             Role::Card => Color::Reset,
             Role::Surface => Color::Indexed(if light { 255 } else { 235 }),
@@ -332,6 +337,10 @@ mod tests {
             ColorDepth::detect(env(&[("TERM", "xterm-256color"), ("TERM_PROGRAM", "ghostty")])),
             ColorDepth::TrueColor
         );
+        assert_eq!(
+            ColorDepth::detect(env(&[("TERM", "xterm-256color"), ("TERM_PROGRAM", "tern")])),
+            ColorDepth::TrueColor
+        );
     }
 
     #[test]
@@ -374,7 +383,20 @@ mod tests {
         assert_eq!(theme.core.text, Color::Reset);
         assert_eq!(theme.prompt.selected_bg, Color::Reset);
         assert_eq!(theme.surface.diff_add_emph, Color::Reset);
-        assert!(!theme.depth.has_backgrounds());
+        assert_eq!(
+            theme.selected(),
+            ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::REVERSED)
+        );
+    }
+
+    #[test]
+    fn a_256_colour_terminal_keeps_colours_the_theme_wrote_as_its_own() {
+        let mut theme = parse(BUILTIN_DARK, "dark.json").unwrap();
+        theme.status.status_bg = Color::Reset;
+        theme.surface.surface = Color::Indexed(17);
+        let adapted = adapt(&theme, ColorDepth::Ansi256);
+        assert_eq!(adapted.status.status_bg, Color::Reset);
+        assert_eq!(adapted.surface.surface, Color::Indexed(17));
     }
 
     #[test]
