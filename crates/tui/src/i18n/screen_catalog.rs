@@ -76,6 +76,12 @@ pub enum ScreenKey {
     /// A diff of a file whose text does not change.
     DiffNoTextChanges,
     // lane: dock (add keys for this lane below this line)
+    /// The title of an approval card, before the tool's name.
+    ApprovalNeeded,
+    /// An argument popup with nothing that matches.
+    PopupNoValues,
+    /// Rows a popup cannot show below its window.
+    PopupMore,
     // lane: panels (add keys for this lane below this line)
     // lane: gallery (add keys for this lane below this line)
 }
@@ -118,6 +124,9 @@ impl ScreenKey {
         Self::ToolSkillRead,
         Self::DiffNoTextChanges,
         // lane: dock
+        Self::ApprovalNeeded,
+        Self::PopupNoValues,
+        Self::PopupMore,
         // lane: panels
         // lane: gallery
     ];
@@ -321,6 +330,23 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Zh, K::DiffNoTextChanges) => "无文本更改",
         (L::Es, K::DiffNoTextChanges) => "sin cambios de texto",
         // lane: dock
+        (L::En, K::ApprovalNeeded) => "approval needed",
+        (L::Ko, K::ApprovalNeeded) => "승인 필요",
+        (L::Jp, K::ApprovalNeeded) => "承認が必要",
+        (L::Zh, K::ApprovalNeeded) => "需要审批",
+        (L::Es, K::ApprovalNeeded) => "aprobación requerida",
+
+        (L::En, K::PopupNoValues) => "no matching values",
+        (L::Ko, K::PopupNoValues) => "일치하는 값 없음",
+        (L::Jp, K::PopupNoValues) => "一致する値なし",
+        (L::Zh, K::PopupNoValues) => "没有匹配的值",
+        (L::Es, K::PopupNoValues) => "ningún valor coincide",
+
+        (L::En, K::PopupMore) => "{n} more",
+        (L::Ko, K::PopupMore) => "{n}개 더",
+        (L::Jp, K::PopupMore) => "あと {n} 件",
+        (L::Zh, K::PopupMore) => "还有 {n} 项",
+        (L::Es, K::PopupMore) => "{n} más",
         // lane: panels
         // lane: gallery
     };

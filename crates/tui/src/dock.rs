@@ -1,6 +1,10 @@
 //! The pieces drawn around the conversation: the scrollbar in its rightmost
 //! column, the messages waiting for the running turn above the status line,
-//! and the rows of the draft.
+//! and the rows of the draft. The boxed dock itself and the cards of a pending
+//! decision are drawn by the submodules.
+
+mod cards;
+pub(crate) mod frame;
 
 use std::ops::Range;
 
@@ -12,29 +16,12 @@ use ratatui::text::{Line, Span};
 use crate::app::{App, Message};
 use crate::commands::Registry;
 use crate::input::{Input, View};
-use crate::theme::Theme;
+use crate::theme::{Symbols, Theme};
 
-/// Wrap before reserving rows so even a long approval action is fully visible.
+/// The rows of the prompt on screen, wrapped to `width` before the frame
+/// reserves them, so even a long approval action is fully visible.
 pub(crate) fn prompt_rows(app: &App, width: u16) -> Vec<Line<'static>> {
-    let theme = &app.theme;
-    app.prompt_lines()
-        .into_iter()
-        .enumerate()
-        .flat_map(|(index, text)| {
-            // The first line is the prompt itself; a background sets it apart
-            // from the rest of the pane.
-            let style = if index == 0 {
-                Style::default()
-                    .fg(theme.prompt.prompt_border)
-                    .bg(theme.prompt.selected_bg)
-            } else {
-                Style::default().fg(theme.prompt.prompt_text)
-            };
-            crate::wrap::wrap_line(&Line::from(text), usize::from(width))
-                .into_iter()
-                .map(move |row| row.style(style))
-        })
-        .collect()
+    cards::rows(app, width)
 }
 
 /// The most queued messages drawn; the rest are counted on the last row.
@@ -62,6 +49,9 @@ pub(crate) struct DraftLook<'a> {
     /// The draft's skill blocks: the character ranges of the listed skill
     /// addresses on the lines shown, counted from the start of the draft.
     pub skills: &'a [Range<usize>],
+    /// What a skill block draws in place of its address's `/`: one cell, like
+    /// the character it stands for.
+    pub skill_mark: &'static str,
 }
 
 /// The skill blocks of the draft lines a frame shows, kept while the draft,
@@ -142,8 +132,11 @@ pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>
                 spans.push(Span::raw(pad.clone()));
             }
             let plain = Style::default().fg(theme.prompt.prompt_text);
+            let block = Style::default()
+                .fg(theme.transcript.tool_title)
+                .add_modifier(Modifier::BOLD);
             let start = view.row_starts.get(row).copied().unwrap_or(0);
-            push_row_text(&mut spans, text, start, look, plain);
+            push_row_text(&mut spans, text, start, look, plain, block);
             if row == view.cursor_row
                 && let Some(ghost) = look.ghost
             {
@@ -166,7 +159,14 @@ pub(crate) fn draft_lines<'a>(view: &'a crate::input::View, look: &DraftLook<'a>
 /// drawn in the skill colour, its `/` as `✦`. A block cut by the row's left
 /// edge keeps the characters that are in view. A chip takes the cells the
 /// editor measured it as, so the same holds for it.
-fn push_row_text<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, start: usize, look: &DraftLook<'_>, plain: Style) {
+fn push_row_text<'a>(
+    spans: &mut Vec<Span<'a>>,
+    text: &'a str,
+    start: usize,
+    look: &DraftLook<'_>,
+    plain: Style,
+    block: Style,
+) {
     let skills = look.skills;
     let length = text.chars().count();
     let end = start + length;
@@ -178,9 +178,6 @@ fn push_row_text<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, start: usize, loo
         push_with_chips(spans, text, plain, look.numbers);
         return;
     }
-    let block = Style::default()
-        .fg(crate::attachments::SKILL_COLOR)
-        .add_modifier(Modifier::BOLD);
     let byte = |offset: usize| text.char_indices().nth(offset).map_or(text.len(), |(at, _)| at);
     let mut done = 0;
     for range in shown {
@@ -191,7 +188,7 @@ fn push_row_text<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, start: usize, loo
         }
         let mut body = byte(from);
         if range.start >= start && text[body..].starts_with('/') {
-            spans.push(Span::styled(SKILL_MARK, block));
+            spans.push(Span::styled(look.skill_mark, block));
             body += '/'.len_utf8();
         }
         if byte(to) > body {
@@ -229,30 +226,47 @@ fn push_with_chips<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, style: Style, n
     }
 }
 
-/// What a skill block draws in place of its address's `/`: one cell, like the
-/// character it stands for.
-const SKILL_MARK: &str = "✦";
+/// What the queue rows are drawn with.
+pub(crate) struct QueueLook<'a> {
+    pub theme: &'a Theme,
+    pub symbols: &'a Symbols,
+    pub lang: horon_agent_tool_types::Language,
+    /// Columns a row may take.
+    pub width: usize,
+}
 
-/// Localized queue lines above the status line.
+/// Localized queue lines above the dock.
 ///
 /// A steered message is already with the daemon and waits for the turn to
 /// read it; a follow-up waits here for the turn to end. The two are labelled
-/// apart, as oh-my-pi groups its steering and follow-up queues.
+/// apart, as oh-my-pi groups its steering and follow-up queues. A row is the
+/// tree's last-branch glyph, the label in `muted` and the message in `text`.
 pub(crate) fn queue_lines_in(
     steering: &[&Message],
     queue: &[Message],
     rows: usize,
-    theme: &Theme,
-    lang: horon_agent_tool_types::Language,
+    look: &QueueLook<'_>,
 ) -> Vec<Line<'static>> {
+    let QueueLook {
+        theme,
+        symbols,
+        lang,
+        width,
+    } = *look;
     let total = steering.len() + queue.len();
     let shown = if total > rows { rows.saturating_sub(1) } else { rows };
-    let label = Style::default().fg(theme.transcript.notice);
-    let text = Style::default()
-        .fg(theme.transcript.user_text)
-        .add_modifier(Modifier::DIM);
-    let steer_prefix = format!("↪ {}  ", crate::i18n::ui(lang, crate::i18n::UiKey::QueueSteerLabel));
-    let queue_prefix = format!("⏳ {}  ", crate::i18n::ui(lang, crate::i18n::UiKey::QueueLabel));
+    let muted = Style::default().fg(theme.core.muted);
+    let text = Style::default().fg(theme.core.text);
+    let steer_prefix = format!(
+        "{} {}  ",
+        symbols.tree_last,
+        crate::i18n::ui(lang, crate::i18n::UiKey::QueueSteerLabel)
+    );
+    let queue_prefix = format!(
+        "{} {}  ",
+        symbols.tree_last,
+        crate::i18n::ui(lang, crate::i18n::UiKey::QueueLabel)
+    );
     let mut lines: Vec<Line<'static>> = steering
         .iter()
         .map(|message| (&steer_prefix, *message))
@@ -263,18 +277,18 @@ pub(crate) fn queue_lines_in(
             let mut iter = display.lines();
             let first = iter.next().unwrap_or("");
             let body = if iter.next().is_some() {
-                format!("{first} …")
+                format!("{first} {}", symbols.ellipsis)
             } else {
                 first.to_owned()
             };
-            let mut spans = vec![Span::styled(prefix.clone(), label)];
+            let mut spans = vec![Span::styled(prefix.clone(), muted)];
             spans.extend(crate::item_lines::chip_spans(&body, text));
-            Line::from(spans)
+            Line::from(crate::look::truncate_spans(spans, width, symbols.ellipsis))
         })
         .collect();
     if total > shown && rows > 0 {
         let more = crate::i18n::ui(lang, crate::i18n::UiKey::QueueMore).replace("{n}", &(total - shown).to_string());
-        lines.push(Line::from(Span::styled(format!("⏳ {more}"), label)));
+        lines.push(Line::from(Span::styled(format!("{} {more}", symbols.tree_last), muted)));
     }
     lines
 }
@@ -312,11 +326,66 @@ pub(crate) fn draw_scrollbar(buffer: &mut Buffer, area: Rect, rows: u16, app: &A
     let x = area.right().saturating_sub(1);
     for row in 0..rows_usize {
         let (symbol, color) = if row >= start && row < end {
-            ("┃", app.theme.core.muted)
+            (app.symbols.scroll_thumb, app.theme.core.muted)
         } else {
-            ("│", app.theme.core.border)
+            (app.symbols.scroll_track, app.theme.surface.dim)
         };
         let y = area.y.saturating_add(u16::try_from(row).unwrap_or(u16::MAX));
         buffer[(x, y)].set_symbol(symbol).set_fg(color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::SymbolPreset;
+
+    fn text(line: &Line<'_>) -> String {
+        line.spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
+    fn message(text: &str) -> Message {
+        Message::new(text.to_string(), None)
+    }
+
+    #[test]
+    fn queue_rows_take_the_preset_s_branch_glyph_and_count_the_rest() {
+        let theme = Theme::default();
+        let symbols = SymbolPreset::Ascii.symbols();
+        let look = QueueLook {
+            theme: &theme,
+            symbols: &symbols,
+            lang: horon_agent_tool_types::Language::En,
+            width: 40,
+        };
+        let steering = message("stop and use tests");
+        let queue = [message("first\nsecond"), message("b"), message("c")];
+        let lines = queue_lines_in(&[&steering], &queue, 3, &look);
+        let rows: Vec<String> = lines.iter().map(text).collect();
+        assert_eq!(rows[0], "`- steering  stop and use tests");
+        assert_eq!(rows[1], "`- queued  first ...");
+        assert_eq!(rows[2], "`- +2 more queued");
+    }
+
+    #[test]
+    fn a_queue_row_never_runs_past_the_pane() {
+        let theme = Theme::default();
+        let symbols = SymbolPreset::Unicode.symbols();
+        let look = QueueLook {
+            theme: &theme,
+            symbols: &symbols,
+            lang: horon_agent_tool_types::Language::En,
+            width: 20,
+        };
+        let queue = [message("한글로 아주 긴 메시지를 적어서 줄이 넘치는지 봅니다")];
+        let lines = queue_lines_in(&[], &queue, 1, &look);
+        assert!(crate::look::spans_width(&lines[0].spans) <= 20);
+        assert!(text(&lines[0]).ends_with('…'), "{:?}", text(&lines[0]));
+    }
+
+    #[test]
+    fn the_scrollbar_thumb_stays_inside_the_track() {
+        assert_eq!(scrollbar_thumb(100, 10, 0), Some((9, 1)));
+        assert_eq!(scrollbar_thumb(5, 10, 0), None);
     }
 }
