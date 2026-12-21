@@ -1,6 +1,6 @@
 //! Option groups shared by the `run` command.
 
-#[derive(clap::Args, Debug)]
+#[derive(clap::Args, Debug, Default)]
 pub(crate) struct RunModelOverrides {
     /// Reasoning effort for the selected model
     #[arg(long, value_name = "EFFORT")]
