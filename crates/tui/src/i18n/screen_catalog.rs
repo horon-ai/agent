@@ -69,6 +69,11 @@ pub enum ScreenKey {
     BannerMoreLines,
     /// Rows hidden above a list's window.
     MoreAbove,
+    // lane: conversation (add keys for this lane below this line)
+    // lane: tools (add keys for this lane below this line)
+    // lane: dock (add keys for this lane below this line)
+    // lane: panels (add keys for this lane below this line)
+    // lane: gallery (add keys for this lane below this line)
 }
 
 impl ScreenKey {
@@ -104,6 +109,11 @@ impl ScreenKey {
         Self::BannerReconnecting,
         Self::BannerMoreLines,
         Self::MoreAbove,
+        // lane: conversation
+        // lane: tools
+        // lane: dock
+        // lane: panels
+        // lane: gallery
     ];
 }
 
@@ -291,6 +301,11 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Jp, K::MoreAbove) => "上に {n} 件",
         (L::Zh, K::MoreAbove) => "上方还有 {n} 项",
         (L::Es, K::MoreAbove) => "{n} más arriba",
+        // lane: conversation
+        // lane: tools
+        // lane: dock
+        // lane: panels
+        // lane: gallery
     };
     Some(value)
 }
