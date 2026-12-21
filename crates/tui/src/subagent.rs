@@ -25,7 +25,7 @@ const TASK_PREFIX: &str = "task: ";
 /// Children tracked at once; the panel draws fewer rows than this.
 const MAX_TASKS: usize = 32;
 /// Child rows a panel draws, besides its heading.
-const MAX_ROWS: usize = 3;
+const MAX_ROWS: usize = 6;
 /// Finished tools kept per child for the recent-tool column.
 const MAX_RECENT: usize = 2;
 /// Display cells kept of a child's `role · model · effort` profile, so a long
@@ -208,7 +208,9 @@ impl Subagents {
     ) -> impl Iterator<Item = Line<'static>> + 'a {
         let Size { width, height } = size;
         let shown = usize::from(height.saturating_sub(1));
-        let running = self.active();
+        let active = self.active();
+        let count = |state: State| self.tasks.iter().filter(|task| task.state == state).count();
+        let (running, queued) = (count(State::Running), count(State::Queued));
         let hidden = self.tasks.len().saturating_sub(shown);
         let muted = Style::default().fg(theme.core.muted);
         let mut title = vec![
@@ -218,6 +220,17 @@ impl Subagents {
             ),
             Span::styled(format!("  {running} {}", i18n::ui(lang, UiKey::SubagentRunning)), muted),
         ];
+        // A queued child is not at work yet, so it is counted apart.
+        if queued > 0 {
+            title.push(Span::styled(
+                format!(
+                    " {} {queued} {}",
+                    symbols.separator,
+                    i18n::ui(lang, UiKey::SubagentQueued)
+                ),
+                muted,
+            ));
+        }
         if hidden > 0 {
             title.push(Span::styled(
                 format!(" {} {hidden} {}", symbols.separator, i18n::ui(lang, UiKey::TodosMore)),
@@ -233,7 +246,7 @@ impl Subagents {
             .into_iter()
             .take(shown)
             .map(move |task| task.line(width, theme, symbols, spin, lang, now));
-        (shown > 0 && running > 0).then_some(title).into_iter().chain(rows)
+        (shown > 0 && active > 0).then_some(title).into_iter().chain(rows)
     }
 
     /// Draw the panel into `area`, answering whether it took any rows.
@@ -481,7 +494,7 @@ mod tests {
             start + Duration::from_secs(3),
         );
         let rows = drawn(&panel, 6, 40, SymbolPreset::Unicode, start + Duration::from_secs(12));
-        assert_eq!(rows[0].trim_end(), "Subagents  2 running");
+        assert_eq!(rows[0].trim_end(), "Subagents  1 running · 1 queued");
         assert_eq!(rows[1], aligned("  ○ alpha · queued", "12.0s", 40));
         assert_eq!(rows[2], aligned("  ⠋ beta · running", "12.0s", 40));
         assert_eq!(rows[3], aligned("  ✓ gamma · done", "7.0s", 40));

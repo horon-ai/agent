@@ -842,7 +842,8 @@ impl Transcript {
         let mut call = ToolCall::new(&call_id, name);
         call.call_id = call_id;
         call.state = state;
-        call.duration_ms = Some(0);
+        // Stored history keeps no timing, so a replayed call says no time
+        // rather than a `0.0s` it never took.
         call.output = preview;
         tool_line::append_input(&mut call.input, input);
         self.push_item(Item::Tool(call), None);

@@ -7,7 +7,6 @@
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use horon_agent_sdk::RuntimeCommand;
 use horon_agent_sdk::api::{ApiEvent, TurnStopReason};
 use horon_agent_tool_types::{AskOption, AskQuestion};
@@ -580,10 +579,6 @@ pub(super) fn ask(app: &mut App) {
             },
         ],
     ));
-    // The reader moved off the recommended option with the arrow key.
-    if let Some(prompt) = app.prompt.as_mut() {
-        prompt.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    }
 }
 
 // ---------------------------------------------------------------------------

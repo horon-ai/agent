@@ -256,6 +256,13 @@ pub fn draw(
                     }
                 });
             let description = overlay.notice.as_deref().unwrap_or(description);
+            // One row: a longer description ends in the ellipsis, and `F1`
+            // shows it whole.
+            let description = crate::look::truncate_text(
+                description,
+                usize::from(footer_area.width.saturating_sub(1)),
+                symbols.ellipsis,
+            );
             // A filter that is still in force says so in the border's hint, so a
             // short list reads as the query's result rather than as the whole
             // tab, and `esc` says what it does next: clear the filter, not
@@ -273,6 +280,11 @@ pub fn draw(
                 .selected()
                 .map(|row| i18n::setting_description(lang, row.id, row.spec.ui.description))
                 .unwrap_or_else(|| i18n::ui(lang, UiKey::SettingsNoMatchSearch));
+            let description = crate::look::truncate_text(
+                description,
+                usize::from(footer_area.width.saturating_sub(1)),
+                symbols.ellipsis,
+            );
             frame.render_widget(
                 Paragraph::new(vec![
                     Line::from(vec![
