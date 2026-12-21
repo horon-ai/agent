@@ -555,7 +555,7 @@ impl Agent {
             }
         }
 
-        let tools: Arc<[ToolDefinition]> = self.build_filtered_tool_definitions().await.into();
+        let tools = super::shared_tools::share(self.build_filtered_tool_definitions().await);
 
         // Lock the tool list to prevent cache invalidation when more tools
         // arrive asynchronously mid-session.
@@ -685,7 +685,7 @@ impl Agent {
             // (they are still callable) but never duplicate them as deferred.
             Some(locked) => Arc::clone(locked),
             None => {
-                let eager: Arc<[ToolDefinition]> = ToolDefinition::eager(&current).into();
+                let eager = super::shared_tools::share(ToolDefinition::eager(&current));
                 logging::info(&format!(
                     "Locking eager tool list at {} tools for cache stability (MCP tools deferred)",
                     eager.len()

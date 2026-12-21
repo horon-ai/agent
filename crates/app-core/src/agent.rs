@@ -54,6 +54,7 @@ mod round_budget;
 pub(crate) mod run_journal;
 mod session_hooks;
 mod session_replication;
+mod shared_tools;
 mod stable_hash;
 #[cfg(test)]
 pub(crate) use stable_hash::stable_json_len;
@@ -333,9 +334,8 @@ pub struct Agent {
     /// session and its tier snapshot, so rewriting the rows would only cost a
     /// prompt-cache miss.
     listed_tools_index_frozen: std::sync::atomic::AtomicBool,
-    /// The static prompt last estimated for the prefix log line and its token
-    /// estimate, so an unchanged prefix is not estimated again per request.
-    static_token_estimate: std::sync::Mutex<Option<(String, usize)>>,
+    /// (Length, hash) of the static prompt last estimated for the prefix log line, and its tokens.
+    static_token_estimate: std::sync::Mutex<Option<((usize, u64), usize)>>,
     /// Cached KV-cache signature of eager tools keyed by `Weak<[ToolDefinition]>`.
     eager_tools_signature_cache: std::sync::Mutex<Option<prompt_snapshot::EagerToolsSignatureCache>>,
     /// Whether the MCP fixed surface (`mcp_search`/`mcp_call`) stays eager.
