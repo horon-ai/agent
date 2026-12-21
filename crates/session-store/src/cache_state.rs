@@ -148,10 +148,10 @@ impl BlockingWriter {
         if std::mem::take(&mut self.state.batch_checked) {
             let stamp = self.paths.events_log(&self.id).and_then(|path| Stamp::optional(&path));
             // A log that cannot be stamped is read again before the next append.
-            self.state.source = match stamp {
-                Ok(stamp) => stamp,
-                Err(_) => None,
-            };
+            self.state.source = None;
+            if let Ok(stamp) = stamp {
+                self.state.source = stamp;
+            }
         }
     }
 

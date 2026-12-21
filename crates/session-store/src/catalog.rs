@@ -9,6 +9,7 @@ use crate::*;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 /// Exact dead-byte thresholds; equality does not compact.
 pub fn needs_compaction(dead: u64, live: u64) -> bool {
@@ -44,6 +45,28 @@ fn lock(paths: &SessionPaths) -> Result<CatalogLock, StoreError> {
     crate::writer::lock_exclusive_named(&file, "catalog index")?;
     Ok(CatalogLock(file))
 }
+
+/// How long a listing waits for the row another process is writing.
+const LISTING_WAIT: Duration = Duration::from_secs(2);
+/// How long a finished commit waits before it leaves its row to the next reader.
+const ROW_WAIT: Duration = Duration::from_millis(100);
+
+/// Take the catalog lock, waiting up to `limit` for whoever holds it.
+///
+/// A holder writes one row and lets go, so contention lasts for moments. The
+/// wait is bounded because a holder can also be a stopped process.
+fn lock_within(paths: &SessionPaths, limit: Duration) -> Result<CatalogLock, StoreError> {
+    let started = Instant::now();
+    loop {
+        match lock(paths) {
+            Err(error) if error.code == StoreErrorCode::Busy && started.elapsed() < limit => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            taken => return taken,
+        }
+    }
+}
+
 /// The session directories one listing can read, and the entries it refused.
 struct Scan {
     ids: Vec<SessionId>,
@@ -170,7 +193,7 @@ pub(crate) fn publish_row(
     // The catalog is a shared, rebuildable listing index: another process
     // holding it delays one row, and it never invalidates this session's own
     // checkpoint. The row stays due through its dirty marker.
-    let _lock = match lock(paths) {
+    let _lock = match lock_within(paths, ROW_WAIT) {
         Ok(lock) => lock,
         Err(error) if error.code == StoreErrorCode::Busy => return Ok(RowWrite::Deferred),
         Err(error) => return Err(error),
@@ -240,13 +263,17 @@ pub fn row(paths: &SessionPaths, id: &SessionId, probe: ReadProbe) -> Result<Sum
 /// session: the entry is skipped, its reason names the path and mode, and the
 /// rest of the listing is returned as usual. [`list`] drops that report; a caller
 /// with a log calls this and logs [`SkippedEntry::warning`].
+///
+/// Every row describes its session as it was at some moment during the call. A
+/// session whose stored row is due is read from its originals, also while another
+/// writer owns it, and one that has no complete record yet is not listed.
 /// # Errors
-/// Dirty sessions owned by another writer return Busy, never stale success.
+/// Returns original damage, and Busy when the catalog stays locked for seconds.
 pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<SessionListing, StoreError> {
     crate::legacy_completion::check(paths, &probe)
         .map_err(|error| catalog_error("check for a legacy session index", error))?;
     let snapshot = {
-        let _lock = lock(paths).map_err(|error| catalog_error("read the catalog lock", error))?;
+        let _lock = lock_within(paths, LISTING_WAIT).map_err(|error| catalog_error("read the catalog lock", error))?;
         probe
             .read(&paths.root().join(".catalog.index.jsonl"))
             .and_then(|b| rows(&b))
@@ -256,7 +283,7 @@ pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<Sessi
     let cache = SessionCache::new(paths.clone(), probe.clone());
     let scan = sessions(paths).map_err(|error| catalog_error("scan session directories", error))?;
     let ids = scan.ids;
-    let live: std::collections::HashSet<SessionId> = ids.iter().cloned().collect();
+    let mut live: std::collections::HashSet<SessionId> = ids.iter().cloned().collect();
     snapshot.retain(|id, _| live.contains(id));
     for id in &ids {
         let source = paths
@@ -277,15 +304,24 @@ pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<Sessi
                 .map_err(|error| catalog_error("check the session dirty marker", error))
         };
         if !valid || !summary_valid || dirty()? {
-            repair_catalog |= !valid;
-            let row = cache
-                .catalog_entry(id)
-                .map_err(|error| catalog_error("read session metadata", error))?;
-            snapshot.insert(id.clone(), row);
+            match cache.catalog_entry(id) {
+                Ok(row) => {
+                    repair_catalog |= !valid;
+                    snapshot.insert(id.clone(), row);
+                }
+                // The log exists but its first record was never completed, so
+                // nobody was told that this session exists.
+                Err(error) if error.code == StoreErrorCode::UnknownSession => {
+                    live.remove(id);
+                    snapshot.remove(id);
+                }
+                Err(error) => return Err(catalog_error("read session metadata", error)),
+            }
         }
     }
-    // Final snapshot is a linearization point. Never hold this lock during repair.
-    let _lock = lock(paths).map_err(|error| catalog_error("take the final catalog lock", error))?;
+    // Never hold this lock during repair.
+    let _lock =
+        lock_within(paths, LISTING_WAIT).map_err(|error| catalog_error("take the final catalog lock", error))?;
     if let Ok(current) = probe
         .read(&paths.root().join(".catalog.index.jsonl"))
         .and_then(|b| rows(&b))
@@ -295,23 +331,14 @@ pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<Sessi
         // removed since it was written; merging those back would list a
         // deleted session in every later listing, because nothing rewrites the
         // index until some other session changes.
-        snapshot.extend(current.into_iter().filter(|(id, _)| live.contains(id)));
-    }
-    // A marker means that session's row is due, so this listing is not
-    // authoritative for it. A marker left by a session this listing does not
-    // list — one it skipped, or one removed since — is not contention: reading
-    // it as contention would let one stale entry block the whole store again.
-    let mut due = false;
-    for id in &ids {
-        if crate::cache_io::dirty_present(paths, Some(id))
-            .map_err(|error| catalog_error("check the final catalog dirty marker", error))?
-        {
-            due = true;
-            break;
+        for (id, row) in current {
+            // A log only grows, so the row that covers more of it is the newer
+            // one: an index row that is still due never replaces what was read.
+            let newer = snapshot.get(&id).is_none_or(|read| read.source.len <= row.source.len);
+            if newer && live.contains(&id) {
+                snapshot.insert(id, row);
+            }
         }
-    }
-    if due {
-        return Err(StoreError::busy("catalog changed during listing; retry"));
     }
     if repair_catalog {
         let mut disk = Disk::new(Box::new(|_| Ok(())), paths.sync_mode());
@@ -348,7 +375,7 @@ fn catalog_error(operation: &str, mut error: StoreError) -> StoreError {
 /// A caller that has to report what the listing refused uses
 /// [`list_with_skipped`]; this form keeps only the rows.
 /// # Errors
-/// Dirty sessions owned by another writer return Busy, never stale success.
+/// Returns the same errors as [`list_with_skipped`].
 pub fn list(paths: &SessionPaths, probe: ReadProbe) -> Result<Vec<Summary>, StoreError> {
     Ok(list_with_skipped(paths, probe)?.rows)
 }

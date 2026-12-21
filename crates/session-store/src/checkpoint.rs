@@ -182,8 +182,13 @@ impl SessionCache {
     /// establishes, an execution head: a graph that retains diverged heads has
     /// no single executable context, but its stored metadata stays readable.
     ///
+    /// A session another writer owns is read from its log and nothing is written
+    /// for it, so a listing neither waits for a running session nor reports an
+    /// old row for it.
+    ///
     /// # Errors
-    /// Propagates original damage and cache ownership the same way `recent` does.
+    /// Propagates original damage, and `UnknownSession` for a log that holds no
+    /// complete record yet.
     pub(crate) fn catalog_entry(&self, id: &SessionId) -> Result<CatalogEntry, StoreError> {
         if let Some(checkpoint) = self.load(id, None)?
             && !crate::cache_io::dirty_present(&self.paths, Some(id))?
@@ -196,7 +201,11 @@ impl SessionCache {
             {
                 return Ok(CatalogEntry::new(&checkpoint.context, checkpoint.source));
             }
-            let mut writer = self.repair_writer(id)?;
+            let mut writer = match self.repair_writer(id) {
+                Ok(writer) => writer,
+                Err(error) if error.code == StoreErrorCode::Busy => return self.observed_entry(id),
+                Err(error) => return Err(error),
+            };
             match writer.repair_cache(None, self.probe.clone()) {
                 Ok(_) => {
                     let checkpoint = self
@@ -210,6 +219,30 @@ impl SessionCache {
                 Err(error) => Err(error),
             }
         })
+    }
+
+    /// The listing row of a session whose writer is someone else's, from its log.
+    ///
+    /// The stamp is taken before the log is read. A record that lands in between
+    /// only makes the row newer than its stamp, and the next listing reads again.
+    fn observed_entry(&self, id: &SessionId) -> Result<CatalogEntry, StoreError> {
+        let source = Stamp::read(&self.paths.events_log(id)?)?;
+        // An incomplete last line is the owner's next record, not damage.
+        let report = crate::recovery::scan_observed(&self.paths, id, &self.probe)?;
+        if let Some(error) = report.damage {
+            return Err(error);
+        }
+        let graph = resolved_graph(&self.paths, id, &self.probe, &report)?;
+        if graph.heads().len() > 1 {
+            return diverged_entry(&graph, &report, source);
+        }
+        let projection = graph.replay(None)?;
+        let mut index = Index::from_scanned(&report.events, &report.lengths)?;
+        index.project(&graph, &projection)?;
+        Ok(CatalogEntry::new(
+            &CachedContext::build(&graph, &projection, &index)?,
+            source,
+        ))
     }
 
     pub(crate) fn materialize(&self, context: &CachedContext) -> Result<RecentContext, StoreError> {
@@ -274,13 +307,7 @@ impl SessionCache {
         if !report.torn_tail.is_empty() {
             return Err(crate::recovery::corrupt("torn original"));
         }
-        let graph = EventGraph::with_blobs(id, &report.events, |event| {
-            let reference = event
-                .payload_ref
-                .as_ref()
-                .ok_or_else(|| crate::recovery::corrupt("blob reference absent"))?;
-            self.probe.read(&self.paths.blob_file(id, &reference.sha256)?)
-        })?;
+        let graph = resolved_graph(&self.paths, id, &self.probe, &report)?;
         let projection = graph.replay(selected)?;
         let mut index = Index::from_scanned(&report.events, &report.lengths)?;
         index.project(&graph, &projection)?;
@@ -330,6 +357,99 @@ impl SessionCache {
     }
 }
 
+/// The event graph of a scanned log, with externalized payloads read back.
+fn resolved_graph(
+    paths: &SessionPaths,
+    id: &SessionId,
+    probe: &ReadProbe,
+    report: &ScanReport,
+) -> Result<EventGraph, StoreError> {
+    EventGraph::with_blobs(id, &report.events, |event| {
+        let reference = event
+            .payload_ref
+            .as_ref()
+            .ok_or_else(|| crate::recovery::corrupt("blob reference absent"))?;
+        probe.read(&paths.blob_file(id, &reference.sha256)?)
+    })
+}
+
+/// The listing row of a graph that retains more than one head.
+fn diverged_entry(graph: &EventGraph, report: &ScanReport, source: Stamp) -> Result<CatalogEntry, StoreError> {
+    // The deepest shared record is what every retained head agrees on, so
+    // no branch's metadata silently outranks another's. It is a display
+    // source only: `head` here is never treated as a selection.
+    let shared = graph.shared_head()?;
+    let projection = graph.replay(Some(&shared))?;
+    let mut index = Index::from_scanned(&report.events, &report.lengths)?;
+    index.project(graph, &projection)?;
+    let mut context = CachedContext::build(graph, &projection, &index)?;
+    // Display fields follow the newest persisted record across every
+    // retained branch, tie-broken by identity, so a rename or save made on
+    // either branch is shown without choosing an execution head.
+    let mut retained: BTreeSet<EventId> = BTreeSet::new();
+    for head in graph.heads() {
+        retained.extend(graph.ancestry(head)?);
+    }
+    let newest = |wanted: fn(&Payload) -> bool| -> Option<EventId> {
+        retained
+            .iter()
+            .filter(|id| wanted(&graph.payloads[*id]))
+            .max_by_key(|id| (graph.event(id).map(|event| event.timestamp), *id))
+            .cloned()
+    };
+    if let Some(id) = newest(|payload| matches!(payload, Payload::Created(_) | Payload::Metadata(_))) {
+        let metadata = match &graph.payloads[&id] {
+            Payload::Created(payload) => &payload.metadata,
+            Payload::Metadata(payload) => &payload.metadata,
+            _ => return Err(crate::recovery::corrupt("metadata source absent")),
+        };
+        context.metadata = crate::cache_values::CachedValue::capture(
+            metadata,
+            crate::cache_values::PayloadSource {
+                record: index.get(&id)?.reference(),
+                field: crate::cache_values::PayloadField::Metadata,
+            },
+        )?;
+    }
+    if let Some(id) = newest(|payload| matches!(payload, Payload::Archive(_))) {
+        let Payload::Archive(archive) = &graph.payloads[&id] else {
+            return Err(crate::recovery::corrupt("archive source absent"));
+        };
+        context.archive = Some(crate::cache_values::CachedValue::capture(
+            archive,
+            crate::cache_values::PayloadSource {
+                record: index.get(&id)?.reference(),
+                field: crate::cache_values::PayloadField::Whole,
+            },
+        )?);
+    }
+    if context.first_prompt_title.is_none() {
+        // The first prompt is the earliest retained append, not whichever
+        // branch the topological order happens to place first.
+        let first = retained
+            .iter()
+            .filter(|id| matches!(graph.payloads[*id], Payload::Appended(_)))
+            .min_by_key(|id| (graph.event(id).map(|event| event.timestamp), *id));
+        context.first_prompt_title = first.and_then(|id| {
+            let Payload::Appended(payload) = &graph.payloads[id] else {
+                return None;
+            };
+            crate::context_cache::prompt_title(&payload.message)
+        });
+    }
+    let mut entry = CatalogEntry::new(&context, source);
+    // Recency still comes from the newest retained tip, so a diverged
+    // session keeps its place in activity ordering.
+    entry.activity_at = graph
+        .heads()
+        .iter()
+        .filter_map(|head| graph.event(head))
+        .map(|event| event.timestamp)
+        .max()
+        .unwrap_or(context.activity_at);
+    Ok(entry)
+}
+
 impl BlockingWriter {
     /// Metadata row for a graph whose retained heads are ambiguous. Only the
     /// bounded summary and its catalog row are published; no checkpoint, index
@@ -348,88 +468,11 @@ impl BlockingWriter {
         if !report.torn_tail.is_empty() {
             return Err(crate::recovery::corrupt("torn original"));
         }
-        let graph = EventGraph::with_blobs(&id, &report.events, |event| {
-            let reference = event
-                .payload_ref
-                .as_ref()
-                .ok_or_else(|| crate::recovery::corrupt("blob reference absent"))?;
-            probe.read(&self.paths.blob_file(&id, &reference.sha256)?)
-        })?;
+        let graph = resolved_graph(&self.paths, &id, &probe, &report)?;
         if graph.heads().len() < 2 {
             return Err(StoreError::busy("retained heads changed during listing"));
         }
-        // The deepest shared record is what every retained head agrees on, so
-        // no branch's metadata silently outranks another's. It is a display
-        // source only: `head` here is never treated as a selection.
-        let shared = graph.shared_head()?;
-        let projection = graph.replay(Some(&shared))?;
-        let mut index = Index::from_scanned(&report.events, &report.lengths)?;
-        index.project(&graph, &projection)?;
-        let mut context = CachedContext::build(&graph, &projection, &index)?;
-        // Display fields follow the newest persisted record across every
-        // retained branch, tie-broken by identity, so a rename or save made on
-        // either branch is shown without choosing an execution head.
-        let mut retained: BTreeSet<EventId> = BTreeSet::new();
-        for head in graph.heads() {
-            retained.extend(graph.ancestry(head)?);
-        }
-        let newest = |wanted: fn(&Payload) -> bool| -> Option<EventId> {
-            retained
-                .iter()
-                .filter(|id| wanted(&graph.payloads[*id]))
-                .max_by_key(|id| (graph.event(id).map(|event| event.timestamp), *id))
-                .cloned()
-        };
-        if let Some(id) = newest(|payload| matches!(payload, Payload::Created(_) | Payload::Metadata(_))) {
-            let metadata = match &graph.payloads[&id] {
-                Payload::Created(payload) => &payload.metadata,
-                Payload::Metadata(payload) => &payload.metadata,
-                _ => return Err(crate::recovery::corrupt("metadata source absent")),
-            };
-            context.metadata = crate::cache_values::CachedValue::capture(
-                metadata,
-                crate::cache_values::PayloadSource {
-                    record: index.get(&id)?.reference(),
-                    field: crate::cache_values::PayloadField::Metadata,
-                },
-            )?;
-        }
-        if let Some(id) = newest(|payload| matches!(payload, Payload::Archive(_))) {
-            let Payload::Archive(archive) = &graph.payloads[&id] else {
-                return Err(crate::recovery::corrupt("archive source absent"));
-            };
-            context.archive = Some(crate::cache_values::CachedValue::capture(
-                archive,
-                crate::cache_values::PayloadSource {
-                    record: index.get(&id)?.reference(),
-                    field: crate::cache_values::PayloadField::Whole,
-                },
-            )?);
-        }
-        if context.first_prompt_title.is_none() {
-            // The first prompt is the earliest retained append, not whichever
-            // branch the topological order happens to place first.
-            let first = retained
-                .iter()
-                .filter(|id| matches!(graph.payloads[*id], Payload::Appended(_)))
-                .min_by_key(|id| (graph.event(id).map(|event| event.timestamp), *id));
-            context.first_prompt_title = first.and_then(|id| {
-                let Payload::Appended(payload) = &graph.payloads[id] else {
-                    return None;
-                };
-                crate::context_cache::prompt_title(&payload.message)
-            });
-        }
-        let mut entry = CatalogEntry::new(&context, source.clone());
-        // Recency still comes from the newest retained tip, so a diverged
-        // session keeps its place in activity ordering.
-        entry.activity_at = graph
-            .heads()
-            .iter()
-            .filter_map(|head| graph.event(head))
-            .map(|event| event.timestamp)
-            .max()
-            .unwrap_or(context.activity_at);
+        let entry = diverged_entry(&graph, &report, source.clone())?;
         if source != Stamp::read(&self.paths.events_log(&id)?)? {
             return Err(StoreError::busy("original changed during listing reconstruction"));
         }

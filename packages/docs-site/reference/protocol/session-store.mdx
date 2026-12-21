@@ -179,6 +179,8 @@ The model that produces a structured summary can be changed with `summary_model`
 
 Each session's single `BlockingWriter` holds an `flock` on `.writer.lock` for the session's lifetime. A second writer, including one in another process, is answered `busy`. Catalog writes take `.catalog.lock`, and the catalog lock is never held while taking a session lock. A dirty session is rebuilt by whoever reads it, so a stale listing cannot outlive a failed cache refresh for long.
 
+A listing never waits for a running session and never fails because of one. When the row of a session is due and another writer owns it, the listing reads that session's log without writing anything and shows its newest complete record. A short hold on `.catalog.lock` is waited out for up to two seconds.
+
 Each catalog operation explicitly unlocks the file before closing its handle. A child process that inherits a copy of that handle cannot keep a finished operation's lock alive. The session writer releases the same way: its drop unlocks `.writer.lock` before the handle closes, because `fork` copies the open file description and a child that inherited it would otherwise keep the session owned until it execs or exits.
 
 Commit I/O does not create a dedicated thread per session. A process-wide writer pool creates `clamp(available_parallelism, 2, 4)` workers (`session-writer-0` and so on) once, and a session is pinned to one worker by the hash of its `registry_key` (the canonicalized session directory path). The key is canonicalized first so two spellings of the same session directory never land on different workers and open two `BlockingWriter`s. The hasher yields the same value for the life of the process, so a session stays on the same worker for its whole lifetime.
@@ -270,7 +272,7 @@ The delete is idempotent — a second delete of the same id removes nothing and 
 | Blob chunk | 1 MiB | `blob_exchange.rs::BLOB_CHUNK_BYTES` |
 | History page | Default 50, maximum 200 | `GetHistoryPage` |
 | Catalog index rewrite | Dead bytes above twice the live bytes, or above 64 MiB | `catalog.rs::needs_compaction` |
-| Marker-log window for a new session | The marker becomes durable before the first log line. If the process dies in between, only the marker remains and the next listing sees that session as `busy`. Reopening the session and saving clears it. Making the log durable first would reverse the order on every append, so this window stays as a limit of the current structure | `writer.rs::dirty`, `catalog.rs::list` |
+| Marker-log window for a new session | The marker becomes durable before the first log line. If the process dies in between, only the marker remains, or a log without a complete record. No save was acknowledged, so a listing leaves that session out and shows the others. Reopening the session and saving clears the marker. Making the log durable first would reverse the order on every append, so this window stays as a limit of the current structure | `writer.rs::dirty`, `catalog.rs::list` |
 
 ## Durable runtime state journal
 
