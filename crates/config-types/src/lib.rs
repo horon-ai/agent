@@ -14,6 +14,7 @@ mod persona;
 mod power;
 mod prewalk;
 pub mod rewind_summary;
+mod sandbox;
 mod serde_lenient;
 mod storage;
 mod subagents;
@@ -38,6 +39,7 @@ pub use {
     persona::PersonaConfig,
     power::PowerConfig,
     prewalk::{ModelReference, PrewalkConfig, PrewalkConfigError, parse_model_reference},
+    sandbox::SandboxConfig,
     storage::{StorageConfig, StorageSyncMode},
     subagents::{
         SUBAGENT_EFFORT_LEVELS, SUBAGENT_INHERIT, SUBAGENT_SETTING_KEYS, SubagentSettings, deserialize_subagents,
@@ -81,11 +83,9 @@ impl CompactionMode {
 
 /// Which compaction engine owns a session.
 ///
-/// Exactly one strategy owns compaction at a time. `structured` is horon's own
-/// summarizer; the `openai_*` variants hand ownership to the provider's native
-/// compaction so both never trigger for the same turn.
-///
-/// `handoff` commits a generated handoff document as the boundary instead.
+/// Exactly one strategy owns compaction at a time. `structured` is horon's own summarizer, `handoff` commits
+/// a generated handoff document as the boundary, and the `openai_*` variants hand ownership to the provider's
+/// native compaction so both never trigger for the same turn.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CompactionStrategy {

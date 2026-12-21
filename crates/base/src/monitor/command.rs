@@ -246,6 +246,9 @@ pub trait CommandPolicy: Send + Sync {
     fn check(&self, command: &str, cwd: Option<&Path>, session_id: &str) -> Result<(), String>;
 
     fn working_dir(&self, requested: Option<&Path>, session_id: &str) -> Option<PathBuf>;
+
+    /// Put the shell of a watched command inside the session's limits, or refuse.
+    fn confine(&self, command: Command, session_id: &str) -> MonitorResult<Command>;
 }
 
 /// The policy for a caller with no session gate: allow, and use the directory it
@@ -259,6 +262,10 @@ impl CommandPolicy for PermissiveCommandPolicy {
 
     fn working_dir(&self, requested: Option<&Path>, _session_id: &str) -> Option<PathBuf> {
         requested.map(Path::to_path_buf)
+    }
+
+    fn confine(&self, command: Command, _session_id: &str) -> MonitorResult<Command> {
+        Ok(command)
     }
 }
 
@@ -383,7 +390,7 @@ impl CommandWatcher {
             .check(&self.command, self.cwd.as_deref(), session_id)
             .map_err(MonitorError::invalid)?;
         let start_dir = policy.working_dir(self.cwd.as_deref(), session_id);
-        let mut command = shell_command(&self.command);
+        let mut command = policy.confine(shell_command(&self.command), session_id)?;
         command
             .env("HORON_AGENT_SESSION_ID", session_id)
             .stdin(Stdio::null())

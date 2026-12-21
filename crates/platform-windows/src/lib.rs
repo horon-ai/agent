@@ -452,6 +452,13 @@ impl PlatformAdapter for Adapter {
         cmd
     }
 
+    fn confine(_command: Command, _limits: &horon_agent_platform_api::Confinement) -> io::Result<Command> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Windows has no sandbox Horon can use",
+        ))
+    }
+
     fn process_working_dirs() -> Vec<PathBuf> {
         // No process table lists working directories without extra privileges.
         Vec::new()

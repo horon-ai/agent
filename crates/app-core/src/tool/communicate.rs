@@ -2163,12 +2163,11 @@ impl Tool for CommunicateTool {
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let mut params: CommunicateInput = serde_json::from_value(input)?;
 
-        // `to_session` and `target_session` both name a single session id. Historically
-        // different actions required different field names (e.g. `dm` wanted `to_session`
-        // while `assign_role`/`summary`/`status`/`start`/`resume` wanted `target_session`),
-        // which models frequently confuse, producing repeated "'to_session' is required" /
-        // "'target_session' is required" errors. Treat the two fields as interchangeable
-        // aliases so either name works for any action that targets a session.
+        if let Some(folder) = params.working_dir.as_deref() {
+            crate::sandbox::check_child_folder(&ctx.session_id, ctx.working_dir.as_deref(), folder)?;
+        }
+        // `to_session` and `target_session` both name a single session id, and models confuse
+        // which action takes which, so either name works for any action that targets a session.
         match (params.to_session.is_some(), params.target_session.is_some()) {
             (true, false) => params.target_session = params.to_session.clone(),
             (false, true) => params.to_session = params.target_session.clone(),

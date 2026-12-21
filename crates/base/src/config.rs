@@ -241,15 +241,11 @@ pub fn on_config_reloaded(listener: fn()) {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Config {
-    /// Optional top-level language shorthand (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
-    /// Canonical storage is `[display] language`; top-level `language` is
-    /// accepted so operators can place it at the root of `config.toml`.
+    /// Top-level shorthand for `[display] language` (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<LanguageSetting>,
 
-    /// Optional top-level timezone shorthand (`auto` or an IANA timezone name).
-    /// Canonical storage is `[display] timezone`; top-level `timezone` is
-    /// accepted so operators can place it at the root of `config.toml`.
+    /// Top-level shorthand for `[display] timezone` (`auto` or an IANA timezone name).
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -275,6 +271,9 @@ pub struct Config {
 
     /// Built-in tool exposure configuration
     pub tools: ToolConfig,
+
+    /// Confinement of the processes the model starts. Off by default.
+    pub sandbox: horon_agent_config_types::SandboxConfig,
 
     /// Agent Client Protocol adapter configuration
     pub acp: AcpConfig,

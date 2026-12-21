@@ -434,6 +434,17 @@ codex_user = false
 # default: it tells every server which directory this session works in.
 expose_roots = false
 
+[sandbox]
+# Let the commands the model starts (`bash`, `monitor`, `eval`) and its file tools
+# change only the workspace, its --add-dir folders, temporary folders and `writable`.
+# The operating system enforces it (Linux 5.13+, macOS); elsewhere commands are
+# refused while it is on. Env override: HORON_AGENT_SANDBOX.
+enabled = false
+# Set false to take the network away from those commands. Web tools keep it.
+network = true
+# More folders they may change, such as "~/.cargo".
+writable = []
+
 [acp]
 # Agent Client Protocol adapter compatibility profile: standard, extended, or full.
 # standard emits only spec-compatible ACP messages.
