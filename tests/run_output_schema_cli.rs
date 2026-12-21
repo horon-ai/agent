@@ -39,7 +39,10 @@ async fn start_mock(script: Vec<Reply>) -> (String, Arc<Mutex<Vec<String>>>) {
             // A request past the script gets the last reply, and the test's
             // request count reports it.
             let reply = script.get(index).or(script.last()).cloned().expect("a scripted reply");
-            socket.write_all(response(&reply).as_bytes()).await.expect("answer");
+            socket
+                .write_all(response(index, &reply).as_bytes())
+                .await
+                .expect("answer");
             socket.shutdown().await.expect("close");
         }
     });
@@ -70,11 +73,11 @@ async fn read_body(socket: &mut TcpStream) -> std::io::Result<String> {
     }
 }
 
-fn response(reply: &Reply) -> String {
+fn response(index: usize, reply: &Reply) -> String {
     let (delta, finish) = match reply {
         Text(text) => (json!({"role": "assistant", "content": text}), "stop"),
         Yield(arguments) => (
-            json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "call_1", "type": "function",
+            json!({"role": "assistant", "tool_calls": [{"index": 0, "id": format!("call_{index}"), "type": "function",
                    "function": {"name": "yield", "arguments": arguments.to_string()}}]}),
             "tool_calls",
         ),
