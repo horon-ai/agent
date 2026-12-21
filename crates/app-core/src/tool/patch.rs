@@ -3,7 +3,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use similar::{ChangeTag, TextDiff};
+use similar::ChangeTag;
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
@@ -847,26 +847,13 @@ async fn apply_prepared(
                 anyhow::bail!("file changed after preflight; refusing to overwrite it");
             }
             let wrote_to_client = super::client_fs::write_text(&file.resolved, &new, ctx).await?;
-            let before = if !wrote_to_client {
-                let before = if from_local_disk {
-                    horon_agent_edit_safety::FileContent::Bytes(current_content.into_bytes())
-                } else {
-                    super::undo::capture(&file.resolved).await
-                };
-                tokio::fs::write(&file.resolved, &new).await?;
-                Some(before)
-            } else {
-                None
-            };
+            if !wrote_to_client {
+                let before =
+                    from_local_disk.then(|| horon_agent_edit_safety::FileContent::Bytes(current_content.into_bytes()));
+                journal.wrote(super::file_write::replace(&file.resolved, new.as_bytes(), before).await?);
+            }
             super::edit_stats::record(ctx, &old, &new, false).await;
             let diff = generate_diff(&old, &new, first_line);
-            if let Some(before) = before {
-                journal.wrote(super::undo::PendingFile {
-                    path: file.resolved,
-                    before,
-                    after: horon_agent_edit_safety::FileContent::Bytes(new.into_bytes()),
-                });
-            }
             Ok((format!("modified ({hunks} hunks)"), diff))
         }
     }
@@ -874,7 +861,7 @@ async fn apply_prepared(
 
 /// Generate a compact diff with line numbers (max 30 lines)
 fn generate_diff(old: &str, new: &str, start_line: usize) -> String {
-    let diff = TextDiff::from_lines(old, new);
+    let diff = super::file_diff::line_diff(old, new);
     let mut output = String::new();
     let mut line_count = 0;
     const MAX_LINES: usize = 30;

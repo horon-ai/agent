@@ -2,10 +2,22 @@
 //! well as metadata: persisted ToolResult and ToolDone currently carry only text.
 use super::ToolOutput;
 use horon_agent_harness_api::SessionEditStats;
-use similar::{DiffOp, TextDiff};
+use similar::{ChangeTag, DiffOp, TextDiff};
+use std::time::Duration;
 
 const FILE_TOUCH_PREVIEW_MAX_LINES: usize = 6;
 const FILE_TOUCH_PREVIEW_MAX_BYTES: usize = 240;
+
+/// How long one comparison looks for the shortest diff.
+///
+/// Two large files with little in common take time that grows with the square
+/// of their length. A diff cut short is still correct, only longer.
+const DIFF_TIME: Duration = Duration::from_millis(200);
+
+/// Compare two texts line by line.
+pub(super) fn line_diff<'a>(old: &'a str, new: &'a str) -> TextDiff<'a, 'a, 'a, str> {
+    TextDiff::configure().timeout(DIFF_TIME).diff_lines(old, new)
+}
 
 /// None means unreadable, not an empty file. Never fabricate its prior text.
 pub(super) async fn snapshot(path: &std::path::Path) -> Option<(bool, String)> {
@@ -21,6 +33,13 @@ pub(super) fn unified(old_path: &str, new_path: &str, old: &str, new: &str) -> S
 }
 
 pub(super) fn unified_with_stats(old_path: &str, new_path: &str, old: &str, new: &str) -> (String, SessionEditStats) {
+    let diff = (old != new).then(|| line_diff(old, new));
+    let stats = diff.as_ref().map_or_else(SessionEditStats::default, count_lines);
+    (render_unified(old_path, new_path, diff.as_ref()), stats)
+}
+
+/// The unified form of a comparison; `None` is a file whose content stayed the same.
+pub(super) fn render_unified(old_path: &str, new_path: &str, diff: Option<&TextDiff<'_, '_, '_, str>>) -> String {
     // Quote control characters in headers, rather than letting a filename inject
     // extra diff lines. Ordinary paths (including spaces) remain unchanged.
     fn header(path: &str, prefix: &str) -> String {
@@ -51,13 +70,17 @@ pub(super) fn unified_with_stats(old_path: &str, new_path: &str, old: &str, new:
     }
     let old_header = header(old_path, "a");
     let new_header = header(new_path, "b");
-    if old == new {
-        return (
-            format!("--- {old_header}\n+++ {new_header}\n"),
-            SessionEditStats::default(),
-        );
-    }
-    let diff = TextDiff::from_lines(old, new);
+    let Some(diff) = diff else {
+        return format!("--- {old_header}\n+++ {new_header}\n");
+    };
+    diff.unified_diff()
+        .context_radius(3)
+        .header(&old_header, &new_header)
+        .to_string()
+}
+
+/// Lines a diff adds and removes.
+pub(super) fn count_lines(diff: &TextDiff<'_, '_, '_, str>) -> SessionEditStats {
     let mut stats = SessionEditStats::default();
     for op in diff.ops() {
         match *op {
@@ -70,12 +93,48 @@ pub(super) fn unified_with_stats(old_path: &str, new_path: &str, old: &str, new:
             }
         }
     }
-    let rendered = diff
-        .unified_diff()
-        .context_radius(3)
-        .header(&old_header, &new_header)
-        .to_string();
-    (rendered, stats)
+    stats
+}
+
+/// The changed lines of a diff in short form, `42- old` and `42+ new`.
+///
+/// Blank lines are left out, and at most `max_lines` are shown.
+pub(super) fn summary<'a>(diff: &TextDiff<'a, 'a, 'a, str>, max_lines: usize) -> String {
+    use std::fmt::Write as _;
+
+    let mut output = String::new();
+    let mut shown = 0;
+    let (mut old_line, mut new_line) = (0usize, 0usize);
+    for change in diff.iter_all_changes() {
+        let (line, sign) = match change.tag() {
+            ChangeTag::Equal => {
+                old_line += 1;
+                new_line += 1;
+                continue;
+            }
+            ChangeTag::Delete => {
+                old_line += 1;
+                (old_line, '-')
+            }
+            ChangeTag::Insert => {
+                new_line += 1;
+                (new_line, '+')
+            }
+        };
+        let content = change.value().trim();
+        if content.is_empty() {
+            continue;
+        }
+        if shown == max_lines {
+            output.push_str("...\n");
+            break;
+        }
+        // Writing to a String cannot fail.
+        let _infallible = writeln!(output, "{line}{sign} {content}");
+        shown += 1;
+    }
+    output.truncate(output.trim_end().len());
+    output
 }
 
 pub(super) fn touch_preview(diff: &str) -> Option<String> {

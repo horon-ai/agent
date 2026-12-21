@@ -276,7 +276,7 @@ A tool that writes a file records before and after snapshots of that call's chan
 The journal belongs to the `horon-agent-edit-safety` crate (`crates/edit-safety/src/store.rs:162` `SnapshotStore`). File contents are addressed by SHA-256, and identical bytes are stored once (`crates/edit-safety/src/blob.rs:17` `BlobId`).
 
 - One tool call is one mutation unit. A call touching several files holds per-file before/after in one unit.
-- When one call touches the same path twice, only the first before and the last after are kept, as one net change (`crates/app-core/src/tool/undo.rs:95` `record`).
+- When one call touches the same path twice, only the first before and the last after are kept, as one net change (`crates/app-core/src/tool/undo.rs:113` `record`).
 - Recording happens only after the write succeeds. A failed write leaves no unit.
 - `commit` moves the unit into the undo history, and `abort` discards the unit and its bytes (`crates/edit-safety/src/store.rs:228` `commit`, `:261` `abort`).
 - History is one per session and lives only for the process lifetime. A restart starts empty.
@@ -285,7 +285,7 @@ The journal belongs to the `horon-agent-edit-safety` crate (`crates/edit-safety/
 
 ### undo
 
-`undo` targets only the newest committed unit in the history (`crates/app-core/src/tool/undo.rs:271` `UndoTool`).
+`undo` targets only the newest committed unit in the history (`crates/app-core/src/tool/undo.rs:304` `UndoTool`).
 
 1. Compare each file's current bytes with the unit's after state.
 2. If any differs, the call is refused by default. With `force: true` it overwrites and lists the overwritten paths in the result.
@@ -346,6 +346,9 @@ The Codex envelope (`*** Begin Patch`) is preflighted the same way (`crates/app-
 | --- | --- |
 | Process restart | History is empty, so `undo` refuses and says there is nothing to revert. |
 | Another process changed the file after recording | `undo` refuses. With `force: true` it overwrites and lists the paths. |
+| A write fails partway, for example on a full disk or a spent quota | The old content is put back, a file the call created is removed, and the error says so (`crates/app-core/src/tool/file_write.rs`). Nothing is recorded. |
+| `undo` or `redo` cannot change one of its files | The files it already changed are put back, and the unit stays available, so the same call can run again. |
+| `replace` or `ast_edit` finds a file changed since it read it | That file and the ones after it are not written. What was written before is one undo unit. |
 | A file could not be read when recorded | `undo` for that whole unit is refused. |
 | Budget exceeded | The oldest units disappear and can no longer be reverted. |
 | A unit larger than the budget | It survives while it is the newest. The budget is not a hard cap. |

@@ -5,7 +5,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use similar::{ChangeTag, TextDiff};
+use similar::ChangeTag;
 use std::path::Path;
 
 /// `edit`'s description in replace mode.
@@ -377,15 +377,8 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         } else {
             super::undo::capture(&path).await
         };
-        tokio::fs::write(&path, &new_content).await?;
-        super::undo::record(
-            &ctx,
-            vec![super::undo::PendingFile {
-                path: path.clone(),
-                before,
-                after: super::undo::bytes(new_content.as_bytes()),
-            }],
-        );
+        let change = super::file_write::replace(&path, new_content.as_bytes(), Some(before)).await?;
+        super::undo::record(&ctx, vec![change]);
     }
     let (unified_diff, stats) =
         super::file_diff::unified_with_stats(&params.file_path, &params.file_path, &content, &new_content);
@@ -488,7 +481,7 @@ fn generate_diff_summary(old: &str, new: &str) -> String {
 }
 
 fn compact_diff(old: &str, new: &str, start_line: usize, max_lines: Option<usize>) -> String {
-    let diff = TextDiff::from_lines(old, new);
+    let diff = super::file_diff::line_diff(old, new);
     let mut output = String::new();
     let mut lines_shown = 0usize;
     let mut old_line = start_line;

@@ -9,9 +9,12 @@
 //! of the process.
 //!
 //! Recording happens after the write succeeds, never before it, so a failed
-//! write leaves no unit behind. `begin_file` and `commit` run in one critical
-//! section with no await between them: the store counts an active unit's bytes
-//! against the budget immediately, so a unit left open across an await would
+//! write leaves no unit behind. An undo or redo that cannot change one of its
+//! files changes none of them and stays available.
+//!
+//! `begin_file` and `commit` run in one critical section with no await between
+//! them: the store counts an active unit's bytes against the budget
+//! immediately, so a unit left open across an await would
 //! push older history out and a cancelled call would strand it.
 //!
 //! `undo` restores the newest unit's before-state, but only while every file
@@ -23,7 +26,7 @@
 use super::{Tool, ToolContext, ToolOutput};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use horon_agent_edit_safety::{BlobId, FileContent, FileState, MutationUnit, RestoreFile, RestoreState, SnapshotStore};
+use horon_agent_edit_safety::{BlobId, FileContent, FileState, MutationUnit, SnapshotStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -55,6 +58,21 @@ struct SessionJournal {
     redo: Vec<RedoEntry>,
 }
 
+impl SessionJournal {
+    /// Make `entry` the newest unit of the undo history again.
+    fn reinstate(&mut self, entry: &RedoEntry) -> Result<()> {
+        for file in &entry.files {
+            self.store
+                .begin_file(&entry.tool_call_id, &file.path, file.before.clone(), file.after.clone())
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+        }
+        self.store
+            .commit(&entry.tool_call_id)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        Ok(())
+    }
+}
+
 type JournalMap = Mutex<HashMap<String, Arc<Mutex<SessionJournal>>>>;
 
 fn journals() -> &'static JournalMap {
@@ -72,9 +90,9 @@ fn lock(journal: &Arc<Mutex<SessionJournal>>) -> MutexGuard<'_, SessionJournal> 
 }
 
 pub(crate) async fn capture(path: &Path) -> FileContent {
-    match tokio::fs::read(path).await {
-        Ok(bytes) => FileContent::Bytes(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => FileContent::Absent,
+    let target = path.to_path_buf();
+    match tokio::task::spawn_blocking(move || super::file_write::read(&target)).await {
+        Ok(content) => content,
         Err(error) => FileContent::Unreadable {
             reason: error.to_string(),
         },
@@ -106,15 +124,11 @@ pub(crate) fn record(ctx: &ToolContext, files: Vec<PendingFile>) {
 
     let journal = session(&ctx.session_id);
     let mut journal = lock(&journal);
-    for file in &merged {
-        if let Err(error) =
-            journal
-                .store
-                .begin_file(&ctx.tool_call_id, &file.path, file.before.clone(), file.after.clone())
-        {
+    for PendingFile { path, before, after } in merged {
+        if let Err(error) = journal.store.begin_file(&ctx.tool_call_id, &path, before, after) {
             crate::logging::warn(&format!(
                 "undo journal: cannot record {} for {}: {error}",
-                file.path.display(),
+                path.display(),
                 ctx.tool_call_id
             ));
             let _ = journal.store.abort(&ctx.tool_call_id);
@@ -239,33 +253,52 @@ fn refusal(direction: &str, unit: &str, stale: &[(PathBuf, FileState, FileConten
     message
 }
 
-fn restore_label(file: &RestoreFile) -> String {
-    match &file.state {
-        RestoreState::Absent => format!("{} (removed)", file.path.display()),
-        RestoreState::Bytes(bytes) => format!("{} ({}) bytes restored", file.path.display(), bytes.len()),
+/// Give one file the wanted content, returning what it held before.
+async fn put(path: &Path, wanted: &FileContent) -> Result<PendingFile> {
+    match wanted {
+        FileContent::Bytes(bytes) => super::file_write::replace(path, bytes, None).await,
+        FileContent::Absent => {
+            let before = capture(path).await;
+            match tokio::fs::remove_file(path).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error).with_context(|| format!("removing {}", path.display())),
+            }
+            Ok(PendingFile {
+                path: path.to_path_buf(),
+                before,
+                after: ABSENT,
+            })
+        }
+        FileContent::Unreadable { reason } => {
+            anyhow::bail!("{} was unreadable when recorded ({reason})", path.display())
+        }
     }
 }
 
-async fn apply(files: &[RestoreFile]) -> Result<Vec<String>> {
-    let mut applied = Vec::with_capacity(files.len());
-    for file in files {
-        match &file.state {
-            RestoreState::Absent => match tokio::fs::remove_file(&file.path).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(error).with_context(|| format!("removing {}", file.path.display()));
+/// Give every file its wanted content, or put back the ones already changed.
+async fn put_all(files: &[(&Path, &FileContent)]) -> Result<Vec<PendingFile>> {
+    let mut changed: Vec<PendingFile> = Vec::with_capacity(files.len());
+    for &(path, wanted) in files {
+        match put(path, wanted).await {
+            Ok(change) => changed.push(change),
+            Err(error) => {
+                let mut left = Vec::new();
+                for change in changed.iter().rev() {
+                    if let Err(lost) = put(&change.path, &change.before).await {
+                        left.push(format!("{} ({lost:#})", change.path.display()));
+                    }
                 }
-            },
-            RestoreState::Bytes(bytes) => {
-                tokio::fs::write(&file.path, bytes)
-                    .await
-                    .with_context(|| format!("writing {}", file.path.display()))?;
+                let outcome = if left.is_empty() {
+                    "no file was changed".to_string()
+                } else {
+                    format!("these files could not be put back: {}", left.join(", "))
+                };
+                return Err(error.context(outcome));
             }
         }
-        applied.push(restore_label(file));
     }
-    Ok(applied)
+    Ok(changed)
 }
 
 pub struct UndoTool;
@@ -328,21 +361,31 @@ impl Tool for UndoTool {
             anyhow::bail!("{}", refusal("Undo", &unit_id, &stale, true));
         }
 
-        let outcome = {
-            let mut journal = lock(&journal);
-            let outcome = journal.store.undo().map_err(|error| anyhow::anyhow!("{error}"))?;
-            journal.redo.push(RedoEntry {
-                tool_call_id: unit_id.clone(),
-                files: recorded,
-            });
-            outcome
+        let entry = RedoEntry {
+            tool_call_id: unit_id.clone(),
+            files: recorded,
         };
-
-        let applied = apply(&outcome.files).await?;
-        let mut body = format!("Undid {unit_id}: {} file(s)\n", applied.len());
-        for line in &applied {
-            body.push_str(&format!("  - {line}\n"));
+        lock(&journal)
+            .store
+            .undo()
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let wanted: Vec<_> = entry
+            .files
+            .iter()
+            .map(|file| (file.path.as_path(), &file.before))
+            .collect();
+        if let Err(error) = put_all(&wanted).await {
+            lock(&journal).reinstate(&entry)?;
+            return Err(error.context(format!("Undo of {unit_id} failed; it can be run again")));
         }
+        let mut body = format!("Undid {unit_id}: {} file(s)\n", entry.files.len());
+        for file in &entry.files {
+            body.push_str(&match &file.before {
+                FileContent::Bytes(bytes) => format!("  - {} ({}) bytes restored\n", file.path.display(), bytes.len()),
+                _ => format!("  - {} (removed)\n", file.path.display()),
+            });
+        }
+        lock(&journal).redo.push(entry);
         if !stale.is_empty() {
             body.push_str("\nOverwrote files that changed after the recorded write:\n");
             for (path, _, _) in &stale {
@@ -415,25 +458,29 @@ impl Tool for RedoTool {
             anyhow::bail!("{message}");
         }
 
-        let applied = apply_redo(&entry).await?;
-
-        {
-            let mut journal = lock(&journal);
-            for file in &entry.files {
-                journal
-                    .store
-                    .begin_file(&entry.tool_call_id, &file.path, file.before.clone(), file.after.clone())
-                    .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let wanted: Vec<_> = entry
+            .files
+            .iter()
+            .map(|file| (file.path.as_path(), &file.after))
+            .collect();
+        let changed = match put_all(&wanted).await {
+            Ok(changed) => changed,
+            Err(error) => {
+                let message = format!("Redo of {} failed; it can be run again", entry.tool_call_id);
+                lock(&journal).redo.push(entry);
+                return Err(error.context(message));
             }
-            journal
-                .store
-                .commit(&entry.tool_call_id)
-                .map_err(|error| anyhow::anyhow!("{error}"))?;
-        }
+        };
+        lock(&journal).reinstate(&entry)?;
 
-        let mut body = format!("Redid {}: {} file(s)\n", entry.tool_call_id, applied.len());
-        for line in &applied {
-            body.push_str(&format!("  - {line}\n"));
+        let mut body = format!("Redid {}: {} file(s)\n", entry.tool_call_id, changed.len());
+        for change in &changed {
+            let path = change.path.display();
+            body.push_str(&match (&change.before, &change.after) {
+                (_, FileContent::Bytes(bytes)) => format!("  - {path} ({} bytes re-applied)\n", bytes.len()),
+                (FileContent::Absent, _) => format!("  - {path} (already absent)\n"),
+                _ => format!("  - {path} (removed again)\n"),
+            });
         }
         if !stale.is_empty() {
             body.push_str("\nOverwrote files that changed after the undo:\n");
@@ -443,36 +490,6 @@ impl Tool for RedoTool {
         }
         Ok(ToolOutput::new(body.trim_end().to_string()).with_title(entry.tool_call_id))
     }
-}
-
-async fn apply_redo(entry: &RedoEntry) -> Result<Vec<String>> {
-    let mut applied = Vec::with_capacity(entry.files.len());
-    for file in &entry.files {
-        match &file.after {
-            FileContent::Bytes(bytes) => {
-                tokio::fs::write(&file.path, bytes)
-                    .await
-                    .with_context(|| format!("writing {}", file.path.display()))?;
-                applied.push(format!("{} ({} bytes re-applied)", file.path.display(), bytes.len()));
-            }
-            FileContent::Absent => match tokio::fs::remove_file(&file.path).await {
-                Ok(()) => applied.push(format!("{} (removed again)", file.path.display())),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    applied.push(format!("{} (already absent)", file.path.display()));
-                }
-                Err(error) => {
-                    return Err(error).with_context(|| format!("removing {}", file.path.display()));
-                }
-            },
-            FileContent::Unreadable { reason } => {
-                anyhow::bail!(
-                    "Redo refused: {} was unreadable when recorded ({reason}).",
-                    file.path.display()
-                );
-            }
-        }
-    }
-    Ok(applied)
 }
 
 #[cfg(test)]

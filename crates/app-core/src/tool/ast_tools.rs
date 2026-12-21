@@ -424,18 +424,20 @@ impl Tool for AstEditTool {
             }
         }
 
-        let mut pending = Vec::with_capacity(changed.len());
+        // Records what was written also when a later file fails.
+        let mut journal = super::undo::Journal::begin(&ctx);
         for plan in &changed {
             let _lock = super::file_lock::lock(&plan.path).await;
             let before = super::undo::capture(&plan.path).await;
-            tokio::fs::write(&plan.path, &plan.rewritten).await?;
-            pending.push(super::undo::PendingFile {
-                path: plan.path.clone(),
-                before,
-                after: super::undo::bytes(plan.rewritten.as_bytes()),
-            });
+            if before != super::undo::bytes(plan.original.as_bytes()) {
+                anyhow::bail!(
+                    "{} changed while its rewrite was computed; it and the files after it were not written. Run the call again.",
+                    plan.display
+                );
+            }
+            journal.wrote(super::file_write::replace(&plan.path, plan.rewritten.as_bytes(), Some(before)).await?);
         }
-        super::undo::record(&ctx, pending);
+        drop(journal);
 
         let mut body = format!(
             "Edited {} file{}: {total} replacement{}\n",

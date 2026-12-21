@@ -187,15 +187,10 @@ pub(super) async fn commit(ctx: &crate::tool::ToolContext, plans: &[PlannedFile]
         }
     }
 
-    let mut pending = Vec::with_capacity(plans.len());
+    // Records what was written also when a later file fails.
+    let mut journal = crate::tool::undo::Journal::begin(ctx);
     for plan in plans {
-        let before = crate::tool::undo::capture(&plan.path).await;
-        tokio::fs::write(&plan.path, &plan.after).await?;
-        pending.push(crate::tool::undo::PendingFile {
-            path: plan.path.clone(),
-            before,
-            after: crate::tool::undo::bytes(plan.after.as_bytes()),
-        });
+        journal.wrote(crate::tool::file_write::replace(&plan.path, plan.after.as_bytes(), None).await?);
         crate::tool::edit_stats::record(ctx, &plan.before, &plan.after, false).await;
         let diff = crate::tool::file_diff::unified(&plan.display, &plan.display, &plan.before, &plan.after);
         let summary = format!(
@@ -212,7 +207,6 @@ pub(super) async fn commit(ctx: &crate::tool::ToolContext, plans: &[PlannedFile]
             detail: build_preview(&diff),
         }));
     }
-    crate::tool::undo::record(ctx, pending);
 
     for plan in plans {
         body.push_str(&format!(

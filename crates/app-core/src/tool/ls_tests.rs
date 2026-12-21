@@ -1,0 +1,73 @@
+use super::*;
+use crate::tool::ToolExecutionMode;
+
+async fn list(dir: &Path, input: Value) -> Result<String> {
+    let ctx = ToolContext {
+        session_id: "ls-tests".to_string(),
+        message_id: "message".to_string(),
+        tool_call_id: "call".to_string(),
+        working_dir: Some(dir.to_path_buf()),
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: ToolExecutionMode::Direct,
+    };
+    LsTool::new().execute(input, ctx).await.map(|output| output.output)
+}
+
+fn tree(files: &[&str]) -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("temp dir");
+    for file in files {
+        let path = root.path().join(file);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
+        std::fs::write(path, "").expect("file");
+    }
+    root
+}
+
+#[tokio::test]
+async fn directories_come_first_and_ignored_names_stay_out() {
+    let root = tree(&[
+        "b.txt",
+        "a.txt",
+        "z/inner.rs",
+        "node_modules/x.js",
+        ".hidden",
+        "skip.log",
+        "keep.md",
+        "vendor/y.c",
+    ]);
+    let listing = list(root.path(), json!({"ignore": ["*.log", "vendor"]}))
+        .await
+        .expect("list");
+    assert_eq!(
+        listing,
+        "./\n  z/\n    inner.rs\n  a.txt\n  b.txt\n  keep.md\n\n4 files, 1 directories"
+    );
+}
+
+#[tokio::test]
+async fn only_a_listing_that_left_something_out_says_so() {
+    let names: Vec<String> = (0..=MAX_ENTRIES).map(|index| format!("f{index:03}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let full = list(tree(&names[1..]).path(), json!({})).await.expect("list");
+    assert!(
+        full.ends_with("\n100 files, 0 directories") && !full.contains("truncated"),
+        "{full}"
+    );
+    let cut = list(tree(&names).path(), json!({})).await.expect("list");
+    assert!(
+        cut.ends_with("\n... truncated at 100 entries\n100 files, 0 directories"),
+        "{cut}"
+    );
+}
+
+#[tokio::test]
+async fn a_path_that_cannot_be_listed_is_named() {
+    let root = tree(&["file.txt"]);
+    let missing = list(root.path(), json!({"path": "gone"})).await.expect_err("missing");
+    assert_eq!(missing.to_string(), "Directory not found: gone");
+    let file = list(root.path(), json!({"path": "file.txt"}))
+        .await
+        .expect_err("a file");
+    assert_eq!(file.to_string(), "Not a directory: file.txt");
+}

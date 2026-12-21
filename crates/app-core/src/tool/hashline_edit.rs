@@ -631,12 +631,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
     let mut pending: Vec<super::undo::PendingFile> = Vec::new();
     match &file_op {
         FileLevelOp::None => {
-            tokio::fs::write(&path, new_text).await?;
-            pending.push(super::undo::PendingFile {
-                path: path.clone(),
-                before,
-                after: super::undo::bytes(new_text.as_bytes()),
-            });
+            pending.push(super::file_write::replace(&path, new_text.as_bytes(), Some(before)).await?);
         }
         FileLevelOp::Delete => {
             tokio::fs::remove_file(&path)
@@ -652,11 +647,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
             let Some(dest) = &move_destination else {
                 anyhow::bail!("`move_to` is missing its destination path.");
             };
-            if let Some(parent) = dest.parent() {
-                tokio::fs::create_dir_all(parent).await?;
-            }
-            let dest_before = super::undo::capture(dest).await;
-            tokio::fs::write(dest, new_text).await?;
+            let moved = super::file_write::replace(dest, new_text.as_bytes(), None).await?;
             if let Err(error) = tokio::fs::remove_file(&path).await {
                 // Leave one file, not two: drop the copy we just wrote.
                 if let Err(rollback) = tokio::fs::remove_file(dest).await {
@@ -670,11 +661,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
                     params.file_path
                 );
             }
-            pending.push(super::undo::PendingFile {
-                path: dest.clone(),
-                before: dest_before,
-                after: super::undo::bytes(new_text.as_bytes()),
-            });
+            pending.push(moved);
             pending.push(super::undo::PendingFile {
                 path: path.clone(),
                 before,
