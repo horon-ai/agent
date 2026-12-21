@@ -1060,6 +1060,18 @@ Restoration running before the gate is the design's invariant. An approver who s
 The mapping between placeholders and real values lives only in process memory. A per-session vault holds the real-to-placeholder table, the reverse table, and a per-name counter, and writes nothing to disk. It disappears when the process ends. Debug output prints item counts, not values, so a log line or a crash bundle cannot leak credentials through the vault itself.
 
 `block` mode refuses with an error starting `SECRET_BLOCK`, naming how many hits matched which label and how to switch to `obfuscate`.
+
+## Debugger (debug)
+
+The `debug` tool (`crates/app-core/src/tool/debug.rs`) runs a program under the debugger that is installed: `lldb-dap` or gdb 14 and later for native programs, debugpy for Python, Delve for Go. `crates/dap` speaks the Debug Adapter Protocol to it and installs nothing. How to use it is in `docs/shell.md`.
+
+- A session debugs one program at a time. The tool keeps it between calls, counts it in `session_resources` as `debug`, and ends it when the session closes, when a new `start` replaces it, or after `[server] idle_hibernation_secs`.
+- A call that lets the program run waits for the next stop, and its answer carries what a model would ask for next: the place with the source around it, the exception, the first scope of variables, up to four callers and the output since the last call. Only files inside the workspace are read for the source lines, because the path comes from the program.
+- `stack`, `variables`, `threads` and `output` declare read effects. Every other action declares process, write and network effects, because running the program or evaluating an expression can do whatever a command can. Plan mode and the approval modes follow from that.
+- `start` passes the program and its arguments through the destructive-command gate of `bash`.
+- With `[sandbox]` on, every process the crate starts is confined, the ones that only look for a debugger included: the interpreter they try can be a file of the project. `attach` is refused then, because the program already runs outside the limits.
+- `[tools] debug = false` removes the tool.
+
 ## Language server (lsp)
 
 The `lsp` tool asks the project's language server what the compiler knows, and can apply the edits the server computes. Actions are `diagnostics`, `definition`, `references`, `hover`, `symbols`, `status`, `rename`, and `code_actions`.

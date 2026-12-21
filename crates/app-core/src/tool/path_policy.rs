@@ -378,6 +378,7 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
         "ls" => &["path"],
         "agentgrep" => &["path", "file", "file_path"],
         "lsp" => &["file"],
+        "debug" => &["program", "cwd"],
         "apply_patch" => &["file_path", "path"],
         _ => &[],
     };

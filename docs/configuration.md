@@ -40,14 +40,14 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | Timezone (`--timezone` / `--tz`, `HORON_AGENT_TIMEZONE`, `[display] timezone` / top-level `timezone`) | `auto` (detects host OS timezone; falls back to `UTC`) | Any valid IANA timezone name (e.g. `Asia/Seoul`, `America/New_York`, `Europe/London`, `UTC`); stored/wire timestamps stay UTC while prompts, schedules, logs, and UI apply the active timezone |
 | `[acp] profile` | `standard` | `extended`, `full` |
-| `[tools] redo`, `codemode`, `lsp`, `ast_tools`, `context_notes`, `managed_skills`, `checkpoint`, `generate_image` | `true` (`generate_image` registers only when the active profile defines `roles.image`) | `false` removes the tool |
+| `[tools] redo`, `codemode`, `lsp`, `debug`, `ast_tools`, `context_notes`, `managed_skills`, `checkpoint`, `generate_image` | `true` (`generate_image` registers only when the active profile defines `roles.image`) | `false` removes the tool |
 | `[tools] edit_mode` | `hashline`: `edit` takes anchored `ops`, and `read` prints anchors unless a call passes `hashline: false` | `replace`: `edit` takes `old_string`/`new_string`. `HORON_AGENT_EDIT_MODE` overrides it for one process; `edit` accepts both forms either way |
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC=0` removes it for one process |
 | `[irc]` policy and limits | `external_policy = "ask"`, `consent_timeout_secs = 60`, `peer_rate_limit = 30`, `peer_rate_window_secs = 60`, `external_wake_budget = 20`, `external_wake_window_secs = 600`, `max_auto_turns = 8` | `external_policy`: `ask`, `allow`, `deny`, `confirm`; numeric caps clamp to ≥ 1 ([irc.md](irc.md)) |
 | `[tools] eval` | `true` (needs Python 3.10+ on `PATH`; each cell is approved like `bash`) | `[tools] eval = false` or `[tools] disabled = ["eval"]` |
 | `[tools] ask_policy` | `recommended` (an unanswered question takes the recommended option) | `error` (refuse; the model decides alone) |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
-| `[sandbox] enabled` | `false` | `true` confines `bash`, `monitor`, `eval` and the file tools to the workspace; `network = false` and `writable = [...]` adjust it; `HORON_AGENT_SANDBOX` per process ([safety.md](safety.md#sandbox)) |
+| `[sandbox] enabled` | `false` | `true` confines `bash`, `monitor`, `eval`, `debug` and the file tools to the workspace; `network = false` and `writable = [...]` adjust it; `HORON_AGENT_SANDBOX` per process ([safety.md](safety.md#sandbox)) |
 | `[memory] backend` | `off` in a fresh home (`wiki` when an existing wiki home is detected) | `wiki`, `sharpshooter`, `mnemopi`, `local`, `hindsight`; `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND` overrides per process; `[memory] protocol_enabled = false` keeps ACP/RPC sessions off unless opted in |
 | `[provider] stream_idle_timeout_secs` | `180` (scaled `2x` on `high`, `3x` on `xhigh`, `4x` on `max`/`swarm`) | `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS` overrides the base; a profile's `stream_idle_timeout_secs` overrides without scaling |
 | `[provider] max_retries` | `8` total attempts (including the initial request) on 429 with retry hint | `0` or `1` disables retries; `HORON_AGENT_MAX_RETRIES` overrides per process |
@@ -64,7 +64,7 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | `[features] pricing_refresh` | `false` | `true`; `HORON_AGENT_PRICING_REFRESH=1\|0` per process |
 | `[prewalk] enabled` | `false` | `true`, which needs `into` (a model id or `role:<name>`) |
 | `[storage] sync` | `full` (power-loss durable) | `fast` (crash durable); `HORON_AGENT_STORAGE_SYNC` per process |
-| `[server] idle_hibernation_secs` | `1800` (releases derived caches and any opt-in Python `eval` kernel) | `0` disables; `HORON_AGENT_IDLE_HIBERNATION_SECS` per process |
+| `[server] idle_hibernation_secs` | `1800` (releases derived caches, a Python `eval` kernel and a program under `debug`) | `0` disables; `HORON_AGENT_IDLE_HIBERNATION_SECS` per process |
 
 ## Turning one tool off or forcing it eager
 

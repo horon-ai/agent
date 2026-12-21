@@ -111,7 +111,7 @@ gateway), not behind this gate.
 
 ## Sandbox for commands
 
-`[sandbox] enabled = true` confines the processes a model starts: `bash` in every form, `monitor` and the `eval` kernel. The limits are built in `crates/app-core/src/sandbox.rs` from the session's own directory and applied by `platform::process::confine` before the program starts, so everything it starts inherits them.
+`[sandbox] enabled = true` confines the processes a model starts: `bash` in every form, `monitor`, the `eval` kernel and the debugger of `debug` with its program. The limits are built in `crates/app-core/src/sandbox.rs` from the session's own directory and applied by `platform::process::confine` before the program starts, so everything it starts inherits them.
 
 | System | Files | Network with `network = false` |
 |---|---|---|

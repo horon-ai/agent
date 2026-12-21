@@ -93,7 +93,7 @@ description: "워크스페이스 신뢰 게이트, 호스팅 모드의 MCP·확�
 
 ## 명령 샌드박스
 
-`[sandbox] enabled = true`는 모델이 띄우는 프로세스, 곧 모든 형태의 `bash`, `monitor`, `eval` 커널을 제한한다. 제한은 `crates/app-core/src/sandbox.rs`가 세션 자신의 디렉터리에서 만들고 `platform::process::confine`이 프로그램이 시작되기 전에 적용하므로, 그 프로그램이 띄우는 모든 것이 물려받는다.
+`[sandbox] enabled = true`는 모델이 띄우는 프로세스, 곧 모든 형태의 `bash`, `monitor`, `eval` 커널, `debug`의 디버거와 그 프로그램을 제한한다. 제한은 `crates/app-core/src/sandbox.rs`가 세션 자신의 디렉터리에서 만들고 `platform::process::confine`이 프로그램이 시작되기 전에 적용하므로, 그 프로그램이 띄우는 모든 것이 물려받는다.
 
 | 시스템 | 파일 | `network = false`일 때 네트워크 |
 |---|---|---|

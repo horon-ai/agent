@@ -274,10 +274,10 @@ Boundaries, each with the gate that enforces it:
 |`[acp] profile`|`standard`|`extended`, `full`|
 |`[tools] redo`|`true`|`false` removes the tool|
 |`[tools] edit_mode`|`hashline` (`edit` advertises anchored `ops`; `read` prints anchors by default)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE` overrides it for one process. With `edit_mode` unset, a legacy `hashline_edit = false`, `disabled = ["hashline_edit"]` or `load_mode` `off` selects `replace`. `edit` accepts both forms in either mode|
-|`[tools] ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`|`true`|`false` removes the tool|
+|`[tools] ast_tools`, `lsp`, `debug`, `context_notes`, `managed_skills`, `codemode`|`true`|`false` removes the tool|
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
-|`[sandbox] enabled`, `network`, `writable`|`false`, `true`, `[]`|`enabled = true` confines `bash`, `monitor`, `eval` and the file tools to the workspace; `HORON_AGENT_SANDBOX` overrides it for one process|
+|`[sandbox] enabled`, `network`, `writable`|`false`, `true`, `[]`|`enabled = true` confines `bash`, `monitor`, `eval`, `debug` and the file tools to the workspace; `HORON_AGENT_SANDBOX` overrides it for one process|
 |`[tools] irc`, `checkpoint`|`true`|`false` removes the tool; `HORON_AGENT_IRC` overrides `irc` for one process|
 |`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`, `external_policy`, `consent_timeout_secs`, `peer_rate_limit`, `peer_rate_window_secs`, `external_wake_budget`, `external_wake_window_secs`, `max_auto_turns`|`100`, `65536`, `300`, `16`, `ask`, `60`, `30`, `60`, `20`, `600`, `8`|`external_policy`: `ask`, `allow`, `deny`, `confirm`; numeric values ≥ 1|
 |`[tools] eval`|`true`|`false` removes the tool; a cell needs Python 3.10 or later on PATH and asks for approval exactly like `bash`|

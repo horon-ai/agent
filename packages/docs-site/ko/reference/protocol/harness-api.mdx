@@ -252,7 +252,7 @@ TypeScript에서 `listPackageCommands`와 `runPackageCommand`로 노출한다. A
 | `processes` | 툴이 띄운 프로세스마다 `ToolProcessUsage` 하나, CPU 몫이 큰 순서 |
 | `unavailable` | 호스트가 잴 수 없었던 것: `process_table`, `cpu_count`, `memory_total`. 비어 있으면 생략 |
 
-`ToolProcessUsage`는 툴 이름 `kind`(`bash`, `background`, `eval`, `mcp`,
+`ToolProcessUsage`는 툴 이름 `kind`(`bash`, `background`, `debug`, `eval`, `mcp`,
 `monitor`이며 클라이언트는 다른 값도 받아들인다), 한 줄 `label`, 루트 `pid`,
 `process_count`(루트와 살아 있는 하위 프로세스 수), `cpu_percent`(이전 측정 이후
 쓴 CPU를 모든 논리 코어를 합친 값에 대한 비율로, 100이 머신 전체),
