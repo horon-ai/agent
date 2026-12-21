@@ -472,8 +472,17 @@ pub(crate) fn apply_settings(app: &mut App, settings: &settings::Settings, theme
 
 /// Apply the loaded theme and glyphs to the renderer.
 fn apply_theme_display(app: &mut App, settings: &settings::Settings, themes: &ThemeLoader) {
-    // Apply the palette to a copy so reloading can restore the theme exactly.
-    app.theme = changes::apply(themes.theme(), ChangePalette::from_settings(settings));
+    // Apply the palette to a copy so reloading can restore the theme exactly,
+    // then bring that copy down to the colours this terminal shows.
+    let depth = settings
+        .text("appearance.colors")
+        .and_then(crate::theme::ColorSetting::parse)
+        .unwrap_or(crate::theme::ColorSetting::Auto)
+        .resolve();
+    app.theme = crate::theme::depth::adapt(
+        &changes::apply(themes.theme(), ChangePalette::from_settings(settings)),
+        depth,
+    );
     app.symbols = *themes.symbols();
     let mut status_symbols = app.symbols;
     statusline::apply_appearance(settings, &mut app.theme, &mut status_symbols);

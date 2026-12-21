@@ -8,7 +8,7 @@
   "colors": {
     "accent": "blue",
     "border": "#3b4261",
-    "muted": "#565f89",
+    "muted": "#8890bd",
     "text": "fg",
     "success": "#9ece6a",
     "warning": "#e0af68",
@@ -20,7 +20,7 @@
     "tool_running": "#e0af68",
     "tool_done": "#9ece6a",
     "tool_error": "#f7768e",
-    "notice": "#565f89",
+    "notice": "#8890bd",
 
     "prompt_border": "blue",
     "prompt_text": "fg",
@@ -28,7 +28,27 @@
 
     "status_bg": "#1f2335",
     "status_text": "fg",
-    "status_accent": "blue"
+    "status_accent": "blue",
+
+    "surface": "#24283b",
+    "surface_raised": "#292e42",
+    "card_running": "#2a2838",
+    "card_error": "#30222c",
+    "card_waiting": "#2e2a24",
+    "dim": "#3b4261",
+    "heading": "blue",
+    "link": "#73daca",
+    "code": "purple",
+    "diff_add_bg": "#1f3329",
+    "diff_remove_bg": "#3a2230",
+    "diff_add_emph": "#2c5a3f",
+    "diff_remove_emph": "#6b2a3d",
+    "syntax_keyword": "purple",
+    "syntax_string": "#9ece6a",
+    "syntax_number": "#ff9e64",
+    "syntax_comment": "#8890bd",
+    "syntax_function": "blue",
+    "syntax_type": "#2ac3de"
   },
   "symbols": {
     "preset": "unicode"

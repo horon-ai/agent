@@ -115,6 +115,7 @@ const LANGUAGES: &[&str] = &["auto", "en", "ko", "jp", "zh", "es"];
 const SYMBOLS: &[&str] = &["unicode", "nerd", "ascii"];
 const STATUSLINE_PRESETS: &[&str] = &["default", "minimal", "custom"];
 const CHANGE_PALETTES: &[&str] = &["theme", "accessible"];
+const COLOR_DEPTHS: &[&str] = crate::theme::ColorSetting::VALUES;
 const STATUSLINE_SEPARATORS: &[&str] = &["preset", "dot", "bar"];
 const STATUSLINE_BACKGROUNDS: &[&str] = &["theme", "terminal"];
 
@@ -219,6 +220,18 @@ pub const REGISTRY: &[SettingSpec] = &[
             group: "Colour",
             label: "Change colours",
             description: "Additions and removals in the theme's own pair, or an accessible pair that stays apart for colour-vision differences.",
+        },
+    },
+    SettingSpec {
+        id: "appearance.colors",
+        kind: SettingKind::Enum(COLOR_DEPTHS),
+        env: "HORON_TUI_APPEARANCE_COLORS",
+        default: DefaultValue::Text("auto"),
+        ui: UiMeta {
+            tab: "Appearance",
+            group: "Colour",
+            label: "Terminal colours",
+            description: "How many colours the terminal shows: auto reads NO_COLOR, COLORTERM and TERM; truecolor, 256 and 16 force a depth; none draws text attributes only.",
         },
     },
     SettingSpec {

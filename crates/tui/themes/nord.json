@@ -20,7 +20,9 @@
     "selected_bg": "#363d4b",
     "status_bg": "#2e3440",
     "status_text": "#eceff4",
-    "status_accent": "#88c0d0"
+    "status_accent": "#88c0d0",
+
+    "diff_remove_bg": "#352a31"
   },
   "symbols": {
     "preset": "unicode"
