@@ -530,11 +530,12 @@ impl RenderCache {
     ) -> usize {
         let need = want.skip.saturating_add(want.count);
         let stream = self.stream_for(text, look, first, need);
-        stream.reach(look, need);
-        if !stream.settled.covers(need.saturating_sub(stream.tail.len())) {
+        let held = need.saturating_sub(stream.tail.len());
+        if held > MAX_KEPT_ROWS && stream.settled_height >= MAX_KEPT_ROWS && !stream.settled.covers(held) {
             // At most `MAX_KEPT_ROWS` settled rows are held; a window reaching
             // above them is wrapped for this frame from the whole text, as a
-            // kept block's is.
+            // kept block's is, without first wrapping the rows that would not
+            // reach it.
             let mut lines = Vec::new();
             if !first {
                 lines.push(Indented::plain(Line::default()));
@@ -542,6 +543,7 @@ impl RenderCache {
             lines.extend(item_lines::open_answer(text, look));
             return fresh(Source::built(lines).rows_from_end(look.width, want), out);
         }
+        stream.reach(look, need);
         let (mut skip, mut take) = (want.skip, want.count);
         let tail = window_of(&stream.tail, &mut skip, &mut take, out);
         tail + window_of(&stream.settled.rows, &mut skip, &mut take, out)

@@ -94,7 +94,7 @@ impl App {
     pub fn animating(&self) -> bool {
         self.motion.turns()
             && (self.spinner_glyph().is_some()
-                || self.reconnecting
+                || (self.reconnecting && self.banner.is_some())
                 || self.picker.as_ref().is_some_and(|picker| picker.is_loading())
                 || self
                     .side

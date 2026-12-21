@@ -217,19 +217,21 @@ fn copied_conversation_text_leaves_the_rails_behind() {
 }
 
 /// In the ascii preset the rail and a table's border are both `|`: copying
-/// still drops the rail of a message and keeps the left border of a table.
+/// still drops the rail of a message and of a code block whose line ends in a
+/// pipe, and keeps the left border of a table.
 #[test]
 fn copied_ascii_text_keeps_a_tables_left_border() {
     use crate::selection::{Point, Selection};
     let mut app = app_with(None);
     app.symbols = crate::theme::SymbolPreset::Ascii.symbols();
     app.transcript.push_user("copy this line");
-    app.transcript
-        .push_assistant("| name | value |\n| --- | --- |\n| alpha | 1 |".to_string());
+    app.transcript.push_assistant(
+        "| name | value |\n| --- | --- |\n| alpha | 1 |\n\n```sh\nhead -n 5 |\n  grep x\n```".to_string(),
+    );
     draw_to_string(&mut app);
     let mut selection = Selection::start(Point {
         column: 0,
-        distance: 12,
+        distance: 40,
     });
     selection.extend(
         Point {
@@ -248,6 +250,7 @@ fn copied_ascii_text_keeps_a_tables_left_border() {
         .find(|line| line.contains("alpha"))
         .unwrap_or_else(|| panic!("no table row in {copied:?}"));
     assert!(row.trim_start().starts_with('|'), "{row:?} in {copied:?}");
+    assert!(copied.lines().any(|line| line == "head -n 5 |"), "{copied:?}");
 }
 
 /// A writer that keeps what it was given where the test can read it.

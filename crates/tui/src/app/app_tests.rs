@@ -91,7 +91,11 @@ fn a_reconnect_or_a_loading_list_keeps_the_spinner_turning() {
     let mut app = app();
     assert!(!app.animating());
     app.reconnecting = true;
+    app.banner = Some("reconnecting".to_string());
     assert!(app.animating());
+    // A banner cleared while the bridge still redials leaves no spinner.
+    app.banner = None;
+    assert!(!app.animating());
     app.reconnecting = false;
     app.picker = Some(Picker::loading(Kind::Sessions, "Sessions", "no sessions"));
     assert!(app.animating());

@@ -265,10 +265,12 @@ fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16
     let from = usize::from(from);
     let to = usize::from(to);
     let mut column = 0usize;
-    let last = row.spans.iter().rposition(|span| !span.content.trim().is_empty());
+    // A railed row ends in the blank its rail pads it with; a table row ends
+    // in its own border. Text that merely ends in `|` (a shell pipe in a code
+    // block) is still railed.
     let railed = row.spans.first().is_some_and(|span| {
         decor.contains(&span.content.as_ref())
-            && last.is_none_or(|last| last == 0 || row.spans[last].content.trim() != span.content.as_ref())
+            && (row.spans.len() == 1 || row.spans.last().is_some_and(|end| end.content != span.content))
     });
     let skipped = match row.spans.get(1) {
         Some(gap) if railed && !gap.content.is_empty() && gap.content.chars().all(|c| c == ' ') => 2,
