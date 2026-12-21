@@ -16,7 +16,7 @@ fn run(script: &str, writable: &Path, network: bool) -> Option<Output> {
         Err(error) => {
             assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
             assert!(
-                cfg!(not(any(target_os = "linux", target_os = "macos"))),
+                !["linux", "macos"].contains(&std::env::consts::OS),
                 "this system has a sandbox: {error}"
             );
             return None;
