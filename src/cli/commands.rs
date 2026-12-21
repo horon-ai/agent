@@ -1039,8 +1039,8 @@ fn uncached_enabled_mcp_servers(config: &crate::mcp::McpConfig, cache: &crate::m
 }
 
 /// Bridge the cold-cache gap for `horon-agent run`: if any configured MCP server has
-/// no cached schema, briefly poll the registry until its `mcp__*` tools appear
-/// (or the budget elapses) so the single turn's locked tool snapshot includes
+/// no cached schema, wait for the registry to announce its `mcp__*` tools
+/// (or for the budget to elapse) so the single turn's locked tool snapshot includes
 /// them. Warm caches return immediately because `cold_cache_mcp_servers` is
 /// empty. (#390)
 pub(super) async fn wait_for_cold_cache_mcp_tools(registry: &crate::tool::Registry) {
@@ -1057,23 +1057,26 @@ pub(super) async fn wait_for_cold_cache_mcp_tools(registry: &crate::tool::Regist
         budget.as_millis(),
         cold_servers.join(", ")
     ));
-    let deadline = std::time::Instant::now() + budget;
-    loop {
-        let covered = cold_servers
+    // Subscribed before the first look, so a registration between the two is
+    // still announced.
+    let mut surface = registry.subscribe_mcp_surface();
+    let registered = async {
+        while !cold_servers
             .iter()
-            .all(|server| registry.has_mcp_tools_for_server(server));
-        if covered {
-            crate::logging::info("horon-agent run: cold-cache MCP server(s) registered tools; proceeding");
-            return;
+            .all(|server| registry.has_mcp_tools_for_server(server))
+        {
+            if surface.changed().await.is_err() {
+                break;
+            }
         }
-        if std::time::Instant::now() >= deadline {
-            crate::logging::warn(
-                "horon-agent run: timed out waiting for cold-cache MCP server(s); \
-                 their tools may be missing from this run",
-            );
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    };
+    if tokio::time::timeout(budget, registered).await.is_ok() {
+        crate::logging::info("horon-agent run: cold-cache MCP server(s) registered tools; proceeding");
+    } else {
+        crate::logging::warn(
+            "horon-agent run: timed out waiting for cold-cache MCP server(s); \
+             their tools may be missing from this run",
+        );
     }
 }
 
