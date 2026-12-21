@@ -180,7 +180,9 @@ impl Measure {
         let allocations = ALLOCATIONS.load(Ordering::Relaxed) - before;
         let written = std::mem::take(&mut *tap.0.borrow_mut());
         self.allocations.push(allocations);
-        self.bytes.push(written.len() - bracket(&written));
+        // Every byte the terminal receives, the synchronized-output bracket
+        // included: that is what the frame costs on the wire.
+        self.bytes.push(written.len());
         self.micros.push(micros);
         Ok(written)
     }
@@ -196,18 +198,6 @@ impl Measure {
             percentile(&micros, 50),
             percentile(&micros, 95)
         )
-    }
-}
-
-/// Bytes of the synchronized-output bracket a frame carries, none when the frame
-/// is not bracketed. The bracket is checked (`synchronized`) and not counted, so
-/// `bytes_per_frame` is what the frame draws and compares with a run made before
-/// the client bracketed its frames.
-fn bracket(frame: &[u8]) -> usize {
-    if frame.starts_with(SYNC_BEGIN) && frame.ends_with(SYNC_END) && frame.len() >= SYNC_BEGIN.len() + SYNC_END.len() {
-        SYNC_BEGIN.len() + SYNC_END.len()
-    } else {
-        0
     }
 }
 
