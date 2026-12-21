@@ -461,14 +461,13 @@ impl WriterState {
 #[cfg(test)]
 mod tests {
     use crate::*;
-    use horon_agent_time::Timestamp;
 
     /// A writer trusts a log whose identity and times it recorded. The flush that
     /// follows a batch must not move them, or every commit would read the log again.
     #[test]
     fn a_flush_after_the_batch_leaves_the_log_as_it_was_recorded() {
-        let folder = tempfile::tempdir().expect("a folder");
-        let paths = SessionPaths::new(folder.path().join("sessions"));
+        let root = std::env::temp_dir().join(format!("horon-ahead-{}", uuid::Uuid::new_v4()));
+        let paths = SessionPaths::new(root.clone());
         let id = SessionId::parse("ahead").expect("an id");
         let mut writer = BlockingWriter::open(paths, id.clone()).expect("a writer");
         writer.enable_cache(ReadProbe::default());
@@ -495,5 +494,7 @@ mod tests {
                 .unchanged(&writer.paths, &writer.id)
                 .expect("the log is there")
         );
+        drop(writer);
+        std::fs::remove_dir_all(root).expect("the folder goes away");
     }
 }
