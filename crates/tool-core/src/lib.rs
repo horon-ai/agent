@@ -16,11 +16,6 @@ pub const TOOL_INTENT_DESCRIPTION: &str = "Short reason shown in the UI.";
 /// name, which reads the flag off raw tool input.
 pub const ACCEPT_LARGE_OUTPUT_KEY: &str = "accept_large_output";
 
-/// Deliberately terse: this rides on every tool schema on every request, so
-/// each word is paid forever. The full explanation lives in the refusal
-/// message, which is only ever shown when it is actually relevant.
-pub const ACCEPT_LARGE_OUTPUT_DESCRIPTION: &str = "Accept the stated token cost of a withheld result.";
-
 pub fn intent_schema_property() -> Value {
     serde_json::json!({
         "type": "string",
@@ -28,11 +23,10 @@ pub fn intent_schema_property() -> Value {
     })
 }
 
+/// Without a description: this rides on every tool schema of every request, and
+/// the refusal message explains the flag when it matters.
 pub fn accept_large_output_schema_property() -> Value {
-    serde_json::json!({
-        "type": "boolean",
-        "description": ACCEPT_LARGE_OUTPUT_DESCRIPTION,
-    })
+    serde_json::json!({ "type": "boolean" })
 }
 
 /// Ensure a tool parameter schema declares the shared `intent` property and

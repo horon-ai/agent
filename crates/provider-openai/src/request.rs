@@ -3,8 +3,7 @@ use horon_agent_message_types::{
     ContentBlock, Message as ChatMessage, Role, TOOL_OUTPUT_MISSING_TEXT, ToolDefinition, sanitize_tool_id,
 };
 use horon_agent_provider_core::openai_schema::{
-    openai_compatible_schema, openai_compatible_schema_reporting, prepare_strict_schema, schema_supports_strict,
-    strict_normalize_schema,
+    openai_compatible_schema, openai_compatible_schema_reporting, resolve_references,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
@@ -64,53 +63,36 @@ pub fn build_tool(t: &ToolDefinition) -> Value {
     build_tool_reporting(t, None)
 }
 
-/// [`build_tool`], also reporting a dropped schema keyword, a disabled string
-/// format and a lost strict-mode guarantee.
+/// [`build_tool`], also reporting a dropped schema keyword or string format.
+///
+/// `strict` is off for every tool. Strict mode turns each optional argument into
+/// a required one that may be null, so a model would write out every argument it
+/// does not use, in every call. The registry checks and repairs the arguments
+/// before a tool runs.
 pub fn build_tool_reporting(t: &ToolDefinition, sink: Option<&mut Vec<DegradationReceipt>>) -> Value {
     // Only a reporting caller pays for the collector: with no sink the dialect
     // takes its disabled logging path and this stays empty without allocating.
     let mut dropped: Vec<String> = Vec::new();
-    let compatible_schema = if sink.is_some() {
+    let compatible = if sink.is_some() {
         openai_compatible_schema_reporting(&t.input_schema, &mut dropped)
     } else {
         openai_compatible_schema(&t.input_schema)
     };
-    // Inline `$ref`s, collapse single-branch `allOf` and expand union types
-    // first: each is expressible in the strict subset, so giving up on strict
-    // mode for them would cost the structured-output guarantee for nothing.
-    let mut strict_schema = prepare_strict_schema(&compatible_schema);
-    let flattened = flatten_parameter_alternatives(&mut strict_schema);
-    let supports_strict = !flattened && schema_supports_strict(&strict_schema);
-    let parameters = if flattened {
-        if sink.is_some() {
-            let keyword = if t.input_schema.get("oneOf").is_some() && t.input_schema.get("anyOf").is_none() {
-                "oneOf"
-            } else {
-                "anyOf"
-            };
-            dropped.push(keyword.to_string());
-        }
-        strict_schema
-    } else if supports_strict {
-        strict_normalize_schema(&strict_schema)
-    } else {
-        compatible_schema
-    };
+    let mut parameters = resolve_references(&compatible);
+    if flatten_parameter_alternatives(&mut parameters) && sink.is_some() {
+        let keyword = if t.input_schema.get("oneOf").is_some() && t.input_schema.get("anyOf").is_none() {
+            "oneOf"
+        } else {
+            "anyOf"
+        };
+        dropped.push(keyword.to_string());
+    }
     if let Some(receipts) = sink {
         for target in dropped {
             receipts.push(DegradationReceipt::new(
                 DegradationKind::SchemaKeywordDropped,
                 t.name.clone(),
                 target,
-            ));
-        }
-        if !supports_strict {
-            // The tool is still offered; only the structured-output guarantee
-            // the strict subset provides is gone.
-            receipts.push(DegradationReceipt::new(
-                DegradationKind::StrictDisabled,
-                t.name.clone(),
-                "strict",
             ));
         }
     }
@@ -120,7 +102,8 @@ pub fn build_tool_reporting(t: &ToolDefinition, sink: Option<&mut Vec<Degradatio
         // Prompt-visible. Approximate token cost for this field:
         // t.description_token_estimate().
         "description": t.description,
-        "strict": supports_strict,
+        // Responses takes a missing value for `true`.
+        "strict": false,
         "parameters": parameters,
     })
 }

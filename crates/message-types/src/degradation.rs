@@ -25,8 +25,8 @@ pub enum DegradationKind {
     /// A JSON Schema keyword or string format outside the provider's dialect was
     /// removed from the tool's parameters.
     SchemaKeywordDropped,
-    /// The tool's parameters could not be expressed in the strict subset, so it
-    /// was sent with `strict: false` and structured output is not guaranteed.
+    /// The tool was sent with `strict: false`. Only stored messages and servers
+    /// from before every tool was sent that way carry it.
     StrictDisabled,
     /// Another definition earlier in the catalog already used this name, so this
     /// definition was not sent.

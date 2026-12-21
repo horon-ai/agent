@@ -434,6 +434,19 @@ Chat Completions를 말하지 않는 모델을 쓰는 유일한 도구다. `[too
 - 결과 본문에 파일을 실행 가능하게 만들었다는 문장이 붙는다. 권한을 바꾸지 않았으면 붙지 않는다.
 - 윈도우에는 실행 비트가 없으므로 아무것도 하지 않는다. `#[cfg(not(unix))]`의 같은 이름 함수가 `false`를 돌려준다.
 
+## 할 일 목록 바꾸기
+
+열 단계짜리 계획은 스무 번 바뀌고, 모델이 글을 쓰는 시간은 요청에서 가장 느린 부분이다. 그래서 `todo`는 전체 목록을 한 번 받고, 그 뒤에는 바뀐 항목만 받는다(`crates/app-core/src/tool/todo_update.rs`).
+
+| 인수 | 동작 |
+|---|---|
+| `todos` | 목록 전체를 바꾼다 |
+| `update` | `id`로 가리킨 할 일에서 함께 보낸 필드만 바꾼다. 모르는 id에 `content`가 있으면 할 일을 추가하고, 없으면 거부한다. 거부한 `update`는 아무것도 바꾸지 않는다. |
+| `plan`, `goals` | 요청과 묶음별 평가. 목록은 그대로 둔다. |
+| 없음 | 목록, 계획, 평가를 돌려준다 |
+
+쓰기의 결과는 개수를 적은 한 줄이다(`Saved 3 todos: 1 in_progress, 1 pending, 1 completed.`). 내용은 모델이 방금 보낸 것이기 때문이다. 클라이언트는 결과의 메타데이터에서 목록 전체를 읽는다. ACP 재생은 저장된 쓰기를 차례로 적용해 계획을 다시 만든다(`todo_call_plan`).
+
 ## todo의 blocked 상태
 
 `todo` 도구는 `blocked`를 상태로 받는다. 외부 의존 때문에 진행할 수 없는 작업을 `pending`이나 `in_progress`로 적으면 이유가 사라지고, 목록만 보고는 무엇을 기다리는지 알 수 없다.
@@ -443,7 +456,7 @@ Chat Completions를 말하지 않는 모델을 쓰는 유일한 도구다. `[too
 - 저장 전에 앞뒤 공백을 지운다.
 - 완료 검사는 `blocked`를 완료로 보지 않는다. 남은 항목이 `blocked` 하나뿐인 목록은 완료가 아니고, 자동 재촉도 그 항목을 남은 일로 센다 (`crates/todo-policy/src/followup.rs` `is_incomplete_todo`). 진행 중 항목을 하나만 두는 규칙에서도 `in_progress`로 세지 않는다.
 - ACP 계획 항목은 세 상태만 있어 `blocked`를 `pending`으로 내보낸다 (`crates/app-core/src/tool/todo.rs` `plan_entries`). 지금 아무도 하지 않는 열린 일이라는 뜻이고, 이유는 항목 자체의 `blocker`에 남는다.
-- 도구 결과의 JSON에 `blocker`가 함께 나오므로 목록을 보는 쪽이 이유를 읽을 수 있다.
+- 목록을 읽으면 `blocker`가 함께 나오므로 보는 쪽이 이유를 알 수 있다.
 
 ## 백그라운드 실시간 출력 알림
 
