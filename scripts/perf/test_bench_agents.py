@@ -126,6 +126,12 @@ class Standings(unittest.TestCase):
         self.assertIn("horon is first in 1 of 2 cells", text)
         self.assertIn("| One prompt, start to answer | 30.0 ms | **20.0 ms** | — | 2 of 2 |", text)
 
+    def test_a_cell_without_a_rival_is_not_won(self) -> None:
+        alone = [{"name": "horon", "label": "horon", "oneshot": {"ms": 30.0}}, {"name": "jcode", "label": "jcode"}]
+        text = "\n".join(bench_standings.markdown(bench_standings.compare_rows(alone)))
+        self.assertIn("horon is first in 0 of 0 cells", text)
+        self.assertIn("| One prompt, start to answer | 30.0 ms | — | — |", text)
+
 
 # Takes over the keyboard, asks what the terminal is and waits for the answer
 # before it draws, echoes what is typed, and answers a prompt.

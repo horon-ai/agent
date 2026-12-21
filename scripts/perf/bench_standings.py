@@ -124,19 +124,22 @@ def markdown(rows: list[Row]) -> list[str]:
     """The table with its headline; empty when there is nobody to compare with."""
     if not rows or len(rows[0].values) < 2:
         return []
-    places = [place(row) for row in rows]
+    # A cell nobody else has a value for is no contest, and winning it says nothing.
+    places = [found if found and found[1] > 1 else None for found in map(place, rows)]
     first = sum(1 for found in places if found and found[0] == 1)
     ranked = sum(1 for found in places if found)
     table = []
     for row, found in zip(rows, places):
-        best = min(value for _name, _label, value in row.values if value is not None)
+        known = [value for _name, _label, value in row.values if value is not None]
+        best = min(known) if len(known) > 1 else None
         cells = ["—" if value is None else f"**{row.fmt(value)}**" if value == best else row.fmt(value)
                  for _name, _label, value in row.values]
         table.append([row.label, *cells, f"{found[0]} of {found[1]}" if found else "—"])
     headers = ["Lower is better", *(label for _name, label, _value in rows[0].values), "horon's place"]
     return [
-        f"**Standings**: horon is first in {first} of {ranked} cells. The best value of a row is bold, and a dash "
-        "means that the agent has no such value here; the tables below say why.",
+        f"**Standings**: horon is first in {first} of {ranked} cells that another agent has a value in too. The best "
+        "value of a row is bold, and a dash means that there is no such value, or no place without a rival; the "
+        "tables below say why.",
         "",
         bc.markdown_table(headers, table),
         "",
