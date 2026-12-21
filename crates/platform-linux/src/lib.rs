@@ -351,6 +351,10 @@ impl PlatformAdapter for Adapter {
         allocator::configure(use_system_allocator);
     }
 
+    fn release_free_heap() -> Option<bool> {
+        allocator::release()
+    }
+
     fn main_thread_stack_size() -> Option<usize> {
         // The default main-thread stack is large enough on Unix.
         None

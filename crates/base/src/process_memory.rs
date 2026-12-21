@@ -289,21 +289,17 @@ pub fn purge_allocator() -> Result<AllocatorTuningInfo> {
         }))
     }
 
-    #[cfg(all(target_os = "linux", target_env = "gnu", not(feature = "jemalloc")))]
+    #[cfg(not(feature = "jemalloc"))]
     {
-        // glibc has no arena purge API, but malloc_trim(0) walks all arenas
-        // and returns freed pages to the OS (MADV_DONTNEED), which is the
-        // equivalent retained-memory release.
-        logging::info("purging glibc allocator via malloc_trim(0)");
-        release_retained_heap("debug_allocator_purge");
-        Ok(AllocatorTuningInfo {
-            available: true,
-            ..AllocatorTuningInfo::default()
-        })
-    }
-
-    #[cfg(all(not(all(target_os = "linux", target_env = "gnu")), not(feature = "jemalloc")))]
-    {
+        // No system allocator has an arena purge, but giving the pages of freed
+        // blocks back to the OS is the equivalent release.
+        logging::info("purging the system allocator");
+        if release_system_heap("debug_allocator_purge") {
+            return Ok(AllocatorTuningInfo {
+                available: true,
+                ..AllocatorTuningInfo::default()
+            });
+        }
         logging::warn("allocator purge requested but no purge mechanism is available");
         Err(anyhow!(
             "allocator purge unavailable on this platform: rebuild with --features jemalloc"
@@ -447,9 +443,9 @@ pub fn estimate_json_bytes<T: Serialize>(value: &T) -> usize {
 ///
 /// glibc malloc keeps pages freed by large transient allocations (history
 /// loads, provider payloads, render caches) inside its arenas, which shows up
-/// as unattributed RSS that never shrinks. On jemalloc builds this purges all
-/// arenas; on Linux system-allocator builds it calls `malloc_trim(0)`; on
-/// other platforms it is a no-op.
+/// as unattributed RSS that never shrinks; the macOS and Windows allocators
+/// do the same. On jemalloc builds this purges all arenas, elsewhere it asks
+/// the system allocator (`platform::process::release_free_heap`).
 pub fn release_retained_heap(reason: &str) {
     #[cfg(feature = "jemalloc")]
     {
@@ -460,31 +456,26 @@ pub fn release_retained_heap(reason: &str) {
         }
     }
 
-    #[cfg(all(target_os = "linux", target_env = "gnu", not(feature = "jemalloc")))]
-    {
-        unsafe extern "C" {
-            fn malloc_trim(pad: usize) -> i32;
-        }
-        let trimmed = unsafe { malloc_trim(0) };
-        logging::debug(&format!(
-            "malloc_trim ({reason}): {}",
-            if trimmed == 1 {
-                "released pages"
-            } else {
-                "no pages to release"
-            }
-        ));
-    }
-
-    #[cfg(all(not(all(target_os = "linux", target_env = "gnu")), not(feature = "jemalloc")))]
-    {
-        let _ = reason;
-    }
+    #[cfg(not(feature = "jemalloc"))]
+    release_system_heap(reason);
 
     // Whatever apparent retention remains after the release is the
     // unrecoverable floor (fragmentation residual); measure future growth
     // from it so retention-triggered callers stay quiet at steady state.
     record_post_trim_retention_baseline();
+}
+
+/// Release the system allocator's free pages; `false` when it has no such call.
+#[cfg(not(feature = "jemalloc"))]
+fn release_system_heap(reason: &str) -> bool {
+    let released = horon_agent_platform::process::release_free_heap();
+    let outcome = match released {
+        Some(true) => "released pages",
+        Some(false) => "no pages to release",
+        None => "not supported by this allocator",
+    };
+    logging::debug(&format!("heap release ({reason}): {outcome}"));
+    released.is_some()
 }
 
 static LAST_HEAP_RELEASE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

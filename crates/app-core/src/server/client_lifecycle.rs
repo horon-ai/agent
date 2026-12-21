@@ -4414,10 +4414,7 @@ pub(super) async fn process_locked_message_streaming_mpsc(
                 .with_session_id(session_id)
                 .force_attribution(),
         );
-        crate::process_memory::release_retained_heap_debounced(
-            "server_turn_completed",
-            std::time::Duration::from_secs(30),
-        );
+        super::heap_release::after_turn();
     }
     result
 }

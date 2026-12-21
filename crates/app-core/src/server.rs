@@ -57,6 +57,7 @@ mod durable_state;
 mod fanout_flush;
 pub mod foreground_state;
 mod headless;
+mod heap_release;
 pub mod hosted_tenant;
 mod idle_hibernation;
 pub(crate) mod irc;

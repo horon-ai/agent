@@ -36,6 +36,15 @@ pub fn configure_system_allocator(use_system_allocator: bool) {
     Current::configure_system_allocator(use_system_allocator);
 }
 
+/// Return the pages the system allocator keeps for freed blocks to the OS.
+///
+/// `Some` tells whether anything was released, `None` that this platform's
+/// allocator has no such call. It walks the whole heap under the allocator's
+/// own locks, so call it when work has paused, not in the middle of it.
+pub fn release_free_heap() -> Option<bool> {
+    Current::release_free_heap()
+}
+
 /// The main-thread stack size the entry point must request.
 ///
 /// `None` means the platform default is big enough and the entry point runs on
@@ -128,6 +137,8 @@ pub fn machine_capacity() -> horon_agent_platform_api::MachineCapacity {
     *CAPACITY.get_or_init(Current::machine_capacity)
 }
 
+#[cfg(test)]
+mod heap_release_tests;
 #[cfg(test)]
 mod process_usage_tests;
 

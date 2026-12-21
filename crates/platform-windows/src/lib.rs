@@ -526,6 +526,35 @@ impl PlatformAdapter for Adapter {
         // defaults and no equivalent switch.
     }
 
+    fn release_free_heap() -> Option<bool> {
+        use windows_sys::Win32::System::Memory::{
+            GetProcessHeap, HeapCompact, HeapOptimizeResources, HeapSetInformation,
+        };
+        use windows_sys::Win32::System::SystemServices::{
+            HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
+        };
+
+        let request = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+            Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+            Flags: 0,
+        };
+        // SAFETY: a null heap means every heap of the process, and `request`
+        // outlives the call with the size that is passed. The second call takes
+        // the process heap's own lock; it exists as long as the process does.
+        unsafe {
+            // First empty the caches of small freed blocks, then decommit the
+            // larger blocks that this joins together.
+            let optimized = HeapSetInformation(
+                std::ptr::null_mut(),
+                HeapOptimizeResources,
+                std::ptr::from_ref(&request).cast(),
+                std::mem::size_of_val(&request),
+            );
+            let largest_free = HeapCompact(GetProcessHeap(), 0);
+            Some(optimized != 0 || largest_free != 0)
+        }
+    }
+
     fn main_thread_stack_size() -> Option<usize> {
         // Windows executables default to a much smaller main-thread stack than
         // the Unix environments where most development happens. The CLI and

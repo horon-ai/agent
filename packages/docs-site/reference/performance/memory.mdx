@@ -264,6 +264,15 @@ index plus a rebuilt projection, and in a session where `server:memory`'s
 `session_provider_cache_*` is already 0 only the tool index entry count is observable. Both values are confirmed through the log line above
 and `server:memory`.
 
+## Freed heap after a turn
+
+A turn frees most of what it allocated, but the allocator keeps those pages, so the server's resident size would stay at its peak. When a turn
+ends, the server schedules one release (`crates/app-core/src/server/heap_release.rs`). It runs once no turn has been running for 150 ms, on a
+blocking thread, and it covers every session that finished meanwhile. A server that is never quiet releases every 30 s.
+
+`release_retained_heap` asks the system allocator through `platform::process::release_free_heap`: `malloc_trim` on glibc,
+`malloc_zone_pressure_relief` on macOS, and `HeapSetInformation(HeapOptimizeResources)` followed by `HeapCompact` on Windows. musl has no such call.
+
 ## Allocator A/B: glibc stays the Linux default
 
 Measured on 2026-11-10 with the `compare` suite in GitHub Actions (run 42748612662, Linux x86_64, 4 CPUs, 5 samples per cell). `horon` was built with `--features jemalloc` and `horon-base` was the same commit with the default glibc allocator, both in the same job (`packages/docs-site/reference/performance/benchmark.mdx`, "Allocator A/B").

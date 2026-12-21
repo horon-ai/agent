@@ -455,6 +455,12 @@ pub trait PlatformAdapter {
     /// different global allocator, where this is a no-op.
     fn configure_system_allocator(use_system_allocator: bool);
 
+    /// Return the pages the system allocator keeps for freed blocks to the OS.
+    ///
+    /// `Some` tells whether anything was released. `None` means this platform's
+    /// allocator has no such call.
+    fn release_free_heap() -> Option<bool>;
+
     /// The main-thread stack size the entry point must request.
     ///
     /// Windows starts the main thread with a much smaller stack than the Unix
