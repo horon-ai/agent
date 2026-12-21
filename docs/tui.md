@@ -6,8 +6,8 @@
 
 | File | Purpose |
 | --- | --- |
-| `<home>/tui.toml` | Settings (`language`, `timezone`, `theme`, `symbols`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
-| `<home>/themes/<name>.json` | Colour themes. Built-ins are `dark`, `light`, `dracula`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, `minimal`, `cyberpunk`, `ocean`, `retro`, `claude-code`, `gemini-cli`, `codex`; a user file cannot shadow a built-in name |
+| `<home>/tui.toml` | Settings (`language`, `timezone`, `theme`, `symbols`, `appearance.colors`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
+| `<home>/themes/<name>.json` | Colour themes. Built-ins are `dark`, `light`, `dracula`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, `minimal`, `cyberpunk`, `ocean`, `retro`, `claude-code`, `gemini-cli`, `codex`; a user file cannot shadow a built-in name. The twenty core colour tokens are required; the optional surface tokens (`surface`, `surface_raised`, `card_running`, `card_error`, `card_waiting`, `dim`, `heading`, `link`, `code`, `diff_add_bg`, `diff_remove_bg`, `diff_add_emph`, `diff_remove_emph`, `syntax_keyword`, `syntax_string`, `syntax_number`, `syntax_comment`, `syntax_function`, `syntax_type`) are derived from them when left out, so older themes still load |
 | `<home>/keybindings.toml` | Remapped keys |
 | `<home>/commands/<name>.md`, `<cwd>/.horon/commands/<name>.md` | Your own slash commands (`$1`..`$9`, `$ARGUMENTS`) |
 
@@ -16,6 +16,12 @@
 Use `/settings` to change the terminal client's preferences. In its list, `/` searches settings by name, pane, and metadata; `F1` opens details for the selected setting. On the `Theme` row, move through the pick list to preview each theme live without saving; `enter` saves it and `esc` or closing the screen restores the saved theme. Client settings belong to `tui.toml`.
 
 The **Memory** tab is different: the daemon saves supported memory settings in `config.toml`, not in `tui.toml`. It exposes backend selection and grouped backend controls; choose a setting with Enter, edit it, then press Enter to save. An environment override can remain effective after a save, so check the effective value and its source. The **Daemon** tab shows effective values but does not edit them; press `r` to refresh it. See [configuration.md](configuration.md).
+
+## Colours and glyphs
+
+`appearance.colors` (`HORON_TUI_APPEARANCE_COLORS`) sets how many colours the terminal shows: `auto` (default), `truecolor`, `256`, `16` or `none`. `auto` reads the environment: a non-empty `NO_COLOR` gives `none`; `COLORTERM=truecolor` or `24bit`, `WT_SESSION`, or `TERM_PROGRAM` set to iTerm.app, WezTerm, ghostty, vscode or tern gives `truecolor`; `TERM=dumb` gives `none`; a `TERM` naming `256color` gives `256`; anything else gives `16`. At 256 colours the theme's RGB colours become palette entries and the tint behind running, failed and waiting calls is dropped; at 16 colours background faces are dropped and a selected row is reversed; `none` draws text attributes only. A colour a theme wrote as a palette index or `""` is kept at 256 colours.
+
+`symbols` picks the glyph preset: `unicode` (default), `nerd` or `ascii`. The `ascii` preset draws ASCII only and spells arrow keys in key hints as `up/down`. Some Unicode marks, among them the card rail `▌`, are East Asian ambiguous width, so a terminal set to draw ambiguous characters wide (common in CJK locales) misaligns them; use `symbols = "ascii"` there.
 
 ## Herdr
 
@@ -105,20 +111,23 @@ Set English menus with `/language ui en` (also in **Settings → Appearance → 
 ## Transcript behavior
 
 - A sent image reads as its `📷 #N` chip in your line, where you attached it, both live and after a resume; the model receives `[Image #N]` there.
-- Tool calls are cards titled by their intent; a skill read shows as `✓ Read skill://<name>`. A running call with nothing to show yet (a `wait`) is one line, `◐ <title> · running`, until its result turns it into a card. Card text keeps two blank columns from each edge, and blocks are separated by one blank row.
+- Your messages and tool calls are rail cards: a coloured rail on the left, and a faint tint behind running, failed and waiting calls where the terminal shows backgrounds. A tool call's header names its intent (or the tool) and says its state on the right: `preparing`, `running`, the elapsed time when finished, `failed`, `needs approval`, `allowed`, `allowed always`, `denied`, `not answered`, `cancelled` (you interrupted the turn) or `ended` (the turn ended another way); a finished call with no output says `(no output)`. A skill read shows as `✓ Read skill://<name>`. Blocks are separated by one blank row.
+- Code blocks show a language row and colour keywords, strings, numbers and comments; `#` headings get a rule, and task lists use checkboxes.
+- The start screen shows `◆ horon`, `Send a message to start` and key hints. In a terminal at least 14 rows and 40 columns the input is a box with the status segments in its top border and key hints in its bottom border; a smaller terminal draws the status row above the draft and the hints below it.
 - When a built-in file tool returns a verified diff, its collapsed card shows changed paths, added and removed counts, and numbered, highlighted change lines. Expand the card (default: `ctrl+o`) to inspect the original tool output, including context and messages. Outputs without a usable diff still use a plain preview.
 - Tabs in tool output become spaces and other control characters are dropped, so card edges stay aligned.
 - The wheel moves one row per event; events that arrive before the next frame are drawn together.
-- A left-button drag selects conversation text. The selection follows the text when you scroll, dragging past the top or bottom edge scrolls that way, and `ctrl+c` (or `cmd+c` where the terminal passes it) copies it, including rows scrolled off screen. Releasing the button copies nothing.
+- A left-button drag selects conversation text. The selection follows the text when you scroll, dragging past the top or bottom edge scrolls that way, and `ctrl+c` (or `cmd+c` where the terminal passes it) copies it, including rows scrolled off screen, without the card rails. Releasing the button copies nothing.
 - The status line shows model, effort, context use (`8%|1M`), tokens and the session's average output speed (`tok/s`).
 - The `Todos` panel disappears when every item is complete or cancelled. Use `/todo` to see the full list or reopen an item.
-- The `Subagents` panel shows up to three queued or running `task` children as `name (role · model · effort)` with their latest tools. `/subagents` lists and changes the roles ([swarm.md](swarm.md#managing-subagents)); the TUI draws each role as a block with its source, model, effort and tools, each value followed by where it came from, in the interface language. Each row disappears on completion, failure or cancellation. The panel closes when the last child finishes or you switch sessions. Ask the agent to read `agent://<session_id>` for a saved answer or cancel an active job with `wait action="cancel" task_id="…"`.
+- The `Subagents` panel shows up to three queued or running `task` children as `name (role · model · effort)` with their latest tools. `/subagents` lists and changes the roles ([swarm.md](swarm.md#managing-subagents)); the TUI draws each role as a block with its source, model, effort and tools, each value followed by where it came from, in the interface language. A finished, failed or cancelled child stays as a row while a sibling still runs. The panel closes when the last child finishes or you switch sessions. Ask the agent to read `agent://<session_id>` for a saved answer or cancel an active job with `wait action="cancel" task_id="…"`.
 - Incoming IRC messages surface a system notice attributing the sender (`[IRC ← …]` for internal subagents/swarm peers, `[IRC external ← …]` for consented external sessions).
 - While this session's tools run processes, the status line also shows each tool's share of the whole machine, CPU then memory (`bash 31%/4% · eval 2%/1%`); `/resources` lists every process. Shared MCP servers, language servers and the daemon itself are not counted.
 - Each turn you start ends with one dim line, `TPS 145.8 tok/s. Cache hit 99.6%, 14.5s`: the turn's output speed from first to last streamed token, the share of its prompt tokens read from the provider's cache, and its whole duration, tools included. A figure that was not measured is left out (speed needs 500 ms of streaming). `transcript.turn_usage = false` hides the line.
 - Completed GFM Markdown tables draw with aligned column widths, and numeric comparison tables automatically add a chart underneath (`multiples` scaled per panel, `paired`, `grouped`, `bar`, `diverging`, `share`, `progress`, `line`, with a sweep headline, colour legend and `best` markers; incomplete streaming tables stay as source, and `transcript.charts = false` keeps the aligned table while hiding charts).
 - Closed `chart` code fences (JSON spec or declarative `label: value` lines up to 16 KiB) draw through the same chart renderer (`transcript.charts` and `transcript.visual_blocks` apply; incomplete, malformed or oversized fences stay as source, and `symbols = "ascii"` uses `#` and `-`).
-- `horon-tui --gallery=charts` previews Markdown table and fence charts offline without a daemon.
+- `horon-tui --gallery[=<scene>]` previews the renderer offline without a daemon: 49 fixed scenes (`welcome`, `conversation`, `tools-states`, `approval`, `picker-failed`, `reconnecting`, `charts`, `narrow`, ...; an unknown name lists them all). Move with `n` and `p`, leave with `q`. `HORON_TUI_SYMBOLS`, `HORON_TUI_APPEARANCE_COLORS` and `NO_COLOR` apply to it.
+- A list whose rows fail to load stays open and shows the failure in place of the rows. While the connection comes back after the server restarted, the banner says `reconnecting`; a failed reconnect shows the reason. `esc` on the `no matching commands` row closes it without interrupting a running turn.
 
 ## Limits
 
