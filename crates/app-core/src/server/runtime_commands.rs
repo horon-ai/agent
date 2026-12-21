@@ -51,8 +51,34 @@ fn status_only(args: &[String]) -> Result<()> {
     }
 }
 
+/// The commits `word` names and how to read them: a range such as `main..`, or
+/// one commit by its hash. `None` for any other word.
+fn named_commits(word: &str) -> Option<String> {
+    // The reviewer pastes it into a command.
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._/@^~-".contains(c);
+    if word.starts_with('-') || !word.chars().all(plain) {
+        return None;
+    }
+    let Some((from, to)) = word.split_once("..") else {
+        let hash = (7..=64).contains(&word.len())
+            && word.chars().all(|c| c.is_ascii_hexdigit())
+            && word.contains(|c: char| c.is_ascii_digit());
+        return hash.then(|| format!("the commit {word}: `git show {word}` shows it"));
+    };
+    let to = to.strip_prefix('.').unwrap_or(to);
+    // `../lib`, `src/../lib` and a word before an ellipsis are not ranges.
+    let words =
+        from.is_empty() || from.ends_with('/') || to.starts_with('/') || to.contains("..") || word.ends_with("...");
+    (!words).then(|| {
+        format!(
+            "the commits {from}..{to}: `git log --stat {from}..{to}` lists them and `git diff {from}...{to}` shows what they change together"
+        )
+    })
+}
+
 /// The task of a reviewer. `request` may start with a pull request, as `pr://12`
-/// or `#12`; the rest is what the user wants looked at.
+/// or `#12`, or with commits, as `main..` or a hash; the rest is what the user
+/// wants looked at.
 fn review_prompt(request: &str) -> String {
     let (first, rest) = request.split_once(char::is_whitespace).unwrap_or((request, ""));
     let number = first.strip_prefix('#').filter(|number| number.parse::<u64>().is_ok());
@@ -61,11 +87,11 @@ fn review_prompt(request: &str) -> String {
             .starts_with("pr://")
             .then(|| first.trim_end_matches('/').to_string())
     });
-    let (change, focus) = match pull {
-        Some(pull) => (
-            format!("the pull request {pull}: `read {pull}` shows its text, checks and comments, and `read {pull}/diff` its changes. The checked-out files can differ from it"),
-            rest.trim(),
-        ),
+    let named = pull
+        .map(|pull| format!("the pull request {pull}: `read {pull}` shows its text, checks and comments, and `read {pull}/diff` its changes"))
+        .or_else(|| named_commits(first));
+    let (change, focus) = match named {
+        Some(named) => (format!("{named}. The checked-out files can differ from it"), rest.trim()),
         None => (
             "the staged, unstaged and untracked changes of this working tree or, when there are none, the commits of this branch that its base branch lacks".to_string(),
             request.trim(),
@@ -485,6 +511,35 @@ mod tests {
             local.contains("working tree") && local.contains("look at: #parser names\n"),
             "{local}"
         );
+    }
+
+    #[test]
+    fn a_review_names_the_commits_of_a_range_or_a_hash() {
+        for (request, read) in [
+            ("main.. the parser", "`git diff main...`"),
+            ("main... the parser", "look at: main... the parser\n"),
+            ("origin/dev...HEAD~1 the parser", "`git log --stat origin/dev..HEAD~1`"),
+            ("1a2b3c4 the parser", "`git show 1a2b3c4`"),
+        ] {
+            let prompt = review_prompt(request);
+            assert!(prompt.contains(read), "{request}: {prompt}");
+            assert!(prompt.contains("the parser\n"), "{request}: {prompt}");
+        }
+        // Words of a focus, some of which only look like commits.
+        for request in [
+            "../lib",
+            "src/../lib",
+            "everything...",
+            "defaced",
+            "a..b;reboot",
+            "--all..x",
+        ] {
+            let prompt = review_prompt(request);
+            assert!(
+                prompt.contains("working tree") && prompt.contains(&format!("look at: {request}\n")),
+                "{request}: {prompt}"
+            );
+        }
     }
 
     #[tokio::test]
