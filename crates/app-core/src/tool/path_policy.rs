@@ -14,8 +14,9 @@
 //! This is a guard against mistakes, not a sandbox.
 //!
 //! Workspace containment for the mutating file tools is a separate check that
-//! applies only to a hosted process (see `workspace_containment_applies`).
-//! A process serving its own operator lets `write`, `edit`, `apply_patch` and
+//! applies to a hosted process and while `[sandbox]` confines commands to the
+//! same folders (see `workspace_containment_applies`). Otherwise a process
+//! serving its own operator lets `write`, `edit`, `apply_patch` and
 //! `replace` reach any path the OS account can, as `bash` always could.
 
 use super::ToolContext;
@@ -116,9 +117,13 @@ pub(crate) fn enforce(tool: &str, input: &Value, ctx: &ToolContext) -> anyhow::R
 /// Only a hosted process keeps that boundary: its tenant does not own the host
 /// filesystem. A process serving its own operator writes wherever the OS
 /// account can, and the approval mode and `[tools] restricted_paths` decide
-/// whether it asks first. A hosting policy that failed to resolve keeps the
-/// boundary.
+/// whether it asks first, unless the operator turned `[sandbox]` on.
 fn workspace_containment_applies() -> bool {
+    is_hosted() || crate::sandbox::enabled()
+}
+
+/// A hosting policy that failed to resolve counts as hosted.
+fn is_hosted() -> bool {
     match crate::hosting::current() {
         Ok(policy) => policy.is_hosted(),
         Err(_) => true,
@@ -306,6 +311,12 @@ fn enforce_workspace_write_boundary(
     for extra in super::session_additional_dirs(&ctx.session_id) {
         allowed_roots.push(canonical_or_normalized(&extra));
     }
+    // The sandbox's own folders, so a file tool reaches what a command does.
+    if !is_hosted()
+        && let Some(limits) = crate::sandbox::limits(&ctx.session_id, Some(working_dir))?
+    {
+        allowed_roots.extend(limits.writable.iter().map(|root| canonical_or_normalized(root)));
+    }
     let protected_deletes: Vec<PathBuf> = if tool == "apply_patch"
         && let Some(patch) = input.and_then(|value| value.get("patch_text")).and_then(Value::as_str)
     {
@@ -378,7 +389,7 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
     for key in keys {
         if let Some(path) = object.get(*key).and_then(Value::as_str) {
             // A URI-shaped reference names content its reader resolves
-            // (`agent://`, `artifact://`, `history://`, `horon://`, `memory://`, `rule://`, `skill://`), not a file
+            // (`agent://`, `artifact://`, `history://`, `horon://`, `issue://`, `memory://`, `pr://`, `rule://`, `skill://`), not a file
             // in the working directory; a deny rule on the literal text would
             // reject the whole read. The `skill://` reader checks the real file.
             if is_local_uri(path) {
@@ -505,7 +516,9 @@ fn is_local_uri(path: &str) -> bool {
         "artifact://",
         "history://",
         "horon://",
+        "issue://",
         "memory://",
+        "pr://",
         "rule://",
         "skill://",
     ]

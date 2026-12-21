@@ -933,6 +933,9 @@ pub fn build_session_context(working_dir: Option<&Path>, additional_directories:
         // client-less session's context from silently dropping the list.
         lines.push(additional_directories_line(additional_directories));
     }
+    if let Some(notice) = crate::config::config().sandbox.notice() {
+        lines.push(format!("Sandbox: {notice}"));
+    }
 
     lines.join("\n")
 }

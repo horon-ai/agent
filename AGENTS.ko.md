@@ -106,6 +106,7 @@
 |`[tools] ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`|`true`|`false`면 도구가 빠진다|
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
+|`[sandbox] enabled`, `network`, `writable`|`false`, `true`, `[]`|`enabled = true`는 `bash`, `monitor`, `eval`과 파일 도구를 작업 폴더 안으로 제한한다. `HORON_AGENT_SANDBOX`는 프로세스 하나에서 이를 덮어쓴다|
 |`[tools] irc`, `checkpoint`|`true`|`false`면 도구가 빠진다. `HORON_AGENT_IRC`가 단일 프로세스에 대해 `irc`를 덮어쓴다|
 |`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`, `external_policy`, `consent_timeout_secs`, `peer_rate_limit`, `peer_rate_window_secs`, `external_wake_budget`, `external_wake_window_secs`, `max_auto_turns`|`100`, `65536`, `300`, `16`, `ask`, `60`, `30`, `60`, `20`, `600`, `8`|`external_policy`: `ask`, `allow`, `deny`, `confirm`; 숫자 값은 1 이상|
 |`[tools] eval`|`true`|`false`면 도구가 빠진다. 셀은 `PATH`에 Python 3.10 이상이 있어야 하고 `bash`와 똑같이 승인을 묻는다|

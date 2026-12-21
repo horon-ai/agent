@@ -241,6 +241,30 @@ fn save_store_at(path: &Path, store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// A held lock file.
+///
+/// Released by name and not only by closing the file: a process that another
+/// thread starts holds a copy of every open file until it runs its program, and
+/// would keep the lock for that long.
+struct Held(File);
+
+impl Held {
+    fn try_take(file: File) -> std::result::Result<Self, (TryLockError, File)> {
+        match file.try_lock() {
+            Ok(()) => Ok(Self(file)),
+            Err(error) => Err((error, file)),
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            crate::logging::warn(&format!("Cannot release an MCP OAuth lock: {error}"));
+        }
+    }
+}
+
 fn open_store_lock(path: &Path) -> Result<File> {
     open_lock_file(&path.with_extension("lock"))
 }
@@ -257,30 +281,29 @@ fn open_lock_file(lock_path: &Path) -> Result<File> {
     Ok(lock)
 }
 
-async fn lock_store(path: &Path) -> Result<File> {
+async fn lock_store(path: &Path) -> Result<Held> {
     wait_lock(open_store_lock(path)?).await
 }
 
-async fn lock_refresh(path: &Path, resource: &str) -> Result<File> {
+async fn lock_refresh(path: &Path, resource: &str) -> Result<Held> {
     let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(resource.as_bytes()));
     let lock_path = path.with_file_name(format!("mcp-oauth-refresh-{digest}.lock"));
     wait_lock(open_lock_file(&lock_path)?).await
 }
 
-async fn wait_lock(file: File) -> Result<File> {
+async fn wait_lock(mut file: File) -> Result<Held> {
     tokio::time::timeout(STORE_LOCK_TIMEOUT, async {
         loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(()),
-                Err(TryLockError::WouldBlock) => tokio::time::sleep(Duration::from_millis(20)).await,
-                Err(TryLockError::Error(_)) => bail!("could not lock OAuth credential store"),
-            }
+            file = match Held::try_take(file) {
+                Ok(held) => return Ok(held),
+                Err((TryLockError::WouldBlock, file)) => file,
+                Err((TryLockError::Error(_), _)) => bail!("could not lock OAuth credential store"),
+            };
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
-    .context("timed out locking OAuth credential store")??;
-    // Dropping the handle releases the lock, including on future cancellation.
-    Ok(file)
+    .context("timed out locking OAuth credential store")?
 }
 
 fn checked_stored(url: &str) -> Result<Option<StoredOAuth>> {
@@ -319,8 +342,7 @@ pub fn status(url: &str) -> Result<OAuthStatus> {
 pub fn logout(url: &str) -> Result<bool> {
     validate_mcp_url(url)?;
     let path = store_path()?;
-    let file = open_store_lock(&path)?;
-    file.try_lock()
+    let _transaction = Held::try_take(open_store_lock(&path)?)
         .map_err(|_| anyhow::anyhow!("OAuth credential store is busy; retry logout"))?;
     let mut store = load_store_at(&path)?;
     let key = canonical_resource(url);

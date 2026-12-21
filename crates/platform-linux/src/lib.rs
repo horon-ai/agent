@@ -6,6 +6,7 @@
 
 mod allocator;
 mod child_exit;
+mod confine;
 pub mod ipc;
 mod locale;
 mod process_usage;
@@ -29,8 +30,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use horon_agent_platform_api::{
-    FileIds, FileStamp, PlatformAdapter, PlatformResources, ProcessMemoryFacts, ReadyChild, SleepAssertion, StdinState,
-    StopRequest, SyncMode,
+    Confinement, FileIds, FileStamp, PlatformAdapter, PlatformResources, ProcessMemoryFacts, ReadyChild,
+    SleepAssertion, StdinState, StopRequest, SyncMode,
 };
 use rustls::client::danger::ServerCertVerifier;
 use rustls::crypto::CryptoProvider;
@@ -297,6 +298,10 @@ impl PlatformAdapter for Adapter {
 
     fn shell_command_escaped(command: &str, temp_dir: Option<&Path>) -> Command {
         unix::shell_command_escaped(command, temp_dir)
+    }
+
+    fn confine(command: Command, limits: &Confinement) -> io::Result<Command> {
+        confine::confine(command, limits)
     }
 
     fn process_working_dirs() -> Vec<PathBuf> {

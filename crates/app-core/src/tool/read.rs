@@ -165,7 +165,7 @@ impl Tool for ReadTool {
                 "intent": super::intent_schema_property(),
                 "file_path": {
                     "type": "string",
-                    "description": "Path; `p:10-40` line selector; a.zip:m, d.db:t; artifact://, memory://."
+                    "description": "Path; `p:10-40` line selector; a.zip:m, d.db:t; artifact://, memory://, pr://12, issue://12."
                 },
                 "start_line": {
                     "type": "integer",
@@ -668,6 +668,8 @@ fn remember_read(
 mod agent_url_tests;
 #[path = "read_archive.rs"]
 mod read_archive;
+#[path = "read_github.rs"]
+mod read_github;
 #[path = "read_horon.rs"]
 mod read_horon;
 #[path = "read_memory_url.rs"]
