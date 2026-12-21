@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -22,6 +23,54 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
 import bench_common as bc  # noqa: E402
+import bench_peak  # noqa: E402
+
+
+class FakeTree:
+    """A process tree whose shape and sizes the test sets between looks."""
+
+    def __init__(self, tree: dict[int, list[int]], sizes: dict[int, int]) -> None:
+        self.tree = tree
+        self.sizes = sizes
+
+    def children(self, pid: int) -> list[int]:
+        return self.tree.get(pid, [])
+
+    def resident(self, pid: int) -> int | None:
+        return self.sizes.get(pid)
+
+
+class PeakOfATree(unittest.TestCase):
+    def test_a_child_seen_once_is_not_added_to_its_parent(self) -> None:
+        # Between fork and exec the child reports its parent's pages.
+        reader = FakeTree({1: [2]}, {1: 40, 2: 40})
+        sampler = bench_peak.PeakSampler(1, reader)
+        sampler.look_at_tree()
+        sampler.observe()
+        reader.sizes[2] = 3
+        sampler.look_at_tree()
+        sampler.observe()
+        self.assertEqual(sampler.peak_bytes, 43)
+
+    def test_the_peak_survives_the_process_that_reached_it(self) -> None:
+        reader = FakeTree({1: [2]}, {1: 10, 2: 70})
+        sampler = bench_peak.PeakSampler(1, reader)
+        sampler.look_at_tree()
+        sampler.look_at_tree()
+        sampler.observe()
+        del reader.sizes[2]
+        sampler.observe()
+        self.assertEqual(sampler.peak_bytes, 80)
+
+    def test_a_short_process_shows_the_memory_it_touched(self) -> None:
+        size = 64 * 1024 * 1024
+        # Held for a few milliseconds: far less than the 30 ms between the
+        # samples this reader replaced.
+        script = f"import time; data = bytearray(b'x' * {size}); time.sleep(0.005)"
+        process = subprocess.Popen([sys.executable, "-c", script])
+        sampler = bench_peak.PeakSampler(process.pid).start()
+        process.wait(timeout=60)
+        self.assertGreaterEqual(sampler.stop(), size)
 
 
 class PipeName(unittest.TestCase):

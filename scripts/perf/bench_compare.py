@@ -13,6 +13,9 @@ Measured:
   oneshot_core      the same one-shot without ``--tools``, so the request
                     carries the default core tool surface; a run whose first
                     request offered no tools is ``core surface missing``
+  oneshot_unsaved   the same one-shot with every tool told to keep no session,
+                    so flush counts compare like with like
+                    (bench_unsaved_oneshot.py)
   sessions_memory   idle and post-turn process-tree RSS for N concurrent
                     sessions x K turns, the number of live processes in those
                     trees at the same samples, plus the server's own thread and
@@ -41,9 +44,9 @@ A second build of horon is a row too: `--bin horon-base=<path>` measures it with
 the same runner right after the candidate, so a before/after pair is produced on
 one machine, one mock server, and one load level instead of two runs.
 
-``--scenarios`` picks the phases (default ``oneshot,oneshot_core,sessions,skill,mcp``); a
-subset really does skip the rest, which is how a skill-only or MCP-only run is
-measured.
+``--scenarios`` picks the phases (default
+``oneshot,oneshot_core,oneshot_unsaved,sessions,skill,mcp``); a subset really
+does skip the rest, which is how a skill-only or MCP-only run is measured.
 
 Usage:
     python3 scripts/perf/bench_compare.py --bin horon=./target/release/horon-agent \
@@ -79,12 +82,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench_common as bc  # noqa: E402
 import bench_core_oneshot as bco  # noqa: E402
 import bench_fsync_paths as bfp  # noqa: E402
+import bench_peak  # noqa: E402
 import bench_request_bytes as brb  # noqa: E402
+import bench_unsaved_oneshot as buo  # noqa: E402
 
 SUITE = "compare"
 DEFAULT_TOOLS = ["horon", "jcode", "claude_code", "codex", "opencode", "pi", "omp", "omo"]
-DEFAULT_SCENARIOS = ["oneshot", "oneshot_core", "sessions", "skill", "mcp"]
-SCENARIO_NAMES = ("oneshot", "oneshot_core", "sessions", "skill", "mcp")
+SCENARIO_NAMES = ("oneshot", "oneshot_core", "oneshot_unsaved", "sessions", "skill", "mcp")
+DEFAULT_SCENARIOS = list(SCENARIO_NAMES)
 TURN_PROMPT = "List the files in the current directory, then reply with mock-ok."
 SESSION_TURNS = [
     "List the files in the current directory.",
@@ -884,6 +889,7 @@ def _measure_oneshot(
     except Exception:  # noqa: BLE001
         before = 0
     log_marks = _log_marks(env)
+    start_local_time = _local_time()
     started = time.perf_counter()
     started_wall = time.time()
     proc = subprocess.Popen(
@@ -896,7 +902,7 @@ def _measure_oneshot(
         text=True,
         **bc.new_group_kwargs(),
     )
-    sampler = bc.MemorySampler(proc.pid, interval=0.03).start()
+    sampler = bench_peak.PeakSampler(proc.pid).start()
     timed_out = False
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
@@ -908,7 +914,7 @@ def _measure_oneshot(
         except subprocess.TimeoutExpired:
             stdout, stderr = "", ""
     elapsed_ms = (time.perf_counter() - started) * 1000
-    exit_local_time = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    exit_local_time = _local_time()
     peak = sampler.stop()
     sentinel_seen = None
     mcp_ready_ms = None
@@ -974,7 +980,7 @@ def _measure_oneshot(
             fsync_paths = bfp.parse(trace, (os.path.realpath(root), root))
         elif trace is not None:
             syscall_counts = resolve_strace_counts(trace, error)
-    log_tail = _log_tail_since(env, log_marks)
+    log = _log_since(env, log_marks)
     return {
         "ms": None if timed_out else round(elapsed_ms, 2),
         "peak_rss_bytes": peak or None,
@@ -993,9 +999,16 @@ def _measure_oneshot(
         "result_excerpt": result_excerpt,
         "request_offsets_ms": request_offsets_ms,
         "request_bytes": request_bytes,
-        "log_tail": log_tail,
+        "log_tail": _log_tail(log),
+        "log": log,
+        "start_local_time": start_local_time,
         "exit_local_time": exit_local_time,
     }
+
+
+def _local_time() -> str:
+    """Now, in the form horon's own log lines carry."""
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
 
 def _horon_log_dir(env: dict) -> Path | None:
@@ -1011,12 +1024,12 @@ def _log_marks(env: dict) -> dict[str, int]:
     return {entry.name: entry.stat().st_size for entry in directory.iterdir() if entry.is_file()}
 
 
-def _log_tail_since(env: dict, marks: dict[str, int], limit: int = 40) -> list[str]:
-    """horon's own log lines from the end of its turn to exit, for the phase split.
+def _log_since(env: dict, marks: dict[str, int], limit: int = 400) -> list[str]:
+    """Every log line horon wrote during one run, for the phase split.
 
-    The lines carry the process's local timestamps; beside ``exit_local_time``
-    they show where the time between the last model request and exit goes, on
-    every OS, without a profiler.
+    The lines carry the process's local timestamps; between
+    ``start_local_time`` and ``exit_local_time`` they show where a run's time
+    goes, on every OS, without a profiler.
     """
     directory = _horon_log_dir(env)
     if directory is None or not directory.is_dir():
@@ -1031,8 +1044,19 @@ def _log_tail_since(env: dict, marks: dict[str, int], limit: int = 40) -> list[s
                 lines.extend(fh.read().decode("utf-8", "replace").splitlines())
         except OSError:
             continue
+    return [line[:240] for line in lines[:limit]]
+
+
+def _log_tail(lines: list[str], limit: int = 40) -> list[str]:
+    """The lines from the end of the turn to exit."""
     start = next((i for i, line in enumerate(lines) if "Turn complete" in line), max(0, len(lines) - limit))
-    return [line[:200] for line in lines[start:start + limit]]
+    return lines[start:start + limit]
+
+
+def keep_last_log(runs: list[dict]) -> None:
+    """Keep the full log of the last run only; one run is enough to read phases from."""
+    for run in runs[:-1]:
+        run.pop("log", None)
 
 
 def measure_version(argv: list[str], env: dict, runs: int) -> dict:
@@ -2007,6 +2031,13 @@ class HoronRunner(ToolRunner):
         argv = bco.argv(horon_oneshot_argv(self.binary))
         return bco.check_surface(measure_oneshot(argv, cwd, env, mock, timeout))
 
+    def oneshot_unsaved(
+        self, mock: MockServer, root: str, cwd: str, timeout: float, syscalls: bool = False
+    ) -> dict:
+        env = self._root(root, mock)
+        argv = buo.with_flag(horon_oneshot_argv(self.binary), "--no-session")
+        return measure_oneshot(argv, cwd, env, mock, timeout, syscalls=syscalls)
+
     def skill(self, mock: MockServer, root: str, cwd: str, timeout: float) -> dict:
         path = install_skill(os.path.join(cwd, ".horon", "skills"))
         # MCP is on for both new scenarios; with no server configured it costs
@@ -2095,6 +2126,13 @@ class ClaudeRunner(ToolRunner):
         env = claude_env(root, mock.base_url)
         return measure_oneshot(claude_oneshot_argv(self.binary), cwd, env, mock, timeout, syscalls=syscalls)
 
+    def oneshot_unsaved(
+        self, mock: MockServer, root: str, cwd: str, timeout: float, syscalls: bool = False
+    ) -> dict:
+        env = claude_env(root, mock.base_url)
+        argv = buo.with_flag(claude_oneshot_argv(self.binary), "--no-session-persistence")
+        return measure_oneshot(argv, cwd, env, mock, timeout, syscalls=syscalls)
+
     def skill(self, mock: MockServer, root: str, cwd: str, timeout: float) -> dict:
         path = install_skill(os.path.join(root, "home", ".claude", "skills"))
         env = claude_env(root, mock.base_url)
@@ -2137,6 +2175,13 @@ class CodexRunner(ToolRunner):
         return measure_oneshot(
             codex_oneshot_argv(self.binary, mock.base_url), cwd, env, mock, timeout, syscalls=syscalls
         )
+
+    def oneshot_unsaved(
+        self, mock: MockServer, root: str, cwd: str, timeout: float, syscalls: bool = False
+    ) -> dict:
+        env = codex_env(root)
+        argv = buo.with_flag(codex_oneshot_argv(self.binary, mock.base_url), "--ephemeral")
+        return measure_oneshot(argv, cwd, env, mock, timeout, syscalls=syscalls)
 
     def skill(self, mock: MockServer, root: str, cwd: str, timeout: float) -> dict:
         # This Codex build has no file-read tool: it lists the skill in the
@@ -2214,6 +2259,9 @@ class PiRunner(ToolRunner):
         env = pi_env(root, mock.base_url or "")
         return measure_oneshot(pi_oneshot_argv(self.binary), cwd, env, mock, timeout, syscalls=syscalls)
 
+    # The plain one-shot already passes --no-session.
+    oneshot_unsaved = oneshot
+
     def skill(self, mock: MockServer, root: str, cwd: str, timeout: float) -> dict:
         path = install_skill(os.path.join(root, "pi", "skills"))
         env = pi_env(root, mock.base_url or "")
@@ -2247,6 +2295,9 @@ class OmpRunner(ToolRunner):
     ) -> dict:
         env = omp_env(root, mock.base_url or "")
         return measure_oneshot(omp_oneshot_argv(self.binary), cwd, env, mock, timeout, syscalls=syscalls)
+
+    # The plain one-shot already passes --no-session.
+    oneshot_unsaved = oneshot
 
     def skill(self, mock: MockServer, root: str, cwd: str, timeout: float) -> dict:
         env = omp_env(root, mock.base_url or "")
@@ -2290,6 +2341,9 @@ class OmoRunner(ToolRunner):
     ) -> dict:
         env = omo_env(root, mock.base_url or "")
         return measure_oneshot(omo_oneshot_argv(self.binary), cwd, env, mock, timeout, syscalls=syscalls)
+
+    # The plain one-shot already passes --no-session.
+    oneshot_unsaved = oneshot
 
     def skill(self, mock: MockServer, root: str, cwd: str, timeout: float) -> dict:
         env = omo_env(root, mock.base_url or "")
@@ -2702,6 +2756,7 @@ def _empty_result(runner: ToolRunner) -> dict:
         "version_ms": None,
         "oneshot": None,
         "oneshot_core": None,
+        "oneshot_unsaved": None,
         "sessions_memory": None,
         "skill": None,
         "mcp": None,
@@ -2831,6 +2886,8 @@ def measure_tools(
                                  "error": str(exc)[:300]}
                             )
             for index, result in enumerate(results):
+                keep_last_log(oneshot_runs_by_row[index])
+                keep_last_log(syscall_runs_by_row[index])
                 if not result["error"]:
                     result["oneshot"] = summarize_oneshot(
                         oneshot_runs_by_row[index], syscall_runs_by_row[index] if syscalls else None
@@ -2850,6 +2907,15 @@ def measure_tools(
 
         if "oneshot_core" in selected:
             bco.measure(runners, results, roots, mock, oneshot_runs, timeout)
+
+        if buo.SCENARIO in selected:
+            buo.measure(runners, results, roots, mock, oneshot_runs, timeout, syscalls)
+
+        for scenario in (bco.SCENARIO, buo.SCENARIO):
+            for result in results:
+                record = result.get(scenario) or {}
+                keep_last_log(record.get("runs") or [])
+                keep_last_log(record.get("syscall_runs") or [])
 
         if "sessions" in selected:
             points_by_row: list[list[dict]] = [[] for _ in runners]
@@ -2892,6 +2958,7 @@ def measure_tools(
             for index, result in enumerate(results):
                 if result["error"] or result.get(scenario) is not None:
                     continue
+                keep_last_log(runs_by_row[index])
                 result[scenario] = summarize_scenario(runs_by_row[index])
     finally:
         for root, _cwd in roots.values():
@@ -3111,6 +3178,8 @@ def render_markdown(
     # A report written before this row existed has no key for it and keeps its shape.
     if "oneshot_core" in scenarios and any("oneshot_core" in result for result in results):
         lines.extend(bco.markdown_section(results, scenario_row))
+    if buo.SCENARIO in scenarios and any(buo.SCENARIO in result for result in results):
+        lines.extend(buo.markdown_section(results, scenario_row, fmt_calls))
 
     # Skill invocation
     if "skill" in scenarios:

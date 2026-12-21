@@ -230,7 +230,7 @@ def _forest_lookup():
     macOS answers per pid with ``pgrep -P`` and has no snapshot to reuse.
     """
     if IS_WINDOWS:
-        children = _windows_children_map()
+        children = windows_children_map()
         return children.get
     if os.path.isdir("/proc"):
         children = _linux_children_map()
@@ -440,7 +440,7 @@ def _windows_processes() -> list[tuple[int, int]]:
     return entries
 
 
-def _windows_children_map() -> dict[int, list[int]]:
+def windows_children_map() -> dict[int, list[int]]:
     children: dict[int, list[int]] = {}
     for pid, parent in _windows_processes():
         if pid != parent:
@@ -448,22 +448,43 @@ def _windows_children_map() -> dict[int, list[int]]:
     return children
 
 
-def _windows_rss(pid: int) -> int | None:
-    """Working set of ``pid``, Windows' resident-memory equivalent of RSS."""
+def windows_open_process(pid: int) -> int | None:
+    """A handle that can read ``pid``'s memory counters, or None. Close it with ``windows_close_handle``."""
     for access in (_PROCESS_QUERY_LIMITED_INFORMATION | _PROCESS_VM_READ, _PROCESS_QUERY_LIMITED_INFORMATION):
         handle = _kernel32.OpenProcess(access, False, pid)
         if handle:
-            break
-    else:
+            return handle
+    return None
+
+
+def windows_close_handle(handle: int) -> None:
+    _kernel32.CloseHandle(handle)
+
+
+def _windows_memory_counters(handle: int):
+    counters = _ProcessMemoryCounters()
+    counters.cb = _ctypes.sizeof(_ProcessMemoryCounters)
+    if not _kernel32.K32GetProcessMemoryInfo(handle, _ctypes.byref(counters), counters.cb):
+        return None
+    return counters
+
+
+def windows_peak_working_set(handle: int) -> int | None:
+    """Highest working set the process behind ``handle`` reached, also after it exited."""
+    counters = _windows_memory_counters(handle)
+    return int(counters.PeakWorkingSetSize) if counters is not None else None
+
+
+def _windows_rss(pid: int) -> int | None:
+    """Working set of ``pid``, Windows' resident-memory equivalent of RSS."""
+    handle = windows_open_process(pid)
+    if handle is None:
         return None
     try:
-        counters = _ProcessMemoryCounters()
-        counters.cb = _ctypes.sizeof(_ProcessMemoryCounters)
-        if not _kernel32.K32GetProcessMemoryInfo(handle, _ctypes.byref(counters), counters.cb):
-            return None
-        return int(counters.WorkingSetSize)
+        counters = _windows_memory_counters(handle)
+        return int(counters.WorkingSetSize) if counters is not None else None
     finally:
-        _kernel32.CloseHandle(handle)
+        windows_close_handle(handle)
 
 
 
@@ -598,44 +619,6 @@ def cpu_usage_between(before: dict, after: dict) -> dict:
     }
 
 
-class MemorySampler:
-    """Background sampler that keeps the peak tree RSS of a process."""
-
-    def __init__(self, pid: int, interval: float = 0.02):
-        self.pid = pid
-        self.interval = interval
-        self.peak_rss = 0
-        self._stop = False
-
-    def sample_once(self) -> int:
-        rss = process_tree_rss_bytes(self.pid)
-        if rss > self.peak_rss:
-            self.peak_rss = rss
-        return rss
-
-    def start(self) -> "MemorySampler":
-        import threading
-
-        def loop() -> None:
-            while not self._stop:
-                try:
-                    self.sample_once()
-                except Exception:  # noqa: BLE001 - sampling must never kill a bench
-                    pass
-                time.sleep(self.interval)
-
-        self._thread = threading.Thread(target=loop, daemon=True)
-        self._thread.start()
-        return self
-
-    def stop(self) -> int:
-        self._stop = True
-        thread = getattr(self, "_thread", None)
-        if thread is not None:
-            thread.join(timeout=2)
-        return self.peak_rss
-
-
 # ---------------------------------------------------------------------------
 # Process control
 # ---------------------------------------------------------------------------
@@ -694,16 +677,22 @@ class PipeStream:
         import msvcrt
 
         handle = msvcrt.get_osfhandle(self._fh.fileno())
-        deadline = None if self._timeout is None else time.perf_counter() + self._timeout
+        started = time.perf_counter()
+        deadline = None if self._timeout is None else started + self._timeout
         available = _wintypes.DWORD(0)
         while True:
             if not _kernel32.PeekNamedPipe(handle, None, 0, None, _ctypes.byref(available), None):
                 return b""
             if available.value:
                 return self._fh.read(min(size, available.value))
-            if deadline is not None and time.perf_counter() >= deadline:
+            now = time.perf_counter()
+            if deadline is not None and now >= deadline:
                 raise TimeoutError("timed out")
-            time.sleep(0.002)
+            # A tool that answers in under a millisecond must not read as the
+            # length of this wait, so the first moments are watched without
+            # sleeping and only a slow answer is waited for.
+            if now - started > PIPE_WATCH_S:
+                time.sleep(READY_POLL_S)
 
     def close(self) -> None:
         self._fh.close()
@@ -716,6 +705,12 @@ class PipeStream:
 
 
 ERROR_PIPE_BUSY = 231
+
+# How often a readiness check looks again. It bounds how much later than the
+# truth a "ready" is reported, so it stays well under what is being measured.
+READY_POLL_S = 0.0005
+# How long a pipe read watches for the answer before it starts sleeping.
+PIPE_WATCH_S = 0.003
 
 
 def _pipe_unavailable(exc: OSError) -> bool:
@@ -756,7 +751,7 @@ def ipc_connect(path: str, timeout: float | None = None, connect_timeout: float 
         except OSError as exc:
             if not _pipe_unavailable(exc) or time.perf_counter() >= deadline:
                 raise
-            time.sleep(0.01)
+            time.sleep(READY_POLL_S)
     stream = PipeStream(fh)
     stream.settimeout(timeout)
     return stream
@@ -771,7 +766,7 @@ def wait_for_socket(path: str, timeout_s: float) -> bool:
             return True
         except OSError:
             pass
-        time.sleep(0.02)
+        time.sleep(READY_POLL_S)
     return False
 
 
