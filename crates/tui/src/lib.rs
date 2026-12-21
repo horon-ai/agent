@@ -56,6 +56,7 @@ pub mod report;
 mod report_subagents;
 mod resources;
 mod resume_hint;
+mod row_paint;
 pub mod scroll;
 pub mod sdk_bridge;
 mod selection;

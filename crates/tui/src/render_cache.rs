@@ -29,13 +29,12 @@
 //! `markdown::render_settling`), which are only ever appended to, and the rows
 //! of the lines after them, which are built again when their text changes.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
 use horon_agent_tool_types::Language;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
 use crate::item_lines::{self, Look};
 use crate::keys::Key;
@@ -139,26 +138,6 @@ impl Rows {
     /// The rows as lines of their own.
     pub(crate) fn to_vec(&self) -> Vec<Line<'static>> {
         self.iter().cloned().collect()
-    }
-
-    /// The rows as lines that borrow their text from these, for a widget that
-    /// takes its lines by value: a row costs the list of its spans and not a copy
-    /// of every string in them.
-    pub(crate) fn borrowed(&self) -> Vec<Line<'_>> {
-        self.iter()
-            .map(|line| Line {
-                style: line.style,
-                alignment: line.alignment,
-                spans: line
-                    .spans
-                    .iter()
-                    .map(|span| Span {
-                        style: span.style,
-                        content: Cow::Borrowed(span.content.as_ref()),
-                    })
-                    .collect(),
-            })
-            .collect()
     }
 }
 

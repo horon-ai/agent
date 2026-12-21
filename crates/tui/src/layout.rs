@@ -199,7 +199,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         width: content_width,
         ..transcript_area
     };
-    frame.render_widget(Paragraph::new(pane.rows.borrowed()), rows_area);
+    crate::row_paint::draw(frame.buffer_mut(), rows_area, pane.rows.iter());
     dock::draw_scrollbar(frame.buffer_mut(), transcript_area, rows_height, app);
     if let Some(indicator) = pane.indicator {
         let indicator_area = Rect {
