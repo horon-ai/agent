@@ -15,6 +15,9 @@ const QUIET: Duration = Duration::from_millis(150);
 /// How long running turns may hold the release back on a server that never rests.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
+/// How often the watchdog samples what the allocator retains.
+const WATCHDOG_INTERVAL: Duration = Duration::from_secs(120);
+
 static SCHEDULED: AtomicBool = AtomicBool::new(false);
 
 /// Holds [`SCHEDULED`], and clears it also when the runtime drops the task.
@@ -30,6 +33,28 @@ impl Drop for Schedule {
     fn drop(&mut self) {
         SCHEDULED.store(false, Ordering::Release);
     }
+}
+
+/// Watch for heap that no turn's end released, unless the threshold is off.
+///
+/// A server that hosts mostly idle sessions rarely reaches [`after_turn`], so
+/// what loads and listings freed is checked against the threshold now and then.
+pub(super) fn spawn_watchdog() {
+    let threshold = crate::process_memory::retention_trim_threshold_bytes();
+    if threshold == u64::MAX {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(WATCHDOG_INTERVAL);
+        loop {
+            interval.tick().await;
+            crate::process_memory::release_retained_heap_if_excessive(
+                "server_retention_watchdog",
+                threshold,
+                Duration::from_secs(60),
+            );
+        }
+    });
 }
 
 /// Schedule one release for the turns that finish around now.

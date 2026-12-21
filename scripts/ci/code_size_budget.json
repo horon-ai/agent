@@ -2,12 +2,12 @@
   "threshold_loc": 1200,
   "tracked_files": {
     "crates/agent-sdk/src/client.rs": 2674,
-    "crates/app-core/src/agent.rs": 1578,
+    "crates/app-core/src/agent.rs": 1574,
     "crates/app-core/src/agent/turn_execution.rs": 1834,
     "crates/app-core/src/agent/turn_loops.rs": 2190,
     "crates/app-core/src/agent/turn_streaming_mpsc.rs": 2718,
-    "crates/app-core/src/server.rs": 2438,
-    "crates/app-core/src/server/client_lifecycle.rs": 4486,
+    "crates/app-core/src/server.rs": 2418,
+    "crates/app-core/src/server/client_lifecycle.rs": 4430,
     "crates/app-core/src/server/client_session.rs": 1926,
     "crates/app-core/src/server/comm_control.rs": 2510,
     "crates/app-core/src/server/state.rs": 1637,
@@ -27,10 +27,10 @@
     "crates/compaction-core/src/lib.rs": 1349,
     "crates/config-types/src/lib.rs": 1462,
     "crates/harness-api-server/src/translate.rs": 3838,
-    "crates/provider-core/src/lib.rs": 1504,
-    "crates/session-store/src/schema.rs": 1327,
+    "crates/provider-core/src/lib.rs": 1503,
+    "crates/session-store/src/schema.rs": 1284,
     "src/cli/cloud_move.rs": 1515,
-    "src/cli/commands.rs": 1615
+    "src/cli/commands.rs": 1612
   },
   "version": 1
 }
