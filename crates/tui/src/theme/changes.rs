@@ -37,6 +37,7 @@ use ratatui::style::{Color, Style};
 
 use crate::settings::Settings;
 
+use super::depth::adapt_foreground;
 use super::schema::Theme;
 
 /// The setting that picks a palette: `theme` or `accessible`.
@@ -114,11 +115,24 @@ impl ChangePalette {
     ///
     /// [`Self::Theme`] answers the theme's own pair unchanged, which is what
     /// makes the setting reversible: the same call restores what the file says.
+    ///
+    /// The accessible pair lives in this file as RGB constants rather than in a
+    /// theme, so it is brought down to the theme's colour depth here: the
+    /// nearest 256-colour entry, a cyan and a red where only 16 colours are
+    /// shown, and no colour at all where colour is off. The theme's own pair
+    /// is already at the theme's depth.
     pub fn colors(self, theme: &Theme) -> (Color, Color) {
+        let depth = theme.depth;
         match self {
             Self::Theme => (theme.core.success, theme.core.error),
-            Self::Accessible if for_light_background(theme) => (LIGHT_ADDED, LIGHT_REMOVED),
-            Self::Accessible => (DARK_ADDED, DARK_REMOVED),
+            Self::Accessible if for_light_background(theme) => (
+                adapt_foreground(LIGHT_ADDED, depth, Color::Cyan),
+                adapt_foreground(LIGHT_REMOVED, depth, Color::Red),
+            ),
+            Self::Accessible => (
+                adapt_foreground(DARK_ADDED, depth, Color::Cyan),
+                adapt_foreground(DARK_REMOVED, depth, Color::Red),
+            ),
         }
     }
 }
@@ -290,4 +304,26 @@ fn relative_luminance(color: Color) -> Option<f64> {
         }
     };
     Some(0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::depth::{ColorDepth, adapt};
+
+    #[test]
+    fn the_accessible_pair_follows_the_colour_depth_of_the_theme() {
+        let at = |depth| ChangePalette::Accessible.colors(&adapt(&Theme::default(), depth));
+        assert_eq!(at(ColorDepth::TrueColor), (DARK_ADDED, DARK_REMOVED));
+        let (added, removed) = at(ColorDepth::Ansi256);
+        assert!(matches!(added, Color::Indexed(_)) && matches!(removed, Color::Indexed(_)));
+        assert_eq!(at(ColorDepth::Ansi16), (Color::Cyan, Color::Red));
+        assert_eq!(at(ColorDepth::None), (Color::Reset, Color::Reset));
+    }
+
+    #[test]
+    fn the_theme_palette_keeps_the_themes_own_pair_at_any_depth() {
+        let theme = adapt(&Theme::default(), ColorDepth::Ansi16);
+        assert_eq!(ChangePalette::Theme.colors(&theme), (Color::Green, Color::Red));
+    }
 }

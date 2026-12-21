@@ -5,22 +5,26 @@
 //! construction while the call is still arriving), the cut that keeps a
 //! finished call's output small, the elapsed-time wording, and truncation that
 //! respects cell width instead of byte or character count. The transcript tests
-//! pin these directly, and the renderer below is the only place a card's shape
-//! is decided.
+//! pin these directly, and [`card`] is the only place a card's shape is
+//! decided: a rail in the colour of the call's phase, a header row, the
+//! argument, the preview and its marker.
 
 use std::borrow::Cow;
 use std::time::Instant;
 
-use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::keys::Key;
-use crate::theme::changes::{self, RowStyle};
-use crate::theme::symbols::Border;
+use crate::theme::changes::RowStyle;
 use crate::theme::{Symbols, Theme};
-use crate::transcript::{Decision, ToolCall, ToolState};
+use crate::transcript::ToolCall;
 use crate::wrap::{self, Indented, Sides};
+
+#[path = "tool_card.rs"]
+mod card;
+
+pub(crate) use card::rows_with;
 
 /// Preview rows kept by default, as `transcript.tool_output_lines` resolves.
 pub const DEFAULT_OUTPUT_LINES: usize = 3;
@@ -33,10 +37,6 @@ pub const MAX_INPUT_BYTES: usize = 4096;
 /// Lines of an argument the card shows under its title when the title has no
 /// room for it; the rest are counted.
 const MAX_ARGUMENT_LINES: usize = 6;
-
-/// Columns a border row spends around its label: the corner and the line
-/// before it, a space on each side of the label, and the closing corner.
-const BORDER_COLUMNS: usize = 5;
 
 /// The key whose value is drawn as a shell command, under a `$ ` prompt.
 const COMMAND_KEY: &str = "command";
@@ -85,7 +85,8 @@ impl OutputHead {
 /// shows.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Retained<'a> {
-    /// The key that shows the rest of this call's output.
+    /// The key that shows the rest of this call's output, or folds it again
+    /// while `text` is drawn.
     pub key: Option<Key>,
     /// The whole output, when the call is drawn expanded.
     pub text: Option<&'a str>,
@@ -93,6 +94,10 @@ pub struct Retained<'a> {
     pub kept: bool,
     /// Whether this is the call the expand key acts on.
     pub selected: bool,
+    /// Whether the reader turned previews off (`transcript.tool_output_lines`
+    /// is 0), in which case a finished call without a preview is not known to
+    /// have printed nothing.
+    pub previews_off: bool,
     /// UI language for status badges on this tool card.
     pub language: horon_agent_tool_types::Language,
 }
@@ -154,6 +159,9 @@ struct CardMeta<'a> {
     intent: Option<String>,
     skill: Option<String>,
     primary: Option<(&'static str, String)>,
+    /// Whether the arguments are a whole JSON value, which is what tells a call
+    /// still being written from one that only waits to run.
+    complete: bool,
 }
 
 impl<'a> CardMeta<'a> {
@@ -164,11 +172,14 @@ impl<'a> CardMeta<'a> {
                 intent: None,
                 skill: None,
                 primary: None,
+                complete: false,
             };
         }
         // A call still streaming is unfinished JSON, which the scan branch reads.
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&call.input) {
-            return Self::from_value(call.name.as_str(), value);
+            let mut meta = Self::from_value(call.name.as_str(), value);
+            meta.complete = true;
+            return meta;
         }
         Self::from_partial(call.name.as_str(), &call.input)
     }
@@ -226,6 +237,7 @@ impl<'a> CardMeta<'a> {
             intent,
             skill,
             primary,
+            complete: false,
         }
     }
 
@@ -269,6 +281,7 @@ impl<'a> CardMeta<'a> {
             intent,
             skill,
             primary,
+            complete: false,
         }
     }
 }
@@ -427,6 +440,11 @@ pub(crate) fn preview_for(name: &str, input: &str, output: Option<&str>, lines: 
     (head, hides)
 }
 
+/// A catalog string whose `{n}` is `count`, such as `+3 lines`.
+pub(crate) fn counted(language: horon_agent_tool_types::Language, key: crate::i18n::ScreenKey, count: usize) -> String {
+    crate::i18n::screen(language, key).replace("{n}", &count.to_string())
+}
+
 /// `text` cut to at most `width` cells, with a trailing `…` when it was cut.
 ///
 /// A wide character that would overflow starts nothing: the cut lands before it
@@ -578,488 +596,26 @@ pub fn lines_with(
 /// rows near its end, so [`CallRows::Expanded`] hands over the text instead and
 /// the pane makes the rows it draws.
 pub(crate) enum CallRows<'a> {
-    /// Every line is built: the title, the argument, a failure, the preview and
-    /// its marker, and the closing row.
+    /// Every line is built: the header, the argument, a failure, the preview
+    /// and its marker.
     Built(Vec<Indented>),
-    /// The lines above the output, the output itself, and the closing row.
+    /// The lines above the output, the output itself, and the row under it.
     Expanded {
-        /// The lines above the output: the title, the argument, and a
-        /// failure's message.
+        /// The lines above the output: the header, the argument, a failure's
+        /// message and the `Output` divider.
         head: Vec<Indented>,
         /// The whole kept output, one row per line.
         text: &'a str,
         /// The style every output row is drawn in, or the styles that tell an
         /// added line and a removed one apart.
         style: RowStyle,
-        /// The card's sides, which every output row is drawn between.
+        /// The card's rail, widened so an output row starts under the header's
+        /// title like every other body row of the card.
         sides: Sides,
-        /// The card's closing row.
+        /// The row under the output: the key that folds the call again, or a
+        /// blank row of the card when no key is bound.
         foot: Indented,
     },
-}
-
-/// Pre-built horizontal bar runs borrowed by [`Card::rule`] for panes up to
-/// this wide without heap allocation.
-const HORIZ_COLUMNS: usize = 256;
-
-const HORIZ_ASCII: &str = match std::str::from_utf8(&[b'-'; HORIZ_COLUMNS]) {
-    Ok(dashes) => dashes,
-    Err(_) => "",
-};
-
-const HORIZ_ROUNDED_BYTES: [u8; HORIZ_COLUMNS * 3] = {
-    let mut buf = [0u8; HORIZ_COLUMNS * 3];
-    let mut i = 0;
-    while i < HORIZ_COLUMNS {
-        buf[i * 3] = 0xe2;
-        buf[i * 3 + 1] = 0x94;
-        buf[i * 3 + 2] = 0x80;
-        i += 1;
-    }
-    buf
-};
-
-const HORIZ_ROUNDED: &str = match std::str::from_utf8(&HORIZ_ROUNDED_BYTES) {
-    Ok(bars) => bars,
-    Err(_) => "",
-};
-
-/// `fill` repetitions of a border's horizontal glyph, borrowed when it fits.
-fn horizontal_fill(line: &'static str, fill: usize) -> Cow<'static, str> {
-    if line == "─"
-        && let Some(slice) = HORIZ_ROUNDED.get(..fill.saturating_mul(3))
-    {
-        return Cow::Borrowed(slice);
-    }
-    if line == "-"
-        && let Some(slice) = HORIZ_ASCII.get(..fill)
-    {
-        return Cow::Borrowed(slice);
-    }
-    Cow::Owned(line.repeat(fill))
-}
-
-/// The box one card is drawn in.
-struct Card {
-    /// The glyphs of the box.
-    border: Border,
-    /// The style of every part of the box.
-    edge: Style,
-    /// The pane's width, which every border row fills exactly.
-    width: usize,
-}
-
-impl Card {
-    /// The sides every row between the top and the bottom is drawn between.
-    fn sides(&self) -> Sides {
-        Sides::boxed(self.border.vertical, self.edge)
-    }
-
-    /// `line` inside the card, its continuation rows keeping `indent` columns.
-    fn boxed(&self, line: Line<'static>, indent: usize) -> Indented {
-        Indented::boxed(line, indent, self.sides())
-    }
-
-    /// Columns a border row's label may take.
-    fn label_budget(&self) -> usize {
-        self.width.saturating_sub(BORDER_COLUMNS + 1)
-    }
-
-    /// A border row: `open`, the line with `label` near its start, and `close`.
-    ///
-    /// The row is exactly the pane's width whenever the label fits its budget,
-    /// so the closing corner lines up with the sides of the rows between.
-    fn rule(&self, open: &'static str, close: &'static str, label: Vec<Span<'static>>) -> Indented {
-        let line = self.border.horizontal;
-        let line_width = line.width();
-        let mut used = open.width() + line_width + close.width();
-        let mut spans = Vec::with_capacity(label.len() + 6);
-        spans.push(Span::styled(open, self.edge));
-        spans.push(Span::styled(line, self.edge));
-        if !label.is_empty() {
-            used += 2 + label.iter().map(|span| wrap::drawn_width(&span.content)).sum::<usize>();
-            spans.push(Span::raw(" "));
-            spans.extend(label);
-            spans.push(Span::raw(" "));
-        }
-        let fill = self.width.saturating_sub(used) / line_width.max(1);
-        if fill > 0 {
-            spans.push(Span::styled(horizontal_fill(line, fill), self.edge));
-        }
-        spans.push(Span::styled(close, self.edge));
-        Indented::plain(Line::from(spans))
-    }
-}
-
-/// The lines of one tool call's card, keeping a cut output as the text it came
-/// from.
-///
-/// The title row carries the outcome's glyph, the name and, when it fits, the
-/// argument. An argument that does not fit, or that runs over several lines,
-/// is drawn under the title instead, and an `Output` divider separates it from
-/// what the call returned. A failure puts its message on the rows below the
-/// title: the message is usually longer than the pane. The closing row says
-/// what became of the call and how long it took.
-///
-/// A running call with nothing to show inside the card yet is the exception:
-/// it is one status line, `◐ title · running`, until it has.
-pub(crate) fn rows_with<'a>(
-    call: &ToolCall,
-    theme: &Theme,
-    symbols: Symbols,
-    width: u16,
-    retained: Retained<'a>,
-    spin: &'static str,
-) -> CallRows<'a> {
-    // The frame of the turning mark this draw shows; the card's redesign
-    // reads it for a running call.
-    let _ = spin;
-    // A call the approval gate refused never ran, so it is never drawn as a
-    // failure: it waits under the in-progress glyph, and once the request is
-    // decided it says what the answer was. The dot is the quietest marker the
-    // client has and it is not the tick of a call that ran.
-    let (glyph, color) = match &call.state {
-        ToolState::Running | ToolState::Waiting(_) => (symbols.tool_running, theme.transcript.tool_running),
-        ToolState::Done => (symbols.tool_done, theme.transcript.tool_done),
-        ToolState::Failed(_) => (symbols.tool_error, theme.transcript.tool_error),
-        ToolState::Settled(Decision::Allowed | Decision::AllowedAlways, _) => (symbols.bullet, theme.transcript.notice),
-        ToolState::Settled(Decision::Denied | Decision::Unanswered, _) => {
-            (symbols.tool_error, theme.transcript.tool_error)
-        }
-    };
-    // A card that did not get what it asked for is boxed in the error colour,
-    // so a failure is found by scanning the edges, not by reading every title.
-    // A running card is boxed in the running colour, so the call still at work
-    // stands out from the finished ones around it.
-    let failed = matches!(
-        call.state,
-        ToolState::Failed(_) | ToolState::Settled(Decision::Denied | Decision::Unanswered, _)
-    );
-    let running = matches!(call.state, ToolState::Running);
-    let card = Card {
-        border: symbols.border,
-        edge: Style::default().fg(if failed || running { color } else { theme.core.border }),
-        width: usize::from(width),
-    };
-    let muted = Style::default().fg(theme.core.muted);
-    // Neither a parked call nor a decided one ran, so neither has a duration,
-    // and neither previews the refusal the harness echoed back as output.
-    let settled = matches!(call.state, ToolState::Waiting(_) | ToolState::Settled(_, _));
-
-    let mut name = Style::default()
-        .fg(theme.transcript.tool_title)
-        .add_modifier(Modifier::BOLD);
-    if retained.selected {
-        // The view decides which call the key acts on, so the card has to show
-        // it even where the marker's key label does not fit on one row.
-        name = name.add_modifier(Modifier::UNDERLINED);
-    }
-    let look = TitleLook {
-        glyph,
-        glyph_style: Style::default().fg(color),
-        name,
-        muted,
-        address: Style::default().fg(theme.core.warning),
-    };
-    let meta = CardMeta::of(call);
-    // A running call with nothing inside its card yet (a `wait`, or a call whose
-    // argument fits the title) is one status line rather than a box with nothing
-    // between its edges, the way a pending call reads in omp. The glyph keeps the
-    // column a card's glyph sits in, so titles still line up down the pane, and
-    // the line becomes the card once the call has something to show.
-    let mut force_below = false;
-    if running && call.output.is_none() && retained.text.is_none() {
-        let mut status = tool_state_label(&call.state, retained.language).to_string();
-        if let Some(millis) = call.duration_ms {
-            status.push(' ');
-            push_elapsed(&mut status, millis);
-        }
-        let pad = card.border.top_left.width() + card.border.horizontal.width() + 1;
-        let budget = card.width.saturating_sub(pad + 3 + status.width());
-        if budget > look.glyph.width() + 1 {
-            let (title, below) = title_spans(meta.clone(), &look, budget, running, false);
-            if below.is_none() {
-                let mut spans = Vec::with_capacity(title.len() + 3);
-                spans.push(Span::raw(" ".repeat(pad)));
-                spans.extend(title);
-                spans.push(Span::styled(" · ", muted));
-                spans.push(Span::styled(status, look.glyph_style));
-                return CallRows::Built(vec![Indented::plain(Line::from(spans))]);
-            }
-            // The argument needs a row of its own, so the card is drawn, and
-            // the argument stays below the title even where the card's wider
-            // title would hold it: a box around nothing is what this avoids.
-            force_below = true;
-        }
-    }
-    let (title, below) = title_spans(meta, &look, card.label_budget(), running, force_below);
-    let mut rows = vec![card.rule(card.border.top_left, card.border.top_right, title)];
-
-    if let Some((key, value)) = &below {
-        argument_rows(&mut rows, &card, key, value, theme, muted);
-    }
-    let divider = |rows: &mut Vec<Indented>| {
-        if below.is_some() {
-            rows.push(card.rule(
-                card.border.tee_left,
-                card.border.tee_right,
-                vec![Span::styled("Output", muted)],
-            ));
-        }
-    };
-
-    let mut error_text: Option<&str> = None;
-    if let ToolState::Failed(message) = &call.state {
-        error_text = Some(message.as_str());
-        divider(&mut rows);
-        rows.push(card.boxed(
-            Line::from(Span::styled(
-                truncate_cells(display_error(message), MAX_PREVIEW_CELLS),
-                Style::default().fg(color),
-            )),
-            0,
-        ));
-    }
-    let failure_divided = error_text.is_some();
-
-    // A finished call's title already carries its tick, so its closing row says
-    // only how long it took, in the muted grey that reads above the border but
-    // below the content. Every other outcome keeps its word in its own colour.
-    let (status, status_style) = match (&call.state, call.duration_ms) {
-        (ToolState::Done, Some(millis)) => {
-            let mut elapsed = String::new();
-            push_elapsed(&mut elapsed, millis);
-            (elapsed, muted)
-        }
-        (ToolState::Done, None) => (String::new(), muted),
-        _ => {
-            let mut status = tool_state_label(&call.state, retained.language).to_string();
-            if !settled && let Some(millis) = call.duration_ms {
-                status.push(' ');
-                push_elapsed(&mut status, millis);
-            }
-            (status, Style::default().fg(color))
-        }
-    };
-    // A status that already fits is drawn as it is, without a second copy.
-    let budget = card.label_budget();
-    let status = if status.width() <= budget.max(1) {
-        status
-    } else {
-        truncate_cells(&status, budget)
-    };
-    let label = if status.is_empty() {
-        Vec::new()
-    } else {
-        vec![Span::styled(status, status_style)]
-    };
-    let foot = card.rule(card.border.bottom_left, card.border.bottom_right, label);
-
-    // The change palette colours an added or removed line and leaves every
-    // other row as the output's own quiet style. The row keeps its own sign
-    // either way, so the colour is never the only thing that marks a change,
-    // and a block without a diff keeps one style: a leading sign means a change
-    // only inside a diff.
-    let plain = Style::default().fg(theme.transcript.notice);
-    if let Some(text) = retained.text.filter(|_| !settled) {
-        // An expanded call draws every row it kept. That is true even where the
-        // preview would have repeated the failure text above it: the press was a
-        // request for the output itself, not for the summary the card already
-        // carries. The output stays a borrowed str: a row is made only where the
-        // pane draws one.
-        if !failure_divided {
-            divider(&mut rows);
-        }
-        return CallRows::Expanded {
-            head: rows,
-            text,
-            style: RowStyle::for_theme(theme, plain, || changes::looks_like_diff_text(text)),
-            sides: card.sides(),
-            foot,
-        };
-    }
-    if let Some(output) = call.output.as_ref().filter(|_| !settled) {
-        // A failed call's stored output is the failure text itself, so drawing
-        // it again would say the same thing twice.
-        // The failure row is cut with a marker, so the marker comes off before
-        // the comparison: what is left must be a prefix of the message itself.
-        let repeats_error = output.rows.first().is_some_and(|first| {
-            let shown = first.trim_end_matches('…').trim();
-            !shown.is_empty() && error_text.is_some_and(|message| message.contains(shown))
-        });
-        if !repeats_error {
-            if !failure_divided {
-                divider(&mut rows);
-            }
-            let style = RowStyle::for_theme(theme, plain, || changes::looks_like_diff(&output.rows));
-            if let Some(edit) = output.edit.as_ref() {
-                for line in edit.lines(theme) {
-                    rows.push(card.boxed(line, 0));
-                }
-            } else {
-                for row in &output.rows {
-                    rows.push(card.boxed(Line::from(Span::styled(row.clone(), style.of(row))), 0));
-                }
-            }
-            // A row cut at its right edge hides output with no rows to count, so
-            // the count alone would say the preview is whole. A call whose text
-            // the client no longer holds (it fell out of the window) gets no
-            // marker: a count promising a view that is gone is worse than none.
-            //
-            // The marker is one row in every state it is drawn in. The key label
-            // is added only where the whole marker still fits on that one row,
-            // because the label moves to a new call when the next output arrives
-            // and the card it leaves is never measured again: a label that pushed
-            // the marker onto a second row would shift a held view. The key keeps
-            // working where the hint is dropped.
-            let marker = if output.edit.is_some() {
-                retained.kept.then(|| String::from("full output"))
-            } else {
-                match (output.hidden_rows(), retained.kept) {
-                    (0, false) => None,
-                    (0, true) => Some(String::from("cut")),
-                    (hidden, _) => Some(format!("+{hidden} lines")),
-                }
-            };
-            let marker = marker.map(|row| match retained.key {
-                Some(key) => {
-                    let labelled = format!("{row} · {key} expands");
-                    if UnicodeWidthStr::width(labelled.as_str()) <= card.sides().inner(card.width) {
-                        labelled
-                    } else {
-                        row
-                    }
-                }
-                None => row,
-            });
-            if let Some(marker) = marker {
-                rows.push(card.boxed(Line::from(Span::styled(marker, style.plain())), 0));
-            }
-        }
-    }
-    rows.push(foot);
-    CallRows::Built(rows)
-}
-
-/// The styles a title row is drawn in.
-struct TitleLook {
-    /// The outcome's glyph, which leads the title.
-    glyph: &'static str,
-    /// The glyph's colour, which is also the colour of a running line's state.
-    glyph_style: Style,
-    /// The heading: the intent, the tool name, or a skill read's verb.
-    name: Style,
-    /// The tool name after an intent, and the argument summary.
-    muted: Style,
-    /// A skill's address.
-    address: Style,
-}
-
-/// A call's title within `budget` columns, and the argument the title had no
-/// room for.
-///
-/// The title is the glyph, then the skill read, the intent and the tool name,
-/// or the name alone, and the argument after it when all of it fits. A
-/// multi-line argument, a running shell command and, under `force_below`, any
-/// argument comes back to be drawn under the title instead.
-fn title_spans(
-    meta: CardMeta<'_>,
-    look: &TitleLook,
-    budget: usize,
-    running: bool,
-    force_below: bool,
-) -> (Vec<Span<'static>>, Option<(&'static str, String)>) {
-    let mut title = Vec::with_capacity(6);
-    title.push(Span::styled(look.glyph, look.glyph_style));
-    title.push(Span::raw(" "));
-    let mut used = look.glyph.width() + 1;
-    let mut below = None;
-    if let Some(address) = &meta.skill {
-        // `✓ Read skill://name`, the verb in the title style and the address
-        // in the warm colour a path gets.
-        let verb = "Read";
-        title.push(Span::styled(verb, look.name));
-        used += verb.width();
-        let address = truncate_cells(address, budget.saturating_sub(used + 1));
-        title.push(Span::raw(" "));
-        title.push(Span::styled(address, look.address));
-    } else if let Some(intent) = &meta.intent {
-        // The purpose leads the title, as a heading: it says what the call was
-        // for, and the tool name after it says how.
-        let heading = truncate_cells(intent, budget.saturating_sub(used));
-        used += heading.width();
-        title.push(Span::styled(heading, look.name));
-        let name_width = meta.name.width();
-        if used + 3 + name_width <= budget {
-            title.push(Span::styled(" · ", look.muted));
-            title.push(Span::styled(
-                meta.name.into_owned(),
-                look.muted.add_modifier(Modifier::BOLD),
-            ));
-            used += 3 + name_width;
-        }
-    } else {
-        let shown_name = truncate_cells(&meta.name, budget.saturating_sub(used));
-        used += shown_name.width();
-        title.push(Span::styled(shown_name, look.name));
-    }
-    // The argument stays in the title only when all of it fits there: a cut
-    // command reads as a different command, so one that does not fit is
-    // drawn whole under the title instead.
-    let room = budget.saturating_sub(used + 1);
-    if meta.skill.is_none()
-        && let Some((key, value)) = meta.primary
-    {
-        // A multi-line argument always goes below, so its one-line form is
-        // never built, and so does a running shell command: it is drawn
-        // highlighted under the title while the call is at work.
-        let summary = (!force_below && !value.contains('\n') && !(running && key == COMMAND_KEY))
-            .then(|| one_line(&value))
-            .filter(|summary| summary.width() <= room);
-        match summary {
-            Some(summary) => {
-                title.push(Span::raw(" "));
-                title.push(Span::styled(summary, look.muted));
-            }
-            None => below = Some((key, value)),
-        }
-    }
-    (title, below)
-}
-
-/// The rows of an argument the title had no room for.
-///
-/// A shell command is drawn under a `$ ` prompt with its later lines under the
-/// first one's text, coloured by [`crate::shell_highlight`]; any other argument
-/// is drawn as it is. Each line is cut to the preview's width and only the
-/// first [`MAX_ARGUMENT_LINES`] are drawn, so a long script never pushes the
-/// call's own result off the pane.
-fn argument_rows(rows: &mut Vec<Indented>, card: &Card, key: &str, value: &str, theme: &Theme, muted: Style) {
-    let text = Style::default().fg(theme.core.text);
-    let command = key == COMMAND_KEY;
-    let indent = if command { 2 } else { 0 };
-    let mut lines = value.lines();
-    let mut at_command = true;
-    for (index, line) in lines.by_ref().take(MAX_ARGUMENT_LINES).enumerate() {
-        let shown = truncate_cells(line.trim_end(), MAX_PREVIEW_CELLS);
-        let mut spans = Vec::with_capacity(if command { 8 } else { 1 });
-        if command {
-            spans.push(Span::styled(if index == 0 { "$ " } else { "  " }, muted));
-            let (words, next) = crate::shell_highlight::line(&shown, at_command, theme);
-            at_command = next;
-            spans.extend(words);
-        } else {
-            spans.push(Span::styled(shown, text));
-        }
-        rows.push(card.boxed(Line::from(spans), indent));
-    }
-    let hidden = lines.count();
-    if hidden > 0 {
-        let mut more = String::from("… +");
-        push_u64(&mut more, u64::try_from(hidden).unwrap_or(u64::MAX));
-        more.push_str(" lines");
-        rows.push(card.boxed(Line::from(Span::styled(more, muted)), indent));
-    }
 }
 
 /// When a call started, so a finished line can say how long it took.
@@ -1068,19 +624,4 @@ fn argument_rows(rows: &mut Vec<Indented>, card: &Card, key: &str, value: &str, 
 /// reading itself belongs to the call that recorded it.
 pub(crate) fn elapsed_since(started: Option<Instant>) -> Option<u64> {
     started.map(|start| u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX))
-}
-
-fn tool_state_label(state: &ToolState, lang: horon_agent_tool_types::Language) -> &'static str {
-    use crate::i18n::{self, UiKey};
-    let key = match state {
-        ToolState::Running => UiKey::ToolStateRunning,
-        ToolState::Done => UiKey::ToolStateDone,
-        ToolState::Failed(_) => UiKey::ToolStateFailed,
-        ToolState::Waiting(_) => UiKey::ToolStateNeedsApproval,
-        ToolState::Settled(Decision::Allowed, _) => UiKey::ToolStateAllowed,
-        ToolState::Settled(Decision::AllowedAlways, _) => UiKey::ToolStateAllowedAlways,
-        ToolState::Settled(Decision::Denied, _) => UiKey::ToolStateDenied,
-        ToolState::Settled(Decision::Unanswered, _) => UiKey::ToolStateNotAnswered,
-    };
-    i18n::ui(lang, key)
 }

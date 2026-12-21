@@ -71,6 +71,10 @@ pub enum ScreenKey {
     MoreAbove,
     // lane: conversation (add keys for this lane below this line)
     // lane: tools (add keys for this lane below this line)
+    /// The verb in front of a skill's address on a tool card.
+    ToolSkillRead,
+    /// A diff of a file whose text does not change.
+    DiffNoTextChanges,
     // lane: dock (add keys for this lane below this line)
     // lane: panels (add keys for this lane below this line)
     // lane: gallery (add keys for this lane below this line)
@@ -111,6 +115,8 @@ impl ScreenKey {
         Self::MoreAbove,
         // lane: conversation
         // lane: tools
+        Self::ToolSkillRead,
+        Self::DiffNoTextChanges,
         // lane: dock
         // lane: panels
         // lane: gallery
@@ -303,6 +309,17 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Es, K::MoreAbove) => "{n} más arriba",
         // lane: conversation
         // lane: tools
+        (L::En, K::ToolSkillRead) => "Read",
+        (L::Ko, K::ToolSkillRead) => "읽기",
+        (L::Jp, K::ToolSkillRead) => "読み取り",
+        (L::Zh, K::ToolSkillRead) => "读取",
+        (L::Es, K::ToolSkillRead) => "Leer",
+
+        (L::En, K::DiffNoTextChanges) => "no text changes",
+        (L::Ko, K::DiffNoTextChanges) => "텍스트 변경 없음",
+        (L::Jp, K::DiffNoTextChanges) => "テキストの変更なし",
+        (L::Zh, K::DiffNoTextChanges) => "无文本更改",
+        (L::Es, K::DiffNoTextChanges) => "sin cambios de texto",
         // lane: dock
         // lane: panels
         // lane: gallery
