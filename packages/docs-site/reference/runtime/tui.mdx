@@ -637,8 +637,6 @@ A package command answers as `/id:command`, where `id` is the package id and `co
 | `/fork` | Start a separate saved session from a recorded history boundary |
 | `/help [command]` | List the commands, where each one comes from, and the keys in force, or describe one command |
 | `/jobs` | Inspect the current session's background work and cancel a selected terminal job |
-
-The `Subagents` panel shows up to three queued or running `task` children with their names, `(role · model · effort)` once the child reports them, and current or recent tools. A child that finishes, fails or is cancelled stays in the panel as a `done`, `failed` or `cancelled` row with its elapsed time while a sibling still runs, and rows of children still at work come first. The panel disappears when the last child finishes or you switch sessions, and a new wave of children starts it over.
 | `/keys` | List the keys in force and what each does |
 | `/links` | List links from recent assistant answers and open the selected URL |
 | `/live` | Drive an opt-in external real-time voice session adapter with text fallback |
@@ -669,6 +667,8 @@ The `Subagents` panel shows up to three queued or running `task` children with t
 | `/unpin [id]` | Remove a session from the pinned group |
 | `/update` | Run `horon-agent update` and keep sessions connected. Restart the client to use the new TUI. |
 | `/voice` | Dictate to the draft or play text on this device |
+
+The `Subagents` panel shows up to six `task` children under a heading that counts the running ones and, apart from them, the queued ones. Each row has the child's name, `(role · model · effort)` once the child reports them, and current or recent tools. A child that finishes, fails or is cancelled stays in the panel as a `done`, `failed` or `cancelled` row with its elapsed time while a sibling still runs, and rows of children still at work come first. The panel disappears when the last child finishes or you switch sessions, and a new wave of children starts it over.
 
 `/retry` resumes the most recent eligible failed request in the attached session. It keeps one visible user message and uses the work already completed during that request. The daemon refuses to retry if the request was superseded, completed, or already resumed.
 Use `/diff` to see staged and unstaged changes separately. `/commit <message>` displays the staged files and the content identifier it will commit. `/commit --yes` commits that exact content to the reviewed branch if its previous commit is still current. `/commit --cancel` discards the review. Any change to staging requires a new review. The command works on an attached local branch and performs a local commit only.
