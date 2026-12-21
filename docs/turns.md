@@ -50,7 +50,7 @@ Automatic structured compaction starts above the prompt budget, not at equality.
 
 ## Goals and todos
 
-- `todo` keeps the session's task list; `horon run` continues up to 6 extra turns while todos stay unfinished.
+- `todo` keeps the session's task list. Send the plan once as `todos`, then only what changes: `{"update": [{"id": "2", "status": "completed"}]}`. `{}` returns the list. `horon run` continues up to 6 extra turns while todos stay unfinished.
 - `goal` (`create`, `list`, `show`, `resume`, `update`) keeps a durable objective. An active goal continues the run turn after turn up to a cap; `budget_tokens` stops it when the session's spend reaches the budget.
 
 ## Spend limits

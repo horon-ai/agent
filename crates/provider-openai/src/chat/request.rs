@@ -161,6 +161,7 @@ pub fn build_chat_tools_reporting(
 }
 
 /// Convert one Responses tool declaration into a Chat Completions tool entry.
+/// `strict` stays behind: a missing value means `false` there.
 pub fn chat_tool_definition(tool: &Value) -> Option<Value> {
     let name = tool.get("name")?.as_str()?;
     let description = tool.get("description").cloned().unwrap_or(Value::String(String::new()));
@@ -168,14 +169,11 @@ pub fn chat_tool_definition(tool: &Value) -> Option<Value> {
         .get("parameters")
         .cloned()
         .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
-    let mut function = json!({
+    let function = json!({
         "name": name,
         "description": description,
         "parameters": parameters,
     });
-    if let Some(strict) = tool.get("strict") {
-        function["strict"] = strict.clone();
-    }
     Some(json!({ "type": "function", "function": function }))
 }
 
@@ -194,14 +192,10 @@ fn chat_tool_definition_owned(tool: Value) -> Option<Value> {
     let parameters = map
         .remove("parameters")
         .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
-    let strict = map.remove("strict");
-    let mut function = serde_json::Map::with_capacity(if strict.is_some() { 4 } else { 3 });
+    let mut function = serde_json::Map::with_capacity(3);
     function.insert("name".to_string(), Value::String(name));
     function.insert("description".to_string(), description);
     function.insert("parameters".to_string(), parameters);
-    if let Some(strict) = strict {
-        function.insert("strict".to_string(), strict);
-    }
     Some(json!({ "type": "function", "function": Value::Object(function) }))
 }
 

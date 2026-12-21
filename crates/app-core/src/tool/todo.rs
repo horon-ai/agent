@@ -11,11 +11,13 @@ use crate::todo::{
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 #[path = "todo_blocked.rs"]
 mod blocked;
+#[path = "todo_update.rs"]
+mod update;
 
 pub struct TodoTool;
 
@@ -69,24 +71,38 @@ fn merge_confidence_history(previous: &[TodoItem], incoming: &mut [TodoItem]) {
 #[derive(Deserialize)]
 struct TodoInput {
     todos: Option<Vec<TodoItem>>,
+    update: Option<Vec<Map<String, Value>>>,
     goals: Option<Vec<TodoGoal>>,
     plan: Option<TodoPlan>,
 }
 
-fn parse_todo_input(input: Value) -> Result<TodoInput> {
-    let mut params: TodoInput = serde_json::from_value(normalize_todo_input(input))?;
-    if let Some(todo) = params.todos.as_ref().and_then(|todos| {
-        todos
+impl TodoInput {
+    fn parse(input: Value) -> Result<Self> {
+        Ok(serde_json::from_value(normalize_todo_input(input))?)
+    }
+
+    fn is_write(&self) -> bool {
+        self.todos.is_some() || self.update.is_some() || self.goals.is_some() || self.plan.is_some()
+    }
+
+    /// The list this write leaves, from the one that was saved before it.
+    fn next_list(&mut self, saved: &[TodoItem]) -> Result<Vec<TodoItem>> {
+        let mut todos = self.todos.take().unwrap_or_else(|| saved.to_vec());
+        if let Some(changes) = self.update.take() {
+            update::apply(&mut todos, changes)?;
+        }
+        if let Some(todo) = todos
             .iter()
             .find(|todo| crate::todo::canonical_todo_status(&todo.status).is_none())
-    }) {
-        bail!(
-            "invalid todo status {:?}; expected one of: pending, in_progress, blocked, completed, cancelled",
-            todo.status
-        );
+        {
+            bail!(
+                "invalid todo status {:?}; expected one of: pending, in_progress, blocked, completed, cancelled",
+                todo.status
+            );
+        }
+        blocked::normalize(&mut todos)?;
+        Ok(todos)
     }
-    blocked::normalize(&mut params.todos)?;
-    Ok(params)
 }
 
 /// Normalize a goal's group label: trimmed, with empty/whitespace collapsed
@@ -133,22 +149,25 @@ fn plan_entries(todos: &[TodoItem]) -> Vec<PlanEntryWire> {
 
 /// The plan a stored todo call showed an ACP client, rebuilt from history.
 ///
-/// A live write sends `plan_entries` of the list it saved; a read sends
-/// nothing, and neither does an input the tool rejects. A write without
-/// `todos` keeps the stored list, which its result text opens with.
-pub fn todo_call_plan(input: &Value, output: &str) -> Option<Vec<PlanEntryWire>> {
-    let params = parse_todo_input(input.clone()).ok()?;
-    if params.todos.is_none() && params.goals.is_none() && params.plan.is_none() {
+/// `todos` is the list as the calls before this one left it, and is brought up
+/// to date. A live write sends `plan_entries` of the list it saved; a read sends
+/// nothing, and neither does an input the tool rejects.
+pub fn todo_call_plan(todos: &mut Vec<TodoItem>, input: &Value, output: &str) -> Option<Vec<PlanEntryWire>> {
+    let mut params = TodoInput::parse(input.clone()).ok()?;
+    if !params.is_write() {
         return None;
     }
-    let todos = match params.todos {
-        Some(todos) => todos,
-        None => serde_json::Deserializer::from_str(output)
-            .into_iter::<Vec<TodoItem>>()
-            .next()?
-            .ok()?,
-    };
-    Some(plan_entries(&todos))
+    if params.todos.is_none() {
+        // A result from before `update` existed opens with the stored list.
+        let mut stored = serde_json::Deserializer::from_str(output).into_iter::<Vec<TodoItem>>();
+        if let Some(Ok(stored)) = stored.next() {
+            *todos = stored;
+        } else if todos.is_empty() {
+            return None;
+        }
+    }
+    *todos = params.next_list(todos).ok()?;
+    Some(plan_entries(todos))
 }
 
 /// Append `value` to `history` when it is a new observation.
@@ -466,7 +485,36 @@ fn record_reframe_observations(
     (observations, immediate)
 }
 
+/// What a write tells the model: it just sent the list, so only the counts.
+fn saved_line(todos: &[TodoItem]) -> String {
+    if todos.is_empty() {
+        return "Saved. The list is empty.".to_string();
+    }
+    let counts: Vec<String> = ["in_progress", "pending", "blocked", "completed", "cancelled"]
+        .iter()
+        .map(|status| (status, todos.iter().filter(|todo| todo.status == **status).count()))
+        .filter(|(_, count)| *count > 0)
+        .map(|(status, count)| format!("{count} {status}"))
+        .collect();
+    format!("Saved {} todos: {}.", todos.len(), counts.join(", "))
+}
+
+/// The whole list, for a call that asked for it.
+fn list_text(todos: &[TodoItem], plan: &TodoPlan, goals: &[TodoGoal]) -> Result<String> {
+    let mut text = serde_json::to_string(todos)?;
+    if *plan != TodoPlan::default() {
+        text.push_str("\n\nPlan: ");
+        text.push_str(&serde_json::to_string(plan)?);
+    }
+    if !goals.is_empty() {
+        text.push_str("\n\nGoals: ");
+        text.push_str(&serde_json::to_string(goals)?);
+    }
+    Ok(text)
+}
+
 fn build_todo_output(
+    mut text: String,
     todos: Vec<TodoItem>,
     plan: TodoPlan,
     goals: Vec<TodoGoal>,
@@ -475,23 +523,6 @@ fn build_todo_output(
     continuations: impl IntoIterator<Item = String>,
 ) -> Result<ToolOutput> {
     let remaining = todos.iter().filter(|todo| todo.status != "completed").count();
-    let mut text = serde_json::to_string_pretty(&todos)?;
-    if plan != TodoPlan::default() {
-        text.push_str("\n\nPlan:\n");
-        text.push_str(&serde_json::to_string_pretty(&plan)?);
-    }
-    if !goals.is_empty() {
-        text.push_str("\n\nGoals:\n");
-        text.push_str(&serde_json::to_string_pretty(&goals)?);
-    }
-    if let Some(plan_change) = plan_change.as_ref() {
-        text.push_str("\n\nPlan updates:\n");
-        text.push_str(&serde_json::to_string_pretty(plan_change)?);
-    }
-    if let Some(goal_changes) = goal_changes.as_ref().filter(|changes| !changes.is_empty()) {
-        text.push_str("\n\nGoal updates:\n");
-        text.push_str(&serde_json::to_string_pretty(goal_changes)?);
-    }
     for continuation in continuations {
         text.push_str("\n\n");
         text.push_str(&continuation);
@@ -537,7 +568,7 @@ fn normalize_todo_input(mut input: Value) -> Value {
             }
         }
     }
-    for key in ["todos", "goals"] {
+    for key in ["todos", "update", "goals"] {
         let Some(entries) = obj.get_mut(key) else {
             continue;
         };
@@ -563,7 +594,7 @@ fn normalize_todo_input(mut input: Value) -> Value {
                 let Some(fields) = item.as_object_mut() else {
                     continue;
                 };
-                if key == "todos"
+                if key != "goals"
                     && let Some(Value::String(status)) = fields.get_mut("status")
                     && let Some(canonical) = crate::todo::canonical_todo_status(status)
                 {
@@ -619,140 +650,132 @@ impl Tool for TodoTool {
         // deliberately handwritten. Never generate it from gate constants or
         // interpolate private thresholds, because that would teach the model
         // how to target the evaluator instead of reporting an honest assessment.
-        "Read or update structured todo items and optional goal-level assessments. \
-         Use this tool VERY frequently, far more than feels necessary. The user watches \
-         todo progress live, so a stale list looks like stalled work. For any task with \
-         more than one step: write the full plan before starting, mark an item \
-         in_progress before working on it, mark it completed the moment it is done \
-         (never batch completions), and add newly discovered work as soon as you find it. \
-         Expect to call this after nearly every meaningful step."
+        "Keep the todo list the user watches live. For work with more than one step, send the \
+         whole plan as `todos` before you start. After that send only what changed as `update`, in \
+         the same response as your next tool call: in_progress when you start an item, completed \
+         the moment it is done, new items as you find them. Without arguments it returns the list."
     }
 
     fn parameters_schema(&self) -> Value {
+        let confidence = json!(["speculative", "plausible", "validated", "verified"]);
+        let status = json!(["pending", "in_progress", "blocked", "completed", "cancelled"]);
         json!({
             "type": "object",
             "properties": {
                 "intent": super::intent_schema_property(),
                 "todos": {
                     "type": "array",
-                    "description": "Todo list to save.",
+                    "description": "The whole list; replaces the saved one.",
                     "items": {
                         "type": "object",
                         "required": ["content", "status", "priority", "id", "confidence"],
                         "properties": {
-                            "content": {
-                                "type": "string",
-                                "description": "Task."
-                            },
-                            "status": {
-                                "type": "string",
-                                "enum": ["pending", "in_progress", "blocked", "completed", "cancelled"],
-                                "description": "Status; use blocked (with `blocker`) when it cannot proceed."
-                            },
+                            "content": {"type": "string"},
+                            "status": {"type": "string", "enum": status},
                             "blocker": {
                                 "type": "string",
                                 "maxLength": 500,
-                                "description": "What a blocked task waits on, in one short sentence. Required for blocked; ignored for every other status."
+                                "description": "Required for blocked: what it waits on, in one sentence."
                             },
-                            "priority": {
-                                "type": "string",
-                                "description": "Priority."
-                            },
-                            "id": {
-                                "type": "string",
-                                "description": "ID."
-                            },
+                            "priority": {"type": "string", "description": "high, medium or low."},
+                            "id": {"type": "string"},
                             "group": {
                                 "type": "string",
-                                "description": "Optional group label; one group per coherent goal, new direction = new group. Omit for flat list."
+                                "description": "One group per goal; omit for a flat list."
                             },
                             "confidence": {
                                 "type": "string",
-                                "enum": ["speculative", "plausible", "validated", "verified"],
-                                "description": "Evidence state that this todo can be completed correctly; reassess as evidence accumulates."
+                                "enum": confidence,
+                                "description": "Evidence that it can be completed correctly."
                             },
                             "completion_confidence": {
                                 "type": "string",
-                                "enum": ["speculative", "plausible", "validated", "verified"],
-                                "description": "Evidence state behind this todo's completion. Use only for completed items."
-                            },
+                                "enum": confidence,
+                                "description": "Evidence behind a completed item."
+                            }
+                        }
+                    }
+                },
+                "update": {
+                    "type": "array",
+                    "description": "Changes to single todos: the id and only the fields that change, or a new todo.",
+                    "items": {
+                        "type": "object",
+                        "required": ["id"],
+                        "properties": {
+                            "id": {"type": "string"},
+                            "status": {"type": "string", "enum": status}
                         }
                     }
                 },
                 "plan": {
                     "type": "object",
-                    "description": "Plan-level understanding of the request. Send on first write and whenever understanding changes.",
+                    "description": "Send on the first write and when your understanding changes.",
                     "required": ["user_intention", "understands_user_intent"],
                     "properties": {
                         "user_intention": {
                             "type": "string",
-                            "description": "What the user actually wants: underlying reason and desired end state. Omit later to retain."
+                            "description": "What the user wants and why."
                         },
                         "understands_user_intent": {
                             "type": "string",
                             "enum": ["uncertain", "partial", "clear", "complete"],
-                            "description": "How well you understand what the user wants. Report uncertain or partial when guessing."
+                            "description": "Report uncertain or partial when guessing."
                         }
                     }
                 },
                 "goals": {
                     "type": "array",
-                    "description": "Goal-level assessments, one per todo group (null = ungrouped). Omitted groups are retained.",
+                    "description": "Honest assessment of each todo group; groups left out keep theirs.",
                     "items": {
                         "type": "object",
                         "required": ["closed_feedback_loop", "feedback_loop", "feedback_loop_relevance", "feedback_loop_coverage", "feedback_loop_traceability"],
                         "properties": {
-                            "group": {
-                                "type": "string",
-                                "description": "Group label this goal describes. Omit or null for the ungrouped list."
-                            },
+                            "group": {"type": "string"},
                             "closed_feedback_loop": {
                                 "type": "string",
                                 "enum": ["absent", "weak", "usable", "strong", "closed"],
-                                "description": "How much of this goal's correctness the feedback_loop can verify on its own."
+                                "description": "How far feedback_loop can verify the goal on its own."
                             },
                             "feedback_loop": {
                                 "type": "string",
-                                "description": "Requirement-to-check process: an explicit observation or check for each requirement of this goal."
+                                "description": "The check for each requirement."
                             },
                             "feedback_loop_relevance": {
                                 "type": "string",
                                 "enum": ["indirect", "synthetic", "representative", "acceptance_blocked", "acceptance_aligned"],
-                                "description": "How directly checks represent observable acceptance behavior. indirect = inspection or an internal proxy; synthetic = custom harnesses, stubs, mocks, copied sources, or synthetic fixtures; representative = real public interfaces but not the complete acceptance workflow; acceptance_blocked = the real acceptance workflow was attempted but an external constraint prevented a result; acceptance_aligned = the real project build, integration test, or end-user workflow passed. Substitute-only validation is never acceptance_aligned."
+                                "description": "indirect: inspection or a proxy; synthetic: mocks, stubs or copied sources; representative: real interfaces, not the whole workflow; acceptance_blocked: tried, but an outside limit prevented a result; acceptance_aligned: the real build, integration test or user workflow passed."
                             },
                             "feedback_loop_coverage": {
                                 "type": "string",
-                                "enum": ["narrow", "main_paths", "edge_and_integration_paths"],
-                                "description": "Coverage of integration boundaries, edge cases, packaging, and likely failure modes."
+                                "enum": ["narrow", "main_paths", "edge_and_integration_paths"]
                             },
                             "feedback_loop_traceability": {
                                 "type": "string",
                                 "enum": ["unmapped", "partial", "complete"],
-                                "description": "How completely each requirement and changed output maps to a concrete check and observed result."
+                                "description": "Requirements that map to a check and its result."
                             },
                             "delivery_state": {
                                 "type": "string",
-                                "enum": ["change_made", "integrated", "workflow_validated", "outcome_delivered"],
-                                "description": "Completion-time: how far the result actually traveled toward the user's outcome."
+                                "enum": ["change_made", "integrated", "workflow_validated", "outcome_delivered"]
                             },
                             "difficulty": {
                                 "type": "string",
-                                "enum": ["trivial", "routine", "involved", "complex", "hard", "expert", "research", "open_ended"],
-                                "description": "Honest intrinsic difficulty of this goal. Descriptive only."
+                                "enum": ["trivial", "routine", "involved", "complex", "hard", "expert", "research", "open_ended"]
                             },
                             "autonomy": {
                                 "type": "string",
                                 "enum": ["requested_only", "necessary_followthrough", "proactive", "stewardship"],
-                                "description": "How far beyond the literal request the work went. Assess from what was completed."
+                                "description": "How far the work went beyond the literal request."
                             },
                             "iteration_maturity": {
                                 "type": "string",
                                 "enum": ["not_started", "exploring", "improving", "plateau_unproven", "outcome_reached", "constraints_exhausted", "plateau_confirmed", "budget_exhausted"],
-                                "description": "How far the feedback loop was actually exercised, and any evidence-based reason to stop iterating."
+                                "description": "How far the loop was run and why it stopped."
                             },
                             "stopping_evidence": {
                                 "type": "string",
-                                "description": "Evidence for the reported iteration_maturity: attempts, observations, or a real budget limit."
+                                "description": "Evidence for iteration_maturity."
                             }
                         }
                     }
@@ -761,16 +784,15 @@ impl Tool for TodoTool {
         })
     }
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        let params = parse_todo_input(input)?;
-        let is_write = params.todos.is_some() || params.goals.is_some() || params.plan.is_some();
+        let mut params = TodoInput::parse(input)?;
+        let is_write = params.is_write();
         let operation = if is_write { "write" } else { "read" };
         let result = if is_write {
             let _lock = crate::todo::lock_todos(&ctx.session_id)?; // one writer per list
-            // Goals/plan-only writes keep the stored todo list.
             let previous = load_todos(&ctx.session_id).unwrap_or_default();
-            let mut todos = params.todos.unwrap_or_else(|| previous.clone());
-            merge_confidence_history(&previous, &mut todos);
             (|| {
+                let mut todos = params.next_list(&previous)?;
+                merge_confidence_history(&previous, &mut todos);
                 let stored_goals = load_goals(&ctx.session_id).unwrap_or_default();
                 let stored_plan = load_plan(&ctx.session_id).unwrap_or_default();
                 let goals = prune_orphaned_goals(merge_goals(&stored_goals, params.goals), &todos);
@@ -816,14 +838,23 @@ impl Tool for TodoTool {
                     },
                 );
 
-                build_todo_output(todos, plan, goals, concise_plan_change, concise_goal_changes, nudges)
+                build_todo_output(
+                    saved_line(&todos),
+                    todos,
+                    plan,
+                    goals,
+                    concise_plan_change,
+                    concise_goal_changes,
+                    nudges,
+                )
             })()
         } else {
             (|| {
                 let todos = load_todos(&ctx.session_id)?;
                 let goals = load_goals(&ctx.session_id).unwrap_or_default();
                 let plan = load_plan(&ctx.session_id).unwrap_or_default();
-                build_todo_output(todos, plan, goals, None, None, Vec::new())
+                let text = list_text(&todos, &plan, &goals)?;
+                build_todo_output(text, todos, plan, goals, None, None, Vec::new())
             })()
         };
         result.map_err(|err| {
