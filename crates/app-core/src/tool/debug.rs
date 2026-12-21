@@ -255,7 +255,8 @@ impl Tool for DebugTool {
                 threads.join("\n")
             }
             Action::Output => {
-                let printed = output(&active(&ctx.session_id)?);
+                let active = active(&ctx.session_id)?;
+                let printed = output(&active);
                 if printed.is_empty() {
                     "No new output.".to_string()
                 } else {

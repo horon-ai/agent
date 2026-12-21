@@ -1,4 +1,4 @@
-use super::{eval, sdk, tool_name_is_allowed, tool_name_is_disabled};
+use super::{debug, eval, sdk, tool_name_is_allowed, tool_name_is_disabled};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock as StdRwLock};
