@@ -138,8 +138,12 @@ impl TodoPanel {
         &'a self,
         height: u16,
         theme: &'a Theme,
+        symbols: crate::theme::Symbols,
+        spin: &'static str,
         lang: horon_agent_tool_types::Language,
     ) -> impl Iterator<Item = Line<'a>> {
+        // The glyph preset and the turning mark the panel's redesign reads.
+        let _ = (symbols, spin);
         use crate::i18n::{self, UiKey};
         let shown = usize::from(height.saturating_sub(1));
         // A panel shorter than the list gives up its finished rows first, in

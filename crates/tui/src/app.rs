@@ -663,7 +663,7 @@ impl App {
         }
         self.session_status = Some("idle".to_string());
         self.withdraw_prompts("the connection was lost");
-        self.transcript.end_running_tools();
+        self.transcript.end_running_tools(false);
         // A steer whose request was on its way gets its own answer from the
         // bridge, and one the harness accepted is taken back when the
         // connection returns, so neither joins the queue counted below.
@@ -679,6 +679,15 @@ impl App {
     /// A live event that changes the conversation ends a replay rather than
     /// landing on top of the recording: the pane shows one conversation, and the
     /// recording is only accurate until the session moves on.
+    /// The glyph running work is drawn with on this frame: the spinner's
+    /// current frame, its first frame under `reduced` motion, and the still
+    /// running glyph under `static`, so a running card keeps its mark.
+    pub(crate) fn spin(&self) -> &'static str {
+        self.motion
+            .glyph(self.symbols, self.motion_frame)
+            .unwrap_or(self.symbols.tool_running)
+    }
+
     pub fn apply_event(&mut self, event: &ApiEvent) {
         if self.replay.is_some() && record::ends_replay(event) {
             self.stop_replay("ended by live activity");
@@ -707,9 +716,10 @@ impl App {
                 self.transcript.tool_input(call_id, delta);
             }
             // `ToolExec` follows `ToolStart` for the same call, so its line is
-            // already in the transcript; a call that starts execution without
-            // a start event still gets a line when it finishes.
-            ApiEvent::ToolExec { .. } => {}
+            // already in the transcript and moves from preparing to running; a
+            // call that starts execution without a start event still gets a
+            // line when it finishes.
+            ApiEvent::ToolExec { call_id, .. } => self.transcript.tool_exec(call_id),
             ApiEvent::BackgroundProgress {
                 session_id,
                 task_id,
@@ -778,7 +788,7 @@ impl App {
             } => {
                 self.stopped_warning = None;
                 self.transcript.text_done();
-                self.transcript.end_running_tools();
+                self.transcript.end_running_tools(false);
                 self.pending_turn = false;
                 self.resend_held = false;
                 // TurnDone also closes interrupted and failed turns. Preserve
@@ -815,7 +825,8 @@ impl App {
                 self.transcript.end_turn();
             }
             ApiEvent::TurnStopped { reason, message, .. } => {
-                self.transcript.end_running_tools();
+                self.transcript
+                    .end_running_tools(matches!(reason, TurnStopReason::Interrupted));
                 self.pending_turn = false;
                 // A turn boundary is a fresh chance to send: a message a
                 // refused send left waiting is not held for ever.

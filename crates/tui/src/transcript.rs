@@ -24,6 +24,9 @@ mod a2ui_ops;
 mod activity;
 #[path = "transcript_changed.rs"]
 mod changed;
+#[path = "transcript_phase.rs"]
+mod phase;
+pub use phase::{TURN_ENDED, TURN_STOPPED};
 
 use crate::tool_expand::{self, ExpandState};
 use crate::tool_line::{self, DEFAULT_OUTPUT_LINES, OutputHead};
@@ -90,12 +93,6 @@ impl ToolState {
     }
 }
 
-/// What a tool line says when the turn ended before its result arrived.
-///
-/// Neutral on purpose: a cancelled turn and a dead connection end calls the
-/// same way, and neither says anything about the tool itself.
-pub const TURN_ENDED: &str = "the turn ended before this call reported";
-
 /// One tool call, as far as the client knows it.
 ///
 /// The call id is kept because parallel calls of the same tool are ordinary:
@@ -116,6 +113,8 @@ pub struct ToolCall {
     pub duration_ms: Option<u64>,
     /// The head of the call's output, kept only as far as the preview needs.
     pub output: Option<OutputHead>,
+    /// Whether the harness said the call started executing (`ToolExec`).
+    pub executing: bool,
 }
 
 impl ToolCall {
@@ -127,6 +126,7 @@ impl ToolCall {
             input: String::new(),
             duration_ms: None,
             output: None,
+            executing: false,
         }
     }
 
@@ -684,35 +684,6 @@ impl Transcript {
         if let Some(index) = found {
             self.remove_item(index);
         }
-    }
-
-    /// End every tool line that never reported a result.
-    ///
-    /// A turn can end while a call is still running: it was cancelled, the
-    /// provider failed, or the connection died. The line would then say
-    /// `running` for the rest of the session, so it is closed here with a
-    /// sentence that blames neither the tool nor the model.
-    pub fn end_running_tools(&mut self) {
-        let mut first = None;
-        for (index, item) in self.items.iter_mut().enumerate() {
-            if let Item::Tool(call) = item
-                && call.state == ToolState::Running
-            {
-                call.state = ToolState::Failed(TURN_ENDED.to_string());
-                first.get_or_insert(index);
-            }
-        }
-        self.changed_from = self.changed_from.into_iter().chain(first).min();
-        // The call can never finish now, so its start mark is dead weight; a
-        // late replay of its result must not invent a duration either.
-        let items = &self.items;
-        self.starts.retain(|start| {
-            items.iter().any(|item| {
-                matches!(item, Item::Tool(call) if call.state == ToolState::Running
-                    && ((!start.call_id.is_empty() && call.call_id == start.call_id)
-                        || (start.call_id.is_empty() && call.name == start.name)))
-            })
-        });
     }
 
     /// Append streamed assistant text.

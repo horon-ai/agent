@@ -167,8 +167,11 @@ impl Subagents {
         height: u16,
         theme: &Theme,
         symbols: Symbols,
+        spin: &'static str,
         lang: horon_agent_tool_types::Language,
     ) -> bool {
+        // The turning mark the panel's redesign draws running rows with.
+        let _ = spin;
         if height == 0 {
             return false;
         }

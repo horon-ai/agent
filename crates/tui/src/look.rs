@@ -1,0 +1,343 @@
+//! The small pieces every element of the screen is drawn with.
+//!
+//! The redesigned screen has one grammar: a card is a left rail in the colour
+//! of its state, an optional tinted face behind it, and text indented after the
+//! rail; a decision is a row of key chips; a header is a label on the left and
+//! a quieter status on the right. Each element used to spell these out on its
+//! own, with its own glyphs and widths. They live here so a tool call, a prompt,
+//! a panel and an overlay draw the same rail the same way, and so a change of
+//! glyph preset or colour depth reaches all of them at once.
+//!
+//! Everything here is a pure function of its arguments and returns owned
+//! `'static` spans, the form the transcript pane keeps between frames.
+
+use std::borrow::Cow;
+
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
+
+use crate::theme::{Symbols, Theme};
+use crate::wrap;
+
+/// The phase a piece of work is in, which picks its glyph, its word's colour
+/// and its rail.
+///
+/// Every element that shows work in progress (a tool call, a subagent, a to-do,
+/// a side question) maps its own states onto these, so one phase looks the same
+/// wherever it appears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// Arguments still arriving; nothing runs yet.
+    Preparing,
+    /// Running now.
+    Running,
+    /// Finished without an error.
+    Done,
+    /// Finished with an error.
+    Failed,
+    /// Waiting for someone to answer.
+    Waiting,
+    /// Allowed by an answer; it never ran in this card.
+    Allowed,
+    /// Refused or left unanswered.
+    Denied,
+    /// Stopped because the reader interrupted the turn.
+    Cancelled,
+    /// Ended with its turn for another reason.
+    Ended,
+    /// Queued behind other work.
+    Queued,
+}
+
+impl Phase {
+    /// The glyph this phase is marked with. A running phase turns: `spin` is
+    /// the frame this draw shows.
+    pub(crate) fn glyph(self, symbols: &Symbols, spin: &'static str) -> &'static str {
+        match self {
+            Self::Preparing => symbols.tool_preparing,
+            Self::Running => spin,
+            Self::Done => symbols.tool_done,
+            Self::Failed => symbols.tool_error,
+            Self::Waiting => symbols.tool_waiting,
+            Self::Allowed => symbols.bullet,
+            Self::Denied => symbols.tool_denied,
+            Self::Cancelled => symbols.tool_cancelled,
+            Self::Ended => symbols.tool_ended,
+            Self::Queued => symbols.todo_pending,
+        }
+    }
+
+    /// The colour of this phase's glyph, rail and status word.
+    pub(crate) fn color(self, theme: &Theme) -> ratatui::style::Color {
+        match self {
+            Self::Preparing | Self::Running => theme.transcript.tool_running,
+            Self::Done => theme.transcript.tool_done,
+            Self::Failed | Self::Denied => theme.transcript.tool_error,
+            Self::Waiting => theme.core.warning,
+            Self::Allowed | Self::Cancelled | Self::Ended | Self::Queued => theme.core.muted,
+        }
+    }
+
+    /// The colour of the rail. A finished, quiet card keeps a decorative rail
+    /// so the tinted ones stand out when the reader scans the edge.
+    pub(crate) fn rail_color(self, theme: &Theme) -> ratatui::style::Color {
+        match self {
+            Self::Done | Self::Allowed | Self::Cancelled | Self::Ended | Self::Queued => theme.surface.dim,
+            _ => self.color(theme),
+        }
+    }
+
+    /// The face behind a card in this phase: a tint for the phases that ask
+    /// for attention, none for the settled ones.
+    pub(crate) fn face(self, theme: &Theme) -> Option<ratatui::style::Color> {
+        if !theme.depth.has_backgrounds() {
+            return None;
+        }
+        match self {
+            Self::Preparing | Self::Running => Some(theme.surface.card_running),
+            Self::Failed | Self::Denied => Some(theme.surface.card_error),
+            Self::Waiting => Some(theme.surface.card_waiting),
+            _ => None,
+        }
+        .filter(|color| *color != ratatui::style::Color::Reset)
+    }
+}
+
+/// The rail sides a card's rows are drawn between: the heavy rail in `rail`,
+/// one blank column after it, and the face filled to the pane's right edge.
+pub(crate) fn rail_sides(symbols: &Symbols, rail: Style, face: Option<ratatui::style::Color>) -> wrap::Sides {
+    let fill = face.map_or_else(Style::default, |color| Style::default().bg(color));
+    wrap::Sides::rail(symbols.rail, rail.patch(fill), fill)
+}
+
+/// The thin rail sides of secondary text: a quote, a thought, a code block.
+pub(crate) fn thin_rail_sides(symbols: &Symbols, rail: Style, face: Option<ratatui::style::Color>) -> wrap::Sides {
+    let fill = face.map_or_else(Style::default, |color| Style::default().bg(color));
+    wrap::Sides::rail(symbols.rail_thin, rail.patch(fill), fill)
+}
+
+/// A key chip: the key in the accent colour, bold, and what it does after it.
+///
+/// The key is named the way the bindings name it, so a remapped key shows its
+/// new name; the label is the action in the reader's language.
+pub(crate) fn key_chip(key: &str, label: &str, theme: &Theme) -> [Span<'static>; 3] {
+    [
+        Span::styled(
+            key.to_string(),
+            Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        Span::styled(label.to_string(), Style::default().fg(theme.core.text)),
+    ]
+}
+
+/// Key chips side by side, two blank columns apart.
+pub(crate) fn key_chips(chips: &[(&str, &str)], theme: &Theme) -> Vec<Span<'static>> {
+    let mut spans = Vec::with_capacity(chips.len() * 4);
+    for (index, (key, label)) in chips.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::raw("  "));
+        }
+        spans.extend(key_chip(key, label, theme));
+    }
+    spans
+}
+
+/// The columns `spans` take on screen.
+pub(crate) fn spans_width(spans: &[Span<'_>]) -> usize {
+    spans.iter().map(|span| wrap::drawn_width(&span.content)).sum()
+}
+
+/// One row `width` columns wide: `left` from the first column and `right`
+/// against the last, the gap between them in `fill`.
+///
+/// When both do not fit, `right` is dropped first, because the left side
+/// carries what the row is (a name, a title) and the right what it adds (a
+/// time, a count); then `left` is cut with the preset's ellipsis.
+pub(crate) fn split_row(
+    left: Vec<Span<'static>>,
+    right: Vec<Span<'static>>,
+    width: usize,
+    fill: Style,
+    ellipsis: &'static str,
+) -> Line<'static> {
+    let left_width = spans_width(&left);
+    let right_width = spans_width(&right);
+    let mut spans = if left_width + right_width + 1 <= width {
+        let gap = width - left_width - right_width;
+        let mut spans = left;
+        spans.push(Span::styled(wrap::padding(gap).content, fill));
+        spans.extend(right);
+        spans
+    } else if left_width <= width {
+        let mut spans = left;
+        spans.push(Span::styled(wrap::padding(width - left_width).content, fill));
+        spans
+    } else {
+        truncate_spans(left, width, ellipsis)
+    };
+    spans.shrink_to_fit();
+    Line::from(spans)
+}
+
+/// `spans` cut to `width` columns, ending in `ellipsis` when anything was cut.
+///
+/// A wide character that would straddle the edge is dropped whole, so the row
+/// never draws half a glyph.
+pub(crate) fn truncate_spans(spans: Vec<Span<'static>>, width: usize, ellipsis: &'static str) -> Vec<Span<'static>> {
+    if spans_width(&spans) <= width {
+        return spans;
+    }
+    let mark = ellipsis.width();
+    let budget = width.saturating_sub(mark);
+    let mut out = Vec::with_capacity(spans.len() + 1);
+    let mut used = 0;
+    let mut last_style = Style::default();
+    for span in spans {
+        last_style = span.style;
+        let span_width = wrap::drawn_width(&span.content);
+        if used + span_width <= budget {
+            used += span_width;
+            out.push(span);
+            continue;
+        }
+        let mut kept = String::new();
+        for character in span.content.chars() {
+            let cell = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
+            if used + cell > budget {
+                break;
+            }
+            used += cell;
+            kept.push(character);
+        }
+        if !kept.is_empty() {
+            out.push(Span::styled(kept, span.style));
+        }
+        break;
+    }
+    if width >= mark {
+        out.push(Span::styled(ellipsis, last_style));
+    }
+    out
+}
+
+/// `text` cut to `width` columns with `ellipsis`, borrowed when it fits.
+pub(crate) fn truncate_text<'a>(text: &'a str, width: usize, ellipsis: &'static str) -> Cow<'a, str> {
+    if wrap::drawn_width(text) <= width {
+        return Cow::Borrowed(text);
+    }
+    let budget = width.saturating_sub(ellipsis.width());
+    let mut used = 0;
+    let mut out = String::with_capacity(text.len().min(width * 4) + ellipsis.len());
+    for character in text.chars() {
+        if character.is_control() {
+            continue;
+        }
+        let cell = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
+        if used + cell > budget {
+            break;
+        }
+        used += cell;
+        out.push(character);
+    }
+    if width >= ellipsis.width() {
+        out.push_str(ellipsis);
+    }
+    Cow::Owned(out)
+}
+
+/// A thin progress bar `cells` wide, `done` of `total` filled.
+pub(crate) fn progress_bar(
+    done: usize,
+    total: usize,
+    cells: usize,
+    symbols: &Symbols,
+    full: Style,
+    empty: Style,
+) -> [Span<'static>; 2] {
+    let filled = if total == 0 {
+        0
+    } else {
+        (done.min(total) * cells).div_ceil(total).min(cells)
+    };
+    [
+        Span::styled(symbols.progress_full.repeat(filled), full),
+        Span::styled(symbols.progress_empty.repeat(cells - filled), empty),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::SymbolPreset;
+
+    fn text(spans: &[Span<'_>]) -> String {
+        spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn a_split_row_fills_the_width_exactly_and_drops_the_right_side_first() {
+        let line = split_row(
+            vec![Span::raw("✓ read")],
+            vec![Span::raw("0.2s")],
+            20,
+            Style::default(),
+            "…",
+        );
+        assert_eq!(spans_width(&line.spans), 20);
+        assert!(text(&line.spans).ends_with("0.2s"));
+
+        let narrow = split_row(
+            vec![Span::raw("✓ read crates/tui")],
+            vec![Span::raw("0.2s")],
+            18,
+            Style::default(),
+            "…",
+        );
+        assert_eq!(text(&narrow.spans).trim_end(), "✓ read crates/tui");
+    }
+
+    #[test]
+    fn truncation_never_splits_a_wide_character() {
+        let cut = truncate_spans(vec![Span::raw("한글한글한글")], 6, "…");
+        assert_eq!(text(&cut), "한글…");
+        assert!(spans_width(&cut) <= 6);
+        assert_eq!(truncate_text("한글한글", 5, "..."), "한...");
+        assert_eq!(truncate_text("short", 10, "…"), "short");
+    }
+
+    #[test]
+    fn every_phase_has_its_own_glyph_in_every_preset() {
+        let phases = [
+            Phase::Preparing,
+            Phase::Running,
+            Phase::Done,
+            Phase::Failed,
+            Phase::Waiting,
+            Phase::Denied,
+            Phase::Cancelled,
+            Phase::Queued,
+        ];
+        for preset in [SymbolPreset::Unicode, SymbolPreset::Nerd] {
+            let symbols = preset.symbols();
+            let glyphs: Vec<&str> = phases
+                .iter()
+                .map(|phase| phase.glyph(&symbols, symbols.spinner[0]))
+                .collect();
+            let mut unique = glyphs.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            assert_eq!(unique.len(), glyphs.len(), "{preset:?}: {glyphs:?}");
+        }
+    }
+
+    #[test]
+    fn a_progress_bar_keeps_its_width_and_rounds_up_a_started_task() {
+        let symbols = SymbolPreset::Unicode.symbols();
+        let bar = progress_bar(1, 12, 6, &symbols, Style::default(), Style::default());
+        assert_eq!(text(&bar), "━─────");
+        let empty = progress_bar(0, 0, 4, &symbols, Style::default(), Style::default());
+        assert_eq!(text(&empty), "────");
+    }
+}

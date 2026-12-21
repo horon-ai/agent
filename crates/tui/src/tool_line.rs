@@ -528,8 +528,8 @@ pub(crate) fn push_elapsed(out: &mut String, millis: u64) {
 /// The rows one tool call occupies on a pane `width` columns wide.
 ///
 /// The rows are the ones the pane draws, already broken at the width.
-pub fn lines(call: &ToolCall, theme: &Theme, symbols: Symbols, width: u16) -> Vec<Line<'static>> {
-    wrap::Source::built(lines_with(call, theme, symbols, width, Retained::default()))
+pub fn lines(call: &ToolCall, theme: &Theme, symbols: Symbols, width: u16, spin: &'static str) -> Vec<Line<'static>> {
+    wrap::Source::built(lines_with(call, theme, symbols, width, Retained::default(), spin))
         .rows_from_end(width, wrap::FromEnd::new(0, usize::MAX))
 }
 
@@ -544,8 +544,9 @@ pub fn lines_with(
     symbols: Symbols,
     width: u16,
     retained: Retained<'_>,
+    spin: &'static str,
 ) -> Vec<Indented> {
-    match rows_with(call, theme, symbols, width, retained) {
+    match rows_with(call, theme, symbols, width, retained, spin) {
         CallRows::Built(rows) => rows,
         CallRows::Expanded {
             mut head,
@@ -651,10 +652,7 @@ struct Card {
 impl Card {
     /// The sides every row between the top and the bottom is drawn between.
     fn sides(&self) -> Sides {
-        Sides {
-            edge: self.border.vertical,
-            style: self.edge,
-        }
+        Sides::boxed(self.border.vertical, self.edge)
     }
 
     /// `line` inside the card, its continuation rows keeping `indent` columns.
@@ -711,7 +709,11 @@ pub(crate) fn rows_with<'a>(
     symbols: Symbols,
     width: u16,
     retained: Retained<'a>,
+    spin: &'static str,
 ) -> CallRows<'a> {
+    // The frame of the turning mark this draw shows; the card's redesign
+    // reads it for a running call.
+    let _ = spin;
     // A call the approval gate refused never ran, so it is never drawn as a
     // failure: it waits under the in-progress glyph, and once the request is
     // decided it says what the answer was. The dot is the quietest marker the

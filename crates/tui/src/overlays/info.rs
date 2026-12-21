@@ -241,7 +241,15 @@ impl InfoOverlay {
 }
 
 /// Draw the report over `area`.
-pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut InfoOverlay, theme: &Theme) {
+pub fn draw(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    overlay: &mut InfoOverlay,
+    theme: &Theme,
+    symbols: crate::theme::Symbols,
+) {
+    // The glyph preset the overlay's redesign draws its frame with.
+    let _ = symbols;
     frame.render_widget(Clear, area);
     let width = area.width.min(MAX_WIDTH);
     let panel = Rect {

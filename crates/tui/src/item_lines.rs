@@ -42,6 +42,8 @@ pub(crate) struct Look<'a> {
     pub(crate) visual_blocks: bool,
     pub(crate) charts: bool,
     pub(crate) language: horon_agent_tool_types::Language,
+    /// The glyph running work turns on in this frame (see `App::spin`).
+    pub(crate) spin: &'static str,
 }
 
 impl<'a> Look<'a> {
@@ -55,6 +57,7 @@ impl<'a> Look<'a> {
             visual_blocks: visual_blocks_enabled(&app.settings),
             charts: charts_enabled(&app.settings),
             language: app.language,
+            spin: app.spin(),
         }
     }
 }
@@ -104,7 +107,7 @@ pub(crate) fn lines(item: &Item, look: &Look<'_>, expand: Option<&tool_expand::F
                 None => tool_line::Retained::default(),
             };
             retained.language = look.language;
-            tool_line::lines_with(call, look.theme, look.symbols, look.width, retained)
+            tool_line::lines_with(call, look.theme, look.symbols, look.width, retained, look.spin)
         }
         Item::Notice(text) => notice(text, look),
         Item::Warning(text) => prefixed(Span::raw("! "), text, Style::default().fg(look.theme.core.error)),
@@ -211,7 +214,7 @@ pub(crate) fn source<'a>(item: &Item, look: &Look<'_>, expand: Option<&tool_expa
         None => tool_line::Retained::default(),
     };
     retained.language = look.language;
-    match tool_line::rows_with(call, look.theme, look.symbols, look.width, retained) {
+    match tool_line::rows_with(call, look.theme, look.symbols, look.width, retained, look.spin) {
         tool_line::CallRows::Built(rows) => wrap::Source::built(rows),
         tool_line::CallRows::Expanded {
             head,
@@ -318,7 +321,7 @@ fn user_box(text: &str, look: &Look<'_>) -> Vec<Indented> {
         return Vec::new();
     }
     let fill = Style::default().bg(look.theme.status.status_bg);
-    let sides = wrap::Sides { edge: " ", style: fill };
+    let sides = wrap::Sides::boxed(" ", fill);
     let style = fill.fg(look.theme.transcript.user_text);
     let blank = || Indented::boxed(Line::from(Span::styled(" ", fill)), 0, sides);
     let mut rows = vec![blank()];

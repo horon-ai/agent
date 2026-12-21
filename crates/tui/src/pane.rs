@@ -204,6 +204,9 @@ fn block_source<'a>(
 fn measure_transcript(app: &mut App, width: u16, view: usize) {
     let items = app.transcript.items().len();
     let changed_from = app.transcript.take_changed_from();
+    // Read before the fields are borrowed apart: a measurement draws a
+    // running card with the same turning mark the frame does.
+    let spin = app.spin();
     let App {
         scroll,
         transcript,
@@ -225,6 +228,7 @@ fn measure_transcript(app: &mut App, width: u16, view: usize) {
         visual_blocks: item_lines::visual_blocks_enabled(settings),
         charts: item_lines::charts_enabled(settings),
         language: *language,
+        spin,
     };
     // An open block is first only when nothing is drawn above it, and every
     // other open block carries the blank row `block_source` puts before it.
