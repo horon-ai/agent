@@ -162,12 +162,12 @@ device, inode, length, mtime, and ctime must match the original event log, and t
 `[storage] sync` selects the mode and `HORON_AGENT_STORAGE_SYNC` overrides it for one process. An unknown value falls back to `full` with a
 warning once per process. The default is `full`; do not change the Mac default to `fast`.
 
-#### Commit I/O belongs to a fixed-size writer pool
+#### Commit I/O belongs to a bounded writer pool
 
 Thread ownership for session-lifetime commit I/O lives in `crates/base/src/session/event_pool.rs`, and
-`crates/session-store` still exposes only the `BlockingWriter` blocking boundary. The pool creates
-`clamp(available_parallelism, 2, 4)` workers once per process and pins each session to one worker by its
-`registry_key` hash. `BlockingWriter` is `Send` but not `Sync`, so the worker's session map owns the value
+`crates/session-store` still exposes only the `BlockingWriter` blocking boundary. The pool has
+at most `clamp(available_parallelism, 2, 4)` workers, each started by its first session, and pins a session
+to one worker by its `registry_key` hash. `BlockingWriter` is `Send` but not `Sync`, so the worker's session map owns the value
 and `.writer.lock` is released when that entry disappears.
 
 The contract is the same as the earlier structure. One session's jobs run in submission order, `call()` waits

@@ -48,6 +48,12 @@ impl CommandPolicy for BashCommandPolicy {
     fn working_dir(&self, requested: Option<&Path>, _session_id: &str) -> Option<PathBuf> {
         requested.map(Path::to_path_buf).or_else(|| self.working_dir.clone())
     }
+
+    fn confine(&self, command: std::process::Command, session_id: &str) -> Result<std::process::Command, MonitorError> {
+        crate::sandbox::limits(session_id, self.working_dir.as_deref())
+            .and_then(|limits| crate::sandbox::apply(command, limits.as_ref()))
+            .map_err(|error| MonitorError::invalid(format!("{error:#}")))
+    }
 }
 
 fn runtime_for(ctx: &ToolContext) -> Result<Arc<Mutex<MonitorRuntime>>, MonitorError> {
