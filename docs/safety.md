@@ -29,6 +29,21 @@ In the terminal client a parked call shows a prompt: `y` once, `a` always (for c
 
 When a guard refuses, change the plan (a narrower path, a different command), do not retry the same call: the loop guard ends the turn after repeated identical refusals ([turns.md](turns.md)).
 
+## Sandbox
+
+`[sandbox] enabled = true` (or `HORON_AGENT_SANDBOX=1`) lets the operating system keep the commands the model starts inside the workspace. Off by default.
+
+| Case | What happens |
+| --- | --- |
+| `bash`, `monitor` or `eval` writes in the working directory, an `--add-dir` folder, a temporary folder, the repository's `.git` or a `[sandbox] writable` folder | Works as usual |
+| They write, delete or rename anywhere else | The system refuses it (`Operation not permitted`, `Permission denied`), also for programs the command starts; the result ends with a `[sandbox: …]` line |
+| `[sandbox] network = false` | They cannot open network connections, localhost included on Linux and macOS; `webfetch` and `web_search` still work |
+| `write`, `edit` and the other file tools name a path outside those folders | Refused (`workspace boundary`) |
+| `mcp` `connect` with a `command`, or a child with a `working_dir` outside | Refused; a server in the MCP configuration still connects by name |
+| Windows, FreeBSD, Linux before 5.13 | Commands are refused while the sandbox is on, never run without it |
+
+A build that writes caches in the home folder needs them listed: `writable = ["~/.cargo", "~/.npm"]`. When a call is refused, work inside the workspace or tell the user which folder is missing.
+
 ## Asking the user: `ask`
 
 | Situation | Result |

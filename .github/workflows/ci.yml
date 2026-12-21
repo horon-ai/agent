@@ -1490,6 +1490,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- server::runtime_commands::tests::dirs_command_lists_canonical_roots_and_removes_only_the_list --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- server::runtime_commands::tests::a_review_names_the_pull_request_or_the_working_tree --nocapture
 
       - name: Run skill_manage cohort
         shell: bash
@@ -1562,6 +1566,17 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- agent::post_tool_feedback_replace_tests --nocapture
+
+      - name: Run sandbox cohort
+        shell: bash
+        # Which git folder a confined command may write. A command can rewrite the
+        # workspace's `.git`, so these tests plant one. The limits themselves run
+        # against real shells in `horon-agent-platform` and `tests/sandbox_cli.rs`.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 2 \
+            -- sandbox::tests:: --nocapture
 
       - name: Run approval policy and reporting cohort
         shell: bash
@@ -1663,6 +1678,16 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 300 --min-passed 4 \
             -- tool::yield_result::tests:: --nocapture
+
+      - name: Run read address cohort
+        shell: bash
+        # `pr://` and `issue://`: which address asks for what, the page built from
+        # an answer of `gh`, and a read through a stand-in for `gh`.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 4 \
+            -- tool::read::read_github::tests:: --nocapture
 
       - name: Run tool surface cohort
         shell: bash
@@ -2116,6 +2141,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 1 \
             -- agent::swarm_budget::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 60 --min-passed 1 \
+            -- agent::call_ids::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 1 \

@@ -109,6 +109,23 @@ per-user boundary from [hosting](/reference/architecture/hosting) (a container o
 Fly Machine, a dedicated `HORON_HOME`, a separate runtime directory, and no TCP
 gateway), not behind this gate.
 
+## Sandbox for commands
+
+`[sandbox] enabled = true` confines the processes a model starts: `bash` in every form, `monitor` and the `eval` kernel. The limits are built in `crates/app-core/src/sandbox.rs` from the session's own directory and applied by `platform::process::confine` before the program starts, so everything it starts inherits them.
+
+| System | Files | Network with `network = false` |
+|---|---|---|
+| Linux 5.13 or later | Landlock, applied between `fork` and `exec` | A seccomp filter denies every socket that is not a Unix socket (x86-64 and arm64) |
+| macOS | `sandbox-exec` with a generated profile, about 9 ms per command | The same profile, which also closes the name resolver's socket |
+| Windows, FreeBSD, older Linux | Commands are refused | Commands are refused |
+
+- **Writable folders** are the working directory, `--add-dir` folders, the temporary folders, `[sandbox] writable`, and the git folder of the repository the workspace belongs to. A confined command can rewrite the workspace's `.git`, so one that points elsewhere counts only when that repository lists this worktree.
+- **File tools** keep to the same folders, through the boundary hosted processes use (`crates/app-core/src/tool/path_policy.rs`).
+- **Ways around it that are closed**: an editor's terminal is not used, `mcp` `connect` refuses a command the model names, and a child session cannot start outside the folders.
+- **What it does not cover**: reading files, changing permissions or timestamps (Landlock has no right for them), Unix sockets such as Docker's, and programs a person configured (MCP servers, packages, language servers, hooks). A command can also leave something in the workspace, such as a git hook, that a program outside the sandbox runs later.
+
+With the sandbox off, nothing is computed and commands start as before.
+
 ## Python eval
 
 A Python cell takes the same approval tier as `bash`. The tool declares process, write and network effects, so `[tools] approval_mode = "yolo"` and `"off"` start a cell without asking, while `"write"` and `"all"` ask first. An eligible workspace-scoped tool grant can answer the prompt, but path and folder grants do not authorize the cell itself. `[tools.bash_patterns]` reads a `bash` command, so it does not inspect Python code, and `[tools] restricted_paths` matches the paths a call names, which a cell does not. What a cell can do is bounded by the OS permissions of the agent user, not by those rules: a cell that runs under an auto-approving mode runs with the user's filesystem, network and process access, including every credential file the user can read. The kernel inherits only selected environment variables. `[tools] eval = false` removes the tool entirely, `[tools.load_mode] eval = "off"` removes it from one profile, and a default listing `core` session without a Python interpreter on `PATH` lists it without eagerly sending its schema. A cell cannot start until a suitable Python 3.10 or later is available.

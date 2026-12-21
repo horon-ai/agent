@@ -1,6 +1,7 @@
 #![cfg_attr(test, allow(clippy::await_holding_lock))]
 
 mod advisor;
+mod call_ids;
 mod compaction;
 mod consult;
 mod conversation_reset;
@@ -89,7 +90,6 @@ mod a2ui_tests;
 mod usage;
 mod utils;
 #[cfg(test)]
-#[path = "agent/verdict_store_tests.rs"]
 mod verdict_store_tests;
 
 pub(crate) use self::resume_commit::{ResumeCommitFailed, resume_commit_owed};

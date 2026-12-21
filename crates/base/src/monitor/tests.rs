@@ -167,6 +167,14 @@ fn persistent_monitor_command_permission_denial_starts_nothing() {
         fn working_dir(&self, requested: Option<&Path>, _session_id: &str) -> Option<std::path::PathBuf> {
             requested.map(Path::to_path_buf)
         }
+
+        fn confine(
+            &self,
+            command: std::process::Command,
+            _session_id: &str,
+        ) -> crate::monitor::MonitorResult<std::process::Command> {
+            Ok(command)
+        }
     }
 
     let root = temp_root();
