@@ -120,7 +120,7 @@ pub(super) fn welcome(_app: &mut App) {}
 /// A question, a published thought, a markdown answer and the turn's footer.
 pub(super) fn conversation(app: &mut App) {
     app.transcript.set_turn_usage(true);
-    app.transcript.begin_turn();
+    app.transcript.begin_turn_ago(Duration::from_millis(14_500));
     app.transcript
         .push_user("Why does the transcript pane wrap before it trims?");
     app.transcript
@@ -774,7 +774,7 @@ pub(super) fn notices(app: &mut App) {
         text: "job-3 stdout: 118 of 120 tests passed".to_string(),
     });
     app.transcript.set_turn_usage(true);
-    app.transcript.begin_turn();
+    app.transcript.begin_turn_ago(Duration::from_millis(14_500));
     app.apply_event(&ApiEvent::TokenUsage {
         session_id: SESSION.to_string(),
         input: 90,
