@@ -351,7 +351,7 @@ jobs:
           HORON_BUILD_SEMVER: ${{ inputs.horon_semver }}
           HORON_IS_RELEASE_BUILD: ${{ inputs.horon_release_build }}
           # The experiment: only the candidate is linked this way.
-          CARGO_PROFILE_RELEASE_LTO: "thin"
+          CARGO_PROFILE_RELEASE_LTO: "fat"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
         run: |
           set -euo pipefail
@@ -373,7 +373,7 @@ jobs:
           HORON_BUILD_SEMVER: ${{ inputs.horon_semver }}
           HORON_IS_RELEASE_BUILD: ${{ inputs.horon_release_build }}
           # The experiment: only the candidate is linked this way.
-          CARGO_PROFILE_RELEASE_LTO: "thin"
+          CARGO_PROFILE_RELEASE_LTO: "fat"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
         run: |
           set -euo pipefail
