@@ -94,6 +94,17 @@ pub trait PlatformAdapter {
     /// Flush `file`'s contents according to `mode`.
     fn sync_file(file: &File, mode: SyncMode) -> io::Result<()>;
 
+    /// Flush bytes appended to `file`, as durably as [`Self::sync_file`], when
+    /// an earlier `sync_file` already confirmed that the file exists under its
+    /// name.
+    ///
+    /// Only Windows tells the two apart: its full flush also writes the volume
+    /// metadata that carries a creation or a rename, and an append needs none
+    /// of that beyond the file's own length and extents.
+    fn sync_appended(file: &File, mode: SyncMode) -> io::Result<()> {
+        Self::sync_file(file, mode)
+    }
+
     /// Flush the directory entry of an existing directory so a file created or
     /// renamed inside it survives a crash.
     ///

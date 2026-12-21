@@ -163,6 +163,9 @@ pub struct DurableRuntimeStore {
     read_only: bool,
     poisoned: Option<String>,
     recoveries: Vec<RecoveryReport>,
+    /// Whether this store's own full flush confirmed the file now under
+    /// `journal_path`, so later flushes only have to confirm appended rows.
+    file_confirmed: bool,
     hooks: HookSlot,
 }
 
@@ -214,6 +217,7 @@ impl DurableRuntimeStore {
             read_only: false,
             poisoned: None,
             recoveries: Vec::new(),
+            file_confirmed: false,
             hooks,
         };
         store.with_writer_lock(|store| store.load_locked())?;
@@ -426,6 +430,8 @@ impl DurableRuntimeStore {
         if len == self.file_len {
             return Ok(());
         }
+        // Another writer changed the file and may have replaced it.
+        self.file_confirmed = false;
         if len < self.file_len || self.generation == 0 {
             return self.reload_locked();
         }
@@ -572,6 +578,7 @@ impl DurableRuntimeStore {
         horon_agent_platform::sync_file(&file, crate::config::config().storage_sync_mode())?;
         drop(file);
         self.hit(JournalIoPoint::RewriteRename)?;
+        self.file_confirmed = false;
         let journal = self.journal_path.clone();
         std::fs::rename(temp, &journal)
             .map_err(|error| JournalError::io_context("replace the journal", &journal, error))?;
@@ -789,7 +796,13 @@ impl DurableRuntimeStore {
         self.hit(JournalIoPoint::RecordWrite)?;
         file.write_all(bytes)?;
         self.hit(JournalIoPoint::RecordFileSync)?;
-        horon_agent_platform::sync_file(&file, crate::config::config().storage_sync_mode())?;
+        let mode = crate::config::config().storage_sync_mode();
+        if self.file_confirmed && previous_len > 0 {
+            horon_agent_platform::sync_appended(&file, mode)?;
+        } else {
+            horon_agent_platform::sync_file(&file, mode)?;
+            self.file_confirmed = true;
+        }
         if previous_len == 0 {
             self.hit(JournalIoPoint::RecordDirectorySync)?;
             let dir = self.dir.clone();

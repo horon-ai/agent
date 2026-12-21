@@ -42,6 +42,15 @@ pub fn sync_file(file: &File, mode: SyncMode) -> io::Result<()> {
     Current::sync_file(file, mode)
 }
 
+/// Flush bytes appended to a file whose creation a [`sync_file`] already
+/// confirmed. As durable as `sync_file`, and cheaper on Windows.
+///
+/// Use `sync_file` for the first flush of a file this process created, renamed
+/// or found: only that call confirms the file's name there.
+pub fn sync_appended(file: &File, mode: SyncMode) -> io::Result<()> {
+    Current::sync_appended(file, mode)
+}
+
 /// Flush a directory entry so a file created or renamed inside it survives a
 /// crash.
 ///

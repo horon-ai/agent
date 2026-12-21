@@ -128,7 +128,11 @@ Core, which is independent of the OS, decides what to confirm; the adapter choos
 | `Full` (default) | The strongest guarantee that survives power loss | `F_FULLFSYNC` (std `sync_all`), flushing the drive write cache too | `fdatasync` (std `sync_data`) | `FlushFileBuffers` (std `sync_all`) |
 | `Fast` | The cheapest flush that survives an OS crash | `fsync(2)` | No cheaper call, so the same as `Full` | No cheaper call, so the same as `Full` |
 
-Originals are confirmed with `sync_file` and `sync_dir`.
+Originals are confirmed with `sync_file` and `sync_dir`. The event log and the runtime journal confirm their first flush in a
+process with `sync_file` and every later append with `sync_appended`. The guarantee is the same. On Windows the second call is
+`NtFlushBuffersFileEx` with `FLUSH_FLAGS_FILE_DATA_SYNC_ONLY`: it writes the data and the metadata needed to read it back and
+empties the device cache, but leaves out the volume metadata that only a creation or a rename needs. A volume other than NTFS
+gets `FlushFileBuffers`. macOS and Linux use the same call for both.
 
 - Event log appends, origin markers (`event_origin.rs`), archives
 - The runtime journal (`durable_runtime/store.rs`) and durable input

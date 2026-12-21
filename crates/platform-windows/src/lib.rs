@@ -45,8 +45,38 @@ impl PlatformAdapter for Adapter {
     type Inhibitor = PowerGuard;
 
     fn sync_file(file: &File, _mode: SyncMode) -> io::Result<()> {
-        // `sync_all` is FlushFileBuffers; there is no cheaper durable call, so
-        // both modes match.
+        // `sync_all` is FlushFileBuffers, which also confirms a creation or a
+        // rename; no cheaper call does, so both modes match.
+        file.sync_all()
+    }
+
+    fn sync_appended(file: &File, _mode: SyncMode) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Wdk::Storage::FileSystem::NtFlushBuffersFileEx;
+        use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+        // Writes the data and the metadata needed to read it back, then
+        // empties the device's cache; it skips the file's timestamps and the
+        // rest of the volume's metadata.
+        const FLUSH_FLAGS_FILE_DATA_SYNC_ONLY: u32 = 4;
+        // SAFETY: the handle is open for the whole call, `status` is a valid
+        // out pointer of the type the call writes, and the two parameter
+        // arguments must be null and zero.
+        let result = unsafe {
+            let mut status: IO_STATUS_BLOCK = std::mem::zeroed();
+            NtFlushBuffersFileEx(
+                file.as_raw_handle(),
+                FLUSH_FLAGS_FILE_DATA_SYNC_ONLY,
+                std::ptr::null(),
+                0,
+                &mut status,
+            )
+        };
+        if result >= 0 {
+            return Ok(());
+        }
+        // Only NTFS takes the flag. Any other volume gets the full flush, which
+        // also reports the error when the write itself is what failed.
         file.sync_all()
     }
 
@@ -686,6 +716,15 @@ mod tests {
     fn sync_file_fast_then_reopen_reads_bytes() {
         let (_directory, path) = synced_file(b"durable fast mode\r\n", SyncMode::Fast);
         assert_eq!(read_back(&path), "durable fast mode\r\n");
+    }
+
+    #[test]
+    fn sync_appended_flushes_a_file_opened_for_append_only() {
+        let (_directory, path) = synced_file(b"first\r\n", SyncMode::Full);
+        let mut log = OpenOptions::new().append(true).open(&path).expect("open for append");
+        log.write_all(b"second\r\n").expect("append bytes");
+        Adapter::sync_appended(&log, SyncMode::Full).expect("flush the append");
+        assert_eq!(read_back(&path), "first\r\nsecond\r\n");
     }
 
     #[test]
