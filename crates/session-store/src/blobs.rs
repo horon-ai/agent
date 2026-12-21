@@ -188,11 +188,29 @@ fn options() -> OpenOptions {
     options
 }
 
+/// How often a file that fails its check is opened again.
+const REOPENS: usize = 4;
+
 /// Open a single-link, owner-private regular file without following its leaf.
 pub(crate) fn checked_file(path: &Path, writable: bool) -> Result<File, std::io::Error> {
-    let file = options().read(true).write(writable).open(path)?;
-    check_file(path, &file)?;
-    Ok(file)
+    open_checked(path, || options().read(true).write(writable).open(path))
+}
+
+/// Open `path` until the opened file is the one the path names.
+///
+/// A derived file is replaced by a rename, and one that lands between the open
+/// and the check leaves this reader with the old file, which no longer has a
+/// name. The path then names a good file, so it is opened again. A file that is
+/// unsafe by itself fails every time and is refused.
+fn open_checked(path: &Path, open: impl Fn() -> std::io::Result<File>) -> Result<File, std::io::Error> {
+    let mut reopens = REOPENS;
+    loop {
+        let file = open()?;
+        match check_file(path, &file) {
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied && reopens > 0 => reopens -= 1,
+            checked => return checked.map(|()| file),
+        }
+    }
 }
 
 pub(crate) fn new_file(path: &Path) -> Result<File, std::io::Error> {
@@ -256,5 +274,50 @@ pub(crate) mod observation {
     /// Record the level this boundary is about to confirm with.
     pub(crate) fn note(point: IoPoint, mode: SyncMode) {
         OBSERVED.with(|log| log.borrow_mut().push((point, mode)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{REOPENS, new_file, open_checked, options};
+    use std::cell::Cell;
+    use std::io::ErrorKind;
+    use std::path::{Path, PathBuf};
+
+    /// Two private files that differ in every identity a platform compares.
+    fn two_files(folder: &Path) -> (PathBuf, PathBuf) {
+        let (named, other) = (folder.join("named"), folder.join("other"));
+        new_file(&other).expect("the other file");
+        // Windows compares creation times, which advance in ticks.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        new_file(&named).expect("the named file");
+        (named, other)
+    }
+
+    /// The first open gets the file that a rename then takes the name from.
+    #[test]
+    fn a_file_replaced_while_it_is_opened_is_opened_again() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (named, replaced) = two_files(folder.path());
+        let opens = Cell::new(0);
+        let file = open_checked(&named, || {
+            let first = opens.replace(opens.get() + 1) == 0;
+            options().read(true).open(if first { &replaced } else { &named })
+        });
+        assert!(file.is_ok(), "{file:?}");
+        assert_eq!(opens.get(), 2);
+    }
+
+    #[test]
+    fn a_file_that_is_never_the_one_its_path_names_is_refused() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (named, other) = two_files(folder.path());
+        let opens = Cell::new(0);
+        let error = open_checked(&named, || {
+            opens.set(opens.get() + 1);
+            options().read(true).open(&other)
+        })
+        .expect_err("another file");
+        assert_eq!((error.kind(), opens.get()), (ErrorKind::PermissionDenied, REOPENS + 1));
     }
 }
