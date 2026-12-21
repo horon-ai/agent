@@ -122,6 +122,8 @@ fn write_fixture(home: &Path) -> (usize, String) {
         session.add_message(role, text(&format!("fixture message {index}")));
     }
     session.save().expect("fixture save");
+    // They are written after the save returns, and stripping waits for them.
+    horon_agent_base::session::settle_derived_files();
 
     let session_dir = home.join("sessions").join(FIXTURE_SESSION);
     strip_derived(&session_dir);
