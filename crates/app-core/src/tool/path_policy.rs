@@ -390,7 +390,7 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
     for key in keys {
         if let Some(path) = object.get(*key).and_then(Value::as_str) {
             // A URI-shaped reference names content its reader resolves
-            // (`agent://`, `artifact://`, `history://`, `horon://`, `memory://`, `rule://`, `skill://`), not a file
+            // (`agent://`, `artifact://`, `history://`, `horon://`, `issue://`, `memory://`, `pr://`, `rule://`, `skill://`), not a file
             // in the working directory; a deny rule on the literal text would
             // reject the whole read. The `skill://` reader checks the real file.
             if is_local_uri(path) {
@@ -517,7 +517,9 @@ fn is_local_uri(path: &str) -> bool {
         "artifact://",
         "history://",
         "horon://",
+        "issue://",
         "memory://",
+        "pr://",
         "rule://",
         "skill://",
     ]
