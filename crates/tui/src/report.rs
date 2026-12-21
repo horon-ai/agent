@@ -272,7 +272,7 @@ pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
                 let pad = depth * LEVEL_INDENT;
                 let mut spans = vec![Span::raw(" ".repeat(pad)), Span::styled(label.clone(), strong)];
                 if let Some(count) = count {
-                    spans.push(Span::styled(format!(" · {count}"), muted));
+                    spans.push(Span::styled(format!(" {} {count}", look.symbols.separator), muted));
                 }
                 lines.push(Indented::new(Line::from(spans), pad));
             }

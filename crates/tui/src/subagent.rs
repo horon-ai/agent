@@ -8,14 +8,16 @@
 //! background jobs never enter the panel.
 
 use std::collections::VecDeque;
+use std::time::Instant;
 
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Rect, Size};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use unicode_width::UnicodeWidthStr;
 
+use crate::i18n::{self, UiKey};
+use crate::look::{self, Phase};
 use crate::theme::{Symbols, Theme};
 
 /// The exact display-name prefix the agent's `task` tool gives a child.
@@ -48,12 +50,35 @@ struct Task {
     recent: VecDeque<Tool>,
     /// The `role · model · effort` text of the child's `agent: ` summary.
     profile: Option<String>,
+    /// When the first tick of the child arrived.
+    started: Instant,
+    /// When the child reported its outcome; the elapsed time stops there.
+    ended: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Queued,
     Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl State {
+    fn active(self) -> bool {
+        matches!(self, Self::Queued | Self::Running)
+    }
+
+    fn phase(self) -> Phase {
+        match self {
+            Self::Queued => Phase::Queued,
+            Self::Running => Phase::Running,
+            Self::Done => Phase::Done,
+            Self::Failed => Phase::Failed,
+            Self::Cancelled => Phase::Cancelled,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +106,11 @@ impl Subagents {
     /// the panel over. Labels without the task prefix are ordinary background
     /// work and are ignored here.
     pub(crate) fn observe(&mut self, session_id: &str, task_id: &str, label: &str, summary: &str, done: bool) {
+        self.observe_at(session_id, task_id, label, summary, done, Instant::now());
+    }
+
+    /// [`Self::observe`] with the moment the tick arrived.
+    fn observe_at(&mut self, session_id: &str, task_id: &str, label: &str, summary: &str, done: bool, now: Instant) {
         let Some(name) = task_name(label) else {
             return;
         };
@@ -95,7 +125,19 @@ impl Subagents {
             || summary.starts_with("result:")
             || summary.starts_with("failed:")
         {
-            self.tasks.retain(|task| task.id != task_id);
+            // The row stays, marked with its outcome, while a sibling still
+            // runs; the panel leaves with the last of them.
+            if let Some(task) = self.tasks.iter_mut().find(|task| task.id == task_id) {
+                task.state = if summary == "cancelled" {
+                    State::Cancelled
+                } else if summary.starts_with("failed:") {
+                    State::Failed
+                } else {
+                    State::Done
+                };
+                task.current = None;
+                task.ended = Some(now);
+            }
             if self.finished.len() == MAX_TASKS {
                 self.finished.pop_front();
             }
@@ -107,10 +149,15 @@ impl Subagents {
             task.apply(summary);
             return;
         }
+        // A new wave of children starts the panel over: the outcomes of the
+        // last wave were only kept to sit beside their still-running siblings.
+        if !self.tasks.iter().any(|task| task.state.active()) {
+            self.tasks.clear();
+        }
         if self.tasks.len() == MAX_TASKS {
             self.tasks.pop_front();
         }
-        let mut task = Task::new(task_id.to_string(), name.to_string());
+        let mut task = Task::new(task_id.to_string(), name.to_string(), now);
         task.apply(summary);
         self.tasks.push_back(task);
     }
@@ -127,9 +174,14 @@ impl Subagents {
         true
     }
 
+    /// Children that are queued or running.
+    fn active(&self) -> usize {
+        self.tasks.iter().filter(|task| task.state.active()).count()
+    }
+
     /// Rows the panel asks for, including its heading.
     pub(crate) fn height(&self, available: u16) -> u16 {
-        if self.tasks.is_empty() || available < 2 {
+        if self.active() == 0 || available < 2 {
             return 0;
         }
         (self.tasks.len().min(MAX_ROWS) as u16 + 1).min(available)
@@ -137,25 +189,40 @@ impl Subagents {
 
     pub(crate) fn lines_in<'a>(
         &'a self,
-        height: u16,
-        width: u16,
+        size: Size,
         theme: &'a Theme,
         symbols: Symbols,
+        spin: &'static str,
         lang: horon_agent_tool_types::Language,
+        now: Instant,
     ) -> impl Iterator<Item = Line<'static>> + 'a {
+        let Size { width, height } = size;
         let shown = usize::from(height.saturating_sub(1));
-        let running = self.tasks.len();
-        let hidden = running.saturating_sub(shown);
-        let title = crate::tool_line::truncate_cells(&Self::title_in(lang, running, hidden), usize::from(width));
-        let title = Line::from(Span::styled(
-            title,
-            Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD),
-        ));
-        let rows = self
-            .tasks
-            .iter()
+        let running = self.active();
+        let hidden = self.tasks.len().saturating_sub(shown);
+        let muted = Style::default().fg(theme.core.muted);
+        let mut title = vec![
+            Span::styled(
+                i18n::ui(lang, UiKey::SubagentsHeading),
+                Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!("  {running} {}", i18n::ui(lang, UiKey::SubagentRunning)), muted),
+        ];
+        if hidden > 0 {
+            title.push(Span::styled(
+                format!(" {} {hidden} {}", symbols.separator, i18n::ui(lang, UiKey::TodosMore)),
+                muted,
+            ));
+        }
+        let title = Line::from(look::truncate_spans(title, usize::from(width), symbols.ellipsis));
+        // Children still at work lead, so a crowded panel gives up outcomes
+        // before it gives up work.
+        let mut order: Vec<&Task> = self.tasks.iter().collect();
+        order.sort_by_key(|task| !task.state.active());
+        let rows = order
+            .into_iter()
             .take(shown)
-            .map(move |task| task.line(width, theme, symbols, lang));
+            .map(move |task| task.line(width, theme, symbols, spin, lang, now));
         (shown > 0 && running > 0).then_some(title).into_iter().chain(rows)
     }
 
@@ -170,32 +237,26 @@ impl Subagents {
         spin: &'static str,
         lang: horon_agent_tool_types::Language,
     ) -> bool {
-        // The turning mark the panel's redesign draws running rows with.
-        let _ = spin;
         if height == 0 {
             return false;
         }
-        let rows: Vec<_> = self.lines_in(height, area.width, theme, symbols, lang).collect();
+        let rows: Vec<_> = self
+            .lines_in(
+                Size::new(area.width, height),
+                theme,
+                symbols,
+                spin,
+                lang,
+                Instant::now(),
+            )
+            .collect();
         frame.render_widget(Paragraph::new(rows), area);
         true
-    }
-
-    fn title_in(lang: horon_agent_tool_types::Language, running: usize, hidden: usize) -> String {
-        use crate::i18n::{self, UiKey};
-        let mut title = format!(
-            "{}  {running} {}",
-            i18n::ui(lang, UiKey::SubagentsHeading),
-            i18n::ui(lang, UiKey::SubagentRunning)
-        );
-        if hidden > 0 {
-            title.push_str(&format!(" · {hidden} {}", i18n::ui(lang, UiKey::TodosMore)));
-        }
-        title
     }
 }
 
 impl Task {
-    fn new(id: String, name: String) -> Self {
+    fn new(id: String, name: String, now: Instant) -> Self {
         Self {
             id,
             name,
@@ -203,6 +264,8 @@ impl Task {
             current: None,
             recent: VecDeque::new(),
             profile: None,
+            started: now,
+            ended: None,
         }
     }
 
@@ -262,10 +325,12 @@ impl Task {
         });
     }
 
-    fn detail(&self, lang: horon_agent_tool_types::Language) -> String {
-        use crate::i18n::{self, UiKey};
+    fn detail(&self, lang: horon_agent_tool_types::Language, separator: &str) -> String {
         match self.state {
             State::Queued => i18n::ui(lang, UiKey::SubagentQueued).to_string(),
+            State::Done => i18n::ui(lang, UiKey::SubagentDone).to_string(),
+            State::Failed => i18n::ui(lang, UiKey::SubagentFailed).to_string(),
+            State::Cancelled => i18n::ui(lang, UiKey::SubagentCancelled).to_string(),
             State::Running => {
                 let mut parts = Vec::new();
                 if let Some(current) = self.current.as_deref() {
@@ -281,44 +346,59 @@ impl Task {
                 if parts.is_empty() {
                     i18n::ui(lang, UiKey::SubagentRunning).to_string()
                 } else {
-                    parts.join(" · ")
+                    parts.join(&format!(" {separator} "))
                 }
             }
         }
     }
 
+    /// One row: the phase glyph, the name, what the child is doing, and the
+    /// time it has taken against the right edge.
     fn line(
         &self,
         width: u16,
         theme: &Theme,
         symbols: Symbols,
+        spin: &'static str,
         lang: horon_agent_tool_types::Language,
+        now: Instant,
     ) -> Line<'static> {
-        let (glyph, glyph_style, text_style) = match self.state {
-            State::Queued => (
-                symbols.bullet,
-                Style::default().fg(theme.core.muted),
-                Style::default().fg(theme.core.muted),
+        let phase = self.state.phase();
+        let glyph_color = match self.state {
+            State::Running => theme.core.accent,
+            _ => phase.color(theme),
+        };
+        let muted = Style::default().fg(theme.core.muted);
+        let mut left = vec![
+            Span::styled(
+                format!("  {} ", phase.glyph(&symbols, spin)),
+                Style::default().fg(glyph_color),
             ),
-            State::Running => (
-                symbols.tool_running,
-                Style::default().fg(theme.core.accent),
-                Style::default().fg(theme.core.text),
+            Span::styled(
+                self.name.clone(),
+                Style::default().fg(theme.core.text).add_modifier(Modifier::BOLD),
             ),
-        };
-        let prefix = format!("  {glyph} ");
-        let name = match self.profile.as_deref() {
-            Some(profile) => format!("{} ({profile})", self.name),
-            None => self.name.clone(),
-        };
-        let body = format!("{name} · {}", self.detail(lang));
-        let available = usize::from(width).saturating_sub(prefix.width());
-        let body = if available == 0 {
-            String::new()
-        } else {
-            crate::tool_line::truncate_cells(&body, available)
-        };
-        Line::from(vec![Span::styled(prefix, glyph_style), Span::styled(body, text_style)])
+        ];
+        if let Some(profile) = self.profile.as_deref() {
+            left.push(Span::styled(format!(" ({profile})"), muted));
+        }
+        left.push(Span::styled(
+            format!(" {} {}", symbols.separator, self.detail(lang, symbols.separator)),
+            muted,
+        ));
+        let seconds = self
+            .ended
+            .unwrap_or(now)
+            .saturating_duration_since(self.started)
+            .as_secs();
+        let elapsed = crate::tool_line::format_elapsed(seconds * 1000);
+        look::split_row(
+            left,
+            vec![Span::styled(elapsed, muted)],
+            usize::from(width),
+            Style::default(),
+            symbols.ellipsis,
+        )
     }
 }
 
@@ -340,4 +420,114 @@ fn task_body(summary: &str) -> &str {
         }
     }
     summary
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use horon_agent_tool_types::Language;
+
+    use super::*;
+    use crate::theme::SymbolPreset;
+
+    fn tick(panel: &mut Subagents, name: &str, summary: &str, done: bool, at: Instant) {
+        panel.observe_at("s1", name, &format!("task: {name}"), summary, done, at);
+    }
+
+    fn drawn(panel: &Subagents, height: u16, width: u16, preset: SymbolPreset, now: Instant) -> Vec<String> {
+        let theme = Theme::default();
+        let symbols = preset.symbols();
+        panel
+            .lines_in(
+                Size::new(width, height),
+                &theme,
+                symbols,
+                symbols.spinner[0],
+                Language::En,
+                now,
+            )
+            .map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect())
+            .collect()
+    }
+
+    /// `left` and `right` as one row `width` columns wide.
+    fn aligned(left: &str, right: &str, width: usize) -> String {
+        let gap = width - left.chars().count() - right.chars().count();
+        format!("{left}{}{right}", " ".repeat(gap))
+    }
+
+    #[test]
+    fn queued_running_done_and_failed_children_each_show_their_glyph_word_and_time() {
+        let start = Instant::now();
+        let mut panel = Subagents::default();
+        tick(&mut panel, "alpha", "queued", false, start);
+        tick(&mut panel, "beta", "running", false, start);
+        tick(&mut panel, "gamma", "running", false, start);
+        tick(&mut panel, "gamma", "completed", false, start + Duration::from_secs(7));
+        tick(&mut panel, "delta", "running", false, start);
+        tick(
+            &mut panel,
+            "delta",
+            "failed: boom",
+            false,
+            start + Duration::from_secs(3),
+        );
+        let rows = drawn(&panel, 6, 40, SymbolPreset::Unicode, start + Duration::from_secs(12));
+        assert_eq!(rows[0].trim_end(), "Subagents  2 running");
+        assert_eq!(rows[1], aligned("  ○ alpha · queued", "12.0s", 40));
+        assert_eq!(rows[2], aligned("  ⠋ beta · running", "12.0s", 40));
+        assert_eq!(rows[3], aligned("  ✓ gamma · done", "7.0s", 40));
+        assert_eq!(rows[4], aligned("  ✕ delta · failed", "3.0s", 40));
+    }
+
+    #[test]
+    fn a_cancelled_child_and_the_ascii_preset_keep_their_words() {
+        let start = Instant::now();
+        let mut panel = Subagents::default();
+        tick(&mut panel, "alpha", "running", false, start);
+        tick(&mut panel, "beta", "running", false, start);
+        tick(&mut panel, "beta", "cancelled", false, start + Duration::from_secs(1));
+        let rows = drawn(&panel, 4, 40, SymbolPreset::Ascii, start + Duration::from_secs(2));
+        assert_eq!(rows[1], aligned("  - alpha | running", "2.0s", 40));
+        assert_eq!(rows[2], aligned("  - beta | cancelled", "1.0s", 40));
+        let unicode = drawn(&panel, 4, 40, SymbolPreset::Unicode, start + Duration::from_secs(2));
+        assert!(unicode[2].starts_with("  ⏹ beta"), "{unicode:?}");
+    }
+
+    #[test]
+    fn the_panel_leaves_when_the_last_child_finishes_and_a_new_wave_starts_clean() {
+        let start = Instant::now();
+        let mut panel = Subagents::default();
+        tick(&mut panel, "alpha", "running", false, start);
+        assert_eq!(panel.height(10), 2);
+        tick(&mut panel, "alpha", "completed", false, start);
+        assert_eq!(panel.height(10), 0);
+        tick(&mut panel, "beta", "running", false, start);
+        let rows = drawn(&panel, 5, 40, SymbolPreset::Unicode, start);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows[1].starts_with("  ⠋ beta"), "{rows:?}");
+    }
+
+    #[test]
+    fn a_long_name_is_cut_with_the_ellipsis_and_never_passes_the_pane() {
+        let start = Instant::now();
+        let mut panel = Subagents::default();
+        tick(
+            &mut panel,
+            "아주아주아주아주아주긴작업자이름입니다",
+            "running",
+            false,
+            start,
+        );
+        let rows = drawn(&panel, 2, 20, SymbolPreset::Unicode, start);
+        assert_eq!(rows[1], "  ⠋ 아주아주아주아…");
+        assert!(
+            rows[1]
+                .chars()
+                .map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
+                .sum::<usize>()
+                <= 20
+        );
+    }
 }

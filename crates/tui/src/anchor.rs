@@ -9,8 +9,8 @@
 //! `delete` take it whole, and the queue, the history and a refused send carry
 //! it inside the string with the words around it.
 //!
-//! It is drawn as the chip omp draws, `📷 #N` for an image and `📄 #N` for a
-//! text attachment, and measured as those cells. `N` counts the attachments of
+//! It is drawn as a chip: the preset's image icon and `#N` for an image, its
+//! file icon and `#N` for a text attachment, measured as those cells. `N` counts the attachments of
 //! that kind in one text in the order they were added, from 1, so the number
 //! on a chip, on its card above the draft and in the `[Image #N]` marker a send
 //! writes in its place are the same number.
@@ -20,6 +20,8 @@ use std::borrow::Cow;
 use ratatui::style::Color;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+use crate::theme::{Symbols, Theme};
 
 /// What an anchor stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,39 +109,73 @@ pub fn contains(text: &str) -> bool {
     text.chars().any(|character| decode(character).is_some())
 }
 
-/// The chip an anchor is drawn as: `📷 #3`.
-pub fn label(kind: Kind, number: usize) -> String {
-    let icon = match kind {
-        Kind::Image => "📷",
-        Kind::Text => "📄",
-    };
-    format!("{icon} #{number}")
+/// The icon a chip of `kind` starts with in the preset `symbols`.
+fn icon(kind: Kind, symbols: &Symbols) -> &'static str {
+    match kind {
+        Kind::Image => symbols.image,
+        Kind::Text => symbols.file,
+    }
 }
 
-/// The cells [`label`] takes: the two-cell icon, a space, `#` and the digits.
-pub fn label_cells(number: usize) -> usize {
+/// The chip an anchor is drawn as: the preset's icon, a space, `#` and the number.
+pub fn label_in(kind: Kind, number: usize, symbols: &Symbols) -> String {
+    format!("{} #{number}", icon(kind, symbols))
+}
+
+/// The cells [`label_in`] takes: the icon, a space, `#` and the digits.
+pub fn label_cells_in(kind: Kind, number: usize, symbols: &Symbols) -> usize {
     let digits = number.checked_ilog10().map_or(1, |log| log as usize + 1);
-    4 + digits
+    icon(kind, symbols).width() + 2 + digits
 }
 
-/// omp's chip colours, chosen per kind and number so neighbours differ.
-const PALETTE: [Color; 6] = [
-    Color::Rgb(0xff, 0xb3, 0x66),
-    Color::Rgb(0x7d, 0xcf, 0xff),
-    Color::Rgb(0xbd, 0x93, 0xf9),
-    Color::Rgb(0x69, 0xdc, 0x9e),
-    Color::Rgb(0xff, 0x8d, 0xbc),
-    Color::Rgb(0xf0, 0xdf, 0x78),
-];
+/// The chip of the default glyph preset.
+///
+/// Kept for callers that have no glyph preset at hand; [`label_in`] draws the
+/// preset the screen was configured with.
+pub fn label(kind: Kind, number: usize) -> String {
+    label_in(kind, number, &Symbols::default())
+}
 
-/// The colour of chip `number` of `kind` and of its card: image 1 is orange,
-/// text 1 green, as in omp.
-pub fn color(kind: Kind, number: usize) -> Color {
+/// The cells of [`label`], for callers that have no glyph preset at hand.
+pub fn label_cells(number: usize) -> usize {
+    label_cells_in(Kind::Image, number, &Symbols::default())
+}
+
+/// The colour of chip `number` of `kind` and of its card, taken from the
+/// theme's own colours so a theme (and a colour depth) recolours the chips.
+/// Neighbouring numbers differ: image 1 takes the last colour, text 1 the third.
+pub fn color_in(kind: Kind, number: usize, theme: &Theme) -> Color {
+    let palette = [
+        theme.core.accent,
+        theme.core.success,
+        theme.core.warning,
+        theme.surface.link,
+        theme.surface.code,
+        theme.transcript.tool_title,
+    ];
     let offset = match kind {
-        Kind::Image => PALETTE.len() - 1,
+        Kind::Image => palette.len() - 1,
         Kind::Text => 2,
     };
-    PALETTE[(number + offset) % PALETTE.len()]
+    palette[(number + offset) % palette.len()]
+}
+
+/// The chip colour for callers that have no theme at hand: the terminal's own
+/// named colours, which every colour depth keeps.
+pub fn color(kind: Kind, number: usize) -> Color {
+    const NAMED: [Color; 6] = [
+        Color::Yellow,
+        Color::Cyan,
+        Color::Magenta,
+        Color::Green,
+        Color::LightMagenta,
+        Color::LightYellow,
+    ];
+    let offset = match kind {
+        Kind::Image => NAMED.len() - 1,
+        Kind::Text => 2,
+    };
+    NAMED[(number + offset) % NAMED.len()]
 }
 
 /// The numbers the anchors of one text carry.
@@ -201,19 +237,32 @@ impl Numbers {
         }
     }
 
-    /// The cells one grapheme cluster takes: an anchor is its chip, anything
-    /// else what the terminal gives it.
-    pub fn cluster_cells(&self, cluster: &str) -> usize {
+    /// The cells one grapheme cluster takes: an anchor is its chip in the
+    /// preset `symbols`, anything else what the terminal gives it.
+    pub fn cluster_cells_in(&self, cluster: &str, symbols: &Symbols) -> usize {
         match cluster.chars().next().and_then(|first| self.number(first)) {
-            Some((_, number)) => label_cells(number),
+            Some((kind, number)) => label_cells_in(kind, number, symbols),
             None => cluster.width(),
         }
     }
 
-    /// The cells `text` takes with its anchors drawn as chips.
-    pub fn text_cells(&self, text: &str) -> u16 {
-        let cells: usize = text.graphemes(true).map(|cluster| self.cluster_cells(cluster)).sum();
+    /// The cells `text` takes with its anchors drawn as chips of `symbols`.
+    pub fn text_cells_in(&self, text: &str, symbols: &Symbols) -> u16 {
+        let cells: usize = text
+            .graphemes(true)
+            .map(|cluster| self.cluster_cells_in(cluster, symbols))
+            .sum();
         u16::try_from(cells).unwrap_or(u16::MAX)
+    }
+
+    /// [`Self::cluster_cells_in`] for the default glyph preset.
+    pub fn cluster_cells(&self, cluster: &str) -> usize {
+        self.cluster_cells_in(cluster, &Symbols::default())
+    }
+
+    /// [`Self::text_cells_in`] for the default glyph preset.
+    pub fn text_cells(&self, text: &str) -> u16 {
+        self.text_cells_in(text, &Symbols::default())
     }
 }
 
@@ -248,4 +297,52 @@ fn replace(text: &str, write: impl Fn(Kind, usize) -> String) -> Cow<'_, str> {
         }
     }
     Cow::Owned(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::SymbolPreset;
+
+    #[test]
+    fn a_chip_is_drawn_with_the_icon_of_the_glyph_preset() {
+        let ascii = SymbolPreset::Ascii.symbols();
+        assert_eq!(label_in(Kind::Image, 2, &ascii), "[img] #2");
+        assert_eq!(label_in(Kind::Text, 10, &ascii), "[file] #10");
+        let unicode = SymbolPreset::Unicode.symbols();
+        assert_eq!(label_in(Kind::Image, 1, &unicode), format!("{} #1", unicode.image));
+    }
+
+    #[test]
+    fn the_cells_a_chip_is_measured_as_match_the_cells_it_is_drawn_in() {
+        for preset in [SymbolPreset::Unicode, SymbolPreset::Nerd, SymbolPreset::Ascii] {
+            let symbols = preset.symbols();
+            for (kind, number) in [(Kind::Image, 3), (Kind::Text, 12), (Kind::Image, 100)] {
+                assert_eq!(
+                    label_cells_in(kind, number, &symbols),
+                    label_in(kind, number, &symbols).width(),
+                    "{preset:?} {kind:?} {number}"
+                );
+            }
+        }
+        let ascii = SymbolPreset::Ascii.symbols();
+        let numbers = Numbers::of([char_for(Kind::Image, 1).unwrap()]);
+        assert_eq!(numbers.text_cells_in("a\u{100001}b", &ascii), 2 + 8);
+    }
+
+    #[test]
+    fn chip_colours_come_from_the_theme_and_neighbours_differ() {
+        let theme = Theme::default();
+        assert_eq!(color_in(Kind::Text, 4, &theme), theme.core.accent);
+        assert_eq!(color_in(Kind::Image, 1, &theme), theme.core.accent);
+        assert_eq!(color_in(Kind::Text, 1, &theme), theme.surface.link);
+        assert_ne!(color_in(Kind::Image, 1, &theme), color_in(Kind::Image, 2, &theme));
+    }
+
+    #[test]
+    fn a_sent_image_anchor_still_reads_as_the_numbered_marker() {
+        let first = char_for(Kind::Image, 7).unwrap();
+        let second = char_for(Kind::Image, 9).unwrap();
+        assert_eq!(markers(&format!("{first} and {second}")), "[Image #1] and [Image #2]");
+    }
 }

@@ -15,11 +15,12 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 
+use super::frame;
 use crate::selection::{Edge, Geometry, Selection};
 use crate::theme::Theme;
 use crate::wrap::wrap_indented;
@@ -37,10 +38,6 @@ pub enum Outcome {
     /// Copy `text`, named `label` in the copy's report.
     Copy { label: &'static str, text: String },
 }
-
-/// Static horizontal rule (`MAX_WIDTH == 110` cells max).
-const INFO_RULE_BAR: &str =
-    "──────────────────────────────────────────────────────────────────────────────────────────────────────────────";
 
 #[derive(Default)]
 struct WrappedCache {
@@ -248,8 +245,6 @@ pub fn draw(
     theme: &Theme,
     symbols: crate::theme::Symbols,
 ) {
-    // The glyph preset the overlay's redesign draws its frame with.
-    let _ = symbols;
     frame.render_widget(Clear, area);
     let width = area.width.min(MAX_WIDTH);
     let panel = Rect {
@@ -258,34 +253,48 @@ pub fn draw(
         width,
         height: area.height,
     };
-    let border = Style::default().fg(theme.core.accent);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(border)
-        .title(Span::styled(
-            format!(" {} ", overlay.title),
-            Style::default().fg(theme.core.warning).add_modifier(Modifier::BOLD),
-        ));
-    let inner = block.inner(panel);
-    frame.render_widget(block, panel);
-    if inner.width < 4 || inner.height < 3 {
+    // The text keeps one column from each edge of the frame, like a card's.
+    let body = Rect {
+        x: panel.x + 2,
+        y: panel.y + 1,
+        width: panel.width.saturating_sub(4),
+        height: panel.height.saturating_sub(2),
+    };
+    if body.width < 4 || body.height < 1 {
+        frame::draw(frame, panel, &overlay.title, "", theme, &symbols);
         return;
     }
-    // The text keeps two columns from each edge, like a card's.
-    let padded = Rect {
-        x: inner.x + 2,
-        width: inner.width - 4,
-        ..inner
-    };
-    let [body, rule, footer] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(1)]).areas(padded);
 
     overlay.ensure_wrapped(body.width, theme);
     overlay.rows = overlay.cache.rows.len();
     overlay.height = usize::from(body.height);
     overlay.top = overlay.top.min(overlay.limit());
     let end = (overlay.top + overlay.height).min(overlay.rows);
+
+    // The keys live in the bottom border. The position leads, so on a narrow
+    // frame the key list is what gets cut, never the rows the reader is
+    // looking at; a copy's outcome replaces both until the next key.
+    let keys = crate::i18n::ui(overlay.lang, crate::i18n::UiKey::InfoFooterKeys);
+    let hints = if let Some(note) = overlay.note.as_deref() {
+        note.to_string()
+    } else if overlay.rows > overlay.height {
+        let joiner = if overlay.lang == horon_agent_tool_types::Language::En {
+            "of"
+        } else {
+            "/"
+        };
+        format!(
+            "{}-{end} {joiner} {} {} {}",
+            overlay.top + 1,
+            overlay.rows,
+            symbols.separator,
+            keys.trim()
+        )
+    } else {
+        keys.trim().to_string()
+    };
+    frame::draw(frame, panel, &overlay.title, &hints, theme, &symbols);
+
     let visible = overlay.cache.rows[overlay.top..end].to_vec();
     overlay.geometry = Geometry {
         top: body.y,
@@ -298,31 +307,53 @@ pub fn draw(
     if let Some(selection) = overlay.selection.as_mut() {
         selection.paint(frame.buffer_mut(), &overlay.geometry);
     }
+}
 
-    let rule_area = Rect {
-        x: inner.x,
-        width: inner.width,
-        ..rule
-    };
-    let rule_bytes = usize::from(inner.width).min(usize::from(MAX_WIDTH)) * '─'.len_utf8();
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(&INFO_RULE_BAR[..rule_bytes], border))),
-        rule_area,
-    );
-    let base_footer = crate::i18n::ui(overlay.lang, crate::i18n::UiKey::InfoFooterKeys);
-    let footer_span = if let Some(note) = overlay.note.as_deref() {
-        Span::styled(format!(" {note}"), Style::default().fg(theme.core.accent))
-    } else if overlay.rows > overlay.height {
-        // The position leads: on a narrow panel the key list is what gets
-        // cut, never the rows the reader is looking at.
-        let range = if overlay.lang == horon_agent_tool_types::Language::En {
-            format!(" {}-{} of {} ·{base_footer}", overlay.top + 1, end, overlay.rows)
-        } else {
-            format!(" {}-{} / {} ·{base_footer}", overlay.top + 1, end, overlay.rows)
-        };
-        Span::styled(range, Style::default().fg(theme.core.muted))
-    } else {
-        Span::styled(base_footer, Style::default().fg(theme.core.muted))
-    };
-    frame.render_widget(Paragraph::new(Line::from(footer_span)), footer);
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+    use crate::theme::SymbolPreset;
+
+    fn render(overlay: &mut InfoOverlay, width: u16, height: u16, preset: SymbolPreset) -> Vec<String> {
+        let theme = Theme::default();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+        terminal
+            .draw(|frame| draw(frame, frame.area(), overlay, &theme, preset.symbols()))
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol().to_string()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_report_is_framed_with_its_title_in_the_top_border_and_keys_in_the_bottom() {
+        let mut overlay = InfoOverlay::new("Session", "Model\nname: sonnet");
+        let rows = render(&mut overlay, 60, 8, SymbolPreset::Unicode);
+        assert!(rows[0].starts_with("╭─ Session "), "{:?}", rows[0]);
+        assert!(rows[7].starts_with("╰─ ↑↓/PgUp/PgDn scroll"), "{:?}", rows[7]);
+        assert!(rows[2].contains("name: sonnet"), "{rows:?}");
+    }
+
+    #[test]
+    fn the_frame_never_grows_past_its_widest_size_and_stays_centred() {
+        let mut overlay = InfoOverlay::new("Session", "Model");
+        let rows = render(&mut overlay, 130, 6, SymbolPreset::Unicode);
+        let top = &rows[0];
+        let start = top.chars().position(|c| c == '╭').expect("corner");
+        let end = top.chars().position(|c| c == '╮').expect("corner");
+        assert_eq!(end - start + 1, usize::from(MAX_WIDTH));
+        assert_eq!(start, 10);
+    }
+
+    #[test]
+    fn a_report_taller_than_the_frame_shows_where_the_view_is_in_the_bottom_border() {
+        let text: String = (0..30).map(|n| format!("row {n}: x\n")).collect();
+        let mut overlay = InfoOverlay::new("Session", text);
+        let rows = render(&mut overlay, 80, 10, SymbolPreset::Ascii);
+        assert!(rows[9].starts_with("+- 1-8 of 30 | "), "{:?}", rows[9]);
+    }
 }

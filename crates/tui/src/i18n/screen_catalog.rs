@@ -83,6 +83,30 @@ pub enum ScreenKey {
     /// Rows a popup cannot show below its window.
     PopupMore,
     // lane: panels (add keys for this lane below this line)
+    /// A picker whose filter left no row.
+    PickerNoMatch,
+    /// The title of the side-question screen.
+    SideTitle,
+    /// A side question whose read-only session is being forked.
+    SideStarting,
+    /// A side question whose child is working on the answer.
+    SideAnswering,
+    /// A side question whose answer is complete.
+    SideDone,
+    /// The placeholder before the first words of an answer arrive.
+    SideWaiting,
+    /// The placeholder of a side session that ended without an answer.
+    SideNoAnswer,
+    /// The line shown when the window is too small for the side question.
+    SideHidden,
+    /// The side question's key that opens the stored session; `{id}` is its id.
+    SideKeyOpen,
+    /// The side question's key that returns to the conversation.
+    SideKeyBack,
+    /// The side question's key that scrolls the answer.
+    SideKeyScroll,
+    /// The message boundary a side question was asked from; `{boundary}` names it.
+    SideFrom,
     // lane: gallery (add keys for this lane below this line)
 }
 
@@ -128,6 +152,18 @@ impl ScreenKey {
         Self::PopupNoValues,
         Self::PopupMore,
         // lane: panels
+        Self::PickerNoMatch,
+        Self::SideTitle,
+        Self::SideStarting,
+        Self::SideAnswering,
+        Self::SideDone,
+        Self::SideWaiting,
+        Self::SideNoAnswer,
+        Self::SideHidden,
+        Self::SideKeyOpen,
+        Self::SideKeyBack,
+        Self::SideKeyScroll,
+        Self::SideFrom,
         // lane: gallery
     ];
 }
@@ -348,6 +384,66 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Zh, K::PopupMore) => "还有 {n} 项",
         (L::Es, K::PopupMore) => "{n} más",
         // lane: panels
+        (L::En, K::PickerNoMatch) => "nothing matches that filter",
+        (L::Ko, K::PickerNoMatch) => "필터와 맞는 항목 없음",
+        (L::Jp, K::PickerNoMatch) => "フィルターに合う項目なし",
+        (L::Zh, K::PickerNoMatch) => "没有符合筛选的项目",
+        (L::Es, K::PickerNoMatch) => "nada coincide con el filtro",
+        (L::En, K::SideTitle) => "Side question",
+        (L::Ko, K::SideTitle) => "곁가지 질문",
+        (L::Jp, K::SideTitle) => "サイド質問",
+        (L::Zh, K::SideTitle) => "旁支提问",
+        (L::Es, K::SideTitle) => "Pregunta aparte",
+        (L::En, K::SideStarting) => "starting a read-only side session",
+        (L::Ko, K::SideStarting) => "읽기 전용 곁가지 세션을 시작하는 중",
+        (L::Jp, K::SideStarting) => "読み取り専用のサイドセッションを開始中",
+        (L::Zh, K::SideStarting) => "正在启动只读旁支会话",
+        (L::Es, K::SideStarting) => "iniciando una sesión aparte de solo lectura",
+        (L::En, K::SideAnswering) => "the side session is answering",
+        (L::Ko, K::SideAnswering) => "곁가지 세션이 답하는 중",
+        (L::Jp, K::SideAnswering) => "サイドセッションが回答中",
+        (L::Zh, K::SideAnswering) => "旁支会话正在回答",
+        (L::Es, K::SideAnswering) => "la sesión aparte está respondiendo",
+        (L::En, K::SideDone) => "done; the answer is stored in this side session",
+        (L::Ko, K::SideDone) => "완료. 답은 이 곁가지 세션에 저장됨",
+        (L::Jp, K::SideDone) => "完了。回答はこのサイドセッションに保存済み",
+        (L::Zh, K::SideDone) => "完成;答案已保存在此旁支会话中",
+        (L::Es, K::SideDone) => "listo; la respuesta está guardada en esta sesión aparte",
+        (L::En, K::SideWaiting) => "(waiting for the answer)",
+        (L::Ko, K::SideWaiting) => "(답을 기다리는 중)",
+        (L::Jp, K::SideWaiting) => "(回答を待っています)",
+        (L::Zh, K::SideWaiting) => "(等待回答)",
+        (L::Es, K::SideWaiting) => "(esperando la respuesta)",
+        (L::En, K::SideNoAnswer) => "(the side session ended without an answer)",
+        (L::Ko, K::SideNoAnswer) => "(곁가지 세션이 답 없이 끝남)",
+        (L::Jp, K::SideNoAnswer) => "(サイドセッションは回答なしで終了)",
+        (L::Zh, K::SideNoAnswer) => "(旁支会话结束,没有答案)",
+        (L::Es, K::SideNoAnswer) => "(la sesión aparte terminó sin respuesta)",
+        (L::En, K::SideHidden) => "side question hidden: window too small, esc returns",
+        (L::Ko, K::SideHidden) => "곁가지 질문 숨김: 창이 너무 작음, esc로 돌아감",
+        (L::Jp, K::SideHidden) => "サイド質問は非表示: ウィンドウが小さすぎます。esc で戻る",
+        (L::Zh, K::SideHidden) => "旁支提问已隐藏:窗口太小,按 esc 返回",
+        (L::Es, K::SideHidden) => "pregunta aparte oculta: ventana muy pequeña, esc vuelve",
+        (L::En, K::SideKeyOpen) => "enter opens {id}",
+        (L::Ko, K::SideKeyOpen) => "enter로 {id} 열기",
+        (L::Jp, K::SideKeyOpen) => "enter で {id} を開く",
+        (L::Zh, K::SideKeyOpen) => "enter 打开 {id}",
+        (L::Es, K::SideKeyOpen) => "enter abre {id}",
+        (L::En, K::SideKeyBack) => "esc returns to the conversation",
+        (L::Ko, K::SideKeyBack) => "esc로 대화로 돌아감",
+        (L::Jp, K::SideKeyBack) => "esc で会話に戻る",
+        (L::Zh, K::SideKeyBack) => "esc 返回对话",
+        (L::Es, K::SideKeyBack) => "esc vuelve a la conversación",
+        (L::En, K::SideKeyScroll) => "↑↓ scroll",
+        (L::Ko, K::SideKeyScroll) => "↑↓ 스크롤",
+        (L::Jp, K::SideKeyScroll) => "↑↓ スクロール",
+        (L::Zh, K::SideKeyScroll) => "↑↓ 滚动",
+        (L::Es, K::SideKeyScroll) => "↑↓ desplazar",
+        (L::En, K::SideFrom) => "from {boundary}",
+        (L::Ko, K::SideFrom) => "{boundary}에서 시작",
+        (L::Jp, K::SideFrom) => "{boundary} から",
+        (L::Zh, K::SideFrom) => "自 {boundary}",
+        (L::Es, K::SideFrom) => "desde {boundary}",
         // lane: gallery
     };
     Some(value)

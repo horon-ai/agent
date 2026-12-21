@@ -9,7 +9,7 @@
 //! Every number here is an estimate from the daemon's estimator, not the
 //! provider's usage report, so the header and the docs say so.
 
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::item_lines::Look;
@@ -159,20 +159,42 @@ pub(crate) fn lines(report: &ContextReport, look: &Look<'_>) -> Vec<Indented> {
     lines
 }
 
+/// The share of the window at which the report turns the warning colour.
+const WARN_PERCENT: u64 = 80;
+/// The share of the window at which the report turns the error colour.
+const ERROR_PERCENT: u64 = 95;
+
+/// The colour of the part of the window in use: the accent while there is
+/// room, the warning colour from 80% and the error colour from 95%.
+fn pressure(report: &ContextReport, look: &Look<'_>) -> Color {
+    match report.percent() {
+        Some(percent) if percent >= ERROR_PERCENT => look.theme.core.error,
+        Some(percent) if percent >= WARN_PERCENT => look.theme.core.warning,
+        _ => look.theme.core.accent,
+    }
+}
+
 /// The line above the rows: what is in use, out of what, and how close that is.
 fn header(report: &ContextReport, look: &Look<'_>) -> Line<'static> {
     let accent = Style::default().fg(look.theme.core.accent).add_modifier(Modifier::BOLD);
+    let separator = look.symbols.separator;
     let used = compact(report.used());
     let mut spans = vec![Span::styled("context", accent)];
+    let near = report.percent().is_some_and(|percent| percent >= WARN_PERCENT);
     let summary = match report.percent() {
-        Some(percent) => format!(" · ~{used} of {} tokens ({percent}%)", compact(report.window)),
-        None => format!(" · ~{used} tokens in play"),
+        Some(percent) => format!(" {separator} ~{used} of {} tokens ({percent}%)", compact(report.window)),
+        None => format!(" {separator} ~{used} tokens in play"),
     };
-    spans.push(Span::styled(summary, Style::default().fg(look.theme.core.muted)));
-    if report.percent().is_some_and(|percent| percent >= 80) {
+    let summary_style = if near {
+        Style::default().fg(pressure(report, look))
+    } else {
+        Style::default().fg(look.theme.core.muted)
+    };
+    spans.push(Span::styled(summary, summary_style));
+    if near {
         spans.push(Span::styled(
-            " · near the limit",
-            Style::default().fg(look.theme.core.warning),
+            format!(" {separator} near the limit"),
+            Style::default().fg(pressure(report, look)).add_modifier(Modifier::BOLD),
         ));
     }
     Line::from(spans)
@@ -195,14 +217,96 @@ fn bar(report: &ContextReport, row: &Row, width: usize, look: &Look<'_>) -> Span
         (
             look.symbols.bar_empty,
             cells(row.tokens),
-            Style::default().fg(look.theme.core.border),
+            Style::default().fg(look.theme.surface.dim),
         )
     } else {
         (
             look.symbols.bar_full,
             cells(row.tokens),
-            Style::default().fg(look.theme.core.accent),
+            Style::default().fg(pressure(report, look)),
         )
     };
     Span::styled(glyph.repeat(count), style)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{SymbolPreset, Theme};
+
+    fn report(used_messages: u64, window: u64) -> ContextReport {
+        ContextReport {
+            system: 100,
+            tools: 100,
+            tool_count: 3,
+            deferred_count: 0,
+            messages: used_messages,
+            message_count: 4,
+            window,
+        }
+    }
+
+    fn drawn(report: &ContextReport, preset: SymbolPreset) -> Vec<Line<'static>> {
+        let theme = Theme::default();
+        let look = Look {
+            theme: &theme,
+            symbols: preset.symbols(),
+            width: 80,
+            markdown: true,
+            visual_blocks: true,
+            charts: true,
+            language: horon_agent_tool_types::Language::En,
+            spin: "-",
+        };
+        lines(report, &look).iter().map(|row| row.line().clone()).collect()
+    }
+
+    fn text(line: &Line<'_>) -> String {
+        line.spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn below_eighty_percent_the_header_is_quiet_and_the_bar_is_the_accent() {
+        let theme = Theme::default();
+        let rows = drawn(&report(300, 1000), SymbolPreset::Unicode);
+        assert_eq!(text(&rows[0]), "context · ~500 of 1.0k tokens (50%)");
+        assert_eq!(rows[0].spans[1].style.fg, Some(theme.core.muted));
+        let bar = rows[1].spans.last().expect("a bar");
+        assert_eq!(bar.style.fg, Some(theme.core.accent));
+        assert!(bar.content.starts_with('█'), "{bar:?}");
+    }
+
+    #[test]
+    fn from_eighty_percent_the_header_and_bars_turn_to_the_warning_colour() {
+        let theme = Theme::default();
+        let rows = drawn(&report(700, 1000), SymbolPreset::Unicode);
+        assert_eq!(text(&rows[0]), "context · ~900 of 1.0k tokens (90%) · near the limit");
+        assert_eq!(rows[0].spans[1].style.fg, Some(theme.core.warning));
+        assert_eq!(rows[1].spans.last().expect("a bar").style.fg, Some(theme.core.warning));
+    }
+
+    #[test]
+    fn from_ninety_five_percent_the_same_text_turns_to_the_error_colour() {
+        let theme = Theme::default();
+        let rows = drawn(&report(760, 1000), SymbolPreset::Unicode);
+        assert!(text(&rows[0]).ends_with("(96%) · near the limit"), "{}", text(&rows[0]));
+        assert_eq!(rows[0].spans[1].style.fg, Some(theme.core.error));
+        assert_eq!(rows[0].spans[2].style.fg, Some(theme.core.error));
+        assert_eq!(rows[1].spans.last().expect("a bar").style.fg, Some(theme.core.error));
+    }
+
+    #[test]
+    fn the_ascii_preset_draws_the_bar_with_plain_characters() {
+        let rows = drawn(&report(300, 1000), SymbolPreset::Ascii);
+        let bar = rows[1].spans.last().expect("a bar");
+        assert!(bar.content.chars().all(|c| c == '#'), "{bar:?}");
+        let free = rows.last().expect("the free row").spans.last().expect("a bar");
+        assert!(free.content.chars().all(|c| c == '-'), "{free:?}");
+    }
+
+    #[test]
+    fn an_unknown_window_says_so_and_never_warns() {
+        let rows = drawn(&report(900, 0), SymbolPreset::Unicode);
+        assert_eq!(text(&rows[0]), "context · ~1.1k tokens in play");
+    }
 }

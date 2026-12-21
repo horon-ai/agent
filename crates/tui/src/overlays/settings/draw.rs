@@ -8,12 +8,15 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use ratatui::widgets::{Clear, Paragraph};
+use unicode_width::UnicodeWidthStr;
 
 use super::daemon::{daemon_lines, draw_daemon_footer};
 use super::{Mode, Row, SettingsOverlay};
 use crate::i18n::{self, UiKey};
+use crate::look;
+use crate::overlays::frame;
+use crate::settings::SettingValue;
 use crate::theme::{Symbols, Theme};
 
 /// Narrowest pane the panel is drawn in; below it the overlay says where it is.
@@ -66,34 +69,45 @@ pub fn draw(
         return None;
     }
     let panel = panel(area);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.core.border))
-        .title(Span::styled(
-            format!(" {} {} ", symbols.bullet, i18n::ui(lang, UiKey::SettingsTitle)),
-            Style::default().fg(theme.core.accent),
-        ));
-    let inner = block.inner(panel);
-    frame.render_widget(block, panel);
+    let searching = !overlay.query.is_empty();
+    let daemon_view = overlay.on_daemon_tab() && !searching;
+    // The keys that work on this screen are written into the bottom border; a
+    // mode that types into the footer keeps its hint beside what is typed.
+    let (hints, footer_rows) = match &overlay.mode {
+        Mode::Details { .. } => (i18n::ui(lang, UiKey::SettingsDetailKeys), 0),
+        _ if daemon_view => (i18n::ui(lang, UiKey::SettingsDaemonFooterKeys), 1),
+        Mode::Browse if searching => (i18n::ui(lang, UiKey::SettingsHintBrowseFiltered), 1),
+        Mode::Browse => (i18n::ui(lang, UiKey::SettingsHintBrowse), 1),
+        _ => ("", 2),
+    };
+    let inner = frame::draw(
+        frame,
+        panel,
+        i18n::ui(lang, UiKey::SettingsTitle),
+        hints,
+        theme,
+        &symbols,
+    );
     if inner.width == 0 || inner.height < 3 {
         return None;
     }
-
-    let [tabs_area, body_area, footer_area] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(2)]).areas(inner);
 
     if let Mode::Details { top } = &overlay.mode {
         draw_details(frame, inner, overlay, theme, top);
         return None;
     }
 
-    let searching = !overlay.query.is_empty();
+    let [tabs_area, body_area, footer_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(footer_rows),
+    ])
+    .areas(inner);
+
     let mut tabs: Vec<Span<'_>> = Vec::with_capacity(overlay.tabs.len() * 4 + if searching { 2 } else { 0 });
     for (index, tab) in overlay.tabs.iter().enumerate() {
         let style = if index == overlay.tab {
-            Style::default()
-                .fg(theme.core.accent)
-                .add_modifier(Modifier::REVERSED | Modifier::BOLD)
+            theme.selected().fg(theme.core.accent).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(theme.core.muted)
         };
@@ -115,12 +129,12 @@ pub fn draw(
     let visible = body_area.height as usize;
     let mut lines: Vec<Line<'_>> = Vec::with_capacity(overlay.tab_rows.len().saturating_add(8));
     let mut selected_line = 0usize;
-    if overlay.on_daemon_tab() && !searching {
+    if daemon_view {
         // The daemon tab is a read-only table, so it draws its own rows and
         // footer and returns before the registry path can draw a widget over
         // a value no client can change. A filter outranks it, since the query
         // names registry rows and leaves this tab with nothing to show.
-        let lines = daemon_lines(overlay, theme);
+        let lines = daemon_lines(overlay, theme, &symbols, body_area.width);
         let offset = match visible {
             0 => 0,
             _ if overlay.daemon_row < visible => 0,
@@ -162,43 +176,54 @@ pub fn draw(
         if chosen {
             selected_line = lines.len();
         }
+        let selected = theme.selected();
         let base = if chosen {
-            Style::default()
-                .fg(theme.core.text)
-                .bg(theme.prompt.selected_bg)
-                .add_modifier(Modifier::BOLD)
+            selected.fg(theme.core.text).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(theme.core.text)
         };
         let origin = if chosen {
-            Style::default()
-                .fg(theme.core.text)
-                .bg(theme.prompt.selected_bg)
-                .add_modifier(Modifier::ITALIC)
+            selected.fg(theme.core.text).add_modifier(Modifier::ITALIC)
         } else {
             Style::default().fg(theme.core.muted)
         };
+        let value_style = base.fg(theme.core.accent);
         let label = i18n::setting_label(lang, row.id, row.spec.ui.label);
-        let value = Span::styled(display_value(row, lang, detected), base);
+        // A switch shows its box and its word, so the state is never colour alone.
+        let mark = match &row.value {
+            SettingValue::Bool(true) => format!("{} ", symbols.check_on),
+            SettingValue::Bool(false) => format!("{} ", symbols.check_off),
+            _ => String::new(),
+        };
+        let value = Span::styled(format!("{mark}{}", display_value(row, lang, detected)), value_style);
         let source = Span::styled(display_source(row, lang), origin);
         let label_cells = UnicodeWidthStr::width(label);
-        let spans = if label_cells <= 20 {
+        let mut spans = if chosen {
             vec![
-                Span::styled("  ", base),
-                Span::styled(label, base),
-                Span::styled(&SPACES_20[..20 - label_cells], base),
-                value,
-                source,
+                Span::styled(symbols.rail, selected.fg(theme.core.accent)),
+                Span::styled(" ", base),
             ]
         } else {
-            vec![
-                Span::styled("  ", base),
-                Span::styled(label, base),
-                Span::styled(" ", base),
-                value,
-                source,
-            ]
+            vec![Span::raw(" ".repeat(UnicodeWidthStr::width(symbols.rail) + 1))]
         };
+        spans.push(Span::styled(label, base));
+        spans.push(Span::styled(
+            if label_cells <= 20 {
+                &SPACES_20[..20 - label_cells]
+            } else {
+                " "
+            },
+            base,
+        ));
+        spans.push(value);
+        spans.push(source);
+        let mut spans = look::truncate_spans(spans, usize::from(body_area.width), symbols.ellipsis);
+        if chosen {
+            // The selected style runs to the edge, so the row reads as one block.
+            let used = look::spans_width(&spans);
+            let pad = usize::from(body_area.width).saturating_sub(used);
+            spans.push(Span::styled(crate::wrap::padding(pad).content, base));
+        }
         lines.push(Line::from(spans));
     }
     if lines.is_empty() && searching {
@@ -231,22 +256,15 @@ pub fn draw(
                     }
                 });
             let description = overlay.notice.as_deref().unwrap_or(description);
-            // A filter that is still in force says so, so a short list reads as
-            // the query's result rather than as the whole tab, and `esc` says
-            // what it does next: clear the filter, not close the screen.
-            let hint = if searching {
-                i18n::ui(lang, UiKey::SettingsHintBrowseFiltered)
-            } else {
-                i18n::ui(lang, UiKey::SettingsHintBrowse)
-            };
+            // A filter that is still in force says so in the border's hint, so a
+            // short list reads as the query's result rather than as the whole
+            // tab, and `esc` says what it does next: clear the filter, not
+            // close the screen.
             frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(vec![
-                        Span::raw(" "),
-                        Span::styled(description, Style::default().fg(theme.core.text)),
-                    ]),
-                    Line::from(Span::styled(hint, Style::default().fg(theme.core.muted))),
-                ]),
+                Paragraph::new(Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled(description, Style::default().fg(theme.core.text)),
+                ])),
                 footer_area,
             );
         }
@@ -283,30 +301,31 @@ pub fn draw(
         }
         Mode::Pick { choices, index } => {
             let muted = Style::default().fg(theme.core.muted);
-            let selected_style = Style::default()
-                .fg(theme.core.text)
-                .bg(theme.prompt.selected_bg)
-                .add_modifier(Modifier::BOLD);
+            let selected_style = theme.selected().fg(theme.core.text).add_modifier(Modifier::BOLD);
             let prefix = i18n::ui(lang, UiKey::SettingsHintPickChoose);
             let mut spans = vec![Span::styled(prefix, muted)];
+            let mark = UnicodeWidthStr::width(symbols.ellipsis);
             let budget = usize::from(footer_area.width)
                 .saturating_sub(UnicodeWidthStr::width(prefix))
-                .saturating_sub(2);
+                .saturating_sub(2 * mark);
             let (start, end) = pick_window(choices, *index, budget);
             if start > 0 {
-                spans.push(Span::styled("…", muted));
+                spans.push(Span::styled(symbols.ellipsis, muted));
             }
             for (position, choice) in choices.iter().enumerate().take(end).skip(start) {
                 let style = if position == *index { selected_style } else { muted };
                 let label = if position == *index && UnicodeWidthStr::width(choice.as_str()) + 2 > budget {
-                    format!(" {} ", truncate_to_width(choice, budget.saturating_sub(2)))
+                    format!(
+                        " {} ",
+                        look::truncate_text(choice, budget.saturating_sub(2), symbols.ellipsis)
+                    )
                 } else {
                     format!(" {choice} ")
                 };
                 spans.push(Span::styled(label, style));
             }
             if end < choices.len() {
-                spans.push(Span::styled("…", muted));
+                spans.push(Span::styled(symbols.ellipsis, muted));
             }
             let mut second = vec![Span::styled(i18n::ui(lang, UiKey::SettingsHintPickKeys), muted)];
             if overlay.is_theme_pick() {
@@ -319,7 +338,7 @@ pub fn draw(
                     theme.core.warning,
                     theme.core.error,
                 ] {
-                    second.push(Span::styled("██", Style::default().fg(color)));
+                    second.push(Span::styled(symbols.bar_full.repeat(2), Style::default().fg(color)));
                     second.push(Span::raw(" "));
                 }
             }
@@ -381,30 +400,6 @@ fn pick_window(choices: &[String], selected: usize, budget: usize) -> (usize, us
     (start, end)
 }
 
-/// `text` cut to at most `width` columns, with an ellipsis when it did not fit.
-fn truncate_to_width(text: &str, width: usize) -> String {
-    if UnicodeWidthStr::width(text) <= width {
-        return text.to_string();
-    }
-    if width == 0 {
-        return String::new();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for character in text.chars() {
-        let Some(cell) = UnicodeWidthChar::width(character) else {
-            continue;
-        };
-        if used + cell + 1 > width {
-            break;
-        }
-        out.push(character);
-        used += cell;
-    }
-    out.push('…');
-    out
-}
-
 fn display_value<'a>(row: &'a Row, _lang: Language, detected: Language) -> Cow<'a, str> {
     if row.id == "language" {
         return Cow::Owned(i18n::format_language_value(&row.text(), detected));
@@ -445,7 +440,7 @@ fn draw_details(
     top: &std::cell::Cell<usize>,
 ) {
     let lang = overlay.language();
-    let [body, footer] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+    let body = area;
     let normal = Style::default().fg(theme.core.text);
     let muted = Style::default().fg(theme.core.muted);
     let heading = Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD);
@@ -531,8 +526,105 @@ fn draw_details(
     top.set(top.get().min(lines.len().saturating_sub(screen_rows)));
     let visible = lines.into_iter().skip(top.get()).take(screen_rows).collect::<Vec<_>>();
     frame.render_widget(Paragraph::new(visible), body);
-    frame.render_widget(
-        Paragraph::new(i18n::ui(lang, UiKey::SettingsDetailKeys)).style(muted),
-        footer,
-    );
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::buffer::Buffer;
+
+    use super::*;
+    use crate::theme::{ColorDepth, SymbolPreset};
+
+    fn render(overlay: &SettingsOverlay, preset: SymbolPreset, depth: ColorDepth) -> Buffer {
+        let theme = crate::theme::depth::adapt(&Theme::default(), depth);
+        let mut terminal = Terminal::new(TestBackend::new(90, 28)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw(frame, frame.area(), overlay, &theme, preset.symbols());
+            })
+            .expect("draw");
+        terminal.backend().buffer().clone()
+    }
+
+    fn rows(buffer: &Buffer) -> Vec<String> {
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn overlay() -> SettingsOverlay {
+        SettingsOverlay::new(std::path::PathBuf::new())
+    }
+
+    #[test]
+    fn the_title_and_the_browse_keys_sit_in_the_border() {
+        let buffer = render(&overlay(), SymbolPreset::Unicode, ColorDepth::TrueColor);
+        let rows = rows(&buffer);
+        assert!(rows.iter().any(|row| row.contains("╭─ Settings ")), "{rows:?}");
+        let bottom = rows.iter().find(|row| row.contains('╰')).expect("bottom border");
+        assert!(bottom.contains("F1 details  / search"), "{bottom:?}");
+    }
+
+    #[test]
+    fn the_selected_tab_is_bold_accent_on_the_selected_background_and_the_row_has_a_rail() {
+        let theme = Theme::default();
+        let buffer = render(&overlay(), SymbolPreset::Unicode, ColorDepth::TrueColor);
+        let panel = panel(Rect::new(0, 0, 90, 28));
+        let first_tab = &buffer[(panel.x + 2, panel.y + 1)];
+        assert_eq!(first_tab.fg, theme.core.accent);
+        assert_eq!(first_tab.bg, theme.prompt.selected_bg);
+        assert!(first_tab.modifier.contains(Modifier::BOLD));
+        let rows = rows(&buffer);
+        assert!(rows.iter().any(|row| row.contains("│▌ ")), "{rows:?}");
+    }
+
+    #[test]
+    fn without_colours_the_selected_row_and_tab_are_reversed_and_keep_their_rail() {
+        let buffer = render(&overlay(), SymbolPreset::Unicode, ColorDepth::None);
+        let panel = panel(Rect::new(0, 0, 90, 28));
+        assert!(buffer[(panel.x + 2, panel.y + 1)].modifier.contains(Modifier::REVERSED));
+        let (y, row) = rows(&buffer)
+            .into_iter()
+            .enumerate()
+            .find(|(_, row)| row.contains("│▌ "))
+            .expect("the chosen row");
+        let x = row.chars().position(|c| c == '▌').expect("rail") as u16;
+        assert!(buffer[(x + 4, y as u16)].modifier.contains(Modifier::REVERSED));
+    }
+
+    #[test]
+    fn switches_show_their_box_and_their_word_in_every_preset() {
+        let mut overlay = overlay();
+        let mut seen: Vec<(String, String)> = Vec::new();
+        for _ in 0..overlay.tabs.len() {
+            for (preset, on, off) in [
+                (SymbolPreset::Unicode, "☑ true", "☐ false"),
+                (SymbolPreset::Ascii, "[x] true", "[ ] false"),
+            ] {
+                let text = rows(&render(&overlay, preset, ColorDepth::TrueColor)).join("\n");
+                if text.contains(on) || text.contains(off) {
+                    seen.push((format!("{preset:?}"), "switch".to_string()));
+                }
+            }
+            overlay.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        }
+        assert!(
+            seen.iter().any(|(preset, _)| preset == "Unicode") && seen.iter().any(|(preset, _)| preset == "Ascii"),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn the_ascii_preset_draws_a_plain_box_around_the_screen() {
+        let rows = rows(&render(&overlay(), SymbolPreset::Ascii, ColorDepth::TrueColor));
+        assert!(rows.iter().any(|row| row.contains("+- Settings -")), "{rows:?}");
+        assert!(rows.iter().any(|row| row.contains("|| ")), "{rows:?}");
+    }
 }
