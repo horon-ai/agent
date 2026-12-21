@@ -350,6 +350,9 @@ jobs:
         env:
           HORON_BUILD_SEMVER: ${{ inputs.horon_semver }}
           HORON_IS_RELEASE_BUILD: ${{ inputs.horon_release_build }}
+          # The experiment: only the candidate is linked this way.
+          CARGO_PROFILE_RELEASE_LTO: "thin"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
         run: |
           set -euo pipefail
           [[ -z "${HORON_BUILD_SEMVER:-}" ]] || export HORON_AGENT_BUILD_SEMVER="$HORON_BUILD_SEMVER"
@@ -369,6 +372,9 @@ jobs:
         env:
           HORON_BUILD_SEMVER: ${{ inputs.horon_semver }}
           HORON_IS_RELEASE_BUILD: ${{ inputs.horon_release_build }}
+          # The experiment: only the candidate is linked this way.
+          CARGO_PROFILE_RELEASE_LTO: "thin"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
         run: |
           set -euo pipefail
           [[ -z "${HORON_BUILD_SEMVER:-}" ]] || export HORON_AGENT_BUILD_SEMVER="$HORON_BUILD_SEMVER"
