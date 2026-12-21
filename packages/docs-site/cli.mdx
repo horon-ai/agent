@@ -17,7 +17,7 @@ terminal grows back.
 
 | Command | What it does |
 | --- | --- |
-| `horon run "<message>"` | Send one message, run tools until the turn ends, exit. Exits `1` on guardrail stops (e.g. `content_filter`), `length`, or empty turns; `auto_poke` defaults to `6` follow-up turns (`HORON_AGENT_RUN_AUTO_POKE=0` disables, stops early on unchanged todos). `--max-cost <USD>` rejects unpriced remote routes upfront (`1`) while explicitly local unpriced endpoints warn on stderr. Supports `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, and `--config <FILE>`. |
+| `horon run "<message>"` | Send one message, run tools until the turn ends, exit. Exits `1` on guardrail stops (e.g. `content_filter`), `length`, or empty turns; `auto_poke` defaults to `6` follow-up turns (`HORON_AGENT_RUN_AUTO_POKE=0` disables, stops early on unchanged todos). `--max-cost <USD>` rejects unpriced remote routes upfront (`1`) while explicitly local unpriced endpoints warn on stderr. Supports `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--config <FILE>`, and `--output-schema <SCHEMA\|@FILE>`, which prints only JSON that matches the schema. |
 | `horon repl` | One line at a time in the terminal, without the full-screen client. |
 | `horon serve` | Background agent daemon on a Unix socket (or named pipe on Windows; `HORON_AGENT_SOCKET`). |
 | `horon api-bridge` | Harness API for SDK clients on a Unix socket or Windows named pipe (`HORON_AGENT_API_SOCKET`), with optional bearer-authenticated `--api-bind <IP:PORT>` TCP listener (`alias: api`). |

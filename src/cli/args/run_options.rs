@@ -1,6 +1,6 @@
 //! Option groups shared by the `run` command.
 
-#[derive(clap::Args, Debug)]
+#[derive(clap::Args, Debug, Default)]
 pub(crate) struct RunModelOverrides {
     /// Reasoning effort for the selected model
     #[arg(long, value_name = "EFFORT")]
@@ -25,6 +25,10 @@ pub(crate) struct RunModelOverrides {
     /// Add text after the composed system prompt for this run (text, or @file; at most 16 KiB)
     #[arg(long, value_name = "TEXT|@FILE")]
     pub(crate) append_system_prompt: Option<String>,
+
+    /// Answer with JSON that matches this JSON Schema (text, or @file) and print only that; fail when no result matches
+    #[arg(long, value_name = "SCHEMA|@FILE", conflicts_with_all = ["print_thoughts", "a2ui", "a2ui_catalog"])]
+    pub(crate) output_schema: Option<String>,
 
     /// Use this persona for the run: `horon`, a global persona id, or `project:<id>` from the working directory
     #[arg(long, value_name = "PERSONA")]
