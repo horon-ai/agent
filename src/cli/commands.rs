@@ -1260,16 +1260,13 @@ async fn run_single_message_command_ndjson(
         }
     }
 
-    let result = match result {
-        Ok(()) => match agent.one_shot_incomplete_failure() {
-            Some(reason) => Err(anyhow::anyhow!(reason)),
-            None => Ok(()),
-        },
-        Err(err) => Err(err),
-    };
+    let result = result.and_then(|()| match agent.one_shot_incomplete_failure() {
+        Some(reason) => Err(anyhow::anyhow!(reason)),
+        None => agent.take_structured_output().transpose(),
+    });
 
     match result {
-        Ok(()) => {
+        Ok(structured_output) => {
             if let Some(jobs) = jobs {
                 let statuses = jobs.settle(&session_id).await;
                 if deadline_elapsed.load(Ordering::Relaxed) {
@@ -1294,6 +1291,9 @@ async fn run_single_message_command_ndjson(
                 "connection_phase": state.connection_phase,
                 "status_detail": state.status_detail,
             });
+            if let Some(answer) = structured_output {
+                done["structured_output"] = answer;
+            }
             if !state.approval_requests.is_empty() {
                 done["approval_requests"] = serde_json::json!(state.approval_requests);
             }

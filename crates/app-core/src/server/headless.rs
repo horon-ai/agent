@@ -300,15 +300,9 @@ pub(super) async fn create_headless_session(
     // snapshotted before the spawn's schema existed. Installed only after every
     // fallible step above, so a refused spawn leaves no schema slot behind.
     if let Some(schema) = output_schema {
-        crate::tool::yield_result::prepare(&client_session_id, schema.clone());
         new_agent
-            .registry()
-            .register(
-                crate::tool::yield_result::YIELD_TOOL.to_string(),
-                Arc::new(crate::tool::yield_result::YieldTool::new(&schema)),
-            )
+            .install_yield(&schema, crate::tool::yield_result::Contract::WithReport)
             .await;
-        new_agent.allow_tool(crate::tool::yield_result::YIELD_TOOL);
     }
 
     {

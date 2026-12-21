@@ -1,4 +1,5 @@
-//! `yield`: the structured result channel for a spawned child agent.
+//! `yield`: the structured result channel for a spawned child agent, and for a
+//! run that has to answer in JSON (`agent::structured_output`).
 //!
 //! A spawn that names an `output_schema` installs this tool on the child's
 //! isolated registry and registers a slot keyed by the child session id. The
@@ -28,6 +29,9 @@ pub(crate) const YIELD_TOOL: &str = "yield";
 /// unstructured. The first rejection still leaves three retries.
 const MAX_VALIDATION_FAILURES: usize = 3;
 
+/// How often a session that ends its turn without a result is asked for it.
+const MAX_REMINDERS: usize = 2;
+
 /// Appended to a structured child's system prompt.
 pub(crate) const YIELD_INSTRUCTION: &str = "When your work is done, call the yield tool once with {\"data\": …} matching the output schema, or {\"error\": \"…\"} if you cannot finish. Use \"section\" to submit large results in parts.";
 
@@ -40,8 +44,23 @@ fn slots() -> MutexGuard<'static, HashMap<String, Slot>> {
     SLOTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// What the submitted result is to whoever waits for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Contract {
+    /// The child's closing text is reported beside it, so the turn goes on.
+    WithReport,
+    /// It is all the parent reads, so submitting it ends the turn.
+    ResultOnly,
+    /// As `ResultOnly`, and a result outside the schema is a failure.
+    Strict,
+}
+
 struct Slot {
     schema: Value,
+    contract: Contract,
+    /// A complete submission whose turn has not been ended yet.
+    submitted: bool,
+    reminders: usize,
     /// Values submitted with `section`, assembled into the result object.
     sections: Map<String, Value>,
     /// The terminal value, once the child submitted one.
@@ -77,11 +96,14 @@ pub(crate) fn validate_schema(schema: &Value) -> Result<()> {
 }
 
 /// Register the slot a child's `yield` calls write into.
-pub(crate) fn prepare(session_id: &str, schema: Value) {
+pub(crate) fn prepare(session_id: &str, schema: Value, contract: Contract) {
     slots().insert(
         session_id.to_string(),
         Slot {
             schema,
+            contract,
+            submitted: false,
+            reminders: 0,
             sections: Map::new(),
             result: None,
             validation_failures: 0,
@@ -98,6 +120,64 @@ pub(crate) fn schema_for(session_id: &str) -> Option<Value> {
 /// Forget a child's slot without publishing anything (failed/stopped children).
 pub(crate) fn discard(session_id: &str) {
     slots().remove(session_id);
+}
+
+/// The text of a result that was just submitted and ends its turn. Answers once
+/// per submission.
+pub(crate) fn take_submitted(session_id: &str) -> Option<String> {
+    let mut slots = slots();
+    let slot = slots.get_mut(session_id)?;
+    if slot.contract == Contract::WithReport || !std::mem::take(&mut slot.submitted) {
+        return None;
+    }
+    Some(match slot.result.as_ref()? {
+        StoredResult::Success(data) => data.to_string(),
+        StoredResult::Failure(message) => message.clone(),
+    })
+}
+
+/// Whether a session whose turn ended has to be asked for its result once more.
+///
+/// A model that wrote the result as its closing text has handed it in too, so
+/// `closing_text` is accepted when all of it is JSON that matches the schema.
+pub(crate) fn still_owed(session_id: &str, closing_text: impl FnOnce() -> Option<String>) -> bool {
+    let mut slots = slots();
+    let Some(slot) = slots.get_mut(session_id) else {
+        return false;
+    };
+    if slot.contract == Contract::WithReport || slot.result.is_some() {
+        return false;
+    }
+    if let Some(text) = closing_text()
+        && let Ok(data) = whole_json(&text)
+        && validate(&slot.schema, &data).is_ok()
+    {
+        slot.result = Some(StoredResult::Success(data));
+        return false;
+    }
+    slot.reminders += 1;
+    slot.reminders <= MAX_REMINDERS
+}
+
+/// The JSON a text consists of, with or without a code fence around it.
+fn whole_json(text: &str) -> serde_json::Result<Value> {
+    let text = text.trim();
+    let fenced = text.strip_prefix("```").and_then(|text| text.strip_suffix("```"));
+    let body = fenced.map_or(text, |body| body.strip_prefix("json").unwrap_or(body));
+    serde_json::from_str(body)
+}
+
+/// Drain the slot of a run that has to answer in JSON: the answer, or why there
+/// is none.
+pub(crate) fn take_answer(session_id: &str) -> Option<Result<Value>> {
+    let slot = slots().remove(session_id)?;
+    Some(match slot.result {
+        Some(StoredResult::Success(data)) => Ok(data),
+        Some(StoredResult::Failure(message)) => Err(anyhow::anyhow!(message)),
+        None => Err(anyhow::anyhow!(
+            "the run ended without a result that matches the output schema"
+        )),
+    })
 }
 
 /// Drain a completed child's slot.
@@ -219,7 +299,7 @@ impl Tool for YieldTool {
         let mut slots = slots();
         let Some(slot) = slots.get_mut(&ctx.session_id) else {
             return Err(anyhow::anyhow!(
-                "yield is only available to a child spawned with an output schema"
+                "yield needs an output schema, and this session has none"
             ));
         };
 
@@ -236,6 +316,7 @@ impl Tool for YieldTool {
                 return Err(anyhow::anyhow!("The yield \"error\" must be a string message."));
             };
             slot.result = Some(StoredResult::Failure(message.to_string()));
+            slot.submitted = true;
             return Ok(ToolOutput::new("Recorded failure result."));
         }
 
@@ -251,6 +332,7 @@ impl Tool for YieldTool {
                 Ok(()) => {
                     slot.result = Some(StoredResult::Success(data));
                     slot.validation_failures = 0;
+                    slot.submitted = true;
                     Ok(ToolOutput::new("Result recorded."))
                 }
                 Err(issues) => reject_or_accept(slot, data, issues),
@@ -322,19 +404,31 @@ impl Tool for YieldTool {
 
 /// Report a validation failure, or accept the value once the retry budget is
 /// spent. Accepting marks `schema_overridden` on the published details so the
-/// coordinator knows the shape was not enforced.
+/// coordinator knows the shape was not enforced. A strict result is never
+/// accepted that way; it becomes the run's failure.
 fn reject_or_accept(slot: &mut Slot, value: Value, issues: String) -> Result<ToolOutput> {
     slot.validation_failures += 1;
+    if slot.validation_failures > MAX_VALIDATION_FAILURES && slot.contract == Contract::Strict {
+        let message = format!("no result matched the output schema; the last one failed with: {issues}");
+        slot.result = Some(StoredResult::Failure(message.clone()));
+        slot.submitted = true;
+        return Err(anyhow::anyhow!(message));
+    }
     if slot.validation_failures > MAX_VALIDATION_FAILURES {
         slot.schema_overridden = true;
         slot.result = Some(StoredResult::Success(value));
+        slot.submitted = true;
         return Ok(ToolOutput::new(format!(
             "Result recorded despite not matching the output schema; the schema was dropped after {MAX_VALIDATION_FAILURES} retries."
         )));
     }
     let remaining = MAX_VALIDATION_FAILURES + 1 - slot.validation_failures;
+    let otherwise = match slot.contract {
+        Contract::Strict => "run fails",
+        Contract::WithReport | Contract::ResultOnly => "schema is dropped",
+    };
     Err(anyhow::anyhow!(
-        "Result does not match the output schema: {issues}. Call yield again with the corrected shape — {remaining} retry attempt(s) remain before the schema is dropped."
+        "Result does not match the output schema: {issues}. Call yield again with the corrected shape — {remaining} retry attempt(s) remain before the {otherwise}."
     ))
 }
 

@@ -53,6 +53,10 @@ Automatic structured compaction starts above the prompt budget, not at equality.
 - `todo` keeps the session's task list; `horon run` continues up to 6 extra turns while todos stay unfinished.
 - `goal` (`create`, `list`, `show`, `resume`, `update`) keeps a durable objective. An active goal continues the run turn after turn up to a cap; `budget_tokens` stops it when the session's spend reaches the budget.
 
+## JSON answers
+
+`horon run --output-schema <SCHEMA|@FILE> "<message>"` prints only a JSON value that matches the schema; `--json` and `--ndjson` carry it as `structured_output`. The model submits it with `yield` and gets the validation errors when it does not match. The run exits `1` when no value matches after three retries, when the model reports it cannot finish, or when the schema itself is unusable.
+
 ## Spend limits
 
 `horon run --max-cost <USD>` stops at that estimated spend (an unpriced remote route is refused up front); `--warn-cost <USD>` warns once on stderr.

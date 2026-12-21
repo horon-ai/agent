@@ -750,6 +750,20 @@ With `--wait-async`, the deadline also covers waiting for background jobs owned 
 
 `horon run --print-thoughts "..."` prints reasoning that the provider returns as visible text to stderr under a `[thinking]` label, ahead of the answer. The answer stays on stdout, so piped output is unchanged. Without the option, text output is byte-for-byte the same. Reasoning the provider does not return as visible text is not shown, and the option cannot be combined with `--json` or `--ndjson`, whose formats are unchanged.
 
+## An answer that matches a JSON Schema
+
+`horon run --output-schema <SCHEMA|@FILE> "..."` makes one JSON value the answer of the run. The model hands it in through the `yield` tool, whose description carries the schema, and Horon validates it (`crates/app-core/src/agent/structured_output.rs`).
+
+| Case | What happens |
+|---|---|
+| The value matches | The run ends there, without another model request. Text mode prints only that value on stdout, `--json` and the `done` record of `--ndjson` carry it as `structured_output`. |
+| The value does not match | The model gets the validation errors and up to three more tries. After the last one the run exits `1` and names what did not match. |
+| The turn ends without a value | A closing text that consists of matching JSON counts as the value. Otherwise the model is asked for it, twice at most, and then the run exits `1`. |
+| The model reports that it cannot finish | The run exits `1` with the model's reason. |
+| The schema is not JSON, cannot be used as a JSON Schema, or its file cannot be read | The run exits `1` before any request. |
+
+The option cannot be combined with `--print-thoughts` or `--a2ui`.
+
 ## Non-zero failure, auto-poke cap, and spend caps
 
 - `horon-agent run` exits with status `1` when a turn stops due to a guardrail (such as `content_filter`), `length` (output limit reached before completion), or an empty turn with no output.

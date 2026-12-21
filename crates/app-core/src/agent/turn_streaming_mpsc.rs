@@ -2078,7 +2078,7 @@ impl Agent {
             if tool_results_dirty {
                 self.save_session()?;
             }
-            if self.finalize_a2ui_round()? {
+            if self.round_ends_turn()? {
                 break;
             }
 
