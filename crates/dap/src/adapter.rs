@@ -311,10 +311,10 @@ async fn printed(program: &Path, args: &[&str], confine: Confine<'_>) -> Result<
 /// `GNU gdb (Ubuntu 15.0.50.20240403-0ubuntu1) 15.0.50...` is 15.
 fn gdb_major(version: &str) -> Option<u32> {
     let number = version.lines().next()?.rsplit(' ').next()?;
-    match number.split('.').next()?.parse() {
-        Ok(major) => Some(major),
-        Err(_) => None,
-    }
+    let Ok(major) = number.split('.').next()?.parse() else {
+        return None;
+    };
+    Some(major)
 }
 
 #[cfg(test)]
