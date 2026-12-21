@@ -363,6 +363,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
     if let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
         return Err(anyhow::anyhow!(refusal));
     }
+    let (content, notebook) = super::notebook::open(&path, content);
 
     let tools = &crate::config::config().tools;
     let evidence = tools
@@ -370,14 +371,15 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         .then(|| EditEvidence::for_text(&ctx.session_id, &path, &content));
     let (new_content, applied) = apply_edits(&content, &edits, &params.file_path, tools.edit_fuzzy, evidence)?;
 
-    let wrote_to_client = super::client_fs::write_text(&path, &new_content, &ctx).await?;
+    let file_content = super::notebook::file_content(notebook.as_ref(), &new_content)?;
+    let wrote_to_client = super::client_fs::write_text(&path, &file_content, &ctx).await?;
     if !wrote_to_client {
         let before = if from_local_disk {
-            super::undo::bytes(content.as_bytes())
+            super::undo::bytes(super::notebook::original(notebook.as_ref(), &content).as_bytes())
         } else {
             super::undo::capture(&path).await
         };
-        let change = super::file_write::replace(&path, new_content.as_bytes(), Some(before)).await?;
+        let change = super::file_write::replace(&path, file_content.as_bytes(), Some(before)).await?;
         super::undo::record(&ctx, vec![change]);
     }
     let (unified_diff, stats) =
