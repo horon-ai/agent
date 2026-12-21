@@ -10,6 +10,11 @@ pub(super) struct ToolChain {
     pending: BTreeSet<String>,
 }
 impl ToolChain {
+    /// Whether a call with this id is recorded.
+    pub fn contains(&self, id: &str) -> bool {
+        self.seen.contains(id)
+    }
+
     pub fn append(&mut self, message: &StoredMessage) -> Result<()> {
         let broken = || StoreError::invalid_request(StoreErrorCode::BrokenToolChain, "invalid tool identity order");
         for block in &message.content {
