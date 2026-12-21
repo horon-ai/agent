@@ -190,7 +190,9 @@ jobs:
         # this single step covers both and halves the all-features artifacts a
         # hosted runner has to hold.
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        # `--keep-going`: one run names the errors of every crate, not of the
+        # first one that has any.
+        run: cargo clippy --locked --keep-going --all-targets --all-features -- -D warnings
 
       - name: Run clippy on workspace targets
         # Bare `cargo clippy` above selects only the root package, so member
@@ -200,7 +202,7 @@ jobs:
         # --all-targets` with default features covers every member target while
         # keeping the terminal stack out of the root `--all-features` build.
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --keep-going --workspace --all-targets -- -D warnings
 
       - name: Run the author SDK issue verification commands
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}

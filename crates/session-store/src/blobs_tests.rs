@@ -2,8 +2,13 @@ use super::{REOPENS, new_file, open_checked, options};
 use std::cell::Cell;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-#[path = "../tests/support/mod.rs"]
-mod support;
+
+/// A folder of this test alone, on every platform.
+fn folder() -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("horon-blobs-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&folder).expect("a folder");
+    folder
+}
 
 /// Two private files that differ in every identity a platform compares.
 fn two_files(folder: &Path) -> (PathBuf, PathBuf) {
@@ -18,7 +23,7 @@ fn two_files(folder: &Path) -> (PathBuf, PathBuf) {
 /// The first open gets the file that a rename then takes the name from.
 #[test]
 fn a_file_replaced_while_it_is_opened_is_opened_again() {
-    let folder = support::temp_root("blobs");
+    let folder = folder();
     let (named, replaced) = two_files(&folder);
     let opens = Cell::new(0);
     let file = open_checked(&named, || {
@@ -31,7 +36,7 @@ fn a_file_replaced_while_it_is_opened_is_opened_again() {
 
 #[test]
 fn a_file_that_is_never_the_one_its_path_names_is_refused() {
-    let folder = support::temp_root("blobs");
+    let folder = folder();
     let (named, other) = two_files(&folder);
     let opens = Cell::new(0);
     let error = open_checked(&named, || {
