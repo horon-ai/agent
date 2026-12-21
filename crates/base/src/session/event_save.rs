@@ -71,7 +71,7 @@ impl Session {
         // dropping the turn's own output. Anything else is a real conflict and
         // still fails: adopting a transcript event would interleave two
         // conversations.
-        let current_source = event_store::source_hash(&paths, &id)?;
+        let current_source = self.current_source(&paths, &id)?;
         if current_source != self.event_state.source_hash {
             match event_store::adopt_metadata_tail(&paths, &id, self.event_state.head.as_ref())? {
                 Some(head) => {
@@ -138,8 +138,14 @@ impl Session {
             self.reset_persist_state(true);
             return Ok(());
         }
-        let origin_paths = paths.clone();
-        let origin = writer.call(move |_| super::event_origin::origin(&origin_paths))?;
+        let origin = match &self.event_state.origin {
+            Some(origin) => origin.clone(),
+            None => {
+                let origin_paths = paths.clone();
+                let origin = writer.call(move |_| super::event_origin::origin(&origin_paths))?;
+                self.event_state.origin.insert(origin).clone()
+            }
+        };
         let old_graph = if !incremental && current_source.is_some() {
             Some(event_store::graph(&paths, &id)?)
         } else {

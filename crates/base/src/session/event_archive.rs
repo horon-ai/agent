@@ -56,7 +56,7 @@ impl Session {
             Ok(())
         })?;
         self.event_state.head = Some(event_id);
-        self.event_state.source_hash = event_store::source_hash(&paths, &id)?;
+        self.event_state.source_hash = self.current_source(&paths, &id)?;
         Ok(true)
     }
 

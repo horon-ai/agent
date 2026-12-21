@@ -17,7 +17,6 @@
 
 use crate::memory_epochs::{MemoryOffRange, WorkingDirEpoch};
 use std::collections::BTreeMap;
-use std::io::Read;
 
 use horon_agent_session_types::{EnvSnapshot, StoredMemoryInjection, StoredMessage};
 use horon_agent_time::{Precision, Timestamp};
@@ -961,48 +960,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex_encode(&hasher.finalize())
 }
 
-/// The read buffer [`sha256_hex_stream`] allocates, once, whatever the source length.
-///
-/// The digest never holds the source in memory, so this constant is the peak
-/// temporary buffer of a streamed hash: it does not grow with the input.
-pub const HASH_STREAM_BUFFER: usize = 64 * 1024;
-
-/// A digest produced by reading a source instead of holding it in memory.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StreamDigest {
-    /// Lowercase hex SHA-256, byte-identical to [`sha256_hex`] over the same bytes.
-    pub hex: String,
-    /// Bytes the reader yielded.
-    pub bytes: u64,
-}
-
-/// Lowercase hex SHA-256 of everything `reader` yields, through one fixed buffer.
-///
-/// Identical to [`sha256_hex`] over the concatenated bytes: the hasher sees the
-/// same byte sequence, only in [`HASH_STREAM_BUFFER`]-sized pieces. The buffer is
-/// the only allocation that depends on the read loop, and it never depends on the
-/// source length.
-pub fn sha256_hex_stream(reader: &mut impl Read) -> std::io::Result<StreamDigest> {
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; HASH_STREAM_BUFFER];
-    let mut bytes = 0u64;
-    loop {
-        match reader.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => {
-                hasher.update(&buffer[..read]);
-                bytes += u64::try_from(read).unwrap_or(u64::MAX);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(StreamDigest {
-        hex: hex_encode(&hasher.finalize()),
-        bytes,
-    })
-}
-
 /// Canonical digest of a set of JSON parts, used for source and settings digests.
 pub fn canonical_digest_of_values(parts: &[Value]) -> Result<String, StoreError> {
     let array = Value::Array(parts.iter().map(canonicalize_value).collect());
@@ -1316,7 +1273,7 @@ pub(crate) fn is_lower_hex_64(value: &str) -> bool {
     value.len() == 64 && value.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {

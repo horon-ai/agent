@@ -16,14 +16,19 @@
 //! * a `Writer` drop drains the jobs already queued ahead of it before its
 //!   `BlockingWriter` is released. `Close` is queued behind them and acked after
 //!   the entry is gone, which is what the old thread `join()` provided.
+//!
+//! Derived files are not part of a commit. A commit leaves them as a deferred
+//! job, and the worker runs it once no commit is waiting, so a turn never waits
+//! for a file that can be rebuilt and a burst of commits writes it once.
 
 use super::event_actor::WriterSlotLease;
 use horon_agent_session_store as store;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, mpsc};
+use std::time::{Duration, Instant};
 
 /// One registry key per session directory, shared with the actor registry.
 pub(super) type Key = std::path::PathBuf;
@@ -45,6 +50,32 @@ const MAX_WORKERS: usize = 4;
 /// Thread name of every pool worker. Tests count threads by this name.
 pub(super) const WORKER_NAME: &str = "session-writer";
 
+/// How long waiting commits may hold back a deferred job.
+///
+/// A session whose files are due is reported busy to a reader in another
+/// process, so a worker that never runs out of commits still publishes.
+const DEFERRED_LIMIT: Duration = Duration::from_secs(1);
+
+/// Which derived files a deferred job writes. A newer job for the same files
+/// replaces the older one, whose result it would overwrite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Derived {
+    /// The store's checkpoint, index, summary and listing row.
+    Store,
+    /// The session facade's own record.
+    Facade,
+}
+
+/// Work a commit leaves behind for its worker's next idle moment.
+pub(super) struct Deferred {
+    pub session: u64,
+    pub files: Derived,
+    /// How long the job waits for a newer one before it runs. A session that
+    /// closes earlier drops a waiting job, and runs one that was not to wait.
+    pub delay: Duration,
+    pub job: Job,
+}
+
 pub(super) enum Command {
     Open {
         session: u64,
@@ -58,6 +89,11 @@ pub(super) enum Command {
         session: u64,
         job: Job,
     },
+    Defer(Deferred),
+    /// Run every deferred job this worker holds, then answer.
+    Settle {
+        done: mpsc::Sender<()>,
+    },
     Close {
         session: u64,
         done: mpsc::Sender<()>,
@@ -69,6 +105,10 @@ struct Worker {
 }
 
 static POOL: LazyLock<Vec<Worker>> = LazyLock::new(start_workers);
+
+/// Whether [`POOL`] exists, so a process that never wrote a session does not
+/// start its threads to ask whether they are done.
+static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Session handles are unique forever, so a `Run` queued for a closed session
 /// can never reach a session that opened later.
@@ -87,6 +127,7 @@ pub(super) fn pool_size() -> usize {
 }
 
 fn start_workers() -> Vec<Worker> {
+    STARTED.store(true, Ordering::Release);
     let mut workers = Vec::with_capacity(pool_size());
     for index in 0..pool_size() {
         let (commands, receiver) = mpsc::channel();
@@ -146,6 +187,23 @@ pub(super) fn submit(
     worker.commands.send(command).map(|()| worker.commands.clone())
 }
 
+/// Wait until the derived files of every commit answered so far are written.
+///
+/// A reader in this process that lists sessions right after a commit calls it
+/// first, because a session whose files are still due is reported busy.
+pub(super) fn settle() {
+    if !STARTED.load(Ordering::Acquire) || on_worker_thread() {
+        return;
+    }
+    let (done, settled) = mpsc::channel();
+    for worker in &*POOL {
+        // A worker that is gone holds no job, and its sender is dropped here.
+        let _gone = worker.commands.send(Command::Settle { done: done.clone() });
+    }
+    drop(done);
+    settled.iter().for_each(drop);
+}
+
 /// True on a pool worker. Blocking there would wait on the very thread that is
 /// running the caller, so `Writer::call` and `Writer::drop` turn it into an
 /// error instead of a deadlock.
@@ -165,11 +223,105 @@ struct SessionWriter {
     _lease: WriterSlotLease,
 }
 
+type Sessions = HashMap<u64, SessionWriter>;
+
+/// Run `job` on its session's writer, closing only that session if it panics.
+fn run_job(sessions: &mut Sessions, session: u64, job: Job) {
+    // A closed or panicked session has no entry. Dropping the job drops its
+    // reply sender, so the waiting caller fails with a lost reply rather than
+    // hanging.
+    let Some(entry) = sessions.get_mut(&session) else {
+        crate::logging::warn("Session writer is gone; queued commit failed");
+        return;
+    };
+    if catch_unwind(AssertUnwindSafe(move || job(&mut entry.writer))).is_err() {
+        // Drop this one entry: the BlockingWriter releases its file lock before
+        // the lease notifies the slot.
+        sessions.remove(&session);
+        crate::logging::error(&format!("Session writer job panicked; closed only session {session}"));
+    }
+}
+
+/// One deferred job and when it runs.
+struct Waiting {
+    deferred: Deferred,
+    /// When it runs if no command is waiting.
+    at: Instant,
+    /// When it runs even though commands are waiting.
+    latest: Instant,
+}
+
+/// The deferred jobs of one worker, at most two per session.
+#[derive(Default)]
+struct DeferredJobs(Vec<Waiting>);
+
+impl DeferredJobs {
+    /// Hold `deferred`, in place of the older job for the same files.
+    fn hold(&mut self, deferred: Deferred) {
+        let at = Instant::now() + deferred.delay;
+        let (session, files) = (deferred.session, deferred.files);
+        let older = self
+            .0
+            .iter_mut()
+            .find(|waiting| waiting.deferred.session == session && waiting.deferred.files == files);
+        if let Some(waiting) = older {
+            // `latest` stays, so newer jobs cannot postpone the files forever.
+            waiting.at = at.min(waiting.latest);
+            waiting.deferred = deferred;
+            return;
+        }
+        let latest = at + DEFERRED_LIMIT;
+        self.0.push(Waiting { deferred, at, latest });
+    }
+
+    /// When the next job runs if nothing else arrives.
+    fn next(&self) -> Option<Instant> {
+        self.0.iter().map(|waiting| waiting.at).min()
+    }
+
+    fn take(&mut self, ready: impl Fn(&Waiting) -> bool) -> Option<Deferred> {
+        let index = self.0.iter().position(ready)?;
+        Some(self.0.remove(index).deferred)
+    }
+}
+
+/// Run a deferred job, unless its session is gone and left nothing to publish from.
+fn run_deferred(sessions: &mut Sessions, deferred: Deferred) {
+    if sessions.contains_key(&deferred.session) {
+        run_job(sessions, deferred.session, deferred.job);
+    }
+}
+
 fn serve(commands: mpsc::Receiver<Command>) {
-    let mut sessions: HashMap<u64, SessionWriter> = HashMap::new();
+    let mut sessions = Sessions::new();
+    let mut waiting = DeferredJobs::default();
     // The channel is owned by the process-wide pool and never closes, so this
     // loop runs for the life of the process.
-    for command in commands {
+    loop {
+        let now = Instant::now();
+        if let Some(late) = waiting.take(|job| job.latest <= now) {
+            run_deferred(&mut sessions, late);
+            continue;
+        }
+        let command = match waiting.next() {
+            None => match commands.recv() {
+                Ok(command) => command,
+                Err(mpsc::RecvError) => return,
+            },
+            // A command that is already queued is returned even when the wait is
+            // zero, so commits go first.
+            Some(at) => match commands.recv_timeout(at.saturating_duration_since(now)) {
+                Ok(command) => command,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let now = Instant::now();
+                    if let Some(due) = waiting.take(|job| job.at <= now) {
+                        run_deferred(&mut sessions, due);
+                    }
+                    continue;
+                }
+            },
+        };
         match command {
             Command::Open {
                 session,
@@ -209,22 +361,23 @@ fn serve(commands: mpsc::Receiver<Command>) {
                     }
                 }
             },
-            Command::Run { session, job } => {
-                // A closed or panicked session has no entry. Dropping the job
-                // drops its reply sender, so the waiting caller fails with a
-                // lost reply rather than hanging.
-                let Some(entry) = sessions.get_mut(&session) else {
-                    crate::logging::warn("Session writer is gone; queued commit failed");
-                    continue;
-                };
-                if catch_unwind(AssertUnwindSafe(move || job(&mut entry.writer))).is_err() {
-                    // Drop this one entry: the BlockingWriter releases its file
-                    // lock before the lease notifies the slot.
-                    sessions.remove(&session);
-                    crate::logging::error(&format!("Session writer job panicked; closed only session {session}"));
+            Command::Run { session, job } => run_job(&mut sessions, session, job),
+            Command::Defer(deferred) => waiting.hold(deferred),
+            Command::Settle { done } => {
+                while let Some(due) = waiting.take(|_| true) {
+                    run_deferred(&mut sessions, due);
                 }
+                // The asker may have stopped waiting; its files are written.
+                let _asker = done.send(());
             }
             Command::Close { session, done } => {
+                while let Some(due) = waiting.take(|job| job.deferred.session == session) {
+                    // A job that was to wait belongs to a short run that ends
+                    // here: the next reader rebuilds what it would have written.
+                    if due.delay.is_zero() {
+                        run_deferred(&mut sessions, due);
+                    }
+                }
                 sessions.remove(&session);
                 if let Err(error) = done.send(()) {
                     crate::logging::warn(&format!("Session writer close reply was dropped: {error}"));

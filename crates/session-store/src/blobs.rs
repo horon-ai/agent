@@ -30,6 +30,13 @@ impl Disk {
         sync_file(file, self.mode)
     }
 
+    /// Flush bytes appended to a file whose creation is already confirmed,
+    /// observing `point` first.
+    pub fn sync_appended(&mut self, file: &File, point: IoPoint) -> Result<(), StoreError> {
+        self.hit(point)?;
+        horon_agent_platform::sync_appended(file, self.mode).map_err(io_error)
+    }
+
     /// Flush a directory entry, observing `point` first.
     ///
     /// The leaf must be a directory: a file path is refused before the platform

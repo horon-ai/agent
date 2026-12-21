@@ -409,10 +409,8 @@ impl Agent {
         if finish_turn {
             self.turn_state.set_final_text(&final_summary);
             self.turn_state.finish(TurnOutcome::Stop)?;
-            self.save_final_answer()?;
-        } else {
-            self.save_session()?;
         }
+        self.save_session()?;
         Ok(finish_turn)
     }
 }

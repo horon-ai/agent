@@ -1,12 +1,11 @@
-//! The commit that ends a turn, and who pays for its derived cache.
+//! How a run's session is kept, and what a closing one still writes.
 //!
-//! Every commit publishes originals first and then rebuilds the derived
-//! checkpoint and catalog row from them. For the last commit of a one-shot run
-//! nobody reads that rebuild: the process exits, and the next reader validates
-//! the cached stamp against the log anyway, so an unrebuilt cache costs it the
-//! same one rebuild it would have paid regardless. `horon-agent run` therefore
-//! leaves that single rebuild to the next reader; every other caller keeps the
-//! ordinary commit-and-publish path.
+//! Every commit makes its originals durable first; the derived checkpoint and
+//! catalog row follow when the session's writer is idle. `horon-agent run` ends
+//! soon after its last commit, so its derived files wait for a pause, and a run
+//! that ends before one leaves them to the next reader. That reader validates
+//! the cached stamp against the log anyway and rebuilds once, which it would
+//! have done regardless.
 
 use super::Agent;
 use crate::provider::Provider;
@@ -15,8 +14,8 @@ use anyhow::Result;
 use std::sync::Arc;
 
 impl Agent {
-    /// Build an Agent for a one-shot run, which leaves the derived cache of its
-    /// final commit to the next reader.
+    /// Build an Agent for a one-shot run, whose derived files wait for a pause
+    /// and are left to the next reader when the run ends first.
     ///
     /// A long-lived session must keep publishing between turns, because its next
     /// reader is a listing that should not pay a rebuild there.
@@ -28,7 +27,7 @@ impl Agent {
     /// bootstrap loads AGENTS.md, static prompt sources, skills, and memory once.
     pub fn for_one_shot_run_in(provider: Arc<dyn Provider>, registry: Registry, working_dir: Option<&str>) -> Self {
         let mut agent = Self::new_with_initial_working_dir(provider, registry, working_dir);
-        agent.session.set_defer_final_cache(true);
+        agent.session.set_short_run(true);
         agent
     }
 
@@ -52,17 +51,17 @@ impl Agent {
     /// [`Agent::for_one_shot_run`] is applied to the session that runs the turn.
     pub fn restore_session_for_one_shot_run(&mut self, id: &str) -> Result<()> {
         self.restore_session(id)?;
-        self.session.set_defer_final_cache(true);
+        self.session.set_short_run(true);
         Ok(())
     }
 
-    /// Save the final answer of a turn, deferring the derived cache rebuild when
-    /// this session allows it.
-    ///
-    /// The mark is consumed by this commit whatever its outcome, so a failure
-    /// here cannot silence the rebuild of the commit that retries it.
-    pub(crate) fn save_final_answer(&mut self) -> Result<()> {
-        self.session.mark_final_commit();
-        self.save_session()
+    /// Write what a closing session still owes.
+    pub(super) fn commit_close(&mut self, persisted: bool) {
+        if persisted {
+            self.persist_session_best_effort("session close state");
+        }
+        // The process may exit next, and the usage rows are written beside the
+        // turn; they had the whole close to finish, so this rarely waits.
+        crate::model_usage::settle();
     }
 }

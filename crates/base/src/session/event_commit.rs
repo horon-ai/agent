@@ -1,4 +1,4 @@
-use super::{Session, event_store};
+use super::{Session, event_pool::Derived, event_store};
 use anyhow::{Context, Result};
 use horon_agent_session_store as store;
 use std::io::Read;
@@ -23,14 +23,15 @@ impl Session {
         let expected_prefix = self.event_state.source_hash.clone();
         let prefix_len = self.event_state.pending_base_len;
         let explicit_head = self.event_state.explicit_head;
-        // Consumed before any I/O so a failed commit cannot leave the flag
-        // armed for a later, unrelated commit: the next one rebuilds normally.
-        let skip_cache = std::mem::take(&mut self.event_state.skip_cache_once) && self.event_state.defer_final_cache;
+        // Taken, so a commit that fails leaves no view of a log it may have
+        // extended: the retry reads and checks the whole file.
+        let known_log = self.event_state.log.take();
+        let cached_head = explicit_head.then(|| selected.clone());
         let external_source = self.event_state.external_source.clone();
         let runtime = super::event_wire::LocalRuntime::capture(self);
         let confirmed_binding = self.event_state.confirmed_binding.clone();
-        writer.call(move |writer| {
-            writer.batched(|writer| -> Result<()> {
+        let log = writer.call(move |writer| {
+            let digest = writer.batched(|writer| -> Result<Option<store::RunningDigest>> {
                 if let Some(source) = &external_source {
                     event_store::validate_external(source)?;
                 }
@@ -40,21 +41,37 @@ impl Session {
                     .iter()
                     .map(store::PreparedRecord::new)
                     .collect::<Result<Vec<_>, _>>()?;
-                // Validation streams the log through one fixed buffer instead of
-                // reading it whole: the same bytes are hashed and compared, but the
-                // peak temporary allocation no longer follows the log size.
-                let mut opened = match std::fs::File::open(commit_paths.events_log(&commit_id)?) {
-                    Ok(log) => Some(log),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                    Err(error) => return Err(error.into()),
+                // A log that is still the file this facade digested holds exactly
+                // the captured prefix, so its digest is extended by the new bytes.
+                // Any other log is read and compared byte for byte, through one
+                // fixed buffer.
+                let mut digest = match known_log {
+                    Some(log)
+                        if u64::try_from(prefix_len)? == log.digest.bytes()
+                            && expected_prefix.as_deref() == Some(log.digest.hex().as_str())
+                            && log.is_current(&commit_paths, &commit_id)? =>
+                    {
+                        Some(log.digest)
+                    }
+                    _ => {
+                        let mut opened = match std::fs::File::open(commit_paths.events_log(&commit_id)?) {
+                            Ok(log) => Some(log),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                            Err(error) => return Err(error.into()),
+                        };
+                        validate_commit_source(
+                            opened.as_mut().map(|file| file as &mut dyn Read),
+                            prefix_len,
+                            expected_prefix.as_deref(),
+                            records.iter().map(store::PreparedRecord::as_bytes),
+                        )?;
+                        opened.is_none().then(store::RunningDigest::default)
+                    }
                 };
-                validate_commit_source(
-                    opened.as_mut().map(|file| file as &mut dyn Read),
-                    prefix_len,
-                    expected_prefix.as_deref(),
-                    records.iter().map(store::PreparedRecord::as_bytes),
-                )?;
                 for record in records {
+                    if let Some(digest) = &mut digest {
+                        digest.extend(record.as_bytes());
+                    }
                     writer.append_prepared(record)?;
                 }
                 // One flush confirms every original this commit wrote, and it runs
@@ -76,33 +93,36 @@ impl Session {
                 if runtime_changed || selected_changed {
                     event_store::sync_local_state(&commit_paths, &commit_id)?;
                 }
-                // One derived rebuild for the whole commit: every original above is
-                // durable and the head is already selected, so the checkpoint and the
-                // shared catalog are published once here instead of once per event.
-                //
-                // A one-shot run leaves the final commit's rebuild to the next
-                // reader. Every reader validates the cached stamp against this log,
-                // so the untouched cache is refused and rebuilt there; the write
-                // this saves is the one nobody reads before the process exits.
-                let cached_head = explicit_head.then_some(selected.clone());
-                if !skip_cache {
-                    if let Err(error) = writer.rebuild_cache(cached_head.as_ref()) {
-                        crate::logging::warn(&format!(
-                            "Session originals committed; derived cache needs repair: {error}"
-                        ));
-                    } else if let Some(deferred) = writer.cache_warning() {
-                        // After a successful rebuild the only warning left is a
-                        // listing row deferred because another writer held the
-                        // shared catalog. Its dirty marker keeps it due and the
-                        // next listing publishes it, so it is routine contention.
-                        crate::logging::debug(&format!("Session originals committed; {deferred}"));
-                    }
-                }
-                Ok(())
-            })
+                Ok(digest)
+            })?;
+            // Stamped after the batch closed the log, so the times are final.
+            Ok(digest.and_then(|digest| event_store::LogView::of_digested(digest, &commit_paths, &commit_id)))
         })?;
+        // The originals are durable and the head is selected. The checkpoint and
+        // the shared catalog are written once, when no commit is waiting, and
+        // every reader checks them against this log until then.
+        let publish = writer.defer(Derived::Store, self.derived_delay(), move |writer| {
+            if let Err(error) = writer.rebuild_cache(cached_head.as_ref()) {
+                crate::logging::warn(&format!(
+                    "Session originals committed; derived cache needs repair: {error}"
+                ));
+            } else if let Some(deferred) = writer.cache_warning() {
+                // After a successful rebuild the only warning left is a listing
+                // row deferred because another writer held the shared catalog. Its
+                // dirty marker keeps it due and the next listing publishes it, so
+                // it is routine contention.
+                crate::logging::debug(&format!("Session originals committed; {deferred}"));
+            }
+        });
+        if let Err(error) = publish {
+            // The commit stands: the next reader rebuilds what was not queued.
+            crate::logging::warn(&format!(
+                "Session originals committed; derived cache was not queued: {error}"
+            ));
+        }
         self.event_state.head = self.event_state.pending.last().map(|e| e.envelope().event_id.clone());
-        self.event_state.source_hash = event_store::source_hash(paths, id)?;
+        self.event_state.log = log;
+        self.event_state.source_hash = self.current_source(paths, id)?;
         self.event_state.pending.clear();
         Ok(())
     }

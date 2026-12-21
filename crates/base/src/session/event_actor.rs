@@ -339,6 +339,28 @@ impl Writer {
         result.recv().context("session writer reply lost")?
     }
 
+    /// Leave `job` to the worker's next idle moment.
+    ///
+    /// Only for derived files: nothing reports whether the job ran, and a run
+    /// that ends within `delay` never runs it.
+    pub(super) fn defer(
+        &self,
+        files: super::event_pool::Derived,
+        delay: std::time::Duration,
+        job: impl FnOnce(&mut store::BlockingWriter) + Send + 'static,
+    ) -> Result<()> {
+        self.commands
+            .as_ref()
+            .context("writer already stopped")?
+            .send(super::event_pool::Command::Defer(super::event_pool::Deferred {
+                session: self.session,
+                files,
+                delay,
+                job: Box::new(job),
+            }))
+            .map_err(|_| anyhow!("session writer stopped"))
+    }
+
     /// Queue a job without waiting for it, so a test can have work in flight.
     #[cfg(test)]
     pub(super) fn enqueue_job(&self, job: impl FnOnce(&mut store::BlockingWriter) + Send + 'static) -> Result<()> {

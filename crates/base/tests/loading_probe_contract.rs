@@ -313,8 +313,13 @@ fn loading_probe_contract() {
     let save = stage(&report, "session_save");
     assert_eq!(save.pointer("/detail/reloaded").and_then(Value::as_u64), Some(8));
     assert!(
-        delta(save, "store_read_bytes") > 0 && delta(save, "full_source_hashes") >= 1,
-        "a real save validates through the store"
+        delta(save, "store_read_bytes") > 0,
+        "a real save publishes through the store"
+    );
+    assert_eq!(
+        delta(save, "full_source_hashes"),
+        0,
+        "a save digests the bytes it appends, never the whole log"
     );
 
     assert_eq!(

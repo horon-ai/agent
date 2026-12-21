@@ -1533,12 +1533,7 @@ impl Agent {
         // never the resume commit, so it must not announce `session_start`.
         let persisted = !self.session.active_context().is_empty();
         self.close_session_binding();
-        if persisted {
-            self.persist_session_best_effort("session close state");
-        }
-        // The process may exit next, and the usage rows are written beside the
-        // turn; they had the whole close to finish, so this rarely waits.
-        crate::model_usage::settle();
+        self.commit_close(persisted);
         self.fire_session_lifecycle_hook("session_end", "close");
     }
 

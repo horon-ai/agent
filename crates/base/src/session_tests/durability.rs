@@ -98,8 +98,8 @@ fn facade_cache_loss_rebuilds() -> Result<()> {
     session.save()?;
     let directory = session_dir(&session)?;
     let cache = directory.join("facade-cache.json");
-    assert!(cache.is_file(), "the facade cache must be published");
     drop(session);
+    assert!(cache.is_file(), "a closing session must publish its facade cache");
 
     // When the derived file is lost and then left truncated by a crash.
     for damage in ["lost", "truncated"] {

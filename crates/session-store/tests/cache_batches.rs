@@ -46,17 +46,96 @@ fn appended(parent: &SealedEvent, text: &str) -> SealedEvent {
 }
 
 fn metadata_changed(parent: &SealedEvent) -> SealedEvent {
+    titled(parent, None)
+}
+
+fn titled(parent: &SealedEvent, title: Option<String>) -> SealedEvent {
+    let metadata = SessionMetadata {
+        title,
+        ..SessionMetadata::default()
+    };
+    after(
+        parent,
+        KnownEventKind::MetadataChanged,
+        serde_json::json!({ "metadata": metadata }),
+    )
+}
+
+fn after(parent: &SealedEvent, kind: KnownEventKind, payload: serde_json::Value) -> SealedEvent {
     EventDraft::new(
         parent.envelope().session_id.clone(),
         EventId::new_v4(),
         Some(parent.envelope().event_id.clone()),
         OriginId::new_v4(),
         Timestamp::UNIX_EPOCH,
-        EventKind::new(KnownEventKind::MetadataChanged),
-        serde_json::json!({"metadata": SessionMetadata::default()}),
+        EventKind::new(kind),
+        payload,
     )
     .seal()
     .unwrap()
+}
+
+/// Everything a reader learns about the session, as one comparable value.
+fn reading(paths: &SessionPaths, id: &SessionId) -> serde_json::Value {
+    let recent = checkpoint::SessionCache::new(paths.clone(), ReadProbe::default())
+        .recent(id, None)
+        .unwrap();
+    let row = catalog::row(paths, id, ReadProbe::default()).unwrap();
+    serde_json::json!({
+        "head": recent.head, "metadata": recent.metadata, "tail": recent.tail,
+        "activity": recent.activity_at, "row_head": row.head, "title": row.title,
+        "generated_title": row.generated_title,
+    })
+}
+
+#[test]
+fn a_cache_carried_over_commits_reads_like_one_rebuilt_from_the_log() {
+    // Given saves shaped like turns: messages, a metadata record, sometimes an
+    // auxiliary one, with bodies on both sides of the inline budget.
+    let (paths, id) = fixture();
+    let mut writer = BlockingWriter::open(paths.clone(), id.clone()).unwrap();
+    let probe = ReadProbe::default();
+    writer.enable_cache(probe.clone());
+    let mut last = created(&id);
+    writer.append(&last).unwrap();
+    let log = paths.events_log(&id).unwrap();
+    let log_reads = |probe: &ReadProbe| {
+        let receipts = probe.receipts().unwrap();
+        receipts.iter().filter(|receipt| receipt.path == log).count()
+    };
+    let before = log_reads(&probe);
+    for (turn, body) in [10, INLINE_TAIL_BYTES / 2, INLINE_TAIL_BYTES * 2, 10]
+        .into_iter()
+        .enumerate()
+    {
+        let message = appended(&last, &format!("{turn} {}", "x".repeat(body)));
+        let metadata = titled(&message, Some(format!("title {turn}")));
+        let auxiliary = after(
+            &metadata,
+            KnownEventKind::AuxiliaryRecorded,
+            serde_json::json!({"aux_kind": "legacy", "schema_version": 1, "value": {"turn": turn}}),
+        );
+        writer
+            .batched(|writer| -> std::result::Result<(), StoreError> {
+                for event in [&message, &metadata, &auxiliary] {
+                    writer.append(event)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        writer.rebuild_cache(None).unwrap();
+        assert!(writer.cache_warning().is_none(), "{:?}", writer.cache_warning());
+        last = auxiliary;
+    }
+    // Then no save read the log back,
+    assert_eq!(log_reads(&probe), before, "a save must not read the log it extends");
+    drop(writer);
+    let carried = reading(&paths, &id);
+    assert_eq!(carried["head"], serde_json::json!(last.envelope().event_id));
+    assert_eq!(carried["title"], "title 3");
+    // and a rebuild from the originals tells a reader exactly the same.
+    fs::remove_file(paths.session_dir(&id).unwrap().join("checkpoint.json")).unwrap();
+    assert_eq!(reading(&paths, &id), carried);
 }
 
 fn publication_count(probe: &ReadProbe, path: &std::path::Path) -> usize {

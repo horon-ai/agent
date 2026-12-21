@@ -240,6 +240,7 @@ impl BlockingWriter {
         if event.session_id != self.id {
             return Err(corrupt("wrong session"));
         }
+        let mut reserved = None;
         if let Some((id, pending)) = &self.pending
             && *pending != line
         {
@@ -249,13 +250,24 @@ impl BlockingWriter {
                     Vec::new(),
                 ));
             }
-            return Err(StoreError::busy("retry the reserved event before submitting another"));
+            // A batch that failed partway is retried from its first event. The
+            // ones before the reserved event are in the log already, so they are
+            // acknowledged again and the reservation stays.
+            let committed = self
+                .state
+                .index
+                .find(&event.event_id)
+                .is_some_and(|row| row.hash == event.content_hash);
+            if !committed {
+                return Err(StoreError::busy("retry the reserved event before submitting another"));
+            }
+            reserved = self.pending.take();
         }
         // Reserve exact canonical bytes before any commit I/O.
         self.pending = Some((event.event_id.clone(), line));
         let result = self.commit(sealed);
-        if result.is_ok() {
-            self.pending = None;
+        if result.is_ok() || reserved.is_some() {
+            self.pending = reserved;
         }
         result
     }
@@ -276,17 +288,44 @@ impl BlockingWriter {
         if !self.state.pending_log_sync {
             return Ok(());
         }
-        let path = self.paths.events_log(&self.id)?;
-        // Opened writable because a platform flush may be `fdatasync`.
-        let file = checked_file(&path, true)?;
-        self.disk.sync_file(&file, IoPoint::LogFileSync)?;
+        let file = match self.state.batch_log.take() {
+            Some(file) => file,
+            // Opened writable because a platform flush may be `fdatasync`.
+            None => checked_file(&self.paths.events_log(&self.id)?, true)?,
+        };
+        let flushed = self.sync_log(&file);
+        if self.state.batch {
+            self.state.batch_log = Some(file);
+        }
+        flushed
+    }
+
+    /// Flush the log and settle its pending debt.
+    ///
+    /// The first flush of a writer is the full one, because on Windows only
+    /// that call confirms the file's name; whoever created the file may have
+    /// crashed before confirming it.
+    fn sync_log(&mut self, file: &File) -> Result<(), StoreError> {
+        if self.state.log_file_durable {
+            self.disk.sync_appended(file, IoPoint::LogFileSync)?;
+        } else {
+            self.disk.sync_file(file, IoPoint::LogFileSync)?;
+            self.state.log_file_durable = true;
+        }
         self.state.pending_log_sync = false;
         Ok(())
     }
 
     fn commit(&mut self, sealed: &SealedEvent) -> Result<AppendOutcome, StoreError> {
         let event = sealed.envelope();
-        self.reconcile()?;
+        // Inside a batch every byte after the first check is this writer's own,
+        // written under the lock it still holds, so one check covers them all.
+        // The mark is down while an append runs: one that fails halfway makes
+        // the next one read the log again.
+        if !std::mem::take(&mut self.state.batch_checked) {
+            self.state.batch_log = None;
+            self.reconcile()?;
+        }
         let existing = match self.state.check_event((&self.paths, &self.id), event) {
             Ok(existing) => existing,
             Err(error) => {
@@ -314,8 +353,12 @@ impl BlockingWriter {
             }
         }
         let log_path = self.paths.events_log(&self.id)?;
-        let (mut file, created) = log_file(&log_path)?;
+        let (mut file, created) = match self.state.batch_log.take() {
+            Some(file) => (file, false),
+            None => log_file(&log_path)?,
+        };
         if created {
+            self.state.log_file_durable = false;
             self.disk.hit(IoPoint::LogCreated)?;
         }
         if !existing {
@@ -343,8 +386,7 @@ impl BlockingWriter {
         self.disk.hit(IoPoint::LogDataSync)?;
         if !self.state.batch {
             // Also on retries: a prior failed attempt may have created this file.
-            self.disk.sync_file(&file, IoPoint::LogFileSync)?;
-            self.state.pending_log_sync = false;
+            self.sync_log(&file)?;
         }
         // The directory entry only changes when the log is created; after that
         // the name is already durable and only the file's contents move.
@@ -356,7 +398,15 @@ impl BlockingWriter {
             self.disk.hit(IoPoint::LogDirectorySync)?;
         }
         self.disk.hit(IoPoint::LogPublished)?;
-        self.finish_original(sealed);
+        if self.state.batch {
+            self.state.batch_log = Some(file);
+        } else {
+            // Closed before the log is stamped: Windows settles a file's times
+            // when its writer closes it.
+            drop(file);
+        }
+        let indexed = self.finish_original(sealed);
+        self.state.batch_checked = self.state.batch && indexed;
         Ok(if existing {
             AppendOutcome::AlreadyDurable
         } else {

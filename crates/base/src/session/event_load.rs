@@ -1,7 +1,7 @@
 //! Cold reconstruction releases the temporary full-history projection before returning.
 use super::Session;
 use super::event_actor::Writer;
-use super::event_store::{EventState, graph, selected, source_hash};
+use super::event_store::{EventState, graph, selected};
 use anyhow::{Context, Result};
 use horon_agent_session_store as store;
 
@@ -125,6 +125,7 @@ impl Session {
             );
         }
         let binding = session.restore_local_runtime(&paths, &id)?;
+        let log = super::event_store::read_log(&paths, &id)?;
         session.event_state = EventState {
             source_metadata: Some(projection.metadata().clone()),
             local_binding: Some(super::event_wire::LocalRuntime::capture(&session)),
@@ -133,7 +134,8 @@ impl Session {
             paths: Some(paths.clone()),
             bound_id: Some(id.as_str().to_owned()),
             head: Some(projection.head().clone()),
-            source_hash: source_hash(&paths, &id)?,
+            source_hash: log.as_ref().map(|log| log.digest.hex()),
+            log,
             active_start: projection.messages().len() - projection.active_messages().len(),
             auxiliary: serde_json::json!({"compaction": session.compaction}),
             tools,
