@@ -5,6 +5,9 @@ use ratatui::text::{Line, Span};
 
 use crate::{app::App, item_lines, notes, scroll, tool_expand, transcript::Item, wrap};
 
+#[path = "welcome.rs"]
+mod welcome;
+
 /// The transcript pane: the rows on screen, and the follow-bottom indicator.
 ///
 /// Lines are wrapped here rather than by the widget: a logical line that wraps
@@ -69,7 +72,7 @@ pub(crate) fn transcript_pane(app: &mut App, width: u16, height: u16) -> Pane {
         follow_rows(app, width, capacity)
     };
     let indicator = if offset > 0 && view > 1 {
-        Some(indicator_line(app, offset))
+        Some(indicator_line(app, offset, width))
     } else {
         None
     };
@@ -160,7 +163,7 @@ fn block_source<'a>(
 ) -> wrap::Source<'a> {
     let mut source = match block {
         Block::Item(item) => item_lines::source(item, look, expand),
-        Block::Reasoning(text) => wrap::Source::built(item_lines::reasoning(text, look)),
+        Block::Reasoning(text) => wrap::Source::built(item_lines::reasoning(text, look, true)),
         Block::Answer(text) => wrap::Source::built(item_lines::open_answer(text, look)),
     };
     // The reader's note hangs under the message it describes, separated by one
@@ -260,7 +263,9 @@ fn measure_transcript(app: &mut App, width: u16, view: usize) {
 fn open_rows(text: Option<&str>, look: &item_lines::Look<'_>, reasoning: bool, first: bool) -> usize {
     let gap = usize::from(!first);
     match text {
-        Some(text) if reasoning => gap + wrap::Source::built(item_lines::reasoning(text, look)).height(look.width),
+        Some(text) if reasoning => {
+            gap + wrap::Source::built(item_lines::reasoning(text, look, true)).height(look.width)
+        }
         Some(text) => gap + wrap::Source::built(item_lines::open_answer(text, look)).height(look.width),
         None => 0,
     }
@@ -292,7 +297,7 @@ fn follow_rows(app: &App, width: u16, capacity: usize) -> Vec<Line<'static>> {
         rows.extend(window.into_iter().rev());
     }
     rows.reverse();
-    placeholder(app, rows, width)
+    placeholder(app, rows, width, capacity)
 }
 
 /// The rows a view held `offset` rows above the end shows.
@@ -399,8 +404,10 @@ fn block_heights(app: &App) -> BlockHeights<'_> {
     }
 }
 
-/// The line a held view keeps in the pane's bottom row.
-fn indicator_line(app: &App, below: usize) -> Line<'static> {
+/// The chip a held view keeps in the pane's bottom row, against its right edge:
+/// how many rows lie below, in the accent colour on the panel face, and the
+/// warning colour for the words that say new output arrived.
+fn indicator_line(app: &App, below: usize, width: u16) -> Line<'static> {
     use crate::i18n::{self, UiKey};
     let lang = app.language;
     let counted = if below == 1 {
@@ -409,27 +416,118 @@ fn indicator_line(app: &App, below: usize) -> Line<'static> {
         i18n::ui(lang, UiKey::ScrollRowPlural).replace("{n}", &below.to_string())
     };
     let below_word = i18n::ui(lang, UiKey::ScrollBelow);
-    let text = if app.scroll.has_fresh_output() {
-        let new_output = i18n::ui(lang, UiKey::ScrollNewOutput);
-        format!("{} {counted} {below_word} · {new_output}", app.symbols.more_below)
-    } else {
-        format!("{} {counted} {below_word}", app.symbols.more_below)
-    };
-    Line::from(Span::styled(text, Style::default().fg(app.theme.core.muted)))
+    let theme = &app.theme;
+    let face = theme
+        .depth
+        .has_backgrounds()
+        .then_some(theme.surface.surface)
+        .filter(|color| *color != ratatui::style::Color::Reset);
+    let on_face = |style: Style| face.map_or(style, |color| style.bg(color));
+    let accent = on_face(Style::default().fg(theme.core.accent));
+    let mut spans = vec![Span::styled(
+        format!(" {} {counted} {below_word}", app.symbols.more_below),
+        accent,
+    )];
+    if app.scroll.has_fresh_output() {
+        let warning = on_face(Style::default().fg(theme.core.warning));
+        spans.push(Span::styled(
+            format!(" {} {}", app.symbols.separator, i18n::ui(lang, UiKey::ScrollNewOutput)),
+            warning,
+        ));
+    }
+    spans.push(Span::styled(" ", accent));
+    item_lines::right_aligned(spans, usize::from(width), Style::default(), app.symbols.ellipsis)
 }
 
-/// What an empty transcript says instead of nothing.
-fn placeholder(app: &App, rows: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
+/// What an empty transcript says instead of nothing: the start screen.
+fn placeholder(app: &App, rows: Vec<Line<'static>>, width: u16, height: usize) -> Vec<Line<'static>> {
     // A conversation whose only rows are hidden tool calls still has content:
     // asking the reader to send a message would misread what is on screen.
     if !rows.is_empty() || !app.transcript.items().is_empty() {
         return rows;
     }
-    wrap::wrap_line(
-        &Line::from(Span::styled(
-            crate::i18n::ui(app.language, crate::i18n::UiKey::EmptyTranscriptHint),
-            Style::default().fg(app.theme.core.muted),
-        )),
-        usize::from(width),
-    )
+    welcome::rows(app, width, height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        App::new("test socket".to_string(), receiver)
+    }
+
+    fn plain(line: &Line<'_>) -> String {
+        line.spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn an_empty_conversation_shows_the_start_screen() {
+        let mut app = app();
+        let pane = transcript_pane(&mut app, 80, 24);
+        let text: Vec<String> = pane.rows.iter().map(plain).collect();
+        assert!(
+            text.iter().any(|row| row.contains("Send a message to start")),
+            "{text:?}"
+        );
+        assert!(text.iter().any(|row| row.contains("◆ horon v")), "{text:?}");
+        assert!(pane.indicator.is_none());
+    }
+
+    #[test]
+    fn a_conversation_with_a_message_no_longer_shows_the_start_screen() {
+        let mut app = app();
+        app.transcript.push_user("hi");
+        let pane = transcript_pane(&mut app, 80, 24);
+        let text: Vec<String> = pane.rows.iter().map(plain).collect();
+        assert!(
+            text.iter().all(|row| !row.contains("Send a message to start")),
+            "{text:?}"
+        );
+        assert!(text.iter().any(|row| row.starts_with("▌ hi")), "{text:?}");
+    }
+
+    #[test]
+    fn a_held_view_ends_in_a_right_aligned_chip_that_names_new_output() {
+        let mut app = app();
+        for index in 0..40 {
+            app.transcript.push_notice(format!("line {index}"));
+        }
+        transcript_pane(&mut app, 60, 10);
+        app.scroll.up(5);
+        let held = transcript_pane(&mut app, 60, 10);
+        let chip = held.indicator.expect("a held view has an indicator");
+        let text = plain(&chip);
+        assert_eq!(wrap::drawn_width(&text), 60);
+        assert!(text.starts_with("   "), "{text:?}");
+        assert!(text.trim().starts_with("↓ 5 rows below"), "{text:?}");
+        assert!(!text.contains("new output"));
+
+        app.transcript.push_notice("more");
+        let fresh = plain(&transcript_pane(&mut app, 60, 10).indicator.expect("still held"));
+        assert!(fresh.contains("new output"), "{fresh:?}");
+        let warning = app.theme.core.warning;
+        let chip = transcript_pane(&mut app, 60, 10).indicator.expect("still held");
+        let words = chip.spans.iter().find(|span| span.content.contains("new output"));
+        assert!(words.is_none_or(|span| span.style.fg == Some(warning)));
+    }
+
+    #[test]
+    fn a_streaming_thought_and_its_finished_form_take_the_same_rows() {
+        let mut app = app();
+        app.transcript.push_user("q");
+        app.transcript.set_show_reasoning(true);
+        app.transcript.reasoning_delta("one\ntwo");
+        let streaming = transcript_pane(&mut app, 40, 12).rows;
+        app.transcript.reasoning_done();
+        let finished = transcript_pane(&mut app, 40, 12).rows;
+        assert!(
+            streaming.iter().any(|row| plain(row).starts_with("⠋ thinking")),
+            "{:?}",
+            streaming.iter().map(plain).collect::<Vec<_>>()
+        );
+        assert!(finished.iter().any(|row| plain(row).starts_with("◇ thinking")));
+        assert_eq!(streaming.len(), finished.len());
+    }
 }
