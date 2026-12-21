@@ -1653,6 +1653,16 @@ jobs:
             --timeout 300 --min-passed 13 \
             -- tool::eval::tests:: --test-threads=1 --nocapture
 
+      - name: Run read address cohort
+        shell: bash
+        # `pr://` and `issue://`: which address asks for what, the page built from
+        # an answer of `gh`, and a read through a stand-in for `gh`.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 4 \
+            -- tool::read::read_github::tests:: --nocapture
+
       - name: Run tool surface cohort
         shell: bash
         # `tool::tests` (77 checked, 3 `#[ignore]` QA) covers the registry:
