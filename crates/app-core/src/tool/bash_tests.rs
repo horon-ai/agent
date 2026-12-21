@@ -4,6 +4,7 @@ use crate::bus::BackgroundTaskStatus;
 use crate::tool::StdinInputRequest;
 use crate::tool::bash::BashTool;
 use serde_json::json;
+use tokio::process::Command as TokioCommand;
 use tokio::sync::mpsc;
 
 fn make_ctx(stdin_tx: Option<mpsc::UnboundedSender<StdinInputRequest>>) -> ToolContext {

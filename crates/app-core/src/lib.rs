@@ -57,6 +57,7 @@ pub mod persona_session;
 pub mod plan_mode;
 pub mod plan_review;
 pub mod running_tool_registry;
+pub(crate) mod sandbox;
 pub mod server;
 pub mod server_spawn;
 pub mod session_effort;

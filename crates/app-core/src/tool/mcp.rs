@@ -890,6 +890,11 @@ impl McpManagementTool {
         // including disabled entries, without changing persistent configuration.
         let configured = self.manager.read().await.config().servers.get(&server_name).cloned();
         let config = connection_config(&params, configured)?;
+        if params.command.is_some() && crate::sandbox::enabled() {
+            anyhow::bail!(
+                "`[sandbox]` is on: a server named by its command would run outside it. A person can add the server to the MCP configuration; then connect it by name"
+            );
+        }
 
         let manager = self.manager.read().await;
 

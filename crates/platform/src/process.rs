@@ -7,7 +7,7 @@ use std::io;
 use std::process::Command;
 
 use horon_agent_platform_api::log::{self, PlatformLogLevel};
-pub use horon_agent_platform_api::{ReadyChild, StopRequest};
+pub use horon_agent_platform_api::{Confinement, ReadyChild, StopRequest};
 
 use crate::Current;
 use crate::PlatformAdapter;
@@ -101,6 +101,19 @@ pub fn shell_command_escaped(command: &str, temp_dir: Option<&std::path::Path>) 
     Current::shell_command_escaped(command, temp_dir)
 }
 
+/// A command that runs `command` within `limits`, enforced by the operating
+/// system for the process and everything it starts.
+///
+/// Set its pipes on the answer; the environment, folder and arguments `command`
+/// already has are kept.
+///
+/// # Errors
+/// `Unsupported` where this system cannot enforce the limits. Never answers with
+/// a command that would run without them.
+pub fn confine(command: Command, limits: &Confinement) -> io::Result<Command> {
+    Current::confine(command, limits)
+}
+
 /// Working directories of the processes this platform can inspect, used to
 /// keep maintenance from deleting a directory a live process still sits in.
 pub fn process_working_dirs() -> Vec<std::path::PathBuf> {
@@ -128,6 +141,8 @@ pub fn machine_capacity() -> horon_agent_platform_api::MachineCapacity {
     *CAPACITY.get_or_init(Current::machine_capacity)
 }
 
+#[cfg(test)]
+mod confine_tests;
 #[cfg(test)]
 mod process_usage_tests;
 

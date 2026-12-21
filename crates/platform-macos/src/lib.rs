@@ -20,6 +20,7 @@ pub mod ipc;
 #[path = "../../platform-linux/src/unix_term.rs"]
 mod unix_term;
 
+mod confine;
 mod locale;
 mod memory;
 mod process_usage;
@@ -43,8 +44,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use horon_agent_platform_api::{
-    FileIds, FileStamp, MachineCapacity, PlatformAdapter, PlatformResources, ProcessMemoryFacts, ProcessTreeUsage,
-    ReadyChild, StdinState, StopRequest, SyncMode,
+    Confinement, FileIds, FileStamp, MachineCapacity, PlatformAdapter, PlatformResources, ProcessMemoryFacts,
+    ProcessTreeUsage, ReadyChild, StdinState, StopRequest, SyncMode,
 };
 use rustls::ClientConfig;
 
@@ -329,6 +330,10 @@ impl PlatformAdapter for Adapter {
 
     fn shell_command_escaped(command: &str, temp_dir: Option<&Path>) -> Command {
         unix::shell_command_escaped(command, temp_dir)
+    }
+
+    fn confine(command: Command, limits: &Confinement) -> io::Result<Command> {
+        confine::confine(command, limits)
     }
 
     fn process_working_dirs() -> Vec<PathBuf> {
