@@ -1005,9 +1005,9 @@ impl App {
 
     /// A list or attach request the harness refused.
     ///
-    /// The list goes with it: a picker waiting for rows that will never come
-    /// would swallow every key until the user found `esc`, so the error is
-    /// reported once and the screen is usable again. The client itself stays
+    /// A list still waiting for its rows stays open and shows the failure in
+    /// their place, where the reader is looking; `esc` closes it as usual, and
+    /// the error is also reported once as a warning. The client itself stays
     /// up, since a refused list says nothing about the session it is attached
     /// to. The pending-session flag goes too: a create that failed must not
     /// make the next successful attach claim it started a session.

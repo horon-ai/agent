@@ -144,13 +144,25 @@ impl Args {
         while let Some(flag) = args.next() {
             let value = args.next()?;
             match flag.as_str() {
-                "--width" => parsed.width = value.parse().ok().filter(|w| (MIN_WIDTH..=500).contains(w))?,
-                "--height" => parsed.height = value.parse().ok().filter(|h| (MIN_HEIGHT..=200).contains(h))?,
-                "--frames" => parsed.frames = value.parse().ok().filter(|n| (1..=10_000).contains(n))?,
+                "--width" => parsed.width = bounded(&value, MIN_WIDTH..=500)?,
+                "--height" => parsed.height = bounded(&value, MIN_HEIGHT..=200)?,
+                "--frames" => parsed.frames = bounded(&value, 1..=10_000)?,
                 _ => return None,
             }
         }
         Some(parsed)
+    }
+}
+
+/// `value` as a number inside `range`, or `None` for anything else: the flag
+/// is then a usage error.
+fn bounded<T>(value: &str, range: std::ops::RangeInclusive<T>) -> Option<T>
+where
+    T: std::str::FromStr + PartialOrd,
+{
+    match value.parse::<T>() {
+        Ok(number) if range.contains(&number) => Some(number),
+        _ => None,
     }
 }
 
@@ -171,11 +183,11 @@ impl Measure {
     }
 
     /// Draw one frame, recording what it cost.
-    fn frame(&mut self, screen: &mut Screen, tap: &Tap, app: &mut App) -> Result<Vec<u8>, String> {
+    fn frame(&mut self, screen: &mut Screen, tap: &Tap, app: &mut App) -> std::io::Result<Vec<u8>> {
         tap.0.borrow_mut().clear();
         let before = ALLOCATIONS.load(Ordering::Relaxed);
         let start = Instant::now();
-        draw_synchronized(screen, app).map_err(|error| error.to_string())?;
+        draw_synchronized(screen, app)?;
         let micros = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
         let allocations = ALLOCATIONS.load(Ordering::Relaxed) - before;
         let written = std::mem::take(&mut *tap.0.borrow_mut());
@@ -209,17 +221,16 @@ fn percentile(sorted: &[u64], percent: usize) -> u64 {
     sorted[index]
 }
 
-fn screen(width: u16, height: u16, tap: &Tap) -> Result<Screen, String> {
+fn screen(width: u16, height: u16, tap: &Tap) -> std::io::Result<Screen> {
     Terminal::with_options(
         CrosstermBackend::new(tap.clone()),
         TerminalOptions {
             viewport: Viewport::Fixed(Rect::new(0, 0, width, height)),
         },
     )
-    .map_err(|error| error.to_string())
 }
 
-fn profile(args: &Args) -> Result<String, String> {
+fn profile(args: &Args) -> std::io::Result<String> {
     let mut app = session();
     let tap = Tap::default();
     let mut screen = screen(args.width, args.height, &tap)?;
@@ -263,9 +274,7 @@ fn profile(args: &Args) -> Result<String, String> {
     let mut resize = Measure::new(args.frames);
     for index in 0..args.frames {
         let width = if index % 2 == 0 { args.width } else { args.width - 1 };
-        screen
-            .resize(Rect::new(0, 0, width, args.height))
-            .map_err(|error| error.to_string())?;
+        screen.resize(Rect::new(0, 0, width, args.height))?;
         resize.frame(&mut screen, &tap, &mut app)?;
     }
 

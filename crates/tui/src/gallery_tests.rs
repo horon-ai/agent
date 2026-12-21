@@ -76,6 +76,36 @@ fn every_scene_draws_at_every_size_in_both_glyph_sets() {
     );
 }
 
+/// A wide character (Hangul, Han, an emoji) covers two cells; anything later
+/// drawn into the second one would cut it in half. The test backend lists the
+/// cells a wide character hides, and in every frame each of them is blank.
+#[test]
+fn no_frame_draws_over_half_of_a_wide_character() {
+    const HIDDEN: &str = " Hidden by multi-width symbols: ";
+    let mut found = Vec::new();
+    for scene in SCENES {
+        for (width, height) in SIZES {
+            for preset in [SymbolPreset::Unicode, SymbolPreset::Ascii] {
+                let screen = frame(scene.name, width, height, preset);
+                for (row, line) in screen.lines().enumerate() {
+                    let Some((_, hidden)) = line.split_once(HIDDEN) else {
+                        continue;
+                    };
+                    let blank = hidden.matches(", \" \")").count() + hidden.matches(", \"\")").count();
+                    if hidden.matches('(').count() != blank {
+                        found.push(format!("{} {width}x{height} {preset:?} row {row}: {line}", scene.name));
+                    }
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "wide characters drawn over:\n{}", found.join("\n"));
+    let korean = frame("korean-long", 120, 40, SymbolPreset::Unicode);
+    for words in ["이모지 줄바꿈: 이미 해결됨", "漢字와 ASCII가 섞여도"] {
+        assert!(korean.contains(words), "korean-long lacks {words:?}:\n{korean}");
+    }
+}
+
 #[test]
 fn every_tool_state_says_its_word() {
     let screen = frame("tools-states", 120, 40, SymbolPreset::Unicode);

@@ -216,6 +216,40 @@ fn copied_conversation_text_leaves_the_rails_behind() {
     assert!(copied.lines().any(|line| line == "copy this line"), "{copied:?}");
 }
 
+/// In the ascii preset the rail and a table's border are both `|`: copying
+/// still drops the rail of a message and keeps the left border of a table.
+#[test]
+fn copied_ascii_text_keeps_a_tables_left_border() {
+    use crate::selection::{Point, Selection};
+    let mut app = app_with(None);
+    app.symbols = crate::theme::SymbolPreset::Ascii.symbols();
+    app.transcript.push_user("copy this line");
+    app.transcript
+        .push_assistant("| name | value |\n| --- | --- |\n| alpha | 1 |".to_string());
+    draw_to_string(&mut app);
+    let mut selection = Selection::start(Point {
+        column: 0,
+        distance: 12,
+    });
+    selection.extend(
+        Point {
+            column: 200,
+            distance: 0,
+        },
+        None,
+    );
+    selection.finish();
+    app.selection = Some(selection);
+    assert!(app.copy_mouse_selection());
+    let copied = app.take_copy().expect("a copy request").text;
+    assert!(copied.lines().any(|line| line == "copy this line"), "{copied:?}");
+    let row = copied
+        .lines()
+        .find(|line| line.contains("alpha"))
+        .unwrap_or_else(|| panic!("no table row in {copied:?}"));
+    assert!(row.trim_start().starts_with('|'), "{row:?} in {copied:?}");
+}
+
 /// A writer that keeps what it was given where the test can read it.
 #[derive(Clone, Default)]
 struct Tap(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);

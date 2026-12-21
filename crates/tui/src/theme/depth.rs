@@ -43,7 +43,8 @@ impl ColorDepth {
         if var("NO_COLOR").is_some_and(|value| !value.is_empty()) {
             return Self::None;
         }
-        let colorterm = var("COLORTERM").unwrap_or_default().to_ascii_lowercase();
+        let colorterm = var("COLORTERM");
+        let colorterm = colorterm.as_deref().unwrap_or("").to_ascii_lowercase();
         if colorterm == "truecolor" || colorterm == "24bit" {
             return Self::TrueColor;
         }
@@ -59,11 +60,20 @@ impl ColorDepth {
         {
             return Self::TrueColor;
         }
-        let term = var("TERM").unwrap_or_default();
+        let term = var("TERM");
+        let term = term.as_deref().unwrap_or("");
         if term == "dumb" {
             return Self::None;
         }
-        if term.contains("256color") || term.contains("truecolor") || term.contains("direct") {
+        // A terminal's own entry names it even over SSH, where `COLORTERM`
+        // is rarely forwarded: these draw RGB.
+        if term.contains("truecolor")
+            || term.ends_with("-direct")
+            || matches!(term, "xterm-ghostty" | "xterm-kitty" | "alacritty" | "foot" | "wezterm")
+        {
+            return Self::TrueColor;
+        }
+        if term.contains("256color") {
             return Self::Ansi256;
         }
         Self::Ansi16
@@ -105,7 +115,10 @@ impl ColorSetting {
     pub fn resolve(self) -> ColorDepth {
         match self {
             Self::Fixed(depth) => depth,
-            Self::Auto => ColorDepth::detect(|name| std::env::var(name).ok()),
+            // A variable that is unset or not text says nothing about colour.
+            Self::Auto => {
+                ColorDepth::detect(|name| std::env::var_os(name).and_then(|value| value.to_str().map(str::to_owned)))
+            }
         }
     }
 }
@@ -336,6 +349,14 @@ mod tests {
         );
         assert_eq!(ColorDepth::detect(env(&[("TERM", "xterm")])), ColorDepth::Ansi16);
         assert_eq!(ColorDepth::detect(env(&[("TERM", "dumb")])), ColorDepth::None);
+        assert_eq!(
+            ColorDepth::detect(env(&[("TERM", "xterm-ghostty")])),
+            ColorDepth::TrueColor
+        );
+        assert_eq!(
+            ColorDepth::detect(env(&[("TERM", "xterm-direct")])),
+            ColorDepth::TrueColor
+        );
         assert_eq!(
             ColorDepth::detect(env(&[("TERM", "xterm-256color"), ("TERM_PROGRAM", "ghostty")])),
             ColorDepth::TrueColor

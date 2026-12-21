@@ -81,3 +81,20 @@ fn the_banner_follows_a_reconnect_from_retry_to_failure() {
     assert!(app.disconnected);
     assert_eq!(app.banner.as_deref(), Some("cannot reach /tmp/horon.sock"));
 }
+
+/// A spinner that is on screen keeps turning without a turn in flight: the
+/// banner while the bridge redials and a list still loading its rows both ask
+/// the loop for frames, and an idle screen asks for none.
+#[test]
+fn a_reconnect_or_a_loading_list_keeps_the_spinner_turning() {
+    use crate::overlays::picker::{Kind, Picker};
+    let mut app = app();
+    assert!(!app.animating());
+    app.reconnecting = true;
+    assert!(app.animating());
+    app.reconnecting = false;
+    app.picker = Some(Picker::loading(Kind::Sessions, "Sessions", "no sessions"));
+    assert!(app.animating());
+    app.picker = None;
+    assert!(!app.animating());
+}

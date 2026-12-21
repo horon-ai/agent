@@ -531,6 +531,17 @@ impl RenderCache {
         let need = want.skip.saturating_add(want.count);
         let stream = self.stream_for(text, look, first, need);
         stream.reach(look, need);
+        if !stream.settled.covers(need.saturating_sub(stream.tail.len())) {
+            // At most `MAX_KEPT_ROWS` settled rows are held; a window reaching
+            // above them is wrapped for this frame from the whole text, as a
+            // kept block's is.
+            let mut lines = Vec::new();
+            if !first {
+                lines.push(Indented::plain(Line::default()));
+            }
+            lines.extend(item_lines::open_answer(text, look));
+            return fresh(Source::built(lines).rows_from_end(look.width, want), out);
+        }
         let (mut skip, mut take) = (want.skip, want.count);
         let tail = window_of(&stream.tail, &mut skip, &mut take, out);
         tail + window_of(&stream.settled.rows, &mut skip, &mut take, out)
@@ -898,6 +909,24 @@ mod tests {
         - one\n- two with a longer line that wraps around the pane as well\n\n\
         | a | b |\n| - | - |\n| 1 | 2 |\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\n\
         한글 문장은 두 칸을 차지합니다.\n\n> quoted\n\n---\n\nlast words";
+
+    #[test]
+    fn a_long_answer_streamed_at_once_still_shows_rows_far_above_its_end() {
+        let app = app();
+        let look = Look::new(&app, 60);
+        let long: String = (0..1500).map(|row| format!("row {row:04}\n\n")).collect();
+        let mut cache = RenderCache::default();
+        cache.begin_frame(&look);
+        let want = FromEnd::new(2400, 6);
+        let rows = kept(&mut cache, &long, &look, false, want);
+        assert_eq!(rows, rebuilt(&long, &look, false, want));
+        let shown: Vec<String> = rows
+            .iter()
+            .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect())
+            .collect();
+        // About 600 rows from the top of 3,000: one of the first thousand lines.
+        assert!(shown.iter().any(|row| row.contains("row 0")), "{shown:#?}");
+    }
 
     #[test]
     fn a_streaming_answer_kept_in_parts_equals_the_one_built_whole_at_every_length() {

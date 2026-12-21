@@ -125,12 +125,11 @@ pub fn names() -> String {
 /// otherwise; the colour depth is `HORON_TUI_APPEARANCE_COLORS` when it names
 /// one and what the terminal's signals say otherwise (`NO_COLOR` gives none).
 pub fn fixture(name: &str) -> Option<App> {
-    let preset = std::env::var("HORON_TUI_SYMBOLS")
-        .ok()
-        .and_then(|value| SymbolPreset::parse(&value));
-    let depth = std::env::var("HORON_TUI_APPEARANCE_COLORS")
-        .ok()
-        .and_then(|value| ColorSetting::parse(&value))
+    // `var_os`: an unset variable and one that is not text both leave the
+    // choice to the theme, as the client itself does.
+    let preset = std::env::var_os("HORON_TUI_SYMBOLS").and_then(|value| value.to_str().and_then(SymbolPreset::parse));
+    let depth = std::env::var_os("HORON_TUI_APPEARANCE_COLORS")
+        .and_then(|value| value.to_str().and_then(ColorSetting::parse))
         .unwrap_or(ColorSetting::Auto)
         .resolve();
     build(name, preset, depth)

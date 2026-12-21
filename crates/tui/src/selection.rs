@@ -258,16 +258,18 @@ impl Selection {
 ///
 /// A first span that is one of the `decor` glyphs, and the blank span after
 /// it, still take their columns (the range is in screen columns) but add no
-/// characters.
+/// characters. A row that also ends in that glyph is a table row, whose left
+/// border is text (the ascii rail and table border are both `|`), and keeps it.
 fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16, decor: &[&str]) {
     let row_start = out.len();
     let from = usize::from(from);
     let to = usize::from(to);
     let mut column = 0usize;
-    let railed = row
-        .spans
-        .first()
-        .is_some_and(|span| decor.contains(&span.content.as_ref()));
+    let last = row.spans.iter().rposition(|span| !span.content.trim().is_empty());
+    let railed = row.spans.first().is_some_and(|span| {
+        decor.contains(&span.content.as_ref())
+            && last.is_none_or(|last| last == 0 || row.spans[last].content.trim() != span.content.as_ref())
+    });
     let skipped = match row.spans.get(1) {
         Some(gap) if railed && !gap.content.is_empty() && gap.content.chars().all(|c| c == ' ') => 2,
         _ if railed => 1,

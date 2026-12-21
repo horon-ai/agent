@@ -169,16 +169,16 @@ fn ask_rows(app: &App, ask: &Ask, width: u16) -> Vec<Line<'static>> {
         Span::styled("? ", accent),
         Span::styled(i18n::screen(lang, ScreenKey::PromptQuestion), accent),
     ];
-    let counter = (ask.questions.len() > 1).then(|| {
+    // A single question has no counter: the right side stays empty.
+    let counter = if ask.questions.len() > 1 {
         vec![Span::styled(
             format!("({}/{})", ask.current + 1, ask.questions.len()),
             muted,
         )]
-    });
-    card.push((
-        look::split_row(title, counter.unwrap_or_default(), inner, sides.fill, symbols.ellipsis),
-        0,
-    ));
+    } else {
+        Vec::new()
+    };
+    card.push((look::split_row(title, counter, inner, sides.fill, symbols.ellipsis), 0));
     let header = match &question.header {
         Some(header) => format!("{header}: {}", question.question),
         None => question.question.clone(),

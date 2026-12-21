@@ -330,7 +330,6 @@ pub(super) fn tools_states(app: &mut App) {
     app.transcript.tool_start("s-prep", "bash");
     app.transcript.tool_input("s-prep", "{\"command\":\"cargo build --lo");
     running(app, "s-run", "read", &json!({ "path": "crates/tui/src/transcript.rs" }));
-    app.transcript.started_ago("s-run", Duration::from_secs(4));
     busy(app);
 }
 
@@ -683,9 +682,13 @@ pub(super) fn mention_popup(app: &mut App) {
         let made = path
             .parent()
             .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok());
-        if made && !path.exists() {
-            // A file that cannot be made leaves its row out of the list.
-            let _ = std::fs::write(&path, b"");
+        if made
+            && !path.exists()
+            && let Err(error) = std::fs::write(&path, b"")
+        {
+            // The scene still draws, one row short, and says which file is missing.
+            app.transcript
+                .push_warning(format!("gallery: could not create {}: {error}", path.display()));
         }
     }
     app.cwd = Some(root.to_string_lossy().into_owned());

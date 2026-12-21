@@ -182,7 +182,7 @@ herdr-core 터미널(`HC_TERMINAL_ID`)에서는 `terminal.program_status`의 기
 
 `appearance.changes = "accessible"`로 지정하면 도구 출력에서 추가와 삭제를 서로 다른 색으로 표시하며 `+`와 `-` 표식을 유지한다. 긍정과 부정 상태의 색도 조정한다. `theme`을 선택하면 테마의 원래 색으로 돌아간다.
 
-`appearance.colors`는 터미널이 보여 주는 색의 수를 정하고, 클라이언트는 그에 맞게 테마를 다시 그린다(`crates/tui/src/theme/depth.rs`). 내장 테마는 모두 24비트 RGB로 쓰여 있다. 기본값 `auto`는 터미널의 신호를 다음 순서로 읽는다. 비어 있지 않은 `NO_COLOR`는 `none`이다. `COLORTERM`이 `truecolor`나 `24bit`이거나 `WT_SESSION`이 있거나 `TERM_PROGRAM`이 `iTerm.app`, `WezTerm`, `ghostty`, `vscode`, `tern`(대소문자 무관)이면 `truecolor`다. `TERM=dumb`는 `none`이다. `TERM`에 `256color`(또는 `truecolor`, `direct`)가 들어 있으면 `256`이고 그 밖에는 `16`이다. 다른 값은 터미널 신호와 관계없이 그 깊이로 고정하며, 고정한 값은 `NO_COLOR`보다 우선한다.
+`appearance.colors`는 터미널이 보여 주는 색의 수를 정하고, 클라이언트는 그에 맞게 테마를 다시 그린다(`crates/tui/src/theme/depth.rs`). 내장 테마는 모두 24비트 RGB로 쓰여 있다. 기본값 `auto`는 터미널의 신호를 다음 순서로 읽는다. 비어 있지 않은 `NO_COLOR`는 `none`이다. `COLORTERM`이 `truecolor`나 `24bit`이거나 `WT_SESSION`이 있거나 `TERM_PROGRAM`이 `iTerm.app`, `WezTerm`, `ghostty`, `vscode`, `tern`(대소문자 무관)이면 `truecolor`다. `TERM=dumb`는 `none`이다. `TERM`이 24비트 터미널을 가리키면(`xterm-ghostty`, `xterm-kitty`, `alacritty`, `foot`, `wezterm`, `truecolor`가 들어 있거나 `-direct`로 끝나는 값) `truecolor`이며, `COLORTERM`이 잘 전달되지 않는 SSH에서도 마찬가지다. `TERM`에 `256color`가 들어 있으면 `256`이고 그 밖에는 `16`이다. 다른 값은 터미널 신호와 관계없이 그 깊이로 고정하며, 고정한 값은 `NO_COLOR`보다 우선한다.
 
 | 값 | 그리는 방식 |
 | --- | --- |

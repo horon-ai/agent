@@ -39,8 +39,7 @@ impl Transcript {
     }
 
     /// Move the start mark of the call `call_id` back by `ago`, so the call
-    /// reads as having run that long: its running card counts from then and
-    /// its finished card says how long it took.
+    /// reads as having run that long: its finished card says how long it took.
     ///
     /// For the offline gallery, whose fixtures replay a session in an instant
     /// but must still show the times a real one shows. An unknown id changes

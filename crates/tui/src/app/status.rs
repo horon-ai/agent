@@ -86,12 +86,20 @@ impl App {
 
     /// Whether the screen animates on its own right now.
     ///
-    /// A turn in flight is the only source of motion, and only a `full` preset
-    /// draws a moving spinner for it: `reduced` leaves one still mark, `static`
-    /// none, and a parked prompt or a lost connection draws none, so the loop
-    /// has no reason to add frames for any of them.
+    /// Only a `full` preset draws a moving spinner: `reduced` leaves one still
+    /// mark and `static` none. It turns for a turn in flight (not while a prompt
+    /// is parked or the connection is lost), for the banner while the bridge
+    /// redials, for a list still loading its rows, and for a side question
+    /// still being answered; nothing else gives the loop a reason to add frames.
     pub fn animating(&self) -> bool {
-        self.motion.turns() && self.spinner_glyph().is_some()
+        self.motion.turns()
+            && (self.spinner_glyph().is_some()
+                || self.reconnecting
+                || self.picker.as_ref().is_some_and(|picker| picker.is_loading())
+                || self
+                    .side
+                    .as_ref()
+                    .is_some_and(|side| !side.is_done() && side.failure().is_none()))
     }
 
     /// The spinner glyph the status segment draws, if any.
