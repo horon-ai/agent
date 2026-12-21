@@ -360,6 +360,43 @@ impl Input {
         self.cursor = start + inserted.len().saturating_sub(back);
     }
 
+    /// The draft's characters, for keys that read more of it than one line.
+    pub(crate) fn chars(&self) -> &[char] {
+        &self.characters
+    }
+
+    /// Move the cursor to the start of the cluster at `at`.
+    pub(crate) fn move_to(&mut self, at: usize) {
+        self.cursor = self.cluster_start(at.min(self.characters.len()));
+    }
+
+    /// Replace the characters `start..end` with `inserted`, line breaks
+    /// included, and leave the cursor after them.
+    pub(crate) fn edit(&mut self, start: usize, end: usize, inserted: &[char]) {
+        if start < end || !inserted.is_empty() {
+            self.splice(start, end - start, inserted);
+        }
+        self.cursor = match inserted.len() {
+            0 => self.cluster_start(start),
+            length => self.cluster_end(start + length - 1),
+        };
+    }
+
+    /// The cells of a drawn row that show the characters `from..to`, counted
+    /// from the row's first cell. A line break shows as one cell after its line.
+    pub(crate) fn covered(&self, view: &View, row: usize, from: usize, to: usize) -> Option<(u16, u16)> {
+        let row_start = *view.row_starts.get(row)?;
+        let line = view.first_line + row;
+        let end = self.line_end(line);
+        let boundaries = self.boundaries(line);
+        let cell = |at: usize| boundaries.cells[boundaries.cluster(at - boundaries.line_start)];
+        let (first, last) = (from.clamp(row_start, end), to.clamp(row_start, end));
+        let breaks = usize::from(from <= end && to > end);
+        let base = cell(row_start);
+        let (left, right) = (cell(first) - base, cell(last) - base + breaks);
+        (from <= end && right > left).then(|| (cells_u16(left), cells_u16(right)))
+    }
+
     /// The index of the first character of a line.
     fn line_start(&self, line: usize) -> usize {
         self.line_starts[line]
@@ -459,7 +496,7 @@ impl Input {
     /// A cluster never crosses a line break. The position just before one is
     /// itself a stop, so moving left from a line start lands there instead of
     /// on the previous line's last cluster.
-    fn cluster_start(&self, at: usize) -> usize {
+    pub(crate) fn cluster_start(&self, at: usize) -> usize {
         let line = self.line_index(at);
         if at == self.line_end(line) {
             return at;
@@ -473,7 +510,7 @@ impl Input {
     ///
     /// A line break stands alone: deleting one joins lines without taking the
     /// cluster that opens the next line with it.
-    fn cluster_end(&self, at: usize) -> usize {
+    pub(crate) fn cluster_end(&self, at: usize) -> usize {
         if at >= self.characters.len() {
             return at;
         }
@@ -842,7 +879,7 @@ impl Input {
     }
 
     /// The cluster boundary in `line` closest to `column` cells from its start.
-    fn at_column(&self, line: usize, column: u16) -> usize {
+    pub(crate) fn at_column(&self, line: usize, column: u16) -> usize {
         self.column_at(self.line_start(line), self.line_end(line), column)
     }
 

@@ -52,19 +52,7 @@ impl Command {
             wait_async: false,
             system_template: None,
             print_thoughts: false,
-            model_overrides: RunModelOverrides {
-                thinking: None,
-                service_tier: None,
-                advisor: None,
-                approval: None,
-                system_prompt: None,
-                append_system_prompt: None,
-                persona: None,
-                config_overlay: Vec::new(),
-                approve_plan: false,
-                a2ui: false,
-                a2ui_catalog: Vec::new(),
-            },
+            model_overrides: RunModelOverrides::default(),
             message,
         }
     }
