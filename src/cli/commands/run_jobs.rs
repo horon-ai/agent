@@ -88,6 +88,9 @@ pub(super) struct RunCommandReport {
     pub(super) provider: String,
     pub(super) model: String,
     pub(super) text: String,
+    /// The answer `--output-schema` asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) structured_output: Option<serde_json::Value>,
     pub(super) usage: crate::agent::TokenUsage,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) background_jobs: Option<Vec<run_jobs::JobReport>>,
@@ -139,6 +142,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
                 provider: run_report_provider_name(provider.as_ref(), agent.session_provider_key().as_deref()),
                 model: provider.model(),
                 text,
+                structured_output: agent.take_structured_output().transpose()?,
                 usage: agent.last_usage().clone(),
                 background_jobs: if let Some(jobs) = jobs.as_mut() {
                     Some(jobs.settle(agent.session_id()).await)
@@ -156,11 +160,22 @@ pub(in crate::cli) async fn run_single_message_with_agent(
             run_single_message_command_ndjson(agent, provider, message, &elapsed, jobs.as_mut()).await?;
         } else {
             let msg_start = agent.messages().len();
-            run_single_message_command_plain_with_auto_poke(agent, message, limits.print_thoughts, &elapsed).await?;
+            if agent.owes_structured_output() {
+                // Standard output carries the answer and nothing else.
+                run_single_message_command_capture_with_auto_poke(agent, message).await?;
+            } else {
+                run_single_message_command_plain_with_auto_poke(agent, message, limits.print_thoughts, &elapsed)
+                    .await?;
+            }
             if !elapsed.load(Ordering::Relaxed)
                 && let Some(reason) = agent.one_shot_incomplete_failure()
             {
                 anyhow::bail!(reason);
+            }
+            if !elapsed.load(Ordering::Relaxed)
+                && let Some(answer) = agent.take_structured_output()
+            {
+                println!("{}", answer?);
             }
             if !elapsed.load(Ordering::Relaxed) && limits.a2ui {
                 super::a2ui_run::print_a2ui_text_cards(&agent.messages()[msg_start..])?;

@@ -1695,6 +1695,17 @@ jobs:
             --timeout 300 --min-passed 13 \
             -- tool::eval::tests:: --test-threads=1 --nocapture
 
+      - name: Run structured result cohort
+        shell: bash
+        # The `yield` slot decides when a turn ends, whether a child or a run is
+        # asked for its result again, and when a result outside the schema is a
+        # failure. `tests/run_output_schema_cli.rs` covers the run as a user sees it.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 4 \
+            -- tool::yield_result::tests:: --nocapture
+
       - name: Run read address cohort
         shell: bash
         # `pr://` and `issue://`: which address asks for what, the page built from
