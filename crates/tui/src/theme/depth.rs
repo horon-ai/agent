@@ -211,7 +211,10 @@ fn adapt_color(color: Color, role: Role, depth: ColorDepth, light: bool) -> Colo
         ColorDepth::Ansi16 => match role {
             Role::Text => Color::Reset,
             Role::Quiet => Color::DarkGray,
-            Role::Accent => Color::Blue,
+            // The dark blue of most 16-colour palettes is barely readable on a
+            // dark background, so a dark theme takes the bright one.
+            Role::Accent if light => Color::Blue,
+            Role::Accent => Color::LightBlue,
             Role::Good => Color::Green,
             Role::Warn => Color::Yellow,
             Role::Bad => Color::Red,
@@ -379,7 +382,9 @@ mod tests {
         let theme = adapt(&parse(BUILTIN_DARK, "dark.json").unwrap(), ColorDepth::Ansi16);
         assert_eq!(theme.core.error, Color::Red);
         assert_eq!(theme.core.success, Color::Green);
-        assert_eq!(theme.core.accent, Color::Blue);
+        assert_eq!(theme.core.accent, Color::LightBlue);
+        let light = adapt(&parse(BUILTIN_LIGHT, "light.json").unwrap(), ColorDepth::Ansi16);
+        assert_eq!(light.core.accent, Color::Blue);
         assert_eq!(theme.core.text, Color::Reset);
         assert_eq!(theme.prompt.selected_bg, Color::Reset);
         assert_eq!(theme.surface.diff_add_emph, Color::Reset);
