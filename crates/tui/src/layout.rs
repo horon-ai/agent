@@ -74,6 +74,8 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         app.live_voice_hint()
             .or_else(|| app.voice_hint())
             .or_else(|| app.completion_hint())
+            // The box names the mode on its border, which a frameless dock lacks.
+            .or_else(|| app.vim.label().filter(|_| !boxed))
     };
     // The input pane grows with the draft, but never past a cap and never at
     // the transcript's expense: three rows of conversation stay readable on a
@@ -352,10 +354,14 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         let edge_color = if running { theme.core.accent } else { theme.core.border };
         let edge = Edge::new(&symbols, Style::default().fg(edge_color));
         let muted = Style::default().fg(theme.core.muted);
-        let above = (view.first_line > 0).then(|| {
+        let more = (view.first_line > 0).then(|| {
             let text = screen(app.language, ScreenKey::MoreAbove).replace("{n}", &view.first_line.to_string());
-            (format!("{} {text}", symbols.more_above), muted)
+            format!("{} {text}", symbols.more_above)
         });
+        let above = match (app.vim.label(), more) {
+            (Some(mode), Some(more)) => Some((format!("{mode} {more}"), muted)),
+            (mode, more) => mode.or(more).map(|text| (text, muted)),
+        };
         let hint_room = usize::from(dock_area.width).saturating_sub(6);
         let hint_spans = match hint {
             Some(text) => vec![Span::styled(text, muted)],
@@ -376,6 +382,17 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
                 Paragraph::new(Line::from(Span::styled(hint, Style::default().fg(theme.core.muted)))),
                 areas[index],
             );
+        }
+    }
+    if let Some((from, to)) = app.vim.selection(&app.input) {
+        let left = input_area.x.saturating_add(metrics.lead);
+        for (row, y) in (input_area.y..input_area.bottom()).enumerate() {
+            let Some((start, end)) = app.input.covered(&view, row, from, to) else {
+                continue;
+            };
+            for x in left.saturating_add(start)..left.saturating_add(end).min(input_area.right()) {
+                frame.buffer_mut()[(x, y)].modifier.insert(Modifier::REVERSED);
+            }
         }
     }
     // A side question or a report panel covers the conversation and takes every key.

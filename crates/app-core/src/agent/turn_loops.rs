@@ -1476,7 +1476,7 @@ impl Agent {
                 if self.maybe_continue_incomplete_response(stop_reason.as_deref())? {
                     continue;
                 }
-                if self.maybe_continue_goal()? {
+                if self.maybe_continue_run()? {
                     continue;
                 }
                 // Surface silent guardrail/refusal stops instead of returning
@@ -2081,7 +2081,7 @@ impl Agent {
             if tool_results_dirty {
                 self.save_session_ahead()?;
             }
-            if self.finalize_a2ui_round()? {
+            if self.round_ends_turn()? {
                 break;
             }
 

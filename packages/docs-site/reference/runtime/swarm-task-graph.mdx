@@ -512,6 +512,10 @@ tool's: `name`, `description`, `tools` (allow list), `model`, `effort`,
 `output_schema` (JSON Schema). The Markdown body is the role prompt. `tools`
 accepts a YAML sequence or a comma-delimited string.
 
+A `task` child whose role has an `output_schema` ends its turn when it submits a complete result through
+`yield`, so no closing request is sent. If it ends a turn without one, it is asked for it twice at most.
+A `swarm` child goes on after `yield`, because its closing text is part of its report.
+
 Resolution happens before any session exists:
 
 - Explicit spawn parameters override definition values, so a caller can reuse a

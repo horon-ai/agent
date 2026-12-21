@@ -67,6 +67,7 @@ mod soft_interrupt_commit_tests;
 mod status;
 pub mod stream_rules;
 mod streaming;
+mod structured_output;
 mod swarm_budget;
 mod tool_markup_recovery;
 mod tool_result_aging;
@@ -86,7 +87,6 @@ mod turn_start_tests;
 mod turn_streaming_mpsc;
 pub use turn_streaming_mpsc::prose_repeat;
 #[cfg(test)]
-#[path = "agent/a2ui_tests.rs"]
 mod a2ui_tests;
 mod usage;
 mod utils;

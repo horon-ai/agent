@@ -69,6 +69,20 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 
 `/keys` lists the keys in force.
 
+### Vim keys
+
+`editor.vim = true` in the TUI settings (or Editor > Vim keys in `/settings`) edits the draft with Vim's modes. The input box names the mode. Every key in the table above keeps working, and `enter` sends from every mode. A new draft starts in insert mode.
+
+| Need | Keys |
+| --- | --- |
+| Leave insert mode; a second `esc` stops the running turn | `esc` |
+| Move | `h j k l`, `w b e W B E`, `0 ^ $`, `gg G`, `{ }`, `%`, `f F t T ; ,`, each with a count |
+| Change | `d c y < >` with a motion, a text object or doubled; `x X D C s S r J ~ p P` |
+| Text objects | `iw aw iW aW`, `i" a"` and the same for `'` and a backtick, `i( a(` and the same for `[ { <` |
+| Select | `v`, `V`, `o` to switch ends |
+| Undo, redo, repeat | `u`, `ctrl+r`, `.` |
+| Earlier drafts | `k` on the first line, `j` on the last line, `/` to search them |
+
 ## Slash commands
 
 | Need | Command |

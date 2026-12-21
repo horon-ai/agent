@@ -895,7 +895,7 @@ impl Agent {
         if !injected.is_empty() {
             return Ok(NoToolCallOutcome::ContinueWithSoftInterrupt { injected, point: "B" });
         }
-        if self.maybe_continue_goal()? {
+        if self.maybe_continue_run()? {
             return Ok(NoToolCallOutcome::ContinueWithoutEvent);
         }
         Ok(NoToolCallOutcome::Break)
