@@ -3,8 +3,22 @@ use anyhow::{Context, Result};
 use horon_agent_session_store as store;
 use std::io::Read;
 
+/// When a save answers its caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pace {
+    /// Once everything it wrote is durable.
+    Confirmed,
+    /// Once its records are in the log; the writer confirms them next.
+    Ahead,
+}
+
 impl Session {
-    pub(super) fn flush_events(&mut self, paths: &store::SessionPaths, id: &store::SessionId) -> Result<()> {
+    pub(super) fn flush_events(
+        &mut self,
+        paths: &store::SessionPaths,
+        id: &store::SessionId,
+        pace: Pace,
+    ) -> Result<()> {
         let writer = self
             .event_state
             .writer
@@ -18,20 +32,27 @@ impl Session {
             .envelope()
             .event_id
             .clone();
-        let commit_paths = paths.clone();
-        let commit_id = id.clone();
-        let expected_prefix = self.event_state.source_hash.clone();
-        let prefix_len = self.event_state.pending_base_len;
         let explicit_head = self.event_state.explicit_head;
-        // Taken, so a commit that fails leaves no view of a log it may have
-        // extended: the retry reads and checks the whole file.
-        let known_log = self.event_state.log.take();
         let cached_head = explicit_head.then(|| selected.clone());
         let external_source = self.event_state.external_source.clone();
         let runtime = super::event_wire::LocalRuntime::capture(self);
-        let confirmed_binding = self.event_state.confirmed_binding.clone();
-        let log = writer.call(move |writer| {
-            let digest = writer.batched(|writer| -> Result<Option<store::RunningDigest>> {
+        let expected_row = self.event_state.expected_row.take();
+        // Only the log may be ahead of its confirmation. A commit that also moves
+        // the selected head or the binding answers when those are durable, unless
+        // a journal row states the binding already or is being written.
+        let binding_stated = expected_row.is_some()
+            || matches!(&self.event_state.local_binding, Some(published) if published.states_same(&runtime));
+        let ahead = pace == Pace::Ahead && !explicit_head && external_source.is_none() && binding_stated;
+
+        let append = {
+            let (paths, id) = (paths.clone(), id.clone());
+            let expected_prefix = self.event_state.source_hash.clone();
+            let prefix_len = self.event_state.pending_base_len;
+            let external_source = external_source.clone();
+            // Taken, so a commit that fails leaves no view of a log it may have
+            // extended: the retry reads and checks the whole file.
+            let known_log = self.event_state.log.take();
+            move |writer: &mut store::BlockingWriter| -> Result<Option<store::RunningDigest>> {
                 if let Some(source) = &external_source {
                     event_store::validate_external(source)?;
                 }
@@ -49,12 +70,12 @@ impl Session {
                     Some(log)
                         if u64::try_from(prefix_len)? == log.digest.bytes()
                             && expected_prefix.as_deref() == Some(log.digest.hex().as_str())
-                            && log.is_current(&commit_paths, &commit_id)? =>
+                            && log.is_current(&paths, &id)? =>
                     {
                         Some(log.digest)
                     }
                     _ => {
-                        let mut opened = match std::fs::File::open(commit_paths.events_log(&commit_id)?) {
+                        let mut opened = match std::fs::File::open(paths.events_log(&id)?) {
                             Ok(log) => Some(log),
                             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                             Err(error) => return Err(error.into()),
@@ -74,34 +95,63 @@ impl Session {
                     }
                     writer.append_prepared(record)?;
                 }
+                Ok(digest)
+            }
+        };
+        let confirm = {
+            let (paths, id) = (paths.clone(), id.clone());
+            let confirmed_binding = self.event_state.confirmed_binding.clone();
+            move |writer: &mut store::BlockingWriter| -> Result<()> {
                 // One flush confirms every original this commit wrote, and it runs
                 // before any head or binding below may name one of them: a batched
                 // append defers its flush, so this is the commit's one flush.
                 writer.flush_pending_log()?;
-                if let Some(source) = external_source {
+                if let Some(source) = &external_source {
                     event_store::publish_local_durable(
-                        &commit_paths.session_dir(&commit_id)?.join("local-explicit-source.json"),
-                        &source,
-                        commit_paths.sync_mode(),
+                        &paths.session_dir(&id)?.join("local-explicit-source.json"),
+                        source,
+                        paths.sync_mode(),
                     )?;
                 }
+                let stated = match &expected_row {
+                    Some((binding, row)) if row.landed() => Some(binding),
+                    _ => confirmed_binding.as_ref(),
+                };
                 // Selection and the runtime binding are local, durable, and never
                 // exported as replica state. Their files are flushed individually
                 // and the session directory once, after both.
-                let runtime_changed = runtime.publish(&commit_paths, &commit_id, confirmed_binding.as_ref())?;
-                let selected_changed = event_store::select(&commit_paths, &commit_id, &selected, explicit_head)?;
+                let runtime_changed = runtime.publish(&paths, &id, stated)?;
+                let selected_changed = event_store::select(&paths, &id, &selected, explicit_head)?;
                 if runtime_changed || selected_changed {
-                    event_store::sync_local_state(&commit_paths, &commit_id)?;
+                    event_store::sync_local_state(&paths, &id)?;
                 }
-                Ok(digest)
-            })?;
+                Ok(())
+            }
+        };
+        let view = {
+            let (paths, id) = (paths.clone(), id.clone());
             // Stamped after the batch closed the log, so the times are final.
-            Ok(digest.and_then(|digest| event_store::LogView::of_digested(digest, &commit_paths, &commit_id)))
-        })?;
-        // The originals are durable and the head is selected. The checkpoint and
+            move |digest: Option<store::RunningDigest>| {
+                digest.and_then(|digest| event_store::LogView::of_digested(digest, &paths, &id))
+            }
+        };
+        let log = if ahead {
+            writer.call_ahead(move |writer| Ok(view(writer.batched_ahead(append)?)), Box::new(confirm))?
+        } else {
+            writer.call(move |writer| {
+                let digest = writer.batched(|writer| -> Result<Option<store::RunningDigest>> {
+                    let digest = append(writer)?;
+                    confirm(writer)?;
+                    Ok(digest)
+                })?;
+                Ok(view(digest))
+            })?
+        };
+        self.event_state.unconfirmed = ahead;
+        // The originals are in the log and the head is selected. The checkpoint and
         // the shared catalog are written once, when no commit is waiting, and
         // every reader checks them against this log until then.
-        let publish = writer.defer(Derived::Store, self.derived_delay(), move |writer| {
+        let publish = writer.defer(Derived::Store, self.derived_pause(), move |writer| {
             if let Err(error) = writer.rebuild_cache(cached_head.as_ref()) {
                 crate::logging::warn(&format!(
                     "Session originals committed; derived cache needs repair: {error}"

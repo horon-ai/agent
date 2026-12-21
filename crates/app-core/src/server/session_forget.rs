@@ -89,6 +89,7 @@ pub(crate) fn forget_removed_session(session_id: &str, retired_sink: Option<&mps
     crate::server::session_observation::forget_session(session_id);
     crate::server::session_notes::forget_session(session_id);
     crate::durable_input_runtime::forget_session(session_id);
+    crate::agent::run_journal::forget_session(session_id);
     crate::server::control_receipts::forget_session(session_id);
     crate::agent::hosted_notice::clear_session(session_id);
     if let Some(bus) = horon_agent_irc_core::global::get() {

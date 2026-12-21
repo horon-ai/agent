@@ -135,7 +135,7 @@ NTFS가 아닌 볼륨에서는 `FlushFileBuffers`를 쓴다. macOS와 Linux는 �
 전원 손실로 표식을 잃어도 늘어난 로그와 낡은 스탬프가 남아 다음 조회가 원본에서 다시 만든다. 근거와
 고정 테스트는 [`session-store.mdx`](/ko/reference/protocol/session-store)에 있다.
 
-한 묶음 커밋은 로그 flush를 한 번만 낸다. `BlockingWriter::batched` 안의 append는 원본 바이트를 다 쓴 뒤 flush를 미루고, 묶음 끝의 `flush_pending_log`가 그 한 번을 낸다. `local-head.json` 같은 선택 상태는 그 flush가 성공한 뒤에만 쓴다. flush가 실패하면 `batched`는 오류를 돌려주고 확정된 선택 상태는 남기지 않으므로, 같은 이벤트를 다시 보내면 로그에 한 번만 들어간다. 블롭 flush는 블롭마다 그대로다.
+한 묶음 커밋은 로그 flush를 한 번만 낸다. `BlockingWriter::batched` 안의 append는 원본 바이트를 다 쓴 뒤 flush를 미루고, 묶음 끝의 `flush_pending_log`가 그 한 번을 낸다. `local-head.json` 같은 선택 상태는 그 flush가 성공한 뒤에만 쓴다. flush가 실패하면 `batched`는 오류를 돌려주고 확정된 선택 상태는 남기지 않으므로, 같은 이벤트를 다시 보내면 로그에 한 번만 들어간다. 블롭 flush는 블롭마다 그대로다. `batched_ahead`는 그 flush를 호출자에게 맡긴다. 호출자는 로그 밖의 무언가가 그 기록에 기대기 전에 `flush_pending_log`를 불러야 한다. 턴이 어디서 기다리는지는 [`session-store.mdx`](/ko/reference/protocol/session-store)에 있다.
 
 파생은 임시 파일에 쓰고 rename만 한다. `cache_io::publish_derived`와 `event_store::publish_local_derived`가 그 경로이고 fsync하지 않는다.
 

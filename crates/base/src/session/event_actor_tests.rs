@@ -1,8 +1,15 @@
-use super::super::event_pool::Derived;
+use super::super::event_pool::{Derived, Pause};
 use super::*;
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
+
+const AT_ONCE: Pause = Pause {
+    delay: Duration::ZERO,
+    lapses: false,
+};
+
 // The pool keeps a `BlockingWriter` in a worker-owned map instead of a stack
 // owned by a thread spawned for one session; `Send` is what allows the move.
 const _: fn() = || {
@@ -76,7 +83,7 @@ fn derived_files_wait_for_queued_commits_and_are_written_once() -> Result<()> {
             let _ = committed.send(format!("commit {commit}"));
         })?;
         let written = ran.clone();
-        writer.defer(Derived::Store, Duration::ZERO, move |_| {
+        writer.defer(Derived::Store, AT_ONCE, move |_| {
             let _ = written.send(format!("files of {commit}"));
         })?;
     }
@@ -91,13 +98,14 @@ fn derived_files_wait_for_queued_commits_and_are_written_once() -> Result<()> {
 
 #[test]
 fn a_closing_session_writes_its_files_and_a_short_run_leaves_them() -> Result<()> {
-    for (id, delay, expected) in [
-        ("session_pool_close", Duration::ZERO, 1),
-        ("session_pool_short", Duration::from_secs(3600), 0),
-    ] {
+    for (id, lapses, expected) in [("session_pool_close", false, 1), ("session_pool_short", true, 0)] {
         let (_root, writer) = pool_writer(id)?;
         let (ran, written) = mpsc::channel();
-        writer.defer(Derived::Store, delay, move |_| {
+        let pause = Pause {
+            delay: Duration::from_secs(3600),
+            lapses,
+        };
+        writer.defer(Derived::Store, pause, move |_| {
             let _ = ran.send(());
         })?;
         drop(writer);
@@ -107,9 +115,71 @@ fn a_closing_session_writes_its_files_and_a_short_run_leaves_them() -> Result<()
 }
 
 #[test]
+fn a_commit_answered_ahead_is_confirmed_before_the_next_job() -> Result<()> {
+    let (_root, writer) = pool_writer("session_pool_ahead")?;
+    let (release, held) = mpsc::channel::<()>();
+    let (note, order) = mpsc::channel();
+    let confirmed = note.clone();
+    // The answer comes although the confirmation still waits.
+    writer.call_ahead(
+        |_| Ok(()),
+        Box::new(move |_| {
+            held.recv()?;
+            confirmed.send("confirmed")?;
+            Ok(())
+        }),
+    )?;
+    writer.enqueue_job(move |_| {
+        let _ = note.send("next job");
+    })?;
+    release.send(())?;
+    writer.call(|_| Ok(()))?;
+    assert_eq!(order.try_iter().collect::<Vec<_>>(), ["confirmed", "next job"]);
+    Ok(())
+}
+
+/// A confirmation that fails its first `failures` tries, and the count of them.
+fn failing(failures: usize) -> (Confirm, Arc<AtomicUsize>) {
+    let tries = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&tries);
+    let confirm = move |_: &mut store::BlockingWriter| {
+        anyhow::ensure!(counted.fetch_add(1, Ordering::SeqCst) >= failures, "the disk is full");
+        Ok(())
+    };
+    (Box::new(confirm), tries)
+}
+
+#[test]
+fn no_commit_is_answered_on_top_of_one_that_is_not_durable() -> Result<()> {
+    let (_root, writer) = pool_writer("session_pool_owed")?;
+    let (confirm, tries) = failing(2);
+    writer.call_ahead(|_| Ok(()), confirm)?;
+    let refused = writer.call(|_| Ok(())).expect_err("the earlier commit is in the way");
+    assert!(format!("{refused:#}").contains("the disk is full"), "{refused:#}");
+    writer.call(|_| Ok(()))?;
+    writer.call(|_| Ok(()))?;
+    assert_eq!(
+        tries.load(Ordering::SeqCst),
+        3,
+        "it is tried until it succeeds, and not again"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_closing_session_tries_a_failed_confirmation_once_more() -> Result<()> {
+    let (_root, writer) = pool_writer("session_pool_owed_close")?;
+    let (confirm, tries) = failing(1);
+    writer.call_ahead(|_| Ok(()), confirm)?;
+    drop(writer);
+    assert_eq!(tries.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[test]
 fn a_panic_while_writing_derived_files_closes_only_that_session() -> Result<()> {
     let (root, writer) = pool_writer("session_pool_panic")?;
-    writer.defer(Derived::Store, Duration::ZERO, |_| panic!("derived files"))?;
+    writer.defer(Derived::Store, AT_ONCE, |_| panic!("derived files"))?;
     crate::session::settle_derived_files();
     assert!(writer.call(|_| Ok(())).is_err(), "the panicked session is closed");
     drop(writer);

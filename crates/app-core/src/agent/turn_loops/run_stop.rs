@@ -39,9 +39,11 @@ impl Agent {
         observe_cause(&self.session.id, provenance);
     }
 
-    /// Record whether this turn's conversation save succeeded.
-    pub(in crate::agent) fn note_turn_conversation_save(&self, saved: bool) {
-        note_conversation_save(&self.session.id, saved);
+    /// Record whether this turn's conversation is saved, once the disk has
+    /// confirmed what the turn did not wait for.
+    pub(in crate::agent) fn note_turn_conversation_save(&mut self, saved: bool) {
+        let confirmed = self.confirm_conversation();
+        note_conversation_save(&self.session.id, saved && confirmed);
     }
 
     /// The cause this turn's run stopped for, from what the turn observed.

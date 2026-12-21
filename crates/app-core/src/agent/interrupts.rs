@@ -412,6 +412,9 @@ impl Agent {
     /// a transcript the model never saw. A turn that failed or was cancelled
     /// drops the request instead of carrying it into an unrelated turn.
     pub(super) async fn settle_soft_interrupt_turn(&mut self, in_flight: &mut Option<InFlightGuard>, committed: bool) {
+        // An input counts as carried only once the conversation that carries it is
+        // durable; its own row would otherwise outlive the message.
+        let committed = committed && self.confirm_conversation();
         if let Some(mut guard) = in_flight.take() {
             if committed {
                 self.commit_soft_interrupt_turn().await;
