@@ -350,6 +350,8 @@ fn a_torn_tail_is_refused_until_recovery_rewrites_the_complete_prefix() -> Resul
     live.add_message(Role::User, text("first"));
     live.add_message(Role::Assistant, text("second"));
     live.save()?;
+    // Nothing reads the log behind this test's back while it is cut.
+    crate::session::settle_derived_files();
     let log = live.event_log_path()?;
     let original = std::fs::read(&log)?;
     std::fs::write(&log, &original[..original.len() - 10])?;
@@ -365,8 +367,11 @@ fn a_torn_tail_is_refused_until_recovery_rewrites_the_complete_prefix() -> Resul
     );
 
     let read_error = Session::load(&live.id).expect_err("a torn tail must not load as history");
+    // The cache rebuild and the replay both refuse it. Which one meets it first
+    // depends on the derived files the session has.
+    let reason = read_error.to_string();
     assert!(
-        read_error.to_string().contains("torn original"),
+        reason.contains("torn original") || reason.contains("incomplete original tail"),
         "expected a refused torn original, got {read_error}"
     );
     assert_eq!(

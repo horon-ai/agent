@@ -188,11 +188,29 @@ fn options() -> OpenOptions {
     options
 }
 
+/// How often a file that fails its check is opened again.
+const REOPENS: usize = 4;
+
 /// Open a single-link, owner-private regular file without following its leaf.
 pub(crate) fn checked_file(path: &Path, writable: bool) -> Result<File, std::io::Error> {
-    let file = options().read(true).write(writable).open(path)?;
-    check_file(path, &file)?;
-    Ok(file)
+    open_checked(path, || options().read(true).write(writable).open(path))
+}
+
+/// Open `path` until the opened file is the one the path names.
+///
+/// A derived file is replaced by a rename, and one that lands between the open
+/// and the check leaves this reader with the old file, which no longer has a
+/// name. The path then names a good file, so it is opened again. A file that is
+/// unsafe by itself fails every time and is refused.
+fn open_checked(path: &Path, open: impl Fn() -> std::io::Result<File>) -> Result<File, std::io::Error> {
+    let mut reopens = REOPENS;
+    loop {
+        let file = open()?;
+        match check_file(path, &file) {
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied && reopens > 0 => reopens -= 1,
+            checked => return checked.map(|()| file),
+        }
+    }
 }
 
 pub(crate) fn new_file(path: &Path) -> Result<File, std::io::Error> {
@@ -258,3 +276,7 @@ pub(crate) mod observation {
         OBSERVED.with(|log| log.borrow_mut().push((point, mode)));
     }
 }
+
+#[cfg(test)]
+#[path = "blobs_tests.rs"]
+mod tests;
