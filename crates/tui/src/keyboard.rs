@@ -32,7 +32,7 @@ use crossterm::execute;
 /// a modified Enter, so leaving them alone costs nothing. A terminal without a
 /// name is treated the same way.
 fn accepts(term: Option<&std::ffi::OsStr>) -> bool {
-    term.is_some_and(|term| term != "" && term != "dumb" && term != "linux")
+    term.is_some_and(|term| !term.is_empty() && term != "dumb" && term != "linux")
 }
 
 /// Whether the client pushed a flag set the terminal still holds.
