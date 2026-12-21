@@ -196,9 +196,30 @@ impl Session {
     }
 
     /// Wait until the program stops or ends, or `limit` passes.
+    ///
+    /// Python's `sys.exit` is an exception nothing catches, and debugpy stops at
+    /// one whose code is not zero. The program is leaving, not failing, so it is
+    /// let go and its exit code is what the caller sees.
     pub async fn settle(&self, limit: Duration) -> State {
-        self.until(limit, |shared| shared.state != State::Running).await;
-        self.state()
+        let deadline = Instant::now() + limit;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            self.until(left, |shared| shared.state != State::Running).await;
+            let state = self.state();
+            let State::Stopped(stop) = &state else { return state };
+            if !self.is_leaving(stop).await || self.resume("continue", Some(stop.thread)).await.is_err() {
+                return self.state();
+            }
+        }
+    }
+
+    async fn is_leaving(&self, stop: &Stop) -> bool {
+        const EXIT: &str = "SystemExit";
+        if stop.reason != "exception" {
+            return false;
+        }
+        let told = self.exception(stop.thread).await;
+        told.is_some_and(|told| told.split(':').next() == Some(EXIT))
     }
 
     /// Let a stopped program go on by `command`: `continue`, `next`, `stepIn` or

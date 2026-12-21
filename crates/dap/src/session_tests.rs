@@ -24,18 +24,19 @@ def answer(to, **body): write({"type": "response", "request_seq": to["seq"], "su
 def refuse(to, format, **variables):
     write({"type": "response", "request_seq": to["seq"], "success": False, "command": to["command"],
            "message": "short", "body": {"error": {"format": format, "variables": variables}}})
-launch = None; line = 3
+launch = None; line = 3; leaving = False
 while True:
     m = read(); c = m.get("command"); a = m.get("arguments", {})
     if m["type"] == "response":
         assert m["success"] is False and m["command"] == "runInTerminal"
-        event("output", category="stdout", output="hello\n"); event("stopped", reason="breakpoint", threadId=7)
+        event("output", category="stdout", output="hello\n")
+        event("stopped", reason="exception" if leaving else "breakpoint", threadId=7)
     elif c == "initialize":
         answer(m, supportsConfigurationDoneRequest=True, supportsFunctionBreakpoints=True, supportsExceptionInfoRequest=True,
                exceptionBreakpointFilters=[{"filter": "raised"}, {"filter": "uncaught", "default": True}])
     elif c == "launch" and a["program"].endswith("missing"): refuse(m, "no file {path}", path=a["program"])
     elif c == "launch" and a["program"].endswith("crash"): sys.stderr.write("out of luck\n"); sys.exit(1)
-    elif c == "launch": launch = m; event("initialized")
+    elif c == "launch": launch = m; leaving = a["program"].endswith("leaves"); event("initialized")
     elif c == "setBreakpoints":
         answer(m, breakpoints=[{"verified": b["line"] < 90, "line": b["line"] + (b["line"] == 5), "message": "past the end"} for b in a["breakpoints"]])
     elif c == "setFunctionBreakpoints": answer(m, breakpoints=[{"verified": True} for _ in a["breakpoints"]])
@@ -51,6 +52,7 @@ while True:
         answer(m, variables=[{"name": "special variables", "value": "", "variablesReference": 3}, {"name": "x", "value": "41", "type": "int", "variablesReference": 0}])
     elif c == "evaluate" and a["expression"] == "boom": refuse(m, "NameError")
     elif c == "evaluate": assert a["frameId"] == 71; answer(m, result="42", type="int", variablesReference=0)
+    elif c == "exceptionInfo" and leaving: answer(m, exceptionId="SystemExit", details={"message": "3"})
     elif c == "exceptionInfo": answer(m, exceptionId="ValueError", details={"message": "bad"})
     elif c == "next": line += 1; event("stopped", reason="step", threadId=7); answer(m)
     elif c == "continue": answer(m); event("exited", exitCode=3); event("terminated")
@@ -139,6 +141,13 @@ async fn a_program_runs_stops_steps_and_ends() {
             .to_string()
             .contains("has ended")
     );
+    session.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_exits_by_itself_is_not_stopped_at_its_exit() {
+    let (session, _) = fake("/work/leaves", Vec::new()).await.expect("a session");
+    assert_eq!(session.settle(PATIENCE).await, State::Ended { exit_code: Some(3) });
     session.stop().await;
 }
 

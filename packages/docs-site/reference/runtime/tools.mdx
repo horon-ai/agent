@@ -1096,6 +1096,7 @@ The `debug` tool (`crates/app-core/src/tool/debug.rs`) runs a program under the 
 
 - A session debugs one program at a time. The tool keeps it between calls, counts it in `session_resources` as `debug`, and ends it when the session closes, when a new `start` replaces it, or after `[server] idle_hibernation_secs`.
 - A call that lets the program run waits for the next stop, and its answer carries what a model would ask for next: the place with the source around it, the exception, the first scope of variables, up to four callers and the output since the last call. Only files inside the workspace are read for the source lines, because the path comes from the program.
+- A Python program that calls `sys.exit` is leaving, not failing. debugpy stops there when the code is not zero; the tool lets the program go and reports its exit code.
 - `stack`, `variables`, `threads` and `output` declare read effects. Every other action declares process, write and network effects, because running the program or evaluating an expression can do whatever a command can. Plan mode and the approval modes follow from that.
 - `start` passes the program and its arguments through the destructive-command gate of `bash`.
 - With `[sandbox]` on, every process the crate starts is confined, the ones that only look for a debugger included: the interpreter they try can be a file of the project. `attach` is refused then, because the program already runs outside the limits.

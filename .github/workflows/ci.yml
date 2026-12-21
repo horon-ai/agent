@@ -1681,7 +1681,7 @@ jobs:
           [ -n "$HORON_TEST_NATIVE_DEBUGGER" ] || unset HORON_TEST_NATIVE_DEBUGGER
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-dap \
-            --timeout 300 --min-passed 6 -- --test-threads=1 --nocapture
+            --timeout 300 --min-passed 7 -- --test-threads=1 --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 300 --min-passed 5 \
