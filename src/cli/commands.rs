@@ -1061,14 +1061,8 @@ pub(super) async fn wait_for_cold_cache_mcp_tools(registry: &crate::tool::Regist
     // still announced.
     let mut surface = registry.subscribe_mcp_surface();
     let registered = async {
-        while !cold_servers
-            .iter()
-            .all(|server| registry.has_mcp_tools_for_server(server))
-        {
-            if surface.changed().await.is_err() {
-                break;
-            }
-        }
+        let covered = |server: &String| registry.has_mcp_tools_for_server(server);
+        while !cold_servers.iter().all(covered) && surface.changed().await.is_ok() {}
     };
     if tokio::time::timeout(budget, registered).await.is_ok() {
         crate::logging::info("horon-agent run: cold-cache MCP server(s) registered tools; proceeding");

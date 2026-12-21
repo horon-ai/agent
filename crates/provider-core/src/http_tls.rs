@@ -15,8 +15,8 @@ pub fn with_platform_tls(builder: reqwest::ClientBuilder) -> reqwest::ClientBuil
 /// A plain HTTP endpoint (a local model server, a gateway on this machine)
 /// never checks a certificate, so nothing is loaded for it.
 pub fn prepare_for(base_url: &str) {
-    let scheme = base_url.trim_start().get(..8).unwrap_or_default();
-    if scheme.eq_ignore_ascii_case("https://") {
+    let scheme = base_url.trim_start().get(..8);
+    if scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://")) {
         horon_agent_platform::prepare_tls_roots();
     }
 }

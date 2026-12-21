@@ -31,8 +31,8 @@ use crossterm::execute;
 /// older kernels ends `CSI >` at the `>` and prints the rest. Neither can report
 /// a modified Enter, so leaving them alone costs nothing. A terminal without a
 /// name is treated the same way.
-fn accepts(term: Option<&str>) -> bool {
-    !matches!(term, None | Some("" | "dumb" | "linux"))
+fn accepts(term: Option<&std::ffi::OsStr>) -> bool {
+    term.is_some_and(|term| term != "" && term != "dumb" && term != "linux")
 }
 
 /// Whether the client pushed a flag set the terminal still holds.
@@ -43,7 +43,7 @@ static PUSHED: AtomicBool = AtomicBool::new(false);
 /// Writes the request and returns: nothing is read back, so the first frame
 /// never waits for the terminal.
 pub fn enable() -> std::io::Result<()> {
-    if PUSHED.load(Ordering::Acquire) || !accepts(std::env::var("TERM").ok().as_deref()) {
+    if PUSHED.load(Ordering::Acquire) || !accepts(std::env::var_os("TERM").as_deref()) {
         return Ok(());
     }
     let mut output = std::io::stdout();
