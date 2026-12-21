@@ -26,6 +26,7 @@ pub(super) fn replay_updates(
     let mut updates = Vec::new();
     let mut user_prompts = 0usize;
     let mut pending_a2ui: Vec<a2ui::PendingA2uiMessage> = Vec::new();
+    let mut todos = Vec::new();
     for (index, message) in messages.iter().enumerate() {
         match message.role.as_str() {
             "user" => {
@@ -73,6 +74,7 @@ pub(super) fn replay_updates(
                             message.is_error,
                             message.verdict,
                             options,
+                            &mut todos,
                         );
                     }
                 }
@@ -83,6 +85,7 @@ pub(super) fn replay_updates(
                     message.is_error,
                     message.verdict,
                     options,
+                    &mut todos,
                 ),
                 None => updates.push(agent_text(index, &message.content)),
             },
@@ -150,6 +153,7 @@ fn tool_updates(
     is_error: Option<bool>,
     verdict: Option<crate::tool::ToolVerdict>,
     options: &MapperOptions,
+    todos: &mut Vec<crate::todo::TodoItem>,
 ) {
     let failed = is_error == Some(true);
     let mut started = json!({
@@ -170,7 +174,7 @@ fn tool_updates(
     }
     updates.push(started);
     if call.name == "todo"
-        && let Some(entries) = crate::tool::todo_call_plan(&call.input, output)
+        && let Some(entries) = crate::tool::todo_call_plan(todos, &call.input, output)
     {
         updates.push(plan_update(&entries));
     }
