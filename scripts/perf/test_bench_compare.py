@@ -1014,7 +1014,7 @@ class ScenarioSummarizeTests(unittest.TestCase):
 
 class ScenarioSelectionTests(unittest.TestCase):
     def test_default_is_every_scenario(self) -> None:
-        every = ["oneshot", "oneshot_core", "oneshot_unsaved", "sessions", "skill", "mcp"]
+        every = ["oneshot", "oneshot_core", "oneshot_unsaved", "sessions", "skill", "mcp", "tool_rounds", "resume"]
         args = bench.parse_args([])
         self.assertEqual(args.scenarios, every)
         self.assertEqual(bench.parse_scenarios(args.scenarios), every)

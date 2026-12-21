@@ -164,9 +164,10 @@ class TerminalRun(unittest.TestCase):
         self.assertIn("no such model", run["screen"])
 
     def test_questions_are_answered_in_the_order_asked(self) -> None:
-        asked = "\x1b]11;?\x07text\x1b[?2026$p\x1b[6n"
+        asked = "\x1b]11;?\x07text\x1b[?2026$p\x1b]4;7;?\x07\x1b[6n"
         self.assertEqual(bench_terminal.replies(asked),
-                         "\x1b]11;rgb:1010/1010/1010\x1b\\\x1b[?2026;2$y\x1b[1;1R")
+                         "\x1b]11;rgb:1010/1010/1010\x1b\\\x1b[?2026;2$y"
+                         "\x1b]4;7;rgb:8080/8080/8080\x1b\\\x1b[1;1R")
 
 
 @unittest.skipIf(os.name == "nt", "the test opens a file of its own process")

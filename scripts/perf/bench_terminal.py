@@ -72,7 +72,8 @@ WINDOWS_REASON = "Windows has no pty to run a terminal client on"
 ESCAPE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[0-OQ-WYZ\\`-~]|[ -/]+[0-~])"
 )
-# What a client asks, and what a common terminal answers.
+# What a client asks, and what a common terminal answers. `{}` in an answer is
+# the number the question named.
 QUESTIONS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     (re.compile(question), answer) for question, answer in (
         (r"\x1b\[6n", "\x1b[1;1R"),
@@ -83,8 +84,8 @@ QUESTIONS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"\x1b\]10;\?(?:\x07|\x1b\\)", "\x1b]10;rgb:d0d0/d0d0/d0d0\x1b\\"),
         (r"\x1b\]11;\?(?:\x07|\x1b\\)", "\x1b]11;rgb:1010/1010/1010\x1b\\"),
         (r"\x1b\]12;\?(?:\x07|\x1b\\)", "\x1b]12;rgb:d0d0/d0d0/d0d0\x1b\\"),
-        (r"\x1b\]4;(\d+);\?(?:\x07|\x1b\\)", "\x1b]4;\\1;rgb:8080/8080/8080\x1b\\"),
-        (r"\x1b\[\?(\d+)\$p", "\x1b[?\\1;2$y"),
+        (r"\x1b\]4;(\d+);\?(?:\x07|\x1b\\)", "\x1b]4;{};rgb:8080/8080/8080\x1b\\"),
+        (r"\x1b\[\?(\d+)\$p", "\x1b[?{};2$y"),
         (r"\x1b\[14t", "\x1b[4;800;1200t"),
         (r"\x1b\[16t", "\x1b[6;20;10t"),
         (r"\x1b\[18t", f"\x1b[8;{ROWS};{COLUMNS}t"),
@@ -95,7 +96,7 @@ QUESTIONS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 
 def replies(text: str) -> str:
     """The terminal's answers to the questions in ``text``, in the order asked."""
-    found = [(match.start(), match.expand(answer))
+    found = [(match.start(), answer.replace("{}", "".join(match.groups())))
              for question, answer in QUESTIONS for match in question.finditer(text)]
     return "".join(answer for _start, answer in sorted(found))
 
