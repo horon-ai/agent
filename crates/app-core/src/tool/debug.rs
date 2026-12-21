@@ -141,7 +141,7 @@ impl Tool for DebugTool {
     }
 
     fn description(&self) -> &str {
-        "Run a program under lldb, gdb, debugpy or Delve: breakpoints, steps, variables, expressions."
+        "Run a program under a debugger: lldb, gdb, debugpy or Delve."
     }
 
     fn effects(&self) -> ToolEffects {
