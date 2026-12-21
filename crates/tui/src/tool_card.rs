@@ -628,7 +628,7 @@ mod tests {
             (call(ToolState::Running, "{}"), SPIN, "running"),
             (done, "✓", "1.5s"),
             (call(ToolState::Failed("boom".into()), "{}"), "✕", "failed"),
-            (call(ToolState::Waiting("id".into()), "{}"), "⏸", "needs approval"),
+            (call(ToolState::Waiting("id".into()), "{}"), "◷", "needs approval"),
             (
                 call(ToolState::Settled(Decision::Allowed, "id".into()), "{}"),
                 "•",
@@ -649,7 +649,7 @@ mod tests {
                 "⊘",
                 "not answered",
             ),
-            (call(ToolState::Failed(TURN_STOPPED.into()), "{}"), "⏹", "cancelled"),
+            (call(ToolState::Failed(TURN_STOPPED.into()), "{}"), "⊠", "cancelled"),
             (call(ToolState::Failed(TURN_ENDED.into()), "{}"), "⊖", "ended"),
         ];
         let mut seen = Vec::new();

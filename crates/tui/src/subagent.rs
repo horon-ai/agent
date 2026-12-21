@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(rows[1], aligned("  - alpha | running", "2.0s", 40));
         assert_eq!(rows[2], aligned("  = beta | cancelled", "1.0s", 40));
         let unicode = drawn(&panel, 4, 40, SymbolPreset::Unicode, start + Duration::from_secs(2));
-        assert!(unicode[2].starts_with("  ⏹ beta"), "{unicode:?}");
+        assert!(unicode[2].starts_with("  ⊠ beta"), "{unicode:?}");
     }
 
     #[test]
