@@ -682,6 +682,7 @@ impl Agent {
             let mut tool_calls: Vec<ToolCall> = Vec::new();
             let mut current_tool: Option<String> = None;
             let mut streaming_tools: HashMap<String, (ToolCall, String)> = HashMap::new();
+            let mut call_ids = super::call_ids::CallIds::default();
             let mut generated_image_contexts: Vec<Vec<ContentBlock>> = Vec::new();
             let mut usage_input: Option<u64> = None;
             let mut usage_output: Option<u64> = None;
@@ -800,11 +801,7 @@ impl Agent {
                     }
                 };
 
-                let input_tool_id = match &event {
-                    StreamEvent::ToolInputDeltaFor { id, .. } | StreamEvent::ToolUseEndFor { id } => Some(id.clone()),
-                    StreamEvent::ToolInputDelta(_) | StreamEvent::ToolUseEnd => current_tool.clone(),
-                    _ => None,
-                };
+                let (event, input_tool_id) = call_ids.enter(event, current_tool.as_ref(), &self.session);
                 match event {
                     StreamEvent::ThinkingStart => {
                         // Track start but don't print - wait for ThinkingDone
