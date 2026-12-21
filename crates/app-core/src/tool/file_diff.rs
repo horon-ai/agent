@@ -39,7 +39,9 @@ pub(super) fn unified_with_stats(old_path: &str, new_path: &str, old: &str, new:
 }
 
 /// The unified form of a comparison; `None` is a file whose content stayed the same.
-pub(super) fn render_unified(old_path: &str, new_path: &str, diff: Option<&TextDiff<'_, '_, '_, str>>) -> String {
+pub(super) fn render_unified<'a>(old_path: &str, new_path: &str, diff: Option<&TextDiff<'a, 'a, 'a, str>>) -> String {
+    use std::fmt::Write as _;
+
     // Quote control characters in headers, rather than letting a filename inject
     // extra diff lines. Ordinary paths (including spaces) remain unchanged.
     fn header(path: &str, prefix: &str) -> String {
@@ -70,13 +72,23 @@ pub(super) fn render_unified(old_path: &str, new_path: &str, diff: Option<&TextD
     }
     let old_header = header(old_path, "a");
     let new_header = header(new_path, "b");
+    let mut output = format!("--- {old_header}\n+++ {new_header}\n");
     let Some(diff) = diff else {
-        return format!("--- {old_header}\n+++ {new_header}\n");
+        return output;
     };
-    diff.unified_diff()
-        .context_radius(3)
-        .header(&old_header, &new_header)
-        .to_string()
+    // Rendered here because the crate's own `Display` borrows the comparison for
+    // as long as the compared texts live, and a caller still needs those.
+    for hunk in diff.unified_diff().context_radius(3).iter_hunks() {
+        // Writing to a String cannot fail.
+        let _infallible = writeln!(output, "{}", hunk.header());
+        for change in hunk.iter_changes() {
+            let _infallible = write!(output, "{}{}", change.tag(), change.value());
+            if change.missing_newline() {
+                output.push_str("\n\\ No newline at end of file\n");
+            }
+        }
+    }
+    output
 }
 
 /// Lines a diff adds and removes.
@@ -273,6 +285,16 @@ pub(super) fn attach(mut output: ToolOutput, diff: String) -> ToolOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_unified_diff_keeps_context_and_marks_a_missing_last_newline() {
+        let old = "1\n2\n3\n4\n5\n6";
+        let new = "1\n2\n3\n4\nfive\n6\n";
+        assert_eq!(
+            unified("a b.txt", "a b.txt", old, new),
+            "--- a/a b.txt\n+++ b/a b.txt\n@@ -2,5 +2,5 @@\n 2\n 3\n 4\n-5\n-6\n\\ No newline at end of file\n+five\n+6\n"
+        );
+    }
 
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
