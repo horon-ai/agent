@@ -62,6 +62,7 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |
 | `[features] pricing_refresh` | `false` | `true`; `HORON_AGENT_PRICING_REFRESH=1\|0` per process |
+| `[features] otel` | `false` | `true` sends OpenTelemetry traces; `HORON_AGENT_OTEL` per process ([telemetry](#opentelemetry-traces)) |
 | `[prewalk] enabled` | `false` | `true`, which needs `into` (a model id or `role:<name>`) |
 | `[storage] sync` | `full` (power-loss durable) | `fast` (crash durable); `HORON_AGENT_STORAGE_SYNC` per process |
 | `[server] idle_hibernation_secs` | `1800` (releases derived caches and any opt-in Python `eval` kernel) | `0` disables; `HORON_AGENT_IDLE_HIBERNATION_SECS` per process |
@@ -91,5 +92,21 @@ See [tools.md](tools.md) for tiers.
 | `HORON_AGENT_NO_AUTO_UPDATE` | Keeps the agent's own updater off (set by the npm launcher) |
 | `HORON_AGENT_RUN_AUTO_POKE=0` | `horon run` does not continue unfinished todos |
 | `HORON_AGENT_API_BIND`, `HORON_AGENT_API_INSECURE_BEHIND_PROXY` | TCP listener of `api-bridge` ([harness-api.md](harness-api.md)) |
+
+## OpenTelemetry traces
+
+`[features] otel = true` (or `HORON_AGENT_OTEL=1`) sends traces to an OpenTelemetry collector. One turn is one trace, with a span for each model call and each tool call; a subagent's turn sits under the turn that started it. Spans carry names, durations, token counts, the session and tool call ids, and the kind of a failure. They never carry prompts, answers, tool inputs or results, or error texts.
+
+The standard variables choose where they go. The server reads them when it starts.
+
+| Variable | Effect |
+| --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Collector address, default `http://localhost:4318`; `/v1/traces` is added |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | The full address instead |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `name=value,name=value`, URL-encoded, for keys |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Name (default `horon-agent`) and labels of this process |
+| `OTEL_EXPORTER_OTLP_TIMEOUT` | Milliseconds per request, default `10000` |
+
+Spans are sent over HTTP as JSON; gRPC is not supported, so name the collector's HTTP port. No spans arriving? The server log has an `OpenTelemetry:` line for each refused or dropped batch.
 
 Provider keys and profiles are covered in [providers.md](providers.md).

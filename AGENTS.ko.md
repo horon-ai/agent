@@ -118,6 +118,7 @@
 |`[prewalk] enabled`|`false`|`true`. 켜면 설정 검증을 통과하는 `into`(모델 ID 또는 `role:<name>`)가 필요하다|
 |`[storage] sync`|`full`|`fast`. `HORON_AGENT_STORAGE_SYNC`가 단일 프로세스에 대해 덮어쓰며, 알 수 없는 값은 경고 한 줄과 함께 `full`로 폴백한다|
 |`[features] pricing_refresh`|`false`|`true`. `HORON_AGENT_PRICING_REFRESH=1` 또는 `0`이 단일 프로세스에 대해 덮어쓴다|
+|`[features] otel`|`false`|`true`. `HORON_AGENT_OTEL=1` 또는 `0`이 단일 프로세스에 대해 덮어쓴다|
 |`[server] idle_hibernation_secs`|`1800`|`0`이면 정리를 끈다. `HORON_AGENT_IDLE_HIBERNATION_SECS`가 단일 프로세스에 대해 덮어쓴다|
 |`HORON_AGENT_HOSTING_MODE`|미설정(호스팅 아님)|`per-user-container`, `shared-worker`. 다른 값은 시작 오류|
 |`HORON_AGENT_TENANT_ID`|미설정|ASCII 소문자·숫자·하이픈 1∼63자(시작과 끝은 영문자나 숫자). 모든 호스티드 모드에서 필수이며 감사 라벨로만 쓴다|

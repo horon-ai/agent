@@ -252,6 +252,7 @@ fn log_agent_provider_stream_lifecycle(
     api_start: Instant,
     fields: Vec<(&str, String)>,
 ) {
+    crate::otel::model_phase(agent, phase, api_start.elapsed(), &fields);
     let mut owned = vec![
         ("phase".to_string(), phase.to_string()),
         ("provider".to_string(), agent.provider.name().to_string()),
