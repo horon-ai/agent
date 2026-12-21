@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+#[derive(Debug)]
 pub(crate) struct PendingFile {
     pub path: PathBuf,
     pub before: FileContent,
