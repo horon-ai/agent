@@ -162,17 +162,14 @@ impl Agent {
         if self.session.is_debug {
             return;
         }
-        let Some(mut route) =
+        let Some(route) =
             crate::model_usage::serving_route(self.provider.as_ref(), self.session.route_api_method.as_deref())
         else {
             return;
         };
-        match crate::model_usage::record_turn(turn_id, &route) {
-            Ok(usage) => {
-                route.usage = Some(usage);
-                Bus::global().publish(BusEvent::ModelUsageUpdated(route));
-            }
-            Err(error) => logging::warn(&format!("Could not record model turn usage: {error}")),
+        let published = |route| Bus::global().publish(BusEvent::ModelUsageUpdated(route));
+        if let Err(error) = crate::model_usage::record_turn(turn_id, route, published) {
+            logging::warn(&format!("Could not record model turn usage: {error}"));
         }
     }
 

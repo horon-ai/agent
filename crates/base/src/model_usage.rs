@@ -4,12 +4,22 @@
 //! many tool continuations but contributes at most once to each serving route.
 //! A dedicated delta event refreshes client caches without taking an Agent lock
 //! or rebuilding the full provider catalog after every response.
+//!
+//! The ledger is a statistic, not a record of the conversation: a reader treats
+//! a missing row as unknown usage. It is therefore written beside the turn by a
+//! short-lived worker, never in the turn's way, and SQLite confirms it to the
+//! disk when it folds the log into the database instead of after every row.
 use anyhow::Result;
 use horon_agent_provider_core::{ModelRoute, ModelRouteApiMethod, Provider, ResolvedCredential};
 use horon_agent_usage_types::ModelUsage;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, config::DbConfig, params};
 use serde::Deserialize;
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::Path,
+    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 type RouteKey = (String, String, String);
 
@@ -103,12 +113,51 @@ fn key(model: &str, provider: &str, api_method: &str) -> RouteKey {
     )
 }
 
+/// Pages of log SQLite collects before it folds them into the database.
+///
+/// The next open reads the whole log, so it stays small; one turn writes three
+/// or four pages, which puts one confirmed fold behind some thirty turns.
+const LOG_PAGES_PER_FOLD: i64 = 128;
+
+/// Open the ledger for writing.
+///
+/// `synchronous=NORMAL` in WAL mode keeps the database consistent through a
+/// power cut and can lose only the newest rows. Folding on close is off,
+/// because a process that records one turn and exits would otherwise confirm
+/// the log, the database and the folder for that one row.
 fn open(path: &Path, now: u64) -> Result<Connection> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(2))?;
+    db.pragma_update(None, "synchronous", "NORMAL")?;
+    db.pragma_update(None, "wal_autocheckpoint", LOG_PAGES_PER_FOLD)?;
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+    if !is_initialized(&db)? {
+        initialize(&db, now)?;
+    }
+    Ok(db)
+}
+
+/// Whether a previous open finished [`initialize`]: the index is the last
+/// object it creates and the tracking row the last thing it writes.
+fn is_initialized(db: &Connection) -> Result<bool> {
+    let index: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='turns_route')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !index {
+        return Ok(false);
+    }
+    let started: Option<u64> = db
+        .query_row("SELECT started FROM tracking WHERE id=1", [], |row| row.get(0))
+        .optional()?;
+    Ok(started.is_some())
+}
+
+fn initialize(db: &Connection, now: u64) -> Result<()> {
     db.execute_batch(
         "PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS tracking (id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL);
@@ -119,7 +168,7 @@ fn open(path: &Path, now: u64) -> Result<Connection> {
         CREATE INDEX IF NOT EXISTS turns_route ON turns(model, provider, api_method);",
     )?;
     db.execute("INSERT OR IGNORE INTO tracking(id, started) VALUES(1, ?1)", [now])?;
-    Ok(db)
+    Ok(())
 }
 
 fn path() -> Result<std::path::PathBuf> {
@@ -291,11 +340,124 @@ pub fn serving_route(provider: &dyn Provider, selected_method: Option<&str>) -> 
     (candidates.len() == 1).then(|| candidates.remove(0))
 }
 
+/// One response waiting to be written, and what to do with the new totals.
+struct Record {
+    path: std::path::PathBuf,
+    turn_id: String,
+    route: ModelRoute,
+    timestamp: u64,
+    recorded: Box<dyn FnOnce(ModelRoute) + Send>,
+}
+
+/// Responses the worker has not taken yet, and whether a worker is running.
+struct Pending {
+    records: VecDeque<Record>,
+    writing: bool,
+}
+
+static PENDING: Mutex<Pending> = Mutex::new(Pending {
+    records: VecDeque::new(),
+    writing: false,
+});
+static SETTLED: Condvar = Condvar::new();
+
+/// How long a closing session waits for its last rows; longer than the time a
+/// write waits for another process's lock.
+const SETTLE_LIMIT: Duration = Duration::from_secs(3);
+
+fn pending() -> MutexGuard<'static, Pending> {
+    PENDING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Record one persisted response within an agent turn. Repeated continuations
 /// update recency but do not increment count. All interfaces use this same hook.
-pub fn record_turn(turn_id: &str, route: &ModelRoute) -> Result<ModelUsage> {
-    let timestamp = now();
-    let mut usage = record_at(&open(&path()?, timestamp)?, turn_id, route, timestamp)?;
+///
+/// Returns at once: a worker writes the row and then calls `recorded` with the
+/// route and its new totals. A row that cannot be written is logged.
+pub fn record_turn(turn_id: &str, route: ModelRoute, recorded: impl FnOnce(ModelRoute) + Send + 'static) -> Result<()> {
+    let record = Record {
+        path: path()?,
+        turn_id: turn_id.to_owned(),
+        route,
+        timestamp: now(),
+        recorded: Box::new(recorded),
+    };
+    let mut pending = pending();
+    pending.records.push_back(record);
+    if !pending.writing {
+        std::thread::Builder::new()
+            .name("horon-agent-model-usage".to_string())
+            .spawn(write_pending)?;
+        pending.writing = true;
+    }
+    Ok(())
+}
+
+/// Wait until every recorded response is written, so a process that exits
+/// right after its turn does not leave the turn out of the ledger.
+pub fn settle() {
+    let pending = pending();
+    if !pending.writing {
+        return;
+    }
+    let (_pending, waited) = SETTLED
+        .wait_timeout_while(pending, SETTLE_LIMIT, |pending| pending.writing)
+        .unwrap_or_else(PoisonError::into_inner);
+    if waited.timed_out() {
+        crate::logging::warn("Model turn usage is still being written; the last turn may be missing from it");
+    }
+}
+
+/// Write queued records until none is left, then end the worker.
+fn write_pending() {
+    let mut ledger: Option<(std::path::PathBuf, Connection)> = None;
+    loop {
+        let record = {
+            let mut pending = pending();
+            match pending.records.pop_front() {
+                Some(record) => record,
+                None => {
+                    // Decided under the lock, so a record queued after this
+                    // starts a worker of its own.
+                    pending.writing = false;
+                    SETTLED.notify_all();
+                    return;
+                }
+            }
+        };
+        let Record {
+            path,
+            turn_id,
+            mut route,
+            timestamp,
+            recorded,
+        } = record;
+        match write_record(&mut ledger, path, &turn_id, &route, timestamp) {
+            Ok(usage) => {
+                route.usage = Some(usage);
+                recorded(route);
+            }
+            Err(error) => {
+                ledger = None;
+                crate::logging::warn(&format!("Could not record model turn usage: {error}"));
+            }
+        }
+    }
+}
+
+fn write_record(
+    ledger: &mut Option<(std::path::PathBuf, Connection)>,
+    path: std::path::PathBuf,
+    turn_id: &str,
+    route: &ModelRoute,
+    timestamp: u64,
+) -> Result<ModelUsage> {
+    let db = match ledger.take() {
+        Some((opened, db)) if opened == path => db,
+        _ => open(&path, timestamp)?,
+    };
+    let (_, db) = ledger.insert((path, db));
+    let mut usage = record_at(db, turn_id, route, timestamp)?;
     USAGE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     if let Some(selection) = legacy().get(&key(&route.model, &route.provider, &route.api_method)) {
         usage.selection_count = selection.selection_count;

@@ -413,6 +413,9 @@ TypeScript SDK exposes the same optional field, `usage`.
   "never used".
 
 The ledger is stored in `model-usage-v1.sqlite3` under `HORON_HOME` (usually `~/.horon`).
+A worker writes each row beside the turn, so recording never delays a request or a tool, and a closing session waits
+for its last rows. SQLite confirms rows to the disk in groups, when it folds its log into the database: a power cut
+can lose the newest rows of this statistic, never a message, and leaves the ledger readable.
 SQLite serializes concurrent writes. The primary key combines the persistent session/input turn ID with the route
 identity, so repeated tool continuations do not raise the count. Reads neither create nor modify the ledger. Runtime
 recording is used by both the streaming and blocking paths, which covers the desktop, the CLI, and swarm agents.
