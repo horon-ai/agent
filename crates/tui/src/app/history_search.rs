@@ -29,7 +29,7 @@ impl App {
             .history
             .drafts()
             .enumerate()
-            .map(|(position, draft)| draft_row(position, draft))
+            .map(|(position, draft)| draft_row(position, draft, &self.symbols))
             .collect();
         self.picker = Some(Picker::new(Kind::History, TITLE, rows, EMPTY));
     }
@@ -55,9 +55,9 @@ impl App {
 
 /// One row for a draft: the first line names it, the line count follows when it
 /// has more than one, and the whole draft is what the preview shows.
-fn draft_row(position: usize, draft: &str) -> Row {
+fn draft_row(position: usize, draft: &str, symbols: &crate::theme::Symbols) -> Row {
     // An attachment reads as its chip, as the editor draws it.
-    let draft = crate::anchor::labels(draft);
+    let draft = crate::anchor::labels_in(draft, symbols);
     // Split the way the editor counts lines, so a draft that ends with a
     // newline still says it has the empty line after it.
     let lines: Vec<&str> = draft.split('\n').collect();

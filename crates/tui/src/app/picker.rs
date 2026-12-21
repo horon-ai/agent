@@ -1005,9 +1005,9 @@ impl App {
 
     /// A list or attach request the harness refused.
     ///
-    /// The list goes with it: a picker waiting for rows that will never come
-    /// would swallow every key until the user found `esc`, so the error is
-    /// reported once and the screen is usable again. The client itself stays
+    /// A list still waiting for its rows stays open and shows the failure in
+    /// their place, where the reader is looking; `esc` closes it as usual, and
+    /// the error is also reported once as a warning. The client itself stays
     /// up, since a refused list says nothing about the session it is attached
     /// to. The pending-session flag goes too: a create that failed must not
     /// make the next successful attach claim it started a session.
@@ -1029,8 +1029,11 @@ impl App {
         // A status change that failed on the wire will never be answered, so
         // its marker must not keep the next key from being sent.
         self.todos.clear_edit();
-        if self.picker.as_ref().is_some_and(Picker::is_loading) {
-            self.picker = None;
+        // A list still waiting for its rows will never get them: it stays open
+        // and says why in place of the rows, where the reader is looking,
+        // instead of closing onto a warning the overlay hid. `esc` closes it.
+        if let Some(picker) = self.picker.as_mut().filter(|picker| picker.is_loading()) {
+            picker.fail(message);
         }
         self.warn(message);
     }

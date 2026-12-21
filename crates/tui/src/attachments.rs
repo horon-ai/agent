@@ -24,6 +24,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
+use crate::theme::{Symbols, Theme};
+
 /// Columns of image inside one thumbnail card, the inside of omp's 12×4 card.
 const THUMB_COLS: u32 = 12;
 /// Rows of image inside one thumbnail card; each row is two pixels.
@@ -45,8 +47,6 @@ const MAX_SIDE: u32 = 2000;
 const MAX_BYTES: usize = 3_500_000;
 /// Extensions a pasted path is read as an image for.
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg"];
-/// The colour of a skill block, drawn where its address sits in the draft.
-pub(crate) const SKILL_COLOR: Color = Color::Rgb(198, 120, 221);
 
 /// Why an image could not be attached, phrased for the warning line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,13 +167,15 @@ fn scaled_side(side: u32, fit: f64, cap: u32) -> u32 {
     }
 }
 
-/// A drawn band, with the anchors in order and the width it was drawn for.
-type DrawnBand = (Vec<char>, u16, Vec<Line<'static>>);
+/// The band a frame drew, with what it was drawn from: the anchors in order,
+/// the width, the glyph preset and the theme the chips are coloured by.
+type DrawnBand = (Vec<char>, u16, Symbols, Box<Theme>, Vec<Line<'static>>);
 
 #[derive(Debug, Default)]
 struct RenderCache {
-    /// The band last drawn, with the anchors in order and the width it was
-    /// drawn for: a keystroke that leaves both alone draws it again unchanged.
+    /// The band last drawn, with the anchors in order and the width and glyphs
+    /// it was drawn for: a keystroke that leaves all three alone draws it again
+    /// unchanged.
     band: std::cell::RefCell<Option<DrawnBand>>,
 }
 
@@ -354,13 +356,21 @@ impl Attachments {
 
     /// The attachment band: a blank row, then one card per attachment of the
     /// draft in the order the draft holds them, as many as fit `width`.
-    pub fn band_lines(&self, numbers: &crate::anchor::Numbers, width: u16) -> Vec<Line<'static>> {
+    pub fn band_lines(
+        &self,
+        numbers: &crate::anchor::Numbers,
+        width: u16,
+        symbols: Symbols,
+        theme: &Theme,
+    ) -> Vec<Line<'static>> {
         if self.band_rows(numbers, width) == 0 {
             return Vec::new();
         }
-        if let Some((order, cached_width, lines)) = self.cache.band.borrow().as_ref()
+        if let Some((order, cached_width, cached_symbols, cached_theme, lines)) = self.cache.band.borrow().as_ref()
             && order.as_slice() == numbers.order()
             && *cached_width == width
+            && *cached_symbols == symbols
+            && **cached_theme == *theme
         {
             return lines.clone();
         }
@@ -371,7 +381,7 @@ impl Attachments {
             if drawn == fits {
                 break;
             }
-            let Some(card) = self.card(numbers, *anchor) else {
+            let Some(card) = self.card(numbers, *anchor, &symbols, theme) else {
                 continue;
             };
             for (row, spans) in rows[1..].iter_mut().zip(card) {
@@ -383,16 +393,29 @@ impl Attachments {
             drawn += 1;
         }
         let built: Vec<Line<'static>> = rows.into_iter().map(Line::from).collect();
-        *self.cache.band.borrow_mut() = Some((numbers.order().to_vec(), width, built.clone()));
+        *self.cache.band.borrow_mut() = Some((
+            numbers.order().to_vec(),
+            width,
+            symbols,
+            Box::new(theme.clone()),
+            built.clone(),
+        ));
         built
     }
 
     /// The six rows of one attachment's card, when the store holds it.
-    fn card(&self, numbers: &crate::anchor::Numbers, anchor: char) -> Option<Vec<Vec<Span<'static>>>> {
+    fn card(
+        &self,
+        numbers: &crate::anchor::Numbers,
+        anchor: char,
+        symbols: &Symbols,
+        theme: &Theme,
+    ) -> Option<Vec<Vec<Span<'static>>>> {
         let (kind, number) = numbers.number(anchor)?;
         let (_, id) = crate::anchor::decode(anchor)?;
-        let edge = Style::default().fg(crate::anchor::color(kind, number));
-        let side = Span::styled("│", edge);
+        let edge = Style::default().fg(crate::anchor::color_in(kind, number, theme));
+        let border = symbols.border;
+        let side = Span::styled(border.vertical, edge);
         let (interior, caption) = match kind {
             crate::anchor::Kind::Image => {
                 let image = self.store.get(&id)?;
@@ -404,7 +427,12 @@ impl Attachments {
             }
         };
         let mut rows = Vec::with_capacity(THUMB_ROWS as usize + 2);
-        rows.push(rule("╭", "╮", &crate::anchor::label(kind, number), edge));
+        rows.push(rule(
+            [border.top_left, border.top_right],
+            border.horizontal,
+            &crate::anchor::label_in(kind, number, symbols),
+            edge,
+        ));
         for row in interior {
             let mut spans = Vec::with_capacity(row.len() + 2);
             spans.push(side.clone());
@@ -412,7 +440,12 @@ impl Attachments {
             spans.push(side.clone());
             rows.push(spans);
         }
-        rows.push(rule("╰", "╯", &caption, edge));
+        rows.push(rule(
+            [border.bottom_left, border.bottom_right],
+            border.horizontal,
+            &caption,
+            edge,
+        ));
         Some(rows)
     }
 }
@@ -580,20 +613,19 @@ fn is_image_file(path: &Path) -> bool {
         && path.is_file()
 }
 
-/// Static horizontal rule characters, as many as a card's inside is wide.
-const CARD_RULE_BAR: &str = "────────────";
-
-/// A card's top or bottom border with `label` in its middle.
-fn rule(open: &'static str, close: &'static str, label: &str, edge: Style) -> Vec<Span<'static>> {
+/// A card's top or bottom border with `label` in its middle: `corners` are the
+/// open and the close, `line` the glyph between them.
+fn rule(corners: [&'static str; 2], line: &str, label: &str, edge: Style) -> Vec<Span<'static>> {
+    let [open, close] = corners;
     let inner = CARD_WIDTH - 2;
     let label_cells = label.width() + 2;
     let fill = inner.saturating_sub(label_cells);
     let before = fill / 2;
     let after = fill - before;
     vec![
-        Span::styled(format!("{open}{}", &CARD_RULE_BAR[..before * '─'.len_utf8()]), edge),
+        Span::styled(format!("{open}{}", line.repeat(before)), edge),
         Span::styled(format!(" {label} "), edge.add_modifier(Modifier::BOLD)),
-        Span::styled(format!("{}{close}", &CARD_RULE_BAR[..after * '─'.len_utf8()]), edge),
+        Span::styled(format!("{}{close}", line.repeat(after)), edge),
     ]
 }
 

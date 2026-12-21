@@ -169,6 +169,13 @@ impl Transcript {
         self.turn = Some(Turn::new(Instant::now()));
     }
 
+    /// Start measuring a turn that began `ago`: the offline gallery replays a
+    /// turn in an instant, and its footer should still read a turn's time.
+    pub(crate) fn begin_turn_ago(&mut self, ago: std::time::Duration) {
+        let now = Instant::now();
+        self.turn = Some(Turn::new(now.checked_sub(ago).unwrap_or(now)));
+    }
+
     /// Add one live event to the turn being measured.
     pub fn measure_turn(&mut self, event: &ApiEvent) {
         let Some(turn) = self.turn.as_mut() else {

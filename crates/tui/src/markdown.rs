@@ -22,16 +22,15 @@
 //! drawn as the characters they are, never swallowed and never carried into the
 //! next item, and no input may panic here.
 
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::look;
+use crate::syntax::{Highlighter, Lang};
 use crate::theme::{Symbols, Theme};
 use crate::visual_blocks::{self, Ink};
 use crate::wrap::{self, Indented};
-
-/// Columns a code block's lines are indented by, so the block reads as one.
-const CODE_INDENT: usize = 2;
 
 /// How deep emphasis may nest before the rest of the line is drawn plainly.
 ///
@@ -57,32 +56,68 @@ struct Palette {
     text: Style,
     /// Text between backticks.
     code: Style,
-    /// A heading's text.
-    heading: Style,
-    /// A list marker, a quote bar, or a rule.
-    marker: Style,
+    /// A first-level heading's text; the rule row under it is `dim`.
+    h1: Style,
+    /// A second-level heading's text.
+    h2: Style,
+    /// A third-level and deeper heading's text.
+    h3: Style,
+    /// A link's text.
+    link: Style,
+    /// The address after a link whose text differs from it.
+    url: Style,
     /// The bullet before an unordered list item.
-    bullet: &'static str,
-    /// The bar before a block quote.
-    quote: &'static str,
-    /// The mark a horizontal rule is drawn with.
-    rule: &'static str,
+    bullet: Style,
+    /// The number before an ordered list item.
+    number: Style,
+    /// A task whose box is ticked.
+    check_on: Style,
+    /// A task whose box is empty.
+    check_off: Style,
+    /// A fence's language row and anything else that is only a label.
+    muted: Style,
+    /// A quote bar, a rule, a code block's rail: decorative lines.
+    dim: Style,
+    /// The text of a block quote.
+    quote: Style,
+    /// The base style of a code block's text, under the syntax colours.
+    block: Style,
+    /// The thin rail and raised face every row of a code block sits between.
+    block_sides: wrap::Sides,
+    /// The glyphs the marks are drawn with.
+    symbols: Symbols,
 }
 
 impl Palette {
     /// The palette a theme and a glyph set give.
     fn new(theme: &Theme, symbols: Symbols) -> Self {
-        let text = Style::default().fg(theme.transcript.assistant_text);
+        let heading = Style::default().fg(theme.surface.heading).add_modifier(Modifier::BOLD);
+        let dim = Style::default().fg(theme.surface.dim);
+        let face = theme
+            .depth
+            .has_backgrounds()
+            .then_some(theme.surface.surface_raised)
+            .filter(|color| *color != Color::Reset);
         Self {
-            text,
-            // The theme's existing colours only: a new token would reject every
-            // theme file already written.
-            code: Style::default().fg(theme.transcript.tool_done),
-            heading: Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD),
-            marker: Style::default().fg(theme.core.muted),
-            bullet: symbols.bullet,
-            quote: symbols.quote,
-            rule: symbols.rule,
+            text: Style::default().fg(theme.transcript.assistant_text),
+            code: Style::default().fg(theme.surface.code),
+            h1: heading,
+            h2: heading,
+            h3: Style::default().fg(theme.core.text).add_modifier(Modifier::BOLD),
+            link: Style::default()
+                .fg(theme.surface.link)
+                .add_modifier(Modifier::UNDERLINED),
+            url: Style::default().fg(theme.core.muted),
+            bullet: Style::default().fg(theme.core.accent),
+            number: Style::default().fg(theme.core.muted),
+            check_on: Style::default().fg(theme.core.success),
+            check_off: Style::default().fg(theme.core.muted),
+            muted: Style::default().fg(theme.core.muted),
+            dim,
+            quote: Style::default().fg(theme.core.muted).add_modifier(Modifier::ITALIC),
+            block: Style::default().fg(theme.transcript.assistant_text),
+            block_sides: look::thin_rail_sides(&symbols, dim, face),
+            symbols,
         }
     }
 }
@@ -118,8 +153,32 @@ impl Default for Options {
 /// rather than carrying its own fixed length, and a diagram wider than it stays
 /// as the source the model wrote.
 pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, options: Options) -> Vec<Indented> {
+    render_settling(text, theme, symbols, width, options).lines
+}
+
+/// What [`render_settling`] drew, and how much of it no later text can change.
+pub(crate) struct Rendered {
+    /// Every line of the text.
+    pub(crate) lines: Vec<Indented>,
+    /// Bytes at the start of the text, ending after a line break, such that the
+    /// lines they made are the first [`Self::settled_lines`] of `lines` however
+    /// much text follows: rendering `text[settled_bytes..]` alone draws the
+    /// rest. Zero while the first block is still open.
+    pub(crate) settled_bytes: usize,
+    /// How many of `lines` those bytes made.
+    pub(crate) settled_lines: usize,
+}
+
+/// [`render`], also naming the part of the text a longer text cannot redraw.
+///
+/// The renderer reads one line at a time and carries only an open fence and the
+/// buffered rows of a table, so once a line has left both empty the lines before
+/// it are final: nothing after it is read against them. A streaming answer keeps
+/// that part and renders only what came after it.
+pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width: u16, options: Options) -> Rendered {
     let palette = Palette::new(theme, symbols);
     let mut rows: Vec<Indented> = Vec::new();
+    let mut settled = (0usize, 0usize);
     let mut fence: Option<Fence<'_>> = None;
     let mut table_buf: Vec<(usize, &str)> = Vec::new();
     let tctx = TableCtx {
@@ -131,6 +190,11 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
     };
     let mut lines = text.lines().peekable();
     while let Some(raw) = lines.next() {
+        // Everything before this line is read, and a line follows a break. With
+        // no fence open and no table buffered nothing before it is read again.
+        if fence.is_none() && table_buf.is_empty() {
+            settled = (raw.as_ptr().addr() - text.as_ptr().addr(), rows.len());
+        }
         // An opening fence that is the last line of a message with no newline
         // after it may still be growing, so nothing is drawn for it yet: a
         // half-received ` ```ru ` must not flash a label that then changes.
@@ -138,16 +202,19 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
         let line = raw.trim_end();
         if let Some(open) = fence.take() {
             match open {
-                Fence::Code(marker) => {
+                Fence::Code {
+                    marker,
+                    mut highlighter,
+                } => {
                     if !closes_fence(line, marker) {
                         // Inside a fence the text is code as typed, marks and all.
-                        rows.push(code_line(line, &palette));
-                        fence = Some(Fence::Code(marker));
+                        rows.push(code_line(line, &mut highlighter, theme, &palette));
+                        fence = Some(Fence::Code { marker, highlighter });
                     }
                 }
                 Fence::Diagram(mut diagram) => {
                     if closes_fence(line, diagram.marker) {
-                        rows.extend(diagram_rows(diagram, &palette, width, options));
+                        rows.extend(diagram_rows(diagram, theme, &palette, width, options));
                     } else {
                         diagram.body.push(line);
                         fence = Some(Fence::Diagram(diagram));
@@ -190,7 +257,10 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
                     }));
                 }
                 tag => {
-                    fence = Some(Fence::Code(opened));
+                    fence = Some(Fence::Code {
+                        marker: opened,
+                        highlighter: Highlighter::new(Lang::from_info(info)),
+                    });
                     if complete && let Some(label) = tag {
                         rows.push(fence_label(label, &palette));
                     }
@@ -198,9 +268,17 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
             }
             continue;
         }
-        if let Some(text) = heading(body) {
+        if let Some((level, text)) = heading(body) {
             flush_table(&mut table_buf, true, &tctx, &mut rows);
-            rows.push(with_indent(indent, inline(text, palette.heading, &palette, 0)));
+            let style = match level {
+                1 => palette.h1,
+                2 => palette.h2,
+                _ => palette.h3,
+            };
+            rows.push(with_indent(indent, inline(text, style, &palette, 0)));
+            if level == 1 {
+                rows.push(rule(&palette, width));
+            }
             continue;
         }
         if is_rule(body) {
@@ -226,6 +304,11 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
         // Syntax the renderer does not claim stays as typed.
         rows.push(with_indent(indent, inline(body, palette.text, &palette, 0)));
     }
+    // Every line before the last was read to its break; the last one is whole
+    // only when the text ends with one, and a half-received line may still grow.
+    if fence.is_none() && table_buf.is_empty() && text.ends_with('\n') {
+        settled = (text.len(), rows.len());
+    }
     if !table_buf.is_empty() {
         let settled = !options.streaming || ends_with_blank_line(text);
         flush_table(&mut table_buf, settled, &tctx, &mut rows);
@@ -233,11 +316,15 @@ pub(crate) fn render(text: &str, theme: &Theme, symbols: Symbols, width: u16, op
     // A visual fence that never closed is still growing, so its body is drawn
     // as the source it was rather than as a block that could still change.
     match fence {
-        Some(Fence::Diagram(diagram)) => rows.extend(fence_source(DIAGRAM_TAG, diagram, &palette)),
-        Some(Fence::Chart(chart)) => rows.extend(fence_source(CHART_TAG, chart, &palette)),
+        Some(Fence::Diagram(diagram)) => rows.extend(fence_source(DIAGRAM_TAG, diagram, theme, &palette)),
+        Some(Fence::Chart(chart)) => rows.extend(fence_source(CHART_TAG, chart, theme, &palette)),
         _ => {}
     }
-    rows
+    Rendered {
+        lines: rows,
+        settled_bytes: settled.0,
+        settled_lines: settled.1,
+    }
 }
 
 /// The info-string word that opens a diagram fence.
@@ -248,8 +335,12 @@ const CHART_TAG: &str = "chart";
 
 /// One open fence, as the lines after it are collected.
 enum Fence<'a> {
-    /// A fenced code block, drawn as typed.
-    Code(&'static str),
+    /// A fenced code block, drawn as typed and coloured by its language.
+    Code {
+        marker: &'static str,
+        /// The lexer, which carries an open block comment from row to row.
+        highlighter: Highlighter,
+    },
     /// A diagram fence, held until its closing fence names the whole body.
     Diagram(Diagram<'a>),
     /// A chart fence, held until its closing fence names the whole body.
@@ -267,20 +358,20 @@ struct Diagram<'a> {
 }
 
 /// The rows of a diagram fence, drawn as a flow or as the source it was.
-fn diagram_rows(diagram: Diagram<'_>, palette: &Palette, width: u16, options: Options) -> Vec<Indented> {
+fn diagram_rows(diagram: Diagram<'_>, theme: &Theme, palette: &Palette, width: u16, options: Options) -> Vec<Indented> {
     if options.visual_blocks
         && let Some(rows) = visual_blocks::flow(
             &diagram.body,
             width,
             Ink {
-                node: palette.heading,
-                arrow: palette.marker,
+                node: palette.h2,
+                arrow: palette.muted,
             },
         )
     {
         return rows;
     }
-    fence_source(DIAGRAM_TAG, diagram, palette)
+    fence_source(DIAGRAM_TAG, diagram, theme, palette)
 }
 
 /// The rows of a chart fence, drawn as a chart or as the source it was.
@@ -298,20 +389,23 @@ fn chart_rows(
     {
         return rows;
     }
-    fence_source(CHART_TAG, chart, palette)
+    fence_source(CHART_TAG, chart, theme, palette)
 }
 
 /// The rows of a visual fence that falls back to code.
 ///
 /// The label row and the indented body are exactly what a fenced code block
 /// draws, so a malformed or oversized block loses none of its text.
-fn fence_source(tag: &str, block: Diagram<'_>, palette: &Palette) -> Vec<Indented> {
+fn fence_source(tag: &str, block: Diagram<'_>, theme: &Theme, palette: &Palette) -> Vec<Indented> {
     let mut rows = Vec::with_capacity(block.body.len() + 1);
     if block.label {
         rows.push(fence_label(tag, palette));
     }
+    // The body of a visual fence that fell back is source, not a language the
+    // lexer has a table for.
+    let mut highlighter = Highlighter::new(Lang::Other);
     for line in block.body {
-        rows.push(code_line(line, palette));
+        rows.push(code_line(line, &mut highlighter, theme, palette));
     }
     rows
 }
@@ -395,9 +489,8 @@ fn fence_info(line: &str) -> Option<(&'static str, &str)> {
 /// A fence with no info string draws nothing in its place: an empty row would
 /// separate the block from the text around it for no reason.
 fn fence_label(label: &str, palette: &Palette) -> Indented {
-    let mut spans = vec![wrap::padding(CODE_INDENT)];
-    spans.push(Span::styled(label.to_string(), palette.marker));
-    Indented::new(Line::from(spans), CODE_INDENT)
+    let spans = vec![Span::styled(label.to_string(), palette.muted)];
+    Indented::boxed(Line::from(spans), 0, palette.block_sides)
 }
 
 /// Whether this line ends a block opened with `marker`.
@@ -411,8 +504,8 @@ fn closes_fence(line: &str, marker: &str) -> bool {
     trimmed.chars().count() >= marker.len() && trimmed.chars().all(|found| found == character)
 }
 
-/// The text of a heading line, without its marks.
-fn heading(line: &str) -> Option<&str> {
+/// The level and text of a heading line, without its marks.
+fn heading(line: &str) -> Option<(usize, &str)> {
     let hashes = line.chars().take_while(|found| *found == '#').count();
     if hashes == 0 || hashes > 6 {
         return None;
@@ -420,7 +513,7 @@ fn heading(line: &str) -> Option<&str> {
     let rest = line.get(hashes..)?;
     // `#tag` is a word, not a heading: Markdown wants the space.
     let text = rest.strip_prefix(' ')?;
-    Some(text.trim_end())
+    Some((hashes, text.trim_end()))
 }
 
 /// Whether the line is a thematic break rather than text.
@@ -462,6 +555,8 @@ fn quote(line: &str) -> Option<(usize, &str)> {
 enum Marker {
     /// An unordered item, drawn with the glyph set's bullet.
     Bullet,
+    /// A task item, drawn with the glyph set's ticked or empty box.
+    Task(bool),
     /// An ordered item, drawn with its own number and delimiter.
     Number(String),
 }
@@ -479,17 +574,36 @@ fn list_marker(line: &str) -> Option<(Marker, &str)> {
     }
     for bullet in ['-', '*', '+'] {
         if let Some(text) = line.strip_prefix(bullet).and_then(|after| after.strip_prefix(' ')) {
+            if let Some((checked, task)) = task(text) {
+                return Some((Marker::Task(checked), task));
+            }
             return Some((Marker::Bullet, text));
         }
     }
     None
 }
 
-/// One row of a code block: indented, tabs expanded, marks left alone.
-fn code_line(line: &str, palette: &Palette) -> Indented {
-    let mut spans = vec![wrap::padding(CODE_INDENT)];
-    spans.push(Span::styled(expand_tabs(line), palette.code));
-    Indented::new(Line::from(spans), CODE_INDENT)
+/// Whether an unordered item's text opens with a box (`[ ]`, `[x]`), and the
+/// text after it.
+fn task(text: &str) -> Option<(bool, &str)> {
+    let rest = text.strip_prefix('[')?;
+    let mark = rest.chars().next()?;
+    let after = rest.get(mark.len_utf8()..)?.strip_prefix("] ")?;
+    match mark {
+        ' ' => Some((false, after)),
+        'x' | 'X' => Some((true, after)),
+        _ => None,
+    }
+}
+
+/// One row of a code block: tabs expanded, coloured by the language, marks in
+/// the text left alone, on the block's rail and raised face.
+fn code_line(line: &str, highlighter: &mut Highlighter, theme: &Theme, palette: &Palette) -> Indented {
+    let mut spans = highlighter.line(&expand_tabs(line), theme, palette.block);
+    if spans.is_empty() {
+        spans.push(Span::styled(String::new(), palette.block));
+    }
+    Indented::boxed(Line::from(spans), 0, palette.block_sides)
 }
 
 /// Replace each tab with the spaces that keep the next character on its stop.
@@ -519,21 +633,23 @@ fn expand_tabs(line: &str) -> String {
 /// A horizontal rule, drawn across the pane.
 fn rule(palette: &Palette, width: u16) -> Indented {
     let columns = usize::from(width).max(1);
-    let glyph = UnicodeWidthStr::width(palette.rule).max(1);
+    let glyph = UnicodeWidthStr::width(palette.symbols.rule).max(1);
     Indented::plain(Line::from(Span::styled(
-        palette.rule.repeat(columns / glyph),
-        palette.marker,
+        palette.symbols.rule.repeat(columns / glyph),
+        palette.dim,
     )))
 }
 
-/// One row of a block quote, with a bar per level of nesting.
+/// One row of a block quote, with a thin bar per level of nesting.
 fn quote_line(depth: usize, text: &str, palette: &Palette) -> Indented {
-    let mut spans: Vec<Span<'static>> = Vec::new();
+    let bar = format!("{} ", palette.symbols.rail_thin);
+    let bar_width = UnicodeWidthStr::width(bar.as_str());
+    let mut spans: Vec<Span<'static>> = Vec::with_capacity(depth + 2);
     for _ in 0..depth {
-        spans.push(Span::styled(format!("{} ", palette.quote), palette.marker));
+        spans.push(Span::styled(bar.clone(), palette.dim));
     }
-    spans.extend(inline(text, palette.text, palette, 0));
-    Indented::new(Line::from(spans), depth * 2)
+    spans.extend(inline(text, palette.quote, palette, 0));
+    Indented::new(Line::from(spans), depth * bar_width)
 }
 
 /// One row of a list item, aligned under its own text and nested by its indent.
@@ -543,29 +659,21 @@ fn quote_line(depth: usize, text: &str, palette: &Palette) -> Indented {
 /// item a sub-list belongs to. Wrapped rows hang under the item's text, not under
 /// its marker, and the nesting gives way before the text does at a narrow width.
 fn list_line(marker: Marker, text: &str, indent: usize, width: u16, palette: &Palette) -> Indented {
-    let mark = match marker {
-        Marker::Bullet => format!("{} ", palette.bullet),
-        Marker::Number(number) => format!("{number} "),
+    let (mark, mark_style) = match marker {
+        Marker::Bullet => (format!("{} ", palette.symbols.bullet), palette.bullet),
+        Marker::Number(number) => (format!("{number} "), palette.number),
+        Marker::Task(true) => (format!("{} ", palette.symbols.check_on), palette.check_on),
+        Marker::Task(false) => (format!("{} ", palette.symbols.check_off), palette.check_off),
     };
     let mark_width = UnicodeWidthStr::width(mark.as_str());
     let room = usize::from(width).saturating_sub(mark_width + MIN_TEXT_COLUMNS);
     let depth = (indent / NEST_COLUMNS).min(MAX_NEST).min(room / NEST_COLUMNS);
     let pad = depth * NEST_COLUMNS;
-    let lead = if pad == 0 {
-        mark
-    } else {
-        const LIST_PAD: &str = "            ";
-        let mut out = String::with_capacity(pad + mark.len());
-        let mut remaining = pad;
-        while remaining > 0 {
-            let chunk = remaining.min(LIST_PAD.len());
-            out.push_str(&LIST_PAD[..chunk]);
-            remaining -= chunk;
-        }
-        out.push_str(&mark);
-        out
-    };
-    let mut spans = vec![Span::styled(lead, palette.marker)];
+    let mut spans = Vec::with_capacity(4);
+    if pad > 0 {
+        spans.push(wrap::padding(pad));
+    }
+    spans.push(Span::styled(mark, mark_style));
     spans.extend(inline(text, palette.text, palette, 0));
     Indented::new(Line::from(spans), pad + mark_width)
 }
@@ -591,7 +699,7 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
     if depth > MAX_NESTING {
         return vec![Span::styled(text.to_string(), style)];
     }
-    if !text.bytes().any(|b| matches!(b, b'*' | b'_' | b'`')) {
+    if !text.bytes().any(|b| matches!(b, b'*' | b'_' | b'`' | b'~' | b'[')) {
         return if text.is_empty() {
             Vec::new()
         } else {
@@ -603,6 +711,17 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
     let mut rest = text;
     let mut previous: Option<char> = None;
     while let Some(character) = rest.chars().next() {
+        if let Some((label, url, taken)) = link(rest) {
+            push_plain(&mut spans, &mut plain, style);
+            spans.extend(inline(label, style.patch(palette.link), palette, depth + 1));
+            // The address follows its text unless the text already is it.
+            if url != label {
+                spans.push(Span::styled(format!(" ({url})"), palette.url));
+            }
+            rest = &rest[taken..];
+            previous = Some(')');
+            continue;
+        }
         if let Some((marker, inner)) = emphasis(rest, previous, style, palette) {
             let body = &rest[marker.len()..];
             match body.find(marker) {
@@ -627,7 +746,7 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
         let run_len = character.len_utf8()
             + after_first
                 .bytes()
-                .position(|b| matches!(b, b'*' | b'_' | b'`'))
+                .position(|b| matches!(b, b'*' | b'_' | b'`' | b'~' | b'['))
                 .unwrap_or(after_first.len());
         let chunk = &rest[..run_len];
         plain.push_str(chunk);
@@ -649,6 +768,8 @@ fn emphasis(rest: &str, previous: Option<char>, style: Style, palette: &Palette)
     let italic = style.add_modifier(Modifier::ITALIC);
     if rest.starts_with("**") {
         Some(("**", bold))
+    } else if rest.starts_with("~~") {
+        Some(("~~", style.add_modifier(Modifier::CROSSED_OUT)))
     } else if rest.starts_with("__") {
         Some(("__", bold))
     } else if rest.starts_with('`') {
@@ -662,10 +783,346 @@ fn emphasis(rest: &str, previous: Option<char>, style: Style, palette: &Palette)
     }
 }
 
+/// The text, address and byte length of the `[text](address)` link `rest`
+/// starts with.
+///
+/// A title after the address (`[a](b "c")`) is dropped; a label that holds
+/// another bracket is not a link.
+fn link(rest: &str) -> Option<(&str, &str, usize)> {
+    let inner = rest.strip_prefix('[')?;
+    let close = inner.find(']')?;
+    let label = &inner[..close];
+    if label.is_empty() || label.contains('[') {
+        return None;
+    }
+    let after = inner.get(close + 1..)?.strip_prefix('(')?;
+    let end = after.find(')')?;
+    let url = after[..end].split_whitespace().next()?;
+    Some((label, url, 1 + close + 2 + end + 1))
+}
+
 /// Move the gathered plain text into the spans under its style.
 fn push_plain(spans: &mut Vec<Span<'static>>, plain: &mut String, style: Style) {
     if plain.is_empty() {
         return;
     }
     spans.push(Span::styled(std::mem::take(plain), style));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::SymbolPreset;
+    use crate::theme::depth::{self, ColorDepth};
+
+    fn rows_of(text: &str, width: u16, preset: SymbolPreset, color: ColorDepth, streaming: bool) -> Vec<Line<'static>> {
+        let theme = depth::adapt(&Theme::default(), color);
+        let options = Options {
+            streaming,
+            ..Options::default()
+        };
+        wrap::wrap_rows(render(text, &theme, preset.symbols(), width, options), width)
+    }
+
+    fn unicode(text: &str, width: u16) -> Vec<Line<'static>> {
+        rows_of(text, width, SymbolPreset::Unicode, ColorDepth::TrueColor, false)
+    }
+
+    fn plain(line: &Line<'_>) -> String {
+        line.spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
+    fn span_with<'a>(line: &'a Line<'static>, content: &str) -> &'a Span<'static> {
+        line.spans
+            .iter()
+            .find(|span| span.content.trim() == content)
+            .unwrap_or_else(|| panic!("no span {content:?} in {:?}", plain(line)))
+    }
+
+    #[test]
+    fn text_split_where_the_lines_settle_draws_the_same_as_the_text_whole() {
+        let sample = "# Title\r\n\r\nwords with `code`\n- one\n- two\n\n| a | b |\n| - | - |\n| 1 | 2 |\nafter the table\n\n\
+            ```rust\nfn main() {\n\n}\n```\n```diagram\nA --> B\n```\n```chart\nbar\n```\n> quote\n---\n한글 문장\ntail";
+        let theme = Theme::default();
+        let symbols = SymbolPreset::Unicode.symbols();
+        let options = Options {
+            streaming: true,
+            ..Options::default()
+        };
+        let mut settled_somewhere = false;
+        for end in (0..=sample.len()).filter(|end| sample.is_char_boundary(*end)) {
+            let text = &sample[..end];
+            let whole = render_settling(text, &theme, symbols, 40, options);
+            let (head, tail) = text.split_at(whole.settled_bytes);
+            let mut halves = render(head, &theme, symbols, 40, options);
+            assert_eq!(halves.len(), whole.settled_lines, "after {text:?}");
+            halves.extend(render(tail, &theme, symbols, 40, options));
+            assert_eq!(halves, whole.lines, "after {text:?}");
+            assert_eq!(
+                whole.lines,
+                render(text, &theme, symbols, 40, options),
+                "after {text:?}"
+            );
+            assert!(head.is_empty() || head.ends_with('\n'), "after {text:?}");
+            settled_somewhere |= whole.settled_bytes > 0;
+        }
+        assert!(settled_somewhere);
+    }
+
+    #[test]
+    fn a_code_block_has_a_language_row_a_rail_on_every_row_and_coloured_keywords() {
+        let theme = Theme::default();
+        let rows = unicode("```rust\nfn main() {}\n```\n", 40);
+        assert_eq!(rows.len(), 2, "{:?}", rows.iter().map(plain).collect::<Vec<_>>());
+        assert_eq!(plain(&rows[0]).trim_end(), "▏ rust");
+        assert!(plain(&rows[1]).starts_with("▏ fn main() {}"), "{:?}", plain(&rows[1]));
+        for row in &rows {
+            assert_eq!(wrap::drawn_width(&plain(row)), 40);
+            let rail = &row.spans[0];
+            assert_eq!(rail.content, "▏");
+            assert_eq!(rail.style.fg, Some(theme.surface.dim));
+            assert!(
+                row.spans
+                    .iter()
+                    .all(|span| span.style.bg == Some(theme.surface.surface_raised)),
+                "every cell of the row sits on the raised face"
+            );
+        }
+        assert_eq!(span_with(&rows[0], "rust").style.fg, Some(theme.core.muted));
+        assert_eq!(span_with(&rows[1], "fn").style.fg, Some(theme.surface.syntax_keyword));
+    }
+
+    #[test]
+    fn a_code_block_without_backgrounds_keeps_its_rail_and_drops_the_face() {
+        let rows = rows_of(
+            "```rust\nlet x = 1;\n```\n",
+            30,
+            SymbolPreset::Unicode,
+            ColorDepth::None,
+            false,
+        );
+        assert_eq!(rows.len(), 2);
+        for row in &rows {
+            assert!(plain(row).starts_with('▏'));
+            assert!(
+                row.spans
+                    .iter()
+                    .all(|span| span.style.bg.is_none() || span.style.bg == Some(Color::Reset))
+            );
+        }
+    }
+
+    #[test]
+    fn a_fence_that_has_not_closed_yet_draws_what_has_arrived_as_code() {
+        let rows = rows_of(
+            "```rust\nlet x = 1;\nlet y",
+            30,
+            SymbolPreset::Unicode,
+            ColorDepth::TrueColor,
+            true,
+        );
+        let text: Vec<String> = rows.iter().map(|row| plain(row).trim_end().to_string()).collect();
+        assert_eq!(text, vec!["▏ rust", "▏ let x = 1;", "▏ let y"]);
+
+        // An opening line that is still being typed has no language row yet.
+        let opening = rows_of("```ru", 30, SymbolPreset::Unicode, ColorDepth::TrueColor, true);
+        assert!(
+            opening.is_empty(),
+            "{:?}",
+            opening.iter().map(plain).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_long_code_line_wraps_and_every_row_keeps_the_rail() {
+        let rows = unicode("```\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n```\n", 16);
+        assert!(rows.len() >= 3, "{:?}", rows.iter().map(plain).collect::<Vec<_>>());
+        for row in &rows {
+            assert!(plain(row).starts_with("▏ "), "{:?}", plain(row));
+            assert_eq!(wrap::drawn_width(&plain(row)), 16);
+        }
+    }
+
+    #[test]
+    fn the_ascii_preset_draws_a_code_block_and_a_list_with_ascii_only() {
+        let source = "# T\n\n- a\n- [ ] b\n- [x] c\n\n> q\n\n```rust\nfn x() {}\n```\n\n---\n";
+        let rows = rows_of(source, 30, SymbolPreset::Ascii, ColorDepth::None, false);
+        for row in &rows {
+            assert!(plain(row).is_ascii(), "{:?}", plain(row));
+        }
+        let text: Vec<String> = rows.iter().map(|row| plain(row).trim_end().to_string()).collect();
+        assert!(text.contains(&"* a".to_string()), "{text:?}");
+        assert!(text.contains(&"[ ] b".to_string()), "{text:?}");
+        assert!(text.contains(&"[x] c".to_string()), "{text:?}");
+        assert!(text.contains(&"| q".to_string()), "{text:?}");
+        assert!(text.contains(&"| rust".to_string()), "{text:?}");
+    }
+
+    #[test]
+    fn a_first_level_heading_gets_a_rule_and_the_others_do_not() {
+        let theme = Theme::default();
+        let rows = unicode("# Title\n## Sub\n### Third\n", 20);
+        let text: Vec<String> = rows.iter().map(plain).collect();
+        assert_eq!(text[0].trim_end(), "Title");
+        assert_eq!(text[1], "─".repeat(20));
+        assert_eq!(text[2].trim_end(), "Sub");
+        assert_eq!(text[3].trim_end(), "Third");
+        assert_eq!(text.len(), 4);
+        assert_eq!(rows[1].spans[0].style.fg, Some(theme.surface.dim));
+        let h1 = span_with(&rows[0], "Title").style;
+        assert_eq!(h1.fg, Some(theme.surface.heading));
+        assert!(h1.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(span_with(&rows[2], "Sub").style.fg, Some(theme.surface.heading));
+        let h3 = span_with(&rows[3], "Third").style;
+        assert_eq!(h3.fg, Some(theme.core.text));
+        assert!(h3.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn bullets_numbers_and_tasks_are_drawn_with_the_preset_glyphs_and_roles() {
+        let theme = Theme::default();
+        let rows = unicode("- one\n1. two\n- [ ] three\n- [x] four\n", 30);
+        let text: Vec<String> = rows.iter().map(|row| plain(row).trim_end().to_string()).collect();
+        assert_eq!(text, vec!["• one", "1. two", "☐ three", "☑ four"]);
+        assert_eq!(rows[0].spans[0].style.fg, Some(theme.core.accent));
+        assert_eq!(rows[1].spans[0].style.fg, Some(theme.core.muted));
+        assert_eq!(rows[3].spans[0].style.fg, Some(theme.core.success));
+    }
+
+    #[test]
+    fn a_wrapped_list_item_hangs_under_its_text() {
+        let rows = unicode("- alpha beta gamma delta epsilon\n", 16);
+        assert!(rows.len() >= 2);
+        assert!(plain(&rows[1]).starts_with("  "), "{:?}", plain(&rows[1]));
+        assert!(!plain(&rows[1]).starts_with("• "));
+    }
+
+    #[test]
+    fn inline_marks_become_styles_and_links_show_their_address() {
+        let theme = Theme::default();
+        let rows = unicode(
+            "use `cargo` and **bold** and ~~gone~~ and [site](https://e.com/x) ok\n",
+            80,
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            plain(&rows[0]).trim_end(),
+            "use cargo and bold and gone and site (https://e.com/x) ok"
+        );
+        assert_eq!(span_with(&rows[0], "cargo").style.fg, Some(theme.surface.code));
+        assert!(span_with(&rows[0], "bold").style.add_modifier.contains(Modifier::BOLD));
+        assert!(
+            span_with(&rows[0], "gone")
+                .style
+                .add_modifier
+                .contains(Modifier::CROSSED_OUT)
+        );
+        let link = span_with(&rows[0], "site").style;
+        assert_eq!(link.fg, Some(theme.surface.link));
+        assert!(link.add_modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(
+            span_with(&rows[0], "(https://e.com/x)").style.fg,
+            Some(theme.core.muted)
+        );
+    }
+
+    #[test]
+    fn a_link_whose_text_is_its_address_shows_it_once() {
+        let rows = unicode("[https://e.com](https://e.com)\n", 60);
+        assert_eq!(plain(&rows[0]).trim_end(), "https://e.com");
+    }
+
+    #[test]
+    fn half_a_link_or_a_stray_mark_stays_as_typed() {
+        for source in ["[a](b", "[](x)", "[a] (b)", "~", "~~", "a ~~b", "[[a]](b)"] {
+            let rows = unicode(&format!("{source}\n"), 40);
+            assert_eq!(plain(&rows[0]).trim_end(), source, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn a_quote_gets_a_thin_dim_bar_and_italic_muted_text() {
+        let theme = Theme::default();
+        let rows = unicode("> said so\n", 30);
+        assert_eq!(plain(&rows[0]).trim_end(), "▏ said so");
+        assert_eq!(rows[0].spans[0].style.fg, Some(theme.surface.dim));
+        let text = span_with(&rows[0], "said so").style;
+        assert_eq!(text.fg, Some(theme.core.muted));
+        assert!(text.add_modifier.contains(Modifier::ITALIC));
+    }
+
+    #[test]
+    fn a_horizontal_rule_spans_the_pane_in_the_dim_colour() {
+        let theme = Theme::default();
+        let rows = unicode("---\n", 25);
+        assert_eq!(plain(&rows[0]), "─".repeat(25));
+        assert_eq!(rows[0].spans[0].style.fg, Some(theme.surface.dim));
+    }
+
+    #[test]
+    fn a_table_draws_with_the_preset_border_and_ascii_has_only_ascii_structure() {
+        let source = "| name | qty |\n|------|-----|\n| apple | 3 |\n| pear | 12 |\n\n";
+        let unicode_rows = unicode(source, 40);
+        let top = plain(&unicode_rows[0]);
+        assert!(
+            top.starts_with('╭') && top.contains('┬') && top.trim_end().ends_with('╮'),
+            "{top:?}"
+        );
+        assert!(
+            plain(&unicode_rows[1]).starts_with("│ name"),
+            "{:?}",
+            plain(&unicode_rows[1])
+        );
+        assert!(plain(&unicode_rows[2]).starts_with('├'));
+        assert!(
+            unicode_rows
+                .iter()
+                .any(|row| plain(row).starts_with('╰') && plain(row).contains('┴'))
+        );
+
+        let ascii = rows_of(source, 40, SymbolPreset::Ascii, ColorDepth::None, false);
+        for row in &ascii {
+            assert!(plain(row).is_ascii(), "{:?}", plain(row));
+        }
+        assert_eq!(plain(&ascii[0]).trim_end(), "+-------+-----+");
+        assert_eq!(plain(&ascii[1]).trim_end(), "| name  | qty |");
+        assert_eq!(plain(&ascii[2]).trim_end(), "+-------+-----+");
+        assert_eq!(plain(&ascii[3]).trim_end(), "| apple | 3   |");
+    }
+
+    #[test]
+    fn a_table_wider_than_the_pane_cuts_cells_with_the_ellipsis_and_never_overflows() {
+        let source = "| description | owner |\n|---|---|\n| a very long description of the task | somebody |\n\n";
+        let theme = Theme::default();
+        let rows = unicode(source, 24);
+        assert!(
+            rows.iter().any(|row| plain(row).contains('…')),
+            "{:?}",
+            rows.iter().map(plain).collect::<Vec<_>>()
+        );
+        for row in &rows {
+            assert!(wrap::drawn_width(&plain(row)) <= 24, "{:?}", plain(row));
+        }
+        let header = span_with(&rows[1], "descript…").style;
+        assert_eq!(header.fg, Some(theme.surface.heading));
+        assert!(header.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(rows[0].spans[0].style.fg, Some(theme.surface.dim));
+
+        let ascii = rows_of(source, 24, SymbolPreset::Ascii, ColorDepth::None, false);
+        assert!(ascii.iter().any(|row| plain(row).contains("...")));
+        assert!(ascii.iter().all(|row| plain(row).is_ascii()));
+    }
+
+    #[test]
+    fn a_table_that_is_still_streaming_is_drawn_as_text_without_panicking() {
+        let rows = rows_of(
+            "| a | b |\n|---|---|\n| 1 |",
+            30,
+            SymbolPreset::Unicode,
+            ColorDepth::TrueColor,
+            true,
+        );
+        assert_eq!(rows.len(), 3);
+        assert_eq!(plain(&rows[2]).trim_end(), "| 1 |");
+    }
 }

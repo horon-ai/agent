@@ -1,15 +1,19 @@
+use std::borrow::Cow;
+
 use horon_agent_sdk::todo::TodoItem;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::theme::Theme;
+use crate::i18n::{self, UiKey};
+use crate::look;
+use crate::theme::{Symbols, Theme};
 
 /// The most items the panel draws under its heading.
 const MAX_ITEMS: usize = 8;
 /// Cells of the progress bar in the heading.
 const BAR_CELLS: usize = 12;
-const FILLED_BAR: &str = "━━━━━━━━━━━━";
-const EMPTY_BAR: &str = "────────────";
+/// Columns a row keeps before its glyph.
+const ROW_INDENT: &str = "  ";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct TodoPanel {
@@ -134,13 +138,18 @@ impl TodoPanel {
         (self.rows.len() as u16 + 1).min(available)
     }
 
-    pub(crate) fn lines_in<'a>(
+    /// The panel's rows for a pane `width` columns wide: the counts sit against
+    /// the right edge and a row longer than the pane ends in the ellipsis.
+    pub(crate) fn lines_sized<'a>(
         &'a self,
         height: u16,
+        width: u16,
         theme: &'a Theme,
+        symbols: Symbols,
+        spin: &'static str,
         lang: horon_agent_tool_types::Language,
     ) -> impl Iterator<Item = Line<'a>> {
-        use crate::i18n::{self, UiKey};
+        let width = usize::from(width);
         let shown = usize::from(height.saturating_sub(1));
         // A panel shorter than the list gives up its finished rows first, in
         // stored order, so the open work stays on screen.
@@ -157,62 +166,63 @@ impl TodoPanel {
             kept.push(row);
         }
         let hidden = self.items.len().saturating_sub(kept.len());
-        let filled = (self.completed * BAR_CELLS).checked_div(self.total).unwrap_or(0);
-        let filled_bytes = filled * '━'.len_utf8();
-        let empty_bytes = (BAR_CELLS - filled) * '─'.len_utf8();
-        let mut heading = Vec::with_capacity(5);
-        heading.push(Span::styled(
-            format!("{}  ", i18n::ui(lang, UiKey::TodosHeading)),
+        let muted = Style::default().fg(theme.core.muted);
+        let mut left = Vec::with_capacity(4);
+        left.push(Span::styled(
+            i18n::ui(lang, UiKey::TodosHeading),
             Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD),
         ));
-        heading.push(Span::styled(
-            &FILLED_BAR[..filled_bytes],
-            Style::default().fg(theme.core.success),
+        left.push(Span::raw("  "));
+        left.extend(look::progress_bar(
+            self.completed,
+            self.total,
+            BAR_CELLS,
+            &symbols,
+            Style::default().fg(theme.core.accent),
+            Style::default().fg(theme.surface.dim),
         ));
-        heading.push(Span::styled(
-            &EMPTY_BAR[..empty_bytes],
-            Style::default().fg(theme.core.border),
-        ));
-        heading.push(Span::styled(
-            format!(
-                " {}/{} {}",
-                self.completed,
-                self.total,
-                i18n::ui(lang, UiKey::TodosComplete)
-            ),
-            Style::default().fg(theme.core.muted),
-        ));
+        let mut counts = format!(
+            "{}/{} {}",
+            self.completed,
+            self.total,
+            i18n::ui(lang, UiKey::TodosComplete)
+        );
         if hidden > 0 {
-            heading.push(Span::styled(
-                format!(" · {hidden} {}", i18n::ui(lang, UiKey::TodosMore)),
-                Style::default().fg(theme.core.muted),
+            counts.push_str(&format!(
+                " {} {hidden} {}",
+                symbols.separator,
+                i18n::ui(lang, UiKey::TodosMore)
             ));
         }
-        let heading = (height > 0 && !self.rows.is_empty()).then_some(Line::from(heading));
+        let heading = look::split_row(
+            left,
+            vec![Span::styled(counts, muted)],
+            width,
+            Style::default(),
+            symbols.ellipsis,
+        );
+        let heading = (height > 0 && !self.rows.is_empty()).then_some(heading);
         heading.into_iter().chain(kept.into_iter().map(move |row| {
             let text = Style::default().fg(theme.core.text);
-            let struck = Style::default()
-                .fg(theme.core.muted)
-                .add_modifier(Modifier::CROSSED_OUT);
-            let (prefix, glyph_style, text_style) = match row.status.as_str() {
-                "completed" => ("  ✓ ", Style::default().fg(theme.core.success), struck),
-                "cancelled" => ("  ✕ ", Style::default().fg(theme.core.muted), struck),
+            let struck = muted.add_modifier(Modifier::CROSSED_OUT);
+            let (glyph, glyph_style, text_style) = match row.status.as_str() {
+                "completed" => (symbols.tool_done, Style::default().fg(theme.core.success), struck),
+                "cancelled" => (symbols.todo_cancelled, muted, struck),
                 "in_progress" => (
-                    "  ◐ ",
+                    spin,
                     Style::default().fg(theme.core.accent),
-                    text.fg(theme.core.accent).add_modifier(Modifier::BOLD),
+                    text.add_modifier(Modifier::BOLD),
                 ),
-                "blocked" => (
-                    "  ⊘ ",
-                    Style::default().fg(theme.core.warning),
-                    text.fg(theme.core.warning),
-                ),
-                _ => ("  ○ ", Style::default().fg(theme.core.muted), text),
+                "blocked" => (symbols.todo_blocked, Style::default().fg(theme.core.warning), text),
+                _ => (symbols.todo_pending, muted, text),
             };
-            Line::from(vec![
-                Span::styled(prefix, glyph_style),
-                Span::styled(row.text.as_str(), text_style),
-            ])
+            let lead = format!("{ROW_INDENT}{glyph} ");
+            let body: Cow<'a, str> = look::truncate_text(
+                &row.text,
+                width.saturating_sub(look::spans_width(&[Span::raw(lead.as_str())])),
+                symbols.ellipsis,
+            );
+            Line::from(vec![Span::styled(lead, glyph_style), Span::styled(body, text_style)])
         }))
     }
 
@@ -262,4 +272,95 @@ impl TodoPanel {
 
 fn append_text(out: &mut String, value: &str) {
     out.extend(value.chars().take(512).map(|ch| if ch.is_control() { ' ' } else { ch }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::SymbolPreset;
+    use horon_agent_tool_types::Language;
+
+    fn item(status: &str, content: &str) -> TodoItem {
+        TodoItem {
+            content: content.to_string(),
+            status: status.to_string(),
+            id: content.to_string(),
+            ..TodoItem::default()
+        }
+    }
+
+    fn five_states() -> TodoPanel {
+        TodoPanel::from_snapshot(
+            &[
+                item("completed", "wrote"),
+                item("in_progress", "testing"),
+                item("pending", "shipping"),
+                item("cancelled", "dropped"),
+                item("blocked", "waiting"),
+            ],
+            None,
+        )
+    }
+
+    fn drawn(panel: &TodoPanel, height: u16, width: u16, preset: SymbolPreset) -> Vec<String> {
+        let theme = Theme::default();
+        let symbols = preset.symbols();
+        panel
+            .lines_sized(height, width, &theme, symbols, symbols.spinner[0], Language::En)
+            .map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn each_of_the_five_states_has_its_own_glyph_and_text_in_unicode_and_ascii() {
+        let panel = five_states();
+        let unicode = drawn(&panel, 6, 40, SymbolPreset::Unicode);
+        assert_eq!(unicode[1].trim_end(), "  ✓ wrote");
+        assert_eq!(unicode[2].trim_end(), "  ⠋ testing");
+        assert_eq!(unicode[3].trim_end(), "  ○ shipping");
+        assert_eq!(unicode[4].trim_end(), "  ⊘ dropped");
+        assert_eq!(unicode[5].trim_end(), "  ▲ waiting");
+        let ascii = drawn(&panel, 6, 40, SymbolPreset::Ascii);
+        assert_eq!(ascii[1].trim_end(), "  + wrote");
+        assert_eq!(ascii[2].trim_end(), "  - testing");
+        assert_eq!(ascii[3].trim_end(), "  o shipping");
+        assert_eq!(ascii[4].trim_end(), "  - dropped");
+        assert_eq!(ascii[5].trim_end(), "  ! waiting");
+    }
+
+    #[test]
+    fn the_header_keeps_its_exact_count_text_against_the_right_edge() {
+        let rows = drawn(&five_states(), 6, 40, SymbolPreset::Unicode);
+        assert_eq!(rows[0], format!("Todos  ━━━─────────{}1/4 complete", " ".repeat(9)));
+        let narrow = drawn(&five_states(), 6, 20, SymbolPreset::Unicode);
+        assert_eq!(narrow[0].trim_end(), "Todos  ━━━─────────");
+    }
+
+    #[test]
+    fn a_panel_two_rows_tall_draws_the_header_and_the_open_work_first() {
+        let rows = drawn(&five_states(), 2, 50, SymbolPreset::Unicode);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].ends_with("1/4 complete · 4 more"), "{rows:?}");
+        assert_eq!(rows[1].trim_end(), "  ⠋ testing");
+        let header_only = drawn(&five_states(), 1, 40, SymbolPreset::Unicode);
+        assert_eq!(header_only.len(), 1);
+    }
+
+    #[test]
+    fn a_list_longer_than_the_panel_says_how_many_items_it_leaves_out() {
+        let items: Vec<TodoItem> = (0..11).map(|n| item("pending", &format!("step {n}"))).collect();
+        let panel = TodoPanel::from_snapshot(&items, None);
+        let rows = drawn(&panel, 9, 60, SymbolPreset::Unicode);
+        assert_eq!(rows.len(), 9);
+        assert!(rows[0].ends_with("0/11 complete · 3 more"), "{rows:?}");
+    }
+
+    #[test]
+    fn a_long_row_ends_in_the_ellipsis_and_never_passes_the_pane() {
+        let panel = TodoPanel::from_snapshot(&[item("pending", "한글로 아주 긴 할 일 항목의 이름입니다")], None);
+        let rows = drawn(&panel, 2, 16, SymbolPreset::Unicode);
+        assert_eq!(rows[1], "  ○ 한글로 아주…");
+        let ascii = drawn(&panel, 2, 16, SymbolPreset::Ascii);
+        assert!(ascii[1].ends_with("..."), "{ascii:?}");
+    }
 }

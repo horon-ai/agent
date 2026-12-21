@@ -119,6 +119,9 @@ pub struct Input {
     drawn: Option<Drawn>,
     /// The numbers the draft's attachment anchors are drawn with.
     numbers: crate::anchor::Numbers,
+    /// The glyph preset the draft's chips are drawn in, which decides the
+    /// cells each one is measured as.
+    symbols: crate::theme::Symbols,
 }
 
 /// Two drafts are equal when they hold the same text with the cursor in the
@@ -144,6 +147,7 @@ impl Default for Input {
             slash_sync: Cell::new(None),
             drawn: None,
             numbers: crate::anchor::Numbers::default(),
+            symbols: crate::theme::Symbols::default(),
         }
     }
 }
@@ -217,6 +221,18 @@ impl Input {
     /// cards are drawn with.
     pub fn numbers(&self) -> &crate::anchor::Numbers {
         &self.numbers
+    }
+
+    /// Measure chips in the glyph preset the screen draws them in.
+    ///
+    /// A chip's width depends on the preset (`📷 #1` against `[img] #1`), so
+    /// a change drops the measured line: a click after it lands on the
+    /// character drawn under it.
+    pub fn set_symbols(&mut self, symbols: crate::theme::Symbols) {
+        if self.symbols != symbols {
+            self.symbols = symbols;
+            self.boundaries.borrow_mut().chars.clear();
+        }
     }
 
     /// Whether nothing has been typed.
@@ -422,7 +438,7 @@ impl Input {
         let mut cells = 0usize;
         for (byte, grapheme) in text.grapheme_indices(true) {
             characters += grapheme.chars().count();
-            cells += input.numbers.cluster_cells(grapheme);
+            cells += input.numbers.cluster_cells_in(grapheme, &input.symbols);
             boundaries.chars.push(characters);
             boundaries.bytes.push(byte + grapheme.len());
             boundaries.cells.push(cells);

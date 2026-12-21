@@ -6,10 +6,12 @@
 //! spellings) stay untranslated across every language.
 
 pub mod help_catalog;
+pub mod screen_catalog;
 pub mod settings_catalog;
 pub mod ui_catalog;
 
 pub use horon_agent_tool_types::{Language, LanguageSetting};
+pub use screen_catalog::ScreenKey;
 pub use ui_catalog::UiKey;
 
 use horon_agent_tool_types::i18n::resolve_with_fallback;
@@ -20,6 +22,12 @@ use crate::settings::{Provenance, layers::FileLayerKind};
 /// Look up a UI string in `lang`, falling back to `Language::En` when missing.
 pub fn ui(lang: Language, key: UiKey) -> &'static str {
     resolve_with_fallback(lang, |candidate| ui_catalog::lookup(candidate, key))
+}
+
+/// Look up a string of the redesigned screen in `lang`, falling back to
+/// `Language::En` when missing.
+pub fn screen(lang: Language, key: ScreenKey) -> &'static str {
+    resolve_with_fallback(lang, |candidate| screen_catalog::lookup(candidate, key))
 }
 
 /// Format the display value for the `language` setting row in `/settings`.

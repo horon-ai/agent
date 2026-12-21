@@ -435,6 +435,11 @@ pub enum Incoming {
     },
     /// The connection ended; the string says why.
     Closed(String),
+    /// After a [`Incoming::Closed`], the bridge is dialling the server again.
+    Reconnecting,
+    /// The bridge gave up reconnecting; the string says why. The client stays
+    /// disconnected.
+    ReconnectFailed(String),
     /// The connection came back after a [`Incoming::Closed`]: the server
     /// restarted during a manual reload and the
     /// bridge attached to the same session again. It carries the session as it

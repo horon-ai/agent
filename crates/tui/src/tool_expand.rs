@@ -75,6 +75,9 @@ pub(crate) struct ExpandState {
     /// Whether finished calls are hidden, as `transcript.show_tool_activity`
     /// says. A call in progress or waiting for approval is always drawn.
     hide_activity: bool,
+    /// Whether previews are off, as a `transcript.tool_output_lines` of 0 says.
+    /// A finished call without a preview then may well have printed something.
+    previews_off: bool,
 }
 
 impl Default for ExpandState {
@@ -86,6 +89,7 @@ impl Default for ExpandState {
             // result is the one being read.
             follow: true,
             hide_activity: false,
+            previews_off: false,
         }
     }
 }
@@ -218,6 +222,11 @@ impl ExpandState {
         !self.hide_activity
     }
 
+    /// Say whether finished calls keep a preview of their output at all.
+    pub(crate) fn set_previews(&mut self, on: bool) {
+        self.previews_off = !on;
+    }
+
     /// Drop the kept text of one call whose line stopped drawing its output.
     ///
     /// A line the gate parks or decides shows neither the preview nor the whole
@@ -250,28 +259,25 @@ impl ExpandState {
     /// What the line of `call_id` draws beyond the preview.
     ///
     /// The key is named only on the selected call, which is the one the key
-    /// expands, and only while that call is not already open: a marker on a call
-    /// the press would not touch is a promise the press does not keep. The
-    /// marker is also what shows which call scrolling has selected.
+    /// acts on: a marker on a call the press would not touch is a promise the
+    /// press does not keep. On a shut call it expands, on an open one it folds
+    /// the call again. The marker is also what shows which call scrolling has
+    /// selected.
     fn retained(&self, call_id: &str, key: Option<Key>) -> Retained<'_> {
+        let previews_off = self.previews_off;
         let Some(kept) = self.kept.iter().find(|kept| kept.call_id == call_id) else {
-            return Retained::default();
-        };
-        let selected = self.selected.as_deref() == Some(call_id);
-        if kept.expanded {
             return Retained {
-                key: None,
-                text: Some(kept.text.as_str()),
-                kept: true,
-                selected,
+                previews_off,
                 ..Retained::default()
             };
-        }
+        };
+        let selected = self.selected.as_deref() == Some(call_id);
         Retained {
             key: if selected { key } else { None },
-            text: None,
+            text: kept.expanded.then_some(kept.text.as_str()),
             kept: true,
             selected,
+            previews_off,
             ..Retained::default()
         }
     }
@@ -331,5 +337,42 @@ impl<'a> Frame<'a> {
     /// or answer.
     pub(crate) fn hides_finished(&self) -> bool {
         !self.kept.shows_activity()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key() -> Key {
+        Key::parse("ctrl+o").unwrap()
+    }
+
+    #[test]
+    fn an_open_call_names_the_key_that_folds_it() {
+        let mut state = ExpandState::default();
+        state.record("c1", "a\nb\nc\n");
+        let shut = state.retained("c1", Some(key()));
+        assert_eq!((shut.key, shut.text), (Some(key()), None));
+        assert!(state.toggle());
+        let open = state.retained("c1", Some(key()));
+        assert_eq!((open.key, open.text), (Some(key()), Some("a\nb\nc\n")));
+    }
+
+    #[test]
+    fn only_the_selected_call_names_the_key() {
+        let mut state = ExpandState::default();
+        state.record("c1", "one\n");
+        state.record("c2", "two\n");
+        assert_eq!(state.retained("c1", Some(key())).key, None);
+        assert_eq!(state.retained("c2", Some(key())).key, Some(key()));
+    }
+
+    #[test]
+    fn turned_off_previews_reach_calls_that_kept_nothing() {
+        let mut state = ExpandState::default();
+        assert!(!state.retained("none", None).previews_off);
+        state.set_previews(false);
+        assert!(state.retained("none", None).previews_off);
     }
 }

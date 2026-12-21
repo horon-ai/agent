@@ -132,6 +132,24 @@ fn submit_sends_and_quit_leaves() {
     assert_eq!(app.on_key(key(crossterm::event::KeyCode::Enter)), Some(Action::Quit));
 }
 
+/// `esc` on the "no matching commands" row closes the row; the running turn
+/// behind it is not interrupted.
+#[test]
+fn esc_on_an_empty_command_list_closes_it_without_stopping_the_turn() {
+    let mut app = app_with(None);
+    app.pending_turn = true;
+    for character in "/zzzz".chars() {
+        app.on_key(key(crossterm::event::KeyCode::Char(character)));
+    }
+    let screen = draw_to_string(&mut app);
+    assert!(screen.contains("no matching commands"), "{screen}");
+    assert_eq!(app.on_key(key(crossterm::event::KeyCode::Esc)), None);
+    assert!(app.pending_turn);
+    let screen = draw_to_string(&mut app);
+    assert!(!screen.contains("no matching commands"), "{screen}");
+    assert_eq!(app.input.text(), "/zzzz");
+}
+
 #[test]
 fn ctrl_c_cancels_a_turn_and_ctrl_d_leaves_once_it_stops() {
     let mut app = app_with(None);
@@ -162,4 +180,115 @@ fn ctrl_c_cancels_a_turn_and_ctrl_d_leaves_once_it_stops() {
 
 fn key(code: crossterm::event::KeyCode) -> crossterm::event::KeyEvent {
     crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE)
+}
+
+/// Copying a range of the conversation keeps what the cards say and drops the
+/// rails that mark them: a user message and a code block paste as text.
+#[test]
+fn copied_conversation_text_leaves_the_rails_behind() {
+    use crate::selection::{Point, Selection};
+    let mut app = app_with(None);
+    app.transcript.push_user("copy this line");
+    app.transcript
+        .push_assistant("```rust\nfn main() {\n    println!(\"hi\");\n}\n```".to_string());
+    let screen = draw_to_string(&mut app);
+    assert!(screen.contains(app.symbols.rail), "{screen}");
+    let mut selection = Selection::start(Point {
+        column: 0,
+        distance: 12,
+    });
+    selection.extend(
+        Point {
+            column: 200,
+            distance: 0,
+        },
+        None,
+    );
+    selection.finish();
+    app.selection = Some(selection);
+    assert!(app.copy_mouse_selection());
+    let copied = app.take_copy().expect("a copy request").text;
+    assert!(copied.contains("copy this line"), "{copied:?}");
+    assert!(copied.contains("    println!(\"hi\");"), "{copied:?}");
+    for rail in [app.symbols.rail, app.symbols.rail_thin] {
+        assert!(!copied.contains(rail), "{rail:?} in {copied:?}");
+    }
+    assert!(copied.lines().any(|line| line == "copy this line"), "{copied:?}");
+}
+
+/// In the ascii preset the rail and a table's border are both `|`: copying
+/// still drops the rail of a message and of a code block whose line ends in a
+/// pipe, and keeps the left border of a table.
+#[test]
+fn copied_ascii_text_keeps_a_tables_left_border() {
+    use crate::selection::{Point, Selection};
+    let mut app = app_with(None);
+    app.symbols = crate::theme::SymbolPreset::Ascii.symbols();
+    app.transcript.push_user("copy this line");
+    app.transcript.push_assistant(
+        "| name | value |\n| --- | --- |\n| alpha | 1 |\n\n```sh\nhead -n 5 |\n  grep x\n```".to_string(),
+    );
+    draw_to_string(&mut app);
+    let mut selection = Selection::start(Point {
+        column: 0,
+        distance: 40,
+    });
+    selection.extend(
+        Point {
+            column: 200,
+            distance: 0,
+        },
+        None,
+    );
+    selection.finish();
+    app.selection = Some(selection);
+    assert!(app.copy_mouse_selection());
+    let copied = app.take_copy().expect("a copy request").text;
+    assert!(copied.lines().any(|line| line == "copy this line"), "{copied:?}");
+    let row = copied
+        .lines()
+        .find(|line| line.contains("alpha"))
+        .unwrap_or_else(|| panic!("no table row in {copied:?}"));
+    assert!(row.trim_start().starts_with('|'), "{row:?} in {copied:?}");
+    assert!(copied.lines().any(|line| line == "head -n 5 |"), "{copied:?}");
+}
+
+/// A writer that keeps what it was given where the test can read it.
+#[derive(Clone, Default)]
+struct Tap(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+impl std::io::Write for Tap {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_frame_drawn_on_a_terminal_is_one_synchronized_update_of_the_same_screen() {
+    use ratatui::layout::Rect;
+    use ratatui::{TerminalOptions, Viewport};
+
+    let mut app = app_with(None);
+    app.apply_event(&text_event("Hello world"));
+    let tap = Tap::default();
+    let mut terminal = Terminal::with_options(
+        ratatui::backend::CrosstermBackend::new(tap.clone()),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 60, 12)),
+        },
+    )
+    .expect("terminal over a buffer");
+    draw_synchronized(&mut terminal, &mut app).expect("draw");
+    let bytes = tap.0.borrow().clone();
+    assert!(bytes.starts_with(b"\x1b[?2026h"), "{}", bytes.escape_ascii());
+    assert!(bytes.ends_with(b"\x1b[?2026l"), "{}", bytes.escape_ascii());
+    let drawn = String::from_utf8_lossy(&bytes);
+    assert!(drawn.contains("Hello world"), "{drawn:?}");
+    assert_eq!(drawn.matches("\x1b[?2026h").count(), 1);
+    assert_eq!(drawn.matches("\x1b[?2026l").count(), 1);
 }

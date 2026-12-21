@@ -15,9 +15,12 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 use std::borrow::Cow;
 
+use super::frame;
+use crate::i18n::{self, ScreenKey};
+use crate::look;
 use crate::theme::{Symbols, Theme};
 use crate::wrap::wrap_indented;
 
@@ -65,7 +68,7 @@ struct AnswerWrapCache {
     width: u16,
     text_color: Color,
     muted_color: Color,
-    placeholder_kind: u8,
+    placeholder_kind: u16,
     rendered_rev: u64,
     committed_bytes: usize,
     committed_rows: usize,
@@ -79,7 +82,7 @@ impl Default for AnswerWrapCache {
             width: 0,
             text_color: Color::Reset,
             muted_color: Color::Reset,
-            placeholder_kind: u8::MAX,
+            placeholder_kind: u16::MAX,
             rendered_rev: u64::MAX,
             committed_bytes: 0,
             committed_rows: 0,
@@ -116,6 +119,11 @@ pub struct SideOverlay {
     height: usize,
     question_cache: Option<QuestionWrapCache>,
     answer_cache: AnswerWrapCache,
+    /// The language the screen's own words are drawn in.
+    lang: horon_agent_tool_types::Language,
+    /// The glyph the working states turn on this frame; empty until the caller
+    /// has one, when the preset's first spinner frame stands in.
+    spin: &'static str,
 }
 
 impl SideOverlay {
@@ -136,7 +144,20 @@ impl SideOverlay {
             height: 0,
             question_cache: None,
             answer_cache: AnswerWrapCache::default(),
+            lang: horon_agent_tool_types::Language::En,
+            spin: "",
         }
+    }
+
+    /// Set the language the screen's own words are drawn in.
+    pub fn set_language(&mut self, lang: horon_agent_tool_types::Language) {
+        self.lang = lang;
+    }
+
+    /// Set the glyph the starting and answering states turn on for the frame
+    /// about to be drawn.
+    pub fn set_spin(&mut self, spin: &'static str) {
+        self.spin = spin;
     }
 
     /// The child exists; its id is what `enter` opens.
@@ -248,14 +269,29 @@ impl SideOverlay {
     /// The line printed under the question.
     fn status_line(&self) -> Cow<'_, str> {
         match &self.state {
-            State::Starting => Cow::Borrowed("starting a read-only side session"),
+            State::Starting => Cow::Borrowed(i18n::screen(self.lang, ScreenKey::SideStarting)),
             State::Answering => self
                 .progress
                 .as_deref()
                 .map(Cow::Borrowed)
-                .unwrap_or(Cow::Borrowed("the side session is answering")),
-            State::Done => Cow::Borrowed("done; the answer is stored in this side session"),
+                .unwrap_or(Cow::Borrowed(i18n::screen(self.lang, ScreenKey::SideAnswering))),
+            State::Done => Cow::Borrowed(i18n::screen(self.lang, ScreenKey::SideDone)),
             State::Failed(message) => Cow::Borrowed(message.as_str()),
+        }
+    }
+
+    /// The glyph before the status line and its style: the turning mark while
+    /// the child works, a tick when it is done, the failure mark when it is not.
+    fn status_mark(&self, theme: &Theme, symbols: &Symbols) -> (String, Style) {
+        let spin = if self.spin.is_empty() {
+            symbols.spinner.first().copied().unwrap_or(symbols.tool_running)
+        } else {
+            self.spin
+        };
+        match &self.state {
+            State::Starting | State::Answering => (spin.to_string(), Style::default().fg(theme.core.accent)),
+            State::Done => (symbols.tool_done.to_string(), Style::default().fg(theme.core.success)),
+            State::Failed(_) => (symbols.tool_error.to_string(), Style::default().fg(theme.core.error)),
         }
     }
 
@@ -326,13 +362,14 @@ impl SideOverlay {
 /// The answer's wrapped row count is recorded on the overlay so the scroll keys
 /// move by rows rather than by lines, which is the unit the pane draws in.
 pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme: &Theme, symbols: Symbols) {
+    let lang = overlay.lang;
     // The panel is modal, so the conversation behind it is not being read; a
     // stray transcript character beside the border would look like part of it.
     frame.render_widget(Clear, area);
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                " side question hidden: window too small, esc returns",
+                format!(" {}", i18n::screen(lang, ScreenKey::SideHidden)),
                 Style::default().fg(theme.core.muted),
             ))),
             area,
@@ -346,20 +383,39 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
         width,
         height: area.height,
     };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.core.border))
-        .title(Span::styled(
-            format!(" {} Side question ", symbols.bullet),
-            Style::default().fg(theme.core.accent),
-        ));
-    let inner = block.inner(panel);
-    frame.render_widget(block, panel);
-    if inner.width == 0 || inner.height < 3 {
+    // The keys live in the bottom border, after where the question was asked
+    // from, when it was asked from a message.
+    let mut parts: Vec<String> = Vec::with_capacity(4);
+    if let Some(boundary) = overlay.boundary.as_deref() {
+        parts.push(i18n::screen(lang, ScreenKey::SideFrom).replace("{boundary}", boundary));
+    }
+    if let Some(session_id) = overlay.session_id.as_deref() {
+        parts.push(i18n::screen(lang, ScreenKey::SideKeyOpen).replace("{id}", session_id));
+    }
+    parts.push(i18n::screen(lang, ScreenKey::SideKeyBack).to_string());
+    if overlay.is_done() && overlay.held.is_some() {
+        parts.push(i18n::screen(lang, ScreenKey::SideKeyScroll).to_string());
+    }
+    let hints = parts.join(&format!(" {} ", symbols.separator));
+    let inner = frame::draw(
+        frame,
+        panel,
+        i18n::screen(lang, ScreenKey::SideTitle),
+        &hints,
+        theme,
+        &symbols,
+    );
+    // The text keeps one column from each edge, like a card's.
+    let content = Rect {
+        x: inner.x + 1,
+        width: inner.width.saturating_sub(2),
+        ..inner
+    };
+    if content.width == 0 || content.height < 3 {
         return;
     }
 
-    let question_len = ensure_question_lines(overlay, inner.width, theme).len();
+    let question_len = ensure_question_lines(overlay, content.width, theme).len();
     let q_rows = u16::try_from(question_len.clamp(1, 4)).unwrap_or(1);
     let notices = overlay.notices.len().min(NOTICE_ROWS);
     let layout = Layout::vertical([
@@ -367,28 +423,31 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
         Constraint::Length(1),
         Constraint::Min(1),
         Constraint::Length(u16::try_from(notices).unwrap_or(0)),
-        Constraint::Length(1),
     ]);
-    let [question_area, status_area, body_area, notice_area, footer_area] = layout.areas(inner);
+    let [question_area, status_area, body_area, notice_area] = layout.areas(content);
 
-    let question = ensure_question_lines(overlay, inner.width, theme).to_vec();
+    let question = ensure_question_lines(overlay, content.width, theme).to_vec();
     frame.render_widget(Paragraph::new(question), question_area);
 
-    let (status, style) = match &overlay.state {
-        State::Failed(_) => (
-            overlay.status_line().into_owned(),
-            Style::default().fg(theme.core.error),
-        ),
-        State::Done => (
-            overlay.status_line().into_owned(),
-            Style::default().fg(theme.core.muted).add_modifier(Modifier::ITALIC),
-        ),
-        _ => (
-            overlay.status_line().into_owned(),
-            Style::default().fg(theme.core.warning).add_modifier(Modifier::ITALIC),
-        ),
+    let (mark, mark_style) = overlay.status_mark(theme, &symbols);
+    let text_style = match &overlay.state {
+        State::Failed(_) => Style::default().fg(theme.core.error),
+        _ => Style::default().fg(theme.core.muted).add_modifier(Modifier::ITALIC),
     };
-    frame.render_widget(Paragraph::new(Line::from(Span::styled(status, style))), status_area);
+    let status = look::truncate_text(
+        &overlay.status_line(),
+        usize::from(status_area.width).saturating_sub(2),
+        symbols.ellipsis,
+    )
+    .into_owned();
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(mark, mark_style),
+            Span::raw(" "),
+            Span::styled(status, text_style),
+        ])),
+        status_area,
+    );
 
     ensure_answer_rows(overlay, body_area.width.max(1), theme);
     let total_rows = overlay.answer_cache.rows.len();
@@ -409,32 +468,18 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
         // the oldest are dropped when the list is longer than the rows kept
         // for them.
         let start = overlay.notices.len().saturating_sub(notices);
+        let warning = Style::default().fg(theme.core.warning);
         let lines: Vec<Line<'static>> = overlay.notices[start..]
             .iter()
-            .map(|line| Line::from(Span::styled(line.clone(), Style::default().fg(theme.core.warning))))
+            .map(|line| {
+                Line::from(vec![
+                    Span::styled(format!("{} ", symbols.warning), warning),
+                    Span::styled(line.clone(), warning),
+                ])
+            })
             .collect();
         frame.render_widget(Paragraph::new(lines), notice_area);
     }
-
-    let boundary = match overlay.boundary.as_deref() {
-        Some(boundary) => format!("from {boundary} · "),
-        None => String::new(),
-    };
-    let footer = match overlay.session_id.as_deref() {
-        Some(session_id) => format!(
-            "{boundary}enter opens {session_id} · esc returns to the conversation{}",
-            if overlay.is_done() && overlay.held.is_some() {
-                " · ↑↓ scroll"
-            } else {
-                ""
-            }
-        ),
-        None => format!("{boundary}esc returns to the conversation"),
-    };
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(footer, Style::default().fg(theme.core.muted)))),
-        footer_area,
-    );
 }
 
 /// Rows the question occupies, capped so a pasted paragraph cannot take the
@@ -464,11 +509,13 @@ fn ensure_question_lines<'a>(overlay: &'a mut SideOverlay, width: u16, theme: &T
 
 /// The answer as wrapped rows, with a line saying what there is to read.
 fn ensure_answer_rows(overlay: &mut SideOverlay, width: u16, theme: &Theme) {
+    let lang = overlay.lang;
     let placeholder_kind = match &overlay.state {
-        State::Failed(_) => 0,
+        State::Failed(_) => 0u16,
         State::Done => 1,
         _ => 2,
-    };
+    } << 8
+        | lang as u16;
     let text_color = theme.core.text;
     let muted_color = theme.core.muted;
     let c = &mut overlay.answer_cache;
@@ -525,8 +572,8 @@ fn ensure_answer_rows(overlay: &mut SideOverlay, width: u16, theme: &Theme) {
     if c.rows.is_empty() {
         let placeholder = match &overlay.state {
             State::Failed(_) => "",
-            State::Done => "(the side session ended without an answer)",
-            _ => "(waiting for the answer)",
+            State::Done => i18n::screen(lang, ScreenKey::SideNoAnswer),
+            _ => i18n::screen(lang, ScreenKey::SideWaiting),
         };
         if !placeholder.is_empty() {
             c.rows.push(Line::from(Span::styled(
@@ -541,4 +588,119 @@ fn ensure_answer_rows(overlay: &mut SideOverlay, width: u16, theme: &Theme) {
     c.muted_color = muted_color;
     c.placeholder_kind = placeholder_kind;
     c.rendered_rev = overlay.answer_rev;
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::buffer::Buffer;
+
+    use super::*;
+    use crate::theme::SymbolPreset;
+
+    fn render(overlay: &mut SideOverlay, width: u16, height: u16, preset: SymbolPreset) -> Buffer {
+        let theme = Theme::default();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+        terminal
+            .draw(|frame| draw(frame, frame.area(), overlay, &theme, preset.symbols()))
+            .expect("draw");
+        terminal.backend().buffer().clone()
+    }
+
+    fn rows(buffer: &Buffer) -> Vec<String> {
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn overlay() -> SideOverlay {
+        SideOverlay::starting(1, "why is it slow?".to_string(), None)
+    }
+
+    #[test]
+    fn starting_and_answering_turn_and_done_and_failed_end_with_their_own_mark() {
+        let mut side = overlay();
+        side.set_spin("⠙");
+        let rows = rows_of(&mut side, SymbolPreset::Unicode);
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("⠙ starting a read-only side session")),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| row.contains("(waiting for the answer)")),
+            "{rows:?}"
+        );
+
+        side.started("child-1".to_string());
+        let rows = rows_of(&mut side, SymbolPreset::Unicode);
+        assert!(
+            rows.iter().any(|row| row.contains("⠙ the side session is answering")),
+            "{rows:?}"
+        );
+
+        side.done("because of the cache".to_string());
+        let rows = rows_of(&mut side, SymbolPreset::Unicode);
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("✓ done; the answer is stored in this side session")),
+            "{rows:?}"
+        );
+        assert!(rows.iter().any(|row| row.contains("because of the cache")), "{rows:?}");
+    }
+
+    #[test]
+    fn a_failed_question_shows_its_message_with_the_failure_mark_in_the_error_colour() {
+        let theme = Theme::default();
+        let mut side = overlay();
+        side.failed("the fork was refused".to_string());
+        let buffer = render(&mut side, 80, 14, SymbolPreset::Unicode);
+        let rows = rows(&buffer);
+        let (y, row) = rows
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row.contains("✕ the fork was refused"))
+            .expect("the failure row");
+        let x = row.chars().position(|c| c == '✕').expect("mark") as u16;
+        assert_eq!(buffer[(x, y as u16)].fg, theme.core.error);
+        assert_eq!(buffer[(x + 2, y as u16)].fg, theme.core.error);
+        let ascii = rows_of(&mut side, SymbolPreset::Ascii);
+        assert!(
+            ascii.iter().any(|row| row.contains("x the fork was refused")),
+            "{ascii:?}"
+        );
+    }
+
+    fn rows_of(side: &mut SideOverlay, preset: SymbolPreset) -> Vec<String> {
+        rows(&render(side, 80, 14, preset))
+    }
+
+    #[test]
+    fn the_title_and_the_keys_are_in_the_border_and_follow_the_language() {
+        let mut side = SideOverlay::starting(1, "q".to_string(), Some("msg-4".to_string()));
+        side.started("child-1".to_string());
+        let rows = rows_of(&mut side, SymbolPreset::Unicode);
+        assert!(rows[0].contains("╭─ Side question "), "{:?}", rows[0]);
+        assert!(
+            rows[13].contains("from msg-4 · enter opens child-1 · esc returns to the conversation"),
+            "{:?}",
+            rows[13]
+        );
+        side.set_language(horon_agent_tool_types::Language::Ko);
+        let rows = rows_of(&mut side, SymbolPreset::Unicode);
+        assert!(rows[0].replace(' ', "").contains("곁가지질문"), "{:?}", rows[0]);
+    }
+
+    #[test]
+    fn a_window_too_small_for_the_panel_says_where_the_question_went() {
+        let mut side = overlay();
+        let buffer = render(&mut side, 40, 6, SymbolPreset::Unicode);
+        let rows = self::rows(&buffer);
+        assert!(rows[0].contains("side question hidden"), "{rows:?}");
+    }
 }

@@ -9,22 +9,42 @@
 //! The preview is deterministic on purpose. Each scene is rebuilt from an empty
 //! [`App`] with every field a fixture sets written down here, the status line is
 //! given a custom layout without the clock, and the transcript carries no
-//! elapsed times, so the same scene at the same width draws the same frame on
-//! every run. That is what makes a frame worth comparing, and it is the only
-//! reason the timer segments are left out.
+//! elapsed times beyond the ones a replayed call states, so the same scene at
+//! the same width draws the same frame on every run. That is what makes a frame
+//! worth comparing, and it is the only reason the timer segments are left out.
+//!
+//! Every scene puts one element into every state the design lists for it, so a
+//! change to that element is judged against all of its cases at once.
 //!
 //! Nothing here reaches a daemon: no socket is opened, no session is read and
 //! no settings file is loaded. A scene is a plain `App` in the state the
 //! renderer expects, which is why the viewer can run on a machine that has
-//! never started the harness.
+//! never started the harness. The glyph set and the colour depth follow
+//! `HORON_TUI_SYMBOLS` and the colour signals (`HORON_TUI_APPEARANCE_COLORS`,
+//! `NO_COLOR`, `COLORTERM`), so each fallback can be looked at as well.
 
 use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
 
 use crate::USAGE;
 use crate::app::App;
-use crate::prompts::Prompt;
 use crate::settings::Settings;
 use crate::statusline::{Layout, Preset, SegmentId, TokenTotals};
+use crate::theme::SymbolPreset;
+use crate::theme::depth::{ColorDepth, ColorSetting, adapt};
+
+mod overlay_scenes;
+mod scenes;
+
+use self::overlay_scenes::{
+    info, picker_empty, picker_failed, picker_loading, picker_models, picker_sessions, settings, settings_editing,
+    side_done, side_failed, side_starting, side_streaming,
+};
+use self::scenes::{
+    a2ui, approval, approval_diff, ask, attachments, bash, charts, code, context_report, conversation, diff,
+    empty_values, error, input_multiline, korean_long, markdown, mention_popup, narrow, notices, prompt, queue,
+    reconnecting, scroll_held, slash, slash_empty, statusline_usage, streaming, subagents, tables, thinking, todos,
+    tools, tools_expanded, tools_output, tools_states, unicode, welcome,
+};
 
 /// The scene shown when `--gallery` names none.
 pub const FIRST: &str = "conversation";
@@ -37,32 +57,61 @@ pub struct Scene {
     fill: fn(&mut App),
 }
 
+const fn scene(name: &'static str, fill: fn(&mut App)) -> Scene {
+    Scene { name, fill }
+}
+
 /// The scenes in the order the gallery walks them.
 pub const SCENES: &[Scene] = &[
-    Scene {
-        name: "conversation",
-        fill: conversation,
-    },
-    Scene {
-        name: "tools",
-        fill: tools,
-    },
-    Scene {
-        name: "error",
-        fill: error,
-    },
-    Scene {
-        name: "prompt",
-        fill: prompt,
-    },
-    Scene {
-        name: "unicode",
-        fill: unicode,
-    },
-    Scene {
-        name: "charts",
-        fill: charts,
-    },
+    scene("welcome", welcome),
+    scene("conversation", conversation),
+    scene("streaming", streaming),
+    scene("thinking", thinking),
+    scene("markdown", markdown),
+    scene("code", code),
+    scene("tables", tables),
+    scene("tools-states", tools_states),
+    scene("tools-output", tools_output),
+    scene("tools-expanded", tools_expanded),
+    scene("tools", tools),
+    scene("bash", bash),
+    scene("diff", diff),
+    scene("approval", approval),
+    scene("approval-diff", approval_diff),
+    scene("prompt", prompt),
+    scene("ask", ask),
+    scene("todos", todos),
+    scene("subagents", subagents),
+    scene("slash", slash),
+    scene("slash-empty", slash_empty),
+    scene("mention-popup", mention_popup),
+    scene("input-multiline", input_multiline),
+    scene("attachments", attachments),
+    scene("queue", queue),
+    scene("notices", notices),
+    scene("error", error),
+    scene("reconnecting", reconnecting),
+    scene("scroll-held", scroll_held),
+    scene("statusline-usage", statusline_usage),
+    scene("context-report", context_report),
+    scene("a2ui", a2ui),
+    scene("picker-sessions", picker_sessions),
+    scene("picker-models", picker_models),
+    scene("picker-empty", picker_empty),
+    scene("picker-loading", picker_loading),
+    scene("picker-failed", picker_failed),
+    scene("settings", settings),
+    scene("settings-editing", settings_editing),
+    scene("info", info),
+    scene("side-starting", side_starting),
+    scene("side-streaming", side_streaming),
+    scene("side-done", side_done),
+    scene("side-failed", side_failed),
+    scene("unicode", unicode),
+    scene("korean-long", korean_long),
+    scene("charts", charts),
+    scene("empty-values", empty_values),
+    scene("narrow", narrow),
 ];
 
 /// The scene names, in gallery order, for an error that names what is on offer.
@@ -72,10 +121,26 @@ pub fn names() -> String {
 
 /// Build the fixture behind `name`, or `None` for an unknown scene.
 ///
-/// The app carries no event source and no settings file: every value the
-/// renderer reads is set here, so the frame depends on the scene and the width
-/// alone.
+/// The glyph set is `HORON_TUI_SYMBOLS` when it names one and the theme's own
+/// otherwise; the colour depth is `HORON_TUI_APPEARANCE_COLORS` when it names
+/// one and what the terminal's signals say otherwise (`NO_COLOR` gives none).
 pub fn fixture(name: &str) -> Option<App> {
+    // `var_os`: an unset variable and one that is not text both leave the
+    // choice to the theme, as the client itself does.
+    let preset = std::env::var_os("HORON_TUI_SYMBOLS").and_then(|value| value.to_str().and_then(SymbolPreset::parse));
+    let depth = std::env::var_os("HORON_TUI_APPEARANCE_COLORS")
+        .and_then(|value| value.to_str().and_then(ColorSetting::parse))
+        .unwrap_or(ColorSetting::Auto)
+        .resolve();
+    build(name, preset, depth)
+}
+
+/// The fixture behind `name` drawn with a given glyph set and colour depth.
+///
+/// The app carries no event source and no settings file: every value the
+/// renderer reads is set here, so the frame depends on the scene, the width,
+/// the glyph set and the depth alone.
+fn build(name: &str, preset: Option<SymbolPreset>, depth: ColorDepth) -> Option<App> {
     let index = SCENES.iter().position(|scene| scene.name == name)?;
     let scene = SCENES.get(index)?;
     // The bridge's receiver is kept in the app but never polled: the viewer has
@@ -83,6 +148,10 @@ pub fn fixture(name: &str) -> Option<App> {
     let (_sender, receiver) = std::sync::mpsc::channel();
     let mut app = App::new("gallery".to_string(), receiver);
     app.settings = Settings::defaults();
+    if let Some(preset) = preset {
+        app.symbols = preset.symbols();
+    }
+    app.theme = adapt(&app.theme, depth);
     app.transcript.set_show_reasoning(true);
     app.transcript.set_tool_output_lines(8);
     // Fixed rather than the machine's: the path segment shortens against the
@@ -109,8 +178,12 @@ pub fn fixture(name: &str) -> Option<App> {
         path_max: 32,
         context_window: 200_000,
     };
-    app.transcript
-        .push_notice(format!("gallery · {} · {}/{}", scene.name, index + 1, SCENES.len()));
+    // The start screen is the empty transcript and the tool states are counted
+    // in rows, so those two carry their name in the window title alone.
+    if !matches!(scene.name, "welcome" | "tools-states") {
+        app.transcript
+            .push_notice(format!("gallery · {} · {}/{}", scene.name, index + 1, SCENES.len()));
+    }
     (scene.fill)(&mut app);
     Some(app)
 }
@@ -121,11 +194,11 @@ pub fn fixture(name: &str) -> Option<App> {
 /// a frame a test pins is the frame a person sees at that width. It is test-only
 /// because the viewer draws into a real terminal instead.
 #[cfg(test)]
-pub fn frame(name: &str, width: u16, height: u16) -> std::io::Result<String> {
+pub fn frame(name: &str, width: u16, height: u16, preset: SymbolPreset, depth: ColorDepth) -> std::io::Result<String> {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    let Some(mut app) = fixture(name) else {
+    let Some(mut app) = build(name, Some(preset), depth) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("unknown gallery scene: {name}"),
@@ -268,120 +341,177 @@ pub(crate) fn run_with_title(start: &str, title_enabled: bool) -> i32 {
     code
 }
 
-/// A question, a published thought and a markdown answer.
-fn conversation(app: &mut App) {
-    app.transcript
-        .push_user("Why does the transcript pane wrap before it trims?");
-    app.transcript
-        .reasoning_delta("The pane keeps the newest rows, so it has to know how many rows a block takes first.");
-    app.transcript.reasoning_done();
-    app.transcript.push_assistant(
-        "## Wrapping is measurement\n\
-         \n\
-         The pane walks the conversation from the newest item and wraps each\n\
-         block against the pane width: one logical line can occupy more rows\n\
-         than the pane has.\n\
-         \n\
-         - a held view skips whole blocks by their measured height\n\
-         - the block at the edge is wrapped again for the rows it shows\n\
-         \n\
-         ```rust\n\
-         let source = block_source(block, &look, None, index == 0);\n\
-         ```\n",
-    );
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prompts::Prompt;
+    use crate::transcript::{Decision, Item, TURN_ENDED, TURN_STOPPED, ToolState};
 
-/// Finished, failed and running calls beside a message waiting for the turn.
-fn tools(app: &mut App) {
-    app.pending_turn = true;
-    app.session_status = Some("generating".to_string());
-    app.transcript.tool_done(
-        "call-read",
-        "read",
-        Some("fn label(prefix: &str, name: &str) -> String {\n    format!(\"{prefix}: {name}\")\n}\n"),
-        None,
-    );
-    app.transcript.tool_done(
-        "call-bash",
+    const EXPECTED: &[&str] = &[
+        "welcome",
+        "conversation",
+        "streaming",
+        "thinking",
+        "markdown",
+        "code",
+        "tables",
+        "tools-states",
+        "tools-output",
+        "tools-expanded",
+        "tools",
         "bash",
-        Some("error[E0308]: mismatched types\n --> crates/tui/src/lib.rs:871:9\n  |\n  = note: expected `usize`, found `u16`\n"),
-        Some("exit status 101"),
-    );
-    app.transcript.tool_start("call-grep", "grep");
-    app.transcript.tool_input(
-        "call-grep",
-        "{\"pattern\":\"block_source\",\"path\":\"crates/tui/src\"}",
-    );
-    app.transcript.push_queued("then run the workspace suite");
-}
+        "diff",
+        "approval",
+        "approval-diff",
+        "prompt",
+        "ask",
+        "todos",
+        "subagents",
+        "slash",
+        "slash-empty",
+        "mention-popup",
+        "input-multiline",
+        "attachments",
+        "queue",
+        "notices",
+        "error",
+        "reconnecting",
+        "scroll-held",
+        "statusline-usage",
+        "context-report",
+        "a2ui",
+        "picker-sessions",
+        "picker-models",
+        "picker-empty",
+        "picker-loading",
+        "picker-failed",
+        "settings",
+        "settings-editing",
+        "info",
+        "side-starting",
+        "side-streaming",
+        "side-done",
+        "side-failed",
+        "unicode",
+        "korean-long",
+        "charts",
+        "empty-values",
+        "narrow",
+    ];
 
-/// A connection banner over a transcript that stays readable.
-fn error(app: &mut App) {
-    app.disconnected = true;
-    app.banner = Some("cannot reach the harness at /run/user/501/horon/agent.sock: connection refused".to_string());
-    app.transcript.tool_done(
-        "call-tests",
-        "bash",
-        Some("test result: FAILED. 128 passed; 1 failed\n"),
-        Some("1 test failed"),
-    );
-    app.transcript
-        .push_warning("settings: unknown key `tui.nope` in /Users/dev/.horon-agent/tui.toml");
-    app.transcript
-        .push_warning("keys: \"transcript.page_up\" is bound to PgUp twice");
-    app.transcript
-        .push_notice("the conversation stays readable while nothing can be sent; Ctrl-C leaves");
-}
+    fn tool_states(name: &str) -> Vec<(String, bool, ToolState)> {
+        let app = fixture(name).expect("a known scene");
+        app.transcript
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Tool(call) => Some((call.call_id.clone(), call.executing, call.state.clone())),
+                _ => None,
+            })
+            .collect()
+    }
 
-/// A parked approval with one more behind it.
-fn prompt(app: &mut App) {
-    app.prompt = Some(Prompt::approval(
-        "req-7".to_string(),
-        "bash: cargo publish --dry-run".to_string(),
-    ));
-    app.waiting_prompts.push_back(Prompt::approval(
-        "req-8".to_string(),
-        "bash: rm -rf target/debug".to_string(),
-    ));
-    app.transcript
-        .push_user("check what publishing would upload, without uploading");
-    app.transcript.push_queued("and then clean the debug profile");
-}
+    #[test]
+    fn the_gallery_walks_every_scene_the_design_lists_in_order() {
+        let names: Vec<&str> = SCENES.iter().map(|scene| scene.name).collect();
+        assert_eq!(names, EXPECTED);
+        assert!(names.contains(&FIRST));
+    }
 
-/// Double-width text, so a pane that forgets cell widths shows it.
-fn unicode(app: &mut App) {
-    app.transcript
-        .push_user("좁은 터미널에서도 한글·漢字·かな·🙂가 깨지지 않아야 합니다");
-    app.transcript.push_assistant(
-        "줄바꿈은 글자 수가 아니라 셀 너비로 계산합니다.\n\
-         \n\
-         全角文字는 두 칸을 차지하고, 이모지 🙂도 두 칸입니다.\n\
-         \n\
-         긴 경로 하나: /Users/dev/프로젝트/호론-에이전트/crates/tui/src/transcript.rs\n",
-    );
-    app.transcript
-        .push_notice("한 줄 안에서 漢字와 ASCII가 섞여도 줄이 넘치지 않아야 합니다");
-}
+    #[test]
+    fn every_scene_draws_at_a_wide_and_a_small_size_in_both_glyph_sets() {
+        for scene in SCENES {
+            for (width, height) in [(120, 40), (60, 20)] {
+                for preset in [SymbolPreset::Unicode, SymbolPreset::Ascii] {
+                    let drawn = frame(scene.name, width, height, preset, ColorDepth::TrueColor);
+                    assert!(
+                        drawn.is_ok(),
+                        "{} at {width}x{height} in {}: {drawn:?}",
+                        scene.name,
+                        preset.as_str()
+                    );
+                }
+            }
+        }
+    }
 
-/// Auto-planned table small multiples and an explicit `chart` fence.
-fn charts(app: &mut App) {
-    app.transcript
-        .push_user("스폰 변경 전후 지표와 단계별 처리량을 비교해 주세요");
-    app.transcript.push_assistant(
-        "| 지표 | 스폰 반영 전 | 반영 후 |\n\
-         | --- | ---: | ---: |\n\
-         | 분당 경험치 | 103,369 | **355,108** |\n\
-         | 맵 아래쪽 장식 발판에 있던 시간 | 54% | **0%** |\n\
-         | 사다리·줄 위에 있던 시간 | 12% | 22% |\n\
-         | 맞은 횟수 | 20 | 24 |\n\
-         \n\
-         ```chart\n\
-         title: Pipeline throughput\n\
-         kind: bar\n\
-         polarity: higher\n\
-         parse: 420 tok/s\n\
-         plan: 380 tok/s\n\
-         render: **610 tok/s**\n\
-         ```\n",
-    );
+    #[test]
+    fn every_scene_draws_in_each_colour_depth() {
+        for scene in SCENES {
+            for depth in [ColorDepth::Ansi256, ColorDepth::Ansi16, ColorDepth::None] {
+                let drawn = frame(scene.name, 100, 30, SymbolPreset::Unicode, depth);
+                assert!(drawn.is_ok(), "{} at {depth:?}: {drawn:?}", scene.name);
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_scene_is_refused_with_exit_code_two_and_every_scene_is_named() {
+        assert_eq!(run_with_title("nope", false), 2);
+        assert!(frame("nope", 80, 24, SymbolPreset::Unicode, ColorDepth::TrueColor).is_err());
+        let listed = names();
+        for scene in EXPECTED {
+            assert!(listed.contains(scene), "{scene} is missing from {listed}");
+        }
+    }
+
+    #[test]
+    fn the_start_screen_is_an_empty_conversation() {
+        let app = fixture("welcome").expect("a known scene");
+        assert!(app.transcript.items().is_empty());
+    }
+
+    #[test]
+    fn the_tool_scene_holds_one_call_in_each_of_the_twelve_states() {
+        let calls = tool_states("tools-states");
+        let state = |id: &str| {
+            calls
+                .iter()
+                .find(|(call, _, _)| call == id)
+                .unwrap_or_else(|| panic!("call {id} is missing"))
+        };
+        // Preparing is a running call the harness has not started executing.
+        assert!(matches!(state("s-prep"), (_, false, ToolState::Running)));
+        assert!(matches!(state("s-run"), (_, true, ToolState::Running)));
+        assert!(matches!(state("s-done"), (_, _, ToolState::Done)));
+        assert!(matches!(state("s-empty"), (_, _, ToolState::Done)));
+        assert!(matches!(state("s-failed"), (_, _, ToolState::Failed(message)) if message == "exit status 101"));
+        assert!(matches!(state("s-wait"), (_, _, ToolState::Waiting(_))));
+        assert!(matches!(
+            state("s-allowed"),
+            (_, _, ToolState::Settled(Decision::Allowed, _))
+        ));
+        assert!(matches!(
+            state("s-always"),
+            (_, _, ToolState::Settled(Decision::AllowedAlways, _))
+        ));
+        assert!(matches!(
+            state("s-denied"),
+            (_, _, ToolState::Settled(Decision::Denied, _))
+        ));
+        assert!(matches!(
+            state("s-none"),
+            (_, _, ToolState::Settled(Decision::Unanswered, _))
+        ));
+        assert!(matches!(state("s-stop"), (_, _, ToolState::Failed(message)) if message == TURN_STOPPED));
+        assert!(matches!(state("s-end"), (_, _, ToolState::Failed(message)) if message == TURN_ENDED));
+    }
+
+    #[test]
+    fn the_prompt_scenes_park_their_approvals_beside_the_calls_they_cover() {
+        for name in ["approval", "approval-diff", "prompt", "narrow"] {
+            let app = fixture(name).expect("a known scene");
+            assert!(
+                matches!(app.prompt, Some(Prompt::Approval(_))),
+                "{name} has no approval"
+            );
+        }
+        let app = fixture("approval").expect("a known scene");
+        assert_eq!(app.waiting_prompts.len(), 1);
+        assert!(app.transcript.argument_summary_for_request("req-7").is_some());
+        assert!(matches!(
+            fixture("ask").and_then(|app| app.prompt),
+            Some(Prompt::Ask(_))
+        ));
+    }
 }

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use horon_agent_sdk::api::ApiEvent;
 use ratatui::Terminal;
-use ratatui::backend::Backend;
+use ratatui::backend::CrosstermBackend;
 
 use crate::app::{Action, App};
 use crate::clipboard::{self, Prepared};
@@ -207,6 +207,8 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             Incoming::SideDone { id, answer } => app.side_done(id, answer),
             Incoming::SideFailed { id, message } => app.side_failed(id, message),
             Incoming::Closed(message) => app.disconnect(&message),
+            Incoming::Reconnecting => app.reconnecting(),
+            Incoming::ReconnectFailed(reason) => app.reconnect_failed(reason),
             Incoming::Reconnected {
                 session,
                 working_dir,
@@ -652,15 +654,14 @@ fn copy_notice(label: &str, prepared: &Prepared) -> String {
 /// effect without waiting for the next event. A frame is due when something
 /// changed, when the scheduler says the spinner is due, or on its first pass;
 /// an idle screen reaches none of those and is left untouched.
-pub(crate) fn draw_due<B>(
-    terminal: &mut Terminal<B>,
+pub(crate) fn draw_due<W>(
+    terminal: &mut Terminal<CrosstermBackend<W>>,
     app: &mut App,
     frames: &mut Frames,
     changed: bool,
 ) -> Result<(), String>
 where
-    B: Backend,
-    B::Error: std::fmt::Display,
+    W: std::io::Write,
 {
     frames.retune(app.motion);
     // A drag held past the pane's edge keeps scrolling, one row a pass.
@@ -679,7 +680,7 @@ where
         return Ok(());
     };
     app.motion_frame = frame;
-    crate::draw(terminal, app).map_err(|error| error.to_string())
+    crate::draw_synchronized(terminal, app).map_err(|error| error.to_string())
 }
 
 /// Whether the terminal has already sent input the loop has not read.

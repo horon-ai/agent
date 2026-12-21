@@ -232,8 +232,10 @@ impl Selection {
     ///
     /// `rows` are the rows ending at the range's newest row, oldest first, as
     /// the pane would draw them; there may be fewer when the range reaches the
-    /// first row of the conversation.
-    pub fn text(&self, rows: &[Line<'static>], width: u16) -> String {
+    /// first row of the conversation. A row that starts with one of the `decor`
+    /// glyphs (a card's rail) loses it and the blank after it: the rail marks
+    /// the card on screen and is not part of what the card says.
+    pub fn text(&self, rows: &[Line<'static>], width: u16, decor: &[&str]) -> String {
         let (first, last) = self.ordered();
         let mut out = String::with_capacity(rows.len().saturating_mul(32));
         let mut any = false;
@@ -246,25 +248,42 @@ impl Selection {
                 out.push('\n');
             }
             any = true;
-            push_sliced_columns(&mut out, row, from, to);
+            push_sliced_columns(&mut out, row, from, to, decor);
         }
         out
     }
 }
 
 /// Append the characters of `row` in columns `from..=to`, padding trimmed.
-fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16) {
+///
+/// A first span that is one of the `decor` glyphs, and the blank span after
+/// it, still take their columns (the range is in screen columns) but add no
+/// characters. A row that also ends in that glyph is a table row, whose left
+/// border is text (the ascii rail and table border are both `|`), and keeps it.
+fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16, decor: &[&str]) {
     let row_start = out.len();
     let from = usize::from(from);
     let to = usize::from(to);
     let mut column = 0usize;
-    'spans: for span in &row.spans {
+    // A railed row ends in the blank its rail pads it with; a table row ends
+    // in its own border. Text that merely ends in `|` (a shell pipe in a code
+    // block) is still railed.
+    let railed = row.spans.first().is_some_and(|span| {
+        decor.contains(&span.content.as_ref())
+            && (row.spans.len() == 1 || row.spans.last().is_some_and(|end| end.content != span.content))
+    });
+    let skipped = match row.spans.get(1) {
+        Some(gap) if railed && !gap.content.is_empty() && gap.content.chars().all(|c| c == ' ') => 2,
+        _ if railed => 1,
+        _ => 0,
+    };
+    'spans: for (index, span) in row.spans.iter().enumerate() {
         for character in span.content.chars() {
             let width = UnicodeWidthChar::width(character).unwrap_or(0);
             if column > to {
                 break 'spans;
             }
-            if column >= from {
+            if column >= from && index >= skipped {
                 out.push(character);
             }
             column += width;
@@ -304,7 +323,8 @@ impl crate::app::App {
         let (newest, count) = selection.covered();
         let width = self.pane.width;
         let rows = crate::pane::rows_ending_at(self, width, newest, count);
-        let text = selection.text(&rows, width);
+        let decor = [self.symbols.rail, self.symbols.rail_thin];
+        let text = selection.text(&rows, width, &decor);
         self.request_copy("the selection", text);
         true
     }

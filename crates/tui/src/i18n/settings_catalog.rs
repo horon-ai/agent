@@ -234,6 +234,12 @@ pub fn lookup_label(lang: Language, id: &str) -> Option<&'static str> {
         (L::Zh, "appearance.changes") => "差异配色",
         (L::Es, "appearance.changes") => "Colores de cambios",
 
+        (L::En, "appearance.colors") => "Terminal colours",
+        (L::Ko, "appearance.colors") => "터미널 색 깊이",
+        (L::Jp, "appearance.colors") => "端末の色数",
+        (L::Zh, "appearance.colors") => "终端颜色深度",
+        (L::Es, "appearance.colors") => "Colores del terminal",
+
         (L::En, "title.enabled") => "Manage window title",
         (L::Ko, "title.enabled") => "창 제목 관리",
         (L::Jp, "title.enabled") => "ウィンドウ題名",
@@ -534,6 +540,22 @@ pub fn lookup_description(lang: Language, id: &str) -> Option<&'static str> {
         (L::Jp, "appearance.changes") => "追加・削除の色をテーマ既定または色覚アクセシビリティ対応配色にします。",
         (L::Zh, "appearance.changes") => "增删高亮使用主题默认配色或无障碍高区分配色。",
         (L::Es, "appearance.changes") => "Colores de adiciones/eliminaciones del tema o paleta accesible.",
+
+        (L::En, "appearance.colors") => {
+            "How many colours the terminal shows: auto reads NO_COLOR, COLORTERM and TERM; truecolor, 256 and 16 force a depth; none draws text attributes only."
+        }
+        (L::Ko, "appearance.colors") => {
+            "터미널이 보여 주는 색 수입니다. auto는 NO_COLOR, COLORTERM, TERM을 읽고, truecolor·256·16은 그 깊이로 고정하며, none은 색 없이 굵게·밑줄만 씁니다."
+        }
+        (L::Jp, "appearance.colors") => {
+            "端末が表示できる色数。auto は NO_COLOR・COLORTERM・TERM を読み、truecolor・256・16 は固定、none は色を使わず文字装飾だけで描きます。"
+        }
+        (L::Zh, "appearance.colors") => {
+            "终端可显示的颜色数。auto 读取 NO_COLOR、COLORTERM 和 TERM；truecolor、256、16 强制指定；none 只用文字样式不用颜色。"
+        }
+        (L::Es, "appearance.colors") => {
+            "Colores que muestra el terminal: auto lee NO_COLOR, COLORTERM y TERM; truecolor, 256 y 16 fijan la profundidad; none solo usa atributos de texto."
+        }
 
         (L::En, "title.enabled") => "Let Horon name the terminal window. Changes apply on the next launch.",
         (L::Ko, "title.enabled") => "Horon이 터미널 창 제목을 설정합니다. 다음 실행부터 적용됩니다.",

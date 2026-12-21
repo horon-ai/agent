@@ -199,12 +199,12 @@ pub(crate) fn push_replayed_assistant(transcript: &mut Transcript, content: Stri
 
 /// Render an [`A2uiCard`] as styled, indented transcript rows.
 pub(crate) fn lines(card: &A2uiCard, look: &Look<'_>) -> Vec<Indented> {
-    let border = Style::default().fg(look.theme.core.border);
+    let border = Style::default().fg(look.theme.surface.dim);
     let accent_bold = Style::default().fg(look.theme.core.accent).add_modifier(Modifier::BOLD);
     let accent = Style::default().fg(look.theme.core.accent);
     let muted = Style::default().fg(look.theme.core.muted);
     let plain = Style::default().fg(look.theme.core.text);
-    let prefix = format!("{} ", look.symbols.quote);
+    let prefix = format!("{} ", look.symbols.rail_thin);
 
     let Some((header, rest)) = card.lines.split_first() else {
         return Vec::new();
@@ -216,7 +216,7 @@ pub(crate) fn lines(card: &A2uiCard, look: &Look<'_>) -> Vec<Indented> {
         Span::styled(header.clone(), accent_bold),
     ];
     if look.width >= 36 && !header.starts_with("[A2UI closed:") {
-        header_spans.push(Span::styled(" · read-only", muted));
+        header_spans.push(Span::styled(format!(" {} read-only", look.symbols.separator), muted));
     }
     out.push(Indented::new(Line::from(header_spans), 2));
 
@@ -227,7 +227,7 @@ pub(crate) fn lines(card: &A2uiCard, look: &Look<'_>) -> Vec<Indented> {
         if row.starts_with("[Button ") {
             spans.push(Span::styled(row.clone(), accent));
         } else if let Some(after_dash) = row.strip_prefix("- ") {
-            spans.push(Span::styled("- ", muted));
+            spans.push(Span::styled(format!("{} ", look.symbols.bullet), accent));
             spans.push(Span::styled(after_dash.to_string(), plain));
         } else {
             spans.push(Span::styled(row.clone(), plain));
@@ -240,7 +240,15 @@ pub(crate) fn lines(card: &A2uiCard, look: &Look<'_>) -> Vec<Indented> {
         out.push(Indented::new(
             Line::from(vec![
                 Span::styled(prefix, border),
-                Span::styled(format!("… +{hidden} more lines"), muted),
+                Span::styled(
+                    format!(
+                        "{} {}",
+                        look.symbols.ellipsis,
+                        crate::i18n::screen(look.language, crate::i18n::ScreenKey::ToolMoreLines)
+                            .replace("{n}", &hidden.to_string())
+                    ),
+                    muted,
+                ),
             ]),
             2,
         ));
@@ -355,4 +363,64 @@ fn clean_card_line(raw: &str) -> String {
         out.push('…');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{SymbolPreset, Theme};
+
+    fn drawn(card: &A2uiCard, width: u16, preset: SymbolPreset) -> Vec<String> {
+        let theme = Theme::default();
+        let look = Look {
+            theme: &theme,
+            symbols: preset.symbols(),
+            width,
+            markdown: true,
+            visual_blocks: true,
+            charts: true,
+            language: horon_agent_tool_types::Language::En,
+            spin: "-",
+        };
+        crate::wrap::wrap_rows(lines(card, &look), width)
+            .iter()
+            .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn list_rows_use_the_bullet_of_the_glyph_preset() {
+        let card = A2uiCard::from_rendered_block("[A2UI response]\n- one\n- two\n[Button Go]");
+        assert_eq!(
+            drawn(&card, 60, SymbolPreset::Unicode),
+            ["▏ [A2UI response] · read-only", "▏ • one", "▏ • two", "▏ [Button Go]"]
+        );
+        assert_eq!(
+            drawn(&card, 60, SymbolPreset::Ascii),
+            ["| [A2UI response] | read-only", "| * one", "| * two", "| [Button Go]"]
+        );
+    }
+
+    #[test]
+    fn rows_beyond_the_cap_are_counted_in_the_shared_more_lines_wording() {
+        let body: String = (0..40).map(|n| format!("\n- row {n}")).collect();
+        let card = A2uiCard::from_rendered_block(&format!("[A2UI response]{body}"));
+        let rows = drawn(&card, 60, SymbolPreset::Unicode);
+        assert_eq!(rows.len(), 37);
+        assert_eq!(rows.last().map(String::as_str), Some("▏ … +5 lines"));
+        let ascii = drawn(&card, 60, SymbolPreset::Ascii);
+        assert_eq!(ascii.last().map(String::as_str), Some("| ... +5 lines"));
+    }
+
+    #[test]
+    fn a_narrow_pane_drops_the_read_only_tag_and_wraps_inside_the_pane() {
+        let card = A2uiCard::from_rendered_block("[A2UI response]\n- a long row that has to wrap");
+        let rows = drawn(&card, 20, SymbolPreset::Unicode);
+        assert_eq!(rows[0], "▏ [A2UI response]");
+        assert!(
+            rows.iter()
+                .all(|row| unicode_width::UnicodeWidthStr::width(row.as_str()) <= 20),
+            "{rows:?}"
+        );
+    }
 }
