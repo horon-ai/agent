@@ -20,6 +20,7 @@ fn drawn(report: &Report, width: u16, language: Language) -> Vec<String> {
         visual_blocks: true,
         charts: true,
         language,
+        spin: Symbols::default().tool_running,
     };
     wrap::wrap_rows(crate::report::lines(report, &look), width)
         .iter()

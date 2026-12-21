@@ -19,6 +19,7 @@ use ratatui::style::Color;
 use serde_json::Value;
 
 use super::changes::ChangePalette;
+use super::depth::ColorDepth;
 use super::symbols::SymbolPreset;
 
 /// The dark theme shipped with the binary.
@@ -209,6 +210,138 @@ impl Default for StatusColors {
     }
 }
 
+/// The optional `surface` tokens: panels, cards, code and diffs.
+///
+/// A theme file may name any of them in its `colors` table; one it leaves out
+/// is derived from the required tokens (see [`SurfaceColors::derive`]), so a
+/// theme written before these tokens existed still loads and still draws
+/// every panel in its own palette.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurfaceColors {
+    /// The face behind a user message, a popup or an overlay.
+    pub surface: Color,
+    /// A second face, raised above `surface`: a code block.
+    pub surface_raised: Color,
+    /// The tint behind a tool call still preparing or running.
+    pub card_running: Color,
+    /// The tint behind a failed or refused tool call.
+    pub card_error: Color,
+    /// The tint behind a tool call or prompt waiting for an answer.
+    pub card_waiting: Color,
+    /// Decorative lines only: rails, tree lines, rules.
+    pub dim: Color,
+    /// Markdown headings.
+    pub heading: Color,
+    /// Markdown links.
+    pub link: Color,
+    /// Inline code.
+    pub code: Color,
+    /// The background of an added diff line.
+    pub diff_add_bg: Color,
+    /// The background of a removed diff line.
+    pub diff_remove_bg: Color,
+    /// The background of the changed span inside an added line.
+    pub diff_add_emph: Color,
+    /// The background of the changed span inside a removed line.
+    pub diff_remove_emph: Color,
+    /// Keywords in highlighted code.
+    pub syntax_keyword: Color,
+    /// String literals in highlighted code.
+    pub syntax_string: Color,
+    /// Number literals in highlighted code.
+    pub syntax_number: Color,
+    /// Comments in highlighted code.
+    pub syntax_comment: Color,
+    /// Function names in highlighted code.
+    pub syntax_function: Color,
+    /// Type names in highlighted code.
+    pub syntax_type: Color,
+}
+
+/// The `surface` token names, in the order a theme file documents them.
+pub const SURFACE_TOKENS: &[&str] = &[
+    "surface",
+    "surface_raised",
+    "card_running",
+    "card_error",
+    "card_waiting",
+    "dim",
+    "heading",
+    "link",
+    "code",
+    "diff_add_bg",
+    "diff_remove_bg",
+    "diff_add_emph",
+    "diff_remove_emph",
+    "syntax_keyword",
+    "syntax_string",
+    "syntax_number",
+    "syntax_comment",
+    "syntax_function",
+    "syntax_type",
+];
+
+impl SurfaceColors {
+    /// The surface tokens a theme that names none of them draws with.
+    ///
+    /// Faces start from the status line's background, the one surface every
+    /// theme already chose to sit behind text, and each tint mixes a little of
+    /// the matching state colour into it: enough to tell a running card from a
+    /// failed one, not so much that text on it loses contrast.
+    pub fn derive(core: &CoreColors, transcript: &TranscriptColors, status: &StatusColors) -> Self {
+        let face = status.status_bg;
+        Self {
+            surface: face,
+            surface_raised: mix(face, core.text, 0.04),
+            card_running: mix(face, transcript.tool_running, 0.10),
+            card_error: mix(face, transcript.tool_error, 0.10),
+            card_waiting: mix(face, core.warning, 0.10),
+            dim: core.border,
+            heading: core.accent,
+            link: core.accent,
+            code: transcript.tool_title,
+            diff_add_bg: mix(face, core.success, 0.12),
+            diff_remove_bg: mix(face, core.error, 0.12),
+            diff_add_emph: mix(face, core.success, 0.28),
+            diff_remove_emph: mix(face, core.error, 0.28),
+            syntax_keyword: transcript.tool_title,
+            syntax_string: core.success,
+            syntax_number: core.warning,
+            syntax_comment: core.muted,
+            syntax_function: core.accent,
+            syntax_type: transcript.user_text,
+        }
+    }
+}
+
+impl Default for SurfaceColors {
+    fn default() -> Self {
+        Self::derive(
+            &CoreColors::default(),
+            &TranscriptColors::default(),
+            &StatusColors::default(),
+        )
+    }
+}
+
+/// `base` moved `amount` of the way toward `toward`, for two RGB colours.
+///
+/// A colour that is not RGB (a palette index, the terminal's own) has no
+/// channels to mix, so the base is kept: the tint is lost, the text on it is
+/// not.
+pub(crate) fn mix(base: Color, toward: Color, amount: f32) -> Color {
+    match (base, toward) {
+        (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => {
+            let channel = |a: u8, b: u8| {
+                let value = f32::from(a) + (f32::from(b) - f32::from(a)) * amount;
+                value.round().clamp(0.0, 255.0) as u8
+            };
+            Color::Rgb(channel(r1, r2), channel(g1, g2), channel(b1, b2))
+        }
+        _ => base,
+    }
+}
+
 /// A validated theme.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
@@ -222,6 +355,13 @@ pub struct Theme {
     pub prompt: PromptColors,
     /// The `status` group.
     pub status: StatusColors,
+    /// The optional `surface` tokens, named in the file or derived.
+    pub surface: SurfaceColors,
+    /// The colours the terminal shows, which this copy was brought down to.
+    ///
+    /// Not part of the file: a theme parses as true colour, and
+    /// [`super::depth::adapt`] sets it on the copy the renderer reads.
+    pub depth: ColorDepth,
     /// The change palette the renderer draws with.
     ///
     /// Not part of the file: a theme always parses as [`ChangePalette::Theme`],
@@ -241,8 +381,22 @@ impl Default for Theme {
             transcript: TranscriptColors::default(),
             prompt: PromptColors::default(),
             status: StatusColors::default(),
+            surface: SurfaceColors::default(),
+            depth: ColorDepth::TrueColor,
             changes: ChangePalette::Theme,
             symbols: Some(SymbolPreset::Unicode),
+        }
+    }
+}
+
+impl Theme {
+    /// The style that marks a selected row: its background where the terminal
+    /// has backgrounds, reversed text where it does not.
+    pub fn selected(&self) -> ratatui::style::Style {
+        if self.depth.has_backgrounds() {
+            ratatui::style::Style::default().bg(self.prompt.selected_bg)
+        } else {
+            ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::REVERSED)
         }
     }
 }
@@ -316,6 +470,31 @@ pub fn parse(text: &str, origin: &str) -> Result<Theme, String> {
         status_text: token("status", "status_text")?,
         status_accent: token("status", "status_accent")?,
     };
+    // The surface tokens are optional: each one the file names wins, and the
+    // rest are derived from the required groups above.
+    let derived = SurfaceColors::derive(&core, &transcript, &status);
+    let optional = |name: &str, fallback: Color| resolved.get(name).copied().unwrap_or(fallback);
+    let surface = SurfaceColors {
+        surface: optional("surface", derived.surface),
+        surface_raised: optional("surface_raised", derived.surface_raised),
+        card_running: optional("card_running", derived.card_running),
+        card_error: optional("card_error", derived.card_error),
+        card_waiting: optional("card_waiting", derived.card_waiting),
+        dim: optional("dim", derived.dim),
+        heading: optional("heading", derived.heading),
+        link: optional("link", derived.link),
+        code: optional("code", derived.code),
+        diff_add_bg: optional("diff_add_bg", derived.diff_add_bg),
+        diff_remove_bg: optional("diff_remove_bg", derived.diff_remove_bg),
+        diff_add_emph: optional("diff_add_emph", derived.diff_add_emph),
+        diff_remove_emph: optional("diff_remove_emph", derived.diff_remove_emph),
+        syntax_keyword: optional("syntax_keyword", derived.syntax_keyword),
+        syntax_string: optional("syntax_string", derived.syntax_string),
+        syntax_number: optional("syntax_number", derived.syntax_number),
+        syntax_comment: optional("syntax_comment", derived.syntax_comment),
+        syntax_function: optional("syntax_function", derived.syntax_function),
+        syntax_type: optional("syntax_type", derived.syntax_type),
+    };
 
     let symbols = match object.get("symbols") {
         None | Some(Value::Null) => None,
@@ -340,6 +519,8 @@ pub fn parse(text: &str, origin: &str) -> Result<Theme, String> {
         transcript,
         prompt,
         status,
+        surface,
+        depth: ColorDepth::TrueColor,
         changes: ChangePalette::Theme,
         symbols,
     })
@@ -394,4 +575,109 @@ fn parse_index(number: &serde_json::Number) -> Result<Color, String> {
         .ok_or_else(|| format!("`{number}` is not a non-negative index"))?;
     let index = u8::try_from(index).map_err(|_| format!("`{index}` is outside 0-255"))?;
     Ok(Color::Indexed(index))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A theme naming only the twenty required tokens, as every theme written
+    /// before the surface tokens does.
+    const REQUIRED_ONLY: &str = r##"{
+        "name": "plain",
+        "colors": {
+            "accent": "#7aa2f7", "border": "#3b4261", "muted": "#8890bd", "text": "#c0caf5",
+            "success": "#9ece6a", "warning": "#e0af68", "error": "#f7768e",
+            "user_text": "#7dcfff", "assistant_text": "#c0caf5", "tool_title": "#bb9af7",
+            "tool_running": "#e0af68", "tool_done": "#9ece6a", "tool_error": "#f7768e", "notice": "#8890bd",
+            "prompt_border": "#7aa2f7", "prompt_text": "#c0caf5", "selected_bg": "#283457",
+            "status_bg": "#1f2335", "status_text": "#c0caf5", "status_accent": "#7aa2f7"
+        }
+    }"##;
+
+    #[test]
+    fn a_theme_without_surface_tokens_derives_them() {
+        let theme = parse(REQUIRED_ONLY, "plain.json").unwrap();
+        assert_eq!(theme.surface.surface, Color::Rgb(0x1f, 0x23, 0x35));
+        assert_eq!(theme.surface.heading, Color::Rgb(0x7a, 0xa2, 0xf7));
+        assert_eq!(theme.surface.code, Color::Rgb(0xbb, 0x9a, 0xf7));
+        assert_ne!(theme.surface.diff_add_bg, theme.surface.diff_remove_bg);
+        assert_eq!(theme.depth, ColorDepth::TrueColor);
+    }
+
+    #[test]
+    fn a_named_surface_token_wins_over_the_derived_one() {
+        let text = REQUIRED_ONLY.replace("\"status_bg\"", "\"surface\": \"#101010\", \"status_bg\"");
+        let theme = parse(&text, "plain.json").unwrap();
+        assert_eq!(theme.surface.surface, Color::Rgb(0x10, 0x10, 0x10));
+    }
+
+    #[test]
+    fn a_broken_surface_token_names_itself() {
+        let text = REQUIRED_ONLY.replace("\"status_bg\"", "\"surface\": \"#zzzzzz\", \"status_bg\"");
+        let error = parse(&text, "plain.json").unwrap_err();
+        assert!(error.contains("colors.surface"), "{error}");
+    }
+
+    /// WCAG relative luminance of an RGB colour.
+    fn luminance(color: Color) -> Option<f64> {
+        let Color::Rgb(red, green, blue) = color else {
+            return None;
+        };
+        let channel = |value: u8| {
+            let value = f64::from(value) / 255.0;
+            if value <= 0.039_28 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        Some(0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue))
+    }
+
+    fn contrast(a: Color, b: Color) -> Option<f64> {
+        let (a, b) = (luminance(a)?, luminance(b)?);
+        let (light, dark) = if a > b { (a, b) } else { (b, a) };
+        Some((light + 0.05) / (dark + 0.05))
+    }
+
+    #[test]
+    fn every_built_in_theme_keeps_text_readable_on_its_surfaces() {
+        for name in BUILTIN_NAMES {
+            let theme = parse(builtin_source(name).unwrap(), name).unwrap();
+            let surface = theme.surface;
+            let pairs = [
+                ("text on surface", theme.core.text, surface.surface, 4.5),
+                ("text on raised surface", theme.core.text, surface.surface_raised, 4.5),
+                ("text on added emphasis", theme.core.text, surface.diff_add_emph, 4.5),
+                (
+                    "text on removed emphasis",
+                    theme.core.text,
+                    surface.diff_remove_emph,
+                    4.5,
+                ),
+                ("success on added line", theme.core.success, surface.diff_add_bg, 3.0),
+                ("error on removed line", theme.core.error, surface.diff_remove_bg, 3.0),
+            ];
+            for (what, foreground, background, floor) in pairs {
+                if let Some(ratio) = contrast(foreground, background) {
+                    assert!(ratio >= floor, "{name}: {what} is {ratio:.2}:1, below {floor}:1");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_default_themes_keep_secondary_text_readable() {
+        for name in ["dark", "light"] {
+            let theme = parse(builtin_source(name).unwrap(), name).unwrap();
+            for (face, background) in [
+                ("surface", theme.surface.surface),
+                ("status line", theme.status.status_bg),
+            ] {
+                let ratio = contrast(theme.core.muted, background).unwrap();
+                assert!(ratio >= 4.5, "{name}: muted on {face} is {ratio:.2}:1");
+            }
+        }
+    }
 }

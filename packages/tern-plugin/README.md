@@ -1,0 +1,33 @@
+# Horon Agent for Tern
+
+Install [Horon](../../README.md#install) with its terminal client and configure a model provider first. Check that `horon --version` works in Tern. From this checkout run
+
+```sh
+tern plugin install ./packages/tern-plugin
+```
+
+Tern loads the plugin on install or the next launch. It adds **Horon Agent** under Settings → Agents → Custom agents and leaves your default agent alone. Select it as the default to use New agent block. Open a **new shell** for command interception. Existing shells keep their environment.
+
+Tern 1.0 on macOS with zsh is the tested setup. The chat launcher uses Python 3.8+ when available to run Horon's ACP readiness check before Tern requests its first session. This lets Horon load its model list. Without Python, it starts `horon acp` directly. If the first chat only lists the current model, open a second chat after the server is ready.
+
+| In Tern | From a shell | Result |
+|---|---|---|
+| Horon: New chat | `horon` or `tern acp horon` | Start native chat in the working directory |
+| Horon: Ask in a new chat | `tern acp horon --prompt 'Explain this project'` | Send the first prompt |
+| Horon: Browse sessions | `horon --resume` | Choose a saved conversation |
+| Horon: Continue last session | `horon --continue` | Reopen the latest conversation in this directory |
+| Horon: Open terminal | `tern plain horon` or `TERN_TSP=0 horon` | Run the Horon terminal client with its normal keys and terminal I/O |
+| Shell command | `horon run 'Summarize the repository'` | Run once and keep the CLI exit status |
+
+Use `horon --resume ID`, `horon --model MODEL` and `horon --add-dir PATH` in a new integrated shell. For an explicit launch with more chat options use `tern acp horon --mode ask-commands --model MODEL`. Tern handles chat rendering, file attachments, permission cards, cancellation and reconnecting to saved sessions. Horon's [ACP adapter](../docs-site/reference/protocol/acp.mdx) runs over standard input and output. Choose a model or effort in chat with `/model`, `/models` or `/effort`. The adapter uses the configured Horon provider, `[acp]` tool profile and `[tools] approval_mode`. Set `approval_mode = "write"` under `[tools]` to ask before running commands or writing files. The plugin never grants permissions. Interrupt a running turn with Esc. After closing a chat use the session list to reopen it.
+
+## Troubleshooting and removal
+
+- Check `tern plugin list` and Settings → Plugins. For a missing model configure a provider in Horon. If the ID `horon` already belongs to a different command, rename it under Custom agents first. A compatible existing entry keeps its arguments and environment.
+- Tern's shell integration supplies the launcher path on supported Unix shells. When a shell overrides it, use the palette or `tern acp horon` directly. Pipes, multiplexers and other CLI options go to Horon unchanged. If Tern cannot open a chat, use `tern plain horon`. Failed prompts are never retried automatically.
+- Tern's omp links, managed omp installation, Carly backend and omp-specific transcript features remain specific to omp. Horon does not advertise ACP session forking. Use terminal mode for Horon-specific interactive commands.
+- Remove the plugin's Horon Agent entry under Custom agents after `tern plugin remove horon` so it no longer points to the removed launcher. Open a fresh shell. This keeps saved Horon sessions and provider settings.
+
+## Development
+
+Run `tern plugin link ./packages/tern-plugin` for live edits and `tern plugin unlink horon` to stop. Tern installs this directory directly. No compilation or service is required at runtime. In this directory `make check` runs Luau compilation, type checking against `tern plugin types`, ShellCheck, isolated installation and pseudo-terminal tests. It requires Tern, Luau, luau-lsp, ShellCheck, make and Python 3.10+ on Unix. `make smoke` also needs Horon and a desktop session. It opens an isolated Tern test window and uses a local test provider.

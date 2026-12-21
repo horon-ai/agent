@@ -587,7 +587,7 @@ fn render_diverging(spec: &ChartSpec, ctx: &RenderCtx<'_>) -> Option<Vec<Vec<Spa
         Some(Polarity::Lower) => ctx.theme.core.success,
         _ => ctx.theme.core.error,
     };
-    let axis_style = Style::default().fg(ctx.theme.core.border);
+    let axis_style = Style::default().fg(ctx.theme.surface.dim);
 
     let mut rows = Vec::new();
     for (cat_idx, cat_raw) in spec.categories.iter().enumerate() {
@@ -825,7 +825,7 @@ fn render_progress(spec: &ChartSpec, ctx: &RenderCtx<'_>) -> Option<Vec<Vec<Span
         if empty > 0 {
             row.push(Span::styled(
                 ctx.glyphs.track_empty.repeat(empty),
-                Style::default().fg(ctx.theme.core.border),
+                Style::default().fg(ctx.theme.surface.dim),
             ));
         }
         let (suffix_spans, suffix_cols) =

@@ -1,0 +1,8 @@
+schema = 1
+id = "horon"
+name = "Horon Agent"
+version = "0.1.0"
+description = "Open Horon in Tern chat or its terminal interface, and resume saved conversations."
+icon = "sparkle"
+host = "host.luau"
+window = "window.luau"

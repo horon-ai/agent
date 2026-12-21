@@ -8,6 +8,7 @@
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use crate::theme::symbols::Border;
 use crate::theme::{Symbols, Theme};
 use crate::wrap::{self, Indented};
 
@@ -27,8 +28,6 @@ pub use table::{
     analyze_table, parse_cell, parse_table, strip_inline_marks,
 };
 
-const TABLE_LEAD: usize = 2;
-
 /// Parse, plan, and render a GFM Markdown table into chart rows when chart-worthy.
 pub fn render_markdown_table_chart(
     lines: &[&str],
@@ -47,20 +46,66 @@ pub fn render_fence_chart(body: &[&str], theme: &Theme, symbols: Symbols, width:
     render_chart(&spec, theme, symbols, width)
 }
 
-/// Render an aligned GFM [`ParsedTable`] within `width` display columns.
+/// The glyphs where a table's column lines meet its top, header and bottom
+/// borders. [`crate::theme::Border`] names corners and tees but not these
+/// junctions, so the unicode presets share them here and the ascii preset
+/// meets every line with `+`.
+struct Junctions {
+    top: &'static str,
+    cross: &'static str,
+    bottom: &'static str,
+}
+
+impl Junctions {
+    fn of(border: &Border) -> Self {
+        if *border == Border::ASCII {
+            Self {
+                top: "+",
+                cross: "+",
+                bottom: "+",
+            }
+        } else {
+            Self {
+                top: "┬",
+                cross: "┼",
+                bottom: "┴",
+            }
+        }
+    }
+}
+
+/// One horizontal border of a table: `left`, a run of `horizontal` per column
+/// (a blank column wider on each side), `joint` between columns, `right`.
+fn border_row(left: &str, joint: &str, right: &str, widths: &[usize], horizontal: &str, style: Style) -> Span<'static> {
+    let mut text = String::with_capacity(widths.iter().sum::<usize>() * horizontal.len() + widths.len() * 8);
+    text.push_str(left);
+    for (col, &col_w) in widths.iter().enumerate() {
+        if col > 0 {
+            text.push_str(joint);
+        }
+        for _ in 0..col_w + 2 {
+            text.push_str(horizontal);
+        }
+    }
+    text.push_str(right);
+    Span::styled(text, style)
+}
+
+/// Render an aligned GFM [`ParsedTable`] within `width` display columns, as a
+/// box whose corners and lines come from the glyph preset.
 pub fn render_table_rows(table: &ParsedTable, theme: &Theme, symbols: Symbols, width: u16) -> Vec<Indented> {
     let col_count = table.column_count();
     let total_w = usize::from(width);
     if col_count == 0 || total_w < 8 {
         return Vec::new();
     }
-    let ascii = symbols.bar_full == "#";
-    let sep = if ascii { " | " } else { " │ " };
-    let rule_ch = if ascii { "-" } else { "─" };
-    let cross = if ascii { "-+-" } else { "─┼─" };
-    let lead = if total_w >= 24 { TABLE_LEAD } else { 0 };
-    let avail = total_w.saturating_sub(lead);
-    let overhead = sep.chars().count().saturating_mul(col_count.saturating_sub(1));
+    let border = symbols.border;
+    let ascii = border == Border::ASCII;
+    let joints = Junctions::of(&border);
+    // `│ a │ b │`: one blank inside each side, one line and a blank each side
+    // of a column joint.
+    let overhead = 4 + 3 * col_count.saturating_sub(1);
+    let avail = total_w;
 
     let mut widths: Vec<usize> = (0..col_count)
         .map(|col| {
@@ -94,61 +139,51 @@ pub fn render_table_rows(table: &ParsedTable, theme: &Theme, symbols: Symbols, w
         widths.fill(1.max(avail.saturating_sub(overhead) / col_count.max(1)));
     }
 
-    let mut out = Vec::with_capacity(table.rows.len() + 2);
-    let head_style = Style::default().fg(theme.core.text).add_modifier(Modifier::BOLD);
-    let sep_style = Style::default().fg(theme.core.border);
-
-    let mut header_spans = Vec::new();
-    if lead > 0 {
-        header_spans.push(wrap::padding(lead));
-    }
-    for (col, &col_w) in widths.iter().enumerate() {
-        if col > 0 {
-            header_spans.push(Span::styled(sep, sep_style));
-        }
-        let text = table.headers.get(col).map_or("", |c| c.text.as_str());
-        let align = table.alignments.get(col).copied().unwrap_or(ColumnAlign::Left);
-        header_spans.push(Span::styled(align_cell(text, col_w, align, ascii), head_style));
-    }
-    out.push(Indented::plain(render::clamp_line(Line::from(header_spans), total_w)));
-
-    let rule_cap = widths.iter().sum::<usize>() * rule_ch.len() + widths.len().saturating_sub(1) * cross.len();
-    let mut rule_str = String::with_capacity(rule_cap);
-    for (col, &col_w) in widths.iter().enumerate() {
-        if col > 0 {
-            rule_str.push_str(cross);
-        }
-        for _ in 0..col_w {
-            rule_str.push_str(rule_ch);
-        }
-    }
-    let mut rule_spans = Vec::new();
-    if lead > 0 {
-        rule_spans.push(wrap::padding(lead));
-    }
-    rule_spans.push(Span::styled(rule_str, sep_style));
-    out.push(Indented::plain(render::clamp_line(Line::from(rule_spans), total_w)));
-
-    for row in &table.rows {
-        let mut row_spans = Vec::new();
-        if lead > 0 {
-            row_spans.push(wrap::padding(lead));
-        }
+    let mut out = Vec::with_capacity(table.rows.len() + 4);
+    let head_style = Style::default().fg(theme.surface.heading).add_modifier(Modifier::BOLD);
+    let line_style = Style::default().fg(theme.surface.dim);
+    let edge = |text: &'static str| Span::styled(text, line_style);
+    let border_line = |left: &str, joint: &str, right: &str| {
+        let span = border_row(left, joint, right, &widths, border.horizontal, line_style);
+        Indented::plain(render::clamp_line(Line::from(vec![span]), total_w))
+    };
+    // One row of cells between the sides, `cell(col)` giving each cell's text
+    // and style.
+    let cells_row = |cell: &dyn Fn(usize) -> (String, Style)| {
+        let mut spans: Vec<Span<'static>> = Vec::with_capacity(col_count * 2 + 2);
+        spans.push(edge(border.vertical));
         for (col, &col_w) in widths.iter().enumerate() {
             if col > 0 {
-                row_spans.push(Span::styled(sep, sep_style));
+                spans.push(edge(border.vertical));
             }
-            let (text, emphasis) = row.get(col).map_or(("", false), |c| (c.text.as_str(), c.emphasis));
+            let (text, style) = cell(col);
             let align = table.alignments.get(col).copied().unwrap_or(ColumnAlign::Left);
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(align_cell(&text, col_w, align, ascii), style));
+            spans.push(Span::raw(" "));
+        }
+        spans.push(edge(border.vertical));
+        Indented::plain(render::clamp_line(Line::from(spans), total_w))
+    };
+
+    out.push(border_line(border.top_left, joints.top, border.top_right));
+    out.push(cells_row(&|col| {
+        let text = table.headers.get(col).map_or("", |c| c.text.as_str());
+        (text.to_string(), head_style)
+    }));
+    out.push(border_line(border.tee_left, joints.cross, border.tee_right));
+    for row in &table.rows {
+        out.push(cells_row(&|col| {
+            let (text, emphasis) = row.get(col).map_or(("", false), |c| (c.text.as_str(), c.emphasis));
             let style = if emphasis {
                 Style::default().fg(theme.core.text).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(theme.transcript.assistant_text)
             };
-            row_spans.push(Span::styled(align_cell(text, col_w, align, ascii), style));
-        }
-        out.push(Indented::plain(render::clamp_line(Line::from(row_spans), total_w)));
+            (text.to_string(), style)
+        }));
     }
+    out.push(border_line(border.bottom_left, joints.bottom, border.bottom_right));
     out
 }
 
@@ -184,4 +219,65 @@ fn align_cell(text: &str, col_w: usize, align: ColumnAlign, ascii: bool) -> Stri
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::SymbolPreset;
+
+    fn table(source: &[&str]) -> ParsedTable {
+        parse_table(source).expect("a table")
+    }
+
+    fn text(rows: Vec<Indented>, width: u16) -> Vec<String> {
+        wrap::wrap_rows(rows, width)
+            .iter()
+            .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn a_table_is_a_rounded_box_in_dim_lines_with_a_bold_heading_row() {
+        let theme = Theme::default();
+        let parsed = table(&["| a | b |", "|---|---|", "| 1 | 2 |"]);
+        let rows = render_table_rows(&parsed, &theme, SymbolPreset::Unicode.symbols(), 30);
+        let styled = wrap::wrap_rows(rows.clone(), 30);
+        assert_eq!(
+            text(rows, 30)
+                .iter()
+                .map(|row| row.trim_end().to_string())
+                .collect::<Vec<_>>(),
+            vec!["╭───┬───╮", "│ a │ b │", "├───┼───┤", "│ 1 │ 2 │", "╰───┴───╯"]
+        );
+        assert_eq!(styled[0].spans[0].style.fg, Some(theme.surface.dim));
+        let head = styled[1].spans.iter().find(|span| span.content.trim() == "a").unwrap();
+        assert_eq!(head.style.fg, Some(theme.surface.heading));
+        assert!(head.style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn the_ascii_preset_has_only_ascii_structure() {
+        let parsed = table(&["| a | b |", "|---|---|", "| 1 | 2 |"]);
+        let rows = render_table_rows(&parsed, &Theme::default(), SymbolPreset::Ascii.symbols(), 30);
+        let rows = text(rows, 30);
+        assert!(rows.iter().all(|row| row.is_ascii()), "{rows:?}");
+        assert_eq!(rows[0].trim_end(), "+---+---+");
+        assert_eq!(rows[1].trim_end(), "| a | b |");
+    }
+
+    #[test]
+    fn too_narrow_a_table_cuts_columns_with_the_ellipsis_and_stays_inside_the_pane() {
+        let parsed = table(&[
+            "| name | note |",
+            "|---|---|",
+            "| alpha | a note that is far too long |",
+        ]);
+        let rows = text(
+            render_table_rows(&parsed, &Theme::default(), SymbolPreset::Unicode.symbols(), 20),
+            20,
+        );
+        assert!(rows.iter().any(|row| row.contains('…')), "{rows:?}");
+        assert!(rows.iter().all(|row| wrap::drawn_width(row) <= 20), "{rows:?}");
+    }
 }

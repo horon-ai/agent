@@ -137,7 +137,10 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
         accent,
     )];
     if view.listing {
-        title.push(Span::styled(format!(" · {}", view.roles.len()), muted));
+        title.push(Span::styled(
+            format!(" {} {}", look.symbols.separator, view.roles.len()),
+            muted,
+        ));
     }
     out.push(Indented::plain(Line::from(title)));
     for note in &view.notes {
@@ -178,7 +181,10 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
                 None => spans.push(Span::styled(i18n::ui(lang, UiKey::RolesInherit).to_string(), muted)),
             }
             if let Some(from) = from {
-                spans.push(Span::styled(format!(" · {}", origin_label(lang, from)), muted));
+                spans.push(Span::styled(
+                    format!(" {} {}", look.symbols.separator, origin_label(lang, from)),
+                    muted,
+                ));
             }
             out.push(Indented::new(Line::from(spans), value_column));
         }

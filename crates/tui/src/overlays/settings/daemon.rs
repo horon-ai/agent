@@ -12,8 +12,10 @@ use ratatui::widgets::Paragraph;
 
 use super::SettingsOverlay;
 use crate::i18n::{self, UiKey};
+use crate::look;
 use crate::settings::DaemonSettings;
-use crate::theme::Theme;
+use crate::theme::{Symbols, Theme};
+use crate::wrap;
 
 /// Width of the label column on the daemon tab.
 ///
@@ -27,7 +29,12 @@ const DAEMON_LABEL_WIDTH: usize = 28;
 /// A row prints the label the server sent, its value, and where the value came
 /// from. None of the three is computed here: the client draws what it was told,
 /// which is what keeps this tab honest about values it cannot set.
-pub(super) fn daemon_lines(overlay: &SettingsOverlay, theme: &Theme) -> Vec<Line<'static>> {
+pub(super) fn daemon_lines(
+    overlay: &SettingsOverlay,
+    theme: &Theme,
+    symbols: &Symbols,
+    width: u16,
+) -> Vec<Line<'static>> {
     let lang = overlay.language();
     if overlay.daemon().rows().is_empty() {
         // Every state without rows says which one it is: "not read yet",
@@ -45,27 +52,39 @@ pub(super) fn daemon_lines(overlay: &SettingsOverlay, theme: &Theme) -> Vec<Line
         .enumerate()
         .map(|(position, row)| {
             let chosen = position == overlay.daemon_row;
+            let selected = theme.selected();
             let base = if chosen {
-                Style::default()
-                    .fg(theme.core.text)
-                    .bg(theme.prompt.selected_bg)
-                    .add_modifier(Modifier::BOLD)
+                selected.fg(theme.core.text).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(theme.core.text)
             };
             let origin = if chosen {
-                Style::default()
-                    .fg(theme.core.text)
-                    .bg(theme.prompt.selected_bg)
-                    .add_modifier(Modifier::ITALIC)
+                selected.fg(theme.core.text).add_modifier(Modifier::ITALIC)
             } else {
                 Style::default().fg(theme.core.muted)
             };
-            Line::from(vec![
-                Span::styled(format!("  {:<width$} ", row.label, width = DAEMON_LABEL_WIDTH), base),
-                Span::styled(row.value.clone(), base),
-                Span::styled(format!("  {}", row.source_label_in(lang)), origin),
-            ])
+            let mut spans = if chosen {
+                vec![
+                    Span::styled(symbols.rail, selected.fg(theme.core.accent)),
+                    Span::styled(" ", base),
+                ]
+            } else {
+                vec![Span::raw(
+                    " ".repeat(unicode_width::UnicodeWidthStr::width(symbols.rail) + 1),
+                )]
+            };
+            spans.push(Span::styled(
+                format!("{:<width$} ", row.label, width = DAEMON_LABEL_WIDTH),
+                base,
+            ));
+            spans.push(Span::styled(row.value.clone(), base.fg(theme.core.accent)));
+            spans.push(Span::styled(format!("  {}", row.source_label_in(lang)), origin));
+            let mut spans = look::truncate_spans(spans, usize::from(width), symbols.ellipsis);
+            if chosen {
+                let pad = usize::from(width).saturating_sub(look::spans_width(&spans));
+                spans.push(Span::styled(wrap::padding(pad).content, base));
+            }
+            Line::from(spans)
         })
         .collect()
 }
@@ -81,16 +100,10 @@ pub(super) fn draw_daemon_footer(frame: &mut Frame<'_>, area: Rect, overlay: &Se
             .unwrap_or_else(|| overlay.daemon().notice_in(lang).to_string()),
     };
     frame.render_widget(
-        Paragraph::new(vec![
-            Line::from(Span::styled(
-                format!(" {description}"),
-                Style::default().fg(theme.core.text),
-            )),
-            Line::from(Span::styled(
-                i18n::ui(lang, UiKey::SettingsDaemonFooterKeys),
-                Style::default().fg(theme.core.muted),
-            )),
-        ]),
+        Paragraph::new(Line::from(Span::styled(
+            format!(" {description}"),
+            Style::default().fg(theme.core.text),
+        ))),
         area,
     );
 }

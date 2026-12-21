@@ -112,6 +112,10 @@ pub struct App {
     pub waiting_prompts: VecDeque<Prompt>,
     /// A fatal or connection-level sentence drawn across the top.
     pub banner: Option<String>,
+    /// Whether the bridge is dialling the server again after the connection
+    /// closed; the banner then says so in the warning colour, with the
+    /// turning mark, rather than as a failure.
+    pub reconnecting: bool,
     /// Whether the loop should keep going.
     pub running: bool,
     /// What `run` returns once the loop ends.
@@ -343,6 +347,9 @@ pub struct App {
     pub selection: Option<crate::selection::Selection>,
     /// Where the conversation rows sat on the last frame, for the mouse.
     pub pane: crate::selection::Geometry,
+    /// The rows the conversation pane built in earlier frames, reused while the
+    /// blocks they came from are unchanged.
+    pub(crate) render_cache: crate::render_cache::RenderCache,
     /// The local draft suggestion: a ghost suffix offered from drafts already
     /// in memory, shown only for the exact text it was computed from.
     pub(crate) suggestions: Suggestions,
@@ -462,6 +469,7 @@ impl App {
             prompt: None,
             waiting_prompts: VecDeque::new(),
             banner: None,
+            reconnecting: false,
             running: true,
             exit_code: 0,
             input_blocked: false,
@@ -538,6 +546,7 @@ impl App {
             skill_blocks: crate::dock::SkillBlocks::default(),
             selection: None,
             pane: crate::selection::Geometry::default(),
+            render_cache: crate::render_cache::RenderCache::default(),
             suggestions: Suggestions::new(),
             suggestions_enabled: false,
             commands: Registry::default(),
@@ -663,7 +672,7 @@ impl App {
         }
         self.session_status = Some("idle".to_string());
         self.withdraw_prompts("the connection was lost");
-        self.transcript.end_running_tools();
+        self.transcript.end_running_tools(false);
         // A steer whose request was on its way gets its own answer from the
         // bridge, and one the harness accepted is taken back when the
         // connection returns, so neither joins the queue counted below.
@@ -672,6 +681,15 @@ impl App {
             self.transcript
                 .push_notice(format!("{waiting} queued message(s) cannot be sent"));
         }
+    }
+
+    /// The glyph running work is drawn with on this frame: the spinner's
+    /// current frame, its first frame under `reduced` motion, and the still
+    /// running glyph under `static`, so a running card keeps its mark.
+    pub(crate) fn spin(&self) -> &'static str {
+        self.motion
+            .glyph(self.symbols, self.motion_frame)
+            .unwrap_or(self.symbols.tool_running)
     }
 
     /// Fold one protocol event into the state.
@@ -707,9 +725,10 @@ impl App {
                 self.transcript.tool_input(call_id, delta);
             }
             // `ToolExec` follows `ToolStart` for the same call, so its line is
-            // already in the transcript; a call that starts execution without
-            // a start event still gets a line when it finishes.
-            ApiEvent::ToolExec { .. } => {}
+            // already in the transcript and moves from preparing to running; a
+            // call that starts execution without a start event still gets a
+            // line when it finishes.
+            ApiEvent::ToolExec { call_id, .. } => self.transcript.tool_exec(call_id),
             ApiEvent::BackgroundProgress {
                 session_id,
                 task_id,
@@ -778,7 +797,7 @@ impl App {
             } => {
                 self.stopped_warning = None;
                 self.transcript.text_done();
-                self.transcript.end_running_tools();
+                self.transcript.end_running_tools(false);
                 self.pending_turn = false;
                 self.resend_held = false;
                 // TurnDone also closes interrupted and failed turns. Preserve
@@ -815,7 +834,8 @@ impl App {
                 self.transcript.end_turn();
             }
             ApiEvent::TurnStopped { reason, message, .. } => {
-                self.transcript.end_running_tools();
+                self.transcript
+                    .end_running_tools(matches!(reason, TurnStopReason::Interrupted));
                 self.pending_turn = false;
                 // A turn boundary is a fresh chance to send: a message a
                 // refused send left waiting is not held for ever.

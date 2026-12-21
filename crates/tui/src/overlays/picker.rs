@@ -189,6 +189,11 @@ pub struct Picker {
     empty: String,
     /// Whether the rows are still on their way from the harness.
     loading: bool,
+    /// Why the rows could not be had, drawn in place of the list.
+    error: Option<String>,
+    /// The glyph the loading row turns on this frame; empty until the caller
+    /// has one, when the preset's first spinner frame stands in.
+    spin: &'static str,
     /// Rows one page key covers, measured by the last draw.
     page: usize,
     /// UI language for filter chrome and footer hints.
@@ -207,6 +212,8 @@ impl Picker {
             filter: String::new(),
             empty: empty.into(),
             loading: false,
+            error: None,
+            spin: "",
             page: FIRST_PAGE,
             lang: horon_agent_tool_types::Language::En,
         };
@@ -267,6 +274,18 @@ impl Picker {
     /// Whether the rows are still being fetched.
     pub fn is_loading(&self) -> bool {
         self.loading
+    }
+
+    /// The rows could not be had: the list shows `message` in place of them
+    /// and stops loading.
+    pub fn fail(&mut self, message: impl Into<String>) {
+        self.loading = false;
+        self.error = Some(message.into());
+    }
+
+    /// Set the glyph the loading row turns on for the frame about to be drawn.
+    pub fn set_spin(&mut self, spin: &'static str) {
+        self.spin = spin;
     }
 
     /// The rows the filter leaves, in display order.
@@ -333,6 +352,7 @@ impl Picker {
     pub fn fill(&mut self, rows: Vec<Row>) {
         self.rows = rows;
         self.loading = false;
+        self.error = None;
         self.selected = 0;
         self.refilter();
     }
@@ -346,6 +366,7 @@ impl Picker {
     pub fn refill(&mut self, rows: Vec<Row>, keep: &str) {
         self.rows = rows;
         self.loading = false;
+        self.error = None;
         self.refilter();
         self.selected = self
             .visible
@@ -382,15 +403,24 @@ impl Picker {
         self.rows.get(index)
     }
 
-    /// The line drawn where the rows would be when there are none.
-    pub fn empty_text(&self) -> &str {
-        if self.loading {
-            return "loading…";
-        }
-        if self.rows.is_empty() {
-            return &self.empty;
-        }
-        "nothing matches that filter"
+    /// What the list says when the caller gave it no rows at all.
+    pub(super) fn empty_text(&self) -> &str {
+        &self.empty
+    }
+
+    /// Whether the filter, not the caller's list, left the rows empty.
+    pub(super) fn filtered_out(&self) -> bool {
+        !self.rows.is_empty() && self.visible.is_empty()
+    }
+
+    /// The failure that replaced the rows, if any.
+    pub(super) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// The glyph the loading row turns on.
+    pub(super) fn spin(&self) -> &'static str {
+        self.spin
     }
 
     /// Rows one page key covers.

@@ -94,45 +94,96 @@ mod built {
 /// with one.
 pub const PAD: usize = 2;
 
-/// The two sides a boxed line is drawn between.
+/// The sides a boxed or railed line is drawn between.
 ///
-/// A card's rows are its text with an edge and [`PAD`] blank columns on each
-/// side. The sides take their columns out of the pane's width before the text
-/// is broken, and every row is padded to that width, so the right edge lines
-/// up down the whole card however the text inside it wrapped.
+/// A boxed card's rows are its text with an edge and [`PAD`] blank columns on
+/// each side; a railed card's rows are its text after a left rail and one
+/// blank column, with no right edge. Either way the sides take their columns
+/// out of the pane's width before the text is broken, and every row is padded
+/// to that width in the fill style, so a box's right edge lines up and a
+/// rail's tinted face reaches the pane's edge however the text wrapped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sides {
-    /// The glyph drawn at both edges of every row.
+    /// The glyph drawn at the left edge of every row, and at the right edge
+    /// of a box.
     pub edge: &'static str,
     /// The style the edges are drawn in.
     pub style: Style,
+    /// Whether the edge is drawn on the right too: a box rather than a rail.
+    pub right: bool,
+    /// Blank columns between an edge and the text.
+    pub pad: usize,
+    /// The style of the blank columns, and the base of every span of text on
+    /// the row: a face's background reaches under the text this way.
+    pub fill: Style,
 }
 
 impl Sides {
-    /// Columns the text of a row gets inside a pane `width` columns wide.
-    pub(crate) fn inner(&self, width: usize) -> usize {
-        width.saturating_sub(2 * (self.edge.width() + PAD)).max(1)
+    /// A box: the edge on both sides, [`PAD`] blank columns inside each, the
+    /// blanks in the edge's own style.
+    pub const fn boxed(edge: &'static str, style: Style) -> Self {
+        Self {
+            edge,
+            style,
+            right: true,
+            pad: PAD,
+            fill: style,
+        }
     }
 
-    /// `columns` blank columns in the sides' style, borrowed when they fit.
+    /// A rail: the edge on the left only, one blank column after it and one
+    /// before the pane's edge, the row filled in `fill` under its text.
+    pub const fn rail(edge: &'static str, style: Style, fill: Style) -> Self {
+        Self {
+            edge,
+            style,
+            right: false,
+            pad: 1,
+            fill,
+        }
+    }
+
+    /// Columns the edges and their blanks take from a row.
+    fn spent(&self) -> usize {
+        let edges = if self.right { 2 } else { 1 };
+        edges * self.edge.width() + 2 * self.pad
+    }
+
+    /// Columns the text of a row gets inside a pane `width` columns wide.
+    pub(crate) fn inner(&self, width: usize) -> usize {
+        width.saturating_sub(self.spent()).max(1)
+    }
+
+    /// `columns` blank columns in the fill style, borrowed when they fit.
     fn gap(&self, columns: usize) -> Span<'static> {
         let mut gap = padding(columns);
-        gap.style = self.style;
+        gap.style = self.fill;
         gap
     }
 
-    /// `row` between the two edges, padded out to `inner` columns.
+    /// `row` between the edges, padded out to `inner` columns.
     fn enclose(&self, row: Line<'static>, inner: usize, known_used: Option<usize>) -> Line<'static> {
         let used = known_used.unwrap_or_else(|| row.spans.iter().map(|span| drawn_width(&span.content)).sum());
         let mut spans: Vec<Span<'static>> = Vec::with_capacity(row.spans.len() + 4);
         spans.push(Span::styled(self.edge, self.style));
-        // The gap and the padding take the sides' style too: a card's edge
-        // colour does not show on a blank, while a filled box keeps its
-        // background across the whole row.
-        spans.push(self.gap(PAD));
-        spans.extend(row.spans);
-        spans.push(self.gap(inner.saturating_sub(used) + PAD));
-        spans.push(Span::styled(self.edge, self.style));
+        // The gap and the padding take the fill style: a card's edge colour
+        // does not show on a blank, while a filled face keeps its background
+        // across the whole row, under the text as well.
+        spans.push(self.gap(self.pad));
+        // A box's text keeps its own styles, as it always has; a rail's face
+        // is the base under every span of text so the tint has no holes.
+        let fill = self.fill;
+        let filled = !self.right && fill != Style::default();
+        spans.extend(row.spans.into_iter().map(|mut span| {
+            if filled {
+                span.style = fill.patch(span.style);
+            }
+            span
+        }));
+        spans.push(self.gap(inner.saturating_sub(used) + self.pad));
+        if self.right {
+            spans.push(Span::styled(self.edge, self.style));
+        }
         Line {
             style: row.style,
             alignment: row.alignment,
@@ -774,5 +825,47 @@ fn row_of(cells: &[Cell], line: &Line<'static>, lead: usize) -> Line<'static> {
         style: line.style,
         alignment: line.alignment,
         spans,
+    }
+}
+
+#[cfg(test)]
+mod rail_tests {
+    use ratatui::style::Color;
+
+    use super::*;
+
+    fn drawn(row: &Line<'_>) -> (usize, String) {
+        let text: String = row.spans.iter().map(|span| span.content.as_ref()).collect();
+        (row.spans.iter().map(|span| drawn_width(&span.content)).sum(), text)
+    }
+
+    #[test]
+    fn a_rail_row_fills_the_pane_and_keeps_wide_characters_whole() {
+        let face = Style::default().bg(Color::Blue);
+        let sides = Sides::rail("▌", Style::default().fg(Color::Red), face);
+        let line = Line::from(Span::raw("한글 문장이 좁은 칸에서 이어집니다 abc"));
+        let rows = wrap_rows(vec![Indented::boxed(line, 0, sides)], 12);
+        assert!(rows.len() > 1);
+        for row in &rows {
+            let (width, text) = drawn(row);
+            assert_eq!(width, 12, "{text:?}");
+            assert!(text.starts_with("▌ "), "{text:?}");
+            // The face reaches under the text, not only the padding.
+            assert!(row.spans.iter().skip(1).all(|span| span.style.bg == Some(Color::Blue)));
+        }
+        let joined: String = rows.iter().map(|row| drawn(row).1).collect();
+        assert!(joined.contains("한글"));
+    }
+
+    /// A pane narrower than the rail and its blanks (the client refuses
+    /// anything under 20 columns, so this is a guard, not a layout): every
+    /// character is still drawn exactly once, one per row.
+    #[test]
+    fn a_rail_in_a_one_column_pane_keeps_every_character_once() {
+        let sides = Sides::rail("|", Style::default(), Style::default());
+        let rows = wrap_rows(vec![Indented::boxed(Line::from("abc"), 0, sides)], 1);
+        assert_eq!(rows.len(), 3);
+        let text: String = rows.iter().map(|row| drawn(row).1.replace(['|', ' '], "")).collect();
+        assert_eq!(text, "abc");
     }
 }

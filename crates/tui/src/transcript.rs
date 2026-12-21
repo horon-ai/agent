@@ -24,6 +24,9 @@ mod a2ui_ops;
 mod activity;
 #[path = "transcript_changed.rs"]
 mod changed;
+#[path = "transcript_phase.rs"]
+mod phase;
+pub use phase::{TURN_ENDED, TURN_STOPPED};
 
 use crate::tool_expand::{self, ExpandState};
 use crate::tool_line::{self, DEFAULT_OUTPUT_LINES, OutputHead};
@@ -90,12 +93,6 @@ impl ToolState {
     }
 }
 
-/// What a tool line says when the turn ended before its result arrived.
-///
-/// Neutral on purpose: a cancelled turn and a dead connection end calls the
-/// same way, and neither says anything about the tool itself.
-pub const TURN_ENDED: &str = "the turn ended before this call reported";
-
 /// One tool call, as far as the client knows it.
 ///
 /// The call id is kept because parallel calls of the same tool are ordinary:
@@ -116,6 +113,11 @@ pub struct ToolCall {
     pub duration_ms: Option<u64>,
     /// The head of the call's output, kept only as far as the preview needs.
     pub output: Option<OutputHead>,
+    /// Whether the harness said the call started executing (`ToolExec`).
+    pub executing: bool,
+    /// What the card drew from `input` the last time, so a card drawn again for
+    /// another reason does not parse the arguments again.
+    pub args_memo: tool_line::ArgsMemo,
 }
 
 impl ToolCall {
@@ -127,6 +129,8 @@ impl ToolCall {
             input: String::new(),
             duration_ms: None,
             output: None,
+            executing: false,
+            args_memo: tool_line::ArgsMemo::default(),
         }
     }
 
@@ -342,6 +346,14 @@ pub struct Transcript {
     items_generation: u64,
     /// The first item that changed in place since the scroll tally read it.
     changed_from: Option<usize>,
+    /// A value no other item state in this process has held, one per item and
+    /// aligned with `items`: the item's revision.
+    ///
+    /// Every push draws a fresh one and every in-place edit replaces it
+    /// (`mark_changed`), so what the pane drew for a stamp is what the item still
+    /// draws as long as the stamp is the same. A removal shifts the items after
+    /// it and their stamps with them.
+    stamps: Vec<u64>,
     /// The requests this session has decided, newest last.
     ///
     /// A refusal can reach the client after its prompt was answered, and the
@@ -383,6 +395,7 @@ impl Default for Transcript {
             revision: 0,
             items_generation: next_items_generation(),
             changed_from: None,
+            stamps: Vec::new(),
             decided: Vec::new(),
             turn: None,
             turn_usage: false,
@@ -403,6 +416,9 @@ impl Transcript {
     /// preview, so a smaller number cannot shorten a line already drawn.
     pub fn set_tool_output_lines(&mut self, lines: usize) {
         self.tool_output_lines = lines.min(tool_line::MAX_OUTPUT_LINES);
+        // A call that kept no preview says "no output" only when previews
+        // are on; with them off, the empty card is the setting, not the call.
+        self.expand.set_previews(lines > 0);
     }
 
     /// How many rows of a finished call's output the preview keeps.
@@ -477,6 +493,7 @@ impl Transcript {
         debug_assert_eq!(self.stored.len(), self.items.len(), "stored ids must track items");
         self.items.push(item);
         self.stored.push(stored);
+        self.stamps.push(next_items_generation());
         self.items_generation = next_items_generation();
     }
 
@@ -484,6 +501,7 @@ impl Transcript {
     fn remove_item(&mut self, index: usize) -> Item {
         debug_assert_eq!(self.stored.len(), self.items.len(), "stored ids must track items");
         self.stored.remove(index);
+        self.stamps.remove(index);
         self.items_generation = next_items_generation();
         self.mark_changed(index);
         self.items.remove(index)
@@ -548,6 +566,7 @@ impl Transcript {
         self.items_generation = next_items_generation();
         self.changed_from = None;
         self.stored.clear();
+        self.stamps.clear();
         self.streaming = Streaming::default();
         self.reasoned = Reasoned::default();
         self.starts.clear();
@@ -684,35 +703,6 @@ impl Transcript {
         if let Some(index) = found {
             self.remove_item(index);
         }
-    }
-
-    /// End every tool line that never reported a result.
-    ///
-    /// A turn can end while a call is still running: it was cancelled, the
-    /// provider failed, or the connection died. The line would then say
-    /// `running` for the rest of the session, so it is closed here with a
-    /// sentence that blames neither the tool nor the model.
-    pub fn end_running_tools(&mut self) {
-        let mut first = None;
-        for (index, item) in self.items.iter_mut().enumerate() {
-            if let Item::Tool(call) = item
-                && call.state == ToolState::Running
-            {
-                call.state = ToolState::Failed(TURN_ENDED.to_string());
-                first.get_or_insert(index);
-            }
-        }
-        self.changed_from = self.changed_from.into_iter().chain(first).min();
-        // The call can never finish now, so its start mark is dead weight; a
-        // late replay of its result must not invent a duration either.
-        let items = &self.items;
-        self.starts.retain(|start| {
-            items.iter().any(|item| {
-                matches!(item, Item::Tool(call) if call.state == ToolState::Running
-                    && ((!start.call_id.is_empty() && call.call_id == start.call_id)
-                        || (start.call_id.is_empty() && call.name == start.name)))
-            })
-        });
     }
 
     /// Append streamed assistant text.
@@ -868,7 +858,8 @@ impl Transcript {
         let mut call = ToolCall::new(&call_id, name);
         call.call_id = call_id;
         call.state = state;
-        call.duration_ms = Some(0);
+        // Stored history keeps no timing, so a replayed call says no time
+        // rather than a `0.0s` it never took.
         call.output = preview;
         tool_line::append_input(&mut call.input, input);
         self.push_item(Item::Tool(call), None);
@@ -1002,7 +993,9 @@ impl Transcript {
         }
         let mut earliest_changed: Option<usize> = None;
         {
-            let Self { items, expand, .. } = self;
+            let Self {
+                items, expand, stamps, ..
+            } = self;
             for (index, item) in items.iter_mut().enumerate() {
                 if let Item::Tool(call) = item
                     && let ToolState::Failed(msg) | ToolState::Waiting(msg) | ToolState::Settled(_, msg) = &call.state
@@ -1012,6 +1005,7 @@ impl Transcript {
                     match restate(prev) {
                         Ok(next) => {
                             call.state = next;
+                            stamps[index] = next_items_generation();
                             if earliest_changed.is_none() {
                                 earliest_changed = Some(index);
                             }

@@ -472,15 +472,45 @@ pub fn overflow_line(
     symbols: Symbols,
     theme: &Theme,
 ) -> Line<'static> {
+    overflow_line_in(
+        horon_agent_tool_types::Language::En,
+        [first, count, len, selected],
+        width,
+        symbols,
+        theme,
+    )
+}
+
+/// [`overflow_line`] in `lang`; `window` is `[first, count, len, selected]`.
+pub(crate) fn overflow_line_in(
+    lang: horon_agent_tool_types::Language,
+    window: [usize; 4],
+    width: usize,
+    symbols: Symbols,
+    theme: &Theme,
+) -> Line<'static> {
+    let [first, count, len, selected] = window;
     let below = len.saturating_sub(first + count);
     let position = format!("{}/{len}", selected.min(len.saturating_sub(1)) + 1);
     let text = if below > 0 {
-        format!("  {} {below} more · {position}", symbols.more_below)
+        let more = crate::i18n::screen(lang, crate::i18n::ScreenKey::PopupMore).replace("{n}", &below.to_string());
+        format!("  {} {more} {} {position}", symbols.more_below, symbols.separator)
     } else {
         format!("  {position}")
     };
-    let style = Style::default().fg(theme.core.muted);
-    Line::from(marked_fit(&text, &[], width, style, style))
+    let style = panel_face(theme).fg(theme.core.muted);
+    let spans = vec![Span::styled(
+        crate::look::truncate_text(&text, width, symbols.ellipsis).into_owned(),
+        style,
+    )];
+    fit_row(spans, width, style)
+}
+
+/// The popup's one row when nothing matches: `text` in `muted`.
+pub(crate) fn empty_line(text: &str, width: usize, symbols: Symbols, theme: &Theme) -> Line<'static> {
+    let style = panel_face(theme).fg(theme.core.muted);
+    let shown = crate::look::truncate_text(&format!("  {text}"), width, symbols.ellipsis).into_owned();
+    fit_row(vec![Span::styled(shown, style)], width, style)
 }
 
 /// What a popup row is drawn with.
@@ -497,15 +527,33 @@ pub struct Look<'a> {
     pub symbols: Symbols,
 }
 
-/// Static spaces for popup column and right-edge padding without heap allocation.
-const POPUP_SPACES: &str = "                                                                                                                                ";
+/// The face every popup row sits on: the surface colour where the terminal has
+/// backgrounds, nothing where it has not.
+fn panel_face(theme: &Theme) -> Style {
+    if theme.depth.has_backgrounds() && theme.surface.surface != ratatui::style::Color::Reset {
+        Style::default().bg(theme.surface.surface)
+    } else {
+        Style::default()
+    }
+}
 
-/// The popup's rows as drawn: one line per command, cut to `width` cells.
+/// `spans` padded with blanks in `fill` to exactly `width` columns.
+fn fit_row(mut spans: Vec<Span<'static>>, width: usize, fill: Style) -> Line<'static> {
+    let used = crate::look::spans_width(&spans);
+    if used < width {
+        spans.push(Span::styled(crate::wrap::padding(width - used).content, fill));
+    }
+    Line::from(spans)
+}
+
+/// The popup's rows as drawn: one line per command, `width` columns wide.
 ///
-/// Each line is padded to the full width so the row clears whatever the frame
-/// left behind it. The chosen row starts with the prompt's marker, so the row
-/// the keys act on is the one that looks chosen, and the characters the needle
-/// matched in the name are underlined on top of the row style.
+/// Every row sits on the surface face. A row is a blank column (the rail on the
+/// chosen row), the name and the description against the right edge, which is
+/// the first thing dropped when the row is narrow. The chosen row takes the
+/// selection style and a bold name, so the row the keys act on is the one that
+/// looks chosen, and the characters the needle matched in the name are
+/// underlined on top of the row style.
 pub fn popup_lines(
     entries: &[Entry],
     selected: usize,
@@ -517,104 +565,160 @@ pub fn popup_lines(
 ) -> Vec<Line<'static>> {
     let start = first.min(entries.len());
     let end = start.saturating_add(count).min(entries.len());
-    let visible = &entries[start..end];
-    let labels: Vec<String> = visible.iter().map(Entry::label).collect();
-    let label_width = labels
-        .iter()
-        .map(|label| UnicodeWidthStr::width(label.as_str()))
-        .max()
-        .unwrap_or(0);
-    // The marker and the space after it, which every row spends so the names
-    // line up whether or not the row is chosen.
-    let lead = usize::from(look.symbols.prompt_marker_width()) + 1;
-    let mut emphasise: Vec<usize> = Vec::new();
-    visible
+    let face = panel_face(theme);
+    entries[start..end]
         .iter()
         .enumerate()
-        .map(|(offset, entry)| {
-            let chosen = start + offset == selected;
-            let gap = label_width.saturating_sub(UnicodeWidthStr::width(labels[offset].as_str())) + GAP;
-            let mut body = String::with_capacity(lead + labels[offset].len() + gap + entry.description.len());
-            if chosen {
-                // A value row is not the prompt: its marker differs from the
-                // input line's so the two never read alike.
-                body.push_str(if entry.group == Group::Argument {
-                    look.symbols.value_marker
-                } else {
-                    look.symbols.prompt_marker
-                });
-            } else {
-                for _ in 0..lead - 1 {
-                    body.push(' ');
-                }
-            }
-            body.push(' ');
-            body.push_str(&labels[offset]);
-            for _ in 0..gap {
-                body.push(' ');
-            }
-            body.push_str(&entry.description);
-            // A command's label starts with `/` and the name the matcher saw
-            // follows it; a path is drawn as the matcher saw it.
-            emphasise.clear();
-            if !look.needle.is_empty()
-                && let Some(found) = crate::fuzzy::find(look.needle, entry.name.as_str())
-            {
-                let shift = lead + usize::from(!matches!(entry.group, Group::Path | Group::Argument));
-                emphasise.extend(found.positions.into_iter().map(|position| position + shift));
-            }
-            let style = if chosen {
-                Style::default()
-                    .fg(theme.prompt.prompt_border)
-                    .bg(theme.prompt.selected_bg)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(theme.prompt.prompt_text)
-            };
-            let mark = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-            Line::from(marked_fit(&body, &emphasise, width, style, mark))
-        })
+        .map(|(offset, entry)| popup_row(entry, start + offset == selected, width, look, theme, face))
         .collect()
 }
 
-/// `text` cut or padded to exactly `width` cells, with `emphasised` underlined.
+fn popup_row(entry: &Entry, chosen: bool, width: usize, look: Look<'_>, theme: &Theme, face: Style) -> Line<'static> {
+    let symbols = look.symbols;
+    let base = if chosen { theme.selected() } else { face };
+    let (name_color, front) = match entry.group {
+        Group::Path | Group::Argument => (theme.core.text, matches!(entry.group, Group::Path)),
+        _ => (theme.core.accent, false),
+    };
+    let name = if chosen {
+        base.fg(name_color).add_modifier(Modifier::BOLD)
+    } else {
+        base.fg(name_color)
+    };
+    let mark = name.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+    // The rail column and the blank after it, which every row spends so the
+    // names line up whether or not the row is chosen.
+    let mut left = vec![
+        if chosen {
+            Span::styled(symbols.rail, base.fg(theme.core.accent))
+        } else {
+            Span::styled(" ", base)
+        },
+        Span::styled(" ", base),
+    ];
+    let lead = crate::look::spans_width(&left);
+    let label = entry.label();
+    // A command's label starts with `/` and the name the matcher saw follows
+    // it; a path is drawn as the matcher saw it.
+    let mut emphasise: Vec<usize> = Vec::new();
+    if !look.needle.is_empty()
+        && let Some(found) = crate::fuzzy::find(look.needle, entry.name.as_str())
+    {
+        let shift = usize::from(!matches!(entry.group, Group::Path | Group::Argument));
+        emphasise.extend(found.positions.into_iter().map(|position| position + shift));
+    }
+    // One blank is kept after the row's last character.
+    let budget = width.saturating_sub(lead + 1);
+    left.extend(label_spans(
+        &label,
+        &emphasise,
+        budget,
+        front,
+        [name, mark],
+        symbols.ellipsis,
+    ));
+    let left_width = crate::look::spans_width(&left);
+    let room = width.saturating_sub(left_width + 3);
+    let mut right = Vec::new();
+    if room >= 4 && !entry.description.is_empty() {
+        let description = crate::look::truncate_text(&entry.description, room, symbols.ellipsis).into_owned();
+        right.push(Span::styled(description, base.fg(theme.core.muted)));
+        right.push(Span::styled(" ", base));
+    }
+    let row = crate::look::split_row(left, right, width, base, symbols.ellipsis);
+    fit_row(row.spans, width, base)
+}
+
+/// `label` as spans of at most `budget` columns, the characters at the sorted
+/// `marked` positions in the second style.
 ///
-/// A character that would cross the edge starts no row: the cell stays a space,
-/// so a wide glyph is never split in half. Runs of like characters share one
-/// span, so a row without an emphasis stays a single span.
-fn marked_fit(text: &str, emphasised: &[usize], width: usize, style: Style, mark: Style) -> Vec<Span<'static>> {
+/// A label that is too wide ends in the ellipsis, or begins with it when
+/// `front` is set: the tail of a path says more than its head. The marks follow
+/// the characters that stay.
+fn label_spans(
+    label: &str,
+    marked: &[usize],
+    budget: usize,
+    front: bool,
+    styles: [Style; 2],
+    ellipsis: &'static str,
+) -> Vec<Span<'static>> {
+    let chars: Vec<(char, usize)> = label
+        .chars()
+        .map(|character| (character, UnicodeWidthChar::width(character).unwrap_or(0)))
+        .collect();
+    let total: usize = chars.iter().map(|(_, cells)| cells).sum();
+    let mut from = 0;
+    let mut to = chars.len();
+    let cut = total > budget;
+    if cut {
+        let keep = budget.saturating_sub(ellipsis.width());
+        let mut used = 0;
+        if front {
+            from = chars.len();
+            while from > 0 && used + chars[from - 1].1 <= keep {
+                from -= 1;
+                used += chars[from].1;
+            }
+        } else {
+            to = 0;
+            while to < chars.len() && used + chars[to].1 <= keep {
+                used += chars[to].1;
+                to += 1;
+            }
+        }
+    }
+    let [plain, mark] = styles;
     let mut spans: Vec<Span<'static>> = Vec::with_capacity(4);
+    if cut && front {
+        spans.push(Span::styled(ellipsis, plain));
+    }
     let mut run = String::new();
     let mut run_marked = false;
-    let mut used = 0;
-    for (index, character) in text.chars().enumerate() {
-        let cell = UnicodeWidthChar::width(character).unwrap_or(0);
-        if used + cell > width {
-            break;
-        }
-        used += cell;
-        let marked = !emphasised.is_empty() && emphasised.binary_search(&index).is_ok();
-        if !run.is_empty() && marked != run_marked {
+    for (index, (character, _)) in chars.iter().enumerate().take(to).skip(from) {
+        let is_marked = marked.binary_search(&index).is_ok();
+        if !run.is_empty() && is_marked != run_marked {
             spans.push(Span::styled(
                 std::mem::take(&mut run),
-                if run_marked { mark } else { style },
+                if run_marked { mark } else { plain },
             ));
         }
-        run_marked = marked;
-        run.push(character);
+        run_marked = is_marked;
+        run.push(*character);
     }
     if !run.is_empty() {
-        spans.push(Span::styled(run, if run_marked { mark } else { style }));
+        spans.push(Span::styled(run, if run_marked { mark } else { plain }));
     }
-    if used < width {
-        let pad = width - used;
-        if pad <= POPUP_SPACES.len() {
-            spans.push(Span::styled(&POPUP_SPACES[..pad], style));
-        } else {
-            spans.push(Span::styled(" ".repeat(pad), style));
-        }
+    if cut && !front {
+        spans.push(Span::styled(ellipsis, plain));
     }
     spans
+}
+
+/// What an empty popup has nothing of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Empty {
+    /// No command or skill matches.
+    Commands,
+    /// No file or folder matches.
+    Files,
+    /// No value of the command's argument matches.
+    Values,
+}
+
+impl Empty {
+    /// The row's words.
+    pub(crate) fn text(self, lang: horon_agent_tool_types::Language) -> &'static str {
+        use crate::i18n::{ScreenKey, screen};
+        screen(
+            lang,
+            match self {
+                Self::Commands => ScreenKey::PopupNoMatches,
+                Self::Files => ScreenKey::PopupNoFiles,
+                Self::Values => ScreenKey::PopupNoValues,
+            },
+        )
+    }
 }
 
 /// The slash popup: the commands the draft offers, and the row chosen.
@@ -748,6 +852,24 @@ impl SlashPopup {
         !self.matches.is_empty() && !self.dismissed
     }
 
+    /// What the popup says when the draft asks for a list and nothing matches:
+    /// the one row that tells the reader the list is empty rather than that
+    /// there is no list. `None` while rows are on offer, after `esc` closed it,
+    /// and for a draft that asks for no list.
+    pub(crate) fn empty(&self) -> Option<Empty> {
+        if !self.matches.is_empty() || self.dismissed {
+            return None;
+        }
+        match (&self.token, &self.argument) {
+            (Some(token), _) => Some(match token.kind {
+                crate::mentions::Kind::Path => Empty::Files,
+                crate::mentions::Kind::Skill => Empty::Commands,
+            }),
+            (None, Some(_)) => Some(Empty::Values),
+            (None, None) => prefix(&self.draft).map(|_| Empty::Commands),
+        }
+    }
+
     /// Close the popup without touching the draft.
     ///
     /// Used where something else takes the keys, and by `esc`. The next edit
@@ -834,5 +956,106 @@ impl SlashPopup {
     pub fn visible(&self) -> (usize, usize) {
         let (first, count, _) = popup_window(self.matches.len(), self.selected, POPUP_ROWS);
         (first, count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::style::Modifier;
+    use unicode_width::UnicodeWidthStr;
+
+    use super::*;
+    use crate::theme::SymbolPreset;
+
+    fn entry(name: &str, description: &str, group: Group) -> Entry {
+        Entry {
+            name: name.to_string(),
+            argument_hint: None,
+            description: description.to_string(),
+            group,
+            shadowed: false,
+        }
+    }
+
+    fn text(line: &Line<'_>) -> String {
+        line.spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
+    fn look(needle: &str) -> Look<'_> {
+        Look {
+            needle,
+            symbols: SymbolPreset::Unicode.symbols(),
+        }
+    }
+
+    #[test]
+    fn the_chosen_popup_row_carries_the_rail_and_every_row_is_as_wide_as_the_pane() {
+        let theme = Theme::default();
+        let entries = [
+            entry("model", "pick the model", Group::Builtin),
+            entry("help", "list the commands", Group::Builtin),
+        ];
+        let lines = popup_lines(&entries, 1, 0, 2, 40, look(""), &theme);
+        assert!(text(&lines[0]).starts_with("  /model"), "{:?}", text(&lines[0]));
+        assert!(text(&lines[1]).starts_with("▌ /help"), "{:?}", text(&lines[1]));
+        for line in &lines {
+            assert_eq!(UnicodeWidthStr::width(text(line).as_str()), 40);
+        }
+        // The description sits against the right edge.
+        assert!(
+            text(&lines[0]).trim_end().ends_with("pick the model"),
+            "{:?}",
+            text(&lines[0])
+        );
+    }
+
+    #[test]
+    fn the_letters_a_needle_matched_are_underlined() {
+        let theme = Theme::default();
+        let entries = [entry("model", "", Group::Builtin)];
+        let lines = popup_lines(&entries, 0, 0, 1, 30, look("md"), &theme);
+        let underlined: String = lines[0]
+            .spans
+            .iter()
+            .filter(|span| span.style.add_modifier.contains(Modifier::UNDERLINED))
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(underlined.contains('m') && underlined.contains('d'), "{underlined:?}");
+        assert!(!underlined.contains('o'), "{underlined:?}");
+    }
+
+    #[test]
+    fn a_long_path_loses_its_head_not_its_tail() {
+        let theme = Theme::default();
+        let path = "crates/tui/src/some/very/deep/folder/file.rs";
+        let entries = [entry(path, "file", Group::Path)];
+        let lines = popup_lines(&entries, 0, 0, 1, 24, look(""), &theme);
+        let shown = text(&lines[0]);
+        assert!(shown.contains("…"), "{shown:?}");
+        assert!(shown.contains("file.rs"), "{shown:?}");
+        assert!(!shown.contains("crates/"), "{shown:?}");
+        assert_eq!(UnicodeWidthStr::width(shown.as_str()), 24);
+    }
+
+    #[test]
+    fn a_popup_too_short_for_its_list_counts_what_is_below() {
+        let theme = Theme::default();
+        let symbols = SymbolPreset::Unicode.symbols();
+        let line = overflow_line(0, 7, 23, 2, 40, symbols, &theme);
+        assert_eq!(text(&line).trim_end(), "  ↓ 16 more · 3/23");
+        let ascii = overflow_line(0, 7, 23, 2, 40, SymbolPreset::Ascii.symbols(), &theme);
+        assert_eq!(text(&ascii).trim_end(), "  v 16 more | 3/23");
+    }
+
+    #[test]
+    fn an_unmatched_slash_draft_is_empty_and_a_dismissed_one_is_not() {
+        let registry = Registry::default();
+        let mut popup = SlashPopup::new();
+        popup.sync(&registry, "/zzzzqq");
+        assert_eq!(popup.empty(), Some(Empty::Commands));
+        popup.dismiss();
+        assert_eq!(popup.empty(), None);
+        popup.sync(&registry, "plain message");
+        assert_eq!(popup.empty(), None);
     }
 }

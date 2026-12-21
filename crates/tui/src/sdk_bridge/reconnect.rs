@@ -125,10 +125,15 @@ pub(super) type Followed<'a> = (
 /// and stays disconnected.
 pub(super) fn recover(dial: &Dial, socket: &str, events: &Sender<Incoming>, followed: Followed<'_>) -> bool {
     let (client, stream, session_id, working_dir) = followed;
+    // The dial can take a while against a server still starting; the client
+    // says it is trying rather than leaving the closed banner up meanwhile.
+    if events.send(Incoming::Reconnecting).is_err() {
+        return false;
+    }
     let back = match reconnect(dial, session_id, working_dir.as_deref(), socket) {
         Ok(back) => back,
         Err(reason) => {
-            drop(events.send(Incoming::Notice(reason)));
+            drop(events.send(Incoming::ReconnectFailed(reason)));
             return false;
         }
     };

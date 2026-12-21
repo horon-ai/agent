@@ -47,7 +47,8 @@ impl Ask {
         }
     }
 
-    fn question(&self) -> Option<&AskQuestion> {
+    /// The question on screen.
+    pub(crate) fn question(&self) -> Option<&AskQuestion> {
         self.questions.get(self.current)
     }
 
@@ -164,13 +165,37 @@ fn approval_hint(bindings: &Bindings, lang: horon_agent_tool_types::Language) ->
     format!("  {}", clauses.join("  "))
 }
 
+/// The keys that answer an approval, as `(key names, label)` pairs for key
+/// chips: allow, allow always, deny and the dismiss key, which also denies.
+///
+/// A key an action no longer has is left out, as in [`approval_hint`]; keys
+/// bound to one action are joined with `/`.
+pub(crate) fn approval_chips(
+    bindings: &Bindings,
+    lang: horon_agent_tool_types::Language,
+) -> Vec<(String, &'static str)> {
+    use crate::i18n::{self, UiKey};
+    [
+        (keys::ids::PROMPT_ALLOW, i18n::ui(lang, UiKey::PromptAllow)),
+        (keys::ids::PROMPT_ALLOW_ALWAYS, i18n::ui(lang, UiKey::PromptAllowAlways)),
+        (keys::ids::PROMPT_DENY, i18n::ui(lang, UiKey::PromptDeny)),
+        (keys::ids::PROMPT_DISMISS, i18n::ui(lang, UiKey::PromptDeny)),
+    ]
+    .into_iter()
+    .filter_map(|(id, label)| {
+        let names: Vec<String> = bindings.keys_for(id).iter().map(|key| key.to_string()).collect();
+        (!names.is_empty()).then(|| (names.join("/"), label))
+    })
+    .collect()
+}
+
 /// The hint under a question.
 ///
 /// Options are chosen by their digit, which is literal and cannot be rebound;
 /// only the confirmation of a multi-select question is a binding worth naming.
 /// A question with no options cannot be answered at all, so it says so instead
 /// of advertising a key that changes nothing.
-fn ask_hint(bindings: &Bindings, question: &AskQuestion, lang: horon_agent_tool_types::Language) -> String {
+pub(crate) fn ask_hint(bindings: &Bindings, question: &AskQuestion, lang: horon_agent_tool_types::Language) -> String {
     use crate::i18n::{self, UiKey};
     if question.options.is_empty() {
         return i18n::ui(lang, UiKey::PromptAskNoOptions).to_string();
@@ -370,5 +395,25 @@ impl Prompt {
                 })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod chip_tests {
+    use super::*;
+    use horon_agent_tool_types::Language;
+
+    #[test]
+    fn the_approval_chips_name_the_keys_in_force_with_their_labels() {
+        let chips = approval_chips(keys::default_bindings(), Language::En);
+        assert_eq!(
+            chips,
+            vec![
+                ("y".to_string(), "allow"),
+                ("a".to_string(), "allow always"),
+                ("n".to_string(), "deny"),
+                ("esc".to_string(), "deny"),
+            ]
+        );
     }
 }

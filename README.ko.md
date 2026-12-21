@@ -126,6 +126,7 @@ horon run "summarize this repo"
 | `horon api-bridge` | SDK 클라이언트용 하네스 API 로컬 소켓(`HORON_AGENT_API_SOCKET`). Unix 소켓이거나 Windows의 네임드 파이프다. `--api-bind IP:PORT`를 주면 베어러 자격 증명을 요구하는 TCP 리스너도 함께 연다. |
 | `horon api-credentials issue\|rotate\|revoke\|list` | TCP로 노출한 하네스 API가 받는 베어러 토큰을 발급·회전·폐기·조회한다. 토큰은 한 번만 출력된다([문서](https://agent.horon.ai/ko/reference/protocol/harness-api)). |
 | `horon acp` | 에디터용 표준 입출력 ACP v1·v2 어댑터. |
+| [Tern 플러그인](packages/tern-plugin/README.ko.md) | 저장소에서 `tern plugin install ./packages/tern-plugin`을 실행합니다. 새 Tern 셸에서 `horon`으로 채팅을 열고 `tern plain horon`으로 터미널 화면을 엽니다. |
 | `horon stats --from 2026-11-01 --through 2026-11-21` | 저장한 토큰 사용량을 UTC 날짜, 제공자와 모델별로 표시한다. `--json`으로 구조화된 결과를 받고, 터미널 클라이언트에서는 `/stats`로 연결된 세션의 사용량을 본다. |
 | `horon persona list\|show\|use\|new\|set\|delete\|reset\|validate` | 에이전트의 이름과 말투인 페르소나를 관리한다. `horon run --persona <선택자>`는 실행 한 번에만 쓴다([문서](https://agent.horon.ai/ko/reference/runtime/persona)). |
 | `horon config show` / `horon config check` | `show`는 읽기 전용으로 유효 설정과 출처(default, file, env, cli)를 표시하며 자격 증명은 표시하지 않는다(`--json` 지원). `check`는 시작 때 쓰는 로더로 `config.toml`을 검증해(레거시 `swarm_spawn_mode` 1회 마이그레이션 적용) 잘못된 TOML, 알 수 없는 키, 미등록 `[provider] default_provider`를 거부하고 잘못된 항목을 알리며 종료 코드 `1`로 끝난다. |
