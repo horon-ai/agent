@@ -2456,7 +2456,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sessions", type=int, nargs="+", default=[1, 5, 10],
                         help="concurrent session counts (default: 1 5 10)")
     parser.add_argument("--turns", type=int, default=3, help="turns per session (default: 3)")
-    parser.add_argument("--version-runs", type=int, default=5, help="--version repeats (default: 5)")
+    parser.add_argument("--version-runs", type=int, default=15, help="--version repeats (default: 15)")
     parser.add_argument(
         "--oneshot-runs",
         type=int,
