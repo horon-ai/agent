@@ -3,6 +3,16 @@ use anyhow::{Context, Result};
 use horon_agent_session_store as store;
 
 impl Session {
+    /// Whether a tool call with this id is part of the session, saved or not.
+    pub fn has_tool_call(&self, id: &str) -> bool {
+        self.event_state.tools.contains(id)
+            || self
+                .messages
+                .iter()
+                .flat_map(|message| &message.content)
+                .any(|block| matches!(block, crate::message::ContentBlock::ToolUse { id: used, .. } if used == id))
+    }
+
     /// Copy a visible conversation into an independent session and retain its source identity.
     pub fn inherit_history(&mut self, parent: &Session) -> Result<()> {
         anyhow::ensure!(self.id != parent.id, "fork requires an independent session identity");

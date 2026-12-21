@@ -453,11 +453,11 @@ pub fn lookup_harness(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "remote") => "查看或修改远程访问设置",
         (L::Es, "remote") => "muestra o cambia la configuración de acceso remoto",
 
-        (L::En, "review") => "spawn a review of the working tree changes",
-        (L::Ko, "review") => "작업 트리 변경 사항을 검토하는 리뷰를 실행합니다",
-        (L::Jp, "review") => "作業ツリーの変更レビューを起動します",
-        (L::Zh, "review") => "对工作树变更发起代码审查",
-        (L::Es, "review") => "lanza una revisión de los cambios del árbol de trabajo",
+        (L::En, "review") => "review the working tree, or a pull request as #12",
+        (L::Ko, "review") => "작업 트리나 PR(#12)을 다른 에이전트가 검토합니다",
+        (L::Jp, "review") => "作業ツリーまたはプルリクエスト(#12)をレビューします",
+        (L::Zh, "review") => "审查工作树变更或拉取请求（#12）",
+        (L::Es, "review") => "revisa el árbol de trabajo o un pull request (#12)",
 
         (L::En, "server_reload") => "upgrade the server in place, keeping its state",
         (L::Ko, "server_reload") => "상태를 유지한 채 서버를 제자리에서 재로드합니다",

@@ -29,7 +29,7 @@ pub mod tls;
 
 pub use fs::{FileIds, FileStamp};
 pub use power::{InhibitorState, SleepInhibitor};
-pub use process::{ProcessMemoryFacts, ReadyChild, StopRequest};
+pub use process::{Confinement, ProcessMemoryFacts, ReadyChild, StopRequest};
 pub use process_usage::{MachineCapacity, ProcessSample, ProcessTreeUsage};
 pub use resources::PlatformResources;
 pub use term::StdinState;
@@ -403,6 +403,14 @@ pub trait PlatformAdapter {
     /// quotes can change; the process monitor has always spawned its configured
     /// command this way and keeps doing so. Unix has no such distinction.
     fn shell_command_escaped(command: &str, temp_dir: Option<&Path>) -> Command;
+
+    /// A command that runs `command` within `limits`. Reading files and starting
+    /// programs stay allowed. Its environment, folder and arguments are kept, and
+    /// its pipes are set on the answer.
+    ///
+    /// # Errors
+    /// `Unsupported` where this system cannot enforce the limits.
+    fn confine(command: Command, limits: &Confinement) -> io::Result<Command>;
 
     /// Working directories of the processes this platform can inspect.
     ///

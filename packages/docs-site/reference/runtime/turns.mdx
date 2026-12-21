@@ -85,6 +85,10 @@ Assistant text stays text on every provider wire. An example in prose or a Markd
 
 The CLI prints the notice, and ACP and the harness API forward it to clients such as the TUI. This budget is separate from automatic continuations and from retries for malformed arguments on native calls.
 
+### Repeated tool call ids
+
+The session log finds a call and its result by the call's id, so an id is used once per session. Some model servers number the calls of every response from zero, or send no id, and their second round would repeat the ids of the first. Both turn loops therefore pass each stream event through `CallIds::enter` (`crates/app-core/src/agent/call_ids.rs`). A call whose id the session already has gets a new one, and its input, end, signature and result follow it. An id that is free stays as the server sent it.
+
 ### Soft interrupts survive a restart
 
 A message that arrives during a turn is kept in a per-session store and restored when the session is loaded again (`crates/base/src/soft_interrupt_store.rs`). The restore point is `crates/app-core/src/agent/turn_execution.rs:1170`, and the path saved when a session closes is pinned by the test in `crates/app-core/src/agent_tests.rs:2016`. The injection mechanism itself is described in [`packages/docs-site/reference/runtime/turns.mdx`](/reference/runtime/turns).

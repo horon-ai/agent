@@ -133,8 +133,9 @@ impl Fixture {
 
 fn seed(resource: &str, entry: StoredOAuth) {
     let path = store_path().unwrap();
-    let file = open_store_lock(&path).unwrap();
-    file.try_lock().unwrap();
+    let _held = Held::try_take(open_store_lock(&path).unwrap())
+        .map_err(|(error, _)| error)
+        .unwrap();
     let mut store = load_store_at(&path).unwrap();
     let key = canonical_resource(resource);
     store.servers.insert(key.clone(), entry);
@@ -537,4 +538,17 @@ async fn localhost_redirects_and_provider_errors_do_not_leak_credentials() {
                 .any(|(_, target, _)| target.starts_with("/credential-sink"))
         );
     }
+}
+
+/// A process started by another thread holds a copy of the lock file until it
+/// runs its own program. A released lock must be free all the same.
+#[test]
+fn a_released_lock_is_free_while_a_copy_of_its_file_is_open() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("oauth.json");
+    let file = open_store_lock(&path).unwrap();
+    let copy = file.try_clone().unwrap();
+    drop(Held::try_take(file).map_err(|(error, _)| error).unwrap());
+    assert!(Held::try_take(open_store_lock(&path).unwrap()).is_ok());
+    drop(copy);
 }
