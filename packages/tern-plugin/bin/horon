@@ -1,0 +1,46 @@
+#!/bin/sh
+# Remove our own directory before starting either the CLI or Tern's ACP child.
+# Login shells can prepend it more than once. Keep spaces and empty PATH fields.
+bin=${0%/*}
+rest=$PATH:
+clean_path=
+sep=
+while [ -n "$rest" ]; do
+    entry=${rest%%:*}
+    rest=${rest#*:}
+    if [ "$entry" != "$bin" ]; then
+        clean_path=$clean_path$sep$entry
+        sep=:
+    fi
+done
+export PATH="$clean_path"
+if ! command -v horon >/dev/null 2>&1; then
+    printf '%s\n' 'Horon is missing. Install @horon-ai/horon and reopen the Tern tab.' >&2
+    exit 127
+fi
+
+# Do not intercept pipes, terminal multiplexers, or commands for the real CLI.
+if [ "${TERM_PROGRAM-}" != tern ] || [ "${TERN_TSP-}" = 0 ] || [ -n "${TMUX-}${STY-}${ZELLIJ-}${HORON_NO_TUI-}" ] ||
+    ! [ -t 0 ] || ! [ -t 1 ] || ! command -v tern >/dev/null 2>&1; then
+    exec horon "$@"
+fi
+
+# Only translate a complete, supported interactive invocation. In particular,
+# never replay a submitted prompt after a chat has failed.
+interactive() {
+    while [ "$#" -gt 0 ]; do
+        case $1 in
+            --continue) shift ;;
+            --resume|--model|--add-dir)
+                [ "$#" -ge 2 ] || return 1
+                shift 2 ;;
+            *) return 1 ;;
+        esac
+    done
+}
+if [ "$#" -eq 1 ] && [ "$1" = --resume ]; then
+    exec tern acp horon --sessions
+elif interactive "$@"; then
+    exec tern acp horon "$@"
+fi
+exec horon "$@"
