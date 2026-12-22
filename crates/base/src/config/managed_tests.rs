@@ -78,24 +78,32 @@ fn a_managed_provider_is_added_beside_the_users() {
 
 #[test]
 fn a_setting_that_would_do_nothing_is_an_error() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("managed.toml");
     for (text, named) in [
         // In a user's file this one means `yolo`.
         ("[tools]\napproval_mode = \"wirte\"", "tools.approval_mode"),
         ("[tools]\naproval_mode = \"write\"", "tools.aproval_mode"),
-        ("[sandbox]\nenabled = \"yes\"", "enabled"),
+        ("[sandbox]\nenabled = \"yes\"", "line 2"),
         ("language = \"ko\"", "[display]"),
     ] {
-        let error = check(&table(text)).expect_err(text);
+        std::fs::write(&path, text).expect("the file");
+        let error = read(&path).expect_err(text);
         assert!(format!("{error:#}").contains(named), "{text}: {error:#}");
     }
 }
 
 #[test]
-fn numbers_and_empty_lists_are_values_like_others() {
-    check(&table(
-        "[tools]\ndisabled = []\napproval_grant_ttl_days = 1\n[compaction]\nrelevance_keep_threshold = 0.7",
-    ))
-    .expect("they apply");
+fn a_value_may_be_written_in_every_way_a_users_file_allows() {
+    for text in [
+        "[tools]\ndisabled = []\napproval_mode = \"yolo\"\napproval_grant_ttl_days = 1",
+        "[compaction]\nrelevance_keep_threshold = 0.7",
+        // Another spelling of a known value.
+        "[display]\nlanguage = \"ja\"",
+        "[providers.company]\nbase_url = \"https://llm.example.com/v1\"\ntype = \"openai_responses\"",
+    ] {
+        check(&table(text)).expect(text);
+    }
 }
 
 #[test]

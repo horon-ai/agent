@@ -53,7 +53,7 @@ struct ConfigCacheFingerprint {
     path: Option<PathBuf>,
     modified: Option<SystemTime>,
     len: Option<u64>,
-    managed: Option<crate::skill::FileStamp>,
+    managed: config_file::managed::Stamp,
     env: Vec<(String, String)>,
 }
 
