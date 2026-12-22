@@ -282,29 +282,12 @@ jobs:
           git status --porcelain
           test -z "$(git status --porcelain)"
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        # The baseline tree gets its own cache entry and its own target
-        # directory. Adding it as a second workspace to the step above would
-        # fold its Cargo.lock into one key, so every baseline bump would
-        # invalidate the candidate's cached artifacts too. Two separate steps
-        # rather than two restores inside one: the action keeps its config in
-        # per-step state, so only the second step's post would save anything.
-        if: ${{ inputs.baseline_ref != '' && (steps.sel.outputs.compare == 'true' || steps.sel.outputs.packages == 'true' || steps.sel.outputs.tools == 'true' || steps.sel.outputs.tui == 'true') }}
-        with:
-          key: benchmark-baseline-${{ runner.os }}
-          workspaces: ".bench-baseline -> target"
-          # ~/.cargo is shared with the candidate build, and this step's post
-          # runs first. Trimming the registry to the baseline's dependency set
-          # would then leave the candidate's own cache entry incomplete.
-          cache-all-crates: "true"
-          cache-on-failure: "true"
-          # Same `main`-only rule as the candidate cache above.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
       - name: Build the baseline release binary
         # The same profile as the candidate step below, from its own checkout
-        # and its own target directory, so neither build reuses the other's
-        # artifacts and the two rows stay comparable. Only the compare, packages
+        # but into the same target directory. A registry crate that both lock
+        # files name is the same artifact for both, so it compiles once; a
+        # workspace crate is identified by its path, so the two trees never
+        # share one, and the fat LTO link runs for each. Only the compare, packages
         # and tools units consume this build, so no other selection pays for it.
         # The binary travels to those jobs inside bench-bin.tar as baseline/.
         if: ${{ !cancelled() && inputs.baseline_ref != '' && (steps.sel.outputs.compare == 'true' || steps.sel.outputs.packages == 'true' || steps.sel.outputs.tools == 'true') }}
@@ -315,12 +298,12 @@ jobs:
           git -C "$BASELINE_DIR" rev-parse HEAD > "$RESULTS/baseline-commit.txt"
           (
             cd "$BASELINE_DIR" || exit
-            cargo build --release --locked -p horon-agent
+            CARGO_TARGET_DIR=../target cargo build --release --locked -p horon-agent
           )
           exe=""
           [[ "$RUNNER_OS" == "Windows" ]] && exe=".exe"
           mkdir -p target/release/baseline
-          cp "$BASELINE_DIR/target/release/horon-agent$exe" "target/release/baseline/horon-agent$exe"
+          cp "target/release/horon-agent$exe" "target/release/baseline/horon-agent$exe"
           "./target/release/baseline/horon-agent$exe" --version | tee "$RESULTS/baseline-version.txt"
 
       - name: Build the baseline scroll bench
@@ -336,9 +319,9 @@ jobs:
           cp crates/tui/examples/scroll_bench.rs "$BASELINE_DIR/crates/tui/examples/scroll_bench.rs"
           (
             cd "$BASELINE_DIR" || exit
-            cargo build --release --locked -p horon-tui --example scroll_bench
+            CARGO_TARGET_DIR=../target cargo build --release --locked -p horon-tui --example scroll_bench
           )
-          cp "$BASELINE_DIR/target/release/examples/scroll_bench$exe" \
+          cp "target/release/examples/scroll_bench$exe" \
             "target/release/baseline/examples/scroll_bench$exe"
 
       - name: Build the TUI binary and its benches
