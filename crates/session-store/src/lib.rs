@@ -35,6 +35,7 @@ pub mod cache_reclaim;
 mod cache_state;
 mod cache_tools;
 mod cache_values;
+mod canonical;
 pub mod catalog;
 mod catalog_row;
 pub mod checkpoint;

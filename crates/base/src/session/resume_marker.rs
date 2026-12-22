@@ -107,13 +107,10 @@ fn append_marker(
         return Ok(());
     }
     let report = store::full_scan(paths, id)?;
-    if let Some(error) = report.damage {
-        return Err(error.into());
-    }
     if !report.torn_tail.is_empty() {
         anyhow::bail!("incomplete original tail requires writer recovery");
     }
-    let graph = store::EventGraph::with_blobs(id, &report.events, |event| {
+    let graph = store::EventGraph::from_scan(id, &report, |event| {
         let Some(reference) = event.payload_ref.as_ref() else {
             return Err(store::StoreError::unknown_session("missing original blob reference"));
         };

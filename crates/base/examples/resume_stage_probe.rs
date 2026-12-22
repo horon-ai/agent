@@ -318,7 +318,7 @@ fn run(options: &Options) -> Result<i32> {
     let mut projection = None;
     stages.stage("graph_replay", || {
         let scan = scanned.as_ref().context("full_scan did not run")?;
-        let graph = store::EventGraph::with_blobs(&id, &scan.events, |event| {
+        let graph = store::EventGraph::from_scan(&id, &scan, |event| {
             let reference = event.payload_ref.as_ref().ok_or_else(|| blob_error("missing blob"))?;
             blobs
                 .get(&reference.sha256)
@@ -387,7 +387,7 @@ fn run(options: &Options) -> Result<i32> {
     stages.stage("history_rescan", || {
         ensure!(head_resolved, "selection did not resolve");
         let scan = store::full_scan(&paths, &id)?;
-        let graph = store::EventGraph::with_blobs(&id, &scan.events, |event| {
+        let graph = store::EventGraph::from_scan(&id, &scan, |event| {
             let reference = event.payload_ref.as_ref().ok_or_else(|| blob_error("missing blob"))?;
             match blobs.get(&reference.sha256) {
                 Some(body) => Ok(body.clone()),

@@ -364,7 +364,7 @@ fn resolved_graph(
     probe: &ReadProbe,
     report: &ScanReport,
 ) -> Result<EventGraph, StoreError> {
-    EventGraph::with_blobs(id, &report.events, |event| {
+    EventGraph::from_scan(id, report, |event| {
         let reference = event
             .payload_ref
             .as_ref()
