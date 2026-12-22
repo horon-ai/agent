@@ -73,11 +73,20 @@ pub(super) const SHARED_CONFIRMATION: Pause = Pause {
     lapses: false,
 };
 
+/// What a confirmation does besides flushing the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Publishes {
+    /// The state of its session, which that of a newer commit replaces.
+    State,
+    /// Something of its own, so it runs even when a newer one follows.
+    Row,
+}
+
 /// The commits that were answered before the disk confirmed them.
 #[derive(Default)]
 struct Owed {
-    /// What makes each of them durable, oldest first.
-    confirms: Vec<Confirm>,
+    /// What makes them durable, oldest first. Every one flushes the whole log.
+    confirms: Vec<(Publishes, Confirm)>,
     /// Keeps a shutdown waiting for them.
     open: Option<SaveGuard>,
     /// Whether the last attempt failed. The next commit then tries again before
@@ -96,7 +105,7 @@ impl Owed {
         let mut owed = Self::of(owed);
         // A shutdown waits for this attempt, not for a disk that keeps failing.
         let _open = owed.open.take();
-        while let Some(confirm) = owed.confirms.first() {
+        while let Some((_, confirm)) = owed.confirms.first() {
             if let Err(error) = confirm(writer) {
                 owed.failed = true;
                 return Err(error.context("an earlier commit of this session is not durable"));
@@ -105,6 +114,14 @@ impl Owed {
         }
         owed.failed = false;
         Ok(())
+    }
+
+    /// Take out the confirmation a newer commit's stands for. Every commit does,
+    /// so it is the last one or there is none.
+    fn take_replaced(owed: &Mutex<Self>) -> Option<(Publishes, Confirm)> {
+        Self::of(owed)
+            .confirms
+            .pop_if(|(publishes, _)| *publishes == Publishes::State)
     }
 
     /// Try again what failed, so that no commit is answered on top of it.
@@ -124,6 +141,8 @@ pub(super) struct Writer {
     owed: Arc<Mutex<Owed>>,
     /// Whether any commit was answered ahead of its confirmation.
     went_ahead: AtomicBool,
+    /// Whether the session was found without a migration receipt.
+    pub(super) has_no_receipt: AtomicBool,
     operation: Mutex<Operation>,
     #[cfg(any(test, feature = "test-support"))]
     preparation_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -335,6 +354,7 @@ impl Writer {
             worker: Some(worker),
             owed: Arc::default(),
             went_ahead: AtomicBool::new(false),
+            has_no_receipt: AtomicBool::new(false),
             operation: Mutex::new(Operation {
                 incarnation: store::EventId::new_v4(),
                 generation: 0,
@@ -400,8 +420,9 @@ impl Writer {
 
     /// Run `append` and answer it once `confirm` made it durable.
     ///
-    /// Commits that were answered ahead share its flush: they are confirmed after
-    /// `append` and before `confirm`, which may name what they wrote.
+    /// Commits that were answered ahead share its flush. Its state replaces
+    /// theirs; what else they publish comes after `append` and before `confirm`,
+    /// which may name it.
     pub(super) fn commit<T: Send + 'static>(
         &self,
         append: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
@@ -412,8 +433,14 @@ impl Writer {
             Owed::settle_failed(&owed, writer)?;
             let value = writer.batched(|writer| {
                 let value = append(writer)?;
-                Owed::settle(&owed, writer)?;
-                confirm(writer)?;
+                let replaced = Owed::take_replaced(&owed);
+                if let Err(error) = Owed::settle(&owed, writer).and_then(|()| confirm(writer)) {
+                    // Nothing stands for it now, so it is owed again.
+                    let mut owed = Owed::of(&owed);
+                    owed.failed |= replaced.is_some();
+                    owed.confirms.extend(replaced);
+                    return Err(error);
+                }
                 anyhow::Ok(value)
             })?;
             Ok(Committed {
@@ -433,7 +460,7 @@ impl Writer {
     pub(super) fn commit_ahead<T: Send + 'static>(
         &self,
         append: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
-        confirm: Confirm,
+        (publishes, confirm): (Publishes, Confirm),
         shared: Pause,
     ) -> Result<Committed<T>> {
         self.went_ahead.store(true, Ordering::Relaxed);
@@ -443,8 +470,9 @@ impl Writer {
         let committed = self.run(move |writer| {
             Owed::settle_failed(&owed, writer)?;
             let value = writer.batched_ahead(append)?;
+            drop(Owed::take_replaced(&owed));
             let mut owed = Owed::of(&owed);
-            owed.confirms.push(confirm);
+            owed.confirms.push((publishes, confirm));
             owed.open.get_or_insert(open);
             Ok(Committed {
                 value,

@@ -52,7 +52,7 @@ impl Session {
         #[cfg(any(test, feature = "test-support"))]
         writer.prepare()?;
         self.refresh_agent_model_overrides()?;
-        super::event_origin::validate_legacy_source(&paths, &id)?;
+        super::event_origin::validate_for_save(&writer, &paths, &id)?;
         // A facade loaded from an explicit export may only save while that file
         // still has the bytes it was read from. The check runs on every save,
         // including one that appends no event: the metadata-only and close paths

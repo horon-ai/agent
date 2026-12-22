@@ -1,8 +1,8 @@
 //! Account at successful filesystem mutation boundaries, never tool previews.
 //!
 //! The counter is a statistic, so a tool does not wait until the disk confirmed
-//! it: a blocking task writes it after the tool answered, and edits that arrive
-//! meanwhile share one write. Only a session's first count is awaited, because
+//! it: a blocking task writes it after the tool answered, and the edits of the
+//! next moment share that write. Only a session's first count is awaited, because
 //! it starts from the lines its transcript already shows, and the result of the
 //! very edit being counted must not be among them.
 use super::ToolContext;
@@ -18,13 +18,23 @@ type Counter = (PathBuf, String);
 struct Pending {
     counts: Vec<(Counter, SessionEditStats)>,
     writing: bool,
+    /// How many callers of [`settle`] are waiting for the task.
+    awaited: usize,
 }
 
 static PENDING: Mutex<Pending> = Mutex::new(Pending {
     counts: Vec::new(),
     writing: false,
+    awaited: 0,
 });
-static SETTLED: Condvar = Condvar::new();
+/// Signals a change of `writing` or `awaited`.
+static CHANGED: Condvar = Condvar::new();
+
+/// How long a count waits for others to share its write.
+///
+/// Its flush runs on the disk that the commit of the next call waits for, so
+/// edits in quick succession are counted once they are through.
+const SHARED_WRITE: Duration = Duration::from_millis(100);
 
 /// How long a closing session waits for its last counts.
 const SETTLE_LIMIT: Duration = Duration::from_secs(3);
@@ -89,13 +99,17 @@ pub(super) async fn record(ctx: &ToolContext, old: &str, new: &str, approximate:
 /// Wait until every recorded count is written, so a process that exits right
 /// after an edit does not lose it.
 pub(crate) fn settle() {
-    let pending = pending();
+    let mut pending = pending();
     if !pending.writing {
         return;
     }
-    let (_pending, waited) = SETTLED
+    pending.awaited += 1;
+    CHANGED.notify_all();
+    let (mut pending, waited) = CHANGED
         .wait_timeout_while(pending, SETTLE_LIMIT, |pending| pending.writing)
         .unwrap_or_else(PoisonError::into_inner);
+    pending.awaited -= 1;
+    drop(pending);
     if waited.timed_out() {
         crate::logging::warn("Session edit counts are still being written; the last edits may be missing from them");
     }
@@ -108,7 +122,7 @@ struct Task;
 impl Drop for Task {
     fn drop(&mut self) {
         pending().writing = false;
-        SETTLED.notify_all();
+        CHANGED.notify_all();
     }
 }
 
@@ -120,10 +134,13 @@ fn write_pending(task: Task) {
                 // Decided under the lock, so a count recorded after this line
                 // starts its own task.
                 pending.writing = false;
-                SETTLED.notify_all();
+                CHANGED.notify_all();
                 std::mem::forget(task);
                 return;
             }
+            let (mut pending, _) = CHANGED
+                .wait_timeout_while(pending, SHARED_WRITE, |pending| pending.awaited == 0)
+                .unwrap_or_else(PoisonError::into_inner);
             std::mem::take(&mut pending.counts)
         };
         for (counter, stats) in counts {

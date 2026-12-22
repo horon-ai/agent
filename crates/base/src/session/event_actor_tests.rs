@@ -148,6 +148,10 @@ fn a_closing_session_writes_its_files_and_a_short_run_leaves_them() -> Result<()
     Ok(())
 }
 
+fn state(confirm: impl Fn(&mut store::BlockingWriter) -> Result<()> + Send + 'static) -> (Publishes, Confirm) {
+    (Publishes::State, Box::new(confirm))
+}
+
 /// A step that reports `name` once it runs.
 fn noted(order: &mpsc::Sender<String>, name: &str) -> impl Fn(&mut store::BlockingWriter) -> Result<()> + Send + use<> {
     let (order, name) = (order.clone(), name.to_owned());
@@ -158,25 +162,46 @@ fn noted(order: &mpsc::Sender<String>, name: &str) -> impl Fn(&mut store::Blocki
 fn a_commit_that_waits_confirms_the_ones_answered_ahead_of_it() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_shared")?;
     let (note, order) = mpsc::channel();
-    for commit in ["first", "second"] {
+    for (commit, publishes) in [
+        ("first", Publishes::State),
+        ("second", Publishes::Row),
+        ("third", Publishes::State),
+    ] {
         writer.commit_ahead(
             noted(&note, commit),
-            Box::new(noted(&note, &format!("{commit} kept"))),
+            (publishes, Box::new(noted(&note, &format!("{commit} kept")))),
             UNSHARED,
         )?;
     }
     assert_eq!(
         order.try_iter().collect::<Vec<_>>(),
-        ["first", "second"],
-        "both are answered before the disk has them"
+        ["first", "second", "third"],
+        "all are answered before the disk has them"
     );
-    writer.commit(noted(&note, "third"), Box::new(noted(&note, "third kept")))?;
-    // One flush after the last record covers all three, and what the third one
-    // publishes comes last.
+    writer.commit(noted(&note, "fourth"), Box::new(noted(&note, "fourth kept")))?;
+    // One flush after the last record covers all four. The state of the fourth
+    // stands for that of the others, and what the second one publishes besides
+    // comes before it.
     assert_eq!(
         order.try_iter().collect::<Vec<_>>(),
-        ["third", "first kept", "second kept", "third kept"]
+        ["fourth", "second kept", "fourth kept"]
     );
+    Ok(())
+}
+
+#[test]
+fn a_confirmation_stays_owed_when_the_one_that_replaces_it_fails() -> Result<()> {
+    let (_root, writer) = pool_writer("session_pool_replaced")?;
+    let (note, order) = mpsc::channel();
+    writer.commit_ahead(|_| Ok(()), state(noted(&note, "ahead")), UNSHARED)?;
+    let (refusing, _) = failing(1);
+    writer
+        .commit(|_| Ok(()), refusing)
+        .map(drop)
+        .expect_err("the disk refused it");
+    assert!(order.try_recv().is_err(), "nothing confirmed the first one yet");
+    writer.commit_ahead(|_| Ok(()), state(noted(&note, "after")), UNSHARED)?;
+    assert_eq!(order.try_iter().collect::<Vec<_>>(), ["ahead"]);
     Ok(())
 }
 
@@ -188,8 +213,8 @@ fn later_commits_postpone_a_confirmation_only_so_far() -> Result<()> {
         delay: Duration::from_millis(20),
         ..UNSHARED
     };
-    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "first")), soon)?;
-    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "second")), UNSHARED)?;
+    writer.commit_ahead(|_| Ok(()), (Publishes::Row, Box::new(noted(&note, "first"))), soon)?;
+    writer.commit_ahead(|_| Ok(()), state(noted(&note, "second")), UNSHARED)?;
     // Nobody asks for it, and it comes.
     for expected in ["first", "second"] {
         assert_eq!(order.recv_timeout(Duration::from_secs(60))?, expected);
@@ -201,7 +226,7 @@ fn later_commits_postpone_a_confirmation_only_so_far() -> Result<()> {
 fn derived_files_follow_the_confirmation_of_their_commit() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_files_after")?;
     let (note, order) = mpsc::channel();
-    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "kept")), UNSHARED)?;
+    writer.commit_ahead(|_| Ok(()), state(noted(&note, "kept")), UNSHARED)?;
     let written = note.clone();
     writer.defer(Derived::Store, AT_ONCE, move |_| {
         let _ = written.send("files".to_owned());
@@ -227,19 +252,21 @@ fn failing(failures: usize) -> (Confirm, Arc<AtomicUsize>) {
 fn no_commit_is_answered_on_top_of_one_the_disk_refused() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_owed")?;
     let (confirm, tries) = failing(3);
-    writer.commit_ahead(|_| Ok(()), confirm, UNSHARED)?;
+    writer.commit_ahead(|_| Ok(()), (Publishes::State, confirm), UNSHARED)?;
     let kept = || -> Confirm { Box::new(|_| Ok(())) };
     let refused = [
-        writer.commit(|_| Ok(()), kept()).map(drop),
-        // It has failed now, so not even a commit that would not wait passes it.
-        writer.commit_ahead(|_| Ok(()), kept(), UNSHARED).map(drop),
         writer.call(|_| Ok(())),
+        // It has failed now, so not even a commit that would not wait passes it.
+        writer.commit(|_| Ok(()), kept()).map(drop),
+        writer
+            .commit_ahead(|_| Ok(()), (Publishes::State, kept()), UNSHARED)
+            .map(drop),
     ];
     for refused in refused {
         let refused = refused.expect_err("the earlier commit is in the way");
         assert!(format!("{refused:#}").contains("the disk is full"), "{refused:#}");
     }
-    writer.commit_ahead(|_| Ok(()), kept(), UNSHARED)?;
+    writer.commit_ahead(|_| Ok(()), (Publishes::State, kept()), UNSHARED)?;
     writer.call(|_| Ok(()))?;
     assert_eq!(
         tries.load(Ordering::SeqCst),
@@ -253,7 +280,7 @@ fn no_commit_is_answered_on_top_of_one_the_disk_refused() -> Result<()> {
 fn a_closing_session_tries_a_failed_confirmation_once_more() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_owed_close")?;
     let (confirm, tries) = failing(1);
-    writer.commit_ahead(|_| Ok(()), confirm, UNSHARED)?;
+    writer.commit_ahead(|_| Ok(()), (Publishes::State, confirm), UNSHARED)?;
     drop(writer);
     assert_eq!(tries.load(Ordering::SeqCst), 2);
     Ok(())

@@ -145,19 +145,7 @@ pub fn runtime_sources(
                     return Err(migration_required());
                 }
             }
-            let home = paths.root().parent().ok_or_else(migration_required)?;
-            // The snapshot is asked about first. Almost no session has one, and
-            // Windows answers a question about the log only once a flush of it
-            // that is running has ended.
-            let snapshot = local_snapshot(home, id);
-            if matches!(fs::symlink_metadata(&snapshot), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
-                return Ok(None);
-            }
-            // Only a canonical log can be admitted here; a legacy-only home has no
-            // runtime source decision to make yet.
-            if paths.events_log(id)?.try_exists()? && local_source_applicable(&snapshot, id)? {
-                return Err(migration_required());
-            }
+            require_no_snapshot(paths, id)?;
             return Ok(None);
         }
         Err(error) => return Err(error.into()),
@@ -227,8 +215,28 @@ pub fn runtime_sources(
     Ok(Some(value.sources))
 }
 
-fn local_snapshot(home: &Path, id: &SessionId) -> std::path::PathBuf {
-    home.join("sessions").join(format!("{}.json", id.as_str()))
+/// Refuse a session without a migration receipt while a snapshot of an earlier
+/// version stands beside its log.
+///
+/// All that is left of [`runtime_sources`] for the holder of the session's writer
+/// once that found no receipt: nobody else puts one into the session's folder.
+///
+/// # Errors
+/// `MigrationRequired`, or the error of a file that cannot be read.
+pub fn require_no_snapshot(paths: &SessionPaths, id: &SessionId) -> Result<(), StoreError> {
+    let home = paths.root().parent().ok_or_else(migration_required)?;
+    let snapshot = home.join("sessions").join(format!("{}.json", id.as_str()));
+    // Asked first. Almost no session has one, and Windows answers a question
+    // about the log only once a flush of it that is running has ended.
+    if matches!(fs::symlink_metadata(&snapshot), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(());
+    }
+    // Only a canonical log can be admitted here; a legacy-only home has no
+    // runtime source decision to make yet.
+    if paths.events_log(id)?.try_exists()? && local_source_applicable(&snapshot, id)? {
+        return Err(migration_required());
+    }
+    Ok(())
 }
 
 /// The primary legacy snapshot `sessions/<id>.json` is the only file the offline
