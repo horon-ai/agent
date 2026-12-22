@@ -229,7 +229,7 @@ a client treats that as "not measured here".
 | `processes` | One `ToolProcessUsage` per process a tool started, highest CPU share first |
 | `unavailable` | What the host could not measure: `process_table`, `cpu_count`, `memory_total`; omitted when empty |
 
-A `ToolProcessUsage` names the tool in `kind` (`bash`, `background`, `eval`,
+A `ToolProcessUsage` names the tool in `kind` (`bash`, `background`, `debug`, `eval`,
 `mcp`, `monitor`; a client accepts others), a one-line `label`, the root `pid`,
 `process_count` (the root and its live descendants), `cpu_percent` (CPU used
 since the previous reading as a share of every logical processor together, so

@@ -71,6 +71,11 @@ impl Config {
         {
             self.tools.tool_result_aging = parsed;
         }
+        if let Ok(v) = std::env::var("HORON_AGENT_OTEL")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.features.otel = parsed;
+        }
         if let Ok(v) = std::env::var("HORON_AGENT_SANDBOX")
             && let Some(parsed) = parse_env_bool(&v)
         {

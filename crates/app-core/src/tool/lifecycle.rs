@@ -15,6 +15,16 @@ use serde_json::Value;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+/// Tell packages and telemetry that a call ran and how it ended.
+pub(super) fn observe_end(ctx: &ToolContext, tool: &str, ok: bool, duration_ms: u64) {
+    crate::extensions::observer::tool_after(ctx, tool, ok, duration_ms);
+    // `toolbox` hands the call to a tool that comes through here itself.
+    if tool != crate::config::TOOLBOX_TOOL {
+        let elapsed = std::time::Duration::from_millis(duration_ms);
+        crate::otel::tool_finished(&ctx.session_id, &ctx.tool_call_id, tool, ok, elapsed);
+    }
+}
+
 const PHASE_KEY: &str = "phase";
 
 /// Room for every field of a `done` line: the call, the input, the timings

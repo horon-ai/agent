@@ -1,8 +1,8 @@
 //! `[sandbox]`: what a process the model starts may change and reach.
 //!
-//! The operating system confines the shells, monitors and Python kernels a
-//! model asks for to the workspace. Programs a person configured (MCP servers,
-//! packages, language servers, hooks) keep their own rights.
+//! The operating system confines the shells, monitors, Python kernels and
+//! debuggers a model asks for to the workspace. Programs a person configured
+//! (MCP servers, packages, language servers, hooks) keep their own rights.
 //!
 //! A sandbox that cannot be applied refuses the command: running it without one
 //! is what the setting exists to prevent. Everything a confined command could

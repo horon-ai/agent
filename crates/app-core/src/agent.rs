@@ -15,7 +15,6 @@ mod failover_budget;
 mod final_commit;
 mod goal_continuation;
 #[cfg(test)]
-#[path = "agent/goal_continuation_tests.rs"]
 mod goal_continuation_tests;
 mod handoff_compaction;
 pub use handoff_compaction::HandoffOutcome;
@@ -253,6 +252,7 @@ fn log_agent_provider_stream_lifecycle(
     api_start: Instant,
     fields: Vec<(&str, String)>,
 ) {
+    crate::otel::model_phase(agent, phase, api_start.elapsed(), &fields);
     let mut owned = vec![
         ("phase".to_string(), phase.to_string()),
         ("provider".to_string(), agent.provider.name().to_string()),

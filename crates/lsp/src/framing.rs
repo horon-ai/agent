@@ -17,7 +17,7 @@ pub const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 const HEADER_RESERVE: usize = 40;
 
 /// Serialize one JSON value directly into a single framed buffer.
-pub(crate) fn encode_json(message: &serde_json::Value) -> Vec<u8> {
+pub fn encode_json(message: &serde_json::Value) -> Vec<u8> {
     let mut frame = Vec::with_capacity(HEADER_RESERVE + 256);
     frame.resize(HEADER_RESERVE, 0);
     if serde_json::to_writer(&mut frame, message).is_err() {

@@ -1759,6 +1759,7 @@ dependencies = [
  "horon-agent-codemode",
  "horon-agent-command-risk",
  "horon-agent-core",
+ "horon-agent-dap",
  "horon-agent-edit-safety",
  "horon-agent-extension-types",
  "horon-agent-harness-api",
@@ -1980,6 +1981,18 @@ dependencies = [
  "unicode-properties",
  "unicode-segmentation",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "horon-agent-dap"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "horon-agent-lsp",
+ "horon-agent-platform",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

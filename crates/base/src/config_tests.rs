@@ -107,6 +107,7 @@ fn test_generated_default_config_has_expected_user_defaults() {
         "context_notes = true",
         "block_auto_generated = true",
         "lsp = true",
+        "debug = true",
         "codemode = true",
         "eval = true",
         "checkpoint = true",
