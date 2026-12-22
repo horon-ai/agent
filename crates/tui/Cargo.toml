@@ -41,7 +41,11 @@ horon-agent-build-meta = { path = "../build-meta" }
 # the layout cache. `all-widgets` would add the calendar widget and its date
 # stack to every build for nothing.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
-crossterm = "0.29"
+# `event-stream` reads the terminal on a thread that wakes the frame loop, so
+# the loop can wait for keys and for the harness at once.
+crossterm = { version = "0.29", features = ["event-stream"] }
+# The trait `crossterm::event::EventStream` is read through.
+futures-core = { version = "0.3", default-features = false }
 toml = "0.8"
 # The settings screen edits `tui.toml` in place: `toml_edit` keeps the comments
 # and layout of a hand-written file, which `toml` cannot when it re-serializes.

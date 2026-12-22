@@ -275,7 +275,7 @@ pub(super) fn follow<S>(attached: &AttachedSession, next: S, session_id: &mut St
 /// request the daemon holds does not stall it. A session that never stored a
 /// message has no record to remove, which the daemon reports as an unknown
 /// session: that is the state a delete asks for, so it counts as done.
-pub(super) fn delete_left(dial: Dial, old: String, events: std::sync::mpsc::Sender<Incoming>) {
+pub(super) fn delete_left(dial: Dial, old: String, events: crate::wake::Waking<Incoming>) {
     const RETRY: Duration = Duration::from_millis(500);
     const WINDOW: Duration = Duration::from_secs(40);
     std::thread::spawn(move || {

@@ -14,7 +14,6 @@
 //! reduced here into the few things the overlay draws, so the UI thread never
 //! sees a raw protocol frame for a session it is not attached to.
 
-use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,6 +22,7 @@ use horon_agent_sdk::{Error, EventStream, HistoryMessage, HoronAgentClient};
 
 use super::Incoming;
 use super::sessions::Dial;
+use crate::wake::Waking;
 
 /// How long one stream read waits before the loop checks the connection again.
 ///
@@ -57,12 +57,12 @@ const SIDE_REMINDER: &str = "This is a side question about the conversation abov
 /// nothing to clean up here. Every failure that still matters — connecting,
 /// attaching, forking, asking, reading the answer — travels back to the caller
 /// as a message instead of through this channel.
-fn deliver(events: &Sender<Incoming>, incoming: Incoming) -> bool {
+fn deliver(events: &Waking<Incoming>, incoming: Incoming) -> bool {
     events.send(incoming).is_ok()
 }
 
 /// Report a side question that could not be started at all.
-pub(super) fn fail(events: &Sender<Incoming>, id: u64, message: &str) {
+pub(super) fn fail(events: &Waking<Incoming>, id: u64, message: &str) {
     deliver(
         events,
         Incoming::SideFailed {
@@ -271,7 +271,7 @@ pub(super) fn start(
     dial: Dial,
     question: String,
     boundary: Option<String>,
-    events: Sender<Incoming>,
+    events: Waking<Incoming>,
 ) {
     let spawned = thread::Builder::new()
         .name("horon-tui-side-question".to_string())
@@ -292,7 +292,7 @@ pub(super) fn start(
 }
 
 /// The thread body: run one question and report its failure to the UI.
-fn follow(id: u64, dial: Dial, parent: String, question: String, boundary: Option<String>, events: Sender<Incoming>) {
+fn follow(id: u64, dial: Dial, parent: String, question: String, boundary: Option<String>, events: Waking<Incoming>) {
     if let Err(fault) = answer(id, &dial, &parent, &question, boundary.as_deref(), &events) {
         deliver(
             &events,
@@ -311,7 +311,7 @@ fn answer(
     parent: &str,
     question: &str,
     boundary: Option<&str>,
-    events: &Sender<Incoming>,
+    events: &Waking<Incoming>,
 ) -> Result<(), SideFault> {
     let client = HoronAgentClient::connect(dial.options()).map_err(|cause| SideFault::step(CONNECT_FAILED, cause))?;
     // Unfiltered: the child's id is not known until the fork answers, and an
@@ -338,7 +338,7 @@ fn drain(
     stream: &EventStream,
     child: &str,
     baseline: usize,
-    events: &Sender<Incoming>,
+    events: &Waking<Incoming>,
 ) -> Result<(), SideFault> {
     let mut preview = Preview::default();
     let started = Instant::now();

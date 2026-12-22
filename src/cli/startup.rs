@@ -464,7 +464,10 @@ fn should_spawn_background_maintenance(args: &Args) -> bool {
 }
 
 fn should_spawn_background_update_check(args: &Args) -> bool {
-    should_spawn_background_update_check_with_config(args, crate::config::config().features.check_updates)
+    // A source checkout has no release to compare with and fetches instead, so
+    // the switch is read here, before either kind of check starts.
+    std::env::var_os("HORON_AGENT_NO_AUTO_UPDATE").is_none()
+        && should_spawn_background_update_check_with_config(args, crate::config::config().features.check_updates)
 }
 
 fn should_spawn_background_update_check_with_config(args: &Args, check_updates: bool) -> bool {

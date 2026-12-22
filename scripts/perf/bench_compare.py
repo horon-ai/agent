@@ -349,7 +349,7 @@ def horon_env(root: str, binary: str) -> dict:
     env["HORON_AGENT_RUN_MCP"] = "0"
     env["HORON_AGENT_RUN_AUTO_POKE"] = "0"
     env["HORON_AGENT_DEBUG_CONTROL"] = "1"
-    env["HORON_AGENT_NO_UPDATE"] = "1"
+    env["HORON_AGENT_NO_AUTO_UPDATE"] = "1"
     env["DISABLE_TELEMETRY"] = "1"
     env["DO_NOT_TRACK"] = "1"
     env["PATH"] = os.path.dirname(binary) + os.pathsep + env.get("PATH", "")
