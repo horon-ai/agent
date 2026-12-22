@@ -1,7 +1,7 @@
 //! A whole session against a scripted debugger, and one against debugpy.
 
 use super::*;
-use crate::adapter::{Adapter, on_path_as};
+use crate::adapter::Adapter;
 use std::collections::BTreeMap;
 
 /// Speaks the protocol the way debugpy does: `launch` is answered only after
@@ -87,7 +87,9 @@ async fn fake(program: &str, breakpoints: Vec<Breakpoint>) -> Result<(Session, V
     let folder = tempfile::tempdir().expect("a folder");
     let script = folder.path().join("fake.py");
     std::fs::write(&script, FAKE).expect("the script");
-    let python = on_path_as("python3").or_else(|| on_path_as("python")).expect("python");
+    let python = horon_agent_platform::fs::find_on_path("python3")
+        .or_else(|| horon_agent_platform::fs::find_on_path("python"))
+        .expect("python");
     let adapter = Adapter::for_test(python, vec![script.to_string_lossy().into_owned()]);
     Session::start(adapter, &launch(Path::new(program), folder.path()), breakpoints, &Ok).await
 }
