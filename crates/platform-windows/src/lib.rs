@@ -506,7 +506,7 @@ impl PlatformAdapter for Adapter {
     }
 
     fn process_memory_facts() -> ProcessMemoryFacts {
-        ProcessMemoryFacts::default()
+        process_usage::own_memory_facts()
     }
 
     fn process_tree_usage(roots: &[u32]) -> Vec<Option<horon_agent_platform_api::ProcessTreeUsage>> {
