@@ -52,6 +52,11 @@ class ToolRounds(unittest.TestCase):
         shell = rounds.next_call(0, PROMPT, [strict], SHELL)
         self.assertEqual(shell.arguments, {"command": 'echo bench-"shell"-0-', "timeout": None, "mode": "bench"})
 
+    def test_a_tool_that_asks_for_cmd_syntax_gets_it(self) -> None:
+        tool = rounds.Offered("bash", {"command": {}}, ["command"], cmd=True)
+        shell = rounds.next_call(0, PROMPT, [tool], SHELL)
+        self.assertEqual(shell.arguments, {"command": "echo bench-^shell-0-"})
+
     def test_an_agent_without_the_tool_does_the_job_in_its_shell(self) -> None:
         write = rounds.next_call(2, PROMPT, [offered("bash", "command", command={})], SHELL)
         self.assertEqual((write.tool, write.via), ("bash", "shell"))
