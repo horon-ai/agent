@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { HarnessError, nodeErrorCode } from "./errors.js";
+import { transportEndpoint } from "./sockets.js";
 import { bundledHoronAgentBinary, platformBinaryPackage } from "./binary.js";
 
 /** Resolve after `ms`, letting the event loop run while this instance waits. */
@@ -477,8 +478,8 @@ function removeInstanceHome(home: string): void {
   // local to the destructive primitive so a future call site cannot turn a
   // lifecycle bug into deletion of an arbitrary directory.
   const resolvedHome = path.resolve(home);
-  const tempRoot = path.resolve(os.tmpdir());
-  if (path.dirname(resolvedHome) !== tempRoot || !path.basename(resolvedHome).startsWith("horon-agent-sdk-instance-")) {
+  const roots = [os.tmpdir(), instanceRoot()].map((root) => path.resolve(root));
+  if (!roots.includes(path.dirname(resolvedHome)) || !path.basename(resolvedHome).startsWith(INSTANCE_PREFIX)) {
     return;
   }
 
@@ -488,6 +489,23 @@ function removeInstanceHome(home: string): void {
     // A stray file is a leaked temp directory; deleting the wrong thing is
     // unrecoverable. Prefer the leak.
   }
+}
+
+const INSTANCE_PREFIX = "horon-agent-sdk-instance-";
+
+/** Longest socket path that every system takes; macOS allows 103 bytes. */
+const MAX_SOCKET_PATH = 103;
+
+/**
+ * Where a private instance lives: the temporary folder, or a shorter one when
+ * the instance's sockets would not fit there. macOS gives every user a long one.
+ */
+function instanceRoot(): string {
+  const longest = path.join("/", `${INSTANCE_PREFIX}XXXXXX`, "run", "horon-agent-debug.sock");
+  const fits = (root: string) => Buffer.byteLength(root) + longest.length <= MAX_SOCKET_PATH;
+  const temp = os.tmpdir();
+  if (process.platform === "win32" || fits(temp)) return temp;
+  return ["/tmp", "/var/tmp"].find((root) => fs.existsSync(root)) ?? temp;
 }
 
 /** Recursively unlink a tree, never descending through a symlink. */
@@ -527,7 +545,7 @@ const INSTALL_URL = "https://agent.horon.ai/install/";
 export async function launchInstance(options: LaunchOptions = {}): Promise<LaunchedInstance> {
   const binary = options.binary ?? bundledHoronAgentBinary() ?? "horon-agent";
   const ephemeral = options.horonAgentHome === undefined;
-  const horonAgentHome = options.horonAgentHome ?? fs.mkdtempSync(path.join(os.tmpdir(), "horon-agent-sdk-instance-"));
+  const horonAgentHome = options.horonAgentHome ?? fs.mkdtempSync(path.join(instanceRoot(), INSTANCE_PREFIX));
   fs.mkdirSync(horonAgentHome, { recursive: true, mode: 0o700 });
 
   // The runtime directory holds the sockets. Keeping it inside the instance
@@ -754,7 +772,7 @@ export async function launchInstance(options: LaunchOptions = {}): Promise<Launc
           (stderr ? `:\n${stderr.trim()}` : ""),
       );
     }
-    if (fs.existsSync(socketPath)) {
+    if (endpointExists(socketPath)) {
       return {
         socketPath,
         horonAgentHome,
@@ -779,4 +797,12 @@ export async function launchInstance(options: LaunchOptions = {}): Promise<Launc
     `horon-agent did not create its API socket at ${socketPath} within the startup timeout` +
       (stderr ? `:\n${stderr.trim()}` : ""),
   );
+}
+
+/** Whether a bridge publishes `socketPath`: a socket file, or its pipe on Windows. */
+function endpointExists(socketPath: string): boolean {
+  if (process.platform !== "win32") return fs.existsSync(socketPath);
+  // Pipes are listed, not opened: opening one takes a connection of its server.
+  const pipes = "\\\\.\\pipe\\";
+  return fs.readdirSync(pipes).includes(transportEndpoint(socketPath).slice(pipes.length));
 }

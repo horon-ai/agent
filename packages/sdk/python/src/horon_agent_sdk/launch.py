@@ -33,6 +33,7 @@ from typing import Literal
 
 from .binary import bundled_horon_agent_binary
 from .errors import HarnessError
+from .sockets import transport_endpoint
 
 WakeMode = Literal["internal", "external"]
 
@@ -752,7 +753,7 @@ async def launch_instance(options: LaunchOptions | None = None) -> LaunchedInsta
                 "startup_failed",
                 f"horon-agent exited during startup (code {process.returncode})" + (f":\n{detail}" if detail else ""),
             )
-        if os.path.exists(socket_path):
+        if _endpoint_exists(socket_path):
             return LaunchedInstance(
                 socket_path=socket_path,
                 horon_agent_home=horon_agent_home,
@@ -760,6 +761,15 @@ async def launch_instance(options: LaunchOptions | None = None) -> LaunchedInsta
                 shutdown=shutdown,
             )
         await _sleep(50)
+
+
+def _endpoint_exists(socket_path: str) -> bool:
+    """Whether a bridge publishes ``socket_path``: a socket file, or its pipe on Windows."""
+    if sys.platform != "win32":
+        return os.path.exists(socket_path)
+    # Pipes are listed, not opened: opening one takes a connection of its server.
+    folder, name = transport_endpoint(socket_path).rsplit("\\", 1)
+    return name in os.listdir(folder + "\\")
 
 
 _exit_hooks: set[Callable[[], None]] = set()
