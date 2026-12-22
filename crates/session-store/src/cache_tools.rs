@@ -32,10 +32,8 @@ impl ToolHistory {
                         return Err(broken("orphan, reordered or duplicate tool result"));
                     }
                 }
-                ContentBlock::ToolReference { tool_use_id, .. } => {
-                    if !self.seen.contains(tool_use_id) {
-                        return Err(broken("tool reference has no preceding call"));
-                    }
+                ContentBlock::ToolReference { tool_use_id, .. } if !self.seen.contains(tool_use_id) => {
+                    return Err(broken("tool reference has no preceding call"));
                 }
                 _ => {}
             }

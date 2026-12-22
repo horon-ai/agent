@@ -138,8 +138,8 @@ fn digest(hash: &str) -> Option<[u8; 32]> {
     }
     let digit = |hex: u8| if hex <= b'9' { hex - b'0' } else { hex - b'a' + 10 };
     let mut digest = [0; 32];
-    for (byte, pair) in digest.iter_mut().zip(hash.as_bytes().chunks_exact(2)) {
-        *byte = (digit(pair[0]) << 4) | digit(pair[1]);
+    for (byte, &[high, low]) in digest.iter_mut().zip(hash.as_bytes().as_chunks().0) {
+        *byte = (digit(high) << 4) | digit(low);
     }
     Some(digest)
 }
