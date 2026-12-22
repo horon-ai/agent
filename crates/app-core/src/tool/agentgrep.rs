@@ -3,14 +3,14 @@ use crate::message::{ContentBlock, ToolCall};
 use crate::session::Session;
 use crate::storage;
 use crate::{logging, util};
-use ::agentgrep::cli::{FindArgs, FullRegionMode, GrepArgs, OutlineArgs, SmartArgs};
-use ::agentgrep::find::{FindResult, run_find};
-use ::agentgrep::outline::run_outline;
-use ::agentgrep::search::{GrepResult, run_grep};
-use ::agentgrep::smart_dsl::{SmartQuery, parse_smart_query};
-use ::agentgrep::smart_engine::{SmartResult, run_smart};
 use anyhow::Result;
 use async_trait::async_trait;
+use horon_agent_grep::args::{FindArgs, FullRegionMode, GrepArgs, OutlineArgs, SmartArgs};
+use horon_agent_grep::find::run_find;
+use horon_agent_grep::outline::run_outline;
+use horon_agent_grep::search::{GrepResult, run_grep};
+use horon_agent_grep::smart_dsl::{SmartQuery, parse_smart_query};
+use horon_agent_grep::smart_engine::run_smart;
 use horon_agent_time::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,7 @@ use self::args::{
     summarize_agentgrep_request,
 };
 use self::context::maybe_write_context_json;
-use ::agentgrep::render::{render_find_output, render_grep_output, render_outline_output, render_smart_output};
+use horon_agent_grep::render::{render_find_output, render_grep_output, render_outline_output, render_smart_output};
 
 #[derive(Debug, Deserialize)]
 struct AgentGrepInput {
@@ -277,7 +277,7 @@ impl Tool for AgentGrepTool {
         // A search with no root reports the failure in its own result, so the
         // task record simply carries no directory.
         let search_root = Result::ok(resolve_search_root(&ctx, params.path.as_deref()));
-        // The search shells out to ripgrep and walks/reads files (and for
+        // The search walks and reads files (and for
         // trace/outline modes also loads the session and reads more files),
         // all of which is blocking work with no async yield points. Offload it
         // to the blocking pool so we never stall a tokio worker thread. When it
@@ -453,15 +453,11 @@ fn execute_linked_agentgrep(
     ctx: &ToolContext,
     context_json_path: Option<&Path>,
 ) -> Result<ToolOutput> {
-    let exact_file = exact_search_file_path(ctx, params.path.as_deref());
     match params.mode.as_str() {
         "grep" => {
             let (args, regex_note) = build_grep_args_with_note(params, ctx)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
-            let result = filter_grep_result_to_exact_file(
-                run_grep(&root, &args).map_err(anyhow::Error::msg)?,
-                exact_file.as_deref(),
-            );
+            let result = run_grep(&root, &args)?;
             // Bound the rendered matches by default. `find` and `outline` already
             // default to 5 files / 6 regions, but grep passed `None` straight
             // through, so one unscoped query over a repo containing large data
@@ -487,22 +483,19 @@ fn execute_linked_agentgrep(
         "find" => {
             let args = build_find_args(params, ctx)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
-            let result = filter_find_result_to_exact_file(run_find(&root, &args), exact_file.as_deref());
+            let result = run_find(&root, &args)?;
             Ok(ToolOutput::new(render_find_output(&result, &args)).with_title("agentgrep find"))
         }
         "outline" => {
             let args = build_outline_args(params, ctx, context_json_path)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
-            let result = run_outline(&root, &args).map_err(anyhow::Error::msg)?;
+            let result = run_outline(&root, &args)?;
             Ok(ToolOutput::new(render_outline_output(&result)).with_title("agentgrep outline"))
         }
         "trace" | "smart" => {
             let (args, query) = build_smart_args_and_query(params, ctx, context_json_path)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
-            let result = filter_smart_result_to_exact_file(
-                run_smart(&root, &query, &args).map_err(anyhow::Error::msg)?,
-                exact_file.as_deref(),
-            );
+            let result = run_smart(&root, &query, &args)?;
             Ok(ToolOutput::new(render_smart_output(&result, &args)).with_title(format!("agentgrep {}", params.mode)))
         }
         "locate" => {
@@ -639,47 +632,6 @@ fn render_grep_context(
 
 fn resolve_path_arg(ctx: &ToolContext, path: &str) -> PathBuf {
     ctx.resolve_path(Path::new(path))
-}
-
-fn exact_search_file_path(ctx: &ToolContext, path: Option<&str>) -> Option<String> {
-    let path = path?;
-    let resolved = resolve_path_arg(ctx, path);
-    if !resolved.is_file() {
-        return None;
-    }
-    resolved.file_name().map(|name| name.to_string_lossy().into_owned())
-}
-
-fn filter_grep_result_to_exact_file(mut result: GrepResult, exact_file: Option<&str>) -> GrepResult {
-    let Some(exact_file) = exact_file else {
-        return result;
-    };
-
-    result.files.retain(|file| file.path == exact_file);
-    result.total_files = result.files.len();
-    result.total_matches = result.files.iter().map(|file| file.matches.len()).sum();
-    result
-}
-
-fn filter_find_result_to_exact_file(mut result: FindResult, exact_file: Option<&str>) -> FindResult {
-    let Some(exact_file) = exact_file else {
-        return result;
-    };
-
-    result.files.retain(|file| file.path == exact_file);
-    result
-}
-
-fn filter_smart_result_to_exact_file(mut result: SmartResult, exact_file: Option<&str>) -> SmartResult {
-    let Some(exact_file) = exact_file else {
-        return result;
-    };
-
-    result.files.retain(|file| file.path == exact_file);
-    result.summary.total_files = result.files.len();
-    result.summary.total_regions = result.files.iter().map(|file| file.regions.len()).sum();
-    result.summary.best_file = result.files.first().map(|file| file.path.clone());
-    result
 }
 
 fn normalized_agentgrep_glob(glob: Option<&str>) -> Option<&str> {

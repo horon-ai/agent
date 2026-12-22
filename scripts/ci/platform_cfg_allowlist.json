@@ -142,7 +142,7 @@
     },
     "crates/base/src/import_takeover_tests.rs": {
       "count": 2,
-      "reason": "the takeover guard's off-Linux direction is cfg-gated because it asserts the opposite of the Linux outcome: off Linux the call must be refused before staging, and the Linux allow-through is covered by the takeover tests in import_tests.rs. The condition is the feature under test, not an OS primitive \u2014 `live_takeover_supported()` is the product surface and its Linux-only backing (`/proc/<pid>/stat`, pidfd) lives behind it."
+      "reason": "the takeover guard's off-Linux direction is cfg-gated because it asserts the opposite of the Linux outcome: off Linux the call must be refused before staging, and the Linux allow-through is covered by the takeover tests in import_tests.rs. The condition is the feature under test, not an OS primitive — `live_takeover_supported()` is the product surface and its Linux-only backing (`/proc/<pid>/stat`, pidfd) lives behind it."
     },
     "crates/base/src/import_tests.rs": {
       "count": 3,
@@ -223,6 +223,10 @@
     "crates/core/src/console.rs": {
       "count": 3,
       "reason": "Windows virtual-terminal handling: enabling and restoring ENABLE_VIRTUAL_TERMINAL_PROCESSING on the console handle, plus its Windows-only test. A console exists only on Windows."
+    },
+    "crates/grep/src/lib.rs": {
+      "count": 1,
+      "reason": "one `#[cfg(all(test, target_os = \"linux\"))]` module holding the tests of file names that are not UTF-8 and of symbolic links: only Linux filesystems accept such names, and the code under test has no OS branch."
     },
     "crates/harness-api-server/src/allocator.rs": {
       "count": 3,
