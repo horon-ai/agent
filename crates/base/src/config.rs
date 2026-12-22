@@ -272,6 +272,9 @@ pub struct Config {
     /// Built-in tool exposure configuration
     pub tools: ToolConfig,
 
+    /// The browser of the `browser` tool.
+    pub browser: horon_agent_config_types::BrowserConfig,
+
     /// Confinement of the processes the model starts. Off by default.
     pub sandbox: horon_agent_config_types::SandboxConfig,
 
@@ -803,10 +806,8 @@ pub struct ToolConfig {
         alias = "mcp_tools_auto_threshold_tokens"
     )]
     pub mcp_tools_token_threshold: usize,
-    /// Codemode: expose a `codemode` tool that runs model-written
-    /// JavaScript in an embedded QuickJS sandbox able to call every other
-    /// tool (including MCP tools). On by default; `[tools] codemode = false`
-    /// removes it.
+    /// `codemode`: run model-written JavaScript in an embedded QuickJS sandbox
+    /// that can call every other tool, MCP tools included. On by default.
     pub codemode: bool,
     /// `redo`: expose the tool that re-applies the mutation the last
     /// `undo` removed. On by default; `undo` is always available.
@@ -850,10 +851,8 @@ pub struct ToolConfig {
     pub lsp: bool,
     /// `debug`: run a program under a debugger that is installed. On by default.
     pub debug: bool,
-    /// Managed skills: let `manage_skill create`/`update` write skill
-    /// files into `~/.horon/managed-skills/`. On by default;
-    /// `[tools] managed_skills = false` stops a managed skill from being
-    /// authored.
+    /// Managed skills: let `manage_skill create`/`update` write skill files into
+    /// `~/.horon/managed-skills/`. On by default.
     pub managed_skills: bool,
     /// `context_notes`: expose the tool that keeps a small notes file
     /// per session and read it back into every request's dynamic prompt.

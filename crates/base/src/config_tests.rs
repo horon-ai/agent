@@ -125,6 +125,7 @@ fn test_generated_default_config_has_expected_user_defaults() {
         "secrets_mode = \"off\"",
         "dual_confirm_classes",
         "[tools.load_mode]",
+        "[browser]",
         "[sandbox]",
         "HORON_AGENT_JOBS_ARTIFACT_RETENTION",
         "HORON_AGENT_WORKSPACE_TRUST",

@@ -1,7 +1,7 @@
 //! Which debugger runs a program, and how it wants to be asked.
 
 use anyhow::{Result, bail};
-use horon_agent_platform::fs::is_executable;
+use horon_agent_platform::fs::{find_on_path, is_executable};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -224,10 +224,10 @@ async fn locate(kind: Kind, start: &Start, confine: Confine<'_>) -> Result<Optio
         Kind::Lldb => {
             let versioned = (17..=30).rev().map(|version| format!("lldb-dap-{version}"));
             let mut names = std::iter::once("lldb-dap".to_string()).chain(versioned);
-            let mut found = names.find_map(|name| on_path_as(&name));
+            let mut found = names.find_map(|name| find_on_path(&name));
             // Xcode keeps it out of PATH.
             if found.is_none()
-                && let Some(xcrun) = on_path_as("xcrun")
+                && let Some(xcrun) = find_on_path("xcrun")
                 && let Some(xcode) = printed(&xcrun, &["-f", "lldb-dap"], confine).await?
             {
                 found = Some(PathBuf::from(xcode.trim())).filter(|program| is_executable(program));
@@ -235,7 +235,9 @@ async fn locate(kind: Kind, start: &Start, confine: Confine<'_>) -> Result<Optio
             found.map(|program| (program, Vec::new()))
         }
         Kind::Gdb => {
-            let Some(gdb) = on_path_as("gdb") else { return Ok(None) };
+            let Some(gdb) = find_on_path("gdb") else {
+                return Ok(None);
+            };
             let version = printed(&gdb, &["--version"], confine).await?;
             let speaks = version
                 .and_then(|version| gdb_major(&version))
@@ -243,12 +245,12 @@ async fn locate(kind: Kind, start: &Start, confine: Confine<'_>) -> Result<Optio
             speaks.then(|| (gdb, vec!["--quiet".into(), "--interpreter=dap".into()]))
         }
         Kind::Python => {
-            if let Some(found) = on_path_as("debugpy-adapter") {
+            if let Some(found) = find_on_path("debugpy-adapter") {
                 return Ok(Some((found, Vec::new())));
             }
             let (Start::Launch { cwd, .. } | Start::Attach { cwd, .. }) = start;
             // A tool install keeps its interpreter in the first line of its script.
-            let of_the_tool = on_path_as("debugpy").and_then(|script| {
+            let of_the_tool = find_on_path("debugpy").and_then(|script| {
                 let Ok(text) = std::fs::read_to_string(script) else {
                     return None;
                 };
@@ -256,8 +258,8 @@ async fn locate(kind: Kind, start: &Start, confine: Confine<'_>) -> Result<Optio
             });
             let candidates = [
                 project_python(cwd),
-                on_path_as("python3"),
-                on_path_as("python"),
+                find_on_path("python3"),
+                find_on_path("python"),
                 of_the_tool,
             ];
             for python in candidates.into_iter().flatten() {
@@ -268,7 +270,7 @@ async fn locate(kind: Kind, start: &Start, confine: Confine<'_>) -> Result<Optio
             }
             None
         }
-        Kind::Go => on_path_as("dlv").map(|dlv| (dlv, vec!["dap".into()])),
+        Kind::Go => find_on_path("dlv").map(|dlv| (dlv, vec!["dap".into()])),
     })
 }
 
@@ -283,13 +285,6 @@ fn project_python(cwd: &Path) -> Option<PathBuf> {
         .chain(nearby)
         .flat_map(|folder| [folder.join("bin/python"), folder.join("Scripts/python.exe")])
         .find(|python| is_executable(python))
-}
-
-pub(crate) fn on_path_as(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .flat_map(|folder| [folder.join(name), folder.join(format!("{name}.exe"))])
-        .find(|program| is_executable(program))
 }
 
 /// Standard output of a command that succeeded. One that cannot run or takes too

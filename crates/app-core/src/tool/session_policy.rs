@@ -1,4 +1,4 @@
-use super::{debug, eval, sdk, tool_name_is_allowed, tool_name_is_disabled};
+use super::{browser, debug, eval, sdk, tool_name_is_allowed, tool_name_is_disabled};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock as StdRwLock};
@@ -83,6 +83,7 @@ impl Drop for SessionToolPolicyRegistration {
         {
             policies.remove(&self.session_id);
             sdk::remove_session(&self.session_id);
+            browser::forget_session(&self.session_id);
             debug::forget_session(&self.session_id);
             eval::forget_session(&self.session_id);
             crate::extensions::package_snapshot::forget_session(&self.session_id);

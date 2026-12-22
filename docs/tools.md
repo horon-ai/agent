@@ -45,7 +45,7 @@ The listed set is fixed at the first request and survives `/clear`; only the pro
 | Tool | Purpose | Page |
 | --- | --- | --- |
 | `read`, `write`, `edit`, `replace`, `apply_patch`, `ast_edit`, `undo`, `redo`, `ls` | Read and change files | [editing.md](editing.md) |
-| `agentgrep`, `ast_grep`, `lsp`, `web_search`, `webfetch`, `session_search`, `conversation_search` | Find code, text, web pages, past work | [search-and-web.md](search-and-web.md) |
+| `agentgrep`, `ast_grep`, `lsp`, `web_search`, `webfetch`, `browser`, `session_search`, `conversation_search` | Find code, text, web pages, past work | [search-and-web.md](search-and-web.md) |
 | `bash`, `wait`, `monitor`, `eval`, `debug`, `codemode`, `batch` | Run commands and programs | [shell.md](shell.md) |
 | `todo`, `goal`, `context_notes`, `new_context`, `checkpoint`, `rewind` | Track work and manage context | [turns.md](turns.md) |
 | `ask` | Ask the user a question with options | [safety.md](safety.md) |

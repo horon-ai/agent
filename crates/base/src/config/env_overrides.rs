@@ -81,6 +81,9 @@ impl Config {
         {
             self.sandbox.enabled = parsed;
         }
+        if let Ok(v) = std::env::var("HORON_AGENT_BROWSER") {
+            self.browser.path = v;
+        }
         if let Ok(v) = std::env::var("HORON_AGENT_IRC")
             && let Some(parsed) = parse_env_bool(&v)
         {

@@ -140,6 +140,7 @@ image = "my-image-model"
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | `[acp] profile` | `standard` | `extended`, `full` |
 | `[tools] redo`, `ast_tools`, `lsp`, `debug`, `context_notes`, `managed_skills`, `codemode`, `checkpoint`, `eval`, `generate_image` | `true` (`eval` needs Python 3.10+ on `PATH`; `generate_image` registers only when `roles.image` is set) | `false` removes the tool |
+| `[browser] enabled`, `path` | `true`, empty | `false` removes the `browser` tool; `path` or `HORON_AGENT_BROWSER` names the program instead of the one it finds |
 | `[tools] edit_mode` | `hashline` | `replace`; `HORON_AGENT_EDIT_MODE` overrides it for one process |
 | `[tools] ask_policy` | `recommended` | `error` |
 | `[tools] bash_pty` | `auto` | `off`, `always` |

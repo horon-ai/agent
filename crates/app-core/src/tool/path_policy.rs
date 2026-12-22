@@ -399,6 +399,12 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
             named.push(path);
         }
     }
+    // Only this kind of address names a file.
+    if tool == "browser"
+        && let Some(Value::String(url)) = object.get("url")
+    {
+        named.extend(url.trim().strip_prefix("file://"));
+    }
     if matches!(tool, "apply_patch" | "patch")
         && let Some(patch) = object.get("patch_text").and_then(Value::as_str)
     {

@@ -47,6 +47,7 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | `[tools] eval` | `true` (needs Python 3.10+ on `PATH`; each cell is approved like `bash`) | `[tools] eval = false` or `[tools] disabled = ["eval"]` |
 | `[tools] ask_policy` | `recommended` (an unanswered question takes the recommended option) | `error` (refuse; the model decides alone) |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
+| `[browser] enabled`, `path` | `true`, empty | `false` removes the `browser` tool; `path` names the program instead of the one it finds; `HORON_AGENT_BROWSER` per process |
 | `[sandbox] enabled` | `false` | `true` confines `bash`, `monitor`, `eval`, `debug` and the file tools to the workspace; `network = false` and `writable = [...]` adjust it; `HORON_AGENT_SANDBOX` per process ([safety.md](safety.md#sandbox)) |
 | `[memory] backend` | `off` in a fresh home (`wiki` when an existing wiki home is detected) | `wiki`, `sharpshooter`, `mnemopi`, `local`, `hindsight`; `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND` overrides per process; `[memory] protocol_enabled = false` keeps ACP/RPC sessions off unless opted in |
 | `[provider] stream_idle_timeout_secs` | `180` (scaled `2x` on `high`, `3x` on `xhigh`, `4x` on `max`/`swarm`) | `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS` overrides the base; a profile's `stream_idle_timeout_secs` overrides without scaling |
@@ -65,7 +66,7 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | `[features] otel` | `false` | `true` sends OpenTelemetry traces; `HORON_AGENT_OTEL` per process ([telemetry](#opentelemetry-traces)) |
 | `[prewalk] enabled` | `false` | `true`, which needs `into` (a model id or `role:<name>`) |
 | `[storage] sync` | `full` (power-loss durable) | `fast` (crash durable); `HORON_AGENT_STORAGE_SYNC` per process |
-| `[server] idle_hibernation_secs` | `1800` (releases derived caches, a Python `eval` kernel and a program under `debug`) | `0` disables; `HORON_AGENT_IDLE_HIBERNATION_SECS` per process |
+| `[server] idle_hibernation_secs` | `1800` (releases derived caches, a Python `eval` kernel, a program under `debug` and the `browser`) | `0` disables; `HORON_AGENT_IDLE_HIBERNATION_SECS` per process |
 
 ## Turning one tool off or forcing it eager
 
