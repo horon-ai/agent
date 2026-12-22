@@ -1999,15 +1999,15 @@ impl BashTool {
             cmd.current_dir(dir);
         }
 
+        let mut exits = horon_agent_platform::signal::ChildExits::watch();
         let mut child = horon_agent_platform::spawn_detached(&mut cmd)?;
         let pid = child.id();
         let resource_ticket =
             crate::session_processes::register(&ctx.session_id, pid, ProcessKind::Bash, &params.command);
         let shutdown_signal = ctx.graceful_shutdown_signal.clone();
-        // The detached child is checked by polling, because its exit has to be
-        // seen without holding a handle a reload would lose. Most commands end
-        // within milliseconds, so the interval starts short and doubles up to
-        // the old fixed 100 ms instead of making every quick command wait it out.
+        // The detached child is looked at again whenever some child ended, because
+        // its exit has to be seen without holding a handle a reload would lose. The
+        // interval covers a missed wake-up, the deadline and a reload.
         let mut poll_interval = DETACHED_POLL_MIN;
 
         loop {
@@ -2120,8 +2120,12 @@ impl BashTool {
                     })));
             }
 
-            tokio::time::sleep(poll_interval).await;
-            poll_interval = (poll_interval * 2).min(DETACHED_POLL_MAX);
+            tokio::select! {
+                () = exits.next() => {}
+                () = tokio::time::sleep(poll_interval) => {
+                    poll_interval = (poll_interval * 2).min(DETACHED_POLL_MAX);
+                }
+            }
         }
     }
 

@@ -22,8 +22,8 @@ pub(crate) struct WriterState {
     pub batch_log: Option<std::fs::File>,
     /// Whether every byte since this batch checked the log is its own.
     pub batch_checked: bool,
-    /// This batch's marker identity, captured only after file and directory sync.
-    pub batch_dirty: Option<Stamp>,
+    /// The dirty marker as this writer last left it.
+    pub marker: Option<Stamp>,
     pub warning: Option<StoreError>,
     pub blobs: std::collections::BTreeMap<String, Stamp>,
     /// Whether the log's directory entry has been confirmed with a flush.
@@ -155,11 +155,9 @@ impl BlockingWriter {
         }
         self.state.batch = true;
         self.state.confirm_later = !confirm;
-        self.state.batch_dirty = None;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(self)));
         self.state.batch = false;
         self.state.confirm_later = false;
-        self.state.batch_dirty = None;
         // Bytes a job wrote before it failed or panicked are confirmed even when
         // the caller would confirm a successful one itself: nobody else will.
         let flushed = if confirm || !matches!(result, Ok(Ok(_))) {
@@ -192,13 +190,21 @@ impl BlockingWriter {
     fn end_batch(&mut self) {
         self.state.batch_log = None;
         if std::mem::take(&mut self.state.batch_checked) {
-            let stamp = self.paths.events_log(&self.id).and_then(|path| Stamp::optional(&path));
-            // A log that cannot be stamped is read again before the next append.
-            self.state.source = None;
-            if let Ok(stamp) = stamp {
-                self.state.source = stamp;
-            }
+            // The handle that wrote it was verified when it was opened, so one look
+            // is enough. A log that cannot be stamped is read again before the
+            // next append.
+            let look = self.paths.events_log(&self.id).map(std::fs::symlink_metadata);
+            self.state.source = match look {
+                Ok(Ok(metadata)) if metadata.is_file() => Some(Stamp::of(&metadata)),
+                _ => None,
+            };
         }
+    }
+
+    /// Which file the log is after the last batch, or `None` when only another
+    /// look can tell.
+    pub fn log_identity(&self) -> Option<LogIdentity> {
+        self.state.source.as_ref().map(LogIdentity::of)
     }
 
     /// Whether `context` still describes the whole log for this selection.
@@ -426,8 +432,14 @@ impl WriterState {
         if !Stamp::holds(self.source.as_ref(), &paths.events_log(id)?)? {
             return Ok(false);
         }
+        if self.blobs.is_empty() {
+            return Ok(true);
+        }
+        // One check of the directory covers every file in it.
+        let mut path = paths.blobs_dir(id)?.join("blob");
         for (hash, stamp) in &self.blobs {
-            if !Stamp::holds(Some(stamp), &paths.blob_file(id, hash)?)? {
+            path.set_file_name(format!("{hash}.json"));
+            if !Stamp::holds(Some(stamp), &path)? {
                 return Ok(false);
             }
         }

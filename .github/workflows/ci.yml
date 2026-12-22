@@ -1713,6 +1713,19 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-grep \
             --timeout 300 --min-passed 50
 
+      - name: Verify that errors in changed files reach the model
+        shell: bash
+        # Against a scripted language server, which needs only Python.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 2 \
+            -- tool::edit_diagnostics::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 1 \
+            -- agent::edit_errors::tests:: --nocapture
+
       - name: Verify the debugger
         shell: bash
         # Against real debuggers: debugpy on every OS, and on Linux also the

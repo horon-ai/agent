@@ -43,6 +43,8 @@ The language server must be on `PATH` and the project's own toolchain must be in
 
 When a server fails to start, stops responding or times out, the error quotes its last stderr lines (up to 8). `action: status` lists running servers. `horon diagnostics <files>` gives the same diagnostics from the shell.
 
+Once a server runs, it also checks every file the model changes below its root. The change does not wait for the check. New errors reach the model with the results of a later tool call; a turn that is about to end waits up to 1.5 seconds for them and goes on when there are any. Warnings, and errors already told, are left out. `[tools] edit_diagnostics = "start"` also starts an installed server for a changed file, `"off"` checks nothing.
+
 ## `web_search`
 
 - Engines: `duckduckgo`, `bing`, `searxng`, `custom` (`[websearch] custom`, an HTTP JSON endpoint). With no `engine` the configured order is tried.

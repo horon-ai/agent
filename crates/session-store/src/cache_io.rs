@@ -232,6 +232,17 @@ impl Stamp {
             Err(e) => Err(e.into()),
         }
     }
+    /// The stamp as text, which other files record to name the log they describe.
+    ///
+    /// The length and the nanoseconds have a fixed width, so the text of one file
+    /// does not grow with a clock or a size that gains a digit: it is part of
+    /// records with a byte budget.
+    pub fn text(&self) -> String {
+        format!(
+            "{}:{}:{:012}:{}:{:09}:{}:{:09}",
+            self.device, self.inode, self.len, self.modified.0, self.modified.1, self.changed.0, self.changed.1
+        )
+    }
     /// When the file was last written, as `(seconds, nanoseconds)`.
     pub fn written(&self) -> (i64, i64) {
         self.modified
@@ -374,4 +385,34 @@ pub(crate) fn publish(disk: &mut Disk, path: &Path, bytes: &[u8], probe: &ReadPr
     disk.hit(IoPoint::CacheRenamed)?;
     probe.note_write(path, 0, bytes.len())?;
     disk.sync_dir(parent, IoPoint::CacheDirectorySync)
+}
+
+/// Which file the event log of a session is: its [`Stamp`] as text, and its length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogIdentity {
+    pub stamp: String,
+    pub length: u64,
+}
+
+impl LogIdentity {
+    pub(crate) fn of(stamp: &Stamp) -> Self {
+        Self {
+            stamp: stamp.text(),
+            length: stamp.len,
+        }
+    }
+
+    /// Look at the log as it is now. `None` when there is none yet.
+    ///
+    /// While another thread confirms the log, Windows answers this only once the
+    /// disk is done. After a commit, ask [`crate::BlockingWriter::log_identity`].
+    /// # Errors
+    /// Returns an unsafe path and an unreadable directory.
+    pub fn read(paths: &crate::SessionPaths, id: &crate::SessionId) -> Result<Option<Self>, StoreError> {
+        match fs::metadata(paths.events_log(id)?) {
+            Ok(metadata) => Ok(Some(Self::of(&Stamp::of(&metadata)))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
 }
