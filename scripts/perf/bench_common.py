@@ -22,7 +22,7 @@ Exports:
 - ``new_group_kwargs`` / ``pgid_of`` / ``terminate_pgroup``: start a process in
   its own group and reliably kill the whole tree.
 - ``short_temp_dir``: temp dir under /tmp so unix socket paths stay < 104 bytes.
-- ``linear_slope``: least-squares slope used for "each additional session".
+- ``linear_slope``: the slope used for "each additional session".
 - ``build_report`` / ``write_json`` / ``write_markdown``: report plumbing.
 """
 
@@ -189,15 +189,23 @@ def median_peak(runs: Iterable[dict]) -> float | None:
 
 
 def linear_slope(xs: list[float], ys: list[float]) -> float | None:
-    """Least-squares slope of ys over xs; None when x has no spread."""
-    if len(xs) != len(ys) or len(xs) < 2:
-        return None
-    mean_x = sum(xs) / len(xs)
-    mean_y = sum(ys) / len(ys)
-    denom = sum((x - mean_x) ** 2 for x in xs)
-    if denom == 0:
-        return None
-    return sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)) / denom
+    """Slope of ys over xs that one stray point does not decide.
+
+    The median of the slopes between every two points, each weighted by how far
+    apart the two are (Theil-Sen). On a line it is the line's slope. None when x
+    has no spread.
+    """
+    points = sorted(zip(xs, ys))
+    between = sorted(((right_y - left_y) / (right_x - left_x), right_x - left_x)
+                     for index, (left_x, left_y) in enumerate(points)
+                     for right_x, right_y in points[index + 1:] if right_x > left_x)
+    half = sum(weight for _slope, weight in between) / 2
+    passed = 0.0
+    for slope, weight in between:
+        passed += weight
+        if passed >= half:
+            return slope
+    return None
 
 
 # ---------------------------------------------------------------------------
