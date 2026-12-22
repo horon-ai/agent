@@ -106,12 +106,7 @@ impl Agent {
         if !crate::spend_cap::is_active() {
             return;
         }
-        // A direct profile prices under its own `openai-compatible:<id>` route;
-        // the display label would map a compatible endpoint to OpenAI's table.
-        let source_key = self.compaction_route_from_provider().unwrap_or_else(|| {
-            let runtime = std::env::var("HORON_AGENT_RUNTIME_PROVIDER").into_iter().next();
-            crate::provider_activity::source_key_for_provider_label(&self.provider_name(), runtime.as_deref())
-        });
+        let source_key = self.pricing_source_key();
         let model = self.provider_model();
         let usage = &self.last_usage;
         crate::spend_cap::settle(
@@ -125,6 +120,29 @@ impl Agent {
                 usage.cache_creation_input_tokens.unwrap_or(0),
             ),
         );
+    }
+
+    /// The route the agent's requests are priced under. A direct profile has its
+    /// own, `openai-compatible:<id>`; the display label would map a compatible
+    /// endpoint to OpenAI's table.
+    fn pricing_source_key(&self) -> String {
+        self.compaction_route_from_provider().unwrap_or_else(|| {
+            let runtime = std::env::var("HORON_AGENT_RUNTIME_PROVIDER").into_iter().next();
+            crate::provider_activity::source_key_for_provider_label(&self.provider_name(), runtime.as_deref())
+        })
+    }
+
+    /// What these tokens cost in USD at list price. `None` for a route that is not
+    /// billed by the token or has no known price.
+    pub(crate) fn metered_cost(&self, input: u64, output: u64, cache_read: u64, cache_write: u64) -> Option<f64> {
+        crate::provider::pricing::metered_usage_cost_usd(
+            &self.pricing_source_key(),
+            &self.provider_model(),
+            input,
+            output,
+            cache_read,
+            cache_write,
+        )
     }
 
     /// Prepare the next model request: clear the status detail and refuse the
@@ -141,10 +159,7 @@ impl Agent {
         let Some(max_usd) = max_cost else {
             return Ok(());
         };
-        let source_key = self.compaction_route_from_provider().unwrap_or_else(|| {
-            let runtime = std::env::var("HORON_AGENT_RUNTIME_PROVIDER").into_iter().next();
-            crate::provider_activity::source_key_for_provider_label(&self.provider_name(), runtime.as_deref())
-        });
+        let source_key = self.pricing_source_key();
         let model = self.provider_model();
         let priced = crate::provider::pricing::metered_usage_cost_usd(&source_key, &model, 1, 1, 0, 0).is_some();
         if !priced && !crate::model_pricing::openai_compatible_profile_uses_local_endpoint(&source_key) {

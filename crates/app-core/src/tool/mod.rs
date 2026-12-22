@@ -1889,9 +1889,7 @@ impl Registry {
         if policy_on_self
             && !crate::plan_mode::allows_effects(&ctx.session_id, plan_effects.unwrap_or(ToolEffects::write()))
         {
-            let mut fields = lifecycle::fields("blocked", name, resolved_name, &input, &ctx);
-            fields.push(("block_reason", lifecycle::FieldValue::Text("plan_mode")));
-            crate::logging::event_warn("TOOL_LIFECYCLE", fields);
+            lifecycle::blocked((name, resolved_name), &input, &ctx, "plan_mode", None);
             return Err(ToolRejected(crate::plan_mode::block_message(resolved_name)).into());
         }
         let tool: Arc<dyn Tool> = if is_custom {
@@ -1984,9 +1982,7 @@ impl Registry {
             if let Some(verdict) = bash_pattern.as_ref()
                 && verdict.approval == crate::config::BashPatternApproval::Deny
             {
-                let mut fields = lifecycle::fields("blocked", name, resolved_name, &input, &ctx);
-                fields.push(("block_reason", lifecycle::FieldValue::Text("bash_pattern")));
-                crate::logging::event_warn("TOOL_LIFECYCLE", fields);
+                lifecycle::blocked((name, resolved_name), &input, &ctx, "bash_pattern", None);
                 return Err(ToolRejected(format!("Blocked by bash pattern '{}' (deny).", verdict.pattern)).into());
             }
             // Only `ApprovalMode::Write` inspects `paths` (for write/append calls
@@ -2067,9 +2063,7 @@ impl Registry {
             None
         };
         if let Some(refusal) = refusal {
-            let mut fields = lifecycle::fields("blocked", name, resolved_name, &input, &ctx);
-            fields.push(("block_reason", lifecycle::FieldValue::Text("approval")));
-            crate::logging::event_warn("TOOL_LIFECYCLE", fields);
+            lifecycle::blocked((name, resolved_name), &input, &ctx, "approval", None);
             return Err(refusal);
         }
 
@@ -2093,9 +2087,13 @@ impl Registry {
                 .await
             };
             if let crate::hooks::GateDecision::Block { reason } = decision {
-                let mut fields = lifecycle::fields("blocked", name, resolved_name, &execution_input, &ctx);
-                fields.push(("block_reason", lifecycle::FieldValue::Text(&reason)));
-                crate::logging::event_warn("TOOL_LIFECYCLE", fields);
+                lifecycle::blocked(
+                    (name, resolved_name),
+                    &execution_input,
+                    &ctx,
+                    "pre_tool_hook",
+                    Some(&reason),
+                );
                 return Err(ToolRejected(format!("Tool call blocked by pre_tool hook: {reason}")).into());
             }
             execution_input

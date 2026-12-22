@@ -25,6 +25,21 @@ pub(super) fn observe_end(ctx: &ToolContext, tool: &str, ok: bool, duration_ms: 
     }
 }
 
+/// Log a call that `gate` refused before it ran, and tell telemetry. `detail` is
+/// the gate's own words, which only the log gets.
+pub(super) fn blocked(
+    (tool, resolved_tool): (&str, &str),
+    input: &Value,
+    ctx: &ToolContext,
+    gate: &'static str,
+    detail: Option<&str>,
+) {
+    let mut fields = fields("blocked", tool, resolved_tool, input, ctx);
+    fields.push(("block_reason", FieldValue::Text(detail.unwrap_or(gate))));
+    crate::logging::event_warn("TOOL_LIFECYCLE", fields);
+    crate::otel::tool_blocked(&ctx.session_id, &ctx.tool_call_id, resolved_tool, gate);
+}
+
 const PHASE_KEY: &str = "phase";
 
 /// Room for every field of a `done` line: the call, the input, the timings

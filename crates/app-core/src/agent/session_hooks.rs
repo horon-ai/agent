@@ -11,6 +11,7 @@ impl Agent {
     /// No-op when the hook is not configured.
     pub(crate) fn fire_session_lifecycle_hook(&self, event_name: &'static str, source: &str) {
         crate::extensions::observer::session_lifecycle(&self.session.id, event_name, source, self.working_dir());
+        crate::otel::session_lifecycle(&self.session.id, event_name, source);
         if !crate::hooks::hook_configured(event_name) {
             return;
         }

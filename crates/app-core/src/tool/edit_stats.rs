@@ -43,6 +43,7 @@ pub(super) fn changed_lines(old: &str, new: &str, approximate: bool) -> SessionE
 }
 
 pub(super) async fn record_counts(ctx: &ToolContext, stats: SessionEditStats) {
+    crate::otel::lines_changed(stats.added, stats.removed);
     if super::session_is_memory_only(&ctx.session_id) {
         return;
     }
@@ -79,7 +80,7 @@ pub(super) async fn record_counts(ctx: &ToolContext, stats: SessionEditStats) {
 }
 
 pub(super) async fn record(ctx: &ToolContext, old: &str, new: &str, approximate: bool) {
-    if super::session_is_memory_only(&ctx.session_id) {
+    if super::session_is_memory_only(&ctx.session_id) && !crate::otel::is_on() {
         return;
     }
     record_counts(ctx, changed_lines(old, new, approximate)).await;
