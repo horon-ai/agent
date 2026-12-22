@@ -422,7 +422,7 @@
     {
       "package": "horon-agent-session-store",
       "target": "legacy_migration",
-      "min_passed": 4
+      "min_passed": 5
     },
     {
       "package": "horon-agent-session-store",

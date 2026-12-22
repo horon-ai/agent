@@ -50,6 +50,24 @@ fn a_new_ledger_survives_a_power_cut() {
     }
 }
 
+/// Every turn of a one-shot run opens the ledger for itself.
+#[test]
+fn the_log_is_emptied_once_it_is_full() {
+    let folder = tempfile::tempdir().expect("folder");
+    let path = folder.path().join("model-usage-v1.sqlite3");
+    let (mut longest, mut emptied, mut before) = (0, 0, 0);
+    for turn in 1..=200 {
+        let usage = write_record(&mut None, path.clone(), &format!("turn-{turn}"), &route(), turn).expect("record");
+        assert_eq!(usage.count, turn);
+        let length = std::fs::metadata(log_of(&path)).expect("log").len();
+        longest = longest.max(length);
+        emptied += u32::from(length < before);
+        before = length;
+    }
+    assert!(longest < 600 * 1024, "the log grew to {longest} bytes");
+    assert!((1..=20).contains(&emptied), "200 turns emptied the log {emptied} times");
+}
+
 /// Lists its models only once it has been told that the session moved on.
 struct SwitchedProvider {
     model: Mutex<String>,

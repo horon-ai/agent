@@ -31,6 +31,7 @@ mod conversation_search;
 pub(crate) mod debug;
 pub mod diagnostics_list;
 mod edit;
+pub(crate) mod edit_diagnostics;
 mod edit_form;
 pub(crate) mod edit_stats;
 pub(crate) mod eval;
@@ -154,6 +155,7 @@ pub(crate) fn forget_session_caches(session_id: &str) {
     read_state::forget_session(session_id);
     checkpoint::forget_session(session_id);
     debug::forget_session(session_id);
+    edit_diagnostics::forget_session(session_id);
     eval::forget_session(session_id);
     hashline_edit::forget_session(session_id);
     toolbox::forget_session(session_id);

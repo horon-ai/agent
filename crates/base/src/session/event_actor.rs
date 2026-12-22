@@ -52,6 +52,15 @@ enum Startup {
 /// It runs again until it succeeds, so it must accept work it has already done.
 pub(super) type Confirm = Box<dyn Fn(&mut store::BlockingWriter) -> Result<()> + Send>;
 
+/// What a commit answers.
+pub(super) struct Committed<T> {
+    pub value: T,
+    /// The log it left behind, taken before anything else touches the file. Its
+    /// confirmation may be running already, and Windows lets nobody look at a
+    /// file before the disk has it.
+    pub log: Option<store::LogIdentity>,
+}
+
 /// How long an answered commit waits for others to share its confirmation.
 ///
 /// Long enough for a tool that only looks at something, whose call and result are
@@ -391,15 +400,19 @@ impl Writer {
         &self,
         append: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
         confirm: Confirm,
-    ) -> Result<T> {
+    ) -> Result<Committed<T>> {
         let owed = Arc::clone(&self.owed);
         self.run(move |writer| {
             Owed::settle_failed(&owed, writer)?;
-            writer.batched(|writer| {
+            let value = writer.batched(|writer| {
                 let value = append(writer)?;
                 Owed::settle(&owed, writer)?;
                 confirm(writer)?;
-                Ok(value)
+                anyhow::Ok(value)
+            })?;
+            Ok(Committed {
+                value,
+                log: writer.log_identity(),
             })
         })
     }
@@ -416,18 +429,21 @@ impl Writer {
         append: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
         confirm: Confirm,
         shared: Duration,
-    ) -> Result<T> {
+    ) -> Result<Committed<T>> {
         self.went_ahead.store(true, Ordering::Relaxed);
         let owed = Arc::clone(&self.owed);
         // A shutdown waits for the confirmation as it does for the answer.
         let open = SaveGuard::extend();
-        let value = self.run(move |writer| {
+        let committed = self.run(move |writer| {
             Owed::settle_failed(&owed, writer)?;
             let value = writer.batched_ahead(append)?;
             let mut owed = Owed::of(&owed);
             owed.confirms.push(confirm);
             owed.open.get_or_insert(open);
-            Ok(value)
+            Ok(Committed {
+                value,
+                log: writer.log_identity(),
+            })
         })?;
         let owed = Arc::clone(&self.owed);
         let pause = Pause {
@@ -440,7 +456,7 @@ impl Writer {
                 crate::logging::warn(&format!("{error:#}; the session's next commit tries again"));
             }
         })?;
-        Ok(value)
+        Ok(committed)
     }
 
     fn run<T: Send + 'static>(

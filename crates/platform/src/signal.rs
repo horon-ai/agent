@@ -30,6 +30,25 @@ pub fn parent_pid() -> Option<u32> {
     os::parent_pid()
 }
 
+/// Says when a child of this process has ended, whichever child it was.
+///
+/// Watch before the child starts, so that no end is missed. Several that end
+/// together may be one wake-up, and where the system sends no such signal there
+/// is none, so the caller also looks from time to time.
+pub struct ChildExits(os::ChildExits);
+
+impl ChildExits {
+    /// Start to watch. Must run inside the runtime that waits.
+    pub fn watch() -> Self {
+        Self(os::ChildExits::watch())
+    }
+
+    /// Wait for the next end since the last call.
+    pub async fn next(&mut self) {
+        self.0.next().await;
+    }
+}
+
 /// Whether this platform delivers a catchable termination signal to the watcher.
 pub const TERMINATION_SIGNALS_SUPPORTED: bool = cfg!(unix);
 

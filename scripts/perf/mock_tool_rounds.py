@@ -41,6 +41,8 @@ class Offered:
     name: str
     props: dict
     required: list[str]
+    # Whether the tool tells the model to write for cmd.exe.
+    cmd: bool = False
 
 
 @dataclass(frozen=True)
@@ -152,9 +154,12 @@ def _own_tool(operation: str, offered: list[Offered], root: str, number: int) ->
     return None
 
 
-def _command(operation: str, root: str, number: int) -> str:
-    # Forms that bash, zsh and PowerShell all accept. The shell takes the quotes
-    # out, so what it prints is not what it was given.
+def _command(operation: str, root: str, number: int, cmd: bool) -> str:
+    # The shell takes the caret or the quotes out, so what it prints is not what
+    # it was given.
+    if cmd and operation == "shell":
+        return f"echo bench-^shell-{number}-"
+    # Forms that bash, zsh and PowerShell all accept.
     return {
         "shell": f'echo bench-"shell"-{number}-',
         "read": f"cat '{read_path(root, number)}'",
@@ -181,5 +186,5 @@ def next_call(step: int, text: str, offered: list[Offered], shell: tuple[str, st
         return None
     name, command = shell
     tool = next((tool for tool in offered if tool.name == name), Offered(name, {}, []))
-    arguments = _filled(tool, {command: _command(operation, root, number)})
+    arguments = _filled(tool, {command: _command(operation, root, number, tool.cmd)})
     return Call(operation, number, name, arguments, "tool" if operation == "shell" else "shell")

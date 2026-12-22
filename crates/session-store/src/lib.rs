@@ -77,7 +77,7 @@ pub mod schema;
 pub mod writer;
 
 pub use cache_coordination::with_cache_repair;
-pub use cache_io::{ReadProbe, ReadReceipt};
+pub use cache_io::{LogIdentity, ReadProbe, ReadReceipt};
 pub use cache_values::INLINE_TAIL_BYTES;
 pub use digest::{HASH_STREAM_BUFFER, RunningDigest, StreamDigest, sha256_hex_stream};
 pub use error::{StoreError, StoreErrorCategory, StoreErrorCode, StoreErrorDetails};

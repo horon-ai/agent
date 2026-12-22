@@ -15,7 +15,7 @@
 
 use super::file_diff::touch_preview;
 use super::{ToolContext, ToolOutput};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::Result;
 use horon_agent_edit_safety::{Tag, tag_for};
 use serde::Deserialize;
@@ -696,16 +696,16 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
         FileLevelOp::Delete => "deleted the file".to_string(),
         FileLevelOp::Move(destination) => format!("moved the file to {destination}"),
     };
-    Bus::global().publish(BusEvent::FileTouch(FileTouch {
+    super::edit_diagnostics::publish(FileTouch {
         session_id: ctx.session_id.clone(),
         path: path.to_path_buf(),
         op: FileOp::Edit,
         intent,
         summary: Some(summary),
         detail: touch_preview(&diff),
-    }));
+    });
     if let FileLevelOp::Move(destination) = &file_op {
-        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+        super::edit_diagnostics::publish(FileTouch {
             session_id: ctx.session_id.clone(),
             path: move_destination
                 .clone()
@@ -714,7 +714,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
             intent: None,
             summary: Some(format!("moved here from {}", params.file_path)),
             detail: None,
-        }));
+        });
     }
 
     let mut body = match &file_op {

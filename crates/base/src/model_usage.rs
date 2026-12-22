@@ -113,18 +113,19 @@ fn key(model: &str, provider: &str, api_method: &str) -> RouteKey {
     )
 }
 
-/// Pages of log SQLite collects before it folds them into the database.
+/// Size at which [`fold`] moves the log into the database.
 ///
 /// The next open reads the whole log, so it stays small; one turn writes three
 /// or four pages, which puts one confirmed fold behind some thirty turns.
-const LOG_PAGES_PER_FOLD: i64 = 128;
+const LOG_BYTES_PER_FOLD: u64 = 512 * 1024;
 
 /// Open the ledger for writing.
 ///
 /// `synchronous=NORMAL` in WAL mode keeps the database consistent through a
-/// power cut and can lose only the newest rows. Folding on close is off,
-/// because a process that records one turn and exits would otherwise confirm
-/// the log, the database and the folder for that one row.
+/// power cut and can lose only the newest rows. SQLite's own folding is off,
+/// on close because a process that records one turn and exits would otherwise
+/// confirm the log, the database and the folder for that one row, and by size
+/// because it leaves the log as long as it is: see [`fold`].
 fn open(path: &Path, now: u64) -> Result<Connection> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -132,12 +133,29 @@ fn open(path: &Path, now: u64) -> Result<Connection> {
     let db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(2))?;
     db.pragma_update(None, "synchronous", "NORMAL")?;
-    db.pragma_update(None, "wal_autocheckpoint", LOG_PAGES_PER_FOLD)?;
+    db.pragma_update(None, "wal_autocheckpoint", 0)?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
     if !is_initialized(&db)? {
         initialize(&db, now)?;
     }
     Ok(db)
+}
+
+/// Move a log that has grown to [`LOG_BYTES_PER_FOLD`] into the database and
+/// empty it.
+///
+/// Emptying is what makes this happen once. SQLite reuses a folded log only
+/// from the connection that writes next, and forgets that it was folded when
+/// the last one closes. The worker closes after its rows, so a log that is only
+/// folded would be folded again for every row and never stop growing. While
+/// another process reads the log it stays, and the next row tries again.
+fn fold(db: &Connection, path: &Path) -> Result<()> {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    if std::fs::metadata(log)?.len() >= LOG_BYTES_PER_FOLD {
+        db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    }
+    Ok(())
 }
 
 /// Whether a previous open finished [`initialize`]: the index is the last
@@ -506,8 +524,11 @@ fn write_record(
         Some((opened, db)) if opened == path => db,
         _ => open(&path, timestamp)?,
     };
-    let (_, db) = ledger.insert((path, db));
+    let (path, db) = ledger.insert((path, db));
     let mut usage = record_at(db, turn_id, route, timestamp)?;
+    if let Err(error) = fold(db, path) {
+        crate::logging::warn(&format!("Could not fold the log of model turn usage: {error}"));
+    }
     USAGE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     if let Some(selection) = legacy().get(&key(&route.model, &route.provider, &route.api_method)) {
         usage.selection_count = selection.selection_count;

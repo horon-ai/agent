@@ -920,7 +920,8 @@ class Handler(BaseHTTPRequestHandler):
                 proof = rounds.proof(*rounds.at(step - 1))
                 round_proved = proof is not None and proof in transcript
             offered = [
-                rounds.Offered(_tool_name(tool), _tool_schema_props(tool), _tool_required(tool))
+                rounds.Offered(_tool_name(tool), _tool_schema_props(tool), _tool_required(tool),
+                               cmd="cmd.exe" in json.dumps(tool))
                 for tool, _namespace in flatten_tools(tools)
             ]
             call = rounds.next_call(step, marked_prompt(kind, body, rounds.MARKER), offered, find_shell_tool(tools))
