@@ -71,16 +71,24 @@ impl Session {
         Ok(())
     }
 
-    /// Update the selected roles in a single metadata write.
-    pub fn apply_agent_model_overrides(&mut self, roles: &AgentModelOverrides) -> Result<()> {
-        if roles.is_empty() {
+    /// Set `roles` in a single metadata write, first removing the `previous`
+    /// values still in place, which a preset being replaced had set.
+    pub fn replace_agent_model_overrides(
+        &mut self,
+        previous: &AgentModelOverrides,
+        roles: &AgentModelOverrides,
+    ) -> Result<()> {
+        if previous.is_empty() && roles.is_empty() {
             return Ok(());
         }
         let _guard = UPDATE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.refresh_agent_model_overrides()?;
         let mut overrides = self.agent_model_overrides.clone();
+        overrides.retain(|role, model| previous.get(role) != Some(model));
         overrides.extend(roles.iter().map(|(role, model)| (role.clone(), model.clone())));
-        crate::storage::write_json(&path(&self.id)?, &overrides)?;
+        if !self.event_state.memory_only {
+            crate::storage::write_json(&path(&self.id)?, &overrides)?;
+        }
         self.agent_model_overrides = overrides;
         Ok(())
     }

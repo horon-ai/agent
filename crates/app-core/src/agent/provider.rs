@@ -429,6 +429,7 @@ impl Agent {
     }
 
     pub fn set_reasoning_effort(&mut self, effort: &str) -> Result<Option<String>> {
+        anyhow::ensure!(!effort.trim().is_empty(), "the reasoning effort cannot be empty");
         self.provider.set_reasoning_effort(effort)?;
         self.session.invalidate_event_generation()?;
         let current = self.provider.reasoning_effort();
@@ -454,12 +455,7 @@ impl Agent {
 
     pub fn set_subagent_model(&mut self, model: Option<String>) -> Result<()> {
         self.session.subagent_model = model;
-        crate::tool::bind_task_parent(
-            &self.session,
-            &self.provider,
-            self.persistent_runtime,
-            &self.soft_interrupt_queue,
-        );
+        self.rebind_task_parent();
         self.log_env_snapshot("set_subagent_model");
         self.save_session()?;
         Ok(())

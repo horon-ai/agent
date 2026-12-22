@@ -78,17 +78,18 @@ Each child runs on the first value set in this order; `inherit` at any step stop
 
 | Order | Source | Set with |
 | --- | --- | --- |
-| 1 | `[subagents.<name>] model` / `effort` in `config.toml` | `horon agents set <name> --model m --effort e`, `/subagents set <name> model m` |
-| 2 | The definition's `model` / `effort` frontmatter | `horon agents edit <name> --model m` |
-| 3 | The session's subagent model | `/subagent_model <model>` (model only) |
-| 4 | `[agents] task_model` / `task_effort` | `horon agents set all --model m --effort e` |
-| 5 | The parent session's model and effort | (nothing set) |
+| 1 | The session's model preset: `subagents.<name>`, then `subagents.all` | `/modelpreset apply <name>` ([providers.md](providers.md#model-presets)) |
+| 2 | `[subagents.<name>] model` / `effort` in `config.toml` | `horon agents set <name> --model m --effort e`, `/subagents set <name> model m` |
+| 3 | The definition's `model` / `effort` frontmatter | `horon agents edit <name> --model m` |
+| 4 | The session's subagent model | `/subagent_model <model>` (model only) |
+| 5 | `[agents] task_model` / `task_effort` | `horon agents set all --model m --effort e` |
+| 6 | The parent session's model and effort | (nothing set) |
 
 - A model can be a model id or `role:<default|plan|aux|judge>`, resolved through the active provider profile's roles.
 - An effort the model does not offer moves to the strongest level it offers at or below the request (its lowest level when none is at or below); a model with no selectable level keeps the parent's effort.
 - A model the provider refuses runs the child on the parent's model; the result row's `model_note` and the progress line (`fallback from <model>`) say so.
 - A `task` result row carries `agent`, `model` and `effort` (a detached start row carries `configured_model` and `configured_effort`). The terminal's `Subagents` panel shows `name (role · model · effort)`.
-- `swarm` spawns with an `agent` name apply the same `[subagents.<name>]` values; explicit `model` and `effort` arguments still win.
+- `swarm` spawns with an `agent` name apply the same preset and `[subagents.<name>]` values; explicit `model` and `effort` arguments still win.
 
 ## Managing subagents
 

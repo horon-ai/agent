@@ -25,6 +25,7 @@
 | Set language and local time | `--language <code>`, `--timezone <IANA>` (alias `--tz`). Both default to `auto`. See [configuration.md](configuration.md) |
 | Choose tools | `--tool-profile <profile>`, `--tools <names>`, `--disabled-tools <names>`, `--disable-base-tools`, `--mcp-tools <auto\|eager\|deferred>` ([tools.md](tools.md)) |
 | Plan and track work | `--plan`, `--goal <text>`, `--goal-budget <tokens>`, `--prewalk <model\|role:name>`, `--no-prewalk` |
+| Switch main and subagent models together | `--model-preset <name>` (`run`, `repl`, interactive client; [providers.md](providers.md#model-presets)) |
 | Control context | `--no-context-files`, `--no-rules`, `--rules <patterns>`, `--no-skills`, `--skills <patterns>` |
 | Choose a workspace | `-C/--cwd <dir>`, `--remote-working-dir <dir>`, `--add-dir <path>`, `--trust-workspace` |
 | Separate or resume sessions | `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--show-profile`, `--resume [<id>]`, `--continue` (latest session) |

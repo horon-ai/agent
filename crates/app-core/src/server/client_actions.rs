@@ -662,6 +662,7 @@ fn create_transfer_child_session(
     child.provider_key = parent.provider_key.clone();
     child.route_api_method = parent.route_api_method.clone();
     child.subagent_model = parent.subagent_model.clone();
+    child.model_preset = parent.model_preset.clone();
     child.improve_mode = parent.improve_mode;
     child.autoreview_enabled = parent.autoreview_enabled;
     child.autojudge_enabled = parent.autojudge_enabled;

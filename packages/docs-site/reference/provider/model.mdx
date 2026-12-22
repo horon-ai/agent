@@ -137,16 +137,41 @@ A model's `reasoning_effort` is applied when that model becomes active. The sess
 
 ## Session model presets
 
-Add a named preset to `config.toml` and use `/modelpreset preview focus` to inspect it before `/modelpreset apply focus` changes the current session.
+A preset names model choices that switch together: the main model and effort, the session worker targets and each subagent's model and effort. Add it to `config.toml`, inspect it with `/modelpreset preview focus` and switch the current session with `/modelpreset apply focus`.
 
 ```toml
 [model_presets.focus]
 model = "daily-model"
 effort = "high"
 roles = { swarm = "worker-model", review = "daily-model" }
+
+[model_presets.focus.subagents.all]
+effort = "low"
+
+[model_presets.focus.subagents.plan]
+model = "big-model"
+effort = "xhigh"
 ```
 
 Each field is optional. `roles` accepts the session targets `swarm`, `review`, `judge`, `memory` and `ambient`. A role value of `inherit` uses the session model where the workload supports inheritance. Models must be available in the current provider profile and effort must be supported by the resulting session model. An invalid preset leaves the current choices in force.
+
+`subagents.<name>` takes the same `model` and `effort` values as `[subagents.<name>]` (a model id, `role:<name>` or `inherit`; an effort level or `inherit`), and `all` covers every subagent without its own entry. A preset value wins over `[subagents.<name>]`, the definition, `/subagent_model` and `[agents] task_model`/`task_effort`; a value the preset leaves out follows [the usual order](/reference/runtime/swarm-task-graph). Entries apply to `task` subagents and to `swarm` spawns that name an agent, and explicit spawn arguments still win. An entry that names no definition is reported and ignored.
+
+The session stores the preset's name. Subagent entries are read when a subagent starts, so an edit reaches the next spawn; the main model, effort and worker targets change only when the preset is applied again. Applying another preset replaces the worker targets the previous one set.
+
+| Command | Effect |
+| --- | --- |
+| `/modelpreset [list]` | List the presets and mark the active and default ones |
+| `/modelpreset preview <name>` | Show a preset and check it against the session |
+| `/modelpreset apply <name>` | Switch the session to it |
+| `/modelpreset off` | Stop using it; the main model and effort stay |
+| `/modelpreset save <name>` | Save the session's model, effort, worker targets and subagent settings, replacing a preset of that name |
+| `/modelpreset delete <name>` | Remove it, and the default that names it |
+| `/modelpreset default <name\|off>` | Set or clear the preset new sessions start with |
+
+`save`, `delete` and `default` rewrite `config.toml` without its comments.
+
+To start with a preset, set `[agents] model_preset = "focus"` (or `HORON_AGENT_MODEL_PRESET`) for every new top-level session, or pass `--model-preset focus` to `run`, `repl` or the interactive client. A resumed session keeps the preset it had unless `--model-preset` names another. A model named for the launch (`--model` or `--role default=`) wins over the default preset's model and over `--model-preset` in `run` and `repl`, and `run --thinking` wins over its effort. A default preset that does not fit the active profile is skipped with a warning in the log; `--model-preset` fails instead. No preset is built in, because model ids depend on the provider profile.
 
 ## Model roles
 

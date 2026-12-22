@@ -160,6 +160,7 @@ image = "my-image-model"
 | `[agents] task_max_concurrency`, `task_max_runtime_secs` | `32`, `0` (no deadline) | `0` removes concurrency limit; positive seconds sets per-child timeout |
 | `[agents] task_model`, `task_effort` | unset (children keep the parent's model and effort) | A model id, `role:<name>` or `inherit`; an effort level or `inherit` |
 | `[subagents.<name>] model`, `effort` | unset (the role's definition decides) | Same values, per role; set with `horon agents set` or `/subagents set`, which rewrite `config.toml` without its comments |
+| `[model_presets.<name>]`, `[agents] model_preset` | unset | Main and subagent models and efforts switched by one name; `model_preset` starts new sessions with one ([reference](/reference/provider/model#session-model-presets)) |
 | `[prewalk] enabled` | `false` | `true`, which then requires `into` |
 | `[storage] sync` | `full` | `fast` |
 | `[features] pricing_refresh` | `false` | `true` |

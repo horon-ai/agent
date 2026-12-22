@@ -539,6 +539,7 @@ A child's model and effort come from the first layer that sets them
 
 | Layer | Model | Effort |
 | --- | --- | --- |
+| Session [model preset](/reference/provider/model#session-model-presets): `subagents.<name>`, then `subagents.all` | `model` | `effort` |
 | `[subagents.<name>]` in `config.toml` | `model` | `effort` |
 | Definition frontmatter | `model` | `effort` |
 | Session subagent model (`/subagent_model`) | yes | no |
@@ -549,7 +550,7 @@ An effort above what the model offers moves to the strongest offered level at or
 lowest offered level when none is), and an unknown effort value falls through to the next layer. A model the provider refuses runs the
 child on the parent's model and reports `model_note`. Between `queued` and `running` the child
 reports `agent: <role> · <model> · <effort>`, which the terminal panel shows on the task row. A named
-`swarm` spawn applies `[subagents.<name>]` before the definition, below explicit arguments.
+`swarm` spawn applies the session preset and then `[subagents.<name>]` before the definition, below explicit arguments.
 
 `swarm` action `list_agent_defs` lists the definitions visible from the current
 workspace along with each entry's scope (`project`, `user`, or `bundled`). It is a separate action from `list`, which still means "list swarm

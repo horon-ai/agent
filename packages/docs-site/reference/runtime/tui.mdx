@@ -30,7 +30,7 @@ The client reaches the daemon through the harness API bridge, and starts that br
 The client takes its own arguments:
 
 ```text
-horon-tui [--socket <path>] [--session <id> | --resume] [--cwd <dir>] [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]]
+horon-tui [--socket <path>] [--session <id> | --resume] [--cwd <dir>] [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]] [--model-preset <name>]
            [--language <auto|en|ko|jp|zh|es>] [--timezone <auto|IANA>] [--motion <mode>] [--spinner-interval <ms>] [--max-fps <n>] [--hide-thinking] [--no-title]
 ```
 
@@ -44,6 +44,7 @@ The three motion flags are per-launch overrides: they outrank every settings fil
 | `--cwd <dir>` | Working directory for a session this client creates |
 | `--add-dir <dir>` | Extra workspace directory for the session, repeatable; each must exist and is resolved and de-duplicated, and `/dirs` lists them |
 | `--config <file>` | Extra settings file, repeatable |
+| `--model-preset <name>` | Apply `[model_presets.<name>]` to the session before anything else |
 | `--timezone`, `--tz <tz>` | IANA timezone for this launch (`auto` or e.g. `Asia/Seoul`, `America/New_York`, `UTC`) |
 | `--gallery[=<scene>]` | Open an offline preview of the terminal renderer |
 | `--language <lang>` | Override UI and agent language for this launch: `auto` (detect OS locale; fallback `en`) or `en`, `ko`, `jp`, `zh`, `es` (aliases `ja -> jp`, `cn -> zh`) |
@@ -554,7 +555,7 @@ The model list has the model in force marked `(current)` and the selected row ca
 
 `/model <name>` switches without the list.
 
-Use `/modelpreset` to list names, `/modelpreset preview <name>` to inspect the choices, or `/modelpreset apply <name>` to apply them to the current session. The [model preset settings](/reference/provider/model#session-model-presets) define how to write a preset. If a turn is running, retry the command after it ends.
+Use `/modelpreset` to list names, `/modelpreset preview <name>` to inspect the choices, `/modelpreset apply <name>` to apply them to the current session, and `off`, `save <name>`, `delete <name>` or `default <name|off>` to manage them. The [model preset settings](/reference/provider/model#session-model-presets) define how to write a preset. If a turn is running, retry the command after it ends.
 
 `/trim` shortens old tool results in the requests a session sends, without touching its stored history. `/trim preview [max_chars]` shows how many results and characters a limit would remove. `/trim apply [max_chars]` turns it on for later requests, and `/trim off` turns it off. The limit is 200 to 1,000,000 characters and defaults to 4,000. A result over the limit keeps its first 400 characters and a note pointing at `history://current`. The newest six messages and every error result are kept whole, and each tool call keeps its result with the same id. A limit outside the range is refused and the current setting stays.
 

@@ -393,11 +393,11 @@ pub fn lookup_harness(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "memory") => "显示记忆状态；`memory extract` 安排一次提取",
         (L::Es, "memory") => "muestra estado de memoria; `memory extract` programa una extracción",
 
-        (L::En, "modelpreset") => "list, preview or apply a named set of model choices",
-        (L::Ko, "modelpreset") => "저장된 모델 프리셋을 조회·미리보기·적용합니다",
-        (L::Jp, "modelpreset") => "名前付きモデルプリセットの一覧・確認・適用を行います",
-        (L::Zh, "modelpreset") => "查看、预览或应用命名的模型预设",
-        (L::Es, "modelpreset") => "lista, previsualiza o aplica un preajuste de modelos",
+        (L::En, "modelpreset") => "apply, save or delete named model and effort presets",
+        (L::Ko, "modelpreset") => "모델·추론 노력 프리셋을 적용·저장·삭제합니다",
+        (L::Jp, "modelpreset") => "モデルと推論レベルのプリセットを適用・保存・削除します",
+        (L::Zh, "modelpreset") => "应用、保存或删除模型与推理强度预设",
+        (L::Es, "modelpreset") => "aplica, guarda o borra preajustes de modelo y esfuerzo",
 
         (L::En, "trim") => "preview or apply a request-only trim of old tool results",
         (L::Ko, "trim") => "오래된 도구 결과의 요청 전용 트리밍을 미리 보거나 적용합니다",

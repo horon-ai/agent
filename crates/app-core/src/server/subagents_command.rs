@@ -178,11 +178,12 @@ fn list(agent: &Agent, roots: &Roots) -> (Value, String) {
     // the runtime would use.
     let config = Config::load();
     let session_model = agent.subagent_model();
+    let preset = agent.model_preset_name();
     let entries: Vec<(AgentDefinition, Selection)> = roots
         .discover()
         .into_iter()
         .map(|definition| {
-            let selection = selection_for(&definition, &config, session_model.as_deref());
+            let selection = selection_for(&definition, &config, session_model.as_deref(), preset.as_deref());
             (definition, selection)
         })
         .collect();
@@ -227,13 +228,26 @@ fn show(agent: &Agent, roots: &Roots, name: &str) -> Result<(Value, String)> {
         let known: Vec<_> = definitions.iter().map(|definition| definition.name.as_str()).collect();
         bail!("Unknown subagent '{name}'. Known subagents: {}", known.join(", "));
     };
-    let selection = selection_for(definition, &config, agent.subagent_model().as_deref());
+    let selection = selection_for(
+        definition,
+        &config,
+        agent.subagent_model().as_deref(),
+        agent.model_preset_name().as_deref(),
+    );
     let message = format!("{}\nprompt:\n{}", entry_line(definition, &selection), definition.prompt);
     Ok((entry_json(definition, &selection, true), message))
 }
 
-fn selection_for(definition: &AgentDefinition, config: &Config, session_model: Option<&str>) -> Selection {
+fn selection_for(
+    definition: &AgentDefinition,
+    config: &Config,
+    session_model: Option<&str>,
+    preset: Option<&str>,
+) -> Selection {
     select(&Layers {
+        preset: preset
+            .and_then(|name| config.model_presets.get(name))
+            .map_or([None, None], |preset| preset.subagent_layers(&definition.name)),
         setting: config.subagents.get(&definition.name),
         definition_model: definition.model.as_deref(),
         definition_effort: definition.effort.as_deref(),

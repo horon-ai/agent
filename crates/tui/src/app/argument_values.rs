@@ -178,8 +178,13 @@ pub(super) fn subcommands(command: &str) -> Option<&'static [Word]> {
         "modelpreset" => {
             const {
                 &[
+                    word("list", "list the presets"),
                     taking("preview", "show what a preset changes", "<name>"),
                     taking("apply", "apply a preset", "<name>"),
+                    word("off", "stop using the active preset"),
+                    taking("save", "save the current choices as a preset", "<name>"),
+                    taking("delete", "remove a preset", "<name>"),
+                    taking("default", "preset new sessions start with", "<name|off>"),
                 ]
             }
         }

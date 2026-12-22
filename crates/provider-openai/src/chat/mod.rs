@@ -945,15 +945,13 @@ impl Provider for OpenAiCompatibleProvider {
             .clone()
     }
 
+    /// An empty level clears the choice, so requests send no effort.
     fn set_reasoning_effort(&self, effort: &str) -> Result<()> {
         let effort = effort.trim();
-        if effort.is_empty() {
-            anyhow::bail!("the openai-compatible reasoning effort cannot be empty");
-        }
         *self
             .reasoning_effort
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(effort.to_string());
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = (!effort.is_empty()).then(|| effort.to_string());
         Ok(())
     }
 

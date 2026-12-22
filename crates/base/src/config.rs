@@ -1195,6 +1195,7 @@ mod env_overrides;
 pub(crate) use env_keys::memory_backend_env_selected;
 mod mcp;
 mod messages;
+mod model_presets;
 mod persona;
 mod rules;
 mod server;

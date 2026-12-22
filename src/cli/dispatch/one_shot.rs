@@ -146,6 +146,11 @@ async fn run_inner(
         for directory in &args.add_dir {
             agent.add_additional_dir(directory)?;
         }
+        if let Some(name) = args.launch.model_preset.as_deref() {
+            for unknown in agent.apply_named_model_preset(name)? {
+                super::output::stderr_info(format!("model preset '{name}': no subagent named '{unknown}'"));
+            }
+        }
         apply_model_overrides(&mut agent, overrides)?;
         if let Some(path) = system_template {
             apply_system_template(&mut agent, path)?;

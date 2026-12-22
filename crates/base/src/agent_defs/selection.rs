@@ -1,6 +1,7 @@
 //! Which model and reasoning effort a named subagent runs on.
 //!
-//! The layers, strongest first, are the operator's `[subagents.<name>]` table,
+//! The layers, strongest first, are the session's model preset (the subagent's
+//! own entry, then its `all` entry), the operator's `[subagents.<name>]` table,
 //! the definition's own frontmatter, the session's `/subagent_model` choice
 //! (model only), and the `[agents] task_model`/`task_effort` defaults. The
 //! first layer that names a value decides; `inherit` decides too, for the
@@ -12,6 +13,8 @@ use crate::config::{SUBAGENT_INHERIT, SubagentSettings, is_subagent_effort};
 /// The layer a subagent's model or effort came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
+    /// The session's `[model_presets.<name>]` entry for this subagent or `all`.
+    Preset,
     /// `[subagents.<name>]` in `config.toml`.
     Setting,
     /// The definition's `model` or `effort` frontmatter.
@@ -28,6 +31,7 @@ impl Origin {
     /// Stable label for listings and reports.
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Preset => "model preset",
             Self::Setting => "subagent setting",
             Self::Definition => "definition",
             Self::Session => "session",
@@ -40,6 +44,8 @@ impl Origin {
 /// Every layer that can name a subagent's model or effort.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Layers<'a> {
+    /// `SessionModelPreset::subagent_layers` for this subagent.
+    pub preset: [Option<&'a SubagentSettings>; 2],
     pub setting: Option<&'a SubagentSettings>,
     pub definition_model: Option<&'a str>,
     pub definition_effort: Option<&'a str>,
@@ -63,22 +69,23 @@ pub struct Selection {
 ///
 /// A blank value is not a decision. An effort that is not a known level is
 /// skipped so a typo falls through to the next layer instead of stopping it.
-pub fn select(layers: &Layers<'_>) -> Selection {
+pub fn select<'a>(layers: &Layers<'a>) -> Selection {
+    let [own, all] = layers.preset;
+    let model_of = |settings: Option<&'a SubagentSettings>| settings.and_then(|s| s.model.as_deref());
+    let effort_of = |settings: Option<&'a SubagentSettings>| settings.and_then(|s| s.effort.as_deref());
     let model_layers = [
-        (
-            Origin::Setting,
-            layers.setting.and_then(|setting| setting.model.as_deref()),
-        ),
+        (Origin::Preset, model_of(own)),
+        (Origin::Preset, model_of(all)),
+        (Origin::Setting, model_of(layers.setting)),
         (Origin::Definition, layers.definition_model),
         (Origin::Session, layers.session_model),
         (Origin::TaskDefault, layers.task_model),
     ];
     let (model, model_from) = first(model_layers, |_| true);
     let effort_layers = [
-        (
-            Origin::Setting,
-            layers.setting.and_then(|setting| setting.effort.as_deref()),
-        ),
+        (Origin::Preset, effort_of(own)),
+        (Origin::Preset, effort_of(all)),
+        (Origin::Setting, effort_of(layers.setting)),
         (Origin::Definition, layers.definition_effort),
         (Origin::TaskDefault, layers.task_effort),
     ];

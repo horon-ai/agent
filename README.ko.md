@@ -110,7 +110,7 @@ horon run "summarize this repo"
 
 이름 있는 프로파일에 `stream_first_event_timeout_secs`와 `stream_idle_timeout_secs`를 두면 첫 응답과 응답 도중 대기 시간을 따로 제한할 수 있다.
 `max_in_flight_requests`를 지정하면 같은 프로파일을 쓰는 여러 세션의 동시 요청 수를 제한할 수 있다.
-터미널에서 `/modelpreset`으로 이름을 붙인 [세션 모델 설정](https://agent.horon.ai/ko/reference/provider/model#세션-모델-프리셋)을 미리 보고 적용할 수 있다.
+터미널의 `/modelpreset`이나 실행할 때의 `--model-preset <이름>`으로 이름을 붙인 [모델 프리셋](https://agent.horon.ai/ko/reference/provider/model#세션-모델-프리셋)을 골라 주 모델과 추론 강도, 하위 에이전트별 설정을 함께 바꾼다.
 `horon --isolated-profile <name>`으로 설정, 세션, 인증 자료, 데몬 소켓을 격리된 로컬 프로필에 둘 수 있다([설치 문서](https://agent.horon.ai/ko/reference/release/install#런처-별칭-horon-hrn)).
 
 ## 실행 방법

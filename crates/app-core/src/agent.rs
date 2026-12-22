@@ -477,6 +477,8 @@ pub struct Agent {
     /// True when the effort was explicitly pinned (`SetReasoningEffort`), so
     /// keyword overrides cannot lower it below the pinned value.
     reasoning_effort_pinned: bool,
+    /// Model and effort from before a default model preset, until a restore.
+    model_before_preset: Option<(String, Option<String>)>,
     /// True when this agent runs inside the persistent serve/api-bridge daemon.
     /// Idle background compaction only starts here; a one-shot `run` leaves it
     /// false so it never compacts a transcript nobody will resume.
@@ -705,6 +707,7 @@ impl Agent {
             turn_effort_override: None,
             armed_effort_keyword: None,
             reasoning_effort_pinned: false,
+            model_before_preset: None,
             advisor: None,
             advisor_cursor: 0,
             advisor_blocker_turn: None,
@@ -869,16 +872,18 @@ impl Agent {
             .collect()
     }
 
+    /// A session without the configured default model preset; user sessions use
+    /// the constructors that apply it.
     pub fn new(provider: Arc<dyn Provider>, registry: Registry) -> Self {
-        Self::new_with_initial_working_dir(provider, registry, None)
+        Self::new_with_initial_ownership(provider, registry, None, None, true, None, false)
     }
 
-    pub(crate) fn new_with_initial_working_dir(
+    pub fn new_with_initial_working_dir(
         provider: Arc<dyn Provider>,
         registry: Registry,
         working_dir: Option<&str>,
     ) -> Self {
-        Self::new_with_initial_ownership(provider, registry, working_dir, None, true, None)
+        Self::new_with_initial_ownership(provider, registry, working_dir, None, true, None, true)
     }
 
     /// A connection may only be a viewer attaching to an existing Agent.
@@ -888,7 +893,7 @@ impl Agent {
         registry: Registry,
         working_dir: Option<&str>,
     ) -> Self {
-        Self::new_with_initial_ownership(provider, registry, working_dir, None, false, None)
+        Self::new_with_initial_ownership(provider, registry, working_dir, None, false, None, true)
     }
 
     pub(crate) fn new_with_parent_and_initial_working_dir(
@@ -900,7 +905,7 @@ impl Agent {
     ) -> Self {
         let budget = parent_id.as_ref().and_then(|_| swarm_budget::ChildBudget::configured());
         let mut agent =
-            Self::new_with_initial_ownership(provider, registry, working_dir, parent_id, true, narrowed_tools);
+            Self::new_with_initial_ownership(provider, registry, working_dir, parent_id, true, narrowed_tools, true);
         agent.swarm_budget = budget;
         agent
     }
@@ -923,11 +928,13 @@ impl Agent {
         parent_id: Option<String>,
         confirmed: bool,
         narrowed_tools: Option<HashSet<String>>,
+        default_preset: bool,
     ) -> Self {
         let start = Instant::now();
         let tool_selection = crate::config::config().tools.selection();
         let narrowed = narrowed_tools.is_some();
         let default_core_profile = !narrowed && Self::default_core_profile(&crate::config::config().tools);
+        let root = parent_id.is_none();
         let mut session = Session::create(parent_id, None);
         if let Some(working_dir) = working_dir {
             session.working_dir = Some(working_dir.to_string());
@@ -940,6 +947,9 @@ impl Agent {
             tool_selection.disabled_tools,
             default_core_profile,
         );
+        if default_preset && root {
+            agent.apply_default_model_preset();
+        }
         let model = agent.provider_model();
         agent.session.model = (!model.is_empty()).then_some(model);
         agent.session.provider_key = agent.provider_key_for_new_session();

@@ -599,6 +599,19 @@ idle_hibernation_secs = 1800
 #   model = "role:aux"
 #   effort = "high"
 #
+# Model preset new top-level sessions start with (`/modelpreset default <name>`
+# writes it). A preset names the main model and effort and any subagent's:
+#   [model_presets.focus]
+#   model = "daily-model"
+#   effort = "high"
+#   [model_presets.focus.subagents.all]
+#   effort = "low"
+#   [model_presets.focus.subagents.plan]
+#   model = "big-model"
+#   effort = "xhigh"
+# Env override: HORON_AGENT_MODEL_PRESET
+# model_preset = "focus"
+#
 # Default model for spawned swarm/subagent sessions.
 # Leave unset (or "inherit"/"coordinator") so workers inherit the model of the
 # session that spawned them. Set a concrete model to change the worker default.

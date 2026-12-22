@@ -173,6 +173,7 @@ fn create_coordinator_session(parent: &Session, mission: &Option<String>) -> Res
     child.reasoning_effort = parent.reasoning_effort.clone();
     child.reasoning_effort_pinned = parent.reasoning_effort_pinned;
     child.subagent_model = parent.subagent_model.clone();
+    child.model_preset = parent.model_preset.clone();
     child.improve_mode = parent.improve_mode;
     child.autoreview_enabled = Some(false);
     child.autojudge_enabled = Some(false);
