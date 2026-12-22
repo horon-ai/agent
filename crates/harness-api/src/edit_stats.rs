@@ -91,7 +91,6 @@ pub fn record_session_edit(dir: &Path, id: &str, delta: SessionEditStats) -> std
     }
     let counter_dir = dir.join("edit-stats");
     horon_agent_platform::create_private_dir(&counter_dir, true)?;
-    horon_agent_platform::fs::set_dir_permissions_owner_only(&counter_dir)?;
     let mut lock_options = std::fs::OpenOptions::new();
     lock_options.create(true).truncate(false).write(true);
     horon_agent_platform::fs::request_owner_only_mode(&mut lock_options);
@@ -135,9 +134,7 @@ pub fn record_session_edit(dir: &Path, id: &str, delta: SessionEditStats) -> std
     // originals; this counter can be estimated from one.
     horon_agent_platform::sync_file(&file, horon_agent_platform::SyncMode::Fast)?;
     drop(file);
-    std::fs::rename(tmp, &path)?;
-    horon_agent_platform::fs::set_file_permissions_owner_only(&path)?;
-    Ok(())
+    std::fs::rename(tmp, &path)
 }
 
 const MAX_LEGACY_BYTES: u64 = 32 * 1024 * 1024;
