@@ -228,8 +228,9 @@ pub fn reap_detached(child: Child) {
 /// Replace the current process with `cmd` (exec on Unix).
 ///
 /// Returns the error when the replacement fails; on Unix success never
-/// returns.
+/// returns. The log is written out first.
 pub fn replace_process(cmd: &mut Command) -> io::Error {
+    horon_agent_platform_api::log::flush();
     Current::replace_process(cmd)
 }
 

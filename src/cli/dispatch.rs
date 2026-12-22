@@ -35,7 +35,7 @@ fn arm_debug_client_parent_death_signal() {
     }
     // The platform arms parent-death behaviour and re-checks the parent, as the launcher can exit first.
     if horon_agent_platform::process::bind_process_lifetime_to_parent() {
-        std::process::exit(0);
+        crate::logging::exit(0);
     }
 }
 
@@ -532,7 +532,7 @@ fn resolve_resume_arg(args: &mut Args) -> Result<()> {
                         if !output::quiet_enabled() {
                             eprintln!("\nUse `horon --resume` to list available sessions.");
                         }
-                        std::process::exit(1);
+                        crate::logging::exit(1);
                     }
                 }
             }

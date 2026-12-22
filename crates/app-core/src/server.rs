@@ -1759,7 +1759,7 @@ impl Server {
                                     idle_duration / 60
                                 ));
                                 let _ = crate::registry::unregister_server(&idle_server_name).await;
-                                std::process::exit(EXIT_IDLE_TIMEOUT);
+                                crate::logging::exit(EXIT_IDLE_TIMEOUT);
                             }
                         }
                     } else {

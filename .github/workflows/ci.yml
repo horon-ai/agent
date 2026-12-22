@@ -862,7 +862,7 @@ jobs:
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
             --package horon-agent-import-core --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-logging --min-passed 3 --timeout 600
+            --package horon-agent-logging --min-passed 6 --timeout 600
           # The memory wiki's shared page model and its graph tests existed but
           # no step named this package, so its lib tests were compiled and never
           # run (#664). 24 graph cases plus 10 page cases make the measured 34.
