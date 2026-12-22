@@ -86,3 +86,15 @@ async fn no_host_apis_are_exposed() {
         ]))
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_that_never_ends_is_reported_as_timed_out() {
+    for code in ["while (true) {}", "await null; while (true) {}"] {
+        let limits = Limits {
+            timeout: Duration::from_secs(1),
+            ..Limits::default()
+        };
+        let out = exec_with(code, Map::new(), limits).await;
+        assert_eq!(out.error.as_deref(), Some("timed out after 1s"), "{code}");
+    }
+}
