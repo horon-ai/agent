@@ -51,12 +51,14 @@ pub use horon_agent_tool_types::a2ui::{
 };
 pub mod network_retry;
 pub mod notifications;
+pub mod otel;
 pub mod overnight;
 pub mod perf;
 pub mod persona_session;
 pub mod plan_mode;
 pub mod plan_review;
 pub mod running_tool_registry;
+pub(crate) mod sandbox;
 pub mod server;
 pub mod server_spawn;
 pub mod session_effort;

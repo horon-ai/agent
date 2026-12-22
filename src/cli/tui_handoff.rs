@@ -159,30 +159,39 @@ pub(crate) fn sibling_tui(current_exe: Option<&Path>) -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
+/// What the bare command's flags ask of the client it starts.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ClientLaunch<'a> {
+    pub(crate) resume: Option<&'a str>,
+    pub(crate) goal: Option<(&'a str, u64)>,
+    pub(crate) add_dirs: &'a [String],
+    pub(crate) plan: bool,
+    pub(crate) language: Option<crate::config::LanguageSetting>,
+    pub(crate) timezone: Option<crate::config::TimezoneSetting>,
+    pub(crate) model_preset: Option<&'a str>,
+}
+
+impl<'a> From<&'a super::args::Args> for ClientLaunch<'a> {
+    fn from(args: &'a super::args::Args) -> Self {
+        Self {
+            resume: args.resume.as_deref(),
+            goal: args.goal.as_deref().zip(args.goal_budget),
+            add_dirs: &args.add_dir,
+            plan: args.plan,
+            language: args.language,
+            timezone: args.timezone,
+            model_preset: args.launch.model_preset.as_deref(),
+        }
+    }
+}
+
 /// Act on the decision: start the client, or fail with the headless sentence.
-pub(crate) fn run(
-    handoff: Handoff,
-    resume: Option<&str>,
-    goal: Option<(&str, u64)>,
-    add_dirs: &[String],
-    plan: bool,
-    language: Option<crate::config::LanguageSetting>,
-    timezone: Option<crate::config::TimezoneSetting>,
-) -> anyhow::Result<()> {
+pub(crate) fn run(handoff: Handoff, launch: ClientLaunch<'_>) -> anyhow::Result<()> {
     match handoff {
         Handoff::Exec(sibling) => {
             let cwd =
                 std::env::current_dir().map_err(|error| anyhow::anyhow!("working directory unreadable: {error}"))?;
-            hand_off(
-                &sibling,
-                resume,
-                Some(cwd.as_path()),
-                goal,
-                add_dirs,
-                plan,
-                language,
-                timezone,
-            )
+            hand_off(&sibling, Some(cwd.as_path()), launch)
         }
         Handoff::Headless(reason) => anyhow::bail!("{}", headless_message(reason)),
     }
@@ -211,15 +220,16 @@ fn headless_message(reason: HeadlessReason) -> String {
 /// this directory's stored sessions to pick from. The daemon socket is not
 /// passed: it is already exported as `HORON_AGENT_SOCKET`, and the client
 /// resolves the harness API socket itself.
-fn client_args(
-    resume: Option<&str>,
-    cwd: Option<&Path>,
-    goal: Option<(&str, u64)>,
-    add_dirs: &[String],
-    plan: bool,
-    language: Option<crate::config::LanguageSetting>,
-    timezone: Option<crate::config::TimezoneSetting>,
-) -> Vec<std::ffi::OsString> {
+fn client_args(cwd: Option<&Path>, launch: ClientLaunch<'_>) -> Vec<std::ffi::OsString> {
+    let ClientLaunch {
+        resume,
+        goal,
+        add_dirs,
+        plan,
+        language,
+        timezone,
+        model_preset,
+    } = launch;
     let mut args = Vec::new();
     match resume {
         Some("") => args.push(std::ffi::OsString::from("--resume")),
@@ -256,24 +266,18 @@ fn client_args(
         args.push("--timezone".into());
         args.push(timezone.as_str().into());
     }
+    if let Some(model_preset) = model_preset {
+        args.push("--model-preset".into());
+        args.push(model_preset.into());
+    }
     args
 }
 
 /// Replace this process with the interactive client and return only if that
 /// failed.
-#[allow(clippy::too_many_arguments)]
-fn hand_off(
-    sibling: &Path,
-    resume: Option<&str>,
-    cwd: Option<&Path>,
-    goal: Option<(&str, u64)>,
-    add_dirs: &[String],
-    plan: bool,
-    language: Option<crate::config::LanguageSetting>,
-    timezone: Option<crate::config::TimezoneSetting>,
-) -> anyhow::Result<()> {
+fn hand_off(sibling: &Path, cwd: Option<&Path>, launch: ClientLaunch<'_>) -> anyhow::Result<()> {
     let mut command = std::process::Command::new(sibling);
-    command.args(client_args(resume, cwd, goal, add_dirs, plan, language, timezone));
+    command.args(client_args(cwd, launch));
     let error = horon_agent_platform::replace_process(&mut command);
     Err(anyhow::anyhow!(
         "could not start the interactive client {}: {error}",
@@ -289,12 +293,21 @@ mod tests {
     fn a_resumed_session_is_passed_as_the_session_flag() {
         let cwd = Path::new("/work/project");
         assert_eq!(
-            client_args(Some("sess-42"), Some(cwd), None, &[], false, None, None),
+            client_args(
+                Some(cwd),
+                ClientLaunch {
+                    resume: Some("sess-42"),
+                    model_preset: Some("focus"),
+                    ..ClientLaunch::default()
+                }
+            ),
             vec![
                 std::ffi::OsString::from("--session"),
                 std::ffi::OsString::from("sess-42"),
                 std::ffi::OsString::from("--cwd"),
                 std::ffi::OsString::from("/work/project"),
+                std::ffi::OsString::from("--model-preset"),
+                std::ffi::OsString::from("focus"),
             ]
         );
     }

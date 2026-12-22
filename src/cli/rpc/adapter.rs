@@ -65,10 +65,9 @@ pub(super) struct Adapter {
     commands: mpsc::UnboundedReceiver<Inbound>,
 }
 
-/// What the turn loop is waiting on. The event is boxed because a
-/// `ServerEvent` is several hundred bytes and the inbound is a small buffer.
+/// What the turn loop is waiting on.
 enum Next {
-    Event(Box<Option<ServerEvent>>),
+    Event(Option<ServerEvent>),
     Inbound(Option<Inbound>),
 }
 
@@ -556,39 +555,37 @@ impl Adapter {
             // The select borrows two fields for as long as its futures live, so
             // it yields a value and every use of `self` happens afterwards.
             let next = tokio::select! {
-                event = self.foreground.recv() => Next::Event(Box::new(event)),
+                event = self.foreground.recv() => Next::Event(event),
                 inbound = self.commands.recv() => Next::Inbound(inbound),
             };
             match next {
+                Next::Event(Some(event)) => {
+                    if self.expecting_stale_interrupt_before_ack {
+                        if matches!(&event, ServerEvent::Ack { id } if *id == request_id)
+                            || matches!(
+                                &event,
+                                ServerEvent::TextDelta { .. }
+                                    | ServerEvent::ReasoningDelta { .. }
+                                    | ServerEvent::ToolStart { .. }
+                            )
+                        {
+                            self.expecting_stale_interrupt_before_ack = false;
+                        } else if matches!(&event, ServerEvent::Interrupted) {
+                            self.expecting_stale_interrupt_before_ack = false;
+                            continue;
+                        }
+                    }
+                    let terminal = self.classify(&event, request_id);
+                    self.out.send_all(turn.event(event)).await?;
+                    if let Some(terminal) = terminal {
+                        return Ok(terminal);
+                    }
+                }
                 // The daemon connection ended mid-turn, so no terminal arrives.
-                Next::Event(boxed) => match *boxed {
-                    Some(event) => {
-                        if self.expecting_stale_interrupt_before_ack {
-                            if matches!(&event, ServerEvent::Ack { id } if *id == request_id)
-                                || matches!(
-                                    &event,
-                                    ServerEvent::TextDelta { .. }
-                                        | ServerEvent::ReasoningDelta { .. }
-                                        | ServerEvent::ToolStart { .. }
-                                )
-                            {
-                                self.expecting_stale_interrupt_before_ack = false;
-                            } else if matches!(&event, ServerEvent::Interrupted) {
-                                self.expecting_stale_interrupt_before_ack = false;
-                                continue;
-                            }
-                        }
-                        let terminal = self.classify(&event, request_id);
-                        self.out.send_all(turn.event(event)).await?;
-                        if let Some(terminal) = terminal {
-                            return Ok(terminal);
-                        }
-                    }
-                    None => {
-                        self.pending_abort_prompt = None;
-                        return Ok(Terminal::Failed);
-                    }
-                },
+                Next::Event(None) => {
+                    self.pending_abort_prompt = None;
+                    return Ok(Terminal::Failed);
+                }
                 Next::Inbound(Some(Inbound::Line(buffer))) => {
                     let text = String::from_utf8_lossy(&buffer);
                     let Some(command) = command::parse(&text) else {

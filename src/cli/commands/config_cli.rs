@@ -77,6 +77,10 @@ fn get(key: &str) -> Result<()> {
 fn set(key: &str, value: &str) -> Result<()> {
     let key = key.trim();
     let value = value.trim();
+    crate::config::config();
+    if let Some(path) = Config::managed_file_for(key) {
+        anyhow::bail!("{key} is fixed for this machine in {}", path.display());
+    }
     match key {
         "language" | "display.language" => {
             let setting = if value.eq_ignore_ascii_case("default") || value.is_empty() {
@@ -146,7 +150,7 @@ fn check(json: bool) -> Result<()> {
         println!("ok\t{}", path.as_deref().unwrap_or("(no config file)"));
     }
     if failure.is_some() {
-        std::process::exit(1);
+        crate::logging::exit(1);
     }
     Ok(())
 }

@@ -205,14 +205,47 @@ impl Stamp {
     pub fn read(path: &Path) -> Result<Self, StoreError> {
         // The stamp is read through the verified handle, so a path swap between
         // the open and the metadata call cannot report a different file.
-        let stamp = horon_agent_platform::fs::file_stamp(&checked_file(path, false)?.metadata()?);
-        Ok(Self {
+        Ok(Self::of(&checked_file(path, false)?.metadata()?))
+    }
+    /// The stamp of a file whose handle was verified when it was opened.
+    pub fn of(metadata: &fs::Metadata) -> Self {
+        let stamp = horon_agent_platform::fs::file_stamp(metadata);
+        Self {
             device: stamp.device,
             inode: stamp.inode,
             len: stamp.len,
             modified: stamp.modified,
             changed: stamp.changed,
-        })
+        }
+    }
+    /// Whether `path` is still as `recorded`: the same file, untouched since, or
+    /// absent when nothing was recorded.
+    ///
+    /// The recorded file was verified through its handle. A new owner, mode or
+    /// link moves its change time, so nothing has to be opened again to see that
+    /// it is still safe. Anything else is a `false`, and whoever then opens the
+    /// path verifies it.
+    pub fn holds(recorded: Option<&Self>, path: &Path) -> Result<bool, StoreError> {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) => Ok(metadata.is_file() && recorded == Some(&Self::of(&metadata))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(recorded.is_none()),
+            Err(e) => Err(e.into()),
+        }
+    }
+    /// The stamp as text, which other files record to name the log they describe.
+    ///
+    /// The length and the nanoseconds have a fixed width, so the text of one file
+    /// does not grow with a clock or a size that gains a digit: it is part of
+    /// records with a byte budget.
+    pub fn text(&self) -> String {
+        format!(
+            "{}:{}:{:012}:{}:{:09}:{}:{:09}",
+            self.device, self.inode, self.len, self.modified.0, self.modified.1, self.changed.0, self.changed.1
+        )
+    }
+    /// When the file was last written, as `(seconds, nanoseconds)`.
+    pub fn written(&self) -> (i64, i64) {
+        self.modified
     }
 }
 
@@ -314,6 +347,24 @@ pub(crate) fn publish_derived(disk: &mut Disk, path: &Path, bytes: &[u8], probe:
     probe.note_write(path, 0, bytes.len())
 }
 
+/// Extend a derived file, which was `length` bytes long, in place.
+///
+/// Whatever names the file carries its stamp, so a reader that meets the write
+/// halfway, or a crash that leaves it so, does not take the file for a finished
+/// one.
+pub(crate) fn extend_derived(
+    disk: &mut Disk,
+    path: &Path,
+    (length, bytes): (u64, &[u8]),
+    probe: &ReadProbe,
+) -> Result<(), StoreError> {
+    let mut file = checked_file(path, true)?;
+    file.seek(SeekFrom::Start(length))?;
+    file.write_all(bytes)?;
+    disk.hit(IoPoint::CacheStaged)?;
+    probe.note_write(path, length, bytes.len())
+}
+
 /// Publish a file the originals cannot rebuild, so the rename itself is durable.
 pub(crate) fn publish(disk: &mut Disk, path: &Path, bytes: &[u8], probe: &ReadProbe) -> Result<(), StoreError> {
     let parent = path
@@ -334,4 +385,34 @@ pub(crate) fn publish(disk: &mut Disk, path: &Path, bytes: &[u8], probe: &ReadPr
     disk.hit(IoPoint::CacheRenamed)?;
     probe.note_write(path, 0, bytes.len())?;
     disk.sync_dir(parent, IoPoint::CacheDirectorySync)
+}
+
+/// Which file the event log of a session is: its [`Stamp`] as text, and its length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogIdentity {
+    pub stamp: String,
+    pub length: u64,
+}
+
+impl LogIdentity {
+    pub(crate) fn of(stamp: &Stamp) -> Self {
+        Self {
+            stamp: stamp.text(),
+            length: stamp.len,
+        }
+    }
+
+    /// Look at the log as it is now. `None` when there is none yet.
+    ///
+    /// While another thread confirms the log, Windows answers this only once the
+    /// disk is done. After a commit, ask [`crate::BlockingWriter::log_identity`].
+    /// # Errors
+    /// Returns an unsafe path and an unreadable directory.
+    pub fn read(paths: &crate::SessionPaths, id: &crate::SessionId) -> Result<Option<Self>, StoreError> {
+        match fs::metadata(paths.events_log(id)?) {
+            Ok(metadata) => Ok(Some(Self::of(&Stamp::of(&metadata)))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
 }

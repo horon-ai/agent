@@ -307,6 +307,11 @@ impl App {
         true
     }
 
+    /// Whether a replay is playing, so events of it become due with time.
+    pub(super) fn replay_plays(&self) -> bool {
+        self.replay.as_ref().is_some_and(|state| !state.player.paused())
+    }
+
     /// Count the wall clock since the last frame and play what became due.
     ///
     /// Called once per frame loop. It reports whether the screen changed, so an

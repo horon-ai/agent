@@ -5,15 +5,50 @@
 //! or credential; the resolution order below is the single chain every caller
 //! uses, as described in `packages/docs-site/reference/provider/model.mdx` under `### Resolution order`.
 
+use crate::SubagentSettings;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-/// Session model choices grouped under one user-defined name.
+/// The `subagents` key that covers every subagent without its own entry.
+const ALL_SUBAGENTS: &str = "all";
+
+/// Model choices grouped under one user-defined name (`[model_presets.<name>]`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SessionModelPreset {
+    /// Main session model.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Main session reasoning effort.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    pub roles: std::collections::BTreeMap<String, String>,
+    /// Session targets (`swarm`, `review`, `judge`, `memory`, `ambient`) by model.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub roles: BTreeMap<String, String>,
+    /// Model and effort per `task` or named `swarm` subagent. `all` covers
+    /// every subagent without its own entry.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub subagents: BTreeMap<String, SubagentSettings>,
+}
+
+impl SessionModelPreset {
+    /// The preset's own entry for `role`, then its `all` entry.
+    pub fn subagent_layers(&self, role: &str) -> [Option<&SubagentSettings>; 2] {
+        [self.subagents.get(role), self.all_subagents()]
+    }
+
+    /// The `all` entry.
+    pub fn all_subagents(&self) -> Option<&SubagentSettings> {
+        self.subagents.get(ALL_SUBAGENTS)
+    }
+
+    /// The subagents listed by name, without the `all` entry.
+    pub fn named_subagents(&self) -> impl Iterator<Item = &str> {
+        self.subagents
+            .keys()
+            .map(String::as_str)
+            .filter(|name| *name != ALL_SUBAGENTS)
+    }
 }
 
 /// A workload that can name its own model.

@@ -102,6 +102,12 @@ async fn run_inner(
             "--no-session cannot be combined with --resume, --continue or --goal, which need a stored session"
         );
     }
+    let output_schema = overrides
+        .output_schema
+        .as_deref()
+        .map(|schema| Agent::parse_output_schema(&prompt_text(schema)?))
+        .transpose()
+        .context("--output-schema")?;
     crate::server::hosted_tenant::enforce_at_startup()?;
     register_on_demand_server_spawner_for_run(args.provider.clone(), args.model.clone(), args.provider_profile.clone());
     let provider = provider_init::init_provider_for_run(&args.provider, args.model.as_deref()).await?;
@@ -139,6 +145,11 @@ async fn run_inner(
         commands::restore_agent_session_if_requested(&mut agent, args.resume.as_deref())?;
         for directory in &args.add_dir {
             agent.add_additional_dir(directory)?;
+        }
+        if let Some(name) = args.launch.model_preset.as_deref() {
+            for unknown in agent.apply_named_model_preset(name)? {
+                super::output::stderr_info(format!("model preset '{name}': no subagent named '{unknown}'"));
+            }
         }
         apply_model_overrides(&mut agent, overrides)?;
         if let Some(path) = system_template {
@@ -179,6 +190,9 @@ async fn run_inner(
     if let Err(error) = agent.verify_spend_cap_route(max_cost) {
         agent.mark_closed();
         return Err(error);
+    }
+    if let Some(schema) = &output_schema {
+        agent.require_structured_output(schema).await;
     }
     if let Some(caps) = a2ui_caps {
         agent.set_a2ui_capabilities(Some(caps)).await;
@@ -262,7 +276,7 @@ fn apply_model_overrides(agent: &mut Agent, overrides: &RunModelOverrides) -> Re
     Ok(())
 }
 
-/// Prompt text given inline, or read from the file named after `@`.
+/// Text given inline, or read from the file named after `@`.
 fn prompt_text(value: &str) -> Result<String> {
     match value.strip_prefix('@') {
         Some(path) => std::fs::read_to_string(path).map_err(|error| anyhow::anyhow!("cannot read {path}: {error}")),

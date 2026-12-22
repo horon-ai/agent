@@ -125,9 +125,11 @@ fn resolve_path(raw: &str) -> Result<PathBuf> {
         bail!("a path is required");
     }
     let expanded = if let Some(rest) = trimmed.strip_prefix("~/") {
-        dirs::home_dir().context("home directory is unavailable")?.join(rest)
+        horon_agent_platform::paths::home_dir()
+            .context("home directory is unavailable")?
+            .join(rest)
     } else if trimmed == "~" {
-        dirs::home_dir().context("home directory is unavailable")?
+        horon_agent_platform::paths::home_dir().context("home directory is unavailable")?
     } else {
         PathBuf::from(trimmed)
     };

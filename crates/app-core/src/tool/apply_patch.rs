@@ -1,10 +1,10 @@
 use super::{Tool, ToolContext, ToolOutput, ToolVerdict};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use similar::{ChangeTag, TextDiff};
+use similar::ChangeTag;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -241,16 +241,8 @@ impl Tool for ApplyPatchTool {
                     if wrote_to_client {
                         used_client_fs = true;
                     } else {
-                        if let Some(parent) = resolved.parent() {
-                            tokio::fs::create_dir_all(parent).await?;
-                        }
-                        let before_undo = undo_before_for_local(&live, &resolved).await;
-                        tokio::fs::write(&resolved, contents).await?;
-                        journal.wrote(super::undo::PendingFile {
-                            path: resolved.clone(),
-                            before: before_undo,
-                            after: super::undo::bytes(contents.as_bytes()),
-                        });
+                        let before = undo_before_for_local(&live, &resolved).await;
+                        journal.wrote(super::file_write::replace(&resolved, contents.as_bytes(), Some(before)).await?);
                     }
                     live.insert(resolved.clone(), FileEntry::written(contents.clone(), wrote_to_client));
                     if !existed {
@@ -322,9 +314,6 @@ impl Tool for ApplyPatchTool {
                     let diff = generate_diff_summary(&old_contents, &new_contents);
                     if let Some(dest) = move_to {
                         let dest_resolved = ctx.resolve_path(Path::new(dest));
-                        if let Some(parent) = dest_resolved.parent() {
-                            tokio::fs::create_dir_all(parent).await?;
-                        }
                         let dest_existed = live
                             .get(&dest_resolved)
                             .map_or_else(|| dest_resolved.exists(), |s| s.existed);
@@ -335,13 +324,11 @@ impl Tool for ApplyPatchTool {
                         };
                         let dest_before = undo_before_for_local(&live, &dest_resolved).await;
                         let source_before = undo_before_for_local(&live, &resolved).await;
-                        tokio::fs::write(&dest_resolved, &new_contents).await?;
+                        journal.wrote(
+                            super::file_write::replace(&dest_resolved, new_contents.as_bytes(), Some(dest_before))
+                                .await?,
+                        );
                         let source_removed = tokio::fs::remove_file(&resolved).await.is_ok();
-                        journal.wrote(super::undo::PendingFile {
-                            path: dest_resolved.clone(),
-                            before: dest_before,
-                            after: super::undo::bytes(new_contents.as_bytes()),
-                        });
                         if source_removed {
                             journal.wrote(super::undo::PendingFile {
                                 path: resolved.clone(),
@@ -399,13 +386,10 @@ impl Tool for ApplyPatchTool {
                         if wrote_to_client {
                             used_client_fs = true;
                         } else {
-                            let before_undo = undo_before_for_local(&live, &resolved).await;
-                            tokio::fs::write(&resolved, &new_contents).await?;
-                            journal.wrote(super::undo::PendingFile {
-                                path: resolved.clone(),
-                                before: before_undo,
-                                after: super::undo::bytes(new_contents.as_bytes()),
-                            });
+                            let before = undo_before_for_local(&live, &resolved).await;
+                            journal.wrote(
+                                super::file_write::replace(&resolved, new_contents.as_bytes(), Some(before)).await?,
+                            );
                         }
                         live.insert(
                             resolved.clone(),
@@ -567,7 +551,7 @@ fn publish_file_touch(
     intent: Option<&str>,
 ) {
     let detail = super::file_diff::touch_preview(diff);
-    Bus::global().publish(BusEvent::FileTouch(FileTouch {
+    super::edit_diagnostics::publish(FileTouch {
         session_id: ctx.session_id.clone(),
         path: resolved.to_path_buf(),
         op: FileOp::Edit,
@@ -577,7 +561,7 @@ fn publish_file_touch(
             .map(str::to_string),
         summary: Some(format!("{} via apply_patch", verb)),
         detail,
-    }));
+    });
     let _ = display_path;
 }
 
@@ -755,7 +739,7 @@ fn compute_update(original: &str, path: &Path, chunks: &[UpdateFileChunk]) -> Re
 
 /// Generate a compact diff with line numbers (max 30 lines).
 fn generate_diff_summary(old: &str, new: &str) -> String {
-    let diff = TextDiff::from_lines(old, new);
+    let diff = super::file_diff::line_diff(old, new);
     let mut output = String::new();
     let mut line_count = 0;
     const MAX_LINES: usize = 30;

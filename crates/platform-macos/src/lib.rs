@@ -20,6 +20,7 @@ pub mod ipc;
 #[path = "../../platform-linux/src/unix_term.rs"]
 mod unix_term;
 
+mod confine;
 mod locale;
 mod memory;
 mod process_usage;
@@ -43,10 +44,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use horon_agent_platform_api::{
-    FileIds, FileStamp, MachineCapacity, PlatformAdapter, PlatformResources, ProcessMemoryFacts, ProcessTreeUsage,
-    ReadyChild, StdinState, StopRequest, SyncMode,
+    Confinement, FileIds, FileStamp, MachineCapacity, PlatformAdapter, PlatformResources, ProcessMemoryFacts,
+    ProcessTreeUsage, ReadyChild, StdinState, StopRequest, SyncMode,
 };
-use rustls::ClientConfig;
+use rustls::client::danger::ServerCertVerifier;
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::CertificateDer;
 
 #[cfg(test)]
 #[path = "term_tests.rs"]
@@ -96,8 +99,11 @@ impl PlatformAdapter for Adapter {
         true
     }
 
-    fn tls_client_config() -> Arc<ClientConfig> {
-        tls::client_config()
+    fn server_verifier(
+        extra_roots: Vec<CertificateDer<'static>>,
+        provider: Arc<CryptoProvider>,
+    ) -> Result<Arc<dyn ServerCertVerifier>, rustls::Error> {
+        tls::server_verifier(extra_roots, provider)
     }
 
     fn is_process_running(pid: u32) -> bool {
@@ -266,9 +272,17 @@ impl PlatformAdapter for Adapter {
         resources::host_resources(disk_path)
     }
 
+    fn home_dir() -> Option<PathBuf> {
+        dirs::home_dir()
+    }
+
     fn user_config_home() -> Option<PathBuf> {
         // macOS keeps application support outside the dotfile namespace.
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+        Self::home_dir().map(|home| home.join("Library/Application Support"))
+    }
+
+    fn managed_config_dir() -> PathBuf {
+        PathBuf::from("/Library/Application Support/Horon")
     }
 
     fn system_locale() -> Option<String> {
@@ -331,6 +345,10 @@ impl PlatformAdapter for Adapter {
         unix::shell_command_escaped(command, temp_dir)
     }
 
+    fn confine(command: Command, limits: &Confinement) -> io::Result<Command> {
+        confine::confine(command, limits)
+    }
+
     fn process_working_dirs() -> Vec<PathBuf> {
         working_dirs::process_working_dirs()
     }
@@ -368,6 +386,16 @@ impl PlatformAdapter for Adapter {
     fn configure_system_allocator(_use_system_allocator: bool) {
         // macOS uses the system allocator's own defaults; the glibc arena and
         // mmap knobs this tunes do not exist here.
+    }
+
+    fn release_free_heap() -> bool {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut libc::c_void, goal: libc::size_t) -> libc::size_t;
+        }
+        // Safety: a null zone means every zone and a zero goal means as much as
+        // possible; the zones take their own locks.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+        true
     }
 
     fn main_thread_stack_size() -> Option<usize> {
@@ -411,20 +439,6 @@ impl PlatformAdapter for Adapter {
         F: Fn(i32) + Send + Sync + 'static,
     {
         signal::spawn_termination_signal_watchers(on_signal);
-    }
-}
-
-impl Adapter {
-    /// Build a client configuration that also trusts `extra_roots`.
-    ///
-    /// Production code takes the cached configuration from
-    /// [`PlatformAdapter::tls_client_config`]; this hook lets tests inject a
-    /// private CA and prove it is accepted beside the real trust set.
-    #[doc(hidden)]
-    pub fn client_config_with_extra_roots(
-        extra_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
-    ) -> Result<ClientConfig, rustls::Error> {
-        tls::build(extra_roots)
     }
 }
 

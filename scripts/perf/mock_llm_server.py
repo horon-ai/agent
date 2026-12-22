@@ -24,11 +24,14 @@ Scenario, evaluated per request:
    tool call, so the terminal client can list and cancel them.
 5. The prompt carries ``[tui:context-proof]`` -> answer with the marker's own
    tail, which is how the context-controls smoke reads a model reply.
-6. First request of a conversation that offers a shell-like tool -> the model
+6. The prompt carries ``[bench:rounds]`` -> the 24 tool calls of
+   ``mock_tool_rounds``, one per request. ``[bench:resume]`` in a later prompt of
+   that conversation -> ``mock-ok`` at once.
+7. First request of a conversation that offers a shell-like tool -> the model
    asks for that tool once with ``{"command": "ls"}``.
-7. A request whose transcript already carries a tool result -> the model answers
+8. A request whose transcript already carries a tool result -> the model answers
    with the fixed text ``mock-ok`` and stops.
-8. A request with no shell tool -> the model answers ``mock-ok`` immediately.
+9. A request with no shell tool -> the model answers ``mock-ok`` immediately.
 
 Every request is recorded so the benchmark can prove a tool round-trip actually
 happened (``GET /__stats``).
@@ -46,7 +49,11 @@ import re
 import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import mock_tool_rounds as rounds
 
 FINAL_TEXT = "mock-ok"
 MOCK_MODEL = "mock-model"
@@ -98,8 +105,9 @@ MCP_TEXT_PROPS = ("text", "input", "message", "content", "value", "query", "prom
 # A route an agent prints in its prompt for an MCP tool it reaches by reading a
 # URI instead of exposing a function (omp 18.x).
 MCP_ROUTE_RE = re.compile(r"xd://[^\s\"'`)\]}]*" + MCP_TOOL_SUFFIX)
-# omp 19.x mounts MCP tools as embedded `bash` commands under `## MCP Tool Commands`.
-MCP_COMMAND_RE = re.compile(r"(?:→|->)\s*`([A-Za-z0-9_:-]*" + MCP_TOOL_SUFFIX + r")`")
+# omp 19.x mounts MCP tools as embedded `bash` commands under `## MCP Tool Commands`:
+# `- "bench_echo" → `mcp__bench_echo``, and since 19.8 `- `mcp__bench_echo` (MCP tool …)`.
+MCP_COMMAND_RE = re.compile(r"(?:→|->|-)\s*`([A-Za-z0-9_:-]*" + MCP_TOOL_SUFFIX + r")`")
 # omp 19.x exposes MCP servers as `eval` prelude namespaces (`help://eval/<name>`
 # or inlined `<name>\nGlobal `<name>``), separate from built-in eval topics.
 BUILTIN_EVAL_TOPICS = frozenset({
@@ -633,6 +641,16 @@ def _mcp_arguments(tool: dict, nonce: str) -> dict:
     return {prop or "text": nonce}
 
 
+def marked_prompt(kind: str, body: dict, marker: str) -> str:
+    """The user message that carries ``marker``, wherever it is in the transcript."""
+    items = body.get("input" if kind == "responses" else "messages") or []
+    for item in items if isinstance(items, list) else []:
+        text = _text_of(item.get("content")) if isinstance(item, dict) else ""
+        if marker in text:
+            return text
+    return ""
+
+
 def _plan_name(body: dict, prompt: str) -> str:
     """Which scenario this request belongs to, from the harness's prompt marker.
 
@@ -641,7 +659,11 @@ def _plan_name(body: dict, prompt: str) -> str:
     carried the marker is no longer the last one by the time the tool result
     comes back.
     """
+    if rounds.RESUME_MARKER in prompt:
+        return "resume"
     blob = prompt + "\n" + json.dumps(body, ensure_ascii=False)
+    if rounds.MARKER in blob:
+        return "rounds"
     if SKILL_MARKER in blob:
         return "skill"
     if MCP_MARKER in blob:
@@ -681,6 +703,8 @@ class Stats:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.requests: list[dict] = []
+        # What went wrong in this server itself, one line per request it failed.
+        self.errors: list[str] = []
         self.started_at = time.time()
         self.retry_fixture_ready = threading.Event()
         self._call_seq = 0
@@ -696,9 +720,17 @@ class Stats:
         with self.lock:
             self.requests.append(entry)
 
+    def failed(self, error: Exception) -> str:
+        frame = traceback.extract_tb(error.__traceback__)[-1]
+        line = f"{type(error).__name__}: {error} ({Path(frame.filename).name}:{frame.lineno})"
+        with self.lock:
+            self.errors.append(line)
+        return line
+
     def snapshot(self) -> dict:
         with self.lock:
             requests = list(self.requests)
+            errors = list(self.errors)
         counts: dict[str, int] = {}
         for entry in requests:
             counts[entry["endpoint"]] = counts.get(entry["endpoint"], 0) + 1
@@ -710,6 +742,7 @@ class Stats:
             "tool_results_seen": sum(1 for r in requests if r.get("has_tool_result")),
             "sentinels_seen": sum(1 for r in requests if r.get("sentinel_seen")),
             "requests": requests,
+            "errors": errors,
         }
 
 
@@ -796,6 +829,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"error": {"message": f"unknown path {path}"}}, status=404)
 
     def do_POST(self) -> None:  # noqa: N802
+        # Taken before the body is read: the time an agent needed ends when its
+        # request arrives, whatever this server then does with it.
+        self._received_at = time.time()
+        self._entry: dict | None = None
         path = self.path.split("?")[0]
         if path == "/__reset":
             global STATS
@@ -810,6 +847,19 @@ class Handler(BaseHTTPRequestHandler):
                 STATS.retry_fixture_ready.clear()
             self._send_json({"ok": True})
             return
+        try:
+            self._answer(path, body)
+        except OSError:
+            # The agent hung up; that is its business.
+            raise
+        except Exception as error:  # noqa: BLE001
+            # Without an answer the agent reports a broken connection, and the
+            # benchmark would blame the agent for it.
+            self._send_json({"error": {"message": f"mock server failed: {STATS.failed(error)}"}}, status=500)
+        if self._entry is not None:
+            self._entry["answered_at"] = time.time()
+
+    def _answer(self, path: str, body: dict) -> None:
         if path.endswith("/chat/completions") and TUI_RETRY_MARKER in json.dumps(body):
             if not STATS.retry_fixture_ready.is_set():
                 self._send_json({"error": {"message": "TUI retry fixture provider failure"}}, status=400)
@@ -860,8 +910,24 @@ class Handler(BaseHTTPRequestHandler):
         arguments: dict = {}
         namespace = None
         via = None
-        if plan_name in {"hint", "tui-retry", "context-proof"} or side_fixture_question or fork_fixture:
+        round_call = None
+        round_proved = None
+        if plan_name in {"hint", "tui-retry", "context-proof", "resume"} or side_fixture_question or fork_fixture:
             pass
+        elif plan_name == "rounds":
+            step = tool_call_count(kind, body)
+            if step:
+                proof = rounds.proof(*rounds.at(step - 1))
+                round_proved = proof is not None and proof in transcript
+            offered = [
+                rounds.Offered(_tool_name(tool), _tool_schema_props(tool), _tool_required(tool),
+                               cmd="cmd.exe" in json.dumps(tool))
+                for tool, _namespace in flatten_tools(tools)
+            ]
+            call = rounds.next_call(step, marked_prompt(kind, body, rounds.MARKER), offered, find_shell_tool(tools))
+            if call is not None:
+                tool_name, arguments, via = call.tool, call.arguments, call.via
+                round_call = {"operation": call.operation, "round": call.round, "via": call.via}
         elif plan_name == "skill":
             skill_tool = find_skill_tool(tools)
             read_tool = find_read_tool(tools)
@@ -1047,6 +1113,8 @@ class Handler(BaseHTTPRequestHandler):
             sentinel_seen = NONCE_RE.search(results) is not None
         elif plan_name == "package":
             sentinel_seen = NONCE_RE.search(results) is not None
+        elif plan_name == "resume":
+            sentinel_seen = rounds.MARKER in transcript and tool_call_count(kind, body) >= rounds.CALLS
         else:
             sentinel_seen = False
         entry = {
@@ -1090,10 +1158,15 @@ class Handler(BaseHTTPRequestHandler):
             # The tail of the tool results so far, kept only for the skill and
             # MCP plans: a call that ran without returning the fixture's proof
             # is diagnosed from this instead of a re-run.
-            "result_excerpt": results[-400:] if plan_name in ("skill", "mcp", "package") and results else None,
+            "result_excerpt": results[-400:]
+            if plan_name in ("skill", "mcp", "package", "rounds") and results else None,
+            "round_call": round_call,
+            "round_proved": round_proved,
+            "received_at": self._received_at,
             "ts": time.time(),
         }
         STATS.record(entry)
+        self._entry = entry
         return {
             "choice": "tool" if calls_tool else "text",
             "call_id": f"call_mock_{counter}",
@@ -1493,6 +1566,18 @@ class Handler(BaseHTTPRequestHandler):
         self._sse("message_stop", {"type": "message_stop"})
 
 
+class MockServer(ThreadingHTTPServer):
+    """Takes every connection at once.
+
+    The default queue holds five. Sessions that all start a turn together
+    overflow it, and a refused connection is only tried again a second later,
+    which would be measured as the client's time.
+    """
+
+    daemon_threads = True
+    request_queue_size = 1024
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0, help="0 picks a free port")
@@ -1508,8 +1593,7 @@ def main(argv: list[str] | None = None) -> int:
     global RETRY_DENIED_TOOL
     RETRY_DENIED_TOOL = args.retry_denied_tool
 
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    server.daemon_threads = True
+    server = MockServer((args.host, args.port), Handler)
     server.verbose = args.verbose  # type: ignore[attr-defined]
     port = server.server_address[1]
     print(json.dumps({"port": port, "url": f"http://{args.host}:{port}"}), flush=True)

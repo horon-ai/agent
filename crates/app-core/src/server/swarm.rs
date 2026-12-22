@@ -915,7 +915,7 @@ pub(super) async fn broadcast_swarm_plan_with_previous(
         items,
         participants: participants.clone(),
         reason,
-        summary: Some(summary),
+        summary: Some(Box::new(summary)),
     };
 
     let members = swarm_members.read().await;
@@ -974,12 +974,12 @@ pub(super) async fn send_swarm_plan_to_session(
             items: vp.items.clone(),
             participants,
             reason: Some("reconnect".to_string()),
-            summary: Some(crate::protocol::PlanGraphStatus::from_versioned_plan(
+            summary: Some(Box::new(crate::protocol::PlanGraphStatus::from_versioned_plan(
                 &swarm_id,
                 vp,
                 Some(3),
                 Vec::new(),
-            )),
+            ))),
         }
     };
 

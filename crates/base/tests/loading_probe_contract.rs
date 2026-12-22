@@ -122,6 +122,8 @@ fn write_fixture(home: &Path) -> (usize, String) {
         session.add_message(role, text(&format!("fixture message {index}")));
     }
     session.save().expect("fixture save");
+    // They are written after the save returns, and stripping waits for them.
+    horon_agent_base::session::settle_derived_files();
 
     let session_dir = home.join("sessions").join(FIXTURE_SESSION);
     strip_derived(&session_dir);
@@ -313,8 +315,13 @@ fn loading_probe_contract() {
     let save = stage(&report, "session_save");
     assert_eq!(save.pointer("/detail/reloaded").and_then(Value::as_u64), Some(8));
     assert!(
-        delta(save, "store_read_bytes") > 0 && delta(save, "full_source_hashes") >= 1,
-        "a real save validates through the store"
+        delta(save, "store_read_bytes") > 0,
+        "a real save publishes through the store"
+    );
+    assert_eq!(
+        delta(save, "full_source_hashes"),
+        0,
+        "a save digests the bytes it appends, never the whole log"
     );
 
     assert_eq!(

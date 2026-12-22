@@ -85,6 +85,8 @@ impl Agent {
         self.tool_result_ids = HashSet::new();
         self.tool_output_scan_index = 0;
         crate::tool::eval::release_idle_kernel(self.session_id());
+        crate::tool::debug::forget_session(self.session_id());
+        crate::tool::browser::forget_session(self.session_id());
         Some(released)
     }
 

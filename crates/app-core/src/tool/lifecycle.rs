@@ -14,6 +14,34 @@ use super::{ToolContext, ToolExecutionMode, path_policy};
 use serde_json::Value;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Tell packages and telemetry that a call ran and how it ended. Returns its time
+/// in whole milliseconds, which is what hooks and the log say.
+pub(super) fn observe_end(ctx: &ToolContext, tool: &str, ok: bool, elapsed: Duration) -> u64 {
+    let whole_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    crate::extensions::observer::tool_after(ctx, tool, ok, whole_ms);
+    // `toolbox` hands the call to a tool that comes through here itself.
+    if tool != crate::config::TOOLBOX_TOOL {
+        crate::otel::tool_finished(&ctx.session_id, &ctx.tool_call_id, tool, ok, elapsed);
+    }
+    whole_ms
+}
+
+/// Log a call that `gate` refused before it ran, and tell telemetry. `detail` is
+/// the gate's own words, which only the log gets.
+pub(super) fn blocked(
+    (tool, resolved_tool): (&str, &str),
+    input: &Value,
+    ctx: &ToolContext,
+    gate: &'static str,
+    detail: Option<&str>,
+) {
+    let mut fields = fields("blocked", tool, resolved_tool, input, ctx);
+    fields.push(("block_reason", FieldValue::Text(detail.unwrap_or(gate))));
+    crate::logging::event_warn("TOOL_LIFECYCLE", fields);
+    crate::otel::tool_blocked(&ctx.session_id, &ctx.tool_call_id, resolved_tool, gate);
+}
 
 const PHASE_KEY: &str = "phase";
 

@@ -23,6 +23,7 @@ use crate::transport::WriteHalf;
 use anyhow::Result;
 use futures::FutureExt;
 use horon_agent_agent_runtime::InterruptSignal;
+use horon_agent_platform::paths::home_dir;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -315,9 +316,8 @@ pub(super) async fn ensure_client_swarm_member(
         (working_dir, derived_swarm_id, fallback_name)
     };
 
-    // Prefer the currently restored agent/session identity over the temporary
-    // name captured at raw socket accept time. During resume/reconnect bursts,
-    // the temporary pre-resume session name can otherwise leak onto the real
+    // Prefer the currently restored agent/session identity over the temporary name captured at raw socket accept
+    // time. During resume/reconnect bursts, the temporary pre-resume session name can otherwise leak onto the real
     // resumed session and corrupt swarm metadata.
     let member_name = fallback_name.or_else(|| friendly_name.clone());
     let mut inserted = false;
@@ -363,6 +363,7 @@ pub(super) async fn ensure_client_swarm_member(
             inserted = true;
         }
     }
+    super::attached_clients::mark_client_attached(client_session_id, client_connection_id);
 
     if inserted && let Some(ref swarm_id_ref) = derived_swarm_id {
         let mut swarms = swarms_by_id.write().await;
@@ -410,7 +411,7 @@ fn log_ignored_subscribe_working_dir(session_id: &str, current: &str, reported: 
 }
 
 async fn apply_or_defer_subscribe_working_dir(agent: &Arc<Mutex<Agent>>, working_dir: &str, session_id: &str) {
-    let home = dirs::home_dir();
+    let home = home_dir();
     if let Ok(mut agent_guard) = agent.try_lock() {
         match subscribe_working_dir_replacement(agent_guard.working_dir(), working_dir, home.as_deref()) {
             Some(accepted) => agent_guard.apply_working_dir_change(&accepted).await,
@@ -434,8 +435,7 @@ async fn apply_or_defer_subscribe_working_dir(agent: &Arc<Mutex<Agent>>, working
             Some(accepted) => {
                 agent_guard.apply_working_dir_change(&accepted).await;
                 crate::logging::info(&format!(
-                    "Applied deferred subscribe working directory for session {}",
-                    session_id
+                    "Applied deferred subscribe working directory for session {session_id}"
                 ));
             }
             None => {
@@ -529,7 +529,7 @@ pub(super) async fn handle_subscribe(
                 .try_lock()
                 .ok()
                 .and_then(|guard| guard.working_dir().map(str::to_string));
-            effective_subscribe_working_dir(current.as_deref(), dir.as_str(), dirs::home_dir().as_deref())
+            effective_subscribe_working_dir(current.as_deref(), dir.as_str(), home_dir().as_deref())
         };
         let new_path = PathBuf::from(&bound_dir);
         let mut old_swarm_id: Option<String> = None;
@@ -677,7 +677,7 @@ pub(super) async fn handle_subscribe(
                 Some(PathBuf::from(effective_subscribe_working_dir(
                     current.as_deref(),
                     dir,
-                    dirs::home_dir().as_deref(),
+                    home_dir().as_deref(),
                 )))
             }
             None => agent

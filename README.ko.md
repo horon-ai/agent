@@ -110,7 +110,7 @@ horon run "summarize this repo"
 
 이름 있는 프로파일에 `stream_first_event_timeout_secs`와 `stream_idle_timeout_secs`를 두면 첫 응답과 응답 도중 대기 시간을 따로 제한할 수 있다.
 `max_in_flight_requests`를 지정하면 같은 프로파일을 쓰는 여러 세션의 동시 요청 수를 제한할 수 있다.
-터미널에서 `/modelpreset`으로 이름을 붙인 [세션 모델 설정](https://agent.horon.ai/ko/reference/provider/model#세션-모델-프리셋)을 미리 보고 적용할 수 있다.
+터미널의 `/modelpreset`이나 실행할 때의 `--model-preset <이름>`으로 이름을 붙인 [모델 프리셋](https://agent.horon.ai/ko/reference/provider/model#세션-모델-프리셋)을 골라 주 모델과 추론 강도, 하위 에이전트별 설정을 함께 바꾼다.
 `horon --isolated-profile <name>`으로 설정, 세션, 인증 자료, 데몬 소켓을 격리된 로컬 프로필에 둘 수 있다([설치 문서](https://agent.horon.ai/ko/reference/release/install#런처-별칭-horon-hrn)).
 
 ## 실행 방법
@@ -161,6 +161,8 @@ horon run "summarize this repo"
 `horon run --config overlay.toml "<메시지>"`는 그 실행 한 번에 한해 `config.toml` 위에 TOML 파일을 겹쳐 적용한다. 여러 번 쓸 수 있고, 뒤의 파일이 키 단위로 이기며, 적지 않은 키는 그대로 이어받고 표는 키별로 합쳐진다. 파싱할 수 없는 파일은 자기 이름을 알리고, 합친 결과는 공급자를 쓰기 전에 검증한다.
 
 `horon run --system-prompt <텍스트|@파일>`은 그 실행의 시스템 프롬프트를 바꾸고, `--append-system-prompt <텍스트|@파일>`은 조립된 프롬프트 뒤에 최대 16 KiB를 덧붙인다. 도구 정의는 어느 쪽이든 그대로 전달되고, 덧붙이면 기본 프롬프트가 그대로 남으며, 어느 플래그도 다른 세션이나 기본 실행에는 영향을 주지 않는다.
+
+`horon run --output-schema <스키마|@파일> "<메시지>"`는 JSON 스키마에 맞는 JSON 값만 출력한다. 값이 맞지 않으면 모델이 검증 오류를 받고 세 번 더 시도하며, 끝내 맞지 않으면 종료 코드 `1`로 끝난다.
 
 `horon run --plan --approve-plan "<메시지>"`는 모델이 제출한 계획을 답을 기다리지 않고 승인한다. 그러면 실행은 평소 승인 정책 아래에서 설정된 실행 모델(`[prewalk]`)로 이어진다. `--plan`이 있어야 한다.
 
@@ -232,6 +234,7 @@ JetBrains와 다른 ACP 클라이언트도 같은 두 값을 받는다. 표준 �
 | 무인 실행 | 턴 복구, 영속 대기 입력을 다루는 `horon runtime-state`, 사람을 기다리다 멈춘 실행에 사람의 판정을 기록하는 `horon approvals`가 사람이 자리에 없는 실행을 받친다([문서](https://agent.horon.ai/ko/reference/safety/safety)). |
 | 에이전트 간 메시지 | 기본으로 켜진 `irc` 메일박스 버스(`[tools] irc = false`로 끈다)로 한 데몬 안의 에이전트가 `send`, `wait`, `inbox`, `list`를 쓴다([문서](https://agent.horon.ai/ko/reference/runtime/irc)). |
 | 페르소나 | 검증된 TOML 파일로 에이전트에 다른 이름과 말투(어조, 길이, 한국어 높임 등급, 사용자 호칭)를 준다. `horon persona`, TUI의 `/persona`, `run --persona`로 다룬다. 페르소나는 산문만 바꾸고 도구, 권한, 안전 규칙은 바꾸지 않으며, 기본 `horon`은 프롬프트를 그대로 둔다([문서](https://agent.horon.ai/ko/reference/runtime/persona)). |
+| GitHub Action | `uses: horon-ai/agent@<태그>`가 리눅스, macOS, Windows 워크플로에서 프롬프트를 실행하고 답을 출력값으로 돌려준다([문서](docs/github-action.md)). |
 | 워크스페이스 신뢰 | 프로젝트 안의 MCP 설정은 다이제스트를 신뢰하기 전까지 건너뛰고, `--trust-workspace`가 그 결정을 기록한다([문서](https://agent.horon.ai/ko/reference/safety/security)). |
 | OpenSSL 없는 TLS | 내장 webpki 루트와 OS 신뢰 저장소를 합쳐 쓰는 rustls다. Linux 바이너리는 glibc, libm, libgcc_s만 있으면 뜬다([문서](https://agent.horon.ai/ko/reference/release/install)). |
 
@@ -301,6 +304,8 @@ jcode v1.11.7(릴리스 `v1.11.7`, 커밋 `632b29e76cfe615b0e34253b025a10447ad24
 | `[acp] profile` | `standard` | `extended`, `full` |
 | `[tools] ask_policy` | `recommended` | `error` |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
+| `[tools] edit_diagnostics` | `running` | `start`, `off` |
+| `[sandbox] enabled` | `false` | `true`는 명령과 파일 도구가 작업 폴더만 바꾸게 한다([자세히](https://agent.horon.ai/ko/reference/safety/security#명령-샌드박스)) |
 | `[tools] bash_direnv` | `false` | `true`는 신뢰한 작업 폴더에서 승인된 direnv 파일의 새 변수를 가져온다 |
 | `[tools] output_column_cap` | `0`(꺼짐) | 텍스트 미리보기 한 줄에 표시할 유니코드 문자 수(양의 정수) |
 | `[features] turn_recovery` | `conservative` | `aggressive`, `off` |

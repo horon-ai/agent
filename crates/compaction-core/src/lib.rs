@@ -5,9 +5,11 @@ use std::hash::{Hash, Hasher};
 
 pub mod handoff_frame;
 mod payload_error;
+mod priced;
 pub mod pruning;
 use payload_error::contains_independent_status_code;
 pub use payload_error::is_request_payload_too_large_error;
+use priced::text_token_count;
 
 /// Default token budget (200k tokens - matches Claude's actual context limit)
 pub const DEFAULT_TOKEN_BUDGET: usize = 200_000;
@@ -680,11 +682,11 @@ fn content_token_count_for_family(content: &[ContentBlock], family: TokenFamily)
 
 fn block_token_count(block: &ContentBlock, family: TokenFamily) -> usize {
     match block {
-        ContentBlock::Text { text, .. } => estimate_tokens_for_family(text, family),
-        ContentBlock::Reasoning { text } => estimate_tokens_for_family(text, family),
-        ContentBlock::ReasoningTrace { text } => estimate_tokens_for_family(text, family),
+        ContentBlock::Text { text, .. } => text_token_count(text, family),
+        ContentBlock::Reasoning { text } => text_token_count(text, family),
+        ContentBlock::ReasoningTrace { text } => text_token_count(text, family),
         ContentBlock::AnthropicThinking { thinking, signature } => {
-            estimate_tokens_for_family(thinking, family) + estimate_tokens_for_family(signature, family)
+            text_token_count(thinking, family) + text_token_count(signature, family)
         }
         ContentBlock::OpenAIReasoning {
             id,
@@ -692,35 +694,30 @@ fn block_token_count(block: &ContentBlock, family: TokenFamily) -> usize {
             encrypted_content,
             status,
         } => {
-            estimate_tokens_for_family(id, family)
-                + summary
-                    .iter()
-                    .map(|part| estimate_tokens_for_family(part, family))
-                    .sum::<usize>()
+            text_token_count(id, family)
+                + summary.iter().map(|part| text_token_count(part, family)).sum::<usize>()
                 + encrypted_content
                     .as_deref()
-                    .map(|text| estimate_tokens_for_family(text, family))
+                    .map(|text| text_token_count(text, family))
                     .unwrap_or(0)
                 + status
                     .as_deref()
-                    .map(|text| estimate_tokens_for_family(text, family))
+                    .map(|text| text_token_count(text, family))
                     .unwrap_or(0)
         }
-        ContentBlock::ToolUse { input, .. } => estimate_tokens_for_family(&input.to_string(), family),
-        ContentBlock::ToolResult { content, .. } => estimate_tokens_for_family(content, family),
+        ContentBlock::ToolUse { input, .. } => text_token_count(&input.to_string(), family),
+        ContentBlock::ToolResult { content, .. } => text_token_count(content, family),
         // An image or audio clip is charged by attachment, not by transport
         // length, so both keep a flat cost that the estimator cannot move.
         // See IMAGE_TOKEN_COST.
         ContentBlock::Image { .. } | ContentBlock::Audio { .. } => IMAGE_TOKEN_COST,
-        ContentBlock::OpenAICompaction { encrypted_content, .. } => {
-            estimate_tokens_for_family(encrypted_content, family)
-        }
-        ContentBlock::ToolReference { tool_name, .. } => estimate_tokens_for_family(tool_name, family),
-        ContentBlock::ProviderNative { item, .. } => estimate_tokens_for_family(&item.to_string(), family),
+        ContentBlock::OpenAICompaction { encrypted_content, .. } => text_token_count(encrypted_content, family),
+        ContentBlock::ToolReference { tool_name, .. } => text_token_count(tool_name, family),
+        ContentBlock::ProviderNative { item, .. } => text_token_count(&item.to_string(), family),
         a2ui @ ContentBlock::A2ui { .. } => a2ui
             .a2ui_model_summary()
             .as_deref()
-            .map_or(0, |summary| estimate_tokens_for_family(summary, family)),
+            .map_or(0, |summary| text_token_count(summary, family)),
     }
 }
 

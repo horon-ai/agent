@@ -66,7 +66,7 @@ pub fn horon_agent_dir() -> Result<PathBuf> {
         return Ok(PathBuf::from(path));
     }
 
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory"))?;
+    let home = horon_agent_platform::paths::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory"))?;
     Ok(home.join(".horon"))
 }
 
@@ -79,7 +79,7 @@ pub fn running_with_sandboxed_home() -> bool {
     let Some(configured) = std::env::var_os("HORON_HOME").map(PathBuf::from) else {
         return false;
     };
-    let Some(default) = dirs::home_dir().map(|home| home.join(".horon")) else {
+    let Some(default) = horon_agent_platform::paths::home_dir().map(|home| home.join(".horon")) else {
         return true;
     };
 
@@ -124,8 +124,8 @@ pub fn app_config_dir() -> Result<PathBuf> {
         return Ok(PathBuf::from(path).join("config").join("horon-agent"));
     }
 
-    let config_dir = dirs::config_dir().ok_or_else(|| anyhow::anyhow!("No config directory found"))?;
-    Ok(config_dir.join("horon-agent"))
+    horon_agent_platform::paths::user_config_dir("horon-agent")
+        .ok_or_else(|| anyhow::anyhow!("No config directory found"))
 }
 
 /// Resolve a path under the user's home directory, but sandbox it under
@@ -143,7 +143,7 @@ pub fn user_home_path(relative: impl AsRef<Path>) -> Result<PathBuf> {
         return Ok(PathBuf::from(path).join("external").join(relative));
     }
 
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory"))?;
+    let home = horon_agent_platform::paths::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory"))?;
     Ok(home.join(relative))
 }
 
@@ -155,11 +155,10 @@ pub fn harden_user_config_permissions() {
     // The platform decides how far this can go and how much it may cost: Unix
     // chmods now, while Windows defers the ACL replacement so startup does not
     // inherit its latency.
-    if let Some(config_dir) = dirs::config_dir() {
-        let horon_agent_config_dir = config_dir.join("horon-agent");
-        if horon_agent_config_dir.exists() {
-            horon_agent_platform::fs::harden_credential_dir_permissions(&horon_agent_config_dir);
-        }
+    if let Some(config_dir) = horon_agent_platform::paths::user_config_dir("horon-agent")
+        && config_dir.exists()
+    {
+        horon_agent_platform::fs::harden_credential_dir_permissions(&config_dir);
     }
 
     if let Ok(horon_agent_home) = horon_agent_dir()
@@ -258,6 +257,11 @@ pub fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
 
 pub fn write_json_secret<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
     write_json_inner(path, value, true, true)
+}
+
+/// [`write_json_fast`] for a file only its owner may read.
+pub fn write_json_secret_fast<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
+    write_json_inner(path, value, false, true)
 }
 
 /// Fast JSON write: atomic rename but no fsync. Good for frequent saves where

@@ -276,7 +276,7 @@ A tool that writes a file records before and after snapshots of that call's chan
 The journal belongs to the `horon-agent-edit-safety` crate (`crates/edit-safety/src/store.rs:162` `SnapshotStore`). File contents are addressed by SHA-256, and identical bytes are stored once (`crates/edit-safety/src/blob.rs:17` `BlobId`).
 
 - One tool call is one mutation unit. A call touching several files holds per-file before/after in one unit.
-- When one call touches the same path twice, only the first before and the last after are kept, as one net change (`crates/app-core/src/tool/undo.rs:95` `record`).
+- When one call touches the same path twice, only the first before and the last after are kept, as one net change (`crates/app-core/src/tool/undo.rs:113` `record`).
 - Recording happens only after the write succeeds. A failed write leaves no unit.
 - `commit` moves the unit into the undo history, and `abort` discards the unit and its bytes (`crates/edit-safety/src/store.rs:228` `commit`, `:261` `abort`).
 - History is one per session and lives only for the process lifetime. A restart starts empty.
@@ -285,7 +285,7 @@ The journal belongs to the `horon-agent-edit-safety` crate (`crates/edit-safety/
 
 ### undo
 
-`undo` targets only the newest committed unit in the history (`crates/app-core/src/tool/undo.rs:271` `UndoTool`).
+`undo` targets only the newest committed unit in the history (`crates/app-core/src/tool/undo.rs:304` `UndoTool`).
 
 1. Compare each file's current bytes with the unit's after state.
 2. If any differs, the call is refused by default. With `force: true` it overwrites and lists the overwritten paths in the result.
@@ -346,6 +346,9 @@ The Codex envelope (`*** Begin Patch`) is preflighted the same way (`crates/app-
 | --- | --- |
 | Process restart | History is empty, so `undo` refuses and says there is nothing to revert. |
 | Another process changed the file after recording | `undo` refuses. With `force: true` it overwrites and lists the paths. |
+| A write fails partway, for example on a full disk or a spent quota | The old content is put back, a file the call created is removed, and the error says so (`crates/app-core/src/tool/file_write.rs`). Nothing is recorded. |
+| `undo` or `redo` cannot change one of its files | The files it already changed are put back, and the unit stays available, so the same call can run again. |
+| `replace` or `ast_edit` finds a file changed since it read it | That file and the ones after it are not written. What was written before is one undo unit. |
 | A file could not be read when recorded | `undo` for that whole unit is refused. |
 | Budget exceeded | The oldest units disappear and can no longer be reverted. |
 | A unit larger than the budget | It survives while it is the newest. The budget is not a hard cap. |
@@ -428,6 +431,15 @@ file. The model reads a path with `read` if it needs the contents.
 | A URL-only `data` entry | Error. The tool never fetches a second host. |
 | Call runs past 180 s | Error. An image is slow, so the bound is generous, but it exists. |
 
+## Login files and the daemon's commands
+
+A daemon that launchd, a service manager or a desktop app started has nothing of what the user's shell sets up, often not even their `PATH`. So it starts its `bash` commands with what a login shell ends up with (`crates/app-core/src/tool/bash/login_state.rs`). One login shell reads the files and reports its variables, functions, aliases and options. What differs from a plain shell goes into the environment of each command, and what only a shell can hold into `$HORON_HOME/state/login-shell.bash`, which bash reads first because `BASH_ENV` names it.
+
+- The report is made when a client opens a session, and again at the first command after a login file changed or ten minutes passed. A login shell for every command would read all of those files each time, which takes longer than most commands.
+- A `BASH_ENV` that the user exports is read as well, and the command itself sees that value or none.
+- When the files fail or need more than ten seconds, a warning is logged and commands start with the daemon's own environment.
+- A one-shot `run` passes on the environment of its caller and reads no login file.
+
 ## `bash` environment from direnv
 
 Set `[tools] bash_direnv = true` with direnv 2.38 or later on `PATH` to load new environment variables for local POSIX shell calls, including PTY and background calls. Horon looks up the file from the shell's starting directory, only inside the session workspace. Both [Horon workspace trust](/reference/safety/security#workspace-trust) and direnv approval are required. If direnv blocks the file, review it and run `direnv allow` in its directory.
@@ -445,6 +457,19 @@ When `write` creates a new file whose content starts with `#!`, it also grants t
 - The result body gains a sentence saying the file was made executable. It is absent when permissions were not changed.
 - Windows has no execute bit, so nothing happens. The same-named function under `#[cfg(not(unix))]` returns `false`.
 
+## Todo updates
+
+A plan of ten steps changes twenty times, and output is the slowest part of a request. So `todo` takes a whole list once and single changes after that (`crates/app-core/src/tool/todo_update.rs`).
+
+| Argument | Effect |
+|---|---|
+| `todos` | Replaces the list |
+| `update` | Changes the todos it names by `id`, and only the fields it carries. An unknown id with `content` adds a todo, and one without it is refused. A refused update changes nothing. |
+| `plan`, `goals` | The assessment of the request and of each group. The list stays. |
+| none | Returns the list, the plan and the goals |
+
+A write answers with one line of counts (`Saved 3 todos: 1 in_progress, 1 pending, 1 completed.`), because the model just sent the content. Clients read the whole list from the result's metadata. An ACP replay rebuilds the plan by applying every stored write in order (`todo_call_plan`).
+
 ## The blocked state in todo
 
 The `todo` tool accepts `blocked` as a status. Writing a task that cannot proceed for an external reason as `pending` or `in_progress` loses the reason, and the list alone no longer says what is being awaited.
@@ -454,7 +479,7 @@ The `todo` tool accepts `blocked` as a status. Writing a task that cannot procee
 - Surrounding whitespace is trimmed before saving.
 - Completion checks do not treat `blocked` as done. A list whose only remaining item is `blocked` is not complete, and the automatic nudge counts that item as remaining work (`crates/todo-policy/src/followup.rs` `is_incomplete_todo`). It also does not count as `in_progress` for the rule that allows only one in-progress item.
 - ACP plan entries have only three states, so `blocked` is exported as `pending` (`crates/app-core/src/tool/todo.rs` `plan_entries`). That means an open item nobody is working on right now, and the reason stays on the item's own `blocker`.
-- The tool result JSON includes `blocker`, so whoever reads the list can read the reason.
+- A read includes `blocker`, so whoever reads the list can read the reason.
 
 ## Live background output notices
 
@@ -613,7 +638,7 @@ Where skills come from and what happens when names collide is in the "Skills" se
 
 ### Relationship to path policy
 
-The path-denial policy (`path_policy`) treats `skill://` and `rule://` (alongside `agent://`, `artifact://`, `history://`, `horon://`, and `memory://`) as local URI schemes rather than working-folder paths or remote URLs. For `skill://<name>/<path>`, the reader applies the existing denial rules to the real file named by `<path>`, so a file the policy blocks cannot be read through a skill path either. In a session whose policy blocks everything outside the working folder, a sub-file of a user-level skill such as `~/.horon/skills` hits that rule; such sessions read user-level skills with `manage_skill` (action `load`). `rule://<name>` accepts no subpaths and resolves only active rules from configured rule sources, so a workspace-only path policy does not block reading an active user-level rule.
+The path-denial policy (`path_policy`) treats `skill://` and `rule://` (alongside `agent://`, `artifact://`, `history://`, `horon://`, `issue://`, `memory://`, and `pr://`) as local URI schemes rather than working-folder paths or remote URLs. For `skill://<name>/<path>`, the reader applies the existing denial rules to the real file named by `<path>`, so a file the policy blocks cannot be read through a skill path either. In a session whose policy blocks everything outside the working folder, a sub-file of a user-level skill such as `~/.horon/skills` hits that rule; such sessions read user-level skills with `manage_skill` (action `load`). `rule://<name>` accepts no subpaths and resolves only active rules from configured rule sources, so a workspace-only path policy does not block reading an active user-level rule.
 
 ## Managing skills
 
@@ -647,6 +672,36 @@ The safety rules for `delete` live in one place, `remove` in `crates/base/src/ma
 Refusal text names the source a name belongs to. A skill from a working folder's `.agents/skills`, for example, reads "a project skill from the agents source (\<directory>)". The text is built by reading the skill source table (`SOURCES` in `crates/base/src/skill/sources.rs`), so it never invents a directory the table does not have.
 
 In plan mode every action that writes is refused, `install` included, which additionally declares the network effect for its clone. `manage_skill` declares those effects per action, and the plan-mode gate blocks calls with the write effect before execution. That gate is described in [Tool effects, plan mode, and approval tiers](#tool-effects-plan-mode-and-approval-tiers).
+
+## Jupyter notebooks as cells
+
+`read`, `edit` and `write` handle an `.ipynb` file as text with one heading per cell, `# %% [code] id=calc` (`crates/app-core/src/tool/notebook.rs`). The model needs no notebook tool and no cell numbers, and pays no tokens for JSON escapes or embedded images.
+
+| Step | What happens |
+|---|---|
+| `read` | Every cell is shown under its heading. The outputs follow the last line in short form: 2,000 bytes per cell, about 16,000 per notebook, and only the type and size of an image. |
+| `edit` | The change is made in that text, and only the cells that differ are written anew. All other bytes stay, so a long number in an output is never rounded. |
+| A changed code cell | Its `outputs` and `execution_count` are cleared, because they belong to the old code. Its id and metadata stay. |
+| A new heading | Makes a cell. Notebooks of format 4.5 or later get an id for it. |
+| `write` with a cell heading in the first line | Makes a notebook, or replaces one and keeps the cells that did not change. |
+
+A notebook stays plain JSON when it could not be shown without loss: a format before 4, JSON that does not parse, or a cell that contains a line like a heading. `read path:raw`, `apply_patch`, `replace` and `agentgrep` always work on the JSON. An unchanged notebook that is read again is sent again, because running it changes its outputs and not its cells.
+
+## Reading pull requests and issues
+
+`read` resolves `pr://` and `issue://` through the GitHub CLI (`crates/app-core/src/tool/read_github.rs`). `gh` supplies the account, the repository of the working folder and a company's own server, so Horon stores no token.
+
+| Address | Result |
+|---|---|
+| `pr://`, `issue://` | The 30 newest open entries, one line each |
+| `pr://12`, `issue://12` | One page: state, labels, text, comments. A pull request adds its branches, the checks that failed or still run, its changed files, reviews and comments on lines. |
+| `pr://12/diff`, `pr://12/diff/src` | The changes, all or those of one file or folder |
+| `pr://owner/name/12` | The same for another repository |
+
+- Selectors and ranges work as on a file (`pr://12:1-40`).
+- A read counts as network access for the approval mode and plan mode.
+- Each page starts with a line that says who wrote the text, because a stranger's comment must not pass for an instruction.
+- A missing `gh`, a missing sign-in and an unknown number are errors that carry `gh`'s own message. A call that takes longer than 60 seconds is stopped.
 
 ## Reading archives and SQLite databases
 
@@ -908,6 +963,12 @@ Mutating file tools (`write`, `edit`, `apply_patch`, `replace`, `patch`) write o
 
 With `[tools] read_summary = true`, an unqualified `read` of a Markdown file over 400 lines and up to 2 MiB shows a heading outline. It lists up to 100 headings with inclusive source ranges. Each range ends before the next heading. Headings inside fenced code are skipped. Use `full: true` or an explicit line range to read the original text within the regular read limits.
 
+### `agentgrep` engine
+
+`crates/grep` searches inside the process and starts no `rg`. One thread walks the tree while the others read the files it has found, sixteen at a time; past 4,000 entries every thread walks (`workspace.rs`). A file is first tested as a whole, and only one that can match is taken apart into lines, symbols and groups (`search.rs`).
+
+Which files count follows ripgrep: `.gitignore` inside a repository, `.ignore` and `.rgignore` everywhere, hidden files only on request, links followed. A `glob` is part of the walk, so `!dist/` skips the folder unread and `*.log` finds logs an ignore file names. A `path` or `file` that names one file reads that file and nothing else. The order of the result does not depend on the threads.
+
 ### `agentgrep` match context
 
 In grep mode, set `before` and `after` to show neighboring lines with their original line numbers. Each value defaults to zero and is capped at 20. Overlapping windows share a single copy of each line. An `@` marks matches. `paths_only: true` keeps the path list format.
@@ -1060,6 +1121,32 @@ Restoration running before the gate is the design's invariant. An approver who s
 The mapping between placeholders and real values lives only in process memory. A per-session vault holds the real-to-placeholder table, the reverse table, and a per-name counter, and writes nothing to disk. It disappears when the process ends. Debug output prints item counts, not values, so a log line or a crash bundle cannot leak credentials through the vault itself.
 
 `block` mode refuses with an error starting `SECRET_BLOCK`, naming how many hits matched which label and how to switch to `obfuscate`.
+
+## Browser (browser)
+
+The `browser` tool (`crates/app-core/src/tool/browser.rs`) uses web pages in an installed browser of the Chromium family. `crates/browser` speaks the Chrome DevTools Protocol to it and installs nothing. How to use it is in `docs/search-and-web.md`.
+
+- A session has one browser, with a temporary profile that is deleted when it ends. It starts at the first `open`, is counted in `session_resources` as `browser`, and ends with the session, with `close`, or after `[server] idle_hibernation_secs`.
+- The connection is a pipe the browser inherits, so no other program of the machine can reach it. Windows cannot pass one on through the browser's launcher; there the browser listens on a loopback port of its own choosing, and a job object ends it with the daemon.
+- `crates/browser/src/page.js` runs in an isolated world of the page and turns it into lines in reading order. Whatever can be used carries a mark (`e12`) that stays with its element until the page changes documents, and a mark is never given twice in one session. Shadow roots and frames of the same origin are included.
+- The tool keeps the last text it showed. After an action it answers with the lines that differ, or with the whole page when that is shorter, so the cost of a step does not grow with the page.
+- Input is sent as real mouse and key events, after a check that the element is visible, enabled and not covered.
+- `look`, `wait`, `screenshot` and `messages` declare read effects. Every other action declares process and network effects, and the approval modes follow from that.
+- A `file://` address goes through the path policy. `[sandbox]` refuses the tool: a browser needs its own system services and cannot be confined to the workspace.
+- `[browser] enabled = false` removes the tool.
+
+## Debugger (debug)
+
+The `debug` tool (`crates/app-core/src/tool/debug.rs`) runs a program under the debugger that is installed: `lldb-dap` or gdb 14 and later for native programs, debugpy for Python, Delve for Go. `crates/dap` speaks the Debug Adapter Protocol to it and installs nothing. How to use it is in `docs/shell.md`.
+
+- A session debugs one program at a time. The tool keeps it between calls, counts it in `session_resources` as `debug`, and ends it when the session closes, when a new `start` replaces it, or after `[server] idle_hibernation_secs`.
+- A call that lets the program run waits for the next stop, and its answer carries what a model would ask for next: the place with the source around it, the exception, the first scope of variables, up to four callers and the output since the last call. Only files inside the workspace are read for the source lines, because the path comes from the program.
+- A Python program that calls `sys.exit` is leaving, not failing. debugpy stops there when the code is not zero; the tool lets the program go and reports its exit code.
+- `stack`, `variables`, `threads` and `output` declare read effects. Every other action declares process, write and network effects, because running the program or evaluating an expression can do whatever a command can. Plan mode and the approval modes follow from that.
+- `start` passes the program and its arguments through the destructive-command gate of `bash`.
+- With `[sandbox]` on, every process the crate starts is confined, the ones that only look for a debugger included: the interpreter they try can be a file of the project. `attach` is refused then, because the program already runs outside the limits.
+- `[tools] debug = false` removes the tool.
+
 ## Language server (lsp)
 
 The `lsp` tool asks the project's language server what the compiler knows, and can apply the edits the server computes. Actions are `diagnostics`, `definition`, `references`, `hover`, `symbols`, `status`, `rename`, and `code_actions`.
@@ -1067,6 +1154,15 @@ The `lsp` tool asks the project's language server what the compiler knows, and c
 `file` is resolved against the working directory, `line` and `character` are 1-based, and with `character` omitted the first occurrence of `symbol` on that line is used.
 
 A call needs two things on the machine: the language server itself on `PATH` and the toolchain the server loads from the project. `typescript-language-server` refuses to start with `Could not find a valid TypeScript installation` until the project has `typescript` installed (`npm i -D typescript`), and `~/.cargo/bin/rust-analyzer` is a rustup proxy that exits with `Unknown binary 'rust-analyzer'` until `rustup component add rust-analyzer` installs the real binary. When a server fails to start, stops responding or times out, the error quotes the last lines it wrote to stderr (up to 8 lines, 300 characters each), which is where these causes appear.
+
+### Errors in changed files
+
+A tool that changes a file publishes the change through `crates/app-core/src/tool/edit_diagnostics.rs`, which has a running server check the file in the background. The tool never waits for it.
+
+- The server that checks is the running one with the deepest root above the file. `[tools] edit_diagnostics` is `running` by default; `start` starts an installed server when none runs, and `off` checks nothing.
+- A server may publish what it finds at once before what takes longer, so a report counts once it has stood for 250 ms. A later change to the same file replaces the check.
+- Only errors are told, and only those whose text was not told for that file before. An error that went away and came back is told again.
+- They are queued as a soft interrupt whenever interrupts are injected: after the tool calls of a step, and before a turn ends. A turn that wants to end waits up to 1.5 seconds for running checks and continues when they found something new.
 
 ### rename
 

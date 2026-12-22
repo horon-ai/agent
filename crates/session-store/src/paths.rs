@@ -21,7 +21,30 @@ fn mode_suffix(metadata: &std::fs::Metadata) -> String {
     }
 }
 
+/// Whether `candidate` is below `root` and every component below `root` is an
+/// owner-private directory.
+///
+/// Looked up through the root as it was given: the system resolves a link in the
+/// root itself, and a link below it is not a directory here.
+fn is_private_below(root: &Path, candidate: &Path) -> bool {
+    let Ok(relative) = candidate.strip_prefix(root) else {
+        return false;
+    };
+    let mut current = root.to_path_buf();
+    !relative.as_os_str().is_empty()
+        && relative.components().all(|component| {
+            current.push(component);
+            std::fs::symlink_metadata(&current)
+                .is_ok_and(|metadata| metadata.is_dir() && horon_agent_platform::fs::is_private_dir(&metadata))
+        })
+}
+
 pub(crate) fn ensure_safe_component(root: &Path, candidate: &Path) -> Result<(), StoreError> {
+    // Every access asks, and nearly every one names a directory that is there.
+    // Resolving the root is only needed to judge, and to word, the other cases.
+    if is_private_below(root, candidate) {
+        return Ok(());
+    }
     // Every refusal names the path it refused: a reason alone leaves an operator
     // hunting through the store for the one entry that blocks it.
     let refuse = |message: String| StoreError::invalid_request(StoreErrorCode::UnsafePath, message);

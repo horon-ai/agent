@@ -74,6 +74,12 @@ fn sessions_dir() -> Option<PathBuf> {
     Some(home.join("sessions"))
 }
 
+/// Whether this session already has a counter of its own.
+#[doc(hidden)]
+pub fn has_session_edit_stats(dir: &Path, id: &str) -> bool {
+    dir.join("edit-stats").join(format!("{id}.json")).exists()
+}
+
 /// Persist a successful mutation immediately, before tool output truncation or
 /// transcript compaction. Caller supplies counts from complete before/after
 /// content. This does not make file mutation and accounting crash-atomic.
@@ -85,7 +91,6 @@ pub fn record_session_edit(dir: &Path, id: &str, delta: SessionEditStats) -> std
     }
     let counter_dir = dir.join("edit-stats");
     horon_agent_platform::create_private_dir(&counter_dir, true)?;
-    horon_agent_platform::fs::set_dir_permissions_owner_only(&counter_dir)?;
     let mut lock_options = std::fs::OpenOptions::new();
     lock_options.create(true).truncate(false).write(true);
     horon_agent_platform::fs::request_owner_only_mode(&mut lock_options);
@@ -93,8 +98,20 @@ pub fn record_session_edit(dir: &Path, id: &str, delta: SessionEditStats) -> std
     horon_agent_platform::fs::set_permissions_owner_only_file(&lock)?;
     lock.lock()?;
     let path = counter_dir.join(format!("{id}.json"));
-    let mut stats = if path.exists() {
-        serde_json::from_reader(std::fs::File::open(&path)?)?
+    let mut counted = None;
+    match std::fs::read(&path) {
+        // A counter that a crash or a full disk left unreadable is counted anew
+        // from the transcript, like one that was never written.
+        Ok(bytes) => {
+            if let Ok(stats) = serde_json::from_slice::<SessionEditStats>(&bytes) {
+                counted = Some(stats);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut stats = if let Some(stats) = counted {
+        stats
     } else if stamp(dir, id).is_none() {
         SessionEditStats::default()
     } else {
@@ -113,10 +130,11 @@ pub fn record_session_edit(dir: &Path, id: &str, delta: SessionEditStats) -> std
     let mut file = tmp_options.open(&tmp)?;
     horon_agent_platform::fs::set_permissions_owner_only_file(&file)?;
     file.write_all(&serde_json::to_vec(&stats)?)?;
-    file.sync_all()?;
-    std::fs::rename(tmp, &path)?;
-    horon_agent_platform::fs::set_file_permissions_owner_only(&path)?;
-    Ok(())
+    // Keeps a rename from outliving its content. The strongest flush is for
+    // originals; this counter can be estimated from one.
+    horon_agent_platform::sync_file(&file, horon_agent_platform::SyncMode::Fast)?;
+    drop(file);
+    std::fs::rename(tmp, &path)
 }
 
 const MAX_LEGACY_BYTES: u64 = 32 * 1024 * 1024;

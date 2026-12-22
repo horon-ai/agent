@@ -353,16 +353,7 @@ impl Child {
             instruction.push_str(&role.prompt);
         }
         if let Some(schema) = &role.output_schema {
-            yield_result::prepare(&self.session_id, schema.clone());
-            child
-                .0
-                .registry_sharing_compaction()
-                .register(
-                    yield_result::YIELD_TOOL.into(),
-                    Arc::new(yield_result::YieldTool::new(schema)),
-                )
-                .await;
-            child.0.allow_tool(yield_result::YIELD_TOOL);
+            child.0.install_yield(schema, yield_result::Contract::ResultOnly).await;
         }
         if let Some(context) = &launch.context {
             if launch.memory_only {

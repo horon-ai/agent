@@ -107,6 +107,8 @@ fn test_generated_default_config_has_expected_user_defaults() {
         "context_notes = true",
         "block_auto_generated = true",
         "lsp = true",
+        "edit_diagnostics = \"running\"",
+        "debug = true",
         "codemode = true",
         "eval = true",
         "checkpoint = true",
@@ -124,6 +126,8 @@ fn test_generated_default_config_has_expected_user_defaults() {
         "secrets_mode = \"off\"",
         "dual_confirm_classes",
         "[tools.load_mode]",
+        "[browser]",
+        "[sandbox]",
         "HORON_AGENT_JOBS_ARTIFACT_RETENTION",
         "HORON_AGENT_WORKSPACE_TRUST",
     ] {

@@ -220,7 +220,7 @@ fn anonymize(sessions: &[Exported], options: &Options) -> Result<Value> {
         .iter()
         .filter_map(|session| session.working_dir.clone())
         .collect();
-    needles.extend(dirs::home_dir().map(|home| home.display().to_string()));
+    needles.extend(horon_agent_platform::paths::home_dir().map(|home| home.display().to_string()));
     needles.retain(|needle| needle.len() > 1);
     needles.sort_by_key(|needle| std::cmp::Reverse(needle.len()));
     let scrub = Scrub { needles };

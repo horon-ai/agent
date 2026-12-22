@@ -15,6 +15,15 @@ pub enum StopRequest {
     Terminated,
 }
 
+/// What a confined process may change and reach, with everything it starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confinement {
+    /// The folders whose content it may change. Ones that do not exist are skipped.
+    pub writable: Vec<std::path::PathBuf>,
+    /// Whether it may open sockets that leave the machine. Unix sockets stay open.
+    pub network: bool,
+}
+
 /// A spawned child plus, where the operating system passes descriptors to a
 /// child, the read end of its readiness pipe.
 pub struct ReadyChild {
@@ -44,6 +53,7 @@ pub struct ProcessMemoryFacts {
     /// Bytes committed to the main thread's stack, where the platform reports
     /// it separately.
     pub main_stack_bytes: Option<u64>,
-    /// Open file descriptors, where the platform can count them cheaply.
+    /// Open file descriptors, where the platform can count them cheaply; on
+    /// Windows open handles, which stand for more than files.
     pub fd_count: Option<u64>,
 }

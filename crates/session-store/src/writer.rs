@@ -1,8 +1,12 @@
 //! Session-lifetime exclusive writer. Use WriterHandle outside blocking workers.
-use crate::blobs::{Disk, check_file, checked_file, io_error, log_file, new_file, verify_blob};
+use crate::blobs::{
+    Disk, check_file, checked_file, existing_log, existing_or_new_file, io_error, log_file, verify_blob,
+};
 use crate::recovery::{corrupt, quarantine};
 use crate::*;
 use std::fs::File;
+use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,9 +106,18 @@ impl BlockingWriter {
         id: SessionId,
         observation: (IoHook, ReadProbe),
     ) -> Result<Self, StoreError> {
+        Ok(Self::open_scanned(paths, id, observation)?.0)
+    }
+
+    /// Open the writer and hand back the log it had to read for that.
+    pub(crate) fn open_scanned(
+        paths: SessionPaths,
+        id: SessionId,
+        observation: (IoHook, ReadProbe),
+    ) -> Result<(Self, Option<Arc<ScanReport>>), StoreError> {
         let mut writer = Self::lock_for_exchange(paths, id, observation)?;
-        writer.reconcile()?;
-        Ok(writer)
+        let scanned = writer.reconcile()?;
+        Ok((writer, scanned))
     }
 
     /// Acquire the exclusive guard without reading or recovering the original log.
@@ -135,11 +148,7 @@ impl BlockingWriter {
         // flushed when this call creates it.
         disk.ensure_dir(&directory)?;
         let lock_path = directory.join(".writer.lock");
-        let lock = match new_file(&lock_path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => checked_file(&lock_path, true)?,
-            Err(error) => return Err(io_error(error)),
-        };
+        let lock = existing_or_new_file(&lock_path).map_err(io_error)?;
         lock_exclusive(&lock)?;
         // Wrapped as soon as it is ours, so an error below still releases the
         // session instead of leaving it to close alone.
@@ -164,12 +173,23 @@ impl BlockingWriter {
         Ok(writer)
     }
 
-    fn reconcile(&mut self) -> Result<(), StoreError> {
-        self.check_lock()?;
-        if self.state.unchanged(&self.paths, &self.id)? {
-            return Ok(());
+    /// Take the log as it is now, returning what was read when it had changed.
+    fn reconcile(&mut self) -> Result<Option<Arc<ScanReport>>, StoreError> {
+        // One check of the session directory covers the lock and the log.
+        let directory = self.paths.session_dir(&self.id)?;
+        check_file(&directory.join(".writer.lock"), &self.lock.0)?;
+        if self.log_unchanged(&directory.join("events.jsonl"))? && self.state.blobs_unchanged(&self.paths, &self.id)? {
+            return Ok(None);
         }
-        let report = crate::recovery::scan_observed(&self.paths, &self.id, &self.state.probe)?;
+        self.state.batch_log = None;
+        let report = match crate::resume_once::take(&self.paths, &self.id)? {
+            Some(report) => report,
+            None => Arc::new(crate::recovery::scan_observed(
+                &self.paths,
+                &self.id,
+                &self.state.probe,
+            )?),
+        };
         if let Some(error) = &report.damage {
             return Err(error.clone());
         }
@@ -180,7 +200,39 @@ impl BlockingWriter {
         self.state.replace(&report, (&self.paths, &self.id))?;
         self.state.source = crate::cache_io::Stamp::optional(&self.paths.events_log(&self.id)?)?;
         self.state.context = None;
-        Ok(())
+        Ok(Some(report))
+    }
+
+    /// Whether `log` is still as this writer left it.
+    ///
+    /// A batch keeps the handle that was opened to see that, and appends to it.
+    pub(crate) fn log_unchanged(&mut self, log: &Path) -> Result<bool, StoreError> {
+        let Some(source) = self.state.source.as_ref().filter(|_| self.state.batch) else {
+            return crate::cache_io::Stamp::holds(self.state.source.as_ref(), log);
+        };
+        match existing_log(log) {
+            Ok(file) => {
+                let unchanged = crate::cache_io::Stamp::of(&file.metadata()?) == *source;
+                self.state.batch_log = unchanged.then_some(file);
+                Ok(unchanged)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Look at the log for the batch that runs, and say which file it is.
+    ///
+    /// The batch's first append relies on this look, so whoever compares the
+    /// answer with the log it knows needs none of its own.
+    /// # Errors
+    /// Returns the error that append would: a lost lock or a damaged log.
+    pub fn look_at_log(&mut self) -> Result<Option<LogIdentity>, StoreError> {
+        if !self.state.batch_checked {
+            self.reconcile()?;
+            self.state.batch_looked = self.state.batch;
+        }
+        Ok(self.log_identity())
     }
 
     pub(crate) fn pending_id(&self) -> Option<&EventId> {
@@ -195,27 +247,18 @@ impl BlockingWriter {
     pub(crate) fn dirty(&mut self) -> Result<(), StoreError> {
         let directory = self.paths.root().join(".catalog.dirty");
         let path = directory.join(self.id.as_str());
-        // One unchanged marker covers every original in this
-        // batch. Recheck its identity and safety: publication may have removed it
-        // or a path change may have replaced it since the previous append. This
-        // check runs before the marker directory is touched, so a batch pays the
-        // directory work once instead of once per append.
-        if self.state.batch
-            && let Some(durable) = &self.state.batch_dirty
-            && crate::cache_io::Stamp::optional(&path)?.as_ref() == Some(durable)
+        // An unchanged marker covers every original until publication removes it.
+        // One look tells whether it is still there and still the same file, and
+        // comes before any work on its directory.
+        if let Some(marker) = &self.state.marker
+            && crate::cache_io::Stamp::holds(Some(marker), &path)?
         {
             return Ok(());
         }
         self.disk.ensure_dir(&directory)?;
         // Opened without following a link, so a replaced marker can never
         // redirect this write into another file.
-        match new_file(&path) {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                checked_file(&path, true)?;
-            }
-            Err(error) => return Err(error.into()),
-        }
+        let marker = existing_or_new_file(&path)?;
         // The marker is created before the originals it covers, and a failed
         // create still refuses the append. It is not flushed: it only tells a
         // reader to rebuild sooner, and every derived file is checked against
@@ -223,9 +266,7 @@ impl BlockingWriter {
         // entry costs one rebuild, never a stale cache. See
         // packages/docs-site/reference/protocol/session-store.mdx.
         self.disk.hit(IoPoint::DirtyCreated)?;
-        if self.state.batch {
-            self.state.batch_dirty = Some(crate::cache_io::Stamp::read(&path)?);
-        }
+        self.state.marker = Some(crate::cache_io::Stamp::of(&marker.metadata()?));
         Ok(())
     }
 
@@ -240,6 +281,7 @@ impl BlockingWriter {
         if event.session_id != self.id {
             return Err(corrupt("wrong session"));
         }
+        let mut reserved = None;
         if let Some((id, pending)) = &self.pending
             && *pending != line
         {
@@ -249,13 +291,24 @@ impl BlockingWriter {
                     Vec::new(),
                 ));
             }
-            return Err(StoreError::busy("retry the reserved event before submitting another"));
+            // A batch that failed partway is retried from its first event. The
+            // ones before the reserved event are in the log already, so they are
+            // acknowledged again and the reservation stays.
+            let committed = self
+                .state
+                .index
+                .find(&event.event_id)
+                .is_some_and(|row| row.has_hash(&event.content_hash));
+            if !committed {
+                return Err(StoreError::busy("retry the reserved event before submitting another"));
+            }
+            reserved = self.pending.take();
         }
         // Reserve exact canonical bytes before any commit I/O.
         self.pending = Some((event.event_id.clone(), line));
         let result = self.commit(sealed);
-        if result.is_ok() {
-            self.pending = None;
+        if result.is_ok() || reserved.is_some() {
+            self.pending = reserved;
         }
         result
     }
@@ -273,20 +326,60 @@ impl BlockingWriter {
     /// Returns the path or I/O error of the flush. The pending debt stays recorded,
     /// so a retry flushes the same bytes instead of acknowledging them.
     pub fn flush_pending_log(&mut self) -> Result<(), StoreError> {
-        if !self.state.pending_log_sync {
-            return Ok(());
+        if self.state.pending_log_sync {
+            let file = match self.state.batch_log.take() {
+                Some(file) => file,
+                // Opened writable because a platform flush may be `fdatasync`.
+                None => checked_file(&self.paths.events_log(&self.id)?, true)?,
+            };
+            let flushed = self.sync_log(&file);
+            if self.state.batch {
+                self.state.batch_log = Some(file);
+            }
+            flushed?;
         }
-        let path = self.paths.events_log(&self.id)?;
-        // Opened writable because a platform flush may be `fdatasync`.
-        let file = checked_file(&path, true)?;
-        self.disk.sync_file(&file, IoPoint::LogFileSync)?;
+        if self.state.directory_owed {
+            self.sync_log_directory()?;
+        }
+        Ok(())
+    }
+
+    /// Confirm the entry that names the log in the session directory.
+    fn sync_log_directory(&mut self) -> Result<(), StoreError> {
+        self.disk
+            .sync_dir(&self.paths.session_dir(&self.id)?, IoPoint::LogDirectorySync)?;
+        self.state.log_directory_durable = true;
+        self.state.directory_owed = false;
+        Ok(())
+    }
+
+    /// Flush the log and settle its pending debt.
+    ///
+    /// The first flush of a writer is the full one, because on Windows only
+    /// that call confirms the file's name; whoever created the file may have
+    /// crashed before confirming it.
+    fn sync_log(&mut self, file: &File) -> Result<(), StoreError> {
+        if self.state.log_file_durable {
+            self.disk.sync_appended(file, IoPoint::LogFileSync)?;
+        } else {
+            self.disk.sync_file(file, IoPoint::LogFileSync)?;
+            self.state.log_file_durable = true;
+        }
         self.state.pending_log_sync = false;
         Ok(())
     }
 
     fn commit(&mut self, sealed: &SealedEvent) -> Result<AppendOutcome, StoreError> {
         let event = sealed.envelope();
-        self.reconcile()?;
+        // Inside a batch every byte after the first check is this writer's own,
+        // written under the lock it still holds, so one check covers them all.
+        // The mark is down while an append runs: one that fails halfway makes
+        // the next one read the log again.
+        let looked = std::mem::take(&mut self.state.batch_looked);
+        if !std::mem::take(&mut self.state.batch_checked) && !looked {
+            self.state.batch_log = None;
+            self.reconcile()?;
+        }
         let existing = match self.state.check_event((&self.paths, &self.id), event) {
             Ok(existing) => existing,
             Err(error) => {
@@ -313,9 +406,21 @@ impl BlockingWriter {
                 }
             }
         }
-        let log_path = self.paths.events_log(&self.id)?;
-        let (mut file, created) = log_file(&log_path)?;
+        let (mut file, created, log_path) = match self.state.batch_log.take() {
+            // Its directory was checked when this batch opened it.
+            Some(file) => (
+                file,
+                false,
+                self.paths.root().join(self.id.as_str()).join("events.jsonl"),
+            ),
+            None => {
+                let path = self.paths.events_log(&self.id)?;
+                let (file, created) = log_file(&path)?;
+                (file, created, path)
+            }
+        };
         if created {
+            self.state.log_file_durable = false;
             self.disk.hit(IoPoint::LogCreated)?;
         }
         if !existing {
@@ -343,20 +448,30 @@ impl BlockingWriter {
         self.disk.hit(IoPoint::LogDataSync)?;
         if !self.state.batch {
             // Also on retries: a prior failed attempt may have created this file.
-            self.disk.sync_file(&file, IoPoint::LogFileSync)?;
-            self.state.pending_log_sync = false;
+            self.sync_log(&file)?;
         }
         // The directory entry only changes when the log is created; after that
         // the name is already durable and only the file's contents move.
-        if created || !self.state.log_directory_durable {
-            self.disk
-                .sync_dir(&self.paths.session_dir(&self.id)?, IoPoint::LogDirectorySync)?;
-            self.state.log_directory_durable = true;
+        if created {
+            self.state.log_directory_durable = false;
+        }
+        if !self.state.log_directory_durable && self.state.confirm_later {
+            self.state.directory_owed = true;
+        } else if !self.state.log_directory_durable {
+            self.sync_log_directory()?;
         } else {
             self.disk.hit(IoPoint::LogDirectorySync)?;
         }
         self.disk.hit(IoPoint::LogPublished)?;
-        self.finish_original(sealed);
+        if self.state.batch {
+            self.state.batch_log = Some(file);
+        } else {
+            // Closed before the log is stamped: Windows settles a file's times
+            // when its writer closes it.
+            drop(file);
+        }
+        let indexed = self.finish_original(sealed);
+        self.state.batch_checked = self.state.batch && indexed;
         Ok(if existing {
             AppendOutcome::AlreadyDurable
         } else {

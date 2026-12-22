@@ -99,7 +99,17 @@
     },
     {
       "package": "horon-agent",
+      "target": "run_output_schema_cli",
+      "min_passed": 5
+    },
+    {
+      "package": "horon-agent",
       "target": "run_approval_cli",
+      "min_passed": 1
+    },
+    {
+      "package": "horon-agent",
+      "target": "sandbox_cli",
       "min_passed": 1
     },
     {
@@ -372,7 +382,7 @@
     {
       "package": "horon-agent-session-store",
       "target": "cache_batches",
-      "min_passed": 1
+      "min_passed": 4
     },
     {
       "package": "horon-agent-session-store",
@@ -412,7 +422,7 @@
     {
       "package": "horon-agent-session-store",
       "target": "legacy_migration",
-      "min_passed": 4
+      "min_passed": 5
     },
     {
       "package": "horon-agent-session-store",
@@ -452,7 +462,7 @@
     {
       "package": "horon-agent-session-store",
       "target": "writer_failures",
-      "min_passed": 9
+      "min_passed": 10
     },
     {
       "package": "horon-agent-session-types",

@@ -31,6 +31,7 @@ use self::copy::CopyRequest;
 pub use self::action::Action;
 pub(crate) use self::blocks::skills_apply;
 use self::forks::ForkOrigin;
+pub(crate) use self::opening::Opening;
 pub(crate) use self::settings::PreviewChange;
 
 mod action;
@@ -46,6 +47,7 @@ mod jobs;
 mod keys;
 mod language;
 mod notes;
+mod opening;
 mod package;
 mod picker;
 mod pins;
@@ -265,6 +267,7 @@ pub struct App {
     /// Requests an event or an answer produced, sent on the loop's next pass
     /// in the order they were made.
     pub(crate) outbox: VecDeque<Action>,
+    first_connection: opening::FirstConnection,
     /// Latest session status string, e.g. `idle` or `generating`.
     pub session_status: Option<String>,
     /// Session the client is attached to, from the last event that named it.
@@ -353,6 +356,8 @@ pub struct App {
     /// The local draft suggestion: a ghost suffix offered from drafts already
     /// in memory, shown only for the exact text it was computed from.
     pub(crate) suggestions: Suggestions,
+    /// The Vim keys of the draft, off unless `editor.vim` turns them on.
+    pub(crate) vim: crate::vim::Vim,
     /// Whether `editor.suggestions` allows local draft suggestions.
     pub(crate) suggestions_enabled: bool,
     /// The slash commands in force, re-read when a command directory changes.
@@ -514,6 +519,7 @@ impl App {
             steer_serial: 0,
             turn_end: None,
             outbox: VecDeque::new(),
+            first_connection: opening::FirstConnection::default(),
             session_status: None,
             session_id: None,
             session_title: None,
@@ -548,6 +554,7 @@ impl App {
             pane: crate::selection::Geometry::default(),
             render_cache: crate::render_cache::RenderCache::default(),
             suggestions: Suggestions::new(),
+            vim: crate::vim::Vim::default(),
             suggestions_enabled: false,
             commands: Registry::default(),
             skills: Vec::new(),

@@ -301,7 +301,10 @@ pub(super) async fn handle_comm_status(
         }
     };
 
-    let _ = client_event_tx.send(ServerEvent::CommStatusResponse { id, snapshot });
+    let _ = client_event_tx.send(ServerEvent::CommStatusResponse {
+        id,
+        snapshot: Box::new(snapshot),
+    });
 }
 
 pub(super) async fn handle_comm_read_context(
@@ -382,7 +385,10 @@ pub(super) async fn handle_comm_plan_status(
         }
     };
 
-    let _ = client_event_tx.send(ServerEvent::CommPlanStatusResponse { id, summary });
+    let _ = client_event_tx.send(ServerEvent::CommPlanStatusResponse {
+        id,
+        summary: Box::new(summary),
+    });
 }
 
 pub(super) async fn handle_comm_resync_plan(id: u64, req_session_id: String, ctx: &CommResyncPlanContext<'_>) {

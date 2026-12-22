@@ -7,7 +7,7 @@ use super::{CHECKPOINT_TOOLS, IRC_TOOL};
 ///
 /// Every built-in tool this build has is reachable in the default profile: this
 /// constant plus [`CORE_DISCOVERABLE_TOOLS`] plus [`TOOLBOX_TOOL`](super::TOOLBOX_TOOL). Only
-/// mode-only and per-session tools stay out: `schedule`, `invalid`,
+/// mode-only and per-session tools stay out: `invalid`,
 /// `request_permission`, `submit_plan`, and the ambient cycle tools. `irc`,
 /// `checkpoint`, and `rewind` join through their own switches; a tool whose
 /// switch is off is never registered, and `[tools] enabled`/`disabled` and
@@ -47,7 +47,7 @@ pub const CORE_TOOLS: &[&str] = &[
 /// [`CORE_TOOLS`] and are listed in the session's system prompt instead of
 /// paying for their schemas in the cached prefix. Each one is still gated by the
 /// switch that registers it (`eval`, `redo`, `ast_tools`,
-/// `lsp`, `context_notes`, `checkpoint`, `codemode`, and the model roles
+/// `lsp`, `debug`, `browser`, `context_notes`, `checkpoint`, `codemode`, and the model roles
 /// `generate_image` needs), by `[tools] disabled`, and
 /// by `[tools.load_mode]`, so any of them can be removed without touching the
 /// others. `irc`, `checkpoint`, and `rewind` are absent on purpose: they join
@@ -58,9 +58,11 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "ast_edit",
     "ast_grep",
     "batch",
+    "browser",
     "codemode",
     "context_notes",
     "conversation_search",
+    "debug",
     "eval",
     "generate_image",
     "goal",
@@ -69,6 +71,7 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "memory",
     "new_context",
     "redo",
+    "schedule",
     "task",
     "wait",
 ];

@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Check and install what Horon needs | `horon setup` | Reports the interactive client, a model provider, git, Python 3.10+ and the Linux clipboard reader, then installs missing packages after one confirmation. `--check` (exit `1` when a required item is missing), `--json`, `--yes`, `--lsp` (language servers). See [install.md](install.md#after-installing-horon-setup) |
 | Terminal client | `horon` | Hands off to `horon-tui`; see [overview.md](overview.md) for the conditions |
-| One task, then exit | `horon run "<message>"` | Exits `1` on a guardrail stop, `length`, or an empty turn. Up to 6 follow-up turns continue unfinished todos (`HORON_AGENT_RUN_AUTO_POKE=0` disables). Supports `--thinking`, `--service-tier`, `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--advisor <on\|off>`, `--config <FILE>`, `--persona <selector>`, `--system-prompt` / `--append-system-prompt` / `--system-template`, `--approve-plan`, `--print-thoughts`, `--no-pty`, `--max-cost <USD>`, `--warn-cost <USD>` |
+| One task, then exit | `horon run "<message>"` | Exits `1` on a guardrail stop, `length`, or an empty turn. Up to 6 follow-up turns continue unfinished todos (`HORON_AGENT_RUN_AUTO_POKE=0` disables). Supports `--thinking`, `--service-tier`, `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--advisor <on\|off>`, `--config <FILE>`, `--persona <selector>`, `--system-prompt` / `--append-system-prompt` / `--system-template`, `--approve-plan`, `--print-thoughts`, `--no-pty`, `--max-cost <USD>`, `--warn-cost <USD>`, `--output-schema <SCHEMA\|@FILE>` |
 | Line prompt | `horon repl` | No full-screen client |
 | Daemon | `horon serve` | `--server-name <name>` gives it a stable identity |
 | Daemon control | `horon server start\|reload\|stop\|promote` | `reload` keeps live sessions; `stop` needs `--force` |
@@ -25,6 +25,7 @@
 | Set language and local time | `--language <code>`, `--timezone <IANA>` (alias `--tz`). Both default to `auto`. See [configuration.md](configuration.md) |
 | Choose tools | `--tool-profile <profile>`, `--tools <names>`, `--disabled-tools <names>`, `--disable-base-tools`, `--mcp-tools <auto\|eager\|deferred>` ([tools.md](tools.md)) |
 | Plan and track work | `--plan`, `--goal <text>`, `--goal-budget <tokens>`, `--prewalk <model\|role:name>`, `--no-prewalk` |
+| Switch main and subagent models together | `--model-preset <name>` (`run`, `repl`, interactive client; [providers.md](providers.md#model-presets)) |
 | Control context | `--no-context-files`, `--no-rules`, `--rules <patterns>`, `--no-skills`, `--skills <patterns>` |
 | Choose a workspace | `-C/--cwd <dir>`, `--remote-working-dir <dir>`, `--add-dir <path>`, `--trust-workspace` |
 | Separate or resume sessions | `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--show-profile`, `--resume [<id>]`, `--continue` (latest session) |

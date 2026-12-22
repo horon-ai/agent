@@ -205,6 +205,9 @@ pub(super) fn describe_config_reload(
     if previous.len != next.len {
         parts.push(format!("len={:?}->{:?}", previous.len, next.len));
     }
+    if previous.managed != next.managed {
+        parts.push("managed_changed=true".to_string());
+    }
     let env_changes = describe_env_changes(&previous.env, &next.env);
     if !env_changes.is_empty() {
         parts.push(format!("env=[{}]", env_changes.join(", ")));

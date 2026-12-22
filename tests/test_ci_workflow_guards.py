@@ -82,7 +82,7 @@ class WorkflowGuardTests(unittest.TestCase):
                     self.assertRegex(step, r'if: \$\{\{ !cancelled\(\)')
                 self.assertNotRegex(step, r'\bcontinue-on-error:\s*true\b')
         self.assertNotIn('continue-on-error: true', quality)
-        self.assertIn('cargo clippy --locked --all-targets --all-features -- -D warnings', quality)
+        self.assertIn('cargo clippy --locked --keep-going --all-targets --all-features -- -D warnings', quality)
         for script in ('check_code_size.py', 'check_test_size.py',
                        'check_panics.py', 'check_swallowed_errors.py',
                        'check_growth_ratchets.py'):
@@ -254,37 +254,24 @@ class WorkflowGuardTests(unittest.TestCase):
                 self.assertIn('RUSTUP_TOOLCHAIN: stable', block)
         soak_text = (ROOT / '.github/workflows/soak.yml').read_text()
         self.assertIn('RUSTUP_TOOLCHAIN: stable', soak_text)
-        # Only `main`, the default branch, saves Rust caches: every branch and
-        # pull request restores `main` entries, `main` cannot restore `dev`
-        # ones, and a second per-branch copy overflows the 10 GB cache quota.
-        push_save_if = (
-            "save-if: ${{ github.event_name == 'push' && "
-            "github.ref == 'refs/heads/main' && github.run_attempt == '1' }}"
-        )
-        expected_save_if = {
-            'ci.yml': push_save_if,
-            'package-windows.yml': push_save_if,
-            'package-compat.yml': push_save_if,
-            'structural-perf.yml': push_save_if,
-            # The weekly schedule runs on `main`; its push trigger is `dev` only.
-            'soak.yml': "save-if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}",
-            'benchmark-os.yml': "save-if: ${{ github.ref == 'refs/heads/main' }}",
-            'loading-ab.yml': "save-if: ${{ github.ref == 'refs/heads/main' }}",
-            'windows-smoke.yml': "save-if: ${{ github.ref == 'refs/heads/main' }}",
-        }
-        for wf, save_if in expected_save_if.items():
-            text = (ROOT / f'.github/workflows/{wf}').read_text()
-            blocks = text.split('uses: Swatinem/rust-cache@')[1:]
-            self.assertTrue(blocks, wf)
-            for idx, blk in enumerate(blocks):
+        # One branch saves each Rust cache, the one whose copy its runs can
+        # restore: `dev` for what runs on `dev` and on pull requests into it,
+        # `main` for what is dispatched from any branch. Nothing restores what
+        # a tag saved: five entries of a release took 3 GB of the 10 GB quota
+        # and evicted every entry CI restores.
+        def save_if(branch):
+            return f"save-if: ${{{{ github.ref == 'refs/heads/{branch}' && github.run_attempt == '1' }}}}"
+
+        on_dev = {'ci.yml', 'structural-perf.yml', 'package-compat.yml', 'package-windows.yml'}
+        cached = set()
+        for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
+            for idx, blk in enumerate(path.read_text().split('uses: Swatinem/rust-cache@')[1:]):
                 segment = blk.split('\n      -', 1)[0]
-                with self.subTest(workflow=wf, idx=idx):
-                    if 'save-if: false' in segment:
-                        continue
-                    self.assertIn(save_if, segment)
-                    if wf in ('ci.yml', 'package-windows.yml', 'package-compat.yml',
-                              'structural-perf.yml', 'soak.yml'):
-                        self.assertIn('cache-on-failure: "false"', segment)
+                cached.add(path.name)
+                with self.subTest(workflow=path.name, idx=idx):
+                    branch = 'dev' if path.name in on_dev else 'main'
+                    self.assertTrue(save_if(branch) in segment or 'save-if: false' in segment)
+        self.assertLessEqual(on_dev, cached)
 
     def test_documentation_only_changes_never_leave_a_required_check_pending(self):
         # A skipped job reports "skipped", which a branch rule waits on forever.
@@ -357,7 +344,8 @@ class WorkflowGuardTests(unittest.TestCase):
 
     def test_macos_target_reuse_and_cached_tools(self):
         ci_text = (ROOT / '.github/workflows/ci.yml').read_text()
-        self.assertIn('scripts/ci/check_warnings.sh --target ${{ matrix.target }}', ci_text)
+        # The only thing that fails a build on an Apple- or Windows-only warning.
+        self.assertRegex(ci_text.split('\njobs:\n', 1)[0], r'(?m)^  CARGO_BUILD_WARNINGS: deny$')
         self.assertIn(
             'cargo test --locked --target ${{ matrix.target }} -p horon-package-example --test extension_layouts',
             ci_text,

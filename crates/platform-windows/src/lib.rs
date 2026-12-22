@@ -32,7 +32,9 @@ use horon_agent_platform_api::{
     FileIds, FileStamp, PlatformAdapter, PlatformResources, ProcessMemoryFacts, ReadyChild, SleepAssertion, StdinState,
     StopRequest, SyncMode,
 };
-use rustls::ClientConfig;
+use rustls::client::danger::ServerCertVerifier;
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::CertificateDer;
 
 /// Windows implementation of [`PlatformAdapter`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -43,8 +45,38 @@ impl PlatformAdapter for Adapter {
     type Inhibitor = PowerGuard;
 
     fn sync_file(file: &File, _mode: SyncMode) -> io::Result<()> {
-        // `sync_all` is FlushFileBuffers; there is no cheaper durable call, so
-        // both modes match.
+        // `sync_all` is FlushFileBuffers, which also confirms a creation or a
+        // rename; no cheaper call does, so both modes match.
+        file.sync_all()
+    }
+
+    fn sync_appended(file: &File, _mode: SyncMode) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Wdk::Storage::FileSystem::NtFlushBuffersFileEx;
+        use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+        // Writes the data and the metadata needed to read it back, then
+        // empties the device's cache; it skips the file's timestamps and the
+        // rest of the volume's metadata.
+        const FLUSH_FLAGS_FILE_DATA_SYNC_ONLY: u32 = 4;
+        // SAFETY: the handle is open for the whole call, `status` is a valid
+        // out pointer of the type the call writes, and the two parameter
+        // arguments must be null and zero.
+        let result = unsafe {
+            let mut status: IO_STATUS_BLOCK = std::mem::zeroed();
+            NtFlushBuffersFileEx(
+                file.as_raw_handle(),
+                FLUSH_FLAGS_FILE_DATA_SYNC_ONLY,
+                std::ptr::null(),
+                0,
+                &mut status,
+            )
+        };
+        if result >= 0 {
+            return Ok(());
+        }
+        // Only NTFS takes the flag. Any other volume gets the full flush, which
+        // also reports the error when the write itself is what failed.
         file.sync_all()
     }
 
@@ -62,8 +94,11 @@ impl PlatformAdapter for Adapter {
         false
     }
 
-    fn tls_client_config() -> Arc<ClientConfig> {
-        tls::client_config()
+    fn server_verifier(
+        extra_roots: Vec<CertificateDer<'static>>,
+        provider: Arc<CryptoProvider>,
+    ) -> Result<Arc<dyn ServerCertVerifier>, rustls::Error> {
+        tls::server_verifier(extra_roots, provider)
     }
 
     fn is_process_running(pid: u32) -> bool {
@@ -333,14 +368,23 @@ impl PlatformAdapter for Adapter {
         resources::host_resources(disk_path)
     }
 
+    fn home_dir() -> Option<PathBuf> {
+        std::env::home_dir()
+    }
+
     fn user_config_home() -> Option<PathBuf> {
         // Roaming application data, or the same place under the profile when
         // the environment variable is missing.
-        std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| {
-            std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(|home| PathBuf::from(home).join("AppData/Roaming"))
-        })
+        std::env::var_os("APPDATA")
+            .filter(|folder| !folder.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| Self::home_dir().map(|home| home.join("AppData/Roaming")))
+    }
+
+    fn managed_config_dir() -> PathBuf {
+        // Anyone may create a folder in `ProgramData`, and `%ProgramFiles%` is
+        // the process's own to change.
+        fs::system_drive().join("Program Files").join("Horon")
     }
 
     fn system_locale() -> Option<String> {
@@ -452,13 +496,20 @@ impl PlatformAdapter for Adapter {
         cmd
     }
 
+    fn confine(_command: Command, _limits: &horon_agent_platform_api::Confinement) -> io::Result<Command> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Windows has no sandbox Horon can use",
+        ))
+    }
+
     fn process_working_dirs() -> Vec<PathBuf> {
         // No process table lists working directories without extra privileges.
         Vec::new()
     }
 
     fn process_memory_facts() -> ProcessMemoryFacts {
-        ProcessMemoryFacts::default()
+        process_usage::own_memory_facts()
     }
 
     fn process_tree_usage(roots: &[u32]) -> Vec<Option<horon_agent_platform_api::ProcessTreeUsage>> {
@@ -491,6 +542,35 @@ impl PlatformAdapter for Adapter {
         // defaults and no equivalent switch.
     }
 
+    fn release_free_heap() -> bool {
+        use windows_sys::Win32::System::Memory::{
+            GetProcessHeap, HeapCompact, HeapOptimizeResources, HeapSetInformation,
+        };
+        use windows_sys::Win32::System::SystemServices::{
+            HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
+        };
+
+        let request = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+            Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+            Flags: 0,
+        };
+        // SAFETY: a null heap means every heap of the process, and `request`
+        // outlives the call with the size that is passed. The second call takes
+        // the process heap's own lock; it exists as long as the process does.
+        unsafe {
+            // First empty the caches of small freed blocks, then decommit the
+            // larger blocks that this joins together.
+            HeapSetInformation(
+                std::ptr::null_mut(),
+                HeapOptimizeResources,
+                std::ptr::from_ref(&request).cast(),
+                std::mem::size_of_val(&request),
+            );
+            HeapCompact(GetProcessHeap(), 0);
+        }
+        true
+    }
+
     fn main_thread_stack_size() -> Option<usize> {
         // Windows executables default to a much smaller main-thread stack than
         // the Unix environments where most development happens. The CLI and
@@ -506,6 +586,10 @@ impl PlatformAdapter for Adapter {
         // daemon outlives its client. The package child's own job is created in
         // `package_child`, where the caller owns its lifetime.
         false
+    }
+
+    fn end_with_this_process(pid: u32) -> io::Result<Box<dyn Send + Sync>> {
+        Ok(Box::new(package_child::own_running(pid)?))
     }
 
     fn request_graceful_stop(pid: u32) -> io::Result<StopRequest> {
@@ -627,19 +711,6 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
-impl Adapter {
-    /// Build a client configuration that also trusts `extra_roots`.
-    ///
-    /// Production code takes the cached configuration from
-    /// [`PlatformAdapter::tls_client_config`]; this hook lets tests inject a
-    /// private CA and prove it is accepted beside the real trust set.
-    #[doc(hidden)]
-    pub fn client_config_with_extra_roots(
-        extra_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
-    ) -> Result<ClientConfig, rustls::Error> {
-        tls::build(extra_roots)
-    }
-}
 /// Inert sleep-prevention assertion: only macOS can keep the machine awake.
 pub struct PowerAssertion;
 
@@ -694,6 +765,15 @@ mod tests {
     fn sync_file_fast_then_reopen_reads_bytes() {
         let (_directory, path) = synced_file(b"durable fast mode\r\n", SyncMode::Fast);
         assert_eq!(read_back(&path), "durable fast mode\r\n");
+    }
+
+    #[test]
+    fn sync_appended_flushes_a_file_opened_for_append_only() {
+        let (_directory, path) = synced_file(b"first\r\n", SyncMode::Full);
+        let mut log = OpenOptions::new().append(true).open(&path).expect("open for append");
+        log.write_all(b"second\r\n").expect("append bytes");
+        Adapter::sync_appended(&log, SyncMode::Full).expect("flush the append");
+        assert_eq!(read_back(&path), "first\r\nsecond\r\n");
     }
 
     #[test]

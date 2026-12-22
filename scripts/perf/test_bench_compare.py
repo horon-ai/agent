@@ -4,7 +4,7 @@
 The expensive parts (spawning agents) are exercised by the smoke run, not here;
 these tests pin only the arithmetic and report shapes that silently rot:
 
-- "each additional session" is a least-squares slope, and it degrades to None
+- "each additional session" is a slope, and it degrades to None
   rather than inventing a number when only one session count was measured;
 - ratios treat horon as 1.0x and never divide by zero;
 - the JSON envelope always carries suite/schema/host/started_at/results/skipped;
@@ -56,6 +56,11 @@ class StatsTests(unittest.TestCase):
         # 40 MB at 1 session, 50 MB at 2, 60 MB at 3 -> exactly 10 MB/session.
         slope = bc.linear_slope([1, 2, 3], [40e6, 50e6, 60e6])
         self.assertAlmostEqual(slope, 10e6, delta=1)
+
+    def test_one_stray_point_does_not_decide_the_slope(self) -> None:
+        # OpenCode in run 51025922433: its garbage collector had not run at 5.
+        slope = bc.linear_slope([1, 5, 10, 40], [243.1e6, 445.7e6, 255.4e6, 267.9e6])
+        self.assertAlmostEqual(slope, 0.42e6, delta=0.01e6)
 
 
 class RatioTests(unittest.TestCase):
@@ -112,9 +117,9 @@ class SessionAggregateTests(unittest.TestCase):
         self.assertEqual(summary["skipped"], [])
 
     def test_session_counters_stay_null_with_a_skip_reason(self) -> None:
-        # A tool without `server:memory` must still report the RSS slopes; the
-        # thread and fd slopes are None with the reason beside them.
-        reason = "server:memory unavailable: unknown command"
+        # A tree the system does not answer for must still report the RSS slopes;
+        # the thread and fd slopes are None with the reason beside them.
+        reason = "the system did not report threads and open files"
         points = [
             {"sessions": 1, "idle_rss_bytes": 40e6, "counter_error": reason},
             {"sessions": 2, "idle_rss_bytes": 50e6, "counter_error": reason},
@@ -125,17 +130,6 @@ class SessionAggregateTests(unittest.TestCase):
         self.assertIsNone(summary["first_session_threads"])
         self.assertEqual(summary["skipped"], [reason])
         self.assertIsNotNone(summary["each_additional_idle_rss_bytes"])
-
-    def test_process_counters_come_from_the_server_memory_payload(self) -> None:
-        payload = {"process": {"thread_count": 17, "fd_count": 42, "rss_bytes": 1}}
-        counters, reason = bench.read_process_counters(lambda: payload)
-        self.assertEqual(counters, {"thread_count": 17, "fd_count": 42})
-        self.assertIsNone(reason)
-
-    def test_process_counters_name_the_missing_field(self) -> None:
-        counters, reason = bench.read_process_counters(lambda: {"process": {"rss_bytes": 1}})
-        self.assertEqual(counters, {})
-        self.assertIn("thread_count", reason or "")
 
     def test_live_process_counts_get_a_first_session_value_and_a_slope(self) -> None:
         # A process per session grows by one per session; a daemon that keeps its
@@ -360,6 +354,11 @@ class StraceTests(unittest.TestCase):
         summary = bench.summarize_oneshot(runs)
         self.assertEqual(summary["fsync_calls"], 42)
         self.assertEqual(summary["fsync_calls_runs"], [40, 44, 42])
+
+    def test_a_cold_first_run_does_not_set_the_memory_cell(self) -> None:
+        runs = [{"ms": 10.0, "sentinel_seen": True, "peak_rss_bytes": peak} for peak in (76e6, 55e6, 54e6)]
+        for summarize in (bench.summarize_oneshot, bench.summarize_scenario):
+            self.assertEqual(summarize(runs)["peak_rss_bytes"], 55e6)
 
     def test_summarize_oneshot_without_syscalls_stays_empty(self) -> None:
         summary = bench.summarize_oneshot([{"ms": 10.0, "fsync_calls": None}])
@@ -702,6 +701,35 @@ class ExtraHoronRowTests(unittest.TestCase):
             self.assertEqual(row["oneshot"]["ms"], 1.0)
             self.assertIsNotNone(row["sessions_memory"])
 
+    def test_only_sessions_that_share_a_process_are_measured_at_the_larger_count(self) -> None:
+        class FakeRunner:
+            def __init__(self, name: str, processes_per_session: int):
+                self.name = self.label = name
+                self.binary = f"/{name}"
+                self.extra = processes_per_session
+
+            def env_for_version(self, root: str) -> dict:
+                return {}
+
+            def sessions(self, mock, root, cwd, count, turns, timeout) -> dict:
+                sample = {"rss_bytes": 40_000_000 + count * 100_000, "process_count": 1 + self.extra * count}
+                return {"samples": [{"phase": "idle", **sample}, {"phase": "turn1", **sample}],
+                        "errors": [], "sessions_created": count, "counter_error": None}
+
+        class FakeMock:
+            def reset(self) -> None:
+                pass
+
+        with mock.patch.object(bench, "tool_version", lambda binary, env: "v1"), \
+                mock.patch.object(bench, "measure_version", lambda argv, env, runs: {"summary": {"median": 1.0}}), \
+                mock.patch.object(bench, "measure_install_size", lambda binary: (1, None)):
+            results = bench.measure_tools(
+                [FakeRunner("daemon", 0), FakeRunner("per_session", 1)],
+                FakeMock(), [1, 5, 10], 1, 1, 1, 30.0, scenarios=["sessions"], shared_sessions=40,
+            )
+        counts = [[point["sessions"] for point in row["sessions_memory"]["points"]] for row in results]
+        self.assertEqual(counts, [[1, 5, 10, 40], [1, 5, 10]])
+
 
 class ReportShapeTests(unittest.TestCase):
     def test_markdown_survives_a_failed_version_probe(self) -> None:
@@ -1025,7 +1053,7 @@ class ScenarioSummarizeTests(unittest.TestCase):
 
 class ScenarioSelectionTests(unittest.TestCase):
     def test_default_is_every_scenario(self) -> None:
-        every = ["oneshot", "oneshot_core", "sessions", "skill", "mcp"]
+        every = ["oneshot", "oneshot_core", "oneshot_unsaved", "sessions", "skill", "mcp", "tool_rounds", "resume"]
         args = bench.parse_args([])
         self.assertEqual(args.scenarios, every)
         self.assertEqual(bench.parse_scenarios(args.scenarios), every)
@@ -1099,6 +1127,50 @@ class ScenarioSelectionTests(unittest.TestCase):
         self.assertIsNone(both["sessions_memory"])
         self.assertEqual(both["skill"]["via"], "file-read")
         self.assertTrue(both["mcp"]["tool_round_trip"])
+
+    def test_a_run_leaves_no_folder_behind(self) -> None:
+        found: list[list[str]] = []
+
+        class FakeRunner:
+            name = "omp"
+            label = "omp"
+            binary = "/b"
+
+            def env_for_version(self, root: str) -> dict:
+                return {}
+
+            def mcp(self, mock, root, cwd, timeout) -> dict:
+                found.append(os.listdir(os.path.dirname(root)))
+                (Path(cwd) / "unpacked").write_bytes(b"x" * 1024)
+                if len(found) == 2:
+                    raise OSError("the disk is full")
+                return {"ms": 1.0, "peak_rss_bytes": 1, "tool_round_trip": True, "sentinel_seen": True}
+
+        saved = self._patched()
+        try:
+            result = bench.measure_tools(
+                [FakeRunner()], FakeMockServer(), [1], 1, 1, 3, 30.0, scenarios=["mcp"]
+            )[0]
+        finally:
+            bench.tool_version, bench.measure_version, bench.measure_install_size = saved
+        self.assertEqual([len(folders) for folders in found], [1, 1, 1])
+        self.assertIsNotNone(result["mcp"])
+
+    def test_one_agents_crash_keeps_the_rows_of_the_others(self) -> None:
+        def measured(group, *_args, **_options) -> list[dict]:
+            if group[0].name == "pi":
+                raise OSError("the disk is full")
+            return [{**bench._empty_result(runner), "version": "1.0"} for runner in group]
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(bench, "measure_tools", measured), \
+                mock.patch.object(bench, "resolve_bin", lambda name, *_rest: f"/bin/{name}"), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            path = os.path.join(folder, "compare.json")
+            bench.main(["--tools", "horon", "pi", "codex", "--json-out", path])
+            rows = {row["name"]: row for row in json.loads(Path(path).read_text(encoding="utf-8"))["results"]}
+        self.assertEqual((rows["horon"]["version"], rows["codex"]["version"]), ("1.0", "1.0"))
+        self.assertEqual(rows["pi"]["error"], "the disk is full")
 
     def test_an_unsupported_scenario_is_decided_once(self) -> None:
         calls: list[str] = []

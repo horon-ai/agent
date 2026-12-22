@@ -84,7 +84,7 @@ The `crates/platform` modules carry these boundaries.
 | `term` | Standard input state and terminal detection |
 | `watch` | File system change notifications |
 
-Adapters send logs to the `horon_agent_platform_api::log` sink. `horon-agent-logging` depends on the application foundation and the foundation depends on the adapters, so an adapter calling the logging crate directly would be a dependency cycle. Logging installs its own function as the sink when it initializes, so messages land in the same log file at the same level.
+Adapters send logs to the `horon_agent_platform_api::log` sink. `horon-agent-logging` depends on the application foundation and the foundation depends on the adapters, so an adapter calling the logging crate directly would be a dependency cycle. Logging installs its own function as the sink when it initializes, so messages land in the same log file at the same level. It installs its flush with it, which the platform crate calls before it replaces the process.
 
 ### Keep OS `cfg` inside the adapters
 
@@ -114,7 +114,7 @@ The roots an HTTPS client trusts are the union of the built-in webpki roots and 
 
 - ALPN is `h2`, then `http/1.1`.
 - The crypto provider is explicitly aws-lc-rs.
-- `horon_agent_platform::tls_client_config()` builds it once behind a `LazyLock` and returns the same `Arc`. Many clients still prepare the OS verifier once per process, and `tls_config_builds()` exposes that count.
+- `horon_agent_platform::tls_client_config()` builds it once behind a `LazyLock` and returns the same `Arc`. `tls_config_builds()` exposes how many were built. The trusted roots are not part of that build: a `DeferredVerifier` (`crates/platform-api/src/tls.rs`) loads them once per process, when the first server certificate has to be checked, so a process that talks only to a plain HTTP endpoint never pays for them. A provider profile with an `https://` base URL asks for them on a helper thread at startup (`prepare_tls_roots`), and a handshake that arrives before they are ready waits for that load. A load that fails refuses every handshake.
 - The failing build path uses only the webpki roots, a subset of the fixed union, so it never widens what is accepted.
 - Every reqwest declaration uses `rustls-tls-manual-roots` and each client is built with `.use_preconfigured_tls(tls_client_config().as_ref().clone())`. A client that bypasses the adapter fails HTTPS, so the TLS setup path cannot fork in two.
 - Tests use `tls_client_config_with_extra_roots` to check that a root the OS trusts and webpki does not still works. They never touch the real trust store.
@@ -128,7 +128,11 @@ Core, which is independent of the OS, decides what to confirm; the adapter choos
 | `Full` (default) | The strongest guarantee that survives power loss | `F_FULLFSYNC` (std `sync_all`), flushing the drive write cache too | `fdatasync` (std `sync_data`) | `FlushFileBuffers` (std `sync_all`) |
 | `Fast` | The cheapest flush that survives an OS crash | `fsync(2)` | No cheaper call, so the same as `Full` | No cheaper call, so the same as `Full` |
 
-Originals are confirmed with `sync_file` and `sync_dir`.
+Originals are confirmed with `sync_file` and `sync_dir`. The event log and the runtime journal confirm their first flush in a
+process with `sync_file` and every later append with `sync_appended`. The guarantee is the same. On Windows the second call is
+`NtFlushBuffersFileEx` with `FLUSH_FLAGS_FILE_DATA_SYNC_ONLY`: it writes the data and the metadata needed to read it back and
+empties the device cache, but leaves out the volume metadata that only a creation or a rename needs. A volume other than NTFS
+gets `FlushFileBuffers`. macOS and Linux use the same call for both.
 
 - Event log appends, origin markers (`event_origin.rs`), archives
 - The runtime journal (`durable_runtime/store.rs`) and durable input
@@ -143,7 +147,8 @@ reasoning and the pinning tests are in [`session-store.mdx`](/reference/protocol
 A batch commit issues one log flush. Appends inside `BlockingWriter::batched` write all original bytes and then defer the flush, and
 `flush_pending_log` at the end of the batch issues that single flush. Selection state such as `local-head.json` is written only after that
 flush succeeds. If the flush fails, `batched` returns an error and leaves no confirmed selection state, so resending the same event puts it
-in the log only once. Blob flushes are still per blob.
+in the log only once. Blob flushes are still per blob. `batched_ahead` leaves that flush to the caller, which owes `flush_pending_log`
+before anything outside the log relies on the records; [`session-store.mdx`](/reference/protocol/session-store) lists where a turn waits.
 
 Derivatives are written to a temporary file and only renamed. `cache_io::publish_derived` and `event_store::publish_local_derived` are that
 path and do not fsync.
@@ -158,12 +163,12 @@ device, inode, length, mtime, and ctime must match the original event log, and t
 `[storage] sync` selects the mode and `HORON_AGENT_STORAGE_SYNC` overrides it for one process. An unknown value falls back to `full` with a
 warning once per process. The default is `full`; do not change the Mac default to `fast`.
 
-#### Commit I/O belongs to a fixed-size writer pool
+#### Commit I/O belongs to a bounded writer pool
 
 Thread ownership for session-lifetime commit I/O lives in `crates/base/src/session/event_pool.rs`, and
-`crates/session-store` still exposes only the `BlockingWriter` blocking boundary. The pool creates
-`clamp(available_parallelism, 2, 4)` workers once per process and pins each session to one worker by its
-`registry_key` hash. `BlockingWriter` is `Send` but not `Sync`, so the worker's session map owns the value
+`crates/session-store` still exposes only the `BlockingWriter` blocking boundary. The pool has
+at most `clamp(available_parallelism, 2, 4)` workers, each started by its first session, and pins a session
+to one worker by its `registry_key` hash. `BlockingWriter` is `Send` but not `Sync`, so the worker's session map owns the value
 and `.writer.lock` is released when that entry disappears.
 
 The contract is the same as the earlier structure. One session's jobs run in submission order, `call()` waits

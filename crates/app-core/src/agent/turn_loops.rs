@@ -682,6 +682,7 @@ impl Agent {
             let mut tool_calls: Vec<ToolCall> = Vec::new();
             let mut current_tool: Option<String> = None;
             let mut streaming_tools: HashMap<String, (ToolCall, String)> = HashMap::new();
+            let mut call_ids = super::call_ids::CallIds::default();
             let mut generated_image_contexts: Vec<Vec<ContentBlock>> = Vec::new();
             let mut usage_input: Option<u64> = None;
             let mut usage_output: Option<u64> = None;
@@ -800,11 +801,7 @@ impl Agent {
                     }
                 };
 
-                let input_tool_id = match &event {
-                    StreamEvent::ToolInputDeltaFor { id, .. } | StreamEvent::ToolUseEndFor { id } => Some(id.clone()),
-                    StreamEvent::ToolInputDelta(_) | StreamEvent::ToolUseEnd => current_tool.clone(),
-                    _ => None,
-                };
+                let (event, input_tool_id) = call_ids.enter(event, current_tool.as_ref(), &self.session);
                 match event {
                     StreamEvent::ThinkingStart => {
                         // Track start but don't print - wait for ThinkingDone
@@ -1395,7 +1392,7 @@ impl Agent {
                 });
                 let message_id = self.add_message_ext(Role::Assistant, content_blocks, None, token_usage);
                 self.push_embedding_snapshot_if_semantic(&text_content);
-                self.save_final_answer()?;
+                self.save_before_calls(&tool_calls)?;
                 self.record_model_turn_usage(&usage_turn_id);
                 Some(message_id)
             } else {
@@ -1479,7 +1476,7 @@ impl Agent {
                 if self.maybe_continue_incomplete_response(stop_reason.as_deref())? {
                     continue;
                 }
-                if self.maybe_continue_goal()? {
+                if self.goes_on_with_edit_errors(&mut in_flight).await || self.maybe_continue_run()? {
                     continue;
                 }
                 // Surface silent guardrail/refusal stops instead of returning
@@ -2082,9 +2079,9 @@ impl Agent {
             }
 
             if tool_results_dirty {
-                self.save_session()?;
+                self.save_session_ahead()?;
             }
-            if self.finalize_a2ui_round()? {
+            if self.round_ends_turn()? {
                 break;
             }
 

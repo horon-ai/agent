@@ -116,6 +116,7 @@ impl ScheduledQueue {
 
     /// Remove and return ready items targeted at a specific direct-delivery session,
     /// leaving ambient-targeted queue items intact for the ambient agent to process.
+    /// One that repeats stays in the queue as it is due next.
     pub fn take_ready_direct_items(&mut self) -> Vec<ScheduledItem> {
         let now = Timestamp::now();
         let mut ready_direct = Vec::new();
@@ -125,6 +126,7 @@ impl ScheduledQueue {
             let is_ready = item.scheduled_for <= now;
             let is_direct_target = item.target.is_direct_delivery();
             if is_ready && is_direct_target {
+                remaining.extend(item.after_delivery(now));
                 ready_direct.push(item);
             } else {
                 remaining.push(item);

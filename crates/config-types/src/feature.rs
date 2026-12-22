@@ -74,6 +74,11 @@ pub struct FeatureConfig {
     /// read. `HORON_AGENT_PRICING_REFRESH=1` enables it and
     /// `HORON_AGENT_PRICING_REFRESH=0` forces it off regardless of this value.
     pub pricing_refresh: bool,
+    /// Send OpenTelemetry traces, metrics and events of turns, model calls and
+    /// tool calls to the collector the standard `OTEL_EXPORTER_OTLP_*` variables
+    /// name. They carry names, durations, token counts, cost and outcomes, never
+    /// content. Off by default; `HORON_AGENT_OTEL` overrides it for one process.
+    pub otel: bool,
 }
 
 impl Default for FeatureConfig {
@@ -96,6 +101,7 @@ impl Default for FeatureConfig {
             stream_rules: false,
             repeat_guard: false,
             pricing_refresh: false,
+            otel: false,
             effort_keywords: true,
         }
     }

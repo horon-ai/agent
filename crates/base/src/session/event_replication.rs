@@ -77,7 +77,7 @@ impl Session {
             !self.has_unsaved_event_changes()?,
             store::StoreError::busy("save local changes before importing")
         );
-        super::event_origin::validate_legacy_source(&paths, &id)?;
+        super::event_origin::validate_sources(&paths, &id)?;
         if !self.persist_state.snapshot_exists {
             self.restore_local_runtime(&paths, &id)?;
             self.event_state.head = event_store::selected(&paths, &id)?;
@@ -109,7 +109,7 @@ impl Session {
             if changed || operation.retry_required {
                 operation.advance()?;
             }
-            self.event_state.blocked = Some(store::StoreError::busy("replica refresh required"));
+            self.event_state.blocked = Some(Box::new(store::StoreError::busy("replica refresh required")));
             let refresh = (|| -> Result<()> {
                 after?;
                 let graph = event_store::graph(&paths, &id)?;
@@ -129,7 +129,8 @@ impl Session {
                 restored.event_state.writer = Some(Arc::clone(&writer));
                 restored.event_state.explicit_head = explicit;
                 if operation.retry_required {
-                    restored.event_state.blocked = Some(store::StoreError::busy("retry the original import page"));
+                    restored.event_state.blocked =
+                        Some(Box::new(store::StoreError::busy("retry the original import page")));
                 }
                 *self = restored;
                 Ok(())
@@ -158,12 +159,12 @@ impl Session {
                                 .map(|id| id.as_str().to_owned())
                                 .collect(),
                         };
-                        self.event_state.blocked = Some(refresh_error.clone());
+                        self.event_state.blocked = Some(Box::new(refresh_error.clone()));
                         return Err(refresh_error.into());
                     }
                     Err(import_error) => {
                         refresh_error.details = import_error.details.clone();
-                        self.event_state.blocked = Some(refresh_error);
+                        self.event_state.blocked = Some(Box::new(refresh_error));
                     }
                 }
             }
@@ -289,7 +290,7 @@ impl Session {
         self.event_state.pending_base_len =
             usize::try_from(std::fs::metadata(paths.events_log(&job.session_id)?)?.len())?;
         self.event_state.pending = vec![event];
-        self.flush_events(&paths, &job.session_id)?;
+        self.flush_events(&paths, &job.session_id, super::event_commit::Pace::Confirmed)?;
         self.compaction = Some(stored);
         self.event_state.auxiliary = serde_json::json!({"compaction": self.compaction});
         self.event_state.auxiliary_digest = Some(store::sha256_hex(

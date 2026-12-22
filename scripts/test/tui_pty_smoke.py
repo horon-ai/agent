@@ -1947,9 +1947,14 @@ def _happy_path(launch: Launch, case_root: str, base_url: str) -> str:
                     raise Failure(f"continue did not print a session ID\n{resumed.transcript}")
                 attached = r"phase=resume_(?:restored|live_attach)_done"
                 receipt = rf"{attached} .*target_session_id={re.escape(selected[1])}(?:\s|$)"
-                current_log = daemon_log_tail(home, limit=2000)
-                if len(re.findall(receipt, current_log)) <= len(re.findall(receipt, previous_log)):
-                    raise Failure(f"continue did not restore session {selected[1]}\n{resumed.transcript}")
+                # The daemon writes its log beside the work, so the line follows the
+                # screen by a moment.
+                restored = len(re.findall(receipt, previous_log))
+                deadline = time.monotonic() + STEP_TIMEOUT
+                while len(re.findall(receipt, daemon_log_tail(home, limit=2000))) <= restored:
+                    if time.monotonic() >= deadline:
+                        raise Failure(f"continue did not restore session {selected[1]}\n{resumed.transcript}")
+                    time.sleep(0.05)
                 resumed.send("/quit\r")
                 if resumed.wait(STEP_TIMEOUT) != 0:
                     raise Failure(f"continue launch did not exit cleanly\n{resumed.transcript}")

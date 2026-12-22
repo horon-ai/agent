@@ -36,7 +36,9 @@ pub(crate) fn bind_task_parent(
         .write()
         .unwrap_or_else(|error| error.into_inner());
     if let Some(policy) = policies.get_mut(&session.id) {
-        Arc::make_mut(policy).task_parent = session.parent_id.is_none().then(|| Parent {
+        let policy = Arc::make_mut(policy);
+        policy.model_preset.clone_from(&session.model_preset);
+        policy.task_parent = session.parent_id.is_none().then(|| Parent {
             provider: Arc::downgrade(provider),
             persistent,
             model: session.subagent_model.clone(),
@@ -44,6 +46,11 @@ pub(crate) fn bind_task_parent(
             soft_interrupts: soft_interrupts.clone(),
         });
     }
+}
+
+/// The model preset the live session `session_id` is using.
+pub(crate) fn session_model_preset(session_id: &str) -> Option<String> {
+    session_tool_policy_shared(session_id).and_then(|policy| policy.model_preset.clone())
 }
 
 #[derive(Deserialize)]
@@ -87,6 +94,8 @@ const CHILD_TOOLS: &[&str] = &[
     "apply_patch",
     "ast_edit",
     "bash",
+    "debug",
+    "browser",
     "undo",
     "redo",
     "context_notes",
@@ -113,6 +122,7 @@ impl Assignment {
         ctx: &ToolContext,
         permitted: &[&str],
         session_model: Option<&str>,
+        preset: Option<&str>,
     ) -> Result<Prepared> {
         ensure!(!self.task.trim().is_empty(), "Task {} is empty", index + 1);
         let agent = self.agent.as_deref().map(str::trim).unwrap_or(agent_defs::TASK_ALIAS);
@@ -142,6 +152,9 @@ impl Assignment {
         }
         let config = crate::config::config();
         let selection = select(&Layers {
+            preset: preset
+                .and_then(|name| config.model_presets.get(name))
+                .map_or([None, None], |preset| preset.subagent_layers(&role.name)),
             setting: config.subagents.get(&role.name),
             definition_model: role.model.as_deref(),
             definition_effort: role.effort.as_deref(),
@@ -267,7 +280,10 @@ impl Tool for TaskTool {
             .tasks
             .into_iter()
             .enumerate()
-            .map(|(index, task)| task.prepare(index, &ctx, &permitted, parent.model.as_deref()))
+            .map(|(index, task)| {
+                let preset = policy.model_preset.as_deref();
+                task.prepare(index, &ctx, &permitted, parent.model.as_deref(), preset)
+            })
             .collect::<Result<Vec<_>>>()?;
         let approval = super::run_approval::stricter(
             &ctx.session_id,

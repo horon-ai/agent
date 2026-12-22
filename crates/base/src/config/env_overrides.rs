@@ -1,7 +1,8 @@
 use super::*;
 
 impl Config {
-    /// Apply environment variable overrides
+    /// Apply environment variable overrides, and then what an administrator
+    /// fixed, which nothing overrides.
     #[expect(
         clippy::collapsible_if,
         reason = "Environment override parsing is intentionally explicit and grouped by config area"
@@ -70,6 +71,19 @@ impl Config {
             && let Some(parsed) = parse_env_bool(&v)
         {
             self.tools.tool_result_aging = parsed;
+        }
+        if let Ok(v) = std::env::var("HORON_AGENT_OTEL")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.features.otel = parsed;
+        }
+        if let Ok(v) = std::env::var("HORON_AGENT_SANDBOX")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.sandbox.enabled = parsed;
+        }
+        if let Ok(v) = std::env::var("HORON_AGENT_BROWSER") {
+            self.browser.path = v;
         }
         if let Ok(v) = std::env::var("HORON_AGENT_IRC")
             && let Some(parsed) = parse_env_bool(&v)
@@ -212,6 +226,10 @@ impl Config {
         }
 
         // Agents (spawned helper sessions)
+        if let Ok(v) = std::env::var("HORON_AGENT_MODEL_PRESET") {
+            let trimmed = v.trim();
+            self.agents.model_preset = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        }
         if let Ok(v) = std::env::var("HORON_AGENT_SWARM_MODEL") {
             let trimmed = v.trim();
             self.agents.swarm_model = if trimmed.is_empty() {
@@ -911,6 +929,8 @@ impl Config {
         {
             self.hindsight.mental_model_auto_seed = parsed;
         }
+
+        super::config_file::managed::enforce(self);
     }
 }
 

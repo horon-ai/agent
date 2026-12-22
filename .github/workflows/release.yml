@@ -18,6 +18,11 @@ env:
   CARGO_INCREMENTAL: "0"
   # Optimize published binaries fully without changing local/selfdev profiles.
   CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
+  # One link over all crates leaves fewer pages of code to load, so every process
+  # needs less memory. Thin LTO saved half as much. benchmark-os.yml measures the
+  # same build.
+  CARGO_PROFILE_RELEASE_LTO: "fat"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
   # rust-toolchain.toml pins the compiler for commands run inside the checkout.
   # The matrix targets are installed into `stable` by dtolnay/rust-toolchain, so
   # the build must use that same toolchain or `--target` fails with a missing
@@ -311,11 +316,6 @@ jobs:
         continue-on-error: true
         id: sccache
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-          cache-all-crates: "true"
-
       - name: Install mold linker (Linux)
         if: runner.os == 'Linux' && matrix.compat_container != true
         run: |
@@ -398,11 +398,12 @@ jobs:
             # horon-agent toggle per update and reset the menu bar item's placement.
             # Re-sign ad-hoc with a stable identifier. The TUI is the
             # process the CLI execs, so it gets the same stable-identifier
-            # treatment under its own identifier.
+            # treatment under its own identifier. `grep -q` would leave at the
+            # match while codesign still writes, and pipefail fails the step then.
             codesign --force --sign - --identifier com.horon-agent.cli dist/${{ matrix.artifact }}
-            codesign -dv dist/${{ matrix.artifact }} 2>&1 | grep -qx 'Identifier=com.horon-agent.cli'
+            codesign -dv dist/${{ matrix.artifact }} 2>&1 | grep -x 'Identifier=com.horon-agent.cli' >/dev/null
             codesign --force --sign - --identifier com.horon-tui.cli dist/${{ matrix.tui_artifact }}
-            codesign -dv dist/${{ matrix.tui_artifact }} 2>&1 | grep -qx 'Identifier=com.horon-tui.cli'
+            codesign -dv dist/${{ matrix.tui_artifact }} 2>&1 | grep -x 'Identifier=com.horon-tui.cli' >/dev/null
           fi
           ( cd dist && cp ../LICENSE LICENSE && tar czf ${{ matrix.artifact }}.tar.gz ${{ matrix.artifact }} LICENSE )
           ( cd dist && tar czf ${{ matrix.tui_artifact }}.tar.gz ${{ matrix.tui_artifact }} LICENSE )
@@ -470,11 +471,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: x86_64-pc-windows-msvc
-          cache-all-crates: "true"
 
       - name: Install pinned justrust
         shell: bash
@@ -588,11 +584,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-pc-windows-msvc
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: aarch64-pc-windows-msvc
-          cache-all-crates: "true"
 
       - name: Build release binary
         shell: pwsh
@@ -950,6 +941,7 @@ jobs:
 
             export CARGO_TERM_COLOR=always
             # The VM does not inherit the runner's workflow environment.
+            # LTO is left out: its link was never tried in this VM's memory.
             export CARGO_PROFILE_RELEASE_OPT_LEVEL="${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}"
             export CARGO_PROFILE_RELEASE_DEBUG=0
             export CARGO_INCREMENTAL=0
@@ -1092,7 +1084,7 @@ jobs:
             exit 1
           fi
           for archive in "${archives[@]}"; do
-            if ! tar tzf "$archive" | sed 's#^\./##' | grep -qx LICENSE; then
+            if ! tar tzf "$archive" | sed 's#^\./##' | grep -x LICENSE >/dev/null; then
               echo "Release archive has no top-level LICENSE: $archive" >&2
               exit 1
             fi

@@ -1,6 +1,8 @@
+use super::event_actor::Writer;
 use anyhow::{Context, Result, ensure};
 use horon_agent_session_store as store;
 use std::io::Write;
+use std::sync::atomic::Ordering;
 
 pub(super) fn origin(paths: &store::SessionPaths) -> Result<store::OriginId> {
     let path = paths.root().join(".origin-id");
@@ -26,7 +28,19 @@ pub(super) fn origin(paths: &store::SessionPaths) -> Result<store::OriginId> {
     }
 }
 
-pub(super) fn validate_legacy_source(paths: &store::SessionPaths, id: &store::SessionId) -> Result<()> {
+/// [`validate_sources`] for a save through `writer`, which looks for a
+/// receipt once: only a session's writer puts one into its folder.
+pub(super) fn validate_for_save(writer: &Writer, paths: &store::SessionPaths, id: &store::SessionId) -> Result<()> {
+    if writer.has_no_receipt.load(Ordering::Relaxed) {
+        store::legacy::require_no_snapshot(paths, id)?;
+    } else if !validate_sources(paths, id)? {
+        writer.has_no_receipt.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+/// Check the files a migrated session came from, and answer whether it is one.
+pub(super) fn validate_sources(paths: &store::SessionPaths, id: &store::SessionId) -> Result<bool> {
     let home = paths.root().parent().context("legacy home missing")?;
     let sources = match store::legacy::runtime_sources(paths, id, store::ReadProbe::default()) {
         Err(error) if error.code == store::StoreErrorCode::MigrationIncomplete => {
@@ -36,7 +50,7 @@ pub(super) fn validate_legacy_source(paths: &store::SessionPaths, id: &store::Se
         result => result?,
     };
     let Some(receipt) = sources else {
-        return Ok(());
+        return Ok(false);
     };
     for (relative, expected) in &receipt.source_files {
         ensure!(
@@ -89,5 +103,5 @@ pub(super) fn validate_legacy_source(paths: &store::SessionPaths, id: &store::Se
             "SourceConflict: legacy source bundle gained {relative}"
         );
     }
-    Ok(())
+    Ok(true)
 }

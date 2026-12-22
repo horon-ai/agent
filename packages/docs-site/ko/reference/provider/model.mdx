@@ -41,7 +41,9 @@ effort는 방식마다 다르게 실린다. `openai-compatible`은 `reasoning_ef
 
 ### 도구 파라미터 스키마
 
-도구의 `parameters`는 선택한 요청 형식의 JSON Schema 규격에 맞춰 보낸다. 지원하지 않는 키워드는 `schema_keyword_dropped`로 기록한다. OpenAI의 두 형식은 루트에 객체 하나를 요구한다. 루트 `anyOf`나 `oneOf`의 객체 대안은 속성을 모으고 모든 객체 대안에 공통인 필수 항목을 올려 객체 하나로 보낸다. 루트에 이미 선언한 속성은 그 선언을 유지한다. 대안에만 선언한 속성의 규칙이 서로 다르면 속성 안의 `anyOf`에 모은다. 요청은 `strict: false`로 보내고 제거한 루트 결합 규칙을 기록한다. `swarm`의 `spawn`에 필요한 `label`처럼 동작별 필수 항목은 실행할 때 도구가 검사한다.
+도구의 `parameters`는 선택한 요청 형식의 JSON Schema 규격에 맞춰 보낸다. 지원하지 않는 키워드는 `schema_keyword_dropped`로 기록한다. OpenAI의 두 형식은 루트에 객체 하나를 요구한다. 루트 `anyOf`나 `oneOf`의 객체 대안은 속성을 모으고 모든 객체 대안에 공통인 필수 항목을 올려 객체 하나로 보낸다. 루트에 이미 선언한 속성은 그 선언을 유지한다. 대안에만 선언한 속성의 규칙이 서로 다르면 속성 안의 `anyOf`에 모은다. 요청은 제거한 루트 결합 규칙을 기록한다. `swarm`의 `spawn`에 필요한 `label`처럼 동작별 필수 항목은 실행할 때 도구가 검사한다.
+
+모든 도구는 엄격 모드 없이 보낸다. Responses에는 `strict: false`를 넣고 Chat Completions에는 `strict` 키를 넣지 않는다. 엄격 모드는 선택 인수를 모두 null이 될 수 있는 필수 인수로 바꾸므로, 모델이 쓰지 않는 인수까지 호출마다 적게 된다. `wait` 하나에만 그런 인수가 20개 있다. 지금은 선택 인수를 생략할 수 있고, 도구를 실행하기 전에 레지스트리가 인수를 검사하고 고친다(`crates/app-core/src/tool/arg_repair.rs`). 지역 `$ref`는 펼쳐서 보낸다.
 
 ```toml
 # Chat Completions, 기본값
@@ -135,16 +137,41 @@ input = ["text", "image"]
 
 ## 세션 모델 프리셋
 
-`config.toml`에 이름을 붙인 프리셋을 넣는다. `/modelpreset preview focus`로 확인하고 `/modelpreset apply focus`로 현재 세션에 적용한다.
+프리셋은 함께 바꿀 모델 선택을 이름 하나로 묶는다. 주 모델과 추론 강도, 세션 작업 대상, 하위 에이전트별 모델과 추론 강도를 담는다. `config.toml`에 넣고 `/modelpreset preview focus`로 확인한 뒤 `/modelpreset apply focus`로 현재 세션을 바꾼다.
 
 ```toml
 [model_presets.focus]
 model = "daily-model"
 effort = "high"
 roles = { swarm = "worker-model", review = "daily-model" }
+
+[model_presets.focus.subagents.all]
+effort = "low"
+
+[model_presets.focus.subagents.plan]
+model = "big-model"
+effort = "xhigh"
 ```
 
 모든 항목은 생략할 수 있다. `roles`에는 세션 대상 `swarm`, `review`, `judge`, `memory`, `ambient`를 지정한다. 값에 `inherit`를 쓰면 상속을 지원하는 작업이 세션 모델을 쓴다. 모델은 현재 공급자 프로파일에서 쓸 수 있어야 하고 추론 강도는 적용할 세션 모델이 지원해야 한다. 잘못된 프리셋을 적용하면 기존 설정을 유지한다.
+
+`subagents.<name>`은 `[subagents.<name>]`과 같은 `model`, `effort` 값(모델 ID, `role:<name>`, `inherit`와 추론 강도 단계, `inherit`)을 받고, `all`은 자기 항목이 없는 모든 하위 에이전트에 적용한다. 프리셋 값은 `[subagents.<name>]`, 정의, `/subagent_model`, `[agents] task_model`/`task_effort`보다 우선하고, 프리셋에 없는 값은 [평소 순서](/ko/reference/runtime/swarm-task-graph)를 따른다. 항목은 `task` 하위 에이전트와 에이전트 이름을 준 `swarm` spawn에 적용하며 spawn에 직접 준 인자가 여전히 우선한다. 정의가 없는 이름은 알려 주고 무시한다.
+
+세션에는 프리셋 이름을 저장한다. 하위 에이전트 항목은 하위 에이전트를 시작할 때 읽으므로 고친 내용은 다음 spawn부터 반영하고, 주 모델, 추론 강도, 작업 대상은 다시 적용할 때만 바뀐다. 다른 프리셋을 적용하면 이전 프리셋이 정한 작업 대상을 바꾼다.
+
+| 명령 | 동작 |
+| --- | --- |
+| `/modelpreset [list]` | 프리셋을 나열하고 사용 중인 것과 기본값을 표시한다 |
+| `/modelpreset preview <name>` | 프리셋을 보여 주고 세션에 맞는지 검사한다 |
+| `/modelpreset apply <name>` | 세션을 그 프리셋으로 바꾼다 |
+| `/modelpreset off` | 프리셋 사용을 멈춘다. 주 모델과 추론 강도는 그대로다 |
+| `/modelpreset save <name>` | 세션의 모델, 추론 강도, 작업 대상, 하위 에이전트 설정을 저장하며 같은 이름의 프리셋을 바꾼다 |
+| `/modelpreset delete <name>` | 프리셋과 그것을 가리키는 기본값을 지운다 |
+| `/modelpreset default <name\|off>` | 새 세션이 시작할 프리셋을 정하거나 해제한다 |
+
+`save`, `delete`, `default`는 `config.toml`을 주석 없이 다시 쓴다.
+
+프리셋으로 시작하려면 새 최상위 세션 전부에는 `[agents] model_preset = "focus"`(또는 `HORON_AGENT_MODEL_PRESET`)를 두고, 한 번은 `run`, `repl`, 대화형 클라이언트에 `--model-preset focus`를 준다. 재개한 세션은 `--model-preset`으로 다른 것을 지정하지 않으면 원래 프리셋을 유지한다. 실행에 지정한 모델(`--model`, `--role default=`)은 기본 프리셋의 모델과 `run`, `repl`의 `--model-preset`보다 우선하고, `run --thinking`은 프리셋의 추론 강도보다 우선한다. 활성 프로파일에 맞지 않는 기본 프리셋은 로그에 경고를 남기고 건너뛰며 `--model-preset`은 실패한다. 모델 ID는 공급자 프로파일마다 달라서 내장 프리셋은 없다.
 
 ## 모델 역할
 
@@ -412,7 +439,10 @@ horon provider current --json
   이를 "한 번도 쓰지 않음"으로 표시하면 안 된다.
 
 원장은 `HORON_HOME`(보통 `~/.horon`) 아래 `model-usage-v1.sqlite3`에
-저장된다. SQLite가 동시 쓰기를 직렬화한다. 기본 키는 영구 세션/입력 턴 ID와 라우트
+저장된다. 작업 스레드가 턴 옆에서 응답을 서빙한 라우트를 찾아 행을 쓰므로 기록이 요청이나 도구를 늦추지 않고, 닫히는
+세션은 마지막 행이 쓰일 때까지 기다린다. SQLite 로그가 512 KB에 이르면 데이터베이스에
+합치고 비우며, 이때 여러 행을 한꺼번에 디스크에 확정한다. 정전이 나면 이 통계의 가장 최근 행을 잃을 수 있지만 메시지는
+잃지 않으며, 원장은 읽을 수 있는 상태로 남는다. SQLite가 동시 쓰기를 직렬화한다. 기본 키는 영구 세션/입력 턴 ID와 라우트
 정체성을 합치므로 도구 이어하기가 반복되어도 count가 늘지 않는다. 읽기는 원장을
 만들거나 바꾸지 않는다. 런타임 기록은 스트리밍 경로와 블로킹 경로가 함께 쓰며,
 데스크톱, CLI, swarm 에이전트가 여기에 해당한다. 디버그 세션과 숨은 보조 모델

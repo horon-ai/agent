@@ -139,10 +139,13 @@ image = "my-image-model"
 | --- | --- | --- |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | `[acp] profile` | `standard` | `extended`, `full` |
-| `[tools] redo`, `ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`, `checkpoint`, `eval`, `generate_image` | `true` (`eval` needs Python 3.10+ on `PATH`; `generate_image` registers only when `roles.image` is set) | `false` removes the tool |
+| `[tools] redo`, `ast_tools`, `lsp`, `debug`, `context_notes`, `managed_skills`, `codemode`, `checkpoint`, `eval`, `generate_image` | `true` (`eval` needs Python 3.10+ on `PATH`; `generate_image` registers only when `roles.image` is set) | `false` removes the tool |
+| `[browser] enabled`, `path` | `true`, empty | `false` removes the `browser` tool; `path` or `HORON_AGENT_BROWSER` names the program instead of the one it finds |
 | `[tools] edit_mode` | `hashline` | `replace`; `HORON_AGENT_EDIT_MODE` overrides it for one process |
 | `[tools] ask_policy` | `recommended` | `error` |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
+| `[tools] edit_diagnostics` | `running` | `start`, `off` |
+| `[sandbox] enabled`, `network`, `writable` | `false`, `true`, `[]` | `enabled = true` confines commands and file tools to the workspace; `HORON_AGENT_SANDBOX` ([reference](/reference/safety/security#sandbox-for-commands)) |
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC` overrides it per process |
 | `[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency` | `100`, `65536`, `300`, `16` | any value >= 1 |
 | `[memory] backend` | `off` in a fresh home (`wiki` on an existing wiki home) | `wiki`, `sharpshooter`, `mnemopi`, `local`, `hindsight`; `[memory] protocol_enabled = false` keeps ACP/RPC sessions off unless opted in |
@@ -157,9 +160,11 @@ image = "my-image-model"
 | `[agents] task_max_concurrency`, `task_max_runtime_secs` | `32`, `0` (no deadline) | `0` removes concurrency limit; positive seconds sets per-child timeout |
 | `[agents] task_model`, `task_effort` | unset (children keep the parent's model and effort) | A model id, `role:<name>` or `inherit`; an effort level or `inherit` |
 | `[subagents.<name>] model`, `effort` | unset (the role's definition decides) | Same values, per role; set with `horon agents set` or `/subagents set`, which rewrite `config.toml` without its comments |
+| `[model_presets.<name>]`, `[agents] model_preset` | unset | Main and subagent models and efforts switched by one name; `model_preset` starts new sessions with one ([reference](/reference/provider/model#session-model-presets)) |
 | `[prewalk] enabled` | `false` | `true`, which then requires `into` |
 | `[storage] sync` | `full` | `fast` |
 | `[features] pricing_refresh` | `false` | `true` |
+| `[features] otel` | `false` | `true` sends OpenTelemetry traces, metrics and events; `HORON_AGENT_OTEL` ([reference](/reference/safety/security#opentelemetry)) |
 | `[server] idle_hibernation_secs` | `1800` | `0` disables the sweep; `HORON_AGENT_IDLE_HIBERNATION_SECS` |
 | `[hosting] allow_shared_children`, `allowed_mcp_servers` | per hosting mode / unset (all reachable) | `false` or exact server name list narrows policy only (`[hosting] mode` is ignored with a warning) |
 | `[harness_api] bind`, `insecure_behind_proxy` | unset (local socket only) / `false` | `IP:PORT` and `true` (only behind a TLS-terminating proxy with issued credentials) |
@@ -174,6 +179,20 @@ session's derived caches (the provider projection and the tool-output index) and
 any opt-in Python `eval` kernel. It writes nothing: the next turn rebuilds both
 caches from resident state without a disk read, and the next Python cell starts
 with fresh state. `0` disables the sweep; the daemon checks every ten seconds.
+
+## Settings an administrator fixes
+
+One file holds settings for everyone on a machine, with the keys of `config.toml`: `/etc/horon/managed.toml` on Linux, `/Library/Application Support/Horon/managed.toml` on macOS and `C:\Program Files\Horon\managed.toml` on Windows. Its values win over the user's file, `--config` files, flags and environment variables.
+
+```toml
+[tools]
+approval_mode = "write"
+
+[sandbox]
+enabled = true
+```
+
+Horon does not start while the file has a mistake, and `horon config show` names the file beside each value it fixes. Details: [Security](/reference/safety/security#managed-settings).
 
 ## Environment-only settings
 

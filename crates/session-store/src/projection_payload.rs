@@ -17,8 +17,7 @@ pub(crate) enum Payload {
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(value: &Value) -> Result<T, StoreError> {
-    serde_json::from_value(value.clone())
-        .map_err(|error| StoreError::invalid_request(StoreErrorCode::InvalidRecord, error.to_string()))
+    T::deserialize(value).map_err(|error| StoreError::invalid_request(StoreErrorCode::InvalidRecord, error.to_string()))
 }
 
 impl Payload {
@@ -26,12 +25,14 @@ impl Payload {
         Ok(match event.kind.known() {
             None => Self::Unknown,
             Some(KnownEventKind::SessionCreated) => {
-                check_metadata(value)?;
-                Self::Created(decode(value)?)
+                let created: SessionCreatedPayload = decode(value)?;
+                check_metadata(&created.metadata)?;
+                Self::Created(created)
             }
             Some(KnownEventKind::MetadataChanged) => {
-                check_metadata(value)?;
-                Self::Metadata(decode(value)?)
+                let changed: MetadataChangedPayload = decode(value)?;
+                check_metadata(&changed.metadata)?;
+                Self::Metadata(changed)
             }
             Some(KnownEventKind::MessageAppended) => Self::Appended(decode(value)?),
             Some(KnownEventKind::MessageRevised) => Self::Revised(decode(value)?),
@@ -43,37 +44,37 @@ impl Payload {
     }
 }
 
-fn check_metadata(payload: &Value) -> Result<(), StoreError> {
-    let metadata = payload
-        .get("metadata")
-        .and_then(Value::as_object)
-        .ok_or_else(|| StoreError::invalid_request(StoreErrorCode::InvalidRecord, "metadata must be an object"))?;
-    // Legacy builds wrote metadata this build no longer interprets (for
-    // example canary-only session flags). It deserializes into
-    // `legacy_extensions` and is preserved inert, so only keys that belong to
-    // another event kind are refused.
-    let parsed: SessionMetadata = decode(&Value::Object(metadata.clone()))?;
-    for key in parsed.legacy_extensions.keys() {
-        if matches!(
-            key.as_str(),
-            "messages"
-                | "compaction"
-                | "env_snapshots"
-                | "memory_injections"
-                | "replay_events"
-                | "provider_messages_cache"
-                | "provider_message_prefix_hashes_cache"
-                | "provider_messages_cache_len"
-                | "provider_messages_cache_mode"
-                | "memory_profile_cache"
-                | "memory_profile_dirty"
-                | "persist_state"
-        ) {
-            return Err(StoreError::invalid_request(
-                StoreErrorCode::InvalidRecord,
-                format!("metadata extension {key} belongs to another event kind"),
-            ));
-        }
+/// Legacy builds wrote metadata this build no longer interprets (for example
+/// canary-only session flags). It deserializes into `legacy_extensions` and is
+/// preserved inert, so only keys that belong to another event kind are refused.
+pub(crate) fn check_metadata(metadata: &SessionMetadata) -> Result<(), StoreError> {
+    match metadata
+        .legacy_extensions
+        .keys()
+        .find(|key| is_reserved_metadata_key(key))
+    {
+        Some(key) => Err(StoreError::invalid_request(
+            StoreErrorCode::InvalidRecord,
+            format!("metadata key {key} belongs to another event kind"),
+        )),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+fn is_reserved_metadata_key(key: &str) -> bool {
+    matches!(
+        key,
+        "messages"
+            | "compaction"
+            | "env_snapshots"
+            | "memory_injections"
+            | "replay_events"
+            | "provider_messages_cache"
+            | "provider_message_prefix_hashes_cache"
+            | "provider_messages_cache_len"
+            | "provider_messages_cache_mode"
+            | "memory_profile_cache"
+            | "memory_profile_dirty"
+            | "persist_state"
+    )
 }

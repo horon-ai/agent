@@ -17,7 +17,7 @@ terminal grows back.
 
 | Command | What it does |
 | --- | --- |
-| `horon run "<message>"` | Send one message, run tools until the turn ends, exit. Exits `1` on guardrail stops (e.g. `content_filter`), `length`, or empty turns; `auto_poke` defaults to `6` follow-up turns (`HORON_AGENT_RUN_AUTO_POKE=0` disables, stops early on unchanged todos). `--max-cost <USD>` rejects unpriced remote routes upfront (`1`) while explicitly local unpriced endpoints warn on stderr. Supports `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, and `--config <FILE>`. |
+| `horon run "<message>"` | Send one message, run tools until the turn ends, exit. Exits `1` on guardrail stops (e.g. `content_filter`), `length`, or empty turns; `auto_poke` defaults to `6` follow-up turns (`HORON_AGENT_RUN_AUTO_POKE=0` disables, stops early on unchanged todos). `--max-cost <USD>` rejects unpriced remote routes upfront (`1`) while explicitly local unpriced endpoints warn on stderr. Supports `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--config <FILE>`, and `--output-schema <SCHEMA\|@FILE>`, which prints only JSON that matches the schema. |
 | `horon repl` | One line at a time in the terminal, without the full-screen client. |
 | `horon serve` | Background agent daemon on a Unix socket (or named pipe on Windows; `HORON_AGENT_SOCKET`). |
 | `horon api-bridge` | Harness API for SDK clients on a Unix socket or Windows named pipe (`HORON_AGENT_API_SOCKET`), with optional bearer-authenticated `--api-bind <IP:PORT>` TCP listener (`alias: api`). |
@@ -44,6 +44,7 @@ These flags apply across commands (including bare `horon`, `run`, `repl`, `serve
 | `--language <CODE>`, `--timezone <IANA>` (alias `--tz`) | Set response language and timezone for this launch. Both accept `auto`. See [configuration](/configuration#language-and-timezone). |
 | `--tool-profile <PROFILE>`, `--tools <LIST>`, `--disabled-tools <LIST>`, `--disable-base-tools`, `--mcp-tools <auto\|eager\|deferred>` | Tool profile (`core`, `full`, `acp`, `minimal`/`lite`, `none`), per-launch tool allow/deny lists, and MCP exposure mode. |
 | `--role <NAME=MODEL>`, `--prewalk <INTO>`, `--no-prewalk` | Override a model role (`plan`, `aux`, `judge`, `image`, `default`) or one-shot prewalk target for this launch. |
+| `--model-preset <NAME>` | Start with `[model_presets.<NAME>]`, which names main and subagent models and efforts (`run`, `repl`, interactive client). |
 | `--rules <PATTERNS>`, `--no-rules`, `--skills <PATTERNS>`, `--no-skills`, `--no-context-files` | Filter or disable native Markdown rules, skills, or project context files. |
 | `--add-dir <PATH>`, `-C/--cwd <DIR>`, `--remote-working-dir <DIR>` | Extra workspace roots (writable inside hosted containment) and local/remote working directories. |
 | `--plan`, `--goal <TEXT>`, `--goal-budget <TOKENS>` | Start in read-only plan mode or attach a goal with a token budget. |

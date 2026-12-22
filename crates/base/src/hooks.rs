@@ -255,7 +255,7 @@ fn hooks_suppressed() -> bool {
 
 fn expand_home(program: &str) -> PathBuf {
     if let Some(rest) = program.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
+        && let Some(home) = horon_agent_platform::paths::home_dir()
     {
         return home.join(rest);
     }

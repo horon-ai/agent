@@ -64,7 +64,6 @@ ignore = "0.4"
 similar = "2"            # diffing for edits
 
 # Utilities
-dirs = "6"               # home directory
 anyhow = "1"
 libc = "0.2"             # Unix system calls (flock)
 horon-agent-time = { path = "../time-types" }
@@ -95,6 +94,9 @@ horon-agent-agent-runtime = { path = "../agent-runtime" }
 horon-agent-ambient-types = { path = "../ambient-types" }
 horon-agent-provider-core = { path = "../provider-core" }
 horon-agent-schema-dialect = { path = "../schema-dialect" }
+horon-agent-browser = { path = "../browser" }
+horon-agent-dap = { path = "../dap" }
+horon-agent-grep = { path = "../grep" }
 horon-agent-lsp = { path = "../lsp" }
 horon-agent-update-core = { path = "../update-core" }
 
@@ -135,7 +137,6 @@ tar = "0.4"
 # encrypted or zstd members.
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tempfile = "3"
-agentgrep = { git = "https://github.com/1jehuang/agentgrep.git", tag = "v0.1.7" }
 
 [features]
 default = ["pdf"]

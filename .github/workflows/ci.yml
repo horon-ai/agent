@@ -102,7 +102,7 @@ jobs:
           fetch-depth: 0
 
       - name: Classifier contract test
-        run: python3 -m unittest -v scripts/ci/test_classify_changes.py
+        run: python3 -m unittest -v scripts/ci/test_classify_changes.py scripts/ci/test_workspace_impact.py scripts/ci/test_rerun_unassigned.py scripts/ci/test_check_windows_imports.py
 
       - name: Classify changed paths
         id: classify
@@ -155,12 +155,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          # Only a first-attempt push to `main`, the default branch, saves.
-          # Every branch and pull request restores `main` entries, but `main`
-          # cannot restore `dev` entries, and one copy of each Rust cache per
-          # branch does not fit the 10 GB repository quota: `dev` and `main`
-          # saves evicted each other and left `main` runs cold.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
+          # Only a first attempt on `dev` saves: `dev` and every pull request
+          # into it restore that copy. One copy is 4 GB of the 10 GB repository
+          # quota, so `main` keeps none, and its one run per release is cold.
+          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
           cache-on-failure: "false"
           key: quality-${{ runner.os }}-1.99.1
           cache-all-crates: "true"
@@ -190,7 +188,9 @@ jobs:
         # this single step covers both and halves the all-features artifacts a
         # hosted runner has to hold.
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        # `--keep-going`: one run names the errors of every crate, not of the
+        # first one that has any.
+        run: cargo clippy --locked --keep-going --all-targets --all-features -- -D warnings
 
       - name: Run clippy on workspace targets
         # Bare `cargo clippy` above selects only the root package, so member
@@ -200,7 +200,7 @@ jobs:
         # --all-targets` with default features covers every member target while
         # keeping the terminal stack out of the root `--all-features` build.
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --keep-going --workspace --all-targets -- -D warnings
 
       - name: Run the author SDK issue verification commands
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
@@ -231,7 +231,7 @@ jobs:
       - name: Benchmark script gate
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
         shell: bash
-        run: python3 -m unittest -v scripts/perf/test_bench.py scripts/perf/test_ab_perf.py scripts/perf/test_analyze_memory_log.py scripts/perf/test_bench_suites.py scripts/perf/test_mock_llm_server.py scripts/perf/test_bench_compare.py scripts/perf/test_install_competitors.py scripts/perf/test_bench_docs.py scripts/perf/test_record_charts.py scripts/perf/test_bench_tui.py scripts/perf/test_bench_common_platform.py scripts/perf/test_check_soak.py scripts/perf/test_bench_tools_cpu.py scripts/perf/test_bench_report.py scripts/perf/test_package_workloads.py
+        run: python3 -m unittest -v scripts/perf/test_bench.py scripts/perf/test_ab_perf.py scripts/perf/test_analyze_memory_log.py scripts/perf/test_bench_suites.py scripts/perf/test_mock_llm_server.py scripts/perf/test_bench_compare.py scripts/perf/test_install_competitors.py scripts/perf/test_bench_docs.py scripts/perf/test_record_charts.py scripts/perf/test_bench_tui.py scripts/perf/test_bench_common_platform.py scripts/perf/test_check_soak.py scripts/perf/test_bench_tools_cpu.py scripts/perf/test_bench_report.py scripts/perf/test_package_workloads.py scripts/perf/test_bench_agents.py
 
       - name: npm CLI package gate
         # The npm distribution is generated, so its shape is only real when
@@ -574,7 +574,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
           cache-on-failure: "false"
           # Suffix bumped to evict caches that held 1.83.0 / <unknown rustc>
           # artifacts produced before RUSTUP_TOOLCHAIN=stable pinned the job.
@@ -792,9 +792,9 @@ jobs:
           # Every package that owns a target in
           # `scripts/ci/integration_targets.json` must be built here, or
           # `run_integration_targets.py` finds no executable for it.
-          packages=(-p horon-agent -p horon-agent-app-core -p horon-agent-base -p horon-agent-protocol -p horon-agent-harness-api -p horon-agent-harness-api-server -p horon-agent-irc-core -p horon-agent-todo-policy -p horon-agent-tool-types -p horon-agent-memory-types -p horon-agent-message-types -p horon-agent-productivity-core -p horon-agent-provider-openai -p horon-agent-session-store -p horon-agent-sdk -p horon-tui -p horon-agent-time -p horon-agent-token-estimate -p horon-agent-platform -p horon-agent-import-core -p horon-agent-schema-dialect -p horon-agent-session-types -p horon-agent-logging -p horon-agent-config-types -p horon-agent-extension-sdk -p horon-agent-command-risk)
+          packages=(-p horon-agent -p horon-agent-app-core -p horon-agent-base -p horon-agent-protocol -p horon-agent-harness-api -p horon-agent-harness-api-server -p horon-agent-irc-core -p horon-agent-todo-policy -p horon-agent-tool-types -p horon-agent-memory-types -p horon-agent-message-types -p horon-agent-productivity-core -p horon-agent-provider-openai -p horon-agent-session-store -p horon-agent-sdk -p horon-tui -p horon-agent-time -p horon-agent-token-estimate -p horon-agent-compaction-core -p horon-agent-platform -p horon-agent-import-core -p horon-agent-schema-dialect -p horon-agent-session-types -p horon-agent-logging -p horon-agent-config-types -p horon-agent-extension-sdk -p horon-agent-command-risk -p horon-agent-dap -p horon-agent-grep -p horon-agent-browser)
           if [ "$RUNNER_OS" = "Linux" ]; then
-            packages+=(-p horon-agent-embedding)
+            packages+=(-p horon-agent-embedding -p horon-agent-platform-linux)
           fi
           if [ "${IMPACT_SCOPED:-false}" = "true" ] && [ -n "${IMPACT_PACKAGES_FLAGS:-}" ]; then
             read -r -a packages <<< "$IMPACT_PACKAGES_FLAGS"
@@ -859,7 +859,7 @@ jobs:
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
             --package horon-agent-import-core --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-logging --min-passed 3 --timeout 600
+            --package horon-agent-logging --min-passed 6 --timeout 600
           # The memory wiki's shared page model and its graph tests existed but
           # no step named this package, so its lib tests were compiled and never
           # run (#664). 24 graph cases plus 10 page cases make the measured 34.
@@ -874,13 +874,15 @@ jobs:
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
             --package horon-agent-sdk --min-passed 7 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-session-store --min-passed 1 --timeout 600
+            --package horon-agent-session-store --min-passed 7 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
             --package horon-agent-session-types --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
             --package horon-agent-time --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
             --package horon-agent-token-estimate --min-passed 1 --timeout 600
+          python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
+            --package horon-agent-compaction-core --min-passed 3 --timeout 600
           # The bash risk classifier had no step at all, so a command after a
           # lone `&` or behind `VAR=value` was never classified and no test
           # could have caught it. The measured count after the test prune is 20.
@@ -999,6 +1001,14 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
             --timeout 600 --min-passed 1 \
             -- cli::commands::config_cli::tests:: --nocapture
+
+      - name: Verify the approval mode an administrator fixes
+        shell: bash
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 2 \
+            -- tool::approval_override::tests:: --nocapture
 
       - name: Run CLI persona cohort
         shell: bash
@@ -1413,6 +1423,27 @@ jobs:
             --timeout 600 \
             -- tool::bash::tests::test_stdin_forwarding --nocapture
 
+      - name: Run Linux adapter lib tests
+        if: ${{ runner.os == 'Linux' && (steps.impact.outputs.scoped != 'true' || contains(format(',{0},', steps.impact.outputs.scoped_packages_csv), ',horon-agent-platform-linux,')) }}
+        shell: bash
+        # No package above depends on the tests of this crate, so they were
+        # compiled by nobody. They cover what the kernel says about processes,
+        # the sandbox and the system's certificates.
+        run: |
+          python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
+            --package horon-agent-platform-linux --min-passed 20 --timeout 600
+
+      - name: Run bash gate and background cohort
+        if: ${{ runner.os == 'Linux' && (steps.impact.outputs.scoped != 'true' || contains(format(',{0},', steps.impact.outputs.scoped_packages_csv), ',horon-agent-app-core,')) }}
+        shell: bash
+        # What a command may delete, and what happens to one that outlives its
+        # deadline or its daemon.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 8 \
+            -- tool::bash::tests:: --test-threads=1 --skip test_stdin_forwarding
+
       - name: Cache direnv binary (Linux only)
         if: ${{ runner.os == 'Linux' && (steps.impact.outputs.scoped != 'true' || contains(format(',{0},', steps.impact.outputs.scoped_packages_csv), ',horon-agent-app-core,')) }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -1452,6 +1483,14 @@ jobs:
             --timeout 600 --min-passed 1 \
             -- tool::bash::resource_tests:: --test-threads=1
           python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::bash::login_state::tests:: --test-threads=1
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- server::client_session::tests::attachment_tests:: --test-threads=1
+          python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
             --timeout 600 --min-passed 1 \
             -- stdio_tests::background_output_requires_opt_in_on_the_attached_session
@@ -1461,8 +1500,8 @@ jobs:
             -- server::background_tasks::tests::live_output_reaches_only_the_owning_session
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 1 \
-            -- agent_result_cache::tests::a_child_with_no_owning_session_is_not_kept
+            --timeout 600 --min-passed 3 \
+            -- agent_result_cache::tests:: --test-threads=1
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
@@ -1490,6 +1529,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- server::runtime_commands::tests::dirs_command_lists_canonical_roots_and_removes_only_the_list --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 2 \
+            -- server::runtime_commands::tests::a_review_names_ --nocapture
 
       - name: Run skill_manage cohort
         shell: bash
@@ -1520,6 +1563,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- todo_blocked --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 2 \
+            -- tool::todo::update::tests:: --nocapture
 
       - name: Run todo blocked and write shebang cohort (write shebang)
         shell: bash
@@ -1563,6 +1610,26 @@ jobs:
             --timeout 600 --min-passed 1 \
             -- agent::post_tool_feedback_replace_tests --nocapture
 
+      - name: Run sandbox cohort
+        shell: bash
+        # Which git folder a confined command may write. A command can rewrite the
+        # workspace's `.git`, so these tests plant one. The limits themselves run
+        # against real shells in `horon-agent-platform` and `tests/sandbox_cli.rs`.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 2 \
+            -- sandbox::tests:: --nocapture
+
+      - name: Run OpenTelemetry cohort
+        shell: bash
+        # What a collector receives, over a real socket.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 11 \
+            -- otel::tests:: --nocapture
+
       - name: Run approval policy and reporting cohort
         shell: bash
         run: |
@@ -1588,8 +1655,16 @@ jobs:
             -- server::session_resources::tests::
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 6 \
+            -- server::session_resources::loop_command::tests:: --test-threads=1
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 1 \
             -- agent::provider::model_preset::tests::
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 60 --min-passed 1 \
+            -- server::runtime_commands::model_preset::tests::
 
       - name: Run agentgrep locate cohort
         shell: bash
@@ -1645,6 +1720,64 @@ jobs:
             --timeout 600 --min-passed 1 \
             -- persona_session::tests:: --nocapture
 
+      - name: Verify code search
+        shell: bash
+        # Linux also has the tests of file names that are not UTF-8.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-grep \
+            --timeout 300 --min-passed 50
+
+      - name: Verify that errors in changed files reach the model
+        shell: bash
+        # Against a scripted language server, which needs only Python.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 2 \
+            -- tool::edit_diagnostics::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 1 \
+            -- agent::edit_errors::tests:: --nocapture
+
+      - name: Verify the debugger
+        shell: bash
+        # Against real debuggers: debugpy on every OS, and on Linux also the
+        # lldb-dap the runner image has. The tests find debugpy the way the tool
+        # does, through the project's virtual environment.
+        env:
+          HORON_TEST_DEBUGPY: "1"
+          HORON_TEST_NATIVE_DEBUGGER: ${{ runner.os == 'Linux' && '1' || '' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/debugpy"
+          export VIRTUAL_ENV="$RUNNER_TEMP/debugpy"
+          python="$VIRTUAL_ENV/bin/python"
+          [ -x "$python" ] || python="$VIRTUAL_ENV/Scripts/python.exe"
+          "$python" -m pip install --quiet --disable-pip-version-check debugpy==1.8.23
+          [ -n "$HORON_TEST_NATIVE_DEBUGGER" ] || unset HORON_TEST_NATIVE_DEBUGGER
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-dap \
+            --timeout 300 --min-passed 7 -- --test-threads=1 --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 5 \
+            -- tool::debug::tests:: --test-threads=1 --nocapture
+
+      - name: Verify the browser
+        shell: bash
+        # Against the browser each runner image has: Chrome, and Edge on Windows.
+        env:
+          HORON_TEST_BROWSER: "1"
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-browser \
+            --timeout 600 --min-passed 9 -- --test-threads=1 --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 5 \
+            -- tool::browser::tests:: --test-threads=1 --nocapture
+
       - name: Verify Python eval host
         shell: bash
         run: |
@@ -1652,6 +1785,27 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 300 --min-passed 13 \
             -- tool::eval::tests:: --test-threads=1 --nocapture
+
+      - name: Run structured result cohort
+        shell: bash
+        # The `yield` slot decides when a turn ends, whether a child or a run is
+        # asked for its result again, and when a result outside the schema is a
+        # failure. `tests/run_output_schema_cli.rs` covers the run as a user sees it.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 4 \
+            -- tool::yield_result::tests:: --nocapture
+
+      - name: Run read address cohort
+        shell: bash
+        # `pr://` and `issue://`: which address asks for what, the page built from
+        # an answer of `gh`, and a read through a stand-in for `gh`.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 4 \
+            -- tool::read::read_github::tests:: --nocapture
 
       - name: Run tool surface cohort
         shell: bash
@@ -1761,6 +1915,52 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 4 \
             -- tool::path_policy::path_policy_tests:: --nocapture
+
+      - name: Run file tool cohort
+        shell: bash
+        # Every tool that changes a file writes through `tool::file_write`, and
+        # its journal is what `undo` restores from. `tool::file_write::tests`
+        # runs a write into a real file-size limit and checks that the old file
+        # survives; the undo tests check that a restore that fails halfway can
+        # run again. The other modules are the tools' own contracts, which were
+        # compiled in every run and selected by no step.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- tool::file_write::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 6 \
+            -- tool::notebook::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 2 \
+            -- tool::undo::undo_tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- tool::ls::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::file_diff::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::edit::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::hashline_edit::hashline_edit_tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::lsp::lsp_edit::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::file_lock::tests:: --nocapture
 
       - name: Run instant handling cohort
         shell: bash
@@ -2049,7 +2249,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \
-            --timeout 600 --min-passed 6 \
+            --timeout 600 --min-passed 7 \
             -- chat:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \
@@ -2083,8 +2283,8 @@ jobs:
             -- server::plan_proposals::tests --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 1 \
-            -- server::client_lifecycle::tests::lightweight_comm --nocapture
+            --timeout 600 --min-passed 13 \
+            -- server::client_lifecycle::tests:: --test-threads=1
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
@@ -2105,6 +2305,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 1 \
             -- agent::swarm_budget::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 60 --min-passed 1 \
+            -- agent::call_ids::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 1 \
@@ -2359,6 +2563,27 @@ jobs:
             --timeout 600 --min-passed 1 \
             -- agent::rewind_summary:: --nocapture
 
+      - name: Run resume commit cohort
+        shell: bash
+        # `agent::turn_execution::turn_execution_resume_tests` covers what a
+        # restore saves and when, `agent::utils::tests` the repository state its
+        # environment record reads without starting git, and
+        # `agent::run_journal::run_binding_tests` what a reload takes from the
+        # rows a run leaves behind.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- agent::turn_execution::turn_execution_resume_tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 4 \
+            -- agent::utils::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 2 \
+            -- agent::run_journal::run_binding_tests:: --nocapture
+
       - name: Run compaction and handoff cohorts
         shell: bash
         # Compaction in `horon-agent-app-core` is only run through filtered
@@ -2488,17 +2713,9 @@ jobs:
       # artifacts file: its binary is built by the compile step, and a second
       # `cargo test --test e2e` here would rebuild the selection set (#19).
 
-      # macOS only: the quality job already runs the same gate on Linux, and a
-      # second whole-workspace `cargo check` on the ubuntu matrix entry is a
-      # second full compile of a release build that is already on disk. macOS is
-      # the only place this gate sees Apple-specific warnings. Windows still has
-      # its own cfg-gated surface and is not yet warning-clean, so it stays
-      # out.
-      - name: Enforce warning budget (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          scripts/ci/check_warnings.sh --target ${{ matrix.target }}
+      # The warning budget runs in the quality job only. Here a warning already
+      # failed the build: CARGO_BUILD_WARNINGS=deny covers every workspace crate
+      # the steps above compiled, Apple-specific code included.
 
       - name: Install cargo-audit
         if: runner.os == 'Linux'
@@ -2548,7 +2765,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
           cache-on-failure: "false"
           key: windows-latest
           cache-all-crates: "true"
@@ -2560,6 +2777,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw 'Windows release build failed'
           }
+
+      - name: The agent links no library of the desktop
+        shell: bash
+        # One call of a dependency into `shell32.dll` loads a dozen of them each
+        # time the agent starts.
+        run: python -I scripts/ci/check_windows_imports.py target/x86_64-pc-windows-msvc/release/horon-agent.exe
 
       - name: Build horon-tui binary
         shell: pwsh
@@ -2611,6 +2834,21 @@ jobs:
             target/x86_64-pc-windows-msvc/release/horon-agent.exe \
             target/x86_64-pc-windows-msvc/debug/horon-tui.exe
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+
+      - name: SDKs start their own runtime
+        shell: bash
+        # Their own jobs run on Linux, where the socket is a file. Here it is a
+        # named pipe, which a launcher has to look for in another way.
+        run: |
+          agent=target/x86_64-pc-windows-msvc/release/horon-agent.exe
+          python -m pip install --cache-dir "$RUNNER_TEMP/pip-cache" --quiet --disable-pip-version-check "jsonschema>=4.20"
+          python scripts/sdk/live_launch.py "$agent"
+          (cd packages/sdk/typescript && bun install --frozen-lockfile && bun run build)
+          node scripts/sdk/live_launch.mjs "$agent"
+
       - name: Compile Windows test executables
         shell: pwsh
         # Compile every library, binary, and integration test target Windows runs
@@ -2628,6 +2866,7 @@ jobs:
               'test', '--locked', '--target', 'x86_64-pc-windows-msvc',
               '-p', 'horon-agent',
               '-p', 'horon-tui',
+              '-p', 'horon-agent-platform',
               '-p', 'horon-agent-platform-windows',
               '-p', 'horon-agent-base',
               '-p', 'horon-agent-app-core',
@@ -2785,9 +3024,12 @@ jobs:
               'stream_pair_round_trips_bytes',
               'split_stream_supports_concurrent_read_and_write',
               'directory_sync_is_not_effective_on_windows',
+              'fs::tests::a_folder_that_somebody_else_may_enter_becomes_its_owners_again',
+              'sync_appended_flushes_a_file_opened_for_append_only',
               'resources::tests::snapshot_reports_real_memory_load_and_battery',
               'resources::tests::disk_fact_reads_the_system_volume',
               'resources::tests::disk_fact_is_skipped_when_no_path_is_asked_for',
+              'process_usage::tests::own_memory_facts_follow_what_this_process_does',
               'process_usage::tests::process_usage_reads_this_process_cpu_and_resident_size',
               'process_usage::tests::process_usage_includes_a_spawned_child',
               'process_usage::tests::process_usage_reports_a_missing_pid_as_absent',
@@ -2826,7 +3068,10 @@ jobs:
             Invoke-CompiledTest -StepName "targeted $key" -Key $key -RequiredNames $names -TestArgs (@($names) + @('--nocapture')) -MinListed $names.Count -MinPassed $names.Count -TimeoutSeconds 600
           }
 
+          Invoke-CompiledTest -StepName 'Windows platform contracts' -Key 'horon-agent-platform::lib::horon_agent_platform' -TestArgs @('--nocapture') -MinListed 7 -MinPassed 7
           Invoke-CompiledTest -StepName 'Windows power tests' -Key 'horon-agent-platform-windows::lib::horon_agent_platform_windows' -ListFilter 'power::tests::' -TestArgs @('power::tests::', '--nocapture') -MinListed 1 -MinPassed 1
+          Invoke-CompiledTest -StepName 'Windows session store contracts' -Key 'horon-agent-base::lib::horon_agent_base' -ListFilter 'session::' -TestArgs @('session::', '--test-threads=1', '--nocapture') -MinListed 42 -MinPassed 42 -FreshHome
+          Invoke-CompiledTest -StepName 'Windows memory export contracts' -Key 'horon-agent-base::lib::horon_agent_base' -ListFilter 'memory::export::' -TestArgs @('memory::export::', '--test-threads=1', '--nocapture') -MinListed 8 -MinPassed 8 -FreshHome
           Invoke-CompiledTest -StepName 'Windows package manifest contracts' -Key 'horon-agent-base::test::package_manifest' -TestArgs @('--nocapture') -MinListed 1 -MinPassed 1 -FreshHome
           Invoke-CompiledTest -StepName 'Windows package catalog contracts' -Key 'horon-agent-base::test::package_catalog' -TestArgs @('--nocapture') -MinListed 1 -MinPassed 1 -FreshHome
           Invoke-CompiledTest -StepName 'Windows extension wire contracts' -Key 'horon-agent-app-core::lib::horon_agent_app_core' -ListFilter 'extensions::wire::tests' -TestArgs @('extensions::wire::tests', '--nocapture') -MinListed 2 -MinPassed 2 -FreshHome
@@ -3091,7 +3336,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
           cache-on-failure: "false"
           key: windows-arm64-release-check
           cache-all-crates: "true"
@@ -3151,7 +3396,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
           cache-on-failure: "false"
           key: windows-cross-check
           cache-all-crates: "true"

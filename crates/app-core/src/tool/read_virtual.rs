@@ -1,8 +1,9 @@
 //! Virtual URI dispatch (`agent://`, `artifact://`, `rule://`, `skill://`,
-//! `horon://`, `history://`, `memory://`) and scheme classification for `read`.
+//! `horon://`, `history://`, `memory://`, `pr://`, `issue://`) and scheme classification for `read`.
 
 use super::{
-    ReadInput, append_pagination_hint, normalize_read_range, page_text, read_horon, read_memory_url, read_skill,
+    ReadInput, append_pagination_hint, normalize_read_range, page_text, read_github, read_horon, read_memory_url,
+    read_skill,
 };
 use crate::tool::read_selector::{Selector, render_range, render_with_selector, split_uri_and_selector};
 use crate::tool::{ToolContext, ToolOutput};
@@ -31,6 +32,9 @@ pub(super) async fn try_read_virtual_url(params: &ReadInput, ctx: &ToolContext) 
     }
     if is_history_url(&params.file_path) {
         return Some(read_history_url(params, ctx));
+    }
+    if read_github::is_github_url(&params.file_path) {
+        return Some(read_github::read_github_url(params, ctx).await);
     }
     if read_memory_url::is_memory_url(&params.file_path) {
         return Some(read_memory_url::read_memory_url(params, ctx));

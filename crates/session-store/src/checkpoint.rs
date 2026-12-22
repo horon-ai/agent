@@ -10,6 +10,8 @@ use crate::*;
 use horon_agent_time::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::io::Read;
+use std::sync::Arc;
 
 /// Complete active context, never a silently truncated provider view.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,7 +102,8 @@ impl SessionCache {
         }
     }
 
-    fn repair_writer(&self, id: &SessionId) -> Result<BlockingWriter, StoreError> {
+    /// A writer to repair the caches with, and the log it read when it opened.
+    fn repair_writer(&self, id: &SessionId) -> Result<(BlockingWriter, Option<Arc<ScanReport>>), StoreError> {
         #[cfg(test)]
         let hook = self
             .repair_hook
@@ -110,7 +113,7 @@ impl SessionCache {
             .unwrap_or_else(|| Box::new(|_| Ok(())));
         #[cfg(not(test))]
         let hook: crate::IoHook = Box::new(|_| Ok(()));
-        BlockingWriter::with_observation(self.paths.clone(), id.clone(), (hook, self.probe.clone()))
+        BlockingWriter::open_scanned(self.paths.clone(), id.clone(), (hook, self.probe.clone()))
     }
 
     /// Returns the exact cold projection's active context. Rebuild requires ownership.
@@ -120,7 +123,7 @@ impl SessionCache {
     /// Returns Busy for an owned dirty/missing cache; damage is never skipped.
     pub fn recent(&self, id: &SessionId, selected: Option<&EventId>) -> Result<RecentContext, StoreError> {
         let checkpoint = self.ensure(id, selected)?;
-        self.materialize(&checkpoint.context)
+        self.materialize(&checkpoint)
     }
 
     /// Resolves head, metadata, archive, compaction, and active message count without
@@ -148,7 +151,7 @@ impl SessionCache {
         let context = self.ensure(id, selected)?.context;
         Ok(CachedTailView {
             coverage: ContextCoverage::from(&context),
-            messages: context.tail,
+            messages: context.tail_messages()?,
         })
     }
 
@@ -171,8 +174,8 @@ impl SessionCache {
             {
                 return Ok(checkpoint);
             }
-            let mut writer = self.repair_writer(id)?;
-            writer.repair_cache(selected, self.probe.clone())?;
+            let (mut writer, scanned) = self.repair_writer(id)?;
+            writer.repair_cache(selected, self.probe.clone(), scanned)?;
             self.load(id, selected)?
                 .ok_or_else(|| StoreError::busy("cache changed during repair"))
         })
@@ -182,8 +185,13 @@ impl SessionCache {
     /// establishes, an execution head: a graph that retains diverged heads has
     /// no single executable context, but its stored metadata stays readable.
     ///
+    /// A session another writer owns is read from its log and nothing is written
+    /// for it, so a listing neither waits for a running session nor reports an
+    /// old row for it.
+    ///
     /// # Errors
-    /// Propagates original damage and cache ownership the same way `recent` does.
+    /// Propagates original damage, and `UnknownSession` for a log that holds no
+    /// complete record yet.
     pub(crate) fn catalog_entry(&self, id: &SessionId) -> Result<CatalogEntry, StoreError> {
         if let Some(checkpoint) = self.load(id, None)?
             && !crate::cache_io::dirty_present(&self.paths, Some(id))?
@@ -196,8 +204,12 @@ impl SessionCache {
             {
                 return Ok(CatalogEntry::new(&checkpoint.context, checkpoint.source));
             }
-            let mut writer = self.repair_writer(id)?;
-            match writer.repair_cache(None, self.probe.clone()) {
+            let (mut writer, scanned) = match self.repair_writer(id) {
+                Ok(opened) => opened,
+                Err(error) if error.code == StoreErrorCode::Busy => return self.observed_entry(id),
+                Err(error) => return Err(error),
+            };
+            match writer.repair_cache(None, self.probe.clone(), scanned) {
                 Ok(_) => {
                     let checkpoint = self
                         .load(id, None)?
@@ -212,24 +224,71 @@ impl SessionCache {
         })
     }
 
-    pub(crate) fn materialize(&self, context: &CachedContext) -> Result<RecentContext, StoreError> {
+    /// The listing row of a session whose writer is someone else's, from its log.
+    ///
+    /// The stamp is taken before the log is read. A record that lands in between
+    /// only makes the row newer than its stamp, and the next listing reads again.
+    fn observed_entry(&self, id: &SessionId) -> Result<CatalogEntry, StoreError> {
+        let source = Stamp::read(&self.paths.events_log(id)?)?;
+        let report = crate::recovery::scan_observed(&self.paths, id, &self.probe)?;
+        self.entry_from(id, source, &report)
+    }
+
+    /// The listing row of a session this process may resume, from its log.
+    ///
+    /// Nothing is written for it, because resuming makes that stale, and what
+    /// was read is kept for the steps that follow.
+    pub(crate) fn resumable_entry(&self, id: &SessionId) -> Result<CatalogEntry, StoreError> {
+        let source = Stamp::read(&self.paths.events_log(id)?)?;
+        let report = crate::resume_once::read(&self.paths, id, &self.probe)?;
+        self.entry_from(id, source, &report)
+    }
+
+    fn entry_from(&self, id: &SessionId, source: Stamp, report: &ScanReport) -> Result<CatalogEntry, StoreError> {
+        // An incomplete last line is the owner's next record, not damage.
+        if let Some(error) = &report.damage {
+            return Err(error.clone());
+        }
+        let graph = resolved_graph(&self.paths, id, &self.probe, report)?;
+        if graph.heads().len() > 1 {
+            return diverged_entry(&graph, report, source);
+        }
+        let projection = graph.replay(None)?;
+        let mut index = Index::from_scanned(&report.events, &report.lengths)?;
+        index.project(&graph, &projection)?;
+        Ok(CatalogEntry::new(
+            &CachedContext::build(&graph, &projection, &index)?,
+            source,
+        ))
+    }
+
+    fn materialize(&self, checkpoint: &Checkpoint) -> Result<RecentContext, StoreError> {
+        let context = &checkpoint.context;
         let index = if context.inline_from > 0 {
-            Some(Index::parse(&self.probe.read(
-                &self.paths.session_dir(&context.session_id)?.join("sparse-index.jsonl"),
-            )?)?)
+            Some(self.index_of(checkpoint)?)
         } else {
             None
         };
         context.materialize((&self.paths, &self.probe), index.as_ref())
     }
 
+    /// The index as `checkpoint` names it. The session's writer may have extended
+    /// the file since, so what comes after that length is not read.
+    fn index_of(&self, checkpoint: &Checkpoint) -> Result<Index, StoreError> {
+        let directory = self.paths.session_dir(&checkpoint.context.session_id)?;
+        let mut bytes = Vec::new();
+        self.probe
+            .file(&directory.join("sparse-index.jsonl"))?
+            .take(checkpoint.index.len)
+            .read_to_end(&mut bytes)?;
+        Index::parse(&bytes)
+    }
+
     /// Fetches an original event by its indexed byte range, not by full replay.
     /// # Errors
     /// Refuses stale indices, missing identities and damaged originals.
     pub fn event(&self, id: &SessionId, event: &EventId) -> Result<EventEnvelope, StoreError> {
-        self.ensure(id, None)?;
-        let directory = self.paths.session_dir(id)?;
-        let index = Index::parse(&self.probe.read(&directory.join("sparse-index.jsonl"))?)?;
+        let index = self.index_of(&self.ensure(id, None)?)?;
         let row = index
             .find(event)
             .ok_or_else(|| StoreError::invalid_request(StoreErrorCode::MissingDependency, "event absent"))?;
@@ -260,27 +319,27 @@ impl SessionCache {
         Ok(Some(checkpoint))
     }
 
+    /// Rebuild from `scanned`, the log its owner read when it took the session
+    /// and the file that was, or from the log itself.
     pub(crate) fn rebuild(
         &self,
         request: (&SessionId, Option<&EventId>),
+        scanned: Option<(Stamp, Arc<ScanReport>)>,
         disk: &mut Disk,
     ) -> Result<Rebuilt, StoreError> {
         let (id, selected) = request;
         let source_before = Stamp::read(&self.paths.events_log(id)?)?;
-        let report = crate::recovery::scan_observed(&self.paths, id, &self.probe)?;
-        if let Some(error) = report.damage {
-            return Err(error);
+        let report = match scanned {
+            Some((source, report)) if source == source_before && report.torn_tail.is_empty() => report,
+            _ => Arc::new(crate::recovery::scan_observed(&self.paths, id, &self.probe)?),
+        };
+        if let Some(error) = &report.damage {
+            return Err(error.clone());
         }
         if !report.torn_tail.is_empty() {
             return Err(crate::recovery::corrupt("torn original"));
         }
-        let graph = EventGraph::with_blobs(id, &report.events, |event| {
-            let reference = event
-                .payload_ref
-                .as_ref()
-                .ok_or_else(|| crate::recovery::corrupt("blob reference absent"))?;
-            self.probe.read(&self.paths.blob_file(id, &reference.sha256)?)
-        })?;
+        let graph = resolved_graph(&self.paths, id, &self.probe, &report)?;
         let projection = graph.replay(selected)?;
         let mut index = Index::from_scanned(&report.events, &report.lengths)?;
         index.project(&graph, &projection)?;
@@ -289,7 +348,7 @@ impl SessionCache {
         if source_before != Stamp::read(&self.paths.events_log(id)?)? {
             return Err(StoreError::busy("original changed during cache reconstruction"));
         }
-        let catalog = self.publish((&context, selected), &index, disk)?;
+        let catalog = self.publish((&context, selected), &mut index, disk)?;
         Ok(Rebuilt {
             context,
             index,
@@ -301,24 +360,23 @@ impl SessionCache {
     pub(crate) fn publish(
         &self,
         current: (&CachedContext, Option<&EventId>),
-        index: &Index,
+        index: &mut Index,
         disk: &mut Disk,
     ) -> Result<crate::catalog::RowWrite, StoreError> {
         let (context, selected) = current;
         let dir = self.paths.session_dir(&context.session_id)?;
-        publish_derived(disk, &dir.join("sparse-index.jsonl"), &index.bytes()?, &self.probe)?;
+        let index_file = index.publish(&dir.join("sparse-index.jsonl"), disk, &self.probe)?;
         let summary =
             crate::catalog_row::CatalogEntry::new(context, Stamp::read(&self.paths.events_log(&context.session_id)?)?);
         publish_derived(disk, &dir.join("summary.json"), &encode(&summary)?, &self.probe)?;
         let anchor_hash = index
-            .rows
             .last()
-            .map(|r| r.hash.clone())
+            .map(crate::index::Location::hash)
             .ok_or_else(|| StoreError::unknown_session("empty log"))?;
         let checkpoint = Checkpoint {
             version: 2,
             source: Stamp::read(&self.paths.events_log(&context.session_id)?)?,
-            index: Stamp::read(&dir.join("sparse-index.jsonl"))?,
+            index: index_file,
             summary: Stamp::read(&dir.join("summary.json"))?,
             anchor_hash,
             selected: selected.cloned(),
@@ -328,6 +386,99 @@ impl SessionCache {
         publish_derived(disk, &dir.join("checkpoint.json"), &bytes, &self.probe)?;
         crate::catalog::publish_row(&self.paths, &summary, disk, &self.probe)
     }
+}
+
+/// The event graph of a scanned log, with externalized payloads read back.
+fn resolved_graph(
+    paths: &SessionPaths,
+    id: &SessionId,
+    probe: &ReadProbe,
+    report: &ScanReport,
+) -> Result<EventGraph, StoreError> {
+    EventGraph::from_scan(id, report, |event| {
+        let reference = event
+            .payload_ref
+            .as_ref()
+            .ok_or_else(|| crate::recovery::corrupt("blob reference absent"))?;
+        probe.read(&paths.blob_file(id, &reference.sha256)?)
+    })
+}
+
+/// The listing row of a graph that retains more than one head.
+fn diverged_entry(graph: &EventGraph, report: &ScanReport, source: Stamp) -> Result<CatalogEntry, StoreError> {
+    // The deepest shared record is what every retained head agrees on, so
+    // no branch's metadata silently outranks another's. It is a display
+    // source only: `head` here is never treated as a selection.
+    let shared = graph.shared_head()?;
+    let projection = graph.replay(Some(&shared))?;
+    let mut index = Index::from_scanned(&report.events, &report.lengths)?;
+    index.project(graph, &projection)?;
+    let mut context = CachedContext::build(graph, &projection, &index)?;
+    // Display fields follow the newest persisted record across every
+    // retained branch, tie-broken by identity, so a rename or save made on
+    // either branch is shown without choosing an execution head.
+    let mut retained: BTreeSet<EventId> = BTreeSet::new();
+    for head in graph.heads() {
+        retained.extend(graph.ancestry(head)?);
+    }
+    let newest = |wanted: fn(&Payload) -> bool| -> Option<EventId> {
+        retained
+            .iter()
+            .filter(|id| wanted(&graph.payloads[*id]))
+            .max_by_key(|id| (graph.event(id).map(|event| event.timestamp), *id))
+            .cloned()
+    };
+    if let Some(id) = newest(|payload| matches!(payload, Payload::Created(_) | Payload::Metadata(_))) {
+        let metadata = match &graph.payloads[&id] {
+            Payload::Created(payload) => &payload.metadata,
+            Payload::Metadata(payload) => &payload.metadata,
+            _ => return Err(crate::recovery::corrupt("metadata source absent")),
+        };
+        context.metadata = crate::cache_values::CachedValue::capture(
+            metadata,
+            crate::cache_values::PayloadSource {
+                record: index.get(&id)?.reference(),
+                field: crate::cache_values::PayloadField::Metadata,
+            },
+        )?;
+    }
+    if let Some(id) = newest(|payload| matches!(payload, Payload::Archive(_))) {
+        let Payload::Archive(archive) = &graph.payloads[&id] else {
+            return Err(crate::recovery::corrupt("archive source absent"));
+        };
+        context.archive = Some(crate::cache_values::CachedValue::capture(
+            archive,
+            crate::cache_values::PayloadSource {
+                record: index.get(&id)?.reference(),
+                field: crate::cache_values::PayloadField::Whole,
+            },
+        )?);
+    }
+    if context.first_prompt_title.is_none() {
+        // The first prompt is the earliest retained append, not whichever
+        // branch the topological order happens to place first.
+        let first = retained
+            .iter()
+            .filter(|id| matches!(graph.payloads[*id], Payload::Appended(_)))
+            .min_by_key(|id| (graph.event(id).map(|event| event.timestamp), *id));
+        context.first_prompt_title = first.and_then(|id| {
+            let Payload::Appended(payload) = &graph.payloads[id] else {
+                return None;
+            };
+            crate::context_cache::prompt_title(&payload.message)
+        });
+    }
+    let mut entry = CatalogEntry::new(&context, source);
+    // Recency still comes from the newest retained tip, so a diverged
+    // session keeps its place in activity ordering.
+    entry.activity_at = graph
+        .heads()
+        .iter()
+        .filter_map(|head| graph.event(head))
+        .map(|event| event.timestamp)
+        .max()
+        .unwrap_or(context.activity_at);
+    Ok(entry)
 }
 
 impl BlockingWriter {
@@ -348,88 +499,11 @@ impl BlockingWriter {
         if !report.torn_tail.is_empty() {
             return Err(crate::recovery::corrupt("torn original"));
         }
-        let graph = EventGraph::with_blobs(&id, &report.events, |event| {
-            let reference = event
-                .payload_ref
-                .as_ref()
-                .ok_or_else(|| crate::recovery::corrupt("blob reference absent"))?;
-            probe.read(&self.paths.blob_file(&id, &reference.sha256)?)
-        })?;
+        let graph = resolved_graph(&self.paths, &id, &probe, &report)?;
         if graph.heads().len() < 2 {
             return Err(StoreError::busy("retained heads changed during listing"));
         }
-        // The deepest shared record is what every retained head agrees on, so
-        // no branch's metadata silently outranks another's. It is a display
-        // source only: `head` here is never treated as a selection.
-        let shared = graph.shared_head()?;
-        let projection = graph.replay(Some(&shared))?;
-        let mut index = Index::from_scanned(&report.events, &report.lengths)?;
-        index.project(&graph, &projection)?;
-        let mut context = CachedContext::build(&graph, &projection, &index)?;
-        // Display fields follow the newest persisted record across every
-        // retained branch, tie-broken by identity, so a rename or save made on
-        // either branch is shown without choosing an execution head.
-        let mut retained: BTreeSet<EventId> = BTreeSet::new();
-        for head in graph.heads() {
-            retained.extend(graph.ancestry(head)?);
-        }
-        let newest = |wanted: fn(&Payload) -> bool| -> Option<EventId> {
-            retained
-                .iter()
-                .filter(|id| wanted(&graph.payloads[*id]))
-                .max_by_key(|id| (graph.event(id).map(|event| event.timestamp), *id))
-                .cloned()
-        };
-        if let Some(id) = newest(|payload| matches!(payload, Payload::Created(_) | Payload::Metadata(_))) {
-            let metadata = match &graph.payloads[&id] {
-                Payload::Created(payload) => &payload.metadata,
-                Payload::Metadata(payload) => &payload.metadata,
-                _ => return Err(crate::recovery::corrupt("metadata source absent")),
-            };
-            context.metadata = crate::cache_values::CachedValue::capture(
-                metadata,
-                crate::cache_values::PayloadSource {
-                    record: index.get(&id)?.reference(),
-                    field: crate::cache_values::PayloadField::Metadata,
-                },
-            )?;
-        }
-        if let Some(id) = newest(|payload| matches!(payload, Payload::Archive(_))) {
-            let Payload::Archive(archive) = &graph.payloads[&id] else {
-                return Err(crate::recovery::corrupt("archive source absent"));
-            };
-            context.archive = Some(crate::cache_values::CachedValue::capture(
-                archive,
-                crate::cache_values::PayloadSource {
-                    record: index.get(&id)?.reference(),
-                    field: crate::cache_values::PayloadField::Whole,
-                },
-            )?);
-        }
-        if context.first_prompt_title.is_none() {
-            // The first prompt is the earliest retained append, not whichever
-            // branch the topological order happens to place first.
-            let first = retained
-                .iter()
-                .filter(|id| matches!(graph.payloads[*id], Payload::Appended(_)))
-                .min_by_key(|id| (graph.event(id).map(|event| event.timestamp), *id));
-            context.first_prompt_title = first.and_then(|id| {
-                let Payload::Appended(payload) = &graph.payloads[id] else {
-                    return None;
-                };
-                crate::context_cache::prompt_title(&payload.message)
-            });
-        }
-        let mut entry = CatalogEntry::new(&context, source.clone());
-        // Recency still comes from the newest retained tip, so a diverged
-        // session keeps its place in activity ordering.
-        entry.activity_at = graph
-            .heads()
-            .iter()
-            .filter_map(|head| graph.event(head))
-            .map(|event| event.timestamp)
-            .max()
-            .unwrap_or(context.activity_at);
+        let entry = diverged_entry(&graph, &report, source.clone())?;
         if source != Stamp::read(&self.paths.events_log(&id)?)? {
             return Err(StoreError::busy("original changed during listing reconstruction"));
         }

@@ -45,7 +45,7 @@ async fn isolated_registry_keeps_yield_off_the_parent_and_publishes_fields() {
         "the parent must not see a child-only tool"
     );
 
-    super::prepare(child_session, schema());
+    super::prepare(child_session, schema(), super::Contract::WithReport);
     child_registry
         .register(
             super::YIELD_TOOL.to_string(),
@@ -95,4 +95,66 @@ async fn isolated_registry_keeps_yield_off_the_parent_and_publishes_fields() {
         .expect("the parent reads the published text");
     assert_eq!(text.output, "the child's final words");
     assert!(!text.output.contains("warning: child finished without calling yield"));
+}
+
+async fn submit(session: &str, input: Value) -> anyhow::Result<crate::tool::ToolOutput> {
+    YieldTool::new(&schema()).execute(input, ctx(session)).await
+}
+
+#[tokio::test]
+async fn a_strict_result_outside_the_schema_becomes_the_failure() {
+    let session = "yield-strict";
+    super::prepare(session, schema(), super::Contract::Strict);
+    for _ in 0..3 {
+        submit(session, json!({"data": {"files": "a"}}))
+            .await
+            .expect_err("invalid");
+        assert_eq!(super::take_submitted(session), None, "a retry is still open");
+    }
+    submit(session, json!({"data": {"files": "a"}}))
+        .await
+        .expect_err("the last try");
+    let ended = super::take_submitted(session).expect("the last try ends the turn");
+    assert!(ended.contains("/files"), "{ended}");
+    let failure = super::take_answer(session).expect("a slot").expect_err("a failure");
+    assert_eq!(failure.to_string(), ended);
+}
+
+#[tokio::test]
+async fn only_a_complete_submission_ends_a_turn_and_only_once() {
+    let session = "yield-ends";
+    super::prepare(session, schema(), super::Contract::ResultOnly);
+    // Optional parts may still follow a section that already completes the result.
+    submit(session, json!({"section": "files", "data": ["a"]}))
+        .await
+        .expect("a section");
+    assert_eq!(super::take_submitted(session), None);
+    submit(session, json!({"data": {"files": ["b"]}}))
+        .await
+        .expect("the result");
+    assert_eq!(super::take_submitted(session).as_deref(), Some(r#"{"files":["b"]}"#));
+    assert_eq!(super::take_submitted(session), None);
+
+    super::prepare(session, schema(), super::Contract::WithReport);
+    submit(session, json!({"data": {"files": ["b"]}}))
+        .await
+        .expect("the result");
+    assert_eq!(super::take_submitted(session), None, "the child still reports in words");
+    super::discard(session);
+}
+
+#[test]
+fn a_missing_result_is_asked_for_twice_unless_the_text_is_one() {
+    let session = "yield-owed";
+    let owed = |text: &str| super::still_owed(session, || Some(text.to_string()));
+    super::prepare(session, schema(), super::Contract::Strict);
+    assert!(owed("Done. The files are in {\"files\": [\"a\"]}"));
+    assert!(owed("{\"files\": \"a\"}"));
+    assert!(!owed("Done."), "the third turn end is accepted as it is");
+    assert!(super::take_answer(session).expect("a slot").is_err());
+
+    super::prepare(session, schema(), super::Contract::Strict);
+    assert!(!owed("```json\n{\"files\": [\"a\"]}\n```\n"));
+    let answer = super::take_answer(session).expect("a slot").expect("an answer");
+    assert_eq!(answer, json!({"files": ["a"]}));
 }

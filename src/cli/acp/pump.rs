@@ -1059,13 +1059,13 @@ pub(super) async fn wait_for_accepted(reply: &mut EventStream, request_id: u64) 
     }
 }
 
-pub(super) async fn request_history(session: &DaemonSession) -> Result<ServerEvent> {
+pub(super) async fn request_history(session: &DaemonSession) -> Result<Box<SessionHistory>> {
     let id = session.next_id();
     let mut reply = session.request(id, &Request::GetHistory { id }).await?;
     wait_for_history(&mut reply, id).await
 }
 
-pub(super) async fn request_model_catalog(session: &DaemonSession) -> Result<ServerEvent> {
+pub(super) async fn request_model_catalog(session: &DaemonSession) -> Result<Box<SessionHistory>> {
     let id = session.next_id();
     let request = Request::GetModelCatalog {
         id,
@@ -1075,10 +1075,10 @@ pub(super) async fn request_model_catalog(session: &DaemonSession) -> Result<Ser
     wait_for_history(&mut reply, id).await
 }
 
-async fn wait_for_history(reply: &mut EventStream, request_id: u64) -> Result<ServerEvent> {
+async fn wait_for_history(reply: &mut EventStream, request_id: u64) -> Result<Box<SessionHistory>> {
     loop {
         match reply.next().await? {
-            event @ ServerEvent::History { id, .. } if id == request_id => return Ok(event),
+            ServerEvent::History(history) if history.id == request_id => return Ok(history),
             ServerEvent::Error { id, message, .. } if id == request_id => anyhow::bail!(message),
             _ => {}
         }

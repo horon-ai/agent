@@ -320,6 +320,16 @@ class TwoVersionSections(unittest.TestCase):
         for label in ("Compile loop", "Reload storm", "Session loading"):
             self.assertNotIn(label, tui)
 
+    def test_the_other_agents_clients_stand_above_horons_own(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp)
+            self.fixture(results, with_tui=True)
+            directory = next(iter(bench_docs.find_platform_dirs(results).values()))
+            (directory / "terminal.md").write_text("# Interactive clients (mock model)\n", encoding="utf-8")
+            body = bench_docs.render_body(results, "abc1234", now=NOW)
+        self.assertEqual(headless_of(body), "## Headless (`horon-agent`)\n\n" + PINNED_HEADLESS)
+        self.assertLess(body.index("#### Interactive clients (mock model)"), body.index("#### TUI (`horon-tui`)"))
+
     def test_a_missing_tui_result_still_renders_every_headless_fragment(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             results = Path(tmp)
@@ -667,7 +677,7 @@ class PartialRuns(unittest.TestCase):
     """A compare-only round must not overwrite the recorded full-run block."""
 
     def all_fragments(self, directory: Path) -> None:
-        for name in ("compare.md", "packages.md", "startup.txt", "loading-cold.txt", "loading-warm.txt",
+        for name in ("compare.md", "terminal.md", "packages.md", "startup.txt", "loading-cold.txt", "loading-warm.txt",
                      "tools.md", "reload.md", "compile.md", "tui.md"):
             (directory / name).write_text("# measured\n", encoding="utf-8")
 
@@ -687,7 +697,7 @@ class PartialRuns(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(doc.read_text(encoding="utf-8"), DOC)
             self.assertEqual(bench_docs.missing_suite_groups(bench_docs.find_platform_dirs(results)),
-                             ["packages", "startup", "loading", "tools", "reload", "compile", "tui"])
+                             ["terminal", "packages", "startup", "loading", "tools", "reload", "compile", "tui"])
 
     def test_compare_only_refreshes_versions_without_touching_the_full_record(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

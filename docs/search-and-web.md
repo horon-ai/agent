@@ -13,6 +13,7 @@
 | Definitions, references, hover, symbols, diagnostics, rename, code actions | `lsp` |
 | A web search | `web_search` |
 | One web page | `webfetch` |
+| A page that needs a browser: your app on `localhost`, a form, a sign-in, a picture of it | `browser` |
 | Something said in an earlier session | `session_search` |
 | Something earlier in this conversation (after compaction) | `conversation_search` |
 | Horon's own docs | `horon`, then `read horon://<page>` |
@@ -21,6 +22,8 @@
 
 - `before`/`after` (up to 20) show context lines; `paths_only: true` lists files only.
 - Inside a git repository it honors `.gitignore`; outside one it walks everything, including `node_modules`. Pass `path` and `glob` to narrow it.
+- `path` or `file` with one file searches that file alone, even an ignored one. A `glob` follows ripgrep's `-g`: `*.log` also finds ignored logs, and `!dist/` leaves out the folder.
+- Paths in the result use `/` on every system.
 - Each output line is capped at 240 bytes (`[line cut]` marks a cut line); the whole result is capped at 48 KiB, with the rest in an `artifact://` address.
 - `locate` is local and deterministic; its result starts with `confidence: ok|low|none`.
 
@@ -40,6 +43,8 @@ The language server must be on `PATH` and the project's own toolchain must be in
 
 When a server fails to start, stops responding or times out, the error quotes its last stderr lines (up to 8). `action: status` lists running servers. `horon diagnostics <files>` gives the same diagnostics from the shell.
 
+Once a server runs, it also checks every file the model changes below its root. The change does not wait for the check. New errors reach the model with the results of a later tool call; a turn that is about to end waits up to 1.5 seconds for them and goes on when there are any. Warnings, and errors already told, are left out. `[tools] edit_diagnostics = "start"` also starts an installed server for a changed file, `"off"` checks nothing.
+
 ## `web_search`
 
 - Engines: `duckduckgo`, `bing`, `searxng`, `custom` (`[websearch] custom`, an HTTP JSON endpoint). With no `engine` the configured order is tried.
@@ -49,6 +54,29 @@ When a server fails to start, stops responding or times out, the error quotes it
 ## `webfetch`
 
 Downloads up to 5 MB and returns at most 40,000 bytes of text, with the full body in an `artifact://` address. Loopback and private addresses are refused.
+
+## `browser`
+
+Opens pages in a real browser and shows them as text: Chrome, Chromium, Edge or Brave, whichever is installed. Horon installs none and starts it at the first `open`, with an empty profile that is deleted afterwards. Your own browser, its tabs and its logins are not touched.
+
+| Action | Use |
+| --- | --- |
+| `open` (`url`, `size` such as `390x844`, `visible`) | A web address, `localhost:3000` or `file:///path`. The answer is the page's text, with a mark such as `[e12]` on everything that can be used |
+| `click`, `type` (`text`, `submit`, `keep`), `press` (`key`), `select` (`text`), `scroll` (`to`) | Act on `target`, a mark or a CSS selector. The answer shows only the lines that changed |
+| `look` (`target`) | The page again, or one part of it |
+| `wait` (`text` or `target`, `gone`) | Until something is there, or no longer is |
+| `evaluate` (`script`) | JavaScript in the page; the last value is the answer |
+| `screenshot` (`target`, `full_page`) | A picture, for layout and colours |
+| `messages` | What the console and failed requests said since the last call |
+| `back`, `close` | Go back; end the browser |
+
+- Clicks and keys are real input events. A click on something that is covered, disabled or hidden says so instead of doing nothing.
+- An action waits until the page has been still for a moment, at most `timeout_secs` (default 15, up to 120). Errors of the page are shown with the action that caused them.
+- `visible: true` opens a window, so that you can sign in or take part; the session goes on in it.
+- `confirm` and `prompt` dialogs are dismissed unless `accept_dialogs` is set.
+- Everything except `look`, `wait`, `screenshot` and `messages` asks for approval like `bash`. With `[sandbox]` on the tool is refused, because a browser cannot be confined to the workspace.
+- The browser ends with the session, and after the idle window of `[server] idle_hibernation_secs`.
+- `[browser] path` or `HORON_AGENT_BROWSER` names another program of the Chromium family; `[browser] enabled = false` removes the tool.
 
 ## `session_search`
 

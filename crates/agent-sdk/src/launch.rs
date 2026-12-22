@@ -184,8 +184,8 @@ pub fn launch_instance(options: &LaunchOptions) -> Result<LaunchedInstance> {
             path.clone()
         }
         None => tempfile::Builder::new()
-            .prefix("horon-agent-sdk-instance-")
-            .tempdir()
+            .prefix(INSTANCE_PREFIX)
+            .tempdir_in(instance_root(std::env::temp_dir()))
             .map_err(launch_io)?
             .keep(),
     };
@@ -632,17 +632,17 @@ pub fn wait_for_socket(path: &Path, what: &str, timeout: Duration) -> Result<()>
     let deadline = Instant::now() + timeout;
     // Runtime startup normally takes only a few milliseconds after the first
     // failed dial. A fixed 100ms sleep therefore imposed almost exactly 100ms
-    // of artificial latency on every cold desktop launch. Start aggressively,
-    // then back off so a genuinely broken runtime still costs little CPU while
-    // we wait for the diagnostic timeout.
-    let mut retry_delay = Duration::from_millis(2);
-    const MAX_RETRY_DELAY: Duration = Duration::from_millis(25);
+    // of artificial latency on every cold desktop launch. Look every millisecond
+    // while a healthy start is due, then rarely, so a genuinely broken runtime
+    // still costs little CPU while we wait for the diagnostic timeout.
+    const STARTS_WITHIN: Duration = Duration::from_millis(200);
+    let begun = Instant::now();
     while Instant::now() < deadline {
         if socket_accepts(path) {
             return Ok(());
         }
-        std::thread::sleep(retry_delay.min(deadline.saturating_duration_since(Instant::now())));
-        retry_delay = (retry_delay * 2).min(MAX_RETRY_DELAY);
+        let delay = if begun.elapsed() < STARTS_WITHIN { 1 } else { 25 };
+        std::thread::sleep(Duration::from_millis(delay).min(deadline.saturating_duration_since(Instant::now())));
     }
     Err(Error::new(
         ErrorKind::LaunchFailed,
@@ -701,11 +701,27 @@ fn stop_daemon_pid(pid: i32) {
     horon_agent_platform::terminate_process(pid, Duration::from_secs(5));
 }
 
+const INSTANCE_PREFIX: &str = "horon-agent-sdk-instance-";
+
+/// Longest socket path that every system takes; macOS allows 103 bytes.
+const MAX_SOCKET_PATH_BYTES: usize = 103;
+
+/// Where a private instance lives: the temporary folder, or a shorter one when the
+/// instance's sockets would not fit there. macOS gives every user a long one.
+fn instance_root(temp: PathBuf) -> PathBuf {
+    let longest = temp.join(format!("{INSTANCE_PREFIX}XXXXXX/run/horon-agent-debug.sock"));
+    if longest.as_os_str().len() <= MAX_SOCKET_PATH_BYTES {
+        return temp;
+    }
+    let mut shorter = ["/tmp", "/var/tmp"].into_iter().map(PathBuf::from);
+    shorter.find(|root| root.is_dir()).unwrap_or(temp)
+}
+
 fn remove_ephemeral_home(home: &Path, timeout: Duration) {
     let Some(name) = home.file_name().and_then(OsStr::to_str) else {
         return;
     };
-    if home.parent() != Some(std::env::temp_dir().as_path()) || !name.starts_with("horon-agent-sdk-instance-") {
+    if home.parent() != Some(instance_root(std::env::temp_dir()).as_path()) || !name.starts_with(INSTANCE_PREFIX) {
         return;
     }
     let deadline = Instant::now() + timeout;
@@ -756,4 +772,22 @@ fn set_owner_only_file(path: &Path) -> Result<()> {
 
 fn launch_io(error: std::io::Error) -> Error {
     Error::new(ErrorKind::LaunchFailed, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_instance_leaves_a_temporary_folder_its_sockets_do_not_fit_in() {
+        let short = PathBuf::from("/tmp");
+        assert_eq!(instance_root(short.clone()), short);
+        // As long as the one macOS gives a user.
+        let long = PathBuf::from("/var/folders/6z/00znjmd54_v5r_ccgckhkz6r0000gn/T");
+        let root = instance_root(long.clone());
+        assert_eq!(
+            root == long,
+            !Path::new("/tmp").is_dir() && !Path::new("/var/tmp").is_dir()
+        );
+    }
 }

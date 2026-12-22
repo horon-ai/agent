@@ -10,7 +10,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::message::{ContentBlock, Role};
-use crate::protocol::{Request, ServerEvent};
+use crate::protocol::{Request, ServerEvent, SessionHistory};
 
 use super::adapter::Adapter;
 use super::frame;
@@ -35,8 +35,8 @@ pub(super) struct SessionState {
 }
 
 impl SessionState {
-    pub(super) fn from_history(history: &ServerEvent, model_override: Option<&str>) -> Self {
-        let ServerEvent::History {
+    pub(super) fn from_history(history: &SessionHistory, model_override: Option<&str>) -> Self {
+        let SessionHistory {
             session_id,
             messages,
             provider_name,
@@ -44,10 +44,7 @@ impl SessionState {
             reasoning_effort,
             token_usage_totals,
             ..
-        } = history
-        else {
-            return Self::empty(model_override);
-        };
+        } = history;
         let (input_tokens, output_tokens, cache_read, cache_write) = match token_usage_totals {
             Some(totals) => (
                 totals.input_tokens,
@@ -78,26 +75,6 @@ impl SessionState {
                 .count() as u64,
             user_messages: messages.iter().filter(|message| message.role == "user").count() as u64,
             assistant_messages: messages.iter().filter(|message| message.role == "assistant").count() as u64,
-        }
-    }
-
-    fn empty(model_override: Option<&str>) -> Self {
-        Self {
-            session_id: String::new(),
-            provider: "horon".to_string(),
-            model: model_override.unwrap_or("unknown").to_string(),
-            thinking_level: None,
-            plan_mode: false,
-            todo_phases: json!([]),
-            context_window: default_context_window(),
-            message_count: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-            cache_read: 0,
-            cache_write: 0,
-            tool_calls: 0,
-            user_messages: 0,
-            assistant_messages: 0,
         }
     }
 }
@@ -145,16 +122,16 @@ impl Adapter {
             Ok(reply) => reply,
             Err(error) => return Err(error),
         };
-        let ServerEvent::History {
+        let ServerEvent::History(history) = reply else {
+            anyhow::bail!("unexpected reply to get_model_catalog");
+        };
+        let SessionHistory {
             provider_name,
             provider_model,
             available_models,
             available_model_routes,
             ..
-        } = reply
-        else {
-            anyhow::bail!("unexpected reply to get_model_catalog");
-        };
+        } = *history;
         let provider = provider_name.unwrap_or_else(|| self.state.provider.clone());
         let profile = crate::config::config().providers.get(&provider).cloned();
         let base_url = match profile.as_ref() {
@@ -375,9 +352,10 @@ impl Adapter {
             id: self.daemon.next_id(),
         };
         let reply = self.daemon.request_settled(&request).await?;
-        let ServerEvent::History { messages, .. } = reply else {
+        let ServerEvent::History(history) = reply else {
             anyhow::bail!("unexpected reply to get_history");
         };
+        let messages = history.messages;
         if self.a2ui_negotiated && messages.is_empty() && !self.recorded_turn_messages.is_empty() {
             return Ok(self.recorded_turn_messages.clone());
         }

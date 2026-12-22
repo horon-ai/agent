@@ -16,8 +16,10 @@ use async_trait::async_trait;
 use horon_agent_swarm_core::validate_swarm_tldr;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::LazyLock;
 
 const REQUEST_ID: u64 = 1;
 
@@ -146,7 +148,7 @@ async fn fetch_plan_status(session_id: &str) -> Result<PlanGraphStatus> {
         session_id: session_id.to_string(),
     };
     match send_request(request).await {
-        Ok(ServerEvent::CommPlanStatusResponse { summary, .. }) => Ok(summary),
+        Ok(ServerEvent::CommPlanStatusResponse { summary, .. }) => Ok(*summary),
         Ok(response) => {
             ensure_success(&response)?;
             Err(anyhow::anyhow!("No plan status returned."))
@@ -1706,22 +1708,20 @@ fn format_swarm_model_list(
 pub struct CommunicateTool {
     /// Full tool description including the user-tunable swarm prompt
     /// (model-routing guidance loaded from `swarm-prompt.md`). Computed once at
-    /// registry construction so `description()` can hand out a borrowed str.
-    description: String,
+    /// registry construction; sessions without a prompt of their own share one.
+    description: Cow<'static, str>,
 }
 
 impl CommunicateTool {
     pub fn new() -> Self {
-        Self::new_for_working_dir(None)
-    }
-
-    fn new_for_working_dir(working_dir: Option<&std::path::Path>) -> Self {
-        const BASE_DESCRIPTION: &str = "Coordinate worker agents on explicit swarm commands. Spawn workers with a prompt, message them, and manage swarm plans. Use task for ordinary subagents.";
-        let swarm_prompt = crate::prompt::load_swarm_prompt(working_dir);
-        let description = if swarm_prompt.is_empty() {
-            BASE_DESCRIPTION.to_string()
-        } else {
+        fn describe(swarm_prompt: &str) -> String {
+            const BASE_DESCRIPTION: &str = "Coordinate worker agents on explicit swarm commands. Spawn workers with a prompt, message them, and manage swarm plans. Use task for ordinary subagents.";
             format!("{BASE_DESCRIPTION}\n\nSwarm prompt (user-tunable via ~/.horon/swarm-prompt.md):\n{swarm_prompt}")
+        }
+        static BUILT_IN: LazyLock<String> = LazyLock::new(|| describe(crate::prompt::DEFAULT_SWARM_PROMPT.trim()));
+        let description = match crate::prompt::load_swarm_prompt(None) {
+            Cow::Borrowed(_) => Cow::Borrowed(BUILT_IN.as_str()),
+            Cow::Owned(prompt) => Cow::Owned(describe(&prompt)),
         };
         Self { description }
     }
@@ -2163,12 +2163,11 @@ impl Tool for CommunicateTool {
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let mut params: CommunicateInput = serde_json::from_value(input)?;
 
-        // `to_session` and `target_session` both name a single session id. Historically
-        // different actions required different field names (e.g. `dm` wanted `to_session`
-        // while `assign_role`/`summary`/`status`/`start`/`resume` wanted `target_session`),
-        // which models frequently confuse, producing repeated "'to_session' is required" /
-        // "'target_session' is required" errors. Treat the two fields as interchangeable
-        // aliases so either name works for any action that targets a session.
+        if let Some(folder) = params.working_dir.as_deref() {
+            crate::sandbox::check_child_folder(&ctx.session_id, ctx.working_dir.as_deref(), folder)?;
+        }
+        // `to_session` and `target_session` both name a single session id, and models confuse
+        // which action takes which, so either name works for any action that targets a session.
         match (params.to_session.is_some(), params.target_session.is_some()) {
             (true, false) => params.target_session = params.to_session.clone(),
             (false, true) => params.to_session = params.target_session.clone(),

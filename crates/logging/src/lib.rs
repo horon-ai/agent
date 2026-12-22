@@ -7,6 +7,7 @@
 
 mod error_log;
 mod event_buffer;
+mod output;
 pub mod watchdog;
 
 use horon_agent_time::{Calendar, Timestamp};
@@ -14,15 +15,16 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock, TryLockError};
+use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
 use error_log::{ErrorLog, is_error_level};
+use output::{Output, Urgency};
+pub use output::{exit, flush};
 
 static LOGGER: Mutex<Option<Logger>> = Mutex::new(None);
 static CLEANUP_STARTED: AtomicBool = AtomicBool::new(false);
@@ -309,7 +311,7 @@ fn log_date_stamp(now: Timestamp) -> Option<String> {
 }
 
 pub struct Logger {
-    file: File,
+    output: Output,
     /// The line being written, kept between writes.
     line: String,
     /// The errors-only copy, opened at the first error line of a day.
@@ -337,21 +339,25 @@ impl Logger {
         let file = horon_agent_storage::open_owner_only_append(&path).ok()?;
 
         Some(Self {
-            file,
+            output: Output::new(file),
             line: String::new(),
             errors: ErrorLog::new(log_dir),
         })
     }
 
     fn write(&mut self, level: &str, message: &str) {
-        self.write_with(level, message, None, push_context_prefix);
+        let urgency = match level {
+            "INFO" | "DEBUG" | "TOOL" => Urgency::Later,
+            _ => Urgency::Now,
+        };
+        self.write_with((level, urgency), message, None, push_context_prefix);
     }
 
     /// Write one line. An error-level line is also copied to the error log,
     /// with `location`, the code that logged it, when that is known.
     fn write_with(
         &mut self,
-        level: &str,
+        (level, urgency): (&str, Urgency),
         message: &str,
         location: Option<&Location<'_>>,
         context_prefix: fn(&mut String),
@@ -368,19 +374,12 @@ impl Logger {
         let message_start = line.len();
         line.push_str(message);
         line.push('\n');
-        let written = self.file.write_all(line.as_bytes());
+        self.output.push(&line, urgency);
         if is_error_level(level) {
             self.errors.append(&calendar, &line, message_start, location);
         }
         if line.capacity() <= event_buffer::MAX_KEPT_BYTES {
             self.line = line;
-        }
-        if let Err(err) = written {
-            error_log::report(format_args!("horon-agent logger write failed: {err}"));
-            return;
-        }
-        if let Err(err) = self.file.flush() {
-            error_log::report(format_args!("horon-agent logger flush failed: {err}"));
         }
     }
 }
@@ -415,7 +414,7 @@ pub fn init() {
     }
     drop(guard);
 
-    horon_agent_platform_api::log::set_log_sink(platform_log_sink);
+    horon_agent_platform_api::log::set_log_sink(platform_log_sink, flush);
 
     // Prune stale daily log files once per process, off the startup path so
     // disk I/O never blocks launch. cleanup_old_logs is scoped to our own
@@ -451,7 +450,7 @@ pub fn error(message: &str) {
     write_level(LogLevel::Error, message, Some(Location::caller()));
 }
 
-/// How often [`panic_report`] tries the logger lock before giving up.
+/// How often [`panic_report`] tries a lock before giving up.
 const PANIC_LOCK_ATTEMPTS: u32 = 50;
 /// The pause between two of those tries.
 const PANIC_LOCK_RETRY: Duration = Duration::from_millis(2);
@@ -460,26 +459,29 @@ const PANIC_LOCK_RETRY: Duration = Duration::from_millis(2);
 ///
 /// This runs inside a panic hook, where the panicking thread may already hold
 /// the logger lock, the task-context lock or the thread context's borrow, so
-/// nothing here waits without bound: the logger lock is tried at most
+/// nothing here waits without bound: each lock is tried at most
 /// [`PANIC_LOCK_ATTEMPTS`] times, [`PANIC_LOCK_RETRY`] apart, and the context
 /// prefix is left out when its lock or borrow is busy. A poisoned logger lock
 /// is taken over, since the line is still worth writing. The message should
 /// carry the panic location itself, so no `[at file:line]` is added.
 pub fn panic_report(message: &str) {
-    for _ in 0..PANIC_LOCK_ATTEMPTS {
-        let mut guard = match LOGGER.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                std::thread::sleep(PANIC_LOCK_RETRY);
-                continue;
-            }
-        };
-        if let Some(logger) = guard.as_mut() {
-            logger.write_with("PANIC", message, None, try_push_context_prefix);
-        }
-        return;
+    if let Some(mut guard) = lock_within_bounds(&LOGGER)
+        && let Some(logger) = guard.as_mut()
+    {
+        logger.write_with(("PANIC", Urgency::Bounded), message, None, try_push_context_prefix);
     }
+}
+
+/// Take a lock from a panic hook: also a poisoned one, and not for ever.
+fn lock_within_bounds<T>(lock: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    for _ in 0..PANIC_LOCK_ATTEMPTS {
+        match lock.try_lock() {
+            Ok(guard) => return Some(guard),
+            Err(TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(PANIC_LOCK_RETRY),
+        }
+    }
+    None
 }
 
 /// Log a warning message
@@ -634,7 +636,11 @@ fn write_level(level: LogLevel, message: &str, location: Option<&Location<'_>>) 
     if let Ok(mut guard) = LOGGER.lock()
         && let Some(logger) = guard.as_mut()
     {
-        logger.write_with(level.as_str(), message, location, push_context_prefix);
+        let urgency = match level {
+            LogLevel::Info | LogLevel::Debug => Urgency::Later,
+            LogLevel::Warn | LogLevel::Error => Urgency::Now,
+        };
+        logger.write_with((level.as_str(), urgency), message, location, push_context_prefix);
     }
 }
 
@@ -748,7 +754,7 @@ pub fn crash(error: &str, context: &str) {
     if let Ok(mut guard) = LOGGER.lock()
         && let Some(logger) = guard.as_mut()
     {
-        logger.write_with("CRASH", &msg, Some(location), push_context_prefix);
+        logger.write_with(("CRASH", Urgency::Now), &msg, Some(location), push_context_prefix);
     }
 }
 
@@ -900,10 +906,10 @@ mod tests {
 
         let write = |name: &str, age_old: bool| {
             let path = dir.join(name);
-            let mut f = File::create(&path).expect("create file");
-            f.write_all(b"x").ok();
+            fs::write(&path, b"x").expect("create file");
             if age_old {
-                f.set_modified(old_mtime).expect("set mtime");
+                let file = fs::File::options().write(true).open(&path).expect("open file");
+                file.set_modified(old_mtime).expect("set mtime");
             }
             path
         };

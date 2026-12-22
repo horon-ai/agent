@@ -818,10 +818,9 @@ pub async fn http_error_body(response: reqwest::Response, context: &str) -> Stri
     }
 }
 
-/// Shared HTTP client for all generic provider requests. Creating a `reqwest::Client` is expensive
-/// (~10ms due to TLS init, connection pool setup), so we reuse a single instance. Provider-specific
-/// transports may override the User-Agent on individual requests when they intentionally need to
-/// match an official client.
+/// Shared HTTP client for all generic provider requests, so every caller uses one connection pool.
+/// Provider-specific transports may override the User-Agent on individual requests when they
+/// intentionally need to match an official client.
 pub fn shared_http_client() -> reqwest::Client {
     use std::sync::OnceLock;
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();

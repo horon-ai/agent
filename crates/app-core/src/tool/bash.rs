@@ -12,21 +12,28 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
-use std::process::Command as StdCommand;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command as TokioCommand;
 
 mod direnv;
 mod foreground_worker;
+mod login_state;
 mod notify;
+mod shell_command;
+pub(super) use shell_command::set_child_environment;
+use shell_command::{build_detached_shell_wrapper, build_shell_command, configure_background_command_stdio};
 mod stream;
 
 pub(crate) use stream::BackgroundTail;
+
+/// Read the login files now, so the first command does not wait for them.
+pub(crate) fn warm_login_state() {
+    drop(tokio::spawn(login_state::current()));
+}
 
 /// Context budget for one command's output; the rest is saved as an artifact.
 const MAX_OUTPUT_BYTES: usize = 30_000;
@@ -797,57 +804,6 @@ fn bash_minimizer_enabled() -> bool {
 #[cfg(test)]
 static BASH_MINIMIZER_TEST_OVERRIDE: Mutex<Option<bool>> = Mutex::new(None);
 
-/// Build the shell command for `cmd_str` and apply the non-interactive
-/// environment to it.
-///
-/// The shell itself (`bash -c`, `cmd.exe /D /S /C`, and the quoting each needs)
-/// comes from the platform adapter; the scratch directory is passed through the
-/// same call so a child's temporary files land there.
-fn build_shell_command(cmd_str: &str, pty: bool) -> TokioCommand {
-    // Only a POSIX shell reads the temporary-directory variables, so the
-    // scratch directory is created and passed only where the platform uses it.
-    let scratch = if horon_agent_platform::term::passes_scratch_dir_to_shell() {
-        tool_scratch_dir()
-    } else {
-        None
-    };
-    let mut cmd = TokioCommand::from(horon_agent_platform::process::shell_command(
-        cmd_str,
-        scratch.as_deref(),
-    ));
-    // Callers add their own variables after this, so those keep the last word.
-    if non_interactive_env_enabled() {
-        for (name, value) in non_interactive_env(pty) {
-            cmd.env(name, value.as_ref());
-        }
-    }
-    cmd
-}
-
-fn configure_background_command_stdio(command: &mut TokioCommand) {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-}
-
-/// Build the detached wrapper that runs `command` outside this session.
-///
-/// `None` means this platform has no local shell that can record the command's
-/// final working directory, so the caller must not take the detached path.
-fn build_detached_shell_wrapper(command: &str, cwd_capture: Option<&Path>) -> Option<StdCommand> {
-    let mut cmd = horon_agent_platform::term::detached_shell_command(command, cwd_capture)?;
-    if non_interactive_env_enabled() {
-        for (name, value) in non_interactive_env(false) {
-            cmd.env(name, value.as_ref());
-        }
-    }
-    if let Some(dir) = tool_scratch_dir() {
-        cmd.env("TMPDIR", &dir).env("HORON_AGENT_SCRATCH_DIR", dir);
-    }
-    Some(cmd)
-}
-
 static BASH_SESSION_CWDS: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
 
 fn bash_session_cwds() -> &'static Mutex<HashMap<String, PathBuf>> {
@@ -1116,6 +1072,7 @@ fn format_command_output(session_id: &str, command: &str, output: String, exit_c
 
     if let Some(code) = exit_code.filter(|code| *code != 0) {
         output.push_str(&format!("\n\nExit code: {}", code));
+        output.extend(crate::sandbox::denial_note(&output, exit_code));
     }
 
     if output.trim().is_empty() {
@@ -1461,11 +1418,8 @@ use bash_pty::{BoxedReader, BoxedWriter};
 use destructive_gate::destructive_command_refusal;
 pub use destructive_gate::validate_direct_bash_policy;
 
-/// The destructive-command gate, exposed so a monitored command cannot skip it.
-///
-/// A command monitor runs the same policy the `bash` tool applies, so a command
-/// refused here would be refused there too; without this a monitor would be a
-/// way around the gate.
+/// The destructive-command gate for `monitor` and `debug`, which run commands of
+/// the model too: without it either would be a way around what `bash` refuses.
 pub(super) fn monitored_command_refusal(command: &str, working_dir: Option<std::path::PathBuf>) -> Option<String> {
     destructive_command_refusal(command, None, working_dir)
 }
@@ -1668,6 +1622,8 @@ impl BashTool {
             && !wants_terminal
             && !bridged
             && direnv.is_empty()
+            // The client would run it outside the sandbox.
+            && !crate::sandbox::enabled()
             && let Some(bridge) = super::client_bridge::for_session(&ctx.session_id)
             && bridge.caps().terminal
         {
@@ -1704,7 +1660,9 @@ impl BashTool {
         // with that answer so it can pick a matching TERM/NO_COLOR set.
         let plan = bash_pty::plan(pty_mode, &params.command)?;
         let has_terminal = matches!(&plan, bash_pty::PtyPlan::Terminal(_));
-        let mut command = build_shell_command(&command_text, has_terminal);
+        let limits = crate::sandbox::limits(&ctx.session_id, ctx.working_dir.as_deref())?;
+        let login = login_state::current().await;
+        let mut command = build_shell_command(&command_text, has_terminal, limits.as_ref(), login.as_deref())?;
         command.envs(direnv);
         command
             .env("HORON_AGENT_SESSION_ID", &ctx.session_id)
@@ -2024,8 +1982,11 @@ impl BashTool {
         // directory, because its end time is unknowable.
         let cwd_capture = session_cwd.then(BashCwdCapture::new);
 
+        let limits = crate::sandbox::limits(&ctx.session_id, ctx.working_dir.as_deref())?;
+        let capture_path = cwd_capture.as_ref().map(BashCwdCapture::path);
+        let login = login_state::current().await;
         let Some(mut cmd) =
-            build_detached_shell_wrapper(&params.command, cwd_capture.as_ref().map(BashCwdCapture::path))
+            build_detached_shell_wrapper(&params.command, capture_path, limits.as_ref(), login.as_deref())?
         else {
             anyhow::bail!("this platform has no shell that can record a detached command's working directory");
         };
@@ -2038,15 +1999,15 @@ impl BashTool {
             cmd.current_dir(dir);
         }
 
+        let mut exits = horon_agent_platform::signal::ChildExits::watch();
         let mut child = horon_agent_platform::spawn_detached(&mut cmd)?;
         let pid = child.id();
         let resource_ticket =
             crate::session_processes::register(&ctx.session_id, pid, ProcessKind::Bash, &params.command);
         let shutdown_signal = ctx.graceful_shutdown_signal.clone();
-        // The detached child is checked by polling, because its exit has to be
-        // seen without holding a handle a reload would lose. Most commands end
-        // within milliseconds, so the interval starts short and doubles up to
-        // the old fixed 100 ms instead of making every quick command wait it out.
+        // The detached child is looked at again whenever some child ended, because
+        // its exit has to be seen without holding a handle a reload would lose. The
+        // interval covers a missed wake-up, the deadline and a reload.
         let mut poll_interval = DETACHED_POLL_MIN;
 
         loop {
@@ -2159,8 +2120,12 @@ impl BashTool {
                     })));
             }
 
-            tokio::time::sleep(poll_interval).await;
-            poll_interval = (poll_interval * 2).min(DETACHED_POLL_MAX);
+            tokio::select! {
+                () = exits.next() => {}
+                () = tokio::time::sleep(poll_interval) => {
+                    poll_interval = (poll_interval * 2).min(DETACHED_POLL_MAX);
+                }
+            }
         }
     }
 
@@ -2222,6 +2187,7 @@ impl BashTool {
         let finalized = manager.subscribe_finalized();
         let start_cwd = start_dir.clone();
         let call_command = command.clone();
+        let limits = crate::sandbox::limits(&ctx.session_id, ctx.working_dir.as_deref())?;
         let info = manager
             .spawn_with_notify_for_tool_call(
                 "bash",
@@ -2235,7 +2201,8 @@ impl BashTool {
                 move |output_path| async move {
                     let plan = bash_pty::plan(pty_mode, &command)?;
                     let has_terminal = matches!(&plan, bash_pty::PtyPlan::Terminal(_));
-                    let mut cmd = build_shell_command(&command, has_terminal);
+                    let login = login_state::current().await;
+                    let mut cmd = build_shell_command(&command, has_terminal, limits.as_ref(), login.as_deref())?;
                     cmd.envs(direnv);
                     cmd.env("HORON_AGENT_SESSION_ID", &session_id_env);
                     cmd.kill_on_drop(true);

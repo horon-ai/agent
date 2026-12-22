@@ -30,6 +30,13 @@ impl Disk {
         sync_file(file, self.mode)
     }
 
+    /// Flush bytes appended to a file whose creation is already confirmed,
+    /// observing `point` first.
+    pub fn sync_appended(&mut self, file: &File, point: IoPoint) -> Result<(), StoreError> {
+        self.hit(point)?;
+        horon_agent_platform::sync_appended(file, self.mode).map_err(io_error)
+    }
+
     /// Flush a directory entry, observing `point` first.
     ///
     /// The leaf must be a directory: a file path is refused before the platform
@@ -82,16 +89,7 @@ impl Disk {
                     self.directory(parent)?;
                 }
                 match horon_agent_platform::fs::create_private_dir(path) {
-                    // A platform whose create is `create_dir_all` reports success
-                    // for a leaf that already exists as a junction or a symlink,
-                    // and the recursive create above follows an intermediate one.
-                    // The leaf is therefore re-checked: it has to be the private
-                    // directory this call was asked for, not a link elsewhere.
-                    Ok(()) => {
-                        if !horon_agent_platform::fs::is_private_dir(&fs::symlink_metadata(path)?) {
-                            return Err(unsafe_path(path));
-                        }
-                    }
+                    Ok(()) => {}
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                         return self.directory(path);
                     }
@@ -181,11 +179,29 @@ fn options() -> OpenOptions {
     options
 }
 
+/// How often a file that fails its check is opened again.
+const REOPENS: usize = 4;
+
 /// Open a single-link, owner-private regular file without following its leaf.
 pub(crate) fn checked_file(path: &Path, writable: bool) -> Result<File, std::io::Error> {
-    let file = options().read(true).write(writable).open(path)?;
-    check_file(path, &file)?;
-    Ok(file)
+    open_checked(path, || options().read(true).write(writable).open(path))
+}
+
+/// Open `path` until the opened file is the one the path names.
+///
+/// A derived file is replaced by a rename, and one that lands between the open
+/// and the check leaves this reader with the old file, which no longer has a
+/// name. The path then names a good file, so it is opened again. A file that is
+/// unsafe by itself fails every time and is refused.
+fn open_checked(path: &Path, open: impl Fn() -> std::io::Result<File>) -> Result<File, std::io::Error> {
+    let mut reopens = REOPENS;
+    loop {
+        let file = open()?;
+        match check_file(path, &file) {
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied && reopens > 0 => reopens -= 1,
+            checked => return checked.map(|()| file),
+        }
+    }
 }
 
 pub(crate) fn new_file(path: &Path) -> Result<File, std::io::Error> {
@@ -194,13 +210,35 @@ pub(crate) fn new_file(path: &Path) -> Result<File, std::io::Error> {
     Ok(file)
 }
 
+/// Open the private file at `path` for writing, creating it when it is absent.
+pub(crate) fn existing_or_new_file(path: &Path) -> Result<File, std::io::Error> {
+    match checked_file(path, true) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => match new_file(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => checked_file(path, true),
+            created => created,
+        },
+        existing => existing,
+    }
+}
+
+/// Open the event log for appending when there is one.
+pub(crate) fn existing_log(path: &Path) -> Result<File, std::io::Error> {
+    let file = options().read(true).append(true).open(path)?;
+    check_file(path, &file)?;
+    Ok(file)
+}
+
+/// Open the event log for appending, and say whether this call created it.
 pub(crate) fn log_file(path: &Path) -> Result<(File, bool), std::io::Error> {
-    let (file, created) = match options().read(true).append(true).create_new(true).open(path) {
-        Ok(file) => (file, true),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            (options().read(true).append(true).open(path)?, false)
+    let existing = || options().read(true).append(true).open(path);
+    let (file, created) = match existing() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match options().read(true).append(true).create_new(true).open(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (existing()?, false),
+                created => (created?, true),
+            }
         }
-        Err(error) => return Err(error),
+        opened => (opened?, false),
     };
     check_file(path, &file)?;
     Ok((file, created))
@@ -251,3 +289,7 @@ pub(crate) mod observation {
         OBSERVED.with(|log| log.borrow_mut().push((point, mode)));
     }
 }
+
+#[cfg(test)]
+#[path = "blobs_tests.rs"]
+mod tests;

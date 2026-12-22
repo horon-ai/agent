@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,15 @@ class WorkspaceImpactTests(unittest.TestCase):
         self.assertIn("horon-package-example", res["impacted"])
         self.assertTrue(res["run_package_example"])
 
+    def test_every_package_the_workflow_compiles_can_be_selected(self) -> None:
+        workflow = (impact.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        compiled = {
+            package
+            for listed in re.findall(r"packages\+?=\((-p [^)]*)\)", workflow)
+            for package in listed.replace("-p ", "").split()
+        }
+        self.assertEqual(compiled, set(impact.full_packages_for_os("Linux")))
+
     def test_shared_platform_linux_unix_propagates_to_platform_macos_and_dependents(self) -> None:
         res = self.run_pr("crates/platform-linux/src/unix.rs")
         self.assertTrue(res["scoped"])
@@ -75,8 +85,6 @@ class WorkspaceImpactTests(unittest.TestCase):
     def test_full_fallback_on_shared_files_push_labels_or_metadata_failure(self) -> None:
         full_linux = impact.full_packages_for_os("Linux")
         full_macos = impact.full_packages_for_os("macOS")
-        self.assertEqual(len(full_linux), 27)
-        self.assertEqual(len(full_macos), 26)
 
         for path in (
             "Cargo.toml",

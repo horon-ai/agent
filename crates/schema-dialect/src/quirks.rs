@@ -53,7 +53,9 @@ fn store_path() -> Option<PathBuf> {
         let home = if let Ok(horon_agent_home) = std::env::var("HORON_HOME") {
             PathBuf::from(horon_agent_home)
         } else {
-            dirs::home_dir()?.join(".horon")
+            std::env::home_dir()
+                .filter(|home| !home.as_os_str().is_empty())?
+                .join(".horon")
         };
         Some(home.join("schema-quirks.json"))
     }

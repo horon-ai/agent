@@ -33,13 +33,39 @@ impl EventGraph {
     pub fn with_blobs(
         id: &SessionId,
         events: &[EventEnvelope],
+        resolve: impl FnMut(&EventEnvelope) -> Result<Vec<u8>, StoreError>,
+    ) -> Result<Self, StoreError> {
+        for event in events {
+            event.validate()?;
+            event.verify_hash()?;
+        }
+        Self::build(id, events, resolve)
+    }
+
+    /// The graph of a log that was just scanned, whose records the scan has
+    /// already checked one by one.
+    ///
+    /// # Errors
+    /// Refuses a damaged scan, and otherwise fails as [`Self::with_blobs`] does.
+    pub fn from_scan(
+        id: &SessionId,
+        report: &ScanReport,
+        resolve: impl FnMut(&EventEnvelope) -> Result<Vec<u8>, StoreError>,
+    ) -> Result<Self, StoreError> {
+        if let Some(error) = &report.damage {
+            return Err(error.clone());
+        }
+        Self::build(id, &report.events, resolve)
+    }
+
+    fn build(
+        id: &SessionId,
+        events: &[EventEnvelope],
         mut resolve: impl FnMut(&EventEnvelope) -> Result<Vec<u8>, StoreError>,
     ) -> Result<Self, StoreError> {
         let mut records = BTreeMap::<EventId, EventEnvelope>::new();
         let mut payloads = BTreeMap::new();
         for event in events {
-            event.validate()?;
-            event.verify_hash()?;
             if event.session_id != *id {
                 return Err(StoreError::invalid_request(
                     StoreErrorCode::InvalidReference,
@@ -54,11 +80,11 @@ impl EventGraph {
                     ));
                 }
             } else {
-                let value = match event.body()? {
-                    EventBody::Inline => event.payload_value()?.clone(),
-                    EventBody::Blob => event.hydrate_from_blob(&resolve(event)?)?.payload,
+                let payload = match event.body()? {
+                    EventBody::Inline => Payload::parse(event, event.payload_value()?)?,
+                    EventBody::Blob => Payload::parse(event, &event.hydrate_from_blob(&resolve(event)?)?.payload)?,
                 };
-                payloads.insert(event.event_id.clone(), Payload::parse(event, &value)?);
+                payloads.insert(event.event_id.clone(), payload);
                 records.insert(event.event_id.clone(), event.clone());
             }
         }
@@ -159,16 +185,13 @@ impl EventGraph {
     /// Propagates scan damage, incomplete tails, missing blobs and graph failures.
     pub fn open(paths: &SessionPaths, id: &SessionId) -> Result<Self, StoreError> {
         let report = full_scan(paths, id)?;
-        if let Some(error) = report.damage {
-            return Err(error);
-        }
         if !report.torn_tail.is_empty() {
             return Err(StoreError::internal(
                 StoreErrorCode::CorruptLog,
                 "recover torn tail before replay",
             ));
         }
-        Self::with_blobs(id, &report.events, |event| {
+        Self::from_scan(id, &report, |event| {
             let reference = event
                 .payload_ref
                 .as_ref()

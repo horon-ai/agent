@@ -6,6 +6,7 @@
 
 mod allocator;
 mod child_exit;
+mod confine;
 pub mod ipc;
 mod locale;
 mod process_usage;
@@ -29,10 +30,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use horon_agent_platform_api::{
-    FileIds, FileStamp, PlatformAdapter, PlatformResources, ProcessMemoryFacts, ReadyChild, SleepAssertion, StdinState,
-    StopRequest, SyncMode,
+    Confinement, FileIds, FileStamp, PlatformAdapter, PlatformResources, ProcessMemoryFacts, ReadyChild,
+    SleepAssertion, StdinState, StopRequest, SyncMode,
 };
-use rustls::ClientConfig;
+use rustls::client::danger::ServerCertVerifier;
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::CertificateDer;
 
 /// Linux implementation of [`PlatformAdapter`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -60,8 +63,11 @@ impl PlatformAdapter for Adapter {
         true
     }
 
-    fn tls_client_config() -> Arc<ClientConfig> {
-        tls::client_config()
+    fn server_verifier(
+        extra_roots: Vec<CertificateDer<'static>>,
+        provider: Arc<CryptoProvider>,
+    ) -> Result<Arc<dyn ServerCertVerifier>, rustls::Error> {
+        tls::server_verifier(extra_roots, provider)
     }
 
     fn is_process_running(pid: u32) -> bool {
@@ -226,12 +232,21 @@ impl PlatformAdapter for Adapter {
         resources::host_resources(disk_path)
     }
 
+    fn home_dir() -> Option<PathBuf> {
+        dirs::home_dir()
+    }
+
     fn user_config_home() -> Option<PathBuf> {
-        // The XDG base-directory convention: `$XDG_CONFIG_HOME`, or `~/.config`
-        // when it is unset.
+        // The XDG base-directory convention: `$XDG_CONFIG_HOME`, which counts
+        // only when it is absolute, or `~/.config`.
         std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .filter(|folder| folder.is_absolute())
+            .or_else(|| Self::home_dir().map(|home| home.join(".config")))
+    }
+
+    fn managed_config_dir() -> PathBuf {
+        PathBuf::from("/etc/horon")
     }
 
     fn system_locale() -> Option<String> {
@@ -294,6 +309,10 @@ impl PlatformAdapter for Adapter {
         unix::shell_command_escaped(command, temp_dir)
     }
 
+    fn confine(command: Command, limits: &Confinement) -> io::Result<Command> {
+        confine::confine(command, limits)
+    }
+
     fn process_working_dirs() -> Vec<PathBuf> {
         #[cfg(target_os = "linux")]
         {
@@ -346,6 +365,10 @@ impl PlatformAdapter for Adapter {
         allocator::configure(use_system_allocator);
     }
 
+    fn release_free_heap() -> bool {
+        allocator::release()
+    }
+
     fn main_thread_stack_size() -> Option<usize> {
         // The default main-thread stack is large enough on Unix.
         None
@@ -383,19 +406,6 @@ impl PlatformAdapter for Adapter {
     }
 }
 
-impl Adapter {
-    /// Build a client configuration that also trusts `extra_roots`.
-    ///
-    /// Production code takes the cached configuration from
-    /// [`PlatformAdapter::tls_client_config`]; this hook lets tests inject a
-    /// private CA and prove it is accepted beside the real trust set.
-    #[doc(hidden)]
-    pub fn client_config_with_extra_roots(
-        extra_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
-    ) -> Result<ClientConfig, rustls::Error> {
-        tls::build(extra_roots)
-    }
-}
 /// Inert sleep-prevention assertion: only macOS can keep the machine awake.
 pub struct PowerAssertion;
 

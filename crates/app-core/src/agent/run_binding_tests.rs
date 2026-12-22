@@ -3,7 +3,7 @@
 
 use super::*;
 
-use horon_agent_base::durable_runtime::{Binding, DurableRuntimeStore, JournalOptions, StopCause};
+use horon_agent_base::durable_runtime::{Binding, DurableRuntimeStore, JournalOptions, RunStopped, StopCause};
 
 fn home() -> std::path::PathBuf {
     horon_agent_base::storage::horon_agent_dir().expect("the sandbox home resolves")
@@ -33,7 +33,8 @@ fn mirror_rev(session_id: &str) -> u64 {
 }
 
 /// The four end-of-run states resolve to the copy that holds the higher
-/// version, and a session no copy describes falls back to its defaults.
+/// version. A session no copy describes is closed: nothing says that a process
+/// still runs it.
 #[tokio::test]
 async fn end_of_run_crash_states_load_the_higher_version() {
     let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
@@ -48,15 +49,17 @@ async fn end_of_run_crash_states_load_the_higher_version() {
             }],
         );
         session.save().expect("the session saves");
-        let live = session.status.clone();
         let live_mirror = std::fs::read(mirror_path(id)).expect("the live mirror exists");
         session.mark_closed();
         session.save().expect("the close saves");
-        let closed = session.status.clone();
         let closed_rev = mirror_rev(id);
         drop(session);
 
-        // The stop row states the closed binding at the version the close wrote.
+        // The stop row states the closed binding at the version the close wrote,
+        // and the journal takes it only for a run it saw start.
+        let run_id = Agent::mint_run_id();
+        let closed_binding = Some(Binding::new(closed_rev, SessionStatus::Closed));
+        let stopped = RunStopped::with_binding(StopCause::Completed, None, closed_binding);
         let mut store = DurableRuntimeStore::open_in_with(
             &journal_root(),
             id,
@@ -67,12 +70,10 @@ async fn end_of_run_crash_states_load_the_higher_version() {
         )
         .expect("the journal opens");
         store
-            .append_run_stopped(
-                "run-1",
-                StopCause::Completed,
-                None,
-                Some(Binding::new(closed_rev, SessionStatus::Closed)),
-            )
+            .append(&run_id, Payload::RunStarted(RunStarted::with_binding(None, None)))
+            .expect("the start row lands");
+        store
+            .append(&run_id, Payload::RunStopped(stopped))
             .expect("the stop row lands");
         drop(store);
 
@@ -90,10 +91,9 @@ async fn end_of_run_crash_states_load_the_higher_version() {
         }
 
         let reloaded = Session::load(id).expect("the session loads");
-        let expected = if matches!(state, State::MirrorOnly | State::Neither) {
-            live.clone()
-        } else {
-            closed.clone()
+        let expected = match state {
+            State::MirrorOnly => SessionStatus::Active,
+            State::Both | State::RowOnly | State::Neither => SessionStatus::Closed,
         };
         assert_eq!(reloaded.status, expected, "{state:?} reads the newer copy");
     }
@@ -116,4 +116,20 @@ impl State {
             State::Neither => "binding_neither",
         }
     }
+}
+
+/// A row is flushed under its journal's lock, and one session's disk must not
+/// hold up another session's turn.
+#[tokio::test]
+async fn a_row_waits_only_for_rows_of_its_own_session() {
+    let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+    let row = || Payload::RunStarted(RunStarted::with_binding(None, None));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let slow = dispatch_run_row("row_slow", &Agent::mint_run_id(), row(), move || {
+        held.recv().expect("the test releases it");
+    });
+    let quick = dispatch_run_row("row_quick", &Agent::mint_run_id(), row(), || {});
+    assert!(quick.landed());
+    release.send(()).expect("the slow row waits");
+    assert!(slow.landed());
 }

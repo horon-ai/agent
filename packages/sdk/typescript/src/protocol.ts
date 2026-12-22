@@ -96,7 +96,8 @@ export type RuntimeCommand =
   | "language"
   | "timezone"
   | "subagents"
-  | "persona";
+  | "persona"
+  | "loop";
 
 /** How one package command runs: a Markdown template or a child process. */
 export type PackageCommandKind = "template" | "executable";

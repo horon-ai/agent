@@ -50,7 +50,7 @@ def suite_commands(binary: str, out: Path) -> dict[str, list[str]]:
         + ["--binary", binary, "--sessions", "1,2", "--events", "50", "--json-out", str(out / "reload.json")],
         "compare": script("bench_compare.py")
         + ["--bin", f"horon={binary}", "--tools", "horon", "--scenarios", "oneshot", "sessions"]
-        + ["--sessions", "1", "2", "--turns", "1", "--oneshot-runs", "1", "--version-runs", "1"]
+        + ["--sessions", "1", "2", "--shared-sessions", "0", "--turns", "1", "--oneshot-runs", "1", "--version-runs", "1"]
         + ["--timeout", "60", "--json-out", str(out / "compare.json")],
     }
 

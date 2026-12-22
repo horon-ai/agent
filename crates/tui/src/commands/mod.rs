@@ -995,6 +995,7 @@ const SERVER_VARIANTS: &[RuntimeCommand] = &[
     RuntimeCommand::Timezone,
     RuntimeCommand::Subagents,
     RuntimeCommand::Persona,
+    RuntimeCommand::Loop,
 ];
 
 /// Every runtime command under the name the protocol serialises it to.

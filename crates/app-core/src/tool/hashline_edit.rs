@@ -15,7 +15,7 @@
 
 use super::file_diff::touch_preview;
 use super::{ToolContext, ToolOutput};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::Result;
 use horon_agent_edit_safety::{Tag, tag_for};
 use serde::Deserialize;
@@ -599,6 +599,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
     let content = tokio::fs::read_to_string(&path)
         .await
         .map_err(|error| anyhow::anyhow!("cannot read {} as UTF-8 text: {error}", params.file_path))?;
+    let (content, notebook) = super::notebook::open(&path, content);
 
     let (ops, new_content): (Vec<ResolvedOp<'_>>, Cow<'_, str>) = if params.ops.is_empty() {
         (Vec::new(), Cow::Borrowed(content.as_str()))
@@ -627,16 +628,12 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
     }
     clear_noop(&ctx.session_id, &path);
 
-    let before = super::undo::bytes(content.as_bytes());
+    let before = super::undo::bytes(super::notebook::original(notebook.as_ref(), &content).as_bytes());
+    let file_content = super::notebook::file_content(notebook.as_ref(), new_text)?;
     let mut pending: Vec<super::undo::PendingFile> = Vec::new();
     match &file_op {
         FileLevelOp::None => {
-            tokio::fs::write(&path, new_text).await?;
-            pending.push(super::undo::PendingFile {
-                path: path.clone(),
-                before,
-                after: super::undo::bytes(new_text.as_bytes()),
-            });
+            pending.push(super::file_write::replace(&path, file_content.as_bytes(), Some(before)).await?);
         }
         FileLevelOp::Delete => {
             tokio::fs::remove_file(&path)
@@ -652,11 +649,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
             let Some(dest) = &move_destination else {
                 anyhow::bail!("`move_to` is missing its destination path.");
             };
-            if let Some(parent) = dest.parent() {
-                tokio::fs::create_dir_all(parent).await?;
-            }
-            let dest_before = super::undo::capture(dest).await;
-            tokio::fs::write(dest, new_text).await?;
+            let moved = super::file_write::replace(dest, file_content.as_bytes(), None).await?;
             if let Err(error) = tokio::fs::remove_file(&path).await {
                 // Leave one file, not two: drop the copy we just wrote.
                 if let Err(rollback) = tokio::fs::remove_file(dest).await {
@@ -670,11 +663,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
                     params.file_path
                 );
             }
-            pending.push(super::undo::PendingFile {
-                path: dest.clone(),
-                before: dest_before,
-                after: super::undo::bytes(new_text.as_bytes()),
-            });
+            pending.push(moved);
             pending.push(super::undo::PendingFile {
                 path: path.clone(),
                 before,
@@ -707,16 +696,16 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
         FileLevelOp::Delete => "deleted the file".to_string(),
         FileLevelOp::Move(destination) => format!("moved the file to {destination}"),
     };
-    Bus::global().publish(BusEvent::FileTouch(FileTouch {
+    super::edit_diagnostics::publish(FileTouch {
         session_id: ctx.session_id.clone(),
         path: path.to_path_buf(),
         op: FileOp::Edit,
         intent,
         summary: Some(summary),
         detail: touch_preview(&diff),
-    }));
+    });
     if let FileLevelOp::Move(destination) = &file_op {
-        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+        super::edit_diagnostics::publish(FileTouch {
             session_id: ctx.session_id.clone(),
             path: move_destination
                 .clone()
@@ -725,7 +714,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
             intent: None,
             summary: Some(format!("moved here from {}", params.file_path)),
             detail: None,
-        }));
+        });
     }
 
     let mut body = match &file_op {

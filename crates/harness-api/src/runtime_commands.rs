@@ -100,6 +100,13 @@ pub enum RuntimeCommand {
     /// Answered lock-free; a switch or an edit reaches a session's prompt at
     /// its next turn start, so a running turn keeps its cached prefix.
     Persona,
+    /// Repeat a prompt in this session until a limit or until it is stopped.
+    ///
+    /// `args` is `[every?, xN?, prompt words…]` to start one, `[]` to list them
+    /// and `["stop", id?]` to stop one or all. The reply's `data.loops` holds
+    /// `id`, `prompt`, `next`, `every_secs`, `until` and `runs_left` of each.
+    /// Answered lock-free, so a loop can be stopped while its turn runs.
+    Loop,
 }
 
 /// How one package command runs.

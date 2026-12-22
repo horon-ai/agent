@@ -1,32 +1,9 @@
-use super::{Agent, HORON_AGENT_REPO_SOURCE_STATE, WORKING_GIT_STATE_CACHE};
+use super::Agent;
+use super::utils::git_state_for_dir;
 use crate::logging;
-use crate::session::{EnvSnapshot, GitState};
+use crate::session::EnvSnapshot;
 use horon_agent_time::Timestamp;
 use std::path::Path;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum EnvSnapshotDetail {
-    Minimal,
-    Full,
-}
-
-pub(super) fn cached_git_state_for_dir(
-    dir: &Path,
-    git_state_for_dir: impl Fn(&Path) -> Option<GitState>,
-) -> Option<GitState> {
-    let cache_key = dir.to_path_buf();
-    if let Ok(cache) = WORKING_GIT_STATE_CACHE.lock()
-        && let Some(state) = cache.get(&cache_key)
-    {
-        return state.clone();
-    }
-
-    let state = git_state_for_dir(dir);
-    if let Ok(mut cache) = WORKING_GIT_STATE_CACHE.lock() {
-        cache.insert(cache_key, state.clone());
-    }
-    state
-}
 
 impl Agent {
     /// Set logging context for this agent's session/provider
@@ -50,7 +27,7 @@ impl Agent {
         if self.provisional_init_pending {
             return;
         }
-        let snapshot = self.build_env_snapshot(reason, self.env_snapshot_detail());
+        let snapshot = self.build_env_snapshot(reason);
         self.session.record_env_snapshot(snapshot.clone());
         if let Ok(json) = serde_json::to_string(&snapshot) {
             logging::info(&format!("ENV_SNAPSHOT {}", json));
@@ -67,28 +44,10 @@ impl Agent {
         }
     }
 
-    pub(super) fn env_snapshot_detail(&self) -> EnvSnapshotDetail {
-        if self.session.visible_conversation_message_count() == 0 {
-            EnvSnapshotDetail::Minimal
-        } else {
-            EnvSnapshotDetail::Full
-        }
-    }
-
-    pub(super) fn build_env_snapshot(&self, reason: &str, detail: EnvSnapshotDetail) -> EnvSnapshot {
-        let (horon_agent_git_hash, horon_agent_git_dirty) = match detail {
-            EnvSnapshotDetail::Full => HORON_AGENT_REPO_SOURCE_STATE.clone(),
-            EnvSnapshotDetail::Minimal => (None, None),
-        };
-
+    fn build_env_snapshot(&self, reason: &str) -> EnvSnapshot {
         let working_dir = self.session.working_dir.clone();
-        let working_git = match detail {
-            EnvSnapshotDetail::Full => working_dir
-                .as_deref()
-                .and_then(|dir| cached_git_state_for_dir(Path::new(dir), super::utils::git_state_for_dir)),
-            EnvSnapshotDetail::Minimal => None,
-        };
-
+        let working_git = working_dir.as_deref().map(Path::new).and_then(git_state_for_dir);
+        let version = horon_agent_build_meta::version();
         EnvSnapshot {
             captured_at: Timestamp::now(),
             reason: reason.to_string(),
@@ -96,9 +55,12 @@ impl Agent {
             working_dir,
             provider: self.provider.name().to_string(),
             model: self.provider.model().to_string(),
-            horon_agent_version: horon_agent_build_meta::version().to_string(),
-            horon_agent_git_hash,
-            horon_agent_git_dirty,
+            horon_agent_version: version.to_string(),
+            // What this binary was built from, not what its checkout holds now.
+            horon_agent_git_hash: Some(horon_agent_build_meta::git_hash())
+                .filter(|hash| *hash != "unknown")
+                .map(str::to_string),
+            horon_agent_git_dirty: Some(version.ends_with(", dirty)")),
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
             pid: std::process::id(),

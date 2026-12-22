@@ -31,10 +31,15 @@ fn continue_selects_latest_unarchived_session_in_workspace() -> Result<()> {
             session.record_archive(true, "test")?;
         }
     }
-    assert_eq!(latest_workspace_session(&home, &cwd)?, "session_continue_latest");
+    for resumes_here in [true, false] {
+        assert_eq!(
+            latest_workspace_session(&home, &cwd, resumes_here)?,
+            "session_continue_latest"
+        );
+    }
     let empty = cwd.join("empty");
     assert_eq!(
-        latest_workspace_session(&home, &empty).unwrap_err().to_string(),
+        latest_workspace_session(&home, &empty, false).unwrap_err().to_string(),
         format!("No eligible saved session in workspace {}", empty.display())
     );
     Ok(())

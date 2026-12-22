@@ -9,13 +9,13 @@
 //! socket. After that a launch is allowed, so a daemon that really ended is
 //! started again the way the first connection would have started it.
 
-use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use horon_agent_sdk::{ErrorKind, EventStream, HoronAgentClient};
 
 use super::sessions::{self, Dial};
 use super::{AttachedSession, Incoming};
+use crate::wake::Waking;
 
 /// How long the worker only dials before it may start a runtime itself.
 const DIAL_ONLY: Duration = Duration::from_secs(30);
@@ -123,7 +123,7 @@ pub(super) type Followed<'a> = (
 ///
 /// Answers whether the worker goes on. When it cannot, the client is told why
 /// and stays disconnected.
-pub(super) fn recover(dial: &Dial, socket: &str, events: &Sender<Incoming>, followed: Followed<'_>) -> bool {
+pub(super) fn recover(dial: &Dial, socket: &str, events: &Waking<Incoming>, followed: Followed<'_>) -> bool {
     let (client, stream, session_id, working_dir) = followed;
     // The dial can take a while against a server still starting; the client
     // says it is trying rather than leaving the closed banner up meanwhile.
@@ -149,7 +149,7 @@ pub(super) fn recover(dial: &Dial, socket: &str, events: &Sender<Incoming>, foll
 /// spending) are read again on the new connection, as an attach reads them.
 /// Answers whether the UI is still listening.
 pub(super) fn restore(
-    events: &Sender<Incoming>,
+    events: &Waking<Incoming>,
     back: Restored,
     client: &mut HoronAgentClient,
     stream: &mut EventStream,

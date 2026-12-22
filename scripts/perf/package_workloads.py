@@ -54,6 +54,7 @@ from pathlib import Path
 
 import bench_common as bc
 import bench_compare as bcmp
+import bench_peak
 import mock_llm_server as mm
 
 SCENARIO_EMPTY = "empty"
@@ -249,7 +250,7 @@ def run_turn(binary: str, env: dict, cwd: str, prompt: str, tools: str, mock, ti
         text=True,
         **bc.new_group_kwargs(),
     )
-    sampler = bc.MemorySampler(proc.pid, interval=0.03).start()
+    sampler = bench_peak.PeakSampler(proc.pid).start()
     timed_out = False
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
@@ -298,7 +299,6 @@ def summarize(runs: list[dict], expect_call: bool) -> dict:
     """Collapse the repeats into one row, keeping the evidence of a real turn."""
     times = [run["ms"] for run in runs if run.get("ms") is not None]
     firsts = [run["first_request_ms"] for run in runs if run.get("first_request_ms") is not None]
-    peaks = [run["peak_rss_bytes"] for run in runs if run.get("peak_rss_bytes")]
     errors = [str(run["error"]) for run in runs if run.get("error")]
     results = [run["last_tool_result"] for run in runs if run.get("last_tool_result")]
     calls = [run["tool_round_trip"] for run in runs if run.get("tool_round_trip") is not None]
@@ -321,7 +321,7 @@ def summarize(runs: list[dict], expect_call: bool) -> dict:
         "ms": times_summary["median"] if times_summary and failure is None else None,
         "summary": times_summary,
         "first_request_ms": bc.summarize(firsts),
-        "peak_rss_bytes": max(peaks) if peaks else None,
+        "peak_rss_bytes": bc.median_peak(runs),
         "tool_round_trip": round_trip,
         "tools": sorted({name for run in runs for name in run.get("tools") or []}),
         "status": "ok" if failure is None else "failed",

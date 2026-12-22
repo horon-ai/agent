@@ -8,8 +8,9 @@ use crate::server::{
 use crate::tool::Registry;
 use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Instant;
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex, RwLock};
 
 type SessionAgents = Arc<RwLock<HashMap<String, Arc<Mutex<Agent>>>>>;
@@ -75,6 +76,23 @@ async fn resolve_consult_source(
         None => crate::session_scope::ensure_visible(caller_id, &source)?,
     }
     Ok(source)
+}
+
+/// The event sender of a session no client listens to.
+///
+/// It stays open while the server runs, because a closed one reads as a member
+/// that is gone. All such sessions share it: a channel sets room for its first
+/// 32 events aside, which was a sixth of what an idle session holds.
+pub(super) fn unheard_events() -> UnboundedSender<ServerEvent> {
+    static SHARED: StdMutex<Option<UnboundedSender<ServerEvent>>> = StdMutex::new(None);
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    // The reader ends with its runtime, and the next runtime starts another.
+    if let Some(events) = shared.as_ref().filter(|events| !events.is_closed()) {
+        return events.clone();
+    }
+    let (events, mut unheard) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move { while unheard.recv().await.is_some() {} });
+    shared.insert(events).clone()
 }
 
 #[expect(
@@ -177,6 +195,11 @@ pub(super) async fn create_headless_session(
         report_back_to_session_id.clone(),
         narrowed_tools,
     );
+    // A worker follows its coordinator's preset; a session without one keeps the
+    // default its constructor applied.
+    if let Some(coordinator) = report_back_to_session_id.as_deref() {
+        new_agent.inherit_model_preset(crate::tool::session_model_preset(coordinator));
+    }
     if let Some(source) = consult_source.as_ref() {
         new_agent.install_forked_transcript(source)?;
         // Persist the classification, not only the list this agent was born
@@ -300,15 +323,9 @@ pub(super) async fn create_headless_session(
     // snapshotted before the spawn's schema existed. Installed only after every
     // fallible step above, so a refused spawn leaves no schema slot behind.
     if let Some(schema) = output_schema {
-        crate::tool::yield_result::prepare(&client_session_id, schema.clone());
         new_agent
-            .registry()
-            .register(
-                crate::tool::yield_result::YIELD_TOOL.to_string(),
-                Arc::new(crate::tool::yield_result::YieldTool::new(&schema)),
-            )
+            .install_yield(&schema, crate::tool::yield_result::Contract::WithReport)
             .await;
-        new_agent.allow_tool(crate::tool::yield_result::YIELD_TOOL);
     }
 
     {
@@ -373,13 +390,6 @@ pub(super) async fn create_headless_session(
         .map(|s| s.to_string())
         .unwrap_or_else(|| client_session_id[..8.min(client_session_id.len())].to_string());
 
-    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<ServerEvent>();
-    tokio::spawn(async move {
-        while event_rx.recv().await.is_some() {
-            // Drain events to keep channel alive
-        }
-    });
-
     {
         let now = Instant::now();
         let mut members = swarm_members.write().await;
@@ -387,7 +397,7 @@ pub(super) async fn create_headless_session(
             client_session_id.clone(),
             SwarmMember {
                 session_id: client_session_id.clone(),
-                event_tx: event_tx.clone(),
+                event_tx: unheard_events(),
                 event_txs: HashMap::new(),
                 working_dir: working_dir.clone(),
                 swarm_id: swarm_id.clone(),

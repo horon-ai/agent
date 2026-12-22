@@ -7,7 +7,7 @@
 
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use horon_agent_platform_api::{FileIds, FileStamp};
 
@@ -60,6 +60,14 @@ pub fn harden_dir_permissions(path: &Path) {
     Current::harden_dir_permissions(path);
 }
 
+/// Whether a directory can be renamed while a file inside it is open.
+///
+/// `false` on Windows, where one open handle anywhere below the directory
+/// refuses the rename.
+pub fn renames_directories_in_use() -> bool {
+    cfg!(not(windows))
+}
+
 /// Whether `metadata` describes a directory only its owner can enter.
 pub fn is_private_dir(metadata: &Metadata) -> bool {
     Current::is_private_dir(metadata)
@@ -97,6 +105,14 @@ pub fn is_private_file(metadata: &Metadata) -> bool {
 /// Whether `path` names a file this process may execute.
 pub fn is_executable(path: &Path) -> bool {
     Current::is_executable(path)
+}
+
+/// The program a command called `name` starts, looked up on `PATH`.
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .flat_map(|folder| [folder.join(name), folder.join(format!("{name}.exe"))])
+        .find(|program| is_executable(program))
 }
 
 /// Whether metadata from `symlink_metadata` describes a path indirection.
@@ -151,9 +167,8 @@ pub fn request_owner_only_mode(options: &mut OpenOptions) {
 
 /// Create a directory only its owner can enter.
 ///
-/// On Unix the mode is requested at creation and an existing leaf is an error
-/// the caller decides about; on Windows the whole path is created with the
-/// parent's inherited ACL.
+/// An existing leaf is an error the caller decides about. On Unix the mode is
+/// requested at creation; on Windows the folder has the parent's inherited ACL.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     Current::create_private_dir(path)
 }
@@ -310,11 +325,10 @@ pub fn open_verified_owner_only_secret_file(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn open_verified_owner_only_secret_file_rejects_0644_and_symlink() {
         use std::os::unix::fs::PermissionsExt;

@@ -2,35 +2,59 @@
 use crate::cache_io::Stamp;
 use crate::index::Index;
 use crate::*;
+use std::borrow::Cow;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(crate) struct WriterState {
     pub source: Option<Stamp>,
     pub index: Index,
     pub probe: ReadProbe,
+    /// The derived context of the newest committed event, when it is known.
     pub context: Option<crate::context_cache::CachedContext>,
+    /// Whether `context` was built for an explicitly selected head.
+    pub context_selected: bool,
     pub tools: crate::cache_tools::ToolHistory,
     pub enabled: bool,
     /// Derived publication is deferred to one rebuild at the end of this batch.
     pub batch: bool,
-    /// This batch's marker identity, captured only after file and directory sync.
-    pub batch_dirty: Option<Stamp>,
+    /// The log this batch appends to, kept open between its events.
+    pub batch_log: Option<std::fs::File>,
+    /// Whether every byte since this batch checked the log is its own.
+    pub batch_checked: bool,
+    /// Whether this batch looked at the log and has not appended yet.
+    pub batch_looked: bool,
+    /// The dirty marker as this writer last left it.
+    pub marker: Option<Stamp>,
     pub warning: Option<StoreError>,
     pub blobs: std::collections::BTreeMap<String, Stamp>,
     /// Whether the log's directory entry has been confirmed with a flush.
     pub log_directory_durable: bool,
+    /// Whether a full flush of the log itself has succeeded in this writer, so
+    /// later flushes only have to confirm appended bytes.
+    pub log_file_durable: bool,
     /// Log bytes were written and their flush is deferred to the batch's end.
     pub pending_log_sync: bool,
+    /// Whether this batch is confirmed after it was answered, by the next
+    /// [`BlockingWriter::flush_pending_log`].
+    pub confirm_later: bool,
+    /// The log's directory entry waits for that same call.
+    pub directory_owed: bool,
 }
 
 impl BlockingWriter {
-    pub(crate) fn finish_original(&mut self, sealed: &SealedEvent) {
+    /// Record a committed original, reporting whether the index now carries it.
+    pub(crate) fn finish_original(&mut self, sealed: &SealedEvent) -> bool {
         match self.state.committed((&self.paths, &self.id), sealed.envelope()) {
-            Ok(()) => self.update_cache(sealed),
+            Ok(()) => {
+                self.update_cache(sealed);
+                true
+            }
             Err(error) => {
                 self.state.source = None;
                 self.state.context = None;
                 self.state.warning = Some(error);
+                false
             }
         }
     }
@@ -53,7 +77,7 @@ impl BlockingWriter {
         selected: Option<&EventId>,
         probe: ReadProbe,
     ) -> Result<crate::checkpoint::RecentContext, StoreError> {
-        let (context, _catalog) = self.repair_cache(selected, probe.clone())?;
+        let (context, _catalog) = self.repair_cache(selected, probe.clone(), None)?;
         context.materialize((&self.paths, &probe), Some(&self.state.index))
     }
 
@@ -66,7 +90,7 @@ impl BlockingWriter {
         selected: Option<&EventId>,
         probe: ReadProbe,
     ) -> Result<crate::checkpoint::StubContext, StoreError> {
-        let (context, _catalog) = self.repair_cache(selected, probe.clone())?;
+        let (context, _catalog) = self.repair_cache(selected, probe.clone(), None)?;
         context.materialize_stub((&self.paths, &probe))
     }
 
@@ -95,24 +119,64 @@ impl BlockingWriter {
     where
         E: From<StoreError>,
     {
+        self.run_batch(job, true)
+    }
+
+    /// Run `job` as [`Self::batched`] does, leaving its log bytes to be confirmed.
+    ///
+    /// The bytes are in the file, so a reader sees them and a crash of this
+    /// process keeps them; only a power cut can still lose them. The caller owes
+    /// [`Self::flush_pending_log`] before anything outside the log relies on them.
+    /// The next batch of this writer pays the debt too, because a flush confirms
+    /// the whole file.
+    /// # Errors
+    /// Returns the error from `job`. A job that fails is flushed like any other
+    /// batch, and the flush error then outranks its own.
+    /// # Panics
+    /// Resumes a panic from `job` as [`Self::batched`] does.
+    pub fn batched_ahead<T, E>(
+        &mut self,
+        job: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E>
+    where
+        E: From<StoreError>,
+    {
+        self.run_batch(job, false)
+    }
+
+    fn run_batch<T, E>(
+        &mut self,
+        job: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
+        confirm: bool,
+    ) -> std::result::Result<T, E>
+    where
+        E: From<StoreError>,
+    {
         if self.state.batch {
             return job(self);
         }
         self.state.batch = true;
-        self.state.batch_dirty = None;
+        self.state.confirm_later = !confirm;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(self)));
         self.state.batch = false;
-        self.state.batch_dirty = None;
+        self.state.confirm_later = false;
+        // Bytes a job wrote before it failed or panicked are confirmed even when
+        // the caller would confirm a successful one itself: nobody else will.
+        let flushed = if confirm || !matches!(result, Ok(Ok(_))) {
+            self.flush_pending_log()
+        } else {
+            Ok(())
+        };
+        self.end_batch();
         match result {
-            Ok(Ok(value)) => self.flush_pending_log().map(|()| value).map_err(E::from),
-            Ok(Err(error)) => match self.flush_pending_log() {
+            Ok(Ok(value)) => flushed.map(|()| value).map_err(E::from),
+            Ok(Err(error)) => match flushed {
                 Ok(()) => Err(error),
                 Err(flush) => Err(E::from(flush)),
             },
             Err(panic) => {
-                // Bytes the job already wrote must not be left unconfirmed by a
-                // panic either; a failure here is reported with the other warnings.
-                if let Err(error) = self.flush_pending_log() {
+                // Nobody receives this failure; it is reported with the other warnings.
+                if let Err(error) = flushed {
                     self.state.warning = Some(error);
                 }
                 std::panic::resume_unwind(panic)
@@ -120,7 +184,54 @@ impl BlockingWriter {
         }
     }
 
-    /// Rebuilds the derived state once for the batch that just committed.
+    /// Close the batch's log and remember the file it left behind.
+    ///
+    /// The handle closes first, because Windows settles a file's times when its
+    /// writer closes it. A batch whose last append failed keeps the older stamp,
+    /// so the next append reads the log again.
+    fn end_batch(&mut self) {
+        self.state.batch_log = None;
+        self.state.batch_looked = false;
+        if std::mem::take(&mut self.state.batch_checked) {
+            // The handle that wrote it was verified when it was opened, so one look
+            // is enough. A log that cannot be stamped is read again before the
+            // next append.
+            let log = self.paths.root().join(self.id.as_str()).join("events.jsonl");
+            self.state.source = match std::fs::symlink_metadata(log) {
+                Ok(metadata) if metadata.is_file() => Some(Stamp::of(&metadata)),
+                _ => None,
+            };
+        }
+    }
+
+    /// Which file the log is after the last batch, or `None` when only another
+    /// look can tell.
+    pub fn log_identity(&self) -> Option<LogIdentity> {
+        self.state.source.as_ref().map(LogIdentity::of)
+    }
+
+    /// Whether `context` still describes the whole log for this selection.
+    fn context_is_current(&self, selected: Option<&EventId>) -> Result<bool, StoreError> {
+        let Some(context) = &self.state.context else {
+            return Ok(false);
+        };
+        if self.state.context_selected != selected.is_some()
+            || selected.is_some_and(|head| *head != context.head)
+            || self.state.index.last().is_none_or(|row| !row.is(&context.head))
+        {
+            return Ok(false);
+        }
+        if self.state.batch {
+            return Ok(self.state.batch_checked);
+        }
+        Ok(self.state.source == Stamp::optional(&self.paths.events_log(&self.id)?)?)
+    }
+
+    /// Publishes the derived state once for the batch that just committed.
+    ///
+    /// Events that only extended the conversation were already carried into the
+    /// cached context, so publishing them reads nothing back. Anything else — a
+    /// revision, a compaction, another branch — is rebuilt from the log.
     ///
     /// The originals and the selected head are already durable, so a failure here
     /// is recorded in Self::cache_warning and left discoverable through the dirty
@@ -129,9 +240,17 @@ impl BlockingWriter {
     /// # Errors
     /// Returns original damage or cache I/O errors; committed originals remain durable.
     pub fn rebuild_cache(&mut self, selected: Option<&EventId>) -> Result<(), StoreError> {
-        let probe = self.state.probe.clone();
-        match self.repair_cache(selected, probe) {
-            Ok((_context, catalog)) => {
+        // The published stamps must describe a log no handle is still writing.
+        self.state.batch_log = None;
+        let published = match self.context_is_current(selected) {
+            Ok(true) => self.dirty().and_then(|()| self.publish_context(selected)),
+            Ok(false) => self
+                .repair_cache(selected, self.state.probe.clone(), None)
+                .map(|(_context, catalog)| catalog),
+            Err(error) => Err(error),
+        };
+        match published {
+            Ok(catalog) => {
                 self.state.warning = match catalog {
                     crate::catalog::RowWrite::Written => None,
                     crate::catalog::RowWrite::Deferred => Some(crate::catalog::deferred_row()),
@@ -146,22 +265,103 @@ impl BlockingWriter {
         }
     }
 
+    /// Rebuild and publish the derived files, from the log this writer `scanned`
+    /// when it opened if that is still the log.
     pub(crate) fn repair_cache(
         &mut self,
         selected: Option<&EventId>,
         probe: ReadProbe,
+        scanned: Option<Arc<ScanReport>>,
     ) -> Result<(crate::context_cache::CachedContext, crate::catalog::RowWrite), StoreError> {
         self.dirty()?;
         let cache = crate::checkpoint::SessionCache::new(self.paths.clone(), probe);
-        let rebuilt = cache.rebuild((&self.id, selected), &mut self.disk)?;
+        let scanned = self.state.source.clone().zip(scanned);
+        let rebuilt = cache.rebuild((&self.id, selected), scanned, &mut self.disk)?;
         self.state.index = rebuilt.index;
         self.state.tools = rebuilt.tools;
-        if selected.is_none() {
-            self.state.context = Some(rebuilt.context.clone());
-        } else {
-            self.state.context = None;
-        }
+        self.state.context = Some(rebuilt.context.clone());
+        self.state.context_selected = selected.is_some();
         Ok((rebuilt.context, rebuilt.catalog))
+    }
+
+    /// Publish the cached context without reading the log.
+    fn publish_context(&mut self, selected: Option<&EventId>) -> Result<crate::catalog::RowWrite, StoreError> {
+        let context = self
+            .state
+            .context
+            .take()
+            .ok_or_else(|| crate::recovery::corrupt("cached context absent"))?;
+        let cache = crate::checkpoint::SessionCache::new(self.paths.clone(), self.state.probe.clone());
+        let written = cache.publish((&context, selected), &mut self.state.index, &mut self.disk)?;
+        self.state.context = Some(context);
+        Ok(written)
+    }
+
+    /// Carry the cached context over one committed event.
+    ///
+    /// The result equals a replay of the whole log for an event that only
+    /// extends the conversation. `false` means the event can change what came
+    /// before it, or continues a head this context does not describe, and the
+    /// log has to be replayed.
+    fn advance(&mut self, sealed: &SealedEvent) -> Result<bool, StoreError> {
+        let event = sealed.envelope();
+        let state = &mut self.state;
+        let Some(context) = state.context.as_mut() else {
+            return Ok(false);
+        };
+        if context.head == event.event_id {
+            return Ok(true);
+        }
+        if event.parent_event_id.as_ref() != Some(&context.head) {
+            return Ok(false);
+        }
+        let value = match sealed.blob() {
+            Some(bytes) => Cow::Owned(event.hydrate_from_blob(bytes)?.payload),
+            None => Cow::Borrowed(event.payload_value()?),
+        };
+        match crate::projection_payload::Payload::parse(event, &value)? {
+            crate::projection_payload::Payload::Appended(payload) => {
+                state.tools.append(&payload.message)?;
+                state.index.activate_append(&event.event_id, context.active_count)?;
+                context.push(
+                    &ProjectedMessage {
+                        event_id: event.event_id.clone(),
+                        message: payload.message,
+                    },
+                    event.payload_ref.is_none(),
+                )?;
+            }
+            crate::projection_payload::Payload::Metadata(payload) => {
+                // A replay drops the compaction when the route changes, which
+                // brings every older message back into the active context.
+                if context.compaction.is_some() {
+                    let previous = context.metadata.resolve((&self.paths, &self.id), &state.probe)?;
+                    if previous.model != payload.metadata.model
+                        || previous.provider_key != payload.metadata.provider_key
+                        || previous.route_api_method != payload.metadata.route_api_method
+                    {
+                        return Ok(false);
+                    }
+                }
+                context.metadata = crate::cache_values::CachedValue::capture(
+                    &payload.metadata,
+                    crate::cache_values::PayloadSource {
+                        record: state.index.get(&event.event_id)?.reference(),
+                        field: crate::cache_values::PayloadField::Metadata,
+                    },
+                )?;
+            }
+            crate::projection_payload::Payload::Auxiliary(_) => {}
+            crate::projection_payload::Payload::Created(_)
+            | crate::projection_payload::Payload::Revised(_)
+            | crate::projection_payload::Payload::Compacted(_)
+            | crate::projection_payload::Payload::Blocked(_)
+            | crate::projection_payload::Payload::Archive(_)
+            | crate::projection_payload::Payload::Unknown => return Ok(false),
+        }
+        context.head = event.event_id.clone();
+        context.activity_at = event.timestamp;
+        Ok(true)
     }
 
     pub(crate) fn update_cache(&mut self, sealed: &SealedEvent) {
@@ -169,10 +369,12 @@ impl BlockingWriter {
             return;
         }
         if self.state.batch {
-            // The batch publishes derived state once, after its last original. The
-            // context it started from no longer describes the log, so it is dropped
-            // rather than advanced event by event.
-            self.state.context = None;
+            // The batch publishes derived state once, after its last original.
+            // An event the context cannot absorb drops it, and the publication
+            // then replays the log, which also reports what is wrong with it.
+            if !matches!(self.advance(sealed), Ok(true)) {
+                self.state.context = None;
+            }
             return;
         }
         match self.publish_committed(sealed) {
@@ -194,51 +396,13 @@ impl BlockingWriter {
     }
 
     fn publish_committed(&mut self, sealed: &SealedEvent) -> Result<crate::catalog::RowWrite, StoreError> {
-        let event = sealed.envelope();
-        let cache = crate::checkpoint::SessionCache::new(self.paths.clone(), self.state.probe.clone());
-        if let Some(mut context) = self.state.context.take() {
-            if context.head == event.event_id {
-                let written = cache.publish((&context, None), &self.state.index, &mut self.disk)?;
-                self.state.context = Some(context);
-                return Ok(written);
-            }
-            if event.parent_event_id.as_ref() == Some(&context.head) {
-                let value = match sealed.blob() {
-                    Some(bytes) => event.hydrate_from_blob(bytes)?.payload,
-                    None => event.payload_value()?.clone(),
-                };
-                match crate::projection_payload::Payload::parse(event, &value)? {
-                    crate::projection_payload::Payload::Appended(payload) => {
-                        self.state.tools.append(&payload.message)?;
-                        self.state
-                            .index
-                            .activate_append(&event.event_id, context.active_count)?;
-                        context.push(
-                            &ProjectedMessage {
-                                event_id: event.event_id.clone(),
-                                message: payload.message,
-                            },
-                            event.payload_ref.is_none(),
-                        )?;
-                        context.head = event.event_id.clone();
-                        context.activity_at = event.timestamp;
-                        let written = cache.publish((&context, None), &self.state.index, &mut self.disk)?;
-                        self.state.context = Some(context);
-                        return Ok(written);
-                    }
-                    crate::projection_payload::Payload::Created(_)
-                    | crate::projection_payload::Payload::Revised(_)
-                    | crate::projection_payload::Payload::Metadata(_)
-                    | crate::projection_payload::Payload::Compacted(_)
-                    | crate::projection_payload::Payload::Blocked(_)
-                    | crate::projection_payload::Payload::Archive(_)
-                    | crate::projection_payload::Payload::Auxiliary(_)
-                    | crate::projection_payload::Payload::Unknown => {}
-                }
-            }
+        if !self.state.context_selected && self.advance(sealed)? {
+            return self.publish_context(None);
         }
-        let rebuilt = cache.rebuild((&self.id, None), &mut self.disk)?;
+        let cache = crate::checkpoint::SessionCache::new(self.paths.clone(), self.state.probe.clone());
+        let rebuilt = cache.rebuild((&self.id, None), None, &mut self.disk)?;
         self.state.context = Some(rebuilt.context);
+        self.state.context_selected = false;
         self.state.index = rebuilt.index;
         self.state.tools = rebuilt.tools;
         Ok(rebuilt.catalog)
@@ -249,7 +413,7 @@ impl WriterState {
     pub fn check_event(&self, source: (&SessionPaths, &SessionId), event: &EventEnvelope) -> Result<bool, StoreError> {
         let existing = self.index.find(&event.event_id);
         if let Some(old) = existing {
-            if old.hash != event.content_hash {
+            if !old.has_hash(&event.content_hash) {
                 return Err(StoreError::hash_conflict(
                     "same event id has different content",
                     Vec::new(),
@@ -267,12 +431,16 @@ impl WriterState {
         }
         Ok(existing.is_some())
     }
-    pub fn unchanged(&self, paths: &SessionPaths, id: &SessionId) -> Result<bool, StoreError> {
-        if self.source != Stamp::optional(&paths.events_log(id)?)? {
-            return Ok(false);
+    /// Whether the payloads the log refers to are still the files they were.
+    pub fn blobs_unchanged(&self, paths: &SessionPaths, id: &SessionId) -> Result<bool, StoreError> {
+        if self.blobs.is_empty() {
+            return Ok(true);
         }
+        // One check of the directory covers every file in it.
+        let mut path = paths.blobs_dir(id)?.join("blob");
         for (hash, stamp) in &self.blobs {
-            if Stamp::optional(&paths.blob_file(id, hash)?)?.as_ref() != Some(stamp) {
+            path.set_file_name(format!("{hash}.json"));
+            if !Stamp::holds(Some(stamp), &path)? {
                 return Ok(false);
             }
         }
@@ -301,7 +469,47 @@ impl WriterState {
                 Stamp::read(&source.0.blob_file(source.1, &reference.sha256)?)?,
             );
         }
-        self.source = Stamp::optional(&source.0.events_log(source.1)?)?;
+        // A batch stamps its log once, when it ends.
+        if !self.batch {
+            self.source = Stamp::optional(&source.0.events_log(source.1)?)?;
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::*;
+
+    /// A writer trusts a log whose identity and times it recorded. The flush that
+    /// follows a batch must not move them, or every commit would read the log again.
+    #[test]
+    fn a_flush_after_the_batch_leaves_the_log_as_it_was_recorded() {
+        let root = std::env::temp_dir().join(format!("horon-ahead-{}", uuid::Uuid::new_v4()));
+        let paths = SessionPaths::new(root.clone());
+        let id = SessionId::parse("ahead").expect("an id");
+        let mut writer = BlockingWriter::open(paths, id.clone()).expect("a writer");
+        writer.enable_cache(ReadProbe::default());
+        let created = EventDraft::new(
+            id,
+            EventId::new_v4(),
+            None,
+            OriginId::new_v4(),
+            Timestamp::UNIX_EPOCH,
+            EventKind::new(KnownEventKind::SessionCreated),
+            serde_json::json!({"metadata": SessionMetadata::default(), "branch_root": false}),
+        )
+        .seal()
+        .expect("an event");
+        writer
+            .batched_ahead(|writer| writer.append(&created))
+            .expect("the event is in the log");
+        assert!(writer.state.pending_log_sync && writer.state.directory_owed);
+        writer.flush_pending_log().expect("the log is confirmed");
+        assert!(!writer.state.pending_log_sync && !writer.state.directory_owed);
+        let log = writer.paths.events_log(&writer.id).expect("a safe path");
+        assert!(writer.log_unchanged(&log).expect("the log is there"));
+        drop(writer);
+        std::fs::remove_dir_all(root).expect("the folder goes away");
     }
 }

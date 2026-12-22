@@ -50,8 +50,26 @@ Automatic structured compaction starts above the prompt budget, not at equality.
 
 ## Goals and todos
 
-- `todo` keeps the session's task list; `horon run` continues up to 6 extra turns while todos stay unfinished.
+- `todo` keeps the session's task list. Send the plan once as `todos`, then only what changes: `{"update": [{"id": "2", "status": "completed"}]}`. `{}` returns the list. `horon run` continues up to 6 extra turns while todos stay unfinished.
 - `goal` (`create`, `list`, `show`, `resume`, `update`) keeps a durable objective. An active goal continues the run turn after turn up to a cap; `budget_tokens` stops it when the session's spend reaches the budget.
+
+## Repeat a prompt or run it later
+
+| Need | Do this |
+| --- | --- |
+| Repeat a prompt in this session | `/loop 10m check the deploy`: at once, then every 10 minutes. The interval is `90s`, `10m`, `2h` or `1d`, one minute at least; without one it is 10 minutes. |
+| Only a few times | `/loop 10m x6 check the deploy` |
+| See the loops of this session | `/loop` |
+| Stop | `/loop stop` for all of them, `/loop stop <id>` for one. A turn that is running goes on. |
+| Let the agent do it | The `schedule` tool: `wake_in_minutes` or `wake_at` runs a task once, `every_minutes` repeats it, `action: "cancel"` ends it. The agent can end a loop itself when it has nothing left to do. |
+
+- A loop belongs to the daemon: it goes on after the client closed and after the daemon restarted. It ends after 7 days, after its last run, or with its session.
+- It never interrupts. When its session is at work, it waits until the turn is over, and runs it missed are not made up for.
+- Every run is a normal turn: it costs tokens, and a tool that asks for approval asks ([safety.md](safety.md)).
+
+## JSON answers
+
+`horon run --output-schema <SCHEMA|@FILE> "<message>"` prints only a JSON value that matches the schema; `--json` and `--ndjson` carry it as `structured_output`. The model submits it with `yield` and gets the validation errors when it does not match. The run exits `1` when no value matches after three retries, when the model reports it cannot finish, or when the schema itself is unusable.
 
 ## Spend limits
 

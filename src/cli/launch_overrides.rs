@@ -26,6 +26,11 @@ pub(crate) struct LaunchOverrideArgs {
     #[arg(long = "role", global = true, value_name = "NAME=MODEL", action = clap::ArgAction::Append)]
     pub(crate) role: Vec<String>,
 
+    /// Start the session with `[model_presets.<NAME>]` (run, repl and the
+    /// interactive client). In run and repl, --model and --thinking win over it.
+    #[arg(long = "model-preset", global = true, value_name = "NAME")]
+    pub(crate) model_preset: Option<String>,
+
     /// Disable the `[prewalk]` handoff for this launch only.
     #[arg(long = "no-prewalk", global = true)]
     pub(crate) no_prewalk: bool,

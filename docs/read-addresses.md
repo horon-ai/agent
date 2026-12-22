@@ -16,9 +16,14 @@ Besides ordinary files, `read` resolves these addresses. Line selectors (`:40-80
 | `history://current` | This session's stored transcript, including what compaction removed from the model's view | Needs `[tools] context_notes = true` (default) |
 | `history://<session-id>` | The transcript of a session this one spawned | Not other sessions |
 | `agent://<id>` | The result a finished child agent published | See [swarm.md](swarm.md) |
+| `pr://<number>` | A pull request: state, failing and running checks, text, changed files, comments, reviews and comments on lines | Needs the GitHub CLI `gh`, signed in. The repository is the one of the working folder; `pr://<owner>/<repository>/<number>` names another |
+| `pr://<number>/diff`, `pr://<number>/diff/<path>` | Its changes, all or those of one file or folder | |
+| `issue://<number>` | An issue with its comments | Same forms as `pr://` |
+| `pr://`, `issue://` | The 30 newest open ones | `pr://<owner>/<repository>` for another repository |
 | `<file>.zip`, `.tar`, `.tar.gz`, `.tgz` | Member list; `archive.zip:dir/file.txt` reads one member | Members over 8 MiB, absolute paths and `..` are refused |
 | `<file>.db`, `.sqlite`, `.sqlite3`, `.db3` | Tables with row counts; `app.db:users` shows the schema and rows, `?limit=&offset=` pages them | Opened read-only |
 | `<file>.pdf` | Extracted text, up to 64 KiB per call | |
+| `<file>.ipynb` | Its cells as text, then their outputs in short form | `:raw` returns the JSON ([editing.md](editing.md#jupyter-notebooks)) |
 | PNG, JPEG, GIF, WebP | Sent to the model as an image when it accepts images | PNG and JPEG are decoded first: a corrupt image is refused with `the image data is corrupt` instead of breaking the conversation |
 | BMP, ICO, TIFF | Converted to PNG, then sent | |
 
@@ -29,5 +34,6 @@ Besides ordinary files, `read` resolves these addresses. Line selectors (`:40-80
 | A tool result ends with an `artifact://` address | `read` it with a line range for the part you need |
 | You need text compaction removed | `read history://current` with a selector, or `conversation_search` |
 | A child agent finished | `read agent://<id>` |
+| You were asked to look at a pull request | `read pr://<number>`, then `read pr://<number>/diff/<path>` for the files that matter |
 | A question about Horon itself | `horon` tool to search, then `read horon://<page>` |
 | `history://` refused | `[tools] context_notes` is off |

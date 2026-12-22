@@ -207,6 +207,9 @@ impl Provider for RoleProvider {
     fn available_efforts(&self) -> Vec<&'static str> {
         vec!["low", "medium", "high"]
     }
+    fn available_models_for_switching(&self) -> Vec<String> {
+        vec!["parent-model".into(), "plan-model".into()]
+    }
 
     async fn complete(
         &self,
@@ -248,6 +251,50 @@ async fn run_tasks(agent: &Agent, tasks: serde_json::Value) -> Vec<serde_json::V
         .await
         .unwrap();
     output.metadata.unwrap()["tasks"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn task_subagents_follow_the_model_preset_until_it_is_turned_off() {
+    let _guard = crate::storage::lock_test_env();
+    let _env = ProfileEnv::new(
+        CORE_TOOL_PROFILE,
+        Some(
+            r#"
+[model_presets.focus.subagents.all]
+effort = "low"
+[model_presets.focus.subagents.plan]
+model = "plan-model"
+effort = "high"
+[subagents.worker]
+model = "setting-model"
+effort = "medium"
+"#,
+        ),
+    );
+    let provider = Arc::new(RoleProvider::new());
+    let mut agent = role_parent(provider).await;
+    agent.apply_named_model_preset("focus").unwrap();
+    let tasks = json!([{"agent": "plan", "task": "job-plan"}, {"agent": "worker", "task": "job-worker"}]);
+
+    let rows = run_tasks(&agent, tasks.clone()).await;
+    assert_eq!(
+        (&rows[0]["model"], &rows[0]["effort"]),
+        (&json!("plan-model"), &json!("high"))
+    );
+    // `all` outranks the worker's table for effort; it names no model.
+    assert_eq!(
+        (&rows[1]["model"], &rows[1]["effort"]),
+        (&json!("setting-model"), &json!("low"))
+    );
+
+    agent.clear_model_preset().unwrap();
+    let rows = run_tasks(&agent, tasks).await;
+    assert_eq!(rows[0]["model"], "parent-model");
+    assert_eq!(
+        (&rows[1]["model"], &rows[1]["effort"]),
+        (&json!("setting-model"), &json!("medium"))
+    );
 }
 
 const DEFAULT_ROLE_LINE: &str = "You are a general-purpose subagent.";

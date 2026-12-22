@@ -448,6 +448,15 @@ pub fn build_ambient_system_prompt(
 }
 
 pub fn format_scheduled_session_message(item: &ScheduledItem) -> String {
+    if let Some(repeat) = &item.repeat {
+        return format!(
+            "[Loop {}, {}]\n{}\n\nWhen this needs no more runs, end the loop: tool `schedule`, {{\"action\":\"cancel\",\"schedule_id\":\"{}\"}}.",
+            item.id,
+            repeat.describe(),
+            item.context,
+            item.id
+        );
+    }
     let mut lines = vec![
         "[Scheduled task]".to_string(),
         "A scheduled task for this session is now due.".to_string(),

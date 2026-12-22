@@ -2,6 +2,9 @@
 
 use horon_agent_tool_types::{LanguageSetting, TimezoneSetting};
 
+use horon_agent_sdk::RuntimeCommand;
+
+use crate::sdk_bridge::Command;
 use crate::{gallery, settings};
 
 /// Parsed command line.
@@ -25,6 +28,8 @@ pub struct Args {
     pub add_dirs: Vec<std::path::PathBuf>,
     /// Extra settings files, applied in the order given.
     pub config: Vec<std::path::PathBuf>,
+    /// `[model_presets.<name>]` to apply to the attached session.
+    pub model_preset: Option<String>,
     /// Interface and agent response language override for this launch.
     pub language: Option<LanguageSetting>,
     /// IANA timezone override for this launch (`auto` or canonical IANA name).
@@ -51,6 +56,46 @@ pub struct Args {
 }
 
 impl Args {
+    /// What the launch flags ask of the session, in the order they apply.
+    ///
+    /// The preset and the extra roots go before the goal, so its first turn
+    /// already sees them.
+    pub(crate) fn startup_commands(&self) -> Vec<Command> {
+        let ask = |command, arguments| Command::Runtime { command, arguments };
+        let preset = self
+            .model_preset
+            .clone()
+            .map(|name| ask(RuntimeCommand::ModelPreset, vec!["apply".to_string(), name]));
+        let roots = self.add_dirs.iter().map(|directory| {
+            ask(
+                RuntimeCommand::Dirs,
+                vec!["add".to_string(), directory.display().to_string()],
+            )
+        });
+        let goal = self
+            .goal
+            .clone()
+            .zip(self.goal_budget)
+            .map(|(title, budget)| ask(RuntimeCommand::Goal, vec![budget.to_string(), title]));
+        let plan = self.plan.then(|| ask(RuntimeCommand::Plan, vec!["on".to_string()]));
+        let language = self.language.map(|language| {
+            let arguments = vec!["session".to_string(), language.as_str().to_string()];
+            ask(RuntimeCommand::Language, arguments)
+        });
+        let timezone = self.timezone.map(|timezone| {
+            let arguments = vec!["session".to_string(), timezone.as_str().to_string()];
+            ask(RuntimeCommand::Timezone, arguments)
+        });
+        preset
+            .into_iter()
+            .chain(roots)
+            .chain(goal)
+            .chain(plan)
+            .chain(language)
+            .chain(timezone)
+            .collect()
+    }
+
     /// Parse the arguments after the program name.
     pub fn parse<I>(args: I) -> Result<Self, String>
     where
@@ -101,6 +146,10 @@ impl Args {
                     Some(path) if !path.is_empty() => parsed.config.push(path.into()),
                     _ => return Err("--config needs a file".to_string()),
                 },
+                "--model-preset" => match arguments.next() {
+                    Some(name) if !name.is_empty() => parsed.model_preset = Some(name),
+                    _ => return Err("--model-preset needs a preset name".to_string()),
+                },
                 "--language" => match arguments.next() {
                     Some(value) if !value.trim().is_empty() => {
                         parsed.language = Some(LanguageSetting::parse_strict(&value).map_err(|err| err.to_string())?);
@@ -115,7 +164,7 @@ impl Args {
                     None => return Err(format!("{argument} needs an IANA timezone or auto")),
                 },
                 other => match other.split_once('=') {
-                    Some(("--socket" | "--session" | "--cwd" | "--config", "")) => {
+                    Some(("--socket" | "--session" | "--cwd" | "--config" | "--model-preset", "")) => {
                         return Err(format!("{} needs a value", other.trim_end_matches('=')));
                     }
                     Some(("--language", "")) => {
@@ -152,6 +201,7 @@ impl Args {
                     }
                     Some(("--add-dir", path)) => parsed.add_dirs.push(path.into()),
                     Some(("--config", path)) => parsed.config.push(path.into()),
+                    Some(("--model-preset", name)) => parsed.model_preset = Some(name.to_string()),
                     _ => return Err(format!("unknown argument: {other}")),
                 },
             }

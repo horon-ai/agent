@@ -1,5 +1,5 @@
-//! macOS native timezone lookup via CoreFoundation with `/etc/localtime`
-//! symlink fallback.
+//! macOS system timezone lookup via the `/etc/localtime` symlink, with
+//! CoreFoundation as the fallback.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::path::Path;
@@ -35,27 +35,28 @@ fn cf_string_to_rust(cf_str: *const c_void) -> Option<String> {
 }
 
 /// Read the macOS system IANA timezone name (for example `"Asia/Seoul"`).
+///
+/// CoreFoundation resolves the same symlink after loading its own timezone
+/// tables, so the link is read directly and the framework is asked only when
+/// the link names no zone. A caller that honours `TZ` checks it first.
 pub(crate) fn system_timezone() -> Option<String> {
+    if let Ok(target) = std::fs::read_link(Path::new("/etc/localtime"))
+        && let Some(name) = extract_zoneinfo_name(&target.to_string_lossy())
+    {
+        return Some(name);
+    }
     // SAFETY: `CFTimeZoneCopySystem` returns an owned CFTimeZoneRef (or null)
     // that we release below; `CFTimeZoneGetName` returns a borrowed CFStringRef
     // valid until `tz` is released.
-    let from_cf = unsafe {
+    unsafe {
         let tz = CFTimeZoneCopySystem();
         if tz.is_null() {
-            None
-        } else {
-            let name = CFTimeZoneGetName(tz);
-            let result = cf_string_to_rust(name);
-            CFRelease(tz);
-            result
+            return None;
         }
-    };
-    if from_cf.is_some() {
-        return from_cf;
-    }
-    match std::fs::read_link(Path::new("/etc/localtime")) {
-        Ok(target) => extract_zoneinfo_name(&target.to_string_lossy()),
-        Err(_) => None,
+        let name = CFTimeZoneGetName(tz);
+        let result = cf_string_to_rust(name);
+        CFRelease(tz);
+        result
     }
 }
 

@@ -20,6 +20,8 @@ impl GrepContext {
 
 struct ResolvedSearchScope {
     root: Option<String>,
+    /// The file to search when the request names one instead of a folder.
+    file: Option<PathBuf>,
     glob: Option<String>,
 }
 
@@ -34,6 +36,7 @@ fn resolved_search_scope(
     let Some(path) = path else {
         return ResolvedSearchScope {
             root: None,
+            file: None,
             glob: normalized_agentgrep_glob_owned(glob),
         };
     };
@@ -45,12 +48,16 @@ fn resolved_search_scope(
             .unwrap_or_else(|| Path::new("."))
             .display()
             .to_string();
-        let glob = resolved.file_name().map(|name| name.to_string_lossy().into_owned());
-        return ResolvedSearchScope { root: Some(root), glob };
+        return ResolvedSearchScope {
+            root: Some(root),
+            file: Some(resolved),
+            glob: None,
+        };
     }
 
     ResolvedSearchScope {
         root: Some(resolved.display().to_string()),
+        file: None,
         glob: normalized_agentgrep_glob_owned(glob),
     }
 }
@@ -273,13 +280,11 @@ pub(super) fn build_grep_args(params: &AgentGrepInput, ctx: &ToolContext) -> Res
         query,
         regex: params.regex.unwrap_or(false),
         file_type: params.file_type.clone(),
-        json: false,
         paths_only: params.paths_only.unwrap_or(false),
         hidden: params.hidden.unwrap_or(false),
         no_ignore: params.no_ignore.unwrap_or(false),
-        // Keep following symlinks (pre-v0.1.7 behavior); the guardrail is opt-in.
-        no_follow: false,
         path: scope.root,
+        file: scope.file,
         glob: scope.glob,
     })
 }
@@ -305,15 +310,13 @@ pub(super) fn build_find_args(params: &AgentGrepInput, ctx: &ToolContext) -> Res
     Ok(FindArgs {
         query_parts: query.split_whitespace().map(ToOwned::to_owned).collect(),
         file_type: params.file_type.clone(),
-        json: false,
         paths_only: params.paths_only.unwrap_or(false),
         debug_score: params.debug_score.unwrap_or(false),
         max_files: params.max_files.unwrap_or(10),
         hidden: params.hidden.unwrap_or(false),
         no_ignore: params.no_ignore.unwrap_or(false),
-        // Keep following symlinks (pre-v0.1.7 behavior); the guardrail is opt-in.
-        no_follow: false,
         path: scope.root,
+        file: scope.file,
         glob: scope.glob,
     })
 }
@@ -332,7 +335,6 @@ pub(super) fn build_outline_args(
         if resolved.is_file() {
             return Ok(OutlineArgs {
                 file: resolved.display().to_string(),
-                json: false,
                 max_items: None,
                 path: None,
                 context_json: context_json_path.map(|path| path.display().to_string()),
@@ -343,7 +345,6 @@ pub(super) fn build_outline_args(
     let file = outline_file_arg(params)?;
     Ok(OutlineArgs {
         file,
-        json: false,
         max_items: None,
         path: resolved_root_string(ctx, params.path.as_deref()),
         context_json: context_json_path.map(|path| path.display().to_string()),
@@ -371,7 +372,6 @@ pub(super) fn build_smart_args_and_query(
 
     let args = SmartArgs {
         terms,
-        json: false,
         max_files: params.max_files.unwrap_or(5),
         max_regions: params.max_regions.unwrap_or(6),
         full_region: parse_full_region_mode(params.full_region.as_deref())?,
@@ -379,6 +379,7 @@ pub(super) fn build_smart_args_and_query(
         debug_score: params.debug_score.unwrap_or(false),
         paths_only: params.paths_only.unwrap_or(false),
         path: scope.root,
+        file: scope.file,
         file_type: params.file_type.clone(),
         glob: scope.glob,
         hidden: params.hidden.unwrap_or(false),

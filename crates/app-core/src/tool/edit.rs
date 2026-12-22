@@ -1,11 +1,11 @@
 use super::read_state::EditEvidence;
 use super::{Tool, ToolContext, ToolOutput};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use similar::{ChangeTag, TextDiff};
+use similar::ChangeTag;
 use std::path::Path;
 
 /// `edit`'s description in replace mode.
@@ -363,6 +363,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
     if let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
         return Err(anyhow::anyhow!(refusal));
     }
+    let (content, notebook) = super::notebook::open(&path, content);
 
     let tools = &crate::config::config().tools;
     let evidence = tools
@@ -370,22 +371,16 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         .then(|| EditEvidence::for_text(&ctx.session_id, &path, &content));
     let (new_content, applied) = apply_edits(&content, &edits, &params.file_path, tools.edit_fuzzy, evidence)?;
 
-    let wrote_to_client = super::client_fs::write_text(&path, &new_content, &ctx).await?;
+    let file_content = super::notebook::file_content(notebook.as_ref(), &new_content)?;
+    let wrote_to_client = super::client_fs::write_text(&path, &file_content, &ctx).await?;
     if !wrote_to_client {
         let before = if from_local_disk {
-            super::undo::bytes(content.as_bytes())
+            super::undo::bytes(super::notebook::original(notebook.as_ref(), &content).as_bytes())
         } else {
             super::undo::capture(&path).await
         };
-        tokio::fs::write(&path, &new_content).await?;
-        super::undo::record(
-            &ctx,
-            vec![super::undo::PendingFile {
-                path: path.clone(),
-                before,
-                after: super::undo::bytes(new_content.as_bytes()),
-            }],
-        );
+        let change = super::file_write::replace(&path, file_content.as_bytes(), Some(before)).await?;
+        super::undo::record(&ctx, vec![change]);
     }
     let (unified_diff, stats) =
         super::file_diff::unified_with_stats(&params.file_path, &params.file_path, &content, &new_content);
@@ -397,7 +392,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let applied = &applied[0];
         let diff = generate_diff(&edit.old_string, &edit.new_string, applied.start_line);
         let end_line = applied.start_line + edit.new_string.lines().count().saturating_sub(1);
-        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+        super::edit_diagnostics::publish(FileTouch {
             session_id: ctx.session_id.clone(),
             path: path.to_path_buf(),
             op: FileOp::Edit,
@@ -410,7 +405,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
                 if applied.occurrences == 1 { "" } else { "s" }
             )),
             detail: super::file_diff::touch_preview(&diff),
-        }));
+        });
         let context = extract_context(&new_content, applied.start_line, end_line, 3);
         let note = applied.note.clone().unwrap_or_default();
         format!(
@@ -420,7 +415,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
     } else {
         let diff = generate_diff_summary(&content, &new_content);
         let replaced: usize = applied.iter().map(|edit| edit.occurrences).sum();
-        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+        super::edit_diagnostics::publish(FileTouch {
             session_id: ctx.session_id.clone(),
             path: path.to_path_buf(),
             op: FileOp::Edit,
@@ -431,7 +426,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
                 if replaced == 1 { "" } else { "s" }
             )),
             detail: super::file_diff::touch_preview(&diff),
-        }));
+        });
         let mut body = format!("Edited {}: applied {} edits\n", params.file_path, edits.len());
         for (index, edit) in applied.iter().enumerate() {
             body.push_str(&format!(
@@ -488,7 +483,7 @@ fn generate_diff_summary(old: &str, new: &str) -> String {
 }
 
 fn compact_diff(old: &str, new: &str, start_line: usize, max_lines: Option<usize>) -> String {
-    let diff = TextDiff::from_lines(old, new);
+    let diff = super::file_diff::line_diff(old, new);
     let mut output = String::new();
     let mut lines_shown = 0usize;
     let mut old_line = start_line;

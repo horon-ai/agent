@@ -208,6 +208,7 @@ impl Agent {
         // Compacted `read` output is no longer verbatim in context.
         crate::tool::read_state::forget_session(&self.session.id);
         self.advisor_history_rewritten();
+        crate::otel::compacted(&self.session.id);
     }
 
     pub fn poll_compaction_completion_event(&mut self) -> Option<CompactionEvent> {

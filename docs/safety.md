@@ -7,10 +7,12 @@
 | Mode | Asks before |
 | --- | --- |
 | `yolo` (default), `off` | Nothing ordinary; the independent guards below still apply |
-| `write` | Running a process (including `eval`), accessing the network, or writing or appending to a named file. A write effect alone with no path, such as `todo`, does not prompt. |
+| `write` | Running a process (including `eval`, `debug` and `browser`), accessing the network, or writing or appending to a named file. A write effect alone with no path, such as `todo`, does not prompt. |
 | `all` | Every call that is not read-only |
 
 In the terminal client a parked call shows a prompt: `y` once, `a` always (for calls like it), `n` deny. `[tools] bash_patterns` rules are checked before the mode; the first match wins. Scoped workspace-tool, file and folder approval grants persist for `[tools] approval_grant_ttl_days` (default `7`) and can be managed with `horon approvals grants list` and `horon approvals grants revoke`. `[tools] restricted_paths` and `[tools] dual_confirm_classes` add explicit protected paths and dual-confirmation classes. An unattended session that stops for approval is answered with `horon approvals resolve` ([sessions.md](sessions.md)).
+
+An administrator can fix the mode and the sandbox for a whole machine ([configuration.md](configuration.md#settings-an-administrator-fixes)).
 
 ## Plan mode
 
@@ -28,6 +30,22 @@ In the terminal client a parked call shows a prompt: `y` once, `a` always (for c
 | `git_guard` (opt-in) | `git stash`, `reset --hard` and branch moves in a shared main checkout |
 
 When a guard refuses, change the plan (a narrower path, a different command), do not retry the same call: the loop guard ends the turn after repeated identical refusals ([turns.md](turns.md)).
+
+## Sandbox
+
+`[sandbox] enabled = true` (or `HORON_AGENT_SANDBOX=1`) lets the operating system keep the commands the model starts inside the workspace. Off by default.
+
+| Case | What happens |
+| --- | --- |
+| `bash`, `monitor`, `eval` or `debug` writes in the working directory, an `--add-dir` folder, a temporary folder, the repository's `.git` or a `[sandbox] writable` folder | Works as usual |
+| They write, delete or rename anywhere else | The system refuses it (`Operation not permitted`, `Permission denied`), also for programs the command starts; the result ends with a `[sandbox: …]` line |
+| `[sandbox] network = false` | They cannot open network connections, localhost included on Linux and macOS; `webfetch` and `web_search` still work |
+| `write`, `edit` and the other file tools name a path outside those folders | Refused (`workspace boundary`) |
+| `mcp` `connect` with a `command`, or a child with a `working_dir` outside | Refused; a server in the MCP configuration still connects by name |
+| `browser` | Refused while the sandbox is on: a browser needs system services outside the workspace |
+| Windows, FreeBSD, Linux before 5.13 | Commands are refused while the sandbox is on, never run without it |
+
+A build that writes caches in the home folder needs them listed: `writable = ["~/.cargo", "~/.npm"]`. When a call is refused, work inside the workspace or tell the user which folder is missing.
 
 ## Asking the user: `ask`
 

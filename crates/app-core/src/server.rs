@@ -1,4 +1,5 @@
 mod a2ui;
+mod attached_clients;
 mod available_models_cache;
 mod available_models_dedup;
 mod await_members_state;
@@ -57,6 +58,7 @@ mod durable_state;
 mod fanout_flush;
 pub mod foreground_state;
 mod headless;
+mod heap_release;
 pub mod hosted_tenant;
 mod idle_hibernation;
 pub(crate) mod irc;
@@ -578,12 +580,12 @@ async fn capture_runtime_memory_attribution_sample(
 mod state;
 mod subscribe_working_dir;
 
+pub(crate) use self::attached_clients::session_has_attached_client;
 pub(super) use self::plan_proposals::PlanProposalStore;
 use self::state::latest_peer_touches;
 #[cfg(test)]
 pub(crate) use self::state::register_session_event_sink;
-pub(crate) use self::state::unregister_session_event_sink;
-pub(crate) use self::state::{EmitOutcome, emit_session_event, session_has_attached_client};
+pub(crate) use self::state::{EmitOutcome, emit_session_event, unregister_session_event_sink};
 pub use self::state::{FileAccess, SessionControlHandle, SwarmEvent, SwarmEventType, SwarmMember, SwarmState};
 use self::state::{
     SessionInterruptQueues, fanout_live_client_event, fanout_session_event, queue_soft_interrupt_for_session,
@@ -650,11 +652,7 @@ const IDLE_TIMEOUT_SECS: u64 = 300;
 const EMBEDDING_IDLE_CHECK_SECS: u64 = 10;
 
 #[cfg(all(test, unix))]
-#[path = "server/hosted_tenant_tests.rs"]
 mod hosted_tenant_tests;
-
-/// How often the retained-heap watchdog samples allocator retention.
-const HEAP_RETENTION_CHECK_SECS: u64 = 120;
 
 /// Exit code when server shuts down due to idle timeout
 pub const EXIT_IDLE_TIMEOUT: i32 = 44;
@@ -1442,25 +1440,7 @@ impl Server {
             }
         });
 
-        // Spawn the retained-heap watchdog: glibc/jemalloc keep freed pages
-        // inside arenas, and the event-driven trim hooks (turn completion,
-        // history load) rarely fire on a server hosting mostly-idle sessions.
-        // Periodically check the allocator's freed-but-retained byte count and
-        // trim when it crosses the threshold, returning the pages to the OS.
-        let retention_threshold = crate::process_memory::retention_trim_threshold_bytes();
-        if retention_threshold != u64::MAX {
-            tokio::spawn(async move {
-                let mut interval = tokio::time::interval(std::time::Duration::from_secs(HEAP_RETENTION_CHECK_SECS));
-                loop {
-                    interval.tick().await;
-                    crate::process_memory::release_retained_heap_if_excessive(
-                        "server_retention_watchdog",
-                        retention_threshold,
-                        std::time::Duration::from_secs(60),
-                    );
-                }
-            });
-        }
+        heap_release::spawn_watchdog();
 
         if crate::runtime_memory_log::server_logging_enabled() {
             let log_identity = self.identity.clone();
@@ -1779,7 +1759,7 @@ impl Server {
                                     idle_duration / 60
                                 ));
                                 let _ = crate::registry::unregister_server(&idle_server_name).await;
-                                std::process::exit(EXIT_IDLE_TIMEOUT);
+                                crate::logging::exit(EXIT_IDLE_TIMEOUT);
                             }
                         }
                     } else {

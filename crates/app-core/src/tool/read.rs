@@ -165,7 +165,7 @@ impl Tool for ReadTool {
                 "intent": super::intent_schema_property(),
                 "file_path": {
                     "type": "string",
-                    "description": "Path; `p:10-40` line selector; a.zip:m, d.db:t; artifact://, memory://."
+                    "description": "Path; `p:10-40` line selector; a.zip:m, d.db:t; artifact://, memory://, pr://12, issue://12."
                 },
                 "start_line": {
                     "type": "integer",
@@ -308,6 +308,17 @@ impl Tool for ReadTool {
             },
         };
 
+        // `raw` asks for the file as it is; every other read shows a notebook's cells.
+        let raw = matches!(
+            selector,
+            Selector::Raw | Selector::Lines { raw: true, .. } | Selector::Tail { raw: true, .. }
+        );
+        let (content, notebook) = if raw {
+            (content, None)
+        } else {
+            super::notebook::open(&path, content)
+        };
+
         // Earlier output of this file still in context: skip unchanged lines,
         // send a diff for a changed whole file. Recorded even under `full`,
         // since that output is in context too. Only the start_line/offset form
@@ -317,7 +328,8 @@ impl Tool for ReadTool {
         let tools = &crate::config::config().tools;
         let track = range.is_some() && !super::eval::owns_subcall();
         let edit_evidence = track && tools.enforce_seen_line_guard;
-        let dedup = track && tools.read_dedup;
+        // Running a notebook changes its outputs and not the lines compared here.
+        let dedup = track && tools.read_dedup && notebook.is_none();
         let read_key = (dedup || edit_evidence).then(|| read_state::key_for(&path));
         let content_hash: Option<[u8; 32]> = read_key.as_ref().map(|_| Sha256::digest(content.as_bytes()).into());
         let previous = read_key
@@ -401,6 +413,12 @@ impl Tool for ReadTool {
             rendered.total_lines,
             range,
         );
+        if rendered.last_line >= rendered.total_lines
+            && range.is_some()
+            && let Some(outputs) = notebook.as_ref().and_then(super::notebook::Notebook::outputs)
+        {
+            output.push_str(&outputs);
+        }
 
         // Emptiness is read off the listing alone: an empty file still gets the
         // contract, and appending it first would otherwise erase the marker that
@@ -650,6 +668,8 @@ fn remember_read(
 mod agent_url_tests;
 #[path = "read_archive.rs"]
 mod read_archive;
+#[path = "read_github.rs"]
+mod read_github;
 #[path = "read_horon.rs"]
 mod read_horon;
 #[path = "read_memory_url.rs"]

@@ -1,0 +1,101 @@
+//! The one way a file tool replaces a file's content on disk.
+//!
+//! `fs::write` empties the file before it writes, so a full disk leaves the
+//! user with neither the old text nor the new one, and a watcher can read an
+//! empty file. Here the new bytes go over the old ones, the length is cut last,
+//! and a write that fails puts the old bytes back.
+
+use super::undo::PendingFile;
+use anyhow::{Result, anyhow};
+use horon_agent_edit_safety::FileContent;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Seek as _, Write as _};
+use std::path::Path;
+
+/// Replace the content of `path`, creating the file and its folders if needed.
+///
+/// `before` is what the caller read from the disk under the file's lock; `None`
+/// reads it here. Returns what changed, ready for the undo journal.
+///
+/// # Errors
+/// The message says whether the old content is still in place.
+pub(crate) async fn replace(path: &Path, content: &[u8], before: Option<FileContent>) -> Result<PendingFile> {
+    let target = path.to_path_buf();
+    let after = content.to_vec();
+    let work = tokio::task::spawn_blocking(move || {
+        let before = before.unwrap_or_else(|| read(&target));
+        put(&target, &after, &before)?;
+        Ok(PendingFile {
+            path: target,
+            before,
+            after: FileContent::Bytes(after),
+        })
+    });
+    work.await
+        .map_err(|error| anyhow!("writing {} did not finish: {error}", path.display()))?
+}
+
+/// The content of `path` as the undo journal records it.
+pub(crate) fn read(path: &Path) -> FileContent {
+    match std::fs::read(path) {
+        Ok(bytes) => FileContent::Bytes(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => FileContent::Absent,
+        Err(error) => FileContent::Unreadable {
+            reason: error.to_string(),
+        },
+    }
+}
+
+fn put(path: &Path, content: &[u8], before: &FileContent) -> Result<()> {
+    let mut file = open(path).map_err(|error| anyhow!("cannot write {}: {error}", path.display()))?;
+    let Err(error) = overwrite(&mut file, content) else {
+        return Ok(());
+    };
+    let put_back = match before {
+        FileContent::Bytes(old) => file.rewind().and_then(|()| overwrite(&mut file, old)),
+        FileContent::Absent => {
+            drop(file);
+            std::fs::remove_file(path)
+        }
+        FileContent::Unreadable { reason } => Err(io::Error::other(reason.clone())),
+    };
+    Err(match put_back {
+        Ok(()) => anyhow!(
+            "cannot write {}: {error}. The file is as it was before this call.",
+            path.display()
+        ),
+        Err(lost) => anyhow!(
+            "cannot write {}: {error}. Its old content could not be put back: {lost}",
+            path.display()
+        ),
+    })
+}
+
+fn open(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    let opened = options.open(path);
+    if let Err(error) = &opened
+        && error.kind() == io::ErrorKind::NotFound
+        && let Some(folder) = path.parent()
+    {
+        std::fs::create_dir_all(folder)?;
+        return options.open(path);
+    }
+    opened
+}
+
+fn overwrite(file: &mut File, content: &[u8]) -> io::Result<()> {
+    file.write_all(content)?;
+    let held = file.metadata()?;
+    let length = content.len() as u64;
+    // A device or a pipe has no length to cut.
+    if held.is_file() && held.len() != length {
+        file.set_len(length)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "file_write_tests.rs"]
+mod tests;

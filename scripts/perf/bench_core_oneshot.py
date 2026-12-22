@@ -48,7 +48,6 @@ def check_surface(run: dict) -> dict:
 def summarize(runs: list[dict]) -> dict:
     """Collapse the repeats into one row with the same keys as a scenario row."""
     times = [run["ms"] for run in runs if run.get("ms") is not None]
-    peaks = [run["peak_rss_bytes"] for run in runs if run.get("peak_rss_bytes")]
     summary = bc.summarize(times)
     errors = [str(run["error"]) for run in runs if run.get("error")]
     round_trip = bool(runs) and not errors and all(run.get("tool_roundtrip") for run in runs)
@@ -58,7 +57,7 @@ def summarize(runs: list[dict]) -> dict:
     return {
         "ms": summary["median"] if summary else None,
         "summary": summary,
-        "peak_rss_bytes": max(peaks) if peaks else None,
+        "peak_rss_bytes": bc.median_peak(runs),
         "tool_round_trip": round_trip,
         "status": "ok" if round_trip else "failed",
         "failure": failure,

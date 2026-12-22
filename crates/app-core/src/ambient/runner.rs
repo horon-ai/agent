@@ -27,6 +27,10 @@ use std::sync::Arc;
 use tokio::sync::{Notify, RwLock};
 
 const MAX_IDLE_POLL_SECS: u64 = 30;
+/// What a session at work answers to a notification that wants it idle.
+pub(crate) const SESSION_BUSY: &str = "is at work";
+/// When a loop that found its session at work looks again.
+const BUSY_RETRY: TimeDelta = TimeDelta::seconds(15);
 
 /// Ambient turns do not register in the daemon's session table. Hold a read
 /// guard from claiming work through its durable result, never while asleep.
@@ -79,6 +83,14 @@ struct AmbientRunnerInner {
     /// Soft interrupt queue for the currently-running ambient agent (if any).
     /// Exposed so client replies reach the running cycle between turns.
     active_cycle_queue: RwLock<Option<SoftInterruptQueue>>,
+}
+
+/// Stop a loop whose session is gone.
+fn end_loop(id: &str) {
+    match AmbientManager::new().and_then(|mut manager| manager.cancel_schedule(id)) {
+        Ok(_) => logging::info(&format!("Ambient runner: ended loop {id}; its session is gone")),
+        Err(error) => logging::warn(&format!("Ambient runner: could not end loop {id}: {error}")),
+    }
 }
 
 impl AmbientRunnerHandle {
@@ -327,9 +339,9 @@ impl AmbientRunnerHandle {
         }
     }
 
-    async fn notify_live_session(&self, session_id: &str, message: &str) -> anyhow::Result<()> {
+    async fn notify_live_session(&self, session_id: &str, message: &str, only_if_idle: bool) -> anyhow::Result<()> {
         let mut client = crate::server::Client::connect().await?;
-        let request_id = client.notify_session(session_id, message).await?;
+        let request_id = client.notify_session(session_id, message, only_if_idle).await?;
         Self::wait_for_request_done(&mut client, request_id).await
     }
 
@@ -371,6 +383,7 @@ impl AmbientRunnerHandle {
                     .or_else(|| parent.model.clone());
                 child.agent_model_overrides = parent.agent_model_overrides.clone();
                 child.subagent_model = parent.subagent_model.clone();
+                child.model_preset = parent.model_preset.clone();
                 child.improve_mode = parent.improve_mode;
                 child.autoreview_enabled = parent.autoreview_enabled;
                 child.autojudge_enabled = parent.autojudge_enabled;
@@ -429,13 +442,20 @@ impl AmbientRunnerHandle {
             ScheduleTarget::Ambient => Ok(()),
             ScheduleTarget::Session { session_id } => {
                 let reminder = ambient::format_scheduled_session_message(item);
-                match self.notify_live_session(session_id, &reminder).await {
+                match self
+                    .notify_live_session(session_id, &reminder, item.repeat.is_some())
+                    .await
+                {
                     Ok(()) => {
                         logging::info(&format!(
                             "Ambient runner: delivered scheduled task {} to live session {}",
                             item.id, session_id
                         ));
                         Ok(())
+                    }
+                    // A loop does not break into a turn, and its runs do not pile up.
+                    Err(err) if err.to_string().contains(SESSION_BUSY) => {
+                        AmbientManager::new()?.postpone(item, BUSY_RETRY)
                     }
                     Err(err) => {
                         logging::info(&format!(
@@ -466,6 +486,12 @@ impl AmbientRunnerHandle {
                     "Ambient runner: failed to deliver scheduled direct item {}: {}",
                     item.id, e
                 ));
+                if let ScheduleTarget::Session { session_id } = &item.target
+                    && item.repeat.is_some()
+                    && !crate::session::session_exists(session_id)
+                {
+                    end_loop(&item.id);
+                }
             }
         }
     }

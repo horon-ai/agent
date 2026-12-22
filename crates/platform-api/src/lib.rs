@@ -13,7 +13,9 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::ClientConfig;
+use rustls::client::danger::ServerCertVerifier;
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::CertificateDer;
 
 mod fs;
 pub mod log;
@@ -23,10 +25,11 @@ mod process;
 pub mod process_usage;
 pub mod resources;
 mod term;
+pub mod tls;
 
 pub use fs::{FileIds, FileStamp};
 pub use power::{InhibitorState, SleepInhibitor};
-pub use process::{ProcessMemoryFacts, ReadyChild, StopRequest};
+pub use process::{Confinement, ProcessMemoryFacts, ReadyChild, StopRequest};
 pub use process_usage::{MachineCapacity, ProcessSample, ProcessTreeUsage};
 pub use resources::PlatformResources;
 pub use term::StdinState;
@@ -91,6 +94,17 @@ pub trait PlatformAdapter {
     /// Flush `file`'s contents according to `mode`.
     fn sync_file(file: &File, mode: SyncMode) -> io::Result<()>;
 
+    /// Flush bytes appended to `file`, as durably as [`Self::sync_file`], when
+    /// an earlier `sync_file` already confirmed that the file exists under its
+    /// name.
+    ///
+    /// Only Windows tells the two apart: its full flush also writes the volume
+    /// metadata that carries a creation or a rename, and an append needs none
+    /// of that beyond the file's own length and extents.
+    fn sync_appended(file: &File, mode: SyncMode) -> io::Result<()> {
+        Self::sync_file(file, mode)
+    }
+
     /// Flush the directory entry of an existing directory so a file created or
     /// renamed inside it survives a crash.
     ///
@@ -113,11 +127,16 @@ pub trait PlatformAdapter {
     /// flushing the file itself.
     fn directory_sync_is_effective() -> bool;
 
-    /// Build the client TLS configuration this operating system trusts.
+    /// Load the roots a TLS server is checked against on this operating system.
     ///
     /// The trust set is the bundled webpki roots plus the roots the operating
-    /// system trusts, and it is never narrower than that union.
-    fn tls_client_config() -> Arc<ClientConfig>;
+    /// system trusts, and it is never narrower than that union. `extra_roots`
+    /// joins it; production passes none, and tests inject a private CA to prove
+    /// it is accepted beside the real trust set.
+    fn server_verifier(
+        extra_roots: Vec<CertificateDer<'static>>,
+        provider: Arc<CryptoProvider>,
+    ) -> Result<Arc<dyn ServerCertVerifier>, rustls::Error>;
 
     /// Whether a process with `pid` exists.
     ///
@@ -252,9 +271,9 @@ pub trait PlatformAdapter {
 
     /// Create a directory only its owner can enter.
     ///
-    /// Unix creates it with mode `0o700` and refuses to reuse an existing leaf
-    /// silently through the caller's own retry. Windows creates the whole path
-    /// and inherits the parent's ACL.
+    /// An existing leaf is an error on every system, so that the caller knows a
+    /// new one. Unix creates it with mode `0o700`; on Windows it inherits the
+    /// parent's ACL until the caller restricts it.
     fn create_private_dir(path: &Path) -> io::Result<()>;
 
     /// Verify that `file` is the private regular file `path` names.
@@ -385,6 +404,14 @@ pub trait PlatformAdapter {
     /// command this way and keeps doing so. Unix has no such distinction.
     fn shell_command_escaped(command: &str, temp_dir: Option<&Path>) -> Command;
 
+    /// A command that runs `command` within `limits`. Reading files and starting
+    /// programs stay allowed. Its environment, folder and arguments are kept, and
+    /// its pipes are set on the answer.
+    ///
+    /// # Errors
+    /// `Unsupported` where this system cannot enforce the limits.
+    fn confine(command: Command, limits: &Confinement) -> io::Result<Command>;
+
     /// Working directories of the processes this platform can inspect.
     ///
     /// Empty where no cheap process table with working directories exists.
@@ -436,6 +463,12 @@ pub trait PlatformAdapter {
     /// different global allocator, where this is a no-op.
     fn configure_system_allocator(use_system_allocator: bool);
 
+    /// Return the pages the system allocator keeps for freed blocks to the OS.
+    ///
+    /// `false` means this platform's allocator has no such call. How much went back
+    /// is not reported: macOS answers zero for memory it did give back.
+    fn release_free_heap() -> bool;
+
     /// The main-thread stack size the entry point must request.
     ///
     /// Windows starts the main thread with a much smaller stack than the Unix
@@ -453,6 +486,15 @@ pub trait PlatformAdapter {
     /// macOS has no way to arm one, so both report `false` and leave the
     /// decision to the caller's own shutdown.
     fn bind_process_lifetime_to_parent() -> bool;
+
+    /// Make the running process `pid` end when the answer is dropped or this
+    /// process ends, whichever comes first.
+    ///
+    /// Only Windows can take over a process that runs already, with a job of its
+    /// own. Elsewhere the caller gives the process a pipe whose end it notices.
+    fn end_with_this_process(_pid: u32) -> io::Result<Box<dyn Send + Sync>> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
 
     /// Ask the process group led by `pid` to stop.
     ///
@@ -542,12 +584,26 @@ pub trait PlatformAdapter {
     /// the filesystem whose free space is wanted; `None` skips that fact.
     fn host_resources(disk_path: Option<&Path>) -> PlatformResources;
 
+    /// The user's home directory.
+    ///
+    /// Unix asks `$HOME` and then the account database. Windows asks
+    /// `%USERPROFILE%` and then the profile of the user, and not the shell for a
+    /// known folder: that loads the libraries of the desktop into the process,
+    /// about 3 MB of them, each time it starts.
+    fn home_dir() -> Option<PathBuf>;
+
     /// The base directory this platform keeps application configuration in.
     ///
     /// macOS returns `~/Library/Application Support`, Windows `%APPDATA%`, and
     /// the other Unix systems `$XDG_CONFIG_HOME` or `~/.config`. `None` when the
     /// environment names no home directory at all.
     fn user_config_home() -> Option<PathBuf>;
+
+    /// The folder for settings that hold for everyone on this machine.
+    ///
+    /// Only an administrator can write or create it, and nothing in the
+    /// environment of a process moves it.
+    fn managed_config_dir() -> PathBuf;
 
     /// The operating system's native user locale tag (for example `"ko-KR"`,
     /// `"ja-JP"`, `"zh-CN"`, `"en-US"`), read without spawning a subprocess.

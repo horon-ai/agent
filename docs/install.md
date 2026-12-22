@@ -46,6 +46,8 @@ Set `HORON_NO_PASEO=1` to skip. Setting `HORON_NO_SETUP` or `CI` skips it as wel
 | Python 3.10+ | recommended | the `eval` tool | package manager |
 | `wl-paste` or `xclip` | recommended, Linux desktop only | pasting images in the TUI | package manager (`wl-clipboard` on Wayland, `xclip` on X11) |
 | `rust-analyzer`, `typescript-language-server`, `pyright-langserver`, `gopls` | optional | the `lsp` tool | `rustup`, `npm`, `go`, only when that toolchain exists |
+| Chrome, Chromium, Edge or Brave | optional | the `browser` tool | not installed by setup |
+| `lldb-dap` or gdb 14+, `debugpy`, `dlv` | optional | the `debug` tool | not installed by setup; Xcode or LLVM, `pip install debugpy`, `go install github.com/go-delve/delve/cmd/dlv@latest` |
 
 | Case | What happens |
 | --- | --- |

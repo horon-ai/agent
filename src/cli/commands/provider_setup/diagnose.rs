@@ -139,7 +139,7 @@ pub(crate) async fn run_provider_diagnose_command(check: bool, json: bool) -> Re
     }
     drop(out);
     if !healthy {
-        std::process::exit(1);
+        crate::logging::exit(1);
     }
     Ok(())
 }

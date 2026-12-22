@@ -69,6 +69,20 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 
 `/keys` lists the keys in force.
 
+### Vim keys
+
+`editor.vim = true` in the TUI settings (or Editor > Vim keys in `/settings`) edits the draft with Vim's modes. The input box names the mode. Every key in the table above keeps working, and `enter` sends from every mode. A new draft starts in insert mode.
+
+| Need | Keys |
+| --- | --- |
+| Leave insert mode; a second `esc` stops the running turn | `esc` |
+| Move | `h j k l`, `w b e W B E`, `0 ^ $`, `gg G`, `{ }`, `%`, `f F t T ; ,`, each with a count |
+| Change | `d c y < >` with a motion, a text object or doubled; `x X D C s S r J ~ p P` |
+| Text objects | `iw aw iW aW`, `i" a"` and the same for `'` and a backtick, `i( a(` and the same for `[ { <` |
+| Select | `v`, `V`, `o` to switch ends |
+| Undo, redo, repeat | `u`, `ctrl+r`, `.` |
+| Earlier drafts | `k` on the first line, `j` on the last line, `/` to search them |
+
 ## Slash commands
 
 | Need | Command |
@@ -81,12 +95,14 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | Other sessions | `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
 | Context | `/compact`, `/clear-context`, `/clear` (pane only) |
 | Retry a failed turn | `/retry` |
+| Repeat a prompt | `/loop [10m] [x5] <prompt>`; `/loop` lists the loops, `/loop stop [id]` ends them ([turns.md](turns.md)) |
 | Install the latest release while keeping sessions connected. Restart the client to use the new TUI. | `/update` |
 | Background work, children, IRC, todos, resources | `/jobs`, `/swarm`, `/irc [status\|peers\|allow\|deny\|revoke\|policy]`, `/todo`, `/resources` (tool-spawned processes with CPU and resident memory) |
 | Queue, artifacts, notes, links | `/queue` (edit, remove, or reorder queued follow-ups), `/artifact [id]` (list or open in `$VISUAL`/`$EDITOR`), `/note [action]`, `/links` |
 | A side question that does not touch the session | `/side <question>` (alias `/btw`, supports `--at <id>`) |
 | Copy, voice, session replay | `/copy [last\|code]`, `/voice`, `/live`, `/record [path]`, `/replay [path]` |
 | Tokens | `/stats` |
+| Review by a second agent that does not edit | `/review [focus]` for the changes in the working tree, `/review #12 [focus]` or `/review pr://12` for a pull request, `/review main.. [focus]` for the commits since `main` (any `a..b` works), `/review 1a2b3c4` for one commit; findings come with a priority and a verdict |
 | Review and commit | `/diff [staged\|unstaged]`, `/commit <message>` |
 | Export | `/export <path>` (offline HTML) |
 | Skills, tools, MCP | `/skills`, `/tools`, `/mcp` |
@@ -100,7 +116,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 
 A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills, anywhere in it: `/skill:` typed anywhere opens the skill list, and the chosen skill is written where it was typed and drawn there as a `✦skill:name` block (`backspace` right after it removes the whole block). Sending moves every listed address to the start of the line, so `/skill:a /skill:b <task>` and `fix /skill:a this /skill:b` both read the two skills.
 
-Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, languages for `/language`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/remote`, `/overnight`, `/mcp`, `/swarm` and `/irc`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
+Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, languages for `/language`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/loop`, `/remote`, `/overnight`, `/mcp`, `/swarm` and `/irc`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
 
 Typing `@` or `~/` at the start of a word opens a list of files and folders: `@word` searches the workspace (skipping what `.gitignore` hides), `@dir/` and `~/dir/` list a folder. `tab` or `enter` takes a row; a folder stays open, a file closes the mention with a space.
 

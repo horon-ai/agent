@@ -22,7 +22,7 @@ Exports:
 - ``new_group_kwargs`` / ``pgid_of`` / ``terminate_pgroup``: start a process in
   its own group and reliably kill the whole tree.
 - ``short_temp_dir``: temp dir under /tmp so unix socket paths stay < 104 bytes.
-- ``linear_slope``: least-squares slope used for "each additional session".
+- ``linear_slope``: the slope used for "each additional session".
 - ``build_report`` / ``write_json`` / ``write_markdown``: report plumbing.
 """
 
@@ -106,6 +106,10 @@ def isolated_home_env(root: str, prefix: str, home_var: str | None = None) -> di
     ``HORON_AGENT_RUNTIME_DIR``.
     """
     env = os.environ.copy()
+    # A process started in another folder keeps these, and an agent that believes
+    # them (OpenCode) works in the benchmark's checkout instead of its own folder.
+    for stale in ("PWD", "OLDPWD"):
+        env.pop(stale, None)
     home = os.path.join(root, "home")
     run = os.path.join(root, "run")
     cache = os.path.join(root, "cache")
@@ -174,16 +178,34 @@ def summarize(values: Iterable[float]) -> dict | None:
 stats = summarize
 
 
+def median_peak(runs: Iterable[dict]) -> float | None:
+    """The median of the runs' peak memory, as every other cell is a median.
+
+    The first process after an install maps its files into an empty page cache
+    and can hold 20 MB more than each run after it.
+    """
+    peaks = summarize(run["peak_rss_bytes"] for run in runs if run.get("peak_rss_bytes"))
+    return peaks["median"] if peaks else None
+
+
 def linear_slope(xs: list[float], ys: list[float]) -> float | None:
-    """Least-squares slope of ys over xs; None when x has no spread."""
-    if len(xs) != len(ys) or len(xs) < 2:
-        return None
-    mean_x = sum(xs) / len(xs)
-    mean_y = sum(ys) / len(ys)
-    denom = sum((x - mean_x) ** 2 for x in xs)
-    if denom == 0:
-        return None
-    return sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)) / denom
+    """Slope of ys over xs that one stray point does not decide.
+
+    The median of the slopes between every two points, each weighted by how far
+    apart the two are (Theil-Sen). On a line it is the line's slope. None when x
+    has no spread.
+    """
+    points = sorted(zip(xs, ys))
+    between = sorted(((right_y - left_y) / (right_x - left_x), right_x - left_x)
+                     for index, (left_x, left_y) in enumerate(points)
+                     for right_x, right_y in points[index + 1:] if right_x > left_x)
+    half = sum(weight for _slope, weight in between) / 2
+    passed = 0.0
+    for slope, weight in between:
+        passed += weight
+        if passed >= half:
+            return slope
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -230,7 +252,7 @@ def _forest_lookup():
     macOS answers per pid with ``pgrep -P`` and has no snapshot to reuse.
     """
     if IS_WINDOWS:
-        children = _windows_children_map()
+        children = windows_children_map()
         return children.get
     if os.path.isdir("/proc"):
         children = _linux_children_map()
@@ -406,6 +428,8 @@ if IS_WINDOWS:
         _wintypes.DWORD,
     ]
     _kernel32.K32GetProcessMemoryInfo.restype = _wintypes.BOOL
+    _kernel32.GetProcessHandleCount.argtypes = [_wintypes.HANDLE, _ctypes.POINTER(_wintypes.DWORD)]
+    _kernel32.GetProcessHandleCount.restype = _wintypes.BOOL
     _kernel32.PeekNamedPipe.argtypes = [
         _wintypes.HANDLE,
         _wintypes.LPVOID,
@@ -422,48 +446,84 @@ _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _PROCESS_VM_READ = 0x0010
 
 
-def _windows_processes() -> list[tuple[int, int]]:
-    """Every running process as (pid, parent pid), from one Toolhelp snapshot."""
+def _windows_processes() -> list[tuple[int, int, int]]:
+    """Every running process as (pid, parent pid, threads), from one Toolhelp snapshot."""
     snapshot = _kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     if not snapshot or snapshot == _wintypes.HANDLE(-1).value:
         return []
-    entries: list[tuple[int, int]] = []
+    entries: list[tuple[int, int, int]] = []
     try:
         entry = _ProcessEntry32W()
         entry.dwSize = _ctypes.sizeof(_ProcessEntry32W)
         ok = _kernel32.Process32FirstW(snapshot, _ctypes.byref(entry))
         while ok:
-            entries.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID)))
+            entries.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID), int(entry.cntThreads)))
             ok = _kernel32.Process32NextW(snapshot, _ctypes.byref(entry))
     finally:
         _kernel32.CloseHandle(snapshot)
     return entries
 
 
-def _windows_children_map() -> dict[int, list[int]]:
+def windows_children_map() -> dict[int, list[int]]:
     children: dict[int, list[int]] = {}
-    for pid, parent in _windows_processes():
+    for pid, parent, _threads in _windows_processes():
         if pid != parent:
             children.setdefault(parent, []).append(pid)
     return children
 
 
-def _windows_rss(pid: int) -> int | None:
-    """Working set of ``pid``, Windows' resident-memory equivalent of RSS."""
+def windows_thread_counts() -> dict[int, int]:
+    return {pid: threads for pid, _parent, threads in _windows_processes()}
+
+
+def windows_handle_count(pid: int) -> int | None:
+    handle = windows_open_process(pid)
+    if handle is None:
+        return None
+    try:
+        count = _wintypes.DWORD()
+        return int(count.value) if _kernel32.GetProcessHandleCount(handle, _ctypes.byref(count)) else None
+    finally:
+        windows_close_handle(handle)
+
+
+def windows_open_process(pid: int) -> int | None:
+    """A handle that can read ``pid``'s memory counters, or None. Close it with ``windows_close_handle``."""
     for access in (_PROCESS_QUERY_LIMITED_INFORMATION | _PROCESS_VM_READ, _PROCESS_QUERY_LIMITED_INFORMATION):
         handle = _kernel32.OpenProcess(access, False, pid)
         if handle:
-            break
-    else:
+            return handle
+    return None
+
+
+def windows_close_handle(handle: int) -> None:
+    _kernel32.CloseHandle(handle)
+
+
+def _windows_memory_counters(handle: int):
+    counters = _ProcessMemoryCounters()
+    counters.cb = _ctypes.sizeof(_ProcessMemoryCounters)
+    if not _kernel32.K32GetProcessMemoryInfo(handle, _ctypes.byref(counters), counters.cb):
+        return None
+    return counters
+
+
+def windows_peak_working_set(handle: int) -> int | None:
+    """Highest working set the process behind ``handle`` reached, also after it exited."""
+    counters = _windows_memory_counters(handle)
+    return int(counters.PeakWorkingSetSize) if counters is not None else None
+
+
+def _windows_rss(pid: int) -> int | None:
+    """Working set of ``pid``, Windows' resident-memory equivalent of RSS."""
+    handle = windows_open_process(pid)
+    if handle is None:
         return None
     try:
-        counters = _ProcessMemoryCounters()
-        counters.cb = _ctypes.sizeof(_ProcessMemoryCounters)
-        if not _kernel32.K32GetProcessMemoryInfo(handle, _ctypes.byref(counters), counters.cb):
-            return None
-        return int(counters.WorkingSetSize)
+        counters = _windows_memory_counters(handle)
+        return int(counters.WorkingSetSize) if counters is not None else None
     finally:
-        _kernel32.CloseHandle(handle)
+        windows_close_handle(handle)
 
 
 
@@ -598,44 +658,6 @@ def cpu_usage_between(before: dict, after: dict) -> dict:
     }
 
 
-class MemorySampler:
-    """Background sampler that keeps the peak tree RSS of a process."""
-
-    def __init__(self, pid: int, interval: float = 0.02):
-        self.pid = pid
-        self.interval = interval
-        self.peak_rss = 0
-        self._stop = False
-
-    def sample_once(self) -> int:
-        rss = process_tree_rss_bytes(self.pid)
-        if rss > self.peak_rss:
-            self.peak_rss = rss
-        return rss
-
-    def start(self) -> "MemorySampler":
-        import threading
-
-        def loop() -> None:
-            while not self._stop:
-                try:
-                    self.sample_once()
-                except Exception:  # noqa: BLE001 - sampling must never kill a bench
-                    pass
-                time.sleep(self.interval)
-
-        self._thread = threading.Thread(target=loop, daemon=True)
-        self._thread.start()
-        return self
-
-    def stop(self) -> int:
-        self._stop = True
-        thread = getattr(self, "_thread", None)
-        if thread is not None:
-            thread.join(timeout=2)
-        return self.peak_rss
-
-
 # ---------------------------------------------------------------------------
 # Process control
 # ---------------------------------------------------------------------------
@@ -694,16 +716,22 @@ class PipeStream:
         import msvcrt
 
         handle = msvcrt.get_osfhandle(self._fh.fileno())
-        deadline = None if self._timeout is None else time.perf_counter() + self._timeout
+        started = time.perf_counter()
+        deadline = None if self._timeout is None else started + self._timeout
         available = _wintypes.DWORD(0)
         while True:
             if not _kernel32.PeekNamedPipe(handle, None, 0, None, _ctypes.byref(available), None):
                 return b""
             if available.value:
                 return self._fh.read(min(size, available.value))
-            if deadline is not None and time.perf_counter() >= deadline:
+            now = time.perf_counter()
+            if deadline is not None and now >= deadline:
                 raise TimeoutError("timed out")
-            time.sleep(0.002)
+            # A tool that answers in under a millisecond must not read as the
+            # length of this wait, so the first moments are watched without
+            # sleeping and only a slow answer is waited for.
+            if now - started > PIPE_WATCH_S:
+                time.sleep(READY_POLL_S)
 
     def close(self) -> None:
         self._fh.close()
@@ -716,6 +744,12 @@ class PipeStream:
 
 
 ERROR_PIPE_BUSY = 231
+
+# How often a readiness check looks again. It bounds how much later than the
+# truth a "ready" is reported, so it stays well under what is being measured.
+READY_POLL_S = 0.0005
+# How long a pipe read watches for the answer before it starts sleeping.
+PIPE_WATCH_S = 0.003
 
 
 def _pipe_unavailable(exc: OSError) -> bool:
@@ -756,7 +790,7 @@ def ipc_connect(path: str, timeout: float | None = None, connect_timeout: float 
         except OSError as exc:
             if not _pipe_unavailable(exc) or time.perf_counter() >= deadline:
                 raise
-            time.sleep(0.01)
+            time.sleep(READY_POLL_S)
     stream = PipeStream(fh)
     stream.settimeout(timeout)
     return stream
@@ -771,7 +805,7 @@ def wait_for_socket(path: str, timeout_s: float) -> bool:
             return True
         except OSError:
             pass
-        time.sleep(0.02)
+        time.sleep(READY_POLL_S)
     return False
 
 
@@ -790,6 +824,27 @@ def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+def _group_running(pgid: int) -> bool:
+    """Whether a process of the group still runs.
+
+    On Linux a process that ended stays a member until its parent reaps it, and
+    the parent is mostly this script: the group is then gone in all but name.
+    """
+    try:
+        os.killpg(pgid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    if not sys.platform.startswith("linux"):
+        return True
+    for entry in os.listdir("/proc"):
+        # "pid (comm) state ppid pgrp ...", where comm may hold spaces and ")".
+        stat = _read_proc_text(f"/proc/{entry}/stat") if entry.isdigit() else None
+        fields = stat.rpartition(")")[2].split() if stat else []
+        if len(fields) > 2 and fields[2] == str(pgid) and fields[0] not in "ZX":
+            return True
+    return False
 
 
 def terminate_pgroup(pgid: int | None, timeout: float = 10.0) -> None:
@@ -811,7 +866,7 @@ def terminate_pgroup(pgid: int | None, timeout: float = 10.0) -> None:
         except (OSError, subprocess.SubprocessError):
             return
         deadline = time.perf_counter() + timeout
-        while time.perf_counter() < deadline and any(pid == pgid for pid, _ in _windows_processes()):
+        while time.perf_counter() < deadline and any(pid == pgid for pid, _, _ in _windows_processes()):
             time.sleep(0.05)
         return
     import signal
@@ -825,11 +880,7 @@ def terminate_pgroup(pgid: int | None, timeout: float = 10.0) -> None:
             return
         deadline = time.perf_counter() + wait
         while time.perf_counter() < deadline:
-            try:
-                os.killpg(pgid, 0)
-            except ProcessLookupError:
-                return
-            except PermissionError:
+            if not _group_running(pgid):
                 return
             time.sleep(0.05)
 

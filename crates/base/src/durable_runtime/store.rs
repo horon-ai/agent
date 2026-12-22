@@ -7,10 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use horon_agent_time::Timestamp;
 use uuid::Uuid;
 
-use super::record::{
-    Binding, Checkpoint, JOURNAL_VERSION, JournalRecord, Payload, RecordKind, RunStarted, RunStopped, RuntimeState,
-    StopCause,
-};
+use super::record::{Binding, Checkpoint, JOURNAL_VERSION, JournalRecord, Payload, RecordKind, RuntimeState};
 use super::replay::{self, RetentionCaps, ScanReport, ScanStart};
 use super::{JournalError, JournalResult};
 
@@ -163,6 +160,11 @@ pub struct DurableRuntimeStore {
     read_only: bool,
     poisoned: Option<String>,
     recoveries: Vec<RecoveryReport>,
+    /// Whether this store's own full flush confirmed the file now under
+    /// `journal_path`, so later flushes only have to confirm appended rows.
+    file_confirmed: bool,
+    /// Told once the row being appended is in the file, before it is flushed.
+    written: Option<Box<dyn FnOnce() + Send>>,
     hooks: HookSlot,
 }
 
@@ -214,6 +216,8 @@ impl DurableRuntimeStore {
             read_only: false,
             poisoned: None,
             recoveries: Vec::new(),
+            file_confirmed: false,
+            written: None,
             hooks,
         };
         store.with_writer_lock(|store| store.load_locked())?;
@@ -302,28 +306,21 @@ impl DurableRuntimeStore {
         self.with_writer_lock(|store| store.append_locked(id, payload))
     }
 
-    /// Append a `run.started` row that carries the session binding.
-    pub fn append_run_started(
+    /// Append as [`Self::append`] does, calling `written` before the flush.
+    ///
+    /// The row is in the file then: a crash of this process keeps it, and a
+    /// reader waits for the writer lock this call still holds. A row whose flush
+    /// fails is taken back, and `written` is not called for one that was refused.
+    pub fn append_announced(
         &mut self,
-        run_id: &str,
-        input_id: Option<String>,
-        binding: Option<Binding>,
+        id: &str,
+        payload: Payload,
+        written: impl FnOnce() + Send + 'static,
     ) -> JournalResult<JournalRecord> {
-        self.append(run_id, Payload::RunStarted(RunStarted::with_binding(input_id, binding)))
-    }
-
-    /// Append a `run.stopped` row that carries the session binding.
-    pub fn append_run_stopped(
-        &mut self,
-        run_id: &str,
-        cause: StopCause,
-        input_id: Option<String>,
-        binding: Option<Binding>,
-    ) -> JournalResult<JournalRecord> {
-        self.append(
-            run_id,
-            Payload::RunStopped(RunStopped::with_binding(cause, input_id, binding)),
-        )
+        self.written = Some(Box::new(written));
+        let appended = self.append(id, payload);
+        self.written = None;
+        appended
     }
 
     /// Fold the replayed state into one checkpoint row.
@@ -426,6 +423,8 @@ impl DurableRuntimeStore {
         if len == self.file_len {
             return Ok(());
         }
+        // Another writer changed the file and may have replaced it.
+        self.file_confirmed = false;
         if len < self.file_len || self.generation == 0 {
             return self.reload_locked();
         }
@@ -572,6 +571,7 @@ impl DurableRuntimeStore {
         horon_agent_platform::sync_file(&file, crate::config::config().storage_sync_mode())?;
         drop(file);
         self.hit(JournalIoPoint::RewriteRename)?;
+        self.file_confirmed = false;
         let journal = self.journal_path.clone();
         std::fs::rename(temp, &journal)
             .map_err(|error| JournalError::io_context("replace the journal", &journal, error))?;
@@ -788,8 +788,17 @@ impl DurableRuntimeStore {
             .map_err(|error| JournalError::io_context("open the journal for append", &path, error))?;
         self.hit(JournalIoPoint::RecordWrite)?;
         file.write_all(bytes)?;
+        if let Some(written) = self.written.take() {
+            written();
+        }
         self.hit(JournalIoPoint::RecordFileSync)?;
-        horon_agent_platform::sync_file(&file, crate::config::config().storage_sync_mode())?;
+        let mode = crate::config::config().storage_sync_mode();
+        if self.file_confirmed && previous_len > 0 {
+            horon_agent_platform::sync_appended(&file, mode)?;
+        } else {
+            horon_agent_platform::sync_file(&file, mode)?;
+            self.file_confirmed = true;
+        }
         if previous_len == 0 {
             self.hit(JournalIoPoint::RecordDirectorySync)?;
             let dir = self.dir.clone();

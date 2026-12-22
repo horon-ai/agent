@@ -199,6 +199,13 @@ fn find(roots: &Roots, name: &str) -> Result<AgentDefinition> {
 
 fn selection_for(definition: &AgentDefinition, config: &Config) -> Selection {
     select(&Layers {
+        // What a new session would run: the default preset, when one is set.
+        preset: config
+            .agents
+            .model_preset
+            .as_deref()
+            .and_then(|name| config.model_presets.get(name))
+            .map_or([None, None], |preset| preset.subagent_layers(&definition.name)),
         setting: config.subagents.get(&definition.name),
         definition_model: definition.model.as_deref(),
         definition_effort: definition.effort.as_deref(),

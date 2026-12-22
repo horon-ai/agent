@@ -29,19 +29,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "agentgrep"
-version = "0.1.7"
-source = "git+https://github.com/1jehuang/agentgrep.git?tag=v0.1.7#525fc54117962f5f75f93cbffb53b8becf7b3add"
-dependencies = [
- "clap",
- "globset",
- "ignore",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -792,6 +779,7 @@ dependencies = [
  "crossterm_winapi",
  "derive_more",
  "document-features",
+ "futures-core",
  "mio",
  "parking_lot",
  "rustix",
@@ -1692,7 +1680,6 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "clap",
- "dirs",
  "futures",
  "hex",
  "horon-agent-app-core",
@@ -1740,12 +1727,10 @@ dependencies = [
 name = "horon-agent-app-core"
 version = "0.1.0"
 dependencies = [
- "agentgrep",
  "anyhow",
  "async-stream",
  "async-trait",
  "base64 0.22.1",
- "dirs",
  "fancy-regex 0.20.0",
  "flate2",
  "futures",
@@ -1754,13 +1739,16 @@ dependencies = [
  "horon-agent-ambient-types",
  "horon-agent-ast",
  "horon-agent-base",
+ "horon-agent-browser",
  "horon-agent-build-meta",
  "horon-agent-build-support",
  "horon-agent-codemode",
  "horon-agent-command-risk",
  "horon-agent-core",
+ "horon-agent-dap",
  "horon-agent-edit-safety",
  "horon-agent-extension-types",
+ "horon-agent-grep",
  "horon-agent-harness-api",
  "horon-agent-import-core",
  "horon-agent-irc-core",
@@ -1840,7 +1828,6 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
- "dirs",
  "futures",
  "hex",
  "hmac",
@@ -1914,6 +1901,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "horon-agent-browser"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "horon-agent-platform",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "horon-agent-build-meta"
 version = "0.1.0"
 
@@ -1951,6 +1951,7 @@ dependencies = [
 name = "horon-agent-compaction-core"
 version = "0.1.0"
 dependencies = [
+ "foldhash 0.2.0",
  "horon-agent-message-types",
  "horon-agent-time",
  "horon-agent-token-estimate",
@@ -1980,6 +1981,18 @@ dependencies = [
  "unicode-properties",
  "unicode-segmentation",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "horon-agent-dap"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "horon-agent-lsp",
+ "horon-agent-platform",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -2027,6 +2040,19 @@ name = "horon-agent-gateway-types"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "horon-agent-grep"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ignore",
+ "memchr",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2099,6 +2125,7 @@ dependencies = [
  "horon-agent-storage",
  "horon-agent-time",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -2178,6 +2205,7 @@ dependencies = [
  "horon-agent-platform-linux",
  "horon-agent-platform-macos",
  "horon-agent-platform-windows",
+ "libc",
  "rcgen",
  "reqwest",
  "rustls",
@@ -2195,6 +2223,7 @@ dependencies = [
 name = "horon-agent-platform-linux"
 version = "0.1.0"
 dependencies = [
+ "dirs",
  "horon-agent-platform-api",
  "libc",
  "rcgen",
@@ -2209,6 +2238,7 @@ dependencies = [
 name = "horon-agent-platform-macos"
 version = "0.1.0"
 dependencies = [
+ "dirs",
  "horon-agent-platform-api",
  "libc",
  "rcgen",
@@ -2336,7 +2366,6 @@ dependencies = [
 name = "horon-agent-schema-dialect"
 version = "0.1.0"
 dependencies = [
- "dirs",
  "horon-agent-schema-dialect",
  "serde",
  "serde_json",
@@ -2392,7 +2421,6 @@ name = "horon-agent-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "dirs",
  "horon-agent-core",
  "horon-agent-platform",
  "rand 0.9.3",
@@ -2512,6 +2540,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
+ "futures-core",
  "horon-agent-build-meta",
  "horon-agent-sdk",
  "horon-agent-tool-types",
@@ -4380,18 +4409,18 @@ dependencies = [
 
 [[package]]
 name = "rquickjs"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0a22bf72f515cc4189dd7c63d016f6de92a11eee98ddf7dd64794198f6eb34e"
+checksum = "7a4dcc7db1e888829a16605ecec1c3a9a77aced8f768f2edd8206aabfeeef5eb"
 dependencies = [
  "rquickjs-core",
 ]
 
 [[package]]
 name = "rquickjs-core"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6657979a24d543e5fc66f32cef2f47ca82ce8eb55cec5f7d59a12b7b570bbf24"
+checksum = "4e1d41096cc0f517c0549e590c4aeca7ddde905b5e8db4a30b184210378f5bc5"
 dependencies = [
  "async-lock",
  "hashbrown 0.17.1",
@@ -4401,9 +4430,9 @@ dependencies = [
 
 [[package]]
 name = "rquickjs-sys"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cee271d0eeba64f0915b846cb7ae02e16faf3dfdffdca91731101d9d30fe3423"
+checksum = "a0204d8d85764c3e52c58764a91cfcd962d4f3eeb7cba6f37f570e86d4c3a940"
 dependencies = [
  "cc",
 ]

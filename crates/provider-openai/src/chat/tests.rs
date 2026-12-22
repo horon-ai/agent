@@ -103,6 +103,41 @@ fn tools_become_chat_function_definitions() {
     assert_eq!(body["tool_choice"], json!("auto"));
 }
 
+/// A model writes only the arguments it uses: neither wire asks for the others
+/// as null. A reference is inlined, for servers that do not follow one.
+#[test]
+fn optional_arguments_stay_optional() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "path": { "type": "string" },
+            "limit": { "type": "integer" },
+            "range": { "$ref": "#/$defs/range" }
+        },
+        "required": ["path"],
+        "$defs": { "range": { "type": "object", "properties": { "from": { "type": "integer" } } } }
+    });
+    let tools = vec![ToolDefinition::new("read", "Read a file", schema)];
+
+    let body = build_chat_completions_request("test-model", &[], &tools, "", None);
+    let chat = &body["tools"][0]["function"];
+    assert_eq!(chat.get("strict"), None);
+    let responses = &crate::request::build_tools(&tools)[0];
+    assert_eq!(
+        responses["strict"],
+        json!(false),
+        "Responses takes a missing value for true"
+    );
+    for parameters in [&chat["parameters"], &responses["parameters"]] {
+        assert_eq!(parameters["required"], json!(["path"]));
+        assert_eq!(parameters["properties"]["limit"], json!({ "type": "integer" }));
+        assert_eq!(
+            parameters["properties"]["range"]["properties"]["from"],
+            json!({ "type": "integer" })
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // (b') one function-parameters root for a multi-action tool (#596)
 
@@ -294,3 +329,65 @@ fn summary_compaction_is_available_for_the_chat_provider() {
 
 // ---------------------------------------------------------------------------
 // Per-turn effort keyword override
+
+fn sent_body(provider: &OpenAiCompatibleProvider, tools: &[ToolDefinition]) -> Value {
+    let (body, _, _) = provider.build_body(&[Message::user("hi")], tools, "", None);
+    serde_json::from_slice(&body).expect("the request body is JSON")
+}
+
+#[test]
+fn every_wire_sends_the_callers_tools_from_any_fork() {
+    let schema = json!({"type": "object", "properties": {"path": {"type": "string"}}});
+    let tool = |name: &str| ToolDefinition::new(name, "Runs.", schema.clone());
+    let (both, one) = ([tool("first"), tool("second")], [tool("second")]);
+    for wire in [
+        WireProtocol::ChatCompletions,
+        WireProtocol::Responses,
+        WireProtocol::AnthropicMessages,
+        WireProtocol::GeminiGenerateContent,
+    ] {
+        let parent = provider("http://127.0.0.1:1/v1").with_wire(wire);
+        let fork = parent.clone_for_fork();
+        for sender in [&parent, &fork, &parent] {
+            let sent = sent_body(sender, &both)["tools"].to_string();
+            assert!(
+                sent.contains("\"first\"") && sent.contains("\"second\""),
+                "{wire:?}: {sent}"
+            );
+            let sent = sent_body(sender, &one)["tools"].to_string();
+            assert!(
+                !sent.contains("\"first\"") && sent.contains("\"second\""),
+                "{wire:?}: {sent}"
+            );
+        }
+    }
+}
+
+/// Copies would fill the cache and push out the catalogs of other callers.
+#[test]
+fn sessions_that_start_together_share_one_catalog() {
+    let cache = WireToolsCache::default();
+    let tools = [ToolDefinition::new("read", "Reads.", json!({"type": "object"}))];
+    let all_building = std::sync::Barrier::new(4);
+    let request = || {
+        cache.get(&tools, Default::default, |_| {
+            all_building.wait();
+            Some(ToolsField::Tree(json!([])))
+        })
+    };
+    let catalogs: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4).map(|_| scope.spawn(request)).collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().expect("a catalog"))
+            .collect()
+    });
+    assert!(catalogs.iter().all(|catalog| Arc::ptr_eq(catalog, &catalogs[0])));
+}
+
+#[test]
+fn a_profile_that_sets_its_own_tools_keeps_them() {
+    let provider = provider("http://127.0.0.1:1/v1").with_extra_body(json!({"tools": [{"type": "web_search"}]}));
+    let tools = [ToolDefinition::new("read", "Reads.", json!({"type": "object"}))];
+    assert_eq!(sent_body(&provider, &tools)["tools"], json!([{"type": "web_search"}]));
+}

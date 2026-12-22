@@ -22,13 +22,17 @@
 //! cancellation, or early return.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Reference counts per tool_call_id. A count (rather than a set) keeps the
 /// registry correct if the same id is somehow executed concurrently, e.g. a
 /// retry racing the original. The map owns the only copy of the id: a guard
 /// borrows the id from its caller, so one call copies its id once.
 static IN_FLIGHT: LazyLock<Mutex<HashMap<Box<str>, usize>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// When a call last ended.
+static LAST_END: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// RAII registration for one executing tool call.
 pub struct InFlightToolGuard<'a> {
@@ -46,6 +50,18 @@ impl Drop for InFlightToolGuard<'_> {
                 map.remove(self.tool_call_id);
             }
         }
+        *LAST_END.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+}
+
+/// How long no call of this process has been running; no time while one is.
+pub(super) fn quiet_for() -> Duration {
+    let running = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+    let last_end = *LAST_END.lock().unwrap_or_else(PoisonError::into_inner);
+    match last_end {
+        Some(end) if running.is_empty() => end.elapsed(),
+        None if running.is_empty() => Duration::MAX,
+        _ => Duration::ZERO,
     }
 }
 

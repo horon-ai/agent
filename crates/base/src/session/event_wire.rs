@@ -57,6 +57,23 @@ pub(crate) enum MirrorWrite {
     Flushed,
 }
 
+/// Whether a journal row that another thread writes became durable.
+#[derive(Clone, Debug, Default)]
+pub struct RowLanding(std::sync::Arc<std::sync::OnceLock<bool>>);
+
+impl RowLanding {
+    /// Tell the waiting commit. Only the first answer counts, and whoever took on
+    /// the row must give one.
+    pub fn settle(&self, landed: bool) {
+        self.0.get_or_init(|| landed);
+    }
+
+    /// Wait for the answer.
+    pub fn landed(&self) -> bool {
+        *self.0.wait()
+    }
+}
+
 /// The two copies of a session binding: the mirror file and the runtime journal.
 ///
 /// The journal states a `rev` with every binding a run row carries, so a mirror
@@ -234,6 +251,11 @@ impl LocalRuntime {
         }
     }
 
+    /// Whether `other` states the same execution, so publishing it writes nothing.
+    pub(super) fn states_same(&self, other: &Self) -> bool {
+        same_binding(self, other)
+    }
+
     /// The journal's copy of this binding at `rev`.
     fn into_binding(self, rev: u64) -> Binding {
         Binding {
@@ -365,7 +387,14 @@ impl Session {
     /// that binding then takes the row's `rev` and writes the mirror by rename
     /// alone, because the journal already answers the same value after a crash.
     pub fn note_journal_binding(&mut self, binding: Binding) {
-        self.event_state.confirmed_binding = Some(binding);
+        self.event_state.confirmed_binding = Some(Box::new(binding));
+    }
+
+    /// Say that a run row stating `binding` is being written while the next save
+    /// runs. That save publishes the binding by rename once the row landed, and
+    /// with a flush of its own if it did not.
+    pub fn expect_journal_binding(&mut self, binding: Binding, landing: RowLanding) {
+        self.event_state.expected_row = Some(Box::new((binding, landing)));
     }
 
     /// The binding a run row for this session should carry.

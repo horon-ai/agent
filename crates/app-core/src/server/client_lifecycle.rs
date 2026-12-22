@@ -940,7 +940,7 @@ pub(super) async fn handle_client(
                 match bus_event {
                     Ok(BusEvent::ModelUsageUpdated(route)) => {
                         if model_usage_updates_enabled {
-                            let _ = client_event_tx.send(ServerEvent::ModelUsageUpdated { route });
+                            let _ = client_event_tx.send(ServerEvent::ModelUsageUpdated { route: Box::new(route) });
                         }
                     }
                     Ok(BusEvent::ModelsUpdated) => {
@@ -2629,15 +2629,9 @@ pub(super) async fn handle_client(
                     Err(error) => { let _ = client_event_tx.send(ServerEvent::Error { id, message: error.to_string(), retry_after_secs: None }); },
                 }
             }
-            Request::NotifySession {
-                id,
-                session_id,
-                message,
-            } => {
+            request @ Request::NotifySession { .. } => {
                 handle_notify_session(
-                    id,
-                    session_id,
-                    message,
+                    request,
                     NotifySessionContext {
                         sessions: &sessions,
                         soft_interrupt_queues: &soft_interrupt_queues,
@@ -4414,10 +4408,7 @@ pub(super) async fn process_locked_message_streaming_mpsc(
                 .with_session_id(session_id)
                 .force_attribution(),
         );
-        crate::process_memory::release_retained_heap_debounced(
-            "server_turn_completed",
-            std::time::Duration::from_secs(30),
-        );
+        super::heap_release::after_turn();
     }
     result
 }

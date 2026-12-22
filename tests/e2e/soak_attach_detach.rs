@@ -373,27 +373,30 @@ async fn sample(debug_socket_path: &Path, cycle: usize) -> Result<SoakSample> {
     })
 }
 
-/// Sample the process counters only once two consecutive reads agree.
+/// Sample the process counters only once they have held still.
 ///
 /// `fd_count` and `thread_count` are process-wide, and this test shares the
 /// process with the rest of the e2e binary, so one instant can count a descriptor
 /// that another task is still closing (the previous sample's debug connection, a
-/// harness output file, a socket whose peer just went away). Settling on two equal
-/// reads isolates the measurement from that churn: a descriptor that closes
-/// disappears from the reading, while a leaked one stays and is still counted.
-/// The budgets and the sustained-rise rule are unchanged.
+/// harness output file, a socket whose peer just went away) or a session writer
+/// thread that ends once it has had nothing to do for 100 ms. The reading has to
+/// stay the same for longer than that: what goes away disappears from it, while
+/// what leaks stays and is still counted. The budgets and the sustained-rise rule
+/// are unchanged.
 async fn settled_sample(debug_socket_path: &Path, cycle: usize) -> Result<SoakSample> {
-    const SETTLE_READS: usize = 10;
-    const SETTLE_INTERVAL: Duration = Duration::from_millis(20);
+    const HELD: Duration = Duration::from_millis(200);
+    const READ_EVERY: Duration = Duration::from_millis(20);
+    const LIMIT: Duration = Duration::from_secs(3);
+    let started = Instant::now();
     let mut taken = sample(debug_socket_path, cycle).await?;
-    for _ in 1..SETTLE_READS {
-        tokio::time::sleep(SETTLE_INTERVAL).await;
+    let mut since = Instant::now();
+    while since.elapsed() < HELD && started.elapsed() < LIMIT {
+        tokio::time::sleep(READ_EVERY).await;
         let next = sample(debug_socket_path, cycle).await?;
-        let settled = next.fd_count == taken.fd_count && next.thread_count == taken.thread_count;
-        taken = next;
-        if settled {
-            break;
+        if next.fd_count != taken.fd_count || next.thread_count != taken.thread_count {
+            since = Instant::now();
         }
+        taken = next;
     }
     Ok(taken)
 }
@@ -499,7 +502,7 @@ async fn attach_once(socket_path: &Path, target_session_id: &str) -> Result<()> 
     anyhow::ensure!(
         events
             .iter()
-            .any(|event| matches!(event, ServerEvent::History { id, .. } if *id == subscribe_id)),
+            .any(|event| matches!(event, ServerEvent::History(history) if history.id == subscribe_id)),
         "attach to {target_session_id} returned no history event"
     );
     drop(client);

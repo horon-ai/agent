@@ -274,9 +274,12 @@ Boundaries, each with the gate that enforces it:
 |`[acp] profile`|`standard`|`extended`, `full`|
 |`[tools] redo`|`true`|`false` removes the tool|
 |`[tools] edit_mode`|`hashline` (`edit` advertises anchored `ops`; `read` prints anchors by default)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE` overrides it for one process. With `edit_mode` unset, a legacy `hashline_edit = false`, `disabled = ["hashline_edit"]` or `load_mode` `off` selects `replace`. `edit` accepts both forms in either mode|
-|`[tools] ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`|`true`|`false` removes the tool|
+|`[tools] ast_tools`, `lsp`, `debug`, `context_notes`, `managed_skills`, `codemode`|`true`|`false` removes the tool|
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
+|`[tools] edit_diagnostics`|`running`|`start`, `off`|
+|`[browser] enabled`, `path`|`true`, empty|`false` removes the `browser` tool; `path` names a program of the Chromium family instead of the one it finds; `HORON_AGENT_BROWSER` overrides `path` for one process|
+|`[sandbox] enabled`, `network`, `writable`|`false`, `true`, `[]`|`enabled = true` confines `bash`, `monitor`, `eval`, `debug` and the file tools to the workspace; `HORON_AGENT_SANDBOX` overrides it for one process|
 |`[tools] irc`, `checkpoint`|`true`|`false` removes the tool; `HORON_AGENT_IRC` overrides `irc` for one process|
 |`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`, `external_policy`, `consent_timeout_secs`, `peer_rate_limit`, `peer_rate_window_secs`, `external_wake_budget`, `external_wake_window_secs`, `max_auto_turns`|`100`, `65536`, `300`, `16`, `ask`, `60`, `30`, `60`, `20`, `600`, `8`|`external_policy`: `ask`, `allow`, `deny`, `confirm`; numeric values ≥ 1|
 |`[tools] eval`|`true`|`false` removes the tool; a cell needs Python 3.10 or later on PATH and asks for approval exactly like `bash`|
@@ -288,6 +291,7 @@ Boundaries, each with the gate that enforces it:
 |`[prewalk] enabled`|`false`|`true`, which then requires `into` (a model id or `role:<name>`) that passes config validation|
 |`[storage] sync`|`full`|`fast`; `HORON_AGENT_STORAGE_SYNC` overrides it for one process, and an unknown value falls back to `full` with one warning|
 |`[features] pricing_refresh`|`false`|`true`; `HORON_AGENT_PRICING_REFRESH=1` or `0` overrides it for one process|
+|`[features] otel`|`false`|`true`; `HORON_AGENT_OTEL=1` or `0` overrides it for one process|
 |`[server] idle_hibernation_secs`|`1800`|`0` disables the sweep; `HORON_AGENT_IDLE_HIBERNATION_SECS` overrides it for one process|
 |`HORON_AGENT_HOSTING_MODE`|unset (no hosting)|`per-user-container`, `shared-worker`; any other value is a startup error|
 |`HORON_AGENT_TENANT_ID`|unset|1 to 63 lowercase ASCII letters, digits and hyphens, starting and ending with a letter or digit; required by every hosted mode and used only as an audit label|
@@ -538,18 +542,28 @@ workflow (two-dot diff).
   request. `package-compat.yml` and `package-windows.yml` do
   not run on pull requests into `main` at all; their `dev` and `main` push runs
   cover the same files.
-- **Rust caches are saved only on `main`.** `main` is the default branch, so
-  every branch and pull request restores its entries, while `main` cannot
-  restore `dev` entries and two copies overflow the 10 GB cache quota. CI,
-  structural-perf, package and soak caches save on a first-attempt `main` run;
-  benchmark, loading A/B and Windows smoke caches save only when the run's ref
-  is `main`. `tests/test_ci_workflow_guards.py` pins each `save-if`.
+- **One branch saves each Rust cache.** `ci.yml`, `structural-perf.yml` and the
+  two package workflows save on a first attempt on `dev`, whose copy `dev` and
+  every pull request into it restore. One set is about 4 GB of the 10 GB quota,
+  so `main` keeps none and its one run per release compiles everything. What is
+  dispatched from any branch (benchmarks, loading A/B, Windows smoke) saves on
+  `main`, the only copy such a run can restore.
+  `tests/test_ci_workflow_guards.py` checks each `save-if`. After entries were
+  evicted, the next push to `dev` that runs the code gates refills them.
+  Release builds (nothing can restore what a tag saved) and the weekly soak and
+  FreeBSD runs use no cache. Only a pull request itself can restore what it
+  saved, so `pr-cache-cleanup.yml` deletes its caches when it closes.
 - `CI Required` and `Structural performance required` always finish and fail
   only when a gate failed or was cancelled; use them as the required checks so
   a skipped gate never leaves a check pending.
 - Every action is pinned to a commit with a `# vX` comment (Dependabot keeps them
   current); `release.yml`, `release-tag.yml` and the publish workflows are not
   part of this gating. `actionlint` must report nothing (`Workflow Lint`).
+- **A job that no runner took is run again.** GitHub cancels a job that waited 15
+  minutes for a hosted runner, mostly macOS arm64 ones. `rerun-unassigned.yml`
+  runs it again until a runner takes it. It works from the copy on `main`; for
+  another run use `python3 scripts/ci/rerun_unassigned.py <run-id>`. Such a
+  cancellation is not a failure of the change.
 - **Superseded runs are cancelled outside `main` and `dev`.** A newer run on
   the same ref cancels the older one on every other ref. On `main` a push run
   is release evidence, so a running one is never cancelled. On `dev` a newer

@@ -106,6 +106,12 @@ pub(crate) fn drain(app: &mut App) -> bool {
     true
 }
 
+/// Whether an update runs, or has an outcome [`drain`] did not see yet.
+pub(crate) fn is_running() -> bool {
+    let state = state();
+    state.running || state.done.is_some()
+}
+
 impl App {
     /// `/update`: start the update unless one is already running.
     pub(crate) fn run_update(&mut self) {

@@ -94,12 +94,26 @@ pub struct IdleWriter {
     writer: Arc<Writer>,
 }
 
+/// The event log as this facade last digested it.
+#[derive(Debug, Clone)]
+pub(super) struct LogView {
+    pub digest: store::RunningDigest,
+    /// The file's identity at that moment; empty when it changed meanwhile, so
+    /// the view never matches a later file.
+    pub stamp: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct EventState {
     pub paths: Option<store::SessionPaths>,
     pub bound_id: Option<String>,
     pub head: Option<store::EventId>,
     pub source_hash: Option<String>,
+    /// What `source_hash` was computed from, so an unchanged log is not read
+    /// again and an appended one costs only its new bytes.
+    pub log: Option<LogView>,
+    /// This store's origin identity, which never changes once it exists.
+    pub origin: Option<store::OriginId>,
     pub active_start: usize,
     pub pending: Vec<store::SealedEvent>,
     pub pending_base_len: usize,
@@ -117,25 +131,38 @@ pub(super) struct EventState {
     pub identity: Option<super::event_compaction::RouteIdentity>,
     pub fork_source: Option<serde_json::Value>,
     pub external_source: Option<(PathBuf, String)>,
-    pub metadata: Option<store::SessionMetadata>,
-    pub source_metadata: Option<store::SessionMetadata>,
+    /// What this session saved last, and what the store's own projection states.
+    /// They are one value unless a local execution binding differs.
+    pub metadata: Option<Arc<store::SessionMetadata>>,
+    pub source_metadata: Option<Arc<store::SessionMetadata>>,
     pub local_binding: Option<super::event_wire::LocalRuntime>,
     /// The newest session binding the runtime journal carries, read at load or
     /// recorded when a run row carrying it is durable. A mirror publish of this
     /// binding takes its `rev` and needs no flush.
-    pub confirmed_binding: Option<crate::durable_runtime::Binding>,
-    pub blocked: Option<store::StoreError>,
+    pub confirmed_binding: Option<Box<crate::durable_runtime::Binding>>,
+    /// A binding whose journal row is being written beside the next commit.
+    pub expected_row: Option<Box<(crate::durable_runtime::Binding, super::RowLanding)>>,
+    /// Whether the last save was answered before it was durable.
+    pub unconfirmed: bool,
+    pub blocked: Option<Box<store::StoreError>>,
     pub reset_requested: bool,
     pub generation: u64,
-    /// Whether a caller that ends a turn may leave the derived cache of that
-    /// last commit to the next reader. Only a one-shot run enables this.
-    pub defer_final_cache: bool,
-    /// Set just before the commit that closes a turn. The commit consumes it
-    /// even when it fails, so the commit after that rebuilds normally.
-    pub skip_cache_once: bool,
+    /// Whether this process is expected to end soon after its last commit, so
+    /// derived files wait for a pause. Only a one-shot run enables this.
+    pub short_run: bool,
     /// A memory-only session never writes its event log, checkpoint, catalog
     /// row or writer lock. Only `horon-agent run --no-session` enables this.
     pub memory_only: bool,
+}
+
+impl EventState {
+    /// Remember the metadata a load found, in the source's copy when they agree.
+    pub(super) fn set_metadata(&mut self, metadata: store::SessionMetadata) {
+        self.metadata = Some(match &self.source_metadata {
+            Some(source) if **source == metadata => Arc::clone(source),
+            _ => Arc::new(metadata),
+        });
+    }
 }
 
 pub(super) fn validate_external(source: &(PathBuf, String)) -> Result<()> {
@@ -169,18 +196,15 @@ pub(super) fn graph(paths: &store::SessionPaths, id: &store::SessionId) -> Resul
     if !report.torn_tail.is_empty() && report.damage.is_none() {
         bail!("incomplete original tail requires writer recovery");
     }
-    graph_from_scan(paths, id, report)
+    graph_from_scan(paths, id, &report)
 }
 
 pub(super) fn graph_from_scan(
     paths: &store::SessionPaths,
     id: &store::SessionId,
-    report: store::ScanReport,
+    report: &store::ScanReport,
 ) -> Result<store::EventGraph> {
-    if let Some(error) = report.damage {
-        return Err(error.into());
-    }
-    Ok(store::EventGraph::with_blobs(id, &report.events, |event| {
+    Ok(store::EventGraph::from_scan(id, report, |event| {
         let reference = event
             .payload_ref
             .as_ref()
@@ -199,16 +223,59 @@ pub(super) fn graph_from_scan(
 /// allocation changed: the log is no longer held in memory. The read volume is
 /// unchanged - every byte is still hashed, and still counted.
 pub(super) fn source_hash(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<String>> {
-    let mut log = match std::fs::File::open(paths.events_log(id)?) {
+    Ok(read_log(paths, id)?.map(|log| log.digest.hex()))
+}
+
+/// Digest the whole event log and remember which file it was.
+pub(super) fn read_log(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<LogView>> {
+    read_log_to(paths, id, u64::MAX)
+}
+
+/// Digest the first `end` bytes of the event log, which its owner may be extending.
+///
+/// The view matches the file only while the file holds nothing else, so a
+/// session read this way cannot be saved over records it never saw.
+pub(super) fn read_log_to(paths: &store::SessionPaths, id: &store::SessionId, end: u64) -> Result<Option<LogView>> {
+    let before = store::LogIdentity::read(paths, id)?;
+    let log = match std::fs::File::open(paths.events_log(id)?) {
         Ok(log) => log,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let digest = store::sha256_hex_stream(&mut log)?;
-    horon_agent_perf_counters::record_hash_bytes_read(digest.bytes);
-    horon_agent_perf_counters::record_store_bytes_read(digest.bytes);
-    horon_agent_perf_counters::record_full_source_hash(digest.bytes);
-    Ok(Some(digest.hex))
+    let digest = store::RunningDigest::read(&mut std::io::Read::take(log, end))?;
+    horon_agent_perf_counters::record_hash_bytes_read(digest.bytes());
+    horon_agent_perf_counters::record_store_bytes_read(digest.bytes());
+    horon_agent_perf_counters::record_full_source_hash(digest.bytes());
+    let stamp = match (before, store::LogIdentity::read(paths, id)?) {
+        (Some(before), Some(after)) if before == after && after.length == digest.bytes() => after.stamp,
+        _ => String::new(),
+    };
+    Ok(Some(LogView { digest, stamp }))
+}
+
+impl LogView {
+    /// The view of a log this process just extended to exactly `digest`, which
+    /// its writer left as `file`.
+    ///
+    /// `None` when the writer cannot say or the file is not as long as the digest
+    /// says, which means someone else touched it: the facade then reads the file
+    /// instead of trusting its own arithmetic.
+    pub(super) fn of_digested(digest: store::RunningDigest, file: store::LogIdentity) -> Option<Self> {
+        (file.length == digest.bytes()).then_some(Self {
+            digest,
+            stamp: file.stamp,
+        })
+    }
+
+    /// Whether `file` is what this view digested.
+    pub(super) fn is_of(&self, file: Option<&store::LogIdentity>) -> bool {
+        !self.stamp.is_empty() && file.is_some_and(|log| log.stamp == self.stamp)
+    }
+
+    /// Whether the log is still the file this view digested.
+    pub(super) fn is_current(&self, paths: &store::SessionPaths, id: &store::SessionId) -> Result<bool> {
+        Ok(self.is_of(store::LogIdentity::read(paths, id)?.as_ref()))
+    }
 }
 
 /// Adopt a metadata-only tail another writer appended after `head`.
@@ -325,15 +392,70 @@ fn absent(path: &Path) -> Result<bool> {
     }
 }
 
+/// How long a one-shot run's derived files wait for the next commit.
+///
+/// Longer than the pause between the steps of a quick turn and shorter than a
+/// person would notice a long run missing from a listing.
+const SHORT_RUN_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How long the derived files of any other session wait for the next commit.
+///
+/// A turn commits several times within milliseconds of a fast tool or model, and
+/// a commit that arrives while the files are written waits for them.
+const TURN_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Wait until every commit this process answered has its derived files on disk.
+///
+/// A commit is answered once its originals are durable; the listing row and the
+/// caches follow on the writer's own thread. A reader in the same process that
+/// lists or summarizes sessions calls this first.
+pub fn settle_derived_files() {
+    super::event_pool::settle();
+}
+
 impl Session {
-    /// Allow a caller that ends a turn to leave the derived cache of that last
-    /// commit to the next reader.
+    /// Say that this process ends soon after the session's last commit.
     ///
-    /// Only a one-shot run sets this. Every other caller, and every reader,
-    /// keeps the ordinary behavior: the commit that publishes originals also
-    /// publishes the derived checkpoint and catalog row.
-    pub fn set_defer_final_cache(&mut self, on: bool) {
-        self.event_state.defer_final_cache = on;
+    /// Only a one-shot run sets this. Its derived files wait for a pause
+    /// between commits, and a run that ends before one leaves them to the next
+    /// reader, which rebuilds them from the originals as it would after a crash.
+    pub fn set_short_run(&mut self, on: bool) {
+        self.event_state.short_run = on;
+    }
+
+    /// When this session's derived files are written.
+    pub(super) fn derived_pause(&self) -> super::event_pool::Pause {
+        let short = self.event_state.short_run;
+        super::event_pool::Pause {
+            delay: if short { SHORT_RUN_PAUSE } else { TURN_PAUSE },
+            limit: super::event_pool::FILES_LIMIT,
+            lapses: short,
+        }
+    }
+
+    /// Digest the log as it is now, reading it only when it is not the file
+    /// this facade digested last.
+    pub(super) fn current_source(
+        &mut self,
+        paths: &store::SessionPaths,
+        id: &store::SessionId,
+    ) -> Result<Option<String>> {
+        let known = match &self.event_state.log {
+            Some(log) => log.is_current(paths, id)?,
+            None => false,
+        };
+        if !known {
+            self.event_state.log = read_log(paths, id)?;
+        }
+        Ok(self.event_state.log.as_ref().map(|log| log.digest.hex()))
+    }
+
+    /// The length of the log [`Self::current_source`] just looked at.
+    pub(super) fn current_length(&self) -> Result<usize> {
+        Ok(match &self.event_state.log {
+            Some(log) => usize::try_from(log.digest.bytes())?,
+            None => 0,
+        })
     }
 
     /// Keep this session in memory only: every save becomes a no-op.
@@ -344,15 +466,6 @@ impl Session {
     /// Whether saves are suppressed for this session.
     pub fn is_memory_only(&self) -> bool {
         self.event_state.memory_only
-    }
-
-    /// Mark the commit that closes a turn as the last one whose derived cache
-    /// may be left to the next reader.
-    ///
-    /// The mark is consumed by the next commit whatever its outcome; when the
-    /// flag above is off, the mark changes nothing.
-    pub fn mark_final_commit(&mut self) {
-        self.event_state.skip_cache_once = true;
     }
 
     /// Opaque handle to a detached idle session writer for blocking drop off runtime workers.
@@ -397,7 +510,7 @@ impl Session {
             || self
                 .event_state
                 .metadata
-                .as_ref()
+                .as_deref()
                 .is_some_and(|metadata| &current != metadata))
     }
 
@@ -421,13 +534,17 @@ impl Session {
     }
 
     pub(super) fn ensure_original_current(&self) -> Result<()> {
-        if let Some(error) = &self.event_state.blocked {
+        if let Some(error) = self.event_state.blocked.as_deref() {
             return Err(error.clone().into());
         }
         if let Some(paths) = &self.event_state.paths {
             let id = store::SessionId::parse(&self.id)?;
+            let unchanged = match &self.event_state.log {
+                Some(log) if log.is_current(paths, &id)? => Some(log.digest.hex()) == self.event_state.source_hash,
+                _ => source_hash(paths, &id)? == self.event_state.source_hash,
+            };
             anyhow::ensure!(
-                source_hash(paths, &id)? == self.event_state.source_hash,
+                unchanged,
                 store::StoreError::invalid_request(
                     store::StoreErrorCode::SourceConflict,
                     "session originals changed; reload"
@@ -462,10 +579,10 @@ impl Session {
 
     pub(super) fn note_event_mutation(&mut self) {
         if let Err(error) = self.invalidate_event_generation() {
-            self.event_state.blocked = Some(store::StoreError::internal(
+            self.event_state.blocked = Some(Box::new(store::StoreError::internal(
                 store::StoreErrorCode::Internal,
                 error.to_string(),
-            ));
+            )));
         }
     }
 

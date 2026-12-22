@@ -164,6 +164,8 @@ jobs:
       # (opt-level 1, incremental), and the competitors are measured from their
       # own published release builds. Both horon builds here use these values.
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
+      CARGO_PROFILE_RELEASE_LTO: "fat"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:
@@ -227,7 +229,7 @@ jobs:
           # branch restores the `main` entry, but an entry it saved could be
           # restored by nothing outside that branch, and each one is about
           # 0.5 GB that would evict the CI caches from the 10 GB quota.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
 
       - name: Select suites
         id: sel
@@ -280,29 +282,12 @@ jobs:
           git status --porcelain
           test -z "$(git status --porcelain)"
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        # The baseline tree gets its own cache entry and its own target
-        # directory. Adding it as a second workspace to the step above would
-        # fold its Cargo.lock into one key, so every baseline bump would
-        # invalidate the candidate's cached artifacts too. Two separate steps
-        # rather than two restores inside one: the action keeps its config in
-        # per-step state, so only the second step's post would save anything.
-        if: ${{ inputs.baseline_ref != '' && (steps.sel.outputs.compare == 'true' || steps.sel.outputs.packages == 'true' || steps.sel.outputs.tools == 'true' || steps.sel.outputs.tui == 'true') }}
-        with:
-          key: benchmark-baseline-${{ runner.os }}
-          workspaces: ".bench-baseline -> target"
-          # ~/.cargo is shared with the candidate build, and this step's post
-          # runs first. Trimming the registry to the baseline's dependency set
-          # would then leave the candidate's own cache entry incomplete.
-          cache-all-crates: "true"
-          cache-on-failure: "true"
-          # Same `main`-only rule as the candidate cache above.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
       - name: Build the baseline release binary
         # The same profile as the candidate step below, from its own checkout
-        # and its own target directory, so neither build reuses the other's
-        # artifacts and the two rows stay comparable. Only the compare, packages
+        # and into its own target directory. Never share one: Cargo names a
+        # workspace crate by its path inside the workspace and tells a change by
+        # file times only, so the second build would link crates of the first and
+        # the two rows would measure the same code. Only the compare, packages
         # and tools units consume this build, so no other selection pays for it.
         # The binary travels to those jobs inside bench-bin.tar as baseline/.
         if: ${{ !cancelled() && inputs.baseline_ref != '' && (steps.sel.outputs.compare == 'true' || steps.sel.outputs.packages == 'true' || steps.sel.outputs.tools == 'true') }}
@@ -340,10 +325,12 @@ jobs:
             "target/release/baseline/examples/scroll_bench$exe"
 
       - name: Build the TUI binary and its benches
-        # Separate from the headless build on purpose: `tui` is the second
-        # binary's suite, and its invocations never join the `-p horon-agent`
+        # Separate from the headless build on purpose: the terminal client is the
+        # second binary, and its invocations never join the `-p horon-agent`
         # command above, so a failure here is a TUI failure and nothing else.
-        if: ${{ steps.sel.outputs.tui == 'true' }}
+        # `terminal` starts the client beside the other agents'; the two benches
+        # belong to `tui`.
+        if: ${{ steps.sel.outputs.tui == 'true' || steps.sel.outputs.terminal == 'true' }}
         shell: bash
         env:
           HORON_BUILD_SEMVER: ${{ inputs.horon_semver }}
@@ -357,8 +344,10 @@ jobs:
             unset HORON_AGENT_RELEASE_BUILD
           fi
           cargo build --release --locked -p horon-tui
-          cargo build --release --locked -p horon-tui --example render_bench
-          cargo build --release --locked -p horon-tui --example scroll_bench
+          if [[ "${{ steps.sel.outputs.tui }}" == "true" ]]; then
+            cargo build --release --locked -p horon-tui --example render_bench
+            cargo build --release --locked -p horon-tui --example scroll_bench
+          fi
 
       - name: Build release binary and probes
         shell: bash
@@ -515,7 +504,7 @@ jobs:
         # The compare suite counts fsync/fdatasync calls with --syscalls and runs
         # Codex inside bubblewrap with `bwrap-userns-restrict` loaded once via
         # a single apt-get update.
-        if: ${{ matrix.unit == 'compare' && runner.os == 'Linux' }}
+        if: ${{ contains(fromJSON('["compare","terminal"]'), matrix.unit) && runner.os == 'Linux' }}
         shell: bash
         env:
           ENABLE_CODEX_SANDBOX: ${{ contains(env.COMPETITORS, 'codex') && 'true' || 'false' }}
@@ -548,7 +537,7 @@ jobs:
           fi
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        if: ${{ matrix.unit == 'compare' }}
+        if: ${{ contains(fromJSON('["compare","terminal"]'), matrix.unit) }}
         with:
           node-version: "24"
 
@@ -557,13 +546,14 @@ jobs:
         # prefers Bun when it is present. Both are optional competitors, so a
         # missing Bun only removes them (installer records a reason), but the
         # step itself must not fail the job.
-        if: ${{ matrix.unit == 'compare' }}
+        if: ${{ contains(fromJSON('["compare","terminal"]'), matrix.unit) }}
         continue-on-error: true
 
       - name: Install competitor CLIs
-        if: ${{ matrix.unit == 'compare' }}
+        if: ${{ contains(fromJSON('["compare","terminal"]'), matrix.unit) }}
         shell: bash
         env:
+          UNIT: ${{ matrix.unit }}
           # The jcode fallback calls the release API; a token avoids the shared
           # anonymous rate limit of the runner's IP. The resolver never passes it
           # to the release binary.
@@ -591,11 +581,17 @@ jobs:
           rc=0
           # stderr carries the resolver's resolution and verification lines, so
           # the artifact keeps the real installer log beside competitors.txt.
+          # Both units install the versions the resolve job fixed, so the records
+          # of one are enough; the merged artifact holds each file name once.
+          log="$RESULTS/competitors.txt"
+          [[ "$UNIT" == "compare" ]] || log="$RESULTS/competitors-$UNIT.txt"
           bash scripts/perf/install_competitors.sh "$RUNNER_TEMP/bench-tools" "$COMPETITORS" 2>&1 \
-            | tee "$RESULTS/competitors.txt" || rc=$?
-          cp "$RUNNER_TEMP/bench-tools/jcode-release.json" "$RESULTS/jcode-release.json" 2>/dev/null || true
-          cp "$RUNNER_TEMP/bench-tools/jcode-release.log" "$RESULTS/jcode-release.log" 2>/dev/null || true
-          cp "$RUNNER_TEMP/bench-tools/competitor-provenance.json" "$RESULTS/competitor-provenance.json" 2>/dev/null || true
+            | tee "$log" || rc=$?
+          if [[ "$UNIT" == "compare" ]]; then
+            cp "$RUNNER_TEMP/bench-tools/jcode-release.json" "$RESULTS/jcode-release.json" 2>/dev/null || true
+            cp "$RUNNER_TEMP/bench-tools/jcode-release.log" "$RESULTS/jcode-release.log" 2>/dev/null || true
+            cp "$RUNNER_TEMP/bench-tools/competitor-provenance.json" "$RESULTS/competitor-provenance.json" 2>/dev/null || true
+          fi
           exit "$rc"
 
       - name: "Suite: compare (horon vs other agents)"
@@ -634,13 +630,29 @@ jobs:
             tools="$tools $tool"
           done
           # This step also measures the skill and MCP scenarios: the script's
-          # default --scenarios is oneshot,sessions,skill,mcp.
+          # default --scenarios is every scenario it knows.
           # shellcheck disable=SC2086
           python scripts/perf/bench_compare.py \
             --bin "horon=$HORON_BIN" ${baseline_args[@]+"${baseline_args[@]}"} $bins_args --tools $tools \
             ${install_failures[@]+"${install_failures[@]}"} ${provenance[@]+"${provenance[@]}"} \
             --sessions $SESSIONS --turns "$TURNS" --oneshot-runs "$ONESHOT_RUNS" --syscalls \
             --json-out "$RESULTS/compare.json" --markdown-out "$RESULTS/compare.md"
+
+      - name: "Suite: terminal (horon vs other agents)"
+        # The interactive clients on a pty. The script starts horon's own by the
+        # bare command, as a user does, so `horon-tui` lies beside the agent.
+        if: ${{ matrix.unit == 'terminal' }}
+        shell: bash
+        run: |
+          bins_args=""
+          [[ -f "$RUNNER_TEMP/bench-tools/bins.args" ]] && bins_args=$(cat "$RUNNER_TEMP/bench-tools/bins.args")
+          install_failures=()
+          [[ -f "$RUNNER_TEMP/bench-tools/failures.txt" ]] && install_failures=(--install-failures "$RUNNER_TEMP/bench-tools/failures.txt")
+          tools="$(echo "horon,$COMPETITORS" | tr -d '[:space:]' | tr ',' '\n' | sed 's/^claude$/claude_code/' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
+          # shellcheck disable=SC2086
+          python scripts/perf/bench_terminal.py --bin "horon=$HORON_BIN" $bins_args --tools $tools \
+            ${install_failures[@]+"${install_failures[@]}"} --runs 5 \
+            --json-out "$RESULTS/terminal.json" --markdown-out "$RESULTS/terminal.md"
 
       - name: "Suite: packages"
         # Nothing installed, installed but never called, and one real call: the
@@ -792,7 +804,7 @@ jobs:
           key: benchmark-compile-${{ runner.os }}
           cache-on-failure: "true"
           # Same `main`-only rule as the build job's cache.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
 
       - name: Wait for free disk space deletion
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && runner.os == 'Linux' }}
@@ -867,7 +879,7 @@ jobs:
             fi
             echo "- suites: \`$SUITES\`, status: \`$(cat "$RESULTS/status.txt")\`"
             echo
-            for f in compare packages tools reload tui compile; do
+            for f in compare terminal packages tools reload tui compile; do
               if [[ -f "$RESULTS/$f.md" ]]; then cat "$RESULTS/$f.md"; echo; fi
             done
             for f in startup loading-cold loading-warm; do

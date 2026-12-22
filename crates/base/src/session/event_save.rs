@@ -1,11 +1,12 @@
-use super::{Session, event_actor::Writer, event_store};
+use super::{Session, event_actor::Writer, event_commit::Pace, event_store};
 use anyhow::{Context, Result, bail};
 use horon_agent_session_store as store;
 use horon_agent_time::Timestamp;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 impl Session {
-    pub(super) fn save_events(&mut self, force: bool) -> Result<()> {
+    pub(super) fn save_events(&mut self, force: bool, pace: Pace) -> Result<()> {
         if self.event_state.memory_only {
             return Ok(());
         }
@@ -46,13 +47,13 @@ impl Session {
             !operation.retry_required,
             store::StoreError::busy("retry the original import page")
         );
-        if let Some(error) = &self.event_state.blocked {
+        if let Some(error) = self.event_state.blocked.as_deref() {
             return Err(error.clone().into());
         }
         #[cfg(any(test, feature = "test-support"))]
         writer.prepare()?;
         self.refresh_agent_model_overrides()?;
-        super::event_origin::validate_legacy_source(&paths, &id)?;
+        super::event_origin::validate_for_save(&writer, &paths, &id)?;
         // A facade loaded from an explicit export may only save while that file
         // still has the bytes it was read from. The check runs on every save,
         // including one that appends no event: the metadata-only and close paths
@@ -63,7 +64,7 @@ impl Session {
         // Retry the exact reserved bytes before preparing any newly dirty changes.
         let retried = !self.event_state.pending.is_empty();
         if retried {
-            self.flush_events(&paths, &id)?;
+            self.flush_events(&paths, &id, Pace::Confirmed)?;
         }
         // Another writer can append metadata to a session a live turn owns — the
         // ambient resume marker does — without touching the transcript. Those
@@ -71,7 +72,7 @@ impl Session {
         // dropping the turn's own output. Anything else is a real conflict and
         // still fails: adopting a transcript event would interleave two
         // conversations.
-        let current_source = event_store::source_hash(&paths, &id)?;
+        let current_source = self.current_source(&paths, &id)?;
         if current_source != self.event_state.source_hash {
             match event_store::adopt_metadata_tail(&paths, &id, self.event_state.head.as_ref())? {
                 Some(head) => {
@@ -113,7 +114,7 @@ impl Session {
         if incremental
             && head.is_some()
             && self.messages.len() == self.persist_state.messages_len
-            && self.event_state.metadata.as_ref().is_some_and(|committed| {
+            && self.event_state.metadata.as_deref().is_some_and(|committed| {
                 let mut unchanged = metadata.clone();
                 unchanged.updated_at = committed.updated_at;
                 &unchanged == committed
@@ -129,17 +130,25 @@ impl Session {
             let confirmed_binding = self.event_state.confirmed_binding.clone();
             let (runtime_paths, runtime_id) = (paths.clone(), id.clone());
             writer.call(move |_| {
-                if runtime.publish(&runtime_paths, &runtime_id, confirmed_binding.as_ref())? {
+                if runtime.publish(&runtime_paths, &runtime_id, confirmed_binding.as_deref())? {
                     event_store::sync_local_state(&runtime_paths, &runtime_id)?;
                 }
                 Ok(())
             })?;
+            // The writer took this job after every confirmation it still owed.
+            self.event_state.unconfirmed = false;
             self.event_state.local_binding = Some(super::event_wire::LocalRuntime::capture(self));
             self.reset_persist_state(true);
             return Ok(());
         }
-        let origin_paths = paths.clone();
-        let origin = writer.call(move |_| super::event_origin::origin(&origin_paths))?;
+        let origin = match &self.event_state.origin {
+            Some(origin) => origin.clone(),
+            None => {
+                let origin_paths = paths.clone();
+                let origin = writer.call(move |_| super::event_origin::origin(&origin_paths))?;
+                self.event_state.origin.insert(origin).clone()
+            }
+        };
         let old_graph = if !incremental && current_source.is_some() {
             Some(event_store::graph(&paths, &id)?)
         } else {
@@ -278,13 +287,9 @@ impl Session {
                 }
             }
         }
-        self.event_state.pending_base_len = if paths.events_log(&id)?.exists() {
-            usize::try_from(std::fs::metadata(paths.events_log(&id)?)?.len())?
-        } else {
-            0
-        };
+        self.event_state.pending_base_len = self.current_length()?;
         self.event_state.pending = prepared;
-        self.flush_events(&paths, &id)?;
+        self.flush_events(&paths, &id, pace)?;
         self.event_state.paths = Some(paths.clone());
         self.event_state.bound_id = Some(self.id.clone());
         if !self.persist_state.transcript_stripped {
@@ -297,7 +302,8 @@ impl Session {
             self.event_state.tools = tools;
         }
         self.event_state.identity = Some(self.route_identity());
-        self.event_state.source_metadata = Some(metadata.clone());
+        let metadata = Arc::new(metadata);
+        self.event_state.source_metadata = Some(Arc::clone(&metadata));
         self.event_state.metadata = Some(metadata);
         self.event_state.local_binding = Some(super::event_wire::LocalRuntime::capture(self));
         self.event_state.reset_requested = false;

@@ -281,11 +281,15 @@ impl Agent {
             .static_token_estimate
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let static_tokens = match cache.as_ref() {
-            Some((text, tokens)) if *text == split.static_part => *tokens,
+        let identity = (
+            split.static_part.len(),
+            super::stable_hash::stable_hash_str(&split.static_part),
+        );
+        let static_tokens = match *cache {
+            Some((estimated, tokens)) if estimated == identity => tokens,
             _ => {
                 let tokens = crate::util::estimate_tokens(&split.static_part);
-                *cache = Some((split.static_part.clone(), tokens));
+                *cache = Some((identity, tokens));
                 tokens
             }
         };

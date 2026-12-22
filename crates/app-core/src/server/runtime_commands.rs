@@ -5,6 +5,7 @@ use horon_agent_harness_api::RuntimeCommand;
 use serde_json::{Value, json};
 
 pub(super) mod mcp;
+mod model_preset;
 
 /// A fresh TUI reads Skills immediately after attaching, while idle background
 /// housekeeping may still hold the session. Let that short hold finish, but do
@@ -51,6 +52,62 @@ fn status_only(args: &[String]) -> Result<()> {
     }
 }
 
+/// The commits `word` names and how to read them: a range such as `main..`, or
+/// one commit by its hash. `None` for any other word.
+fn named_commits(word: &str) -> Option<String> {
+    // The reviewer pastes it into a command.
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._/@^~-".contains(c);
+    if word.starts_with('-') || !word.chars().all(plain) {
+        return None;
+    }
+    let Some((from, to)) = word.split_once("..") else {
+        let hash = (7..=64).contains(&word.len())
+            && word.chars().all(|c| c.is_ascii_hexdigit())
+            && word.contains(|c: char| c.is_ascii_digit());
+        return hash.then(|| format!("the commit {word}: `git show {word}` shows it"));
+    };
+    let to = to.strip_prefix('.').unwrap_or(to);
+    // `../lib`, `src/../lib` and a word before an ellipsis are not ranges.
+    let words =
+        from.is_empty() || from.ends_with('/') || to.starts_with('/') || to.contains("..") || word.ends_with("...");
+    (!words).then(|| {
+        format!(
+            "the commits {from}..{to}: `git log --stat {from}..{to}` lists them and `git diff {from}...{to}` shows what they change together"
+        )
+    })
+}
+
+/// The task of a reviewer. `request` may start with a pull request, as `pr://12`
+/// or `#12`, or with commits, as `main..` or a hash; the rest is what the user
+/// wants looked at.
+fn review_prompt(request: &str) -> String {
+    let (first, rest) = request.split_once(char::is_whitespace).unwrap_or((request, ""));
+    let number = first.strip_prefix('#').filter(|number| number.parse::<u64>().is_ok());
+    let pull = number.map(|number| format!("pr://{number}")).or_else(|| {
+        first
+            .starts_with("pr://")
+            .then(|| first.trim_end_matches('/').to_string())
+    });
+    let named = pull
+        .map(|pull| format!("the pull request {pull}: `read {pull}` shows its text, checks and comments, and `read {pull}/diff` its changes"))
+        .or_else(|| named_commits(first));
+    let (change, focus) = match named {
+        Some(named) => (format!("{named}. The checked-out files can differ from it"), rest.trim()),
+        None => (
+            "the staged, unstaged and untracked changes of this working tree or, when there are none, the commits of this branch that its base branch lacks".to_string(),
+            request.trim(),
+        ),
+    };
+    let focus = if focus.is_empty() {
+        String::new()
+    } else {
+        format!(" The user wants you to look at: {focus}")
+    };
+    format!(
+        "Review {change}. Read the code around each change and its callers, not only the diff. Look for wrong results, regressions, security holes, lost data and missing tests. Do not edit files.{focus}\n\nReport only defects that this change introduces and that you confirmed in the code, the worst first, one per line: `[P0] path:line: what breaks, and for which input`. P0 stops everyone, P1 has to be fixed before merging, P2 should be fixed, P3 is minor. Leave out style and praise. End with `Verdict: correct` or `Verdict: needs changes`."
+    )
+}
+
 pub(super) async fn execute(
     agent: &mut Agent,
     command: RuntimeCommand,
@@ -68,9 +125,7 @@ pub(super) async fn execute(
             };
             let (explicit_model, label, requested) = role_args(args, role)?;
             let prompt = match command {
-                RuntimeCommand::Review => format!(
-                    "Independently review the current working tree changes. Inspect the diff, correctness, regressions, security and tests. Report concrete findings with file references. Do not edit files. User focus: {requested}"
-                ),
+                RuntimeCommand::Review => review_prompt(&requested),
                 RuntimeCommand::Judge => format!(
                     "Independently judge the current implementation against the user request. Inspect actual changes and verification evidence, identify unmet acceptance criteria and missing tests. Do not edit files. User focus: {requested}"
                 ),
@@ -155,23 +210,7 @@ pub(super) async fn execute(
             json!({"enabled": swarm_enabled, "default_enabled": config.features.swarm, "members": swarm_data})
         }
         RuntimeCommand::Trim => return agent.trim_command(args),
-        RuntimeCommand::ModelPreset => match args {
-            [] => json!({"presets": config.model_presets.keys().collect::<Vec<_>>()}),
-            [action, name] if matches!(action.as_str(), "preview" | "apply") => {
-                let preset = config
-                    .model_presets
-                    .get(name)
-                    .ok_or_else(|| anyhow::anyhow!("Unknown model preset: {name}"))?;
-                let apply = action == "apply";
-                agent.model_preset(preset, apply)?;
-                let data = json!({"name": name, "applied": apply, "preset": preset});
-                if apply {
-                    return Ok((data, format!("Applied model preset '{name}'.")));
-                }
-                data
-            }
-            _ => bail!("Usage: /modelpreset [preview|apply <name>]"),
-        },
+        RuntimeCommand::ModelPreset => return model_preset::execute(agent, args),
         RuntimeCommand::Agents => {
             let (global, args) = match args.split_first() {
                 Some((scope, rest)) if matches!(scope.as_str(), "global" | "default") => (true, rest),
@@ -249,6 +288,7 @@ pub(super) async fn execute(
         RuntimeCommand::Persona => {
             return crate::persona_session::command(agent.session_id(), args);
         }
+        RuntimeCommand::Loop => return super::session_resources::loop_command::command(agent.session_id(), args),
         RuntimeCommand::Goal => {
             let [budget, title @ ..] = args else {
                 bail!("Usage: /goal <token-budget> <objective>");
@@ -442,6 +482,51 @@ fn skills_report(data: &Value) -> String {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_review_names_the_pull_request_or_the_working_tree() {
+        for request in ["pr://12 the parser", "#12 the parser", "pr://12/ the parser"] {
+            let prompt = review_prompt(request);
+            assert!(prompt.contains("`read pr://12/diff`"), "{request}: {prompt}");
+            assert!(prompt.contains("look at: the parser\n"), "{request}: {prompt}");
+        }
+        let elsewhere = review_prompt("pr://horon-ai/agent/7");
+        assert!(elsewhere.contains("`read pr://horon-ai/agent/7/diff`") && !elsewhere.contains("look at:"));
+        let local = review_prompt("#parser names");
+        assert!(
+            local.contains("working tree") && local.contains("look at: #parser names\n"),
+            "{local}"
+        );
+    }
+
+    #[test]
+    fn a_review_names_the_commits_of_a_range_or_a_hash() {
+        for (request, read) in [
+            ("main.. the parser", "`git diff main...`"),
+            ("main... the parser", "look at: main... the parser\n"),
+            ("origin/dev...HEAD~1 the parser", "`git log --stat origin/dev..HEAD~1`"),
+            ("1a2b3c4 the parser", "`git show 1a2b3c4`"),
+        ] {
+            let prompt = review_prompt(request);
+            assert!(prompt.contains(read), "{request}: {prompt}");
+            assert!(prompt.contains("the parser\n"), "{request}: {prompt}");
+        }
+        // Words of a focus, some of which only look like commits.
+        for request in [
+            "../lib",
+            "src/../lib",
+            "everything...",
+            "defaced",
+            "a..b;reboot",
+            "--all..x",
+        ] {
+            let prompt = review_prompt(request);
+            assert!(
+                prompt.contains("working tree") && prompt.contains(&format!("look at: {request}\n")),
+                "{request}: {prompt}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn skill_catalog_lock_idle_waits_for_the_existing_guard_and_then_reads() {

@@ -179,6 +179,12 @@ pub(crate) fn drain(app: &mut App) -> bool {
     true
 }
 
+/// Whether a command waits, runs, or has a result [`drain`] did not see yet.
+pub(crate) fn is_running() -> bool {
+    let state = state();
+    state.busy || state.pending.is_some() || !state.done.is_empty()
+}
+
 /// Stop the command in flight, for the terminal's exit and signal path.
 pub(crate) fn kill_active_group() {
     let pid = ACTIVE_PID.swap(0, Ordering::SeqCst);

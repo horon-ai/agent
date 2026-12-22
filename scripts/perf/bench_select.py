@@ -23,16 +23,18 @@ from __future__ import annotations
 import json
 import sys
 
-SUITES = ("compare", "packages", "startup", "loading", "tools", "reload", "tui", "compile")
+SUITES = ("compare", "terminal", "packages", "startup", "loading", "tools", "reload", "tui", "compile")
 
 # The units a suite is measured as. `loading` is two units, and `compile` is not
 # a measurement unit of the prebuilt binary: it rebuilds from source. `tui` is
 # the second binary's suite and runs as one unit like the others. `compare`
-# carries `packages` because the before/after dispatch that owns the competitor
-# cells is the one that must also record what packages cost; naming `packages`
-# alone runs only that unit.
+# carries `terminal`, the same agents on a terminal, so a comparison is never
+# half of one, and `packages` because the before/after dispatch that owns the
+# competitor cells is the one that must also record what packages cost. Naming
+# either alone runs only that unit.
 SUITE_UNITS = {
-    "compare": ("compare", "packages"),
+    "compare": ("compare", "terminal", "packages"),
+    "terminal": ("terminal",),
     "packages": ("packages",),
     "startup": ("startup",),
     "loading": ("loading-cold", "loading-warm"),
@@ -63,11 +65,12 @@ def select(raw: str) -> dict[str, bool]:
     if unknown:
         raise SystemExit(f"unknown suite(s): {', '.join(unknown)}; known: all, {', '.join(SUITES)}")
     chosen = {suite: suite in names for suite in SUITES}
-    # `compare` is measured as `compare` plus `packages`, so the same selection
-    # must also switch the packages steps on: the build job reads this flag to
-    # know it has to build the example package, and a unit that runs without its
+    # `compare` carries these two units, so the same selection must also switch
+    # their steps on: the build job reads the flags to know it has to build the
+    # example package and the terminal client, and a unit that runs without its
     # binary would fail instead of measuring.
-    chosen["packages"] = chosen["packages"] or chosen["compare"]
+    for carried in ("packages", "terminal"):
+        chosen[carried] = chosen[carried] or chosen["compare"]
     return chosen
 
 

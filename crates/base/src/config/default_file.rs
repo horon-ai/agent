@@ -118,6 +118,10 @@ stream_rules = false
 # Stop a response that repeats the same long sentence four times in a row.
 # Code blocks, tables, headings and lists are not counted.
 repeat_guard = false
+# Send OpenTelemetry traces, metrics and events of turns, model calls and tool
+# calls, without their content, to OTEL_EXPORTER_OTLP_ENDPOINT (default
+# http://localhost:4318). Env override: HORON_AGENT_OTEL.
+otel = false
 # Each [[stream_rules]] entry names an id, a Rust regex pattern, and the body to
 # inject. Optional keys: scope (["text"] default, "tool", "tool:<name>"), paths
 # (globs matched against a tool call's file_path/path argument), repeat
@@ -291,6 +295,15 @@ edit_fuzzy = false
 # gopls for Go, or pyright for Python; it must be on PATH. A server starts on
 # the first call and shuts down after ten idle minutes.
 lsp = true
+# Language servers that check a file after the model changed it: "running" uses
+# those the `lsp` tool has started, "start" also starts an installed one, "off"
+# checks nothing. The change does not wait for the check. New errors reach the
+# model with the results of a later tool call, or before the turn ends.
+edit_diagnostics = "running"
+# `debug`: adds a `debug` tool that runs a program under a debugger: lldb-dap or
+# gdb for native programs, debugpy for Python, Delve for Go. It uses the one that
+# is installed and starts nothing until the first call.
+debug = true
 # Managed skills: let `manage_skill create`/`update` write skill files into
 # ~/.horon/managed-skills/. An authored skill of the same name always wins, and
 # descriptions are sanitized before they reach the prompt. Set false to stop a
@@ -434,6 +447,26 @@ codex_user = false
 # default: it tells every server which directory this session works in.
 expose_roots = false
 
+[sandbox]
+# Let the commands the model starts (`bash`, `monitor`, `eval`, `debug`) and its file tools
+# change only the workspace, its --add-dir folders, temporary folders and `writable`.
+# The operating system enforces it (Linux 5.13+, macOS); elsewhere commands are
+# refused while it is on. Env override: HORON_AGENT_SANDBOX.
+enabled = false
+# Set false to take the network away from those commands. Web tools keep it.
+network = true
+# More folders they may change, such as "~/.cargo".
+writable = []
+
+[browser]
+# The `browser` tool: open web pages in a real browser, read them as text, click,
+# type and take pictures. It drives a Chrome, Chromium, Edge or Brave that is
+# installed, with an empty profile that is deleted afterwards, and starts nothing
+# before the first page.
+enabled = true
+# The program to start instead of the one it finds. Env override: HORON_AGENT_BROWSER.
+path = ""
+
 [acp]
 # Agent Client Protocol adapter compatibility profile: standard, extended, or full.
 # standard emits only spec-compatible ACP messages.
@@ -565,6 +598,19 @@ idle_hibernation_secs = 1800
 #   [subagents.worker]
 #   model = "role:aux"
 #   effort = "high"
+#
+# Model preset new top-level sessions start with (`/modelpreset default <name>`
+# writes it). A preset names the main model and effort and any subagent's:
+#   [model_presets.focus]
+#   model = "daily-model"
+#   effort = "high"
+#   [model_presets.focus.subagents.all]
+#   effort = "low"
+#   [model_presets.focus.subagents.plan]
+#   model = "big-model"
+#   effort = "xhigh"
+# Env override: HORON_AGENT_MODEL_PRESET
+# model_preset = "focus"
 #
 # Default model for spawned swarm/subagent sessions.
 # Leave unset (or "inherit"/"coordinator") so workers inherit the model of the

@@ -5,7 +5,7 @@
 //! (bad pattern, count mismatch, unreadable file) nothing is written.
 
 use super::{Tool, ToolContext, ToolOutput};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use regex::{NoExpand, Regex, RegexBuilder};
@@ -95,6 +95,8 @@ struct FileChange {
     before: String,
     after: String,
     count: usize,
+    /// Whether `before` came from the disk rather than an editor's buffer.
+    on_disk: bool,
 }
 
 #[async_trait]
@@ -165,11 +167,11 @@ impl Tool for ReplaceTool {
         let mut skipped = Vec::new();
         let _locks = super::file_lock::lock_all(files.iter().cloned()).await;
         for file in files {
-            let before = match super::client_fs::read_text(&file, &ctx).await? {
-                super::client_fs::TextRead::Client(text) => text,
+            let (before, on_disk) = match super::client_fs::read_text(&file, &ctx).await? {
+                super::client_fs::TextRead::Client(text) => (text, false),
                 super::client_fs::TextRead::NotFound => continue,
                 super::client_fs::TextRead::Local => match tokio::fs::read_to_string(&file).await {
-                    Ok(text) => text,
+                    Ok(text) => (text, true),
                     Err(_) => continue, // binary or unreadable
                 },
             };
@@ -188,6 +190,7 @@ impl Tool for ReplaceTool {
                 before,
                 after,
                 count,
+                on_disk,
             });
         }
 
@@ -255,25 +258,28 @@ impl Tool for ReplaceTool {
             for change in &changes {
                 let wrote_to_client = super::client_fs::write_text(&change.path, &change.after, &ctx).await?;
                 if !wrote_to_client {
+                    // The matches were read from the disk or from the editor's
+                    // buffer; only a disk file can have moved on since.
                     let before = super::undo::capture(&change.path).await;
-                    tokio::fs::write(&change.path, &change.after)
-                        .await
-                        .with_context(|| format!("writing {}", change.display))?;
-                    journal.wrote(super::undo::PendingFile {
-                        path: change.path.clone(),
-                        before,
-                        after: super::undo::bytes(change.after.as_bytes()),
-                    });
+                    if change.on_disk && before != super::undo::bytes(change.before.as_bytes()) {
+                        anyhow::bail!(
+                            "{} changed while the replacement was computed; it and the files after it were not written. Run the call again.",
+                            change.display
+                        );
+                    }
+                    let written =
+                        super::file_write::replace(&change.path, change.after.as_bytes(), Some(before)).await?;
+                    journal.wrote(written);
                 }
                 super::edit_stats::record(&ctx, &change.before, &change.after, false).await;
-                Bus::global().publish(BusEvent::FileTouch(FileTouch {
+                super::edit_diagnostics::publish(FileTouch {
                     session_id: ctx.session_id.clone(),
                     path: change.path.clone(),
                     op: FileOp::Edit,
                     intent: params.intent.clone().filter(|value| !value.trim().is_empty()),
                     summary: Some(format!("replaced {} match{}", change.count, plural_es(change.count))),
                     detail: None,
-                }));
+                });
             }
             config_watch.finish(&mut body);
         }

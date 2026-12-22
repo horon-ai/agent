@@ -1,6 +1,5 @@
 //! Host-local listing index. Session locks are acquired only outside catalog locks.
-use crate::blobs::new_file;
-use crate::blobs::{Disk, checked_file, log_file};
+use crate::blobs::{Disk, checked_file, existing_or_new_file};
 use crate::cache_io::{Stamp, decode, encode, publish_derived};
 use crate::catalog_row::CatalogEntry;
 pub use crate::catalog_row::{SessionListing, SkippedEntry, Summary};
@@ -8,7 +7,20 @@ use crate::checkpoint::SessionCache;
 use crate::*;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Whether adding `added` bytes to an index of `total` bytes is when its dead
+/// bytes are counted.
+///
+/// Counting reads every row, so it waits until the index has grown by an eighth
+/// to a quarter of its size since the last time. A commit then costs the same
+/// however many sessions there are.
+fn counts_dead_bytes(total: u64, added: u64) -> bool {
+    let step = (total.next_power_of_two() / 8).max(4096);
+    total / step != total.saturating_add(added) / step
+}
 
 /// Exact dead-byte thresholds; equality does not compact.
 pub fn needs_compaction(dead: u64, live: u64) -> bool {
@@ -36,14 +48,32 @@ fn lock(paths: &SessionPaths) -> Result<CatalogLock, StoreError> {
         return Err(crate::blobs::unsafe_path(paths.root()));
     }
     let path = paths.root().join(".catalog.lock");
-    let file = match new_file(&path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => checked_file(&path, true)?,
-        Err(e) => return Err(e.into()),
-    };
+    let file = existing_or_new_file(&path)?;
     crate::writer::lock_exclusive_named(&file, "catalog index")?;
     Ok(CatalogLock(file))
 }
+
+/// How long a listing waits for the row another process is writing.
+const LISTING_WAIT: Duration = Duration::from_secs(2);
+/// How long a finished commit waits before it leaves its row to the next reader.
+const ROW_WAIT: Duration = Duration::from_millis(100);
+
+/// Take the catalog lock, waiting up to `limit` for whoever holds it.
+///
+/// A holder writes one row and lets go, so contention lasts for moments. The
+/// wait is bounded because a holder can also be a stopped process.
+fn lock_within(paths: &SessionPaths, limit: Duration) -> Result<CatalogLock, StoreError> {
+    let started = Instant::now();
+    loop {
+        match lock(paths) {
+            Err(error) if error.code == StoreErrorCode::Busy && started.elapsed() < limit => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            taken => return taken,
+        }
+    }
+}
+
 /// The session directories one listing can read, and the entries it refused.
 struct Scan {
     ids: Vec<SessionId>,
@@ -170,42 +200,17 @@ pub(crate) fn publish_row(
     // The catalog is a shared, rebuildable listing index: another process
     // holding it delays one row, and it never invalidates this session's own
     // checkpoint. The row stays due through its dirty marker.
-    let _lock = match lock(paths) {
+    let _lock = match lock_within(paths, ROW_WAIT) {
         Ok(lock) => lock,
         Err(error) if error.code == StoreErrorCode::Busy => return Ok(RowWrite::Deferred),
         Err(error) => return Err(error),
     };
     let path = paths.root().join(".catalog.index.jsonl");
-    let old = probe.read(&path);
-    let (mut current, total, repair) = match old.and_then(|b| rows(&b).map(|r| (r, b.len()))) {
-        Ok((rows, len)) => (
-            rows,
-            u64::try_from(len).map_err(|_| crate::recovery::corrupt("catalog size"))?,
-            false,
-        ),
-        Err(_) => (summaries(paths)?, 0, true),
-    };
-    current.insert(row.session_id.clone(), row.clone());
-    let live = row_bytes(&current)?;
     let mut line = encode(row)?;
     line.push(b'\n');
-    let added = u64::try_from(line.len()).map_err(|_| crate::recovery::corrupt("row size"))?;
-    let live_size = u64::try_from(live.len()).map_err(|_| crate::recovery::corrupt("catalog size"))?;
     disk.hit(IoPoint::CatalogWrite)?;
-    if repair || needs_compaction(total.saturating_add(added).saturating_sub(live_size), live_size) {
-        publish_derived(disk, &path, &live, probe)?;
-    } else {
-        let (mut file, _) = log_file(&path)?;
-        file.write_all(&line)?;
-        // A listing row is derived: the dirty marker beside the original says
-        // it is due, and the next listing or repair republishes it. Nothing is
-        // flushed here, so a crash can only cost a rebuild.
-        disk.hit(IoPoint::CatalogRowStaged)?;
-        probe.note_write(
-            &path,
-            total,
-            usize::try_from(added).map_err(|_| crate::recovery::corrupt("row size"))?,
-        )?;
+    if !append_row(&path, &line, disk, probe)? {
+        rewrite_rows(paths, row, &line, (disk, probe))?;
     }
     disk.hit(IoPoint::CatalogPublished)?;
     let dirty = paths.root().join(".catalog.dirty").join(row.session_id.as_str());
@@ -218,6 +223,77 @@ pub(crate) fn publish_row(
         Err(e) => return Err(e.into()),
     }
     Ok(RowWrite::Written)
+}
+
+/// Append `line` to the index without reading the other rows.
+///
+/// `false` leaves the index as it is: it is absent, unsafe or cut off in the
+/// middle of a row, or its dead bytes are to be counted. A damaged row further up
+/// is found by that count or by the next listing, which both replace the file.
+fn append_row(path: &Path, line: &[u8], disk: &mut Disk, probe: &ReadProbe) -> Result<bool, StoreError> {
+    let Ok(mut file) = checked_file(path, true) else {
+        return Ok(false);
+    };
+    let total = file.seek(SeekFrom::End(0))?;
+    if counts_dead_bytes(total, size(line)?) {
+        return Ok(false);
+    }
+    if total > 0 {
+        let mut last = [0];
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+        if last != *b"\n" {
+            return Ok(false);
+        }
+    }
+    extend_index(&mut file, (path, total), line, (disk, probe))?;
+    Ok(true)
+}
+
+fn size(bytes: &[u8]) -> Result<u64, StoreError> {
+    u64::try_from(bytes.len()).map_err(|_| crate::recovery::corrupt("catalog size"))
+}
+
+/// Write `line` at the end of the index `file`.
+///
+/// A listing row is derived: the dirty marker beside the original says it is due,
+/// and the next listing or repair republishes it. Nothing is flushed here, so a
+/// crash can only cost a rebuild.
+fn extend_index(
+    file: &mut File,
+    (path, total): (&Path, u64),
+    line: &[u8],
+    (disk, probe): (&mut Disk, &ReadProbe),
+) -> Result<(), StoreError> {
+    file.seek(SeekFrom::Start(total))?;
+    file.write_all(line)?;
+    disk.hit(IoPoint::CatalogRowStaged)?;
+    probe.note_write(path, total, line.len())
+}
+
+/// Add `row`, already encoded as `line`, to an index whose rows are all read:
+/// rewrite it when it is damaged or mostly dead, and append otherwise.
+fn rewrite_rows(
+    paths: &SessionPaths,
+    row: &CatalogEntry,
+    line: &[u8],
+    (disk, probe): (&mut Disk, &ReadProbe),
+) -> Result<(), StoreError> {
+    let path = paths.root().join(".catalog.index.jsonl");
+    let old = probe.read(&path);
+    let (mut current, total) = match old.and_then(|bytes| Ok((rows(&bytes)?, size(&bytes)?))) {
+        Ok((rows, total)) => (rows, Some(total)),
+        Err(_) => (summaries(paths)?, None),
+    };
+    current.insert(row.session_id.clone(), row.clone());
+    let live = row_bytes(&current)?;
+    let live_size = size(&live)?;
+    match total {
+        Some(total) if !needs_compaction((total + size(line)?).saturating_sub(live_size), live_size) => {
+            extend_index(&mut checked_file(&path, true)?, (&path, total), line, (disk, probe))
+        }
+        _ => publish_derived(disk, &path, &live, probe),
+    }
 }
 
 /// One session's listing row, so a caller can isolate an unreadable original.
@@ -240,13 +316,32 @@ pub fn row(paths: &SessionPaths, id: &SessionId, probe: ReadProbe) -> Result<Sum
 /// session: the entry is skipped, its reason names the path and mode, and the
 /// rest of the listing is returned as usual. [`list`] drops that report; a caller
 /// with a log calls this and logs [`SkippedEntry::warning`].
+///
+/// Every row describes its session as it was at some moment during the call. A
+/// session whose stored row is due is read from its originals, also while another
+/// writer owns it, and one that has no complete record yet is not listed.
 /// # Errors
-/// Dirty sessions owned by another writer return Busy, never stale success.
+/// Returns original damage, and Busy when the catalog stays locked for seconds.
 pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<SessionListing, StoreError> {
+    listing(paths, probe, false)
+}
+
+/// Lists for a process that resumes one of the sessions and ends.
+///
+/// The session written last is the one such a process most likely resumes. Its
+/// row is read from its log, nothing is published for it, and what was read is
+/// kept for the load that follows ([`crate::resume_once`]).
+/// # Errors
+/// Returns the same errors as [`list_with_skipped`].
+pub fn list_to_resume(paths: &SessionPaths, probe: ReadProbe) -> Result<Vec<Summary>, StoreError> {
+    Ok(listing(paths, probe, true)?.rows)
+}
+
+fn listing(paths: &SessionPaths, probe: ReadProbe, to_resume: bool) -> Result<SessionListing, StoreError> {
     crate::legacy_completion::check(paths, &probe)
         .map_err(|error| catalog_error("check for a legacy session index", error))?;
     let snapshot = {
-        let _lock = lock(paths).map_err(|error| catalog_error("read the catalog lock", error))?;
+        let _lock = lock_within(paths, LISTING_WAIT).map_err(|error| catalog_error("read the catalog lock", error))?;
         probe
             .read(&paths.root().join(".catalog.index.jsonl"))
             .and_then(|b| rows(&b))
@@ -256,14 +351,23 @@ pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<Sessi
     let cache = SessionCache::new(paths.clone(), probe.clone());
     let scan = sessions(paths).map_err(|error| catalog_error("scan session directories", error))?;
     let ids = scan.ids;
-    let live: std::collections::HashSet<SessionId> = ids.iter().cloned().collect();
+    let mut live: std::collections::HashSet<SessionId> = ids.iter().cloned().collect();
     snapshot.retain(|id, _| live.contains(id));
-    for id in &ids {
+    let mut sources = Vec::with_capacity(ids.len());
+    for id in ids {
         let source = paths
-            .events_log(id)
+            .events_log(&id)
             .and_then(|path| Stamp::read(&path))
             .map_err(|error| catalog_error("read the session event stamp", error))?;
-        let valid = snapshot.get(id).is_some_and(|s| s.source == source);
+        sources.push((id, source));
+    }
+    let resumable = sources
+        .iter()
+        .max_by_key(|(_, source)| source.written())
+        .filter(|_| to_resume)
+        .map(|(id, _)| id.clone());
+    for (id, source) in &sources {
+        let valid = snapshot.get(id).is_some_and(|s| s.source == *source);
         let summary = paths
             .session_dir(id)
             .map_err(|error| catalog_error("locate the session summary", error))?
@@ -271,21 +375,36 @@ pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<Sessi
         let summary_valid = probe
             .bounded(&summary)
             .and_then(|b| decode::<CatalogEntry>(&b))
-            .is_ok_and(|s| s.session_id == *id && s.source == source);
+            .is_ok_and(|s| s.session_id == *id && s.source == *source);
         let dirty = || {
             crate::cache_io::dirty_present(paths, Some(id))
                 .map_err(|error| catalog_error("check the session dirty marker", error))
         };
         if !valid || !summary_valid || dirty()? {
-            repair_catalog |= !valid;
-            let row = cache
-                .catalog_entry(id)
-                .map_err(|error| catalog_error("read session metadata", error))?;
-            snapshot.insert(id.clone(), row);
+            let to_resume = resumable.as_ref() == Some(id);
+            let row = if to_resume {
+                cache.resumable_entry(id)
+            } else {
+                cache.catalog_entry(id)
+            };
+            match row {
+                Ok(row) => {
+                    repair_catalog |= !valid && !to_resume;
+                    snapshot.insert(id.clone(), row);
+                }
+                // The log exists but its first record was never completed, so
+                // nobody was told that this session exists.
+                Err(error) if error.code == StoreErrorCode::UnknownSession => {
+                    live.remove(id);
+                    snapshot.remove(id);
+                }
+                Err(error) => return Err(catalog_error("read session metadata", error)),
+            }
         }
     }
-    // Final snapshot is a linearization point. Never hold this lock during repair.
-    let _lock = lock(paths).map_err(|error| catalog_error("take the final catalog lock", error))?;
+    // Never hold this lock during repair.
+    let _lock =
+        lock_within(paths, LISTING_WAIT).map_err(|error| catalog_error("take the final catalog lock", error))?;
     if let Ok(current) = probe
         .read(&paths.root().join(".catalog.index.jsonl"))
         .and_then(|b| rows(&b))
@@ -295,23 +414,14 @@ pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<Sessi
         // removed since it was written; merging those back would list a
         // deleted session in every later listing, because nothing rewrites the
         // index until some other session changes.
-        snapshot.extend(current.into_iter().filter(|(id, _)| live.contains(id)));
-    }
-    // A marker means that session's row is due, so this listing is not
-    // authoritative for it. A marker left by a session this listing does not
-    // list — one it skipped, or one removed since — is not contention: reading
-    // it as contention would let one stale entry block the whole store again.
-    let mut due = false;
-    for id in &ids {
-        if crate::cache_io::dirty_present(paths, Some(id))
-            .map_err(|error| catalog_error("check the final catalog dirty marker", error))?
-        {
-            due = true;
-            break;
+        for (id, row) in current {
+            // A log only grows, so the row that covers more of it is the newer
+            // one: an index row that is still due never replaces what was read.
+            let newer = snapshot.get(&id).is_none_or(|read| read.source.len <= row.source.len);
+            if newer && live.contains(&id) {
+                snapshot.insert(id, row);
+            }
         }
-    }
-    if due {
-        return Err(StoreError::busy("catalog changed during listing; retry"));
     }
     if repair_catalog {
         let mut disk = Disk::new(Box::new(|_| Ok(())), paths.sync_mode());
@@ -348,7 +458,7 @@ fn catalog_error(operation: &str, mut error: StoreError) -> StoreError {
 /// A caller that has to report what the listing refused uses
 /// [`list_with_skipped`]; this form keeps only the rows.
 /// # Errors
-/// Dirty sessions owned by another writer return Busy, never stale success.
+/// Returns the same errors as [`list_with_skipped`].
 pub fn list(paths: &SessionPaths, probe: ReadProbe) -> Result<Vec<Summary>, StoreError> {
     Ok(list_with_skipped(paths, probe)?.rows)
 }

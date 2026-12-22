@@ -16,6 +16,7 @@ pub use bash::validate_direct_bash_policy;
 mod bash_interceptor;
 mod batch;
 mod bg;
+pub(crate) mod browser;
 pub(crate) mod checkpoint;
 pub(crate) mod client_bridge;
 pub(crate) mod client_fs;
@@ -27,13 +28,16 @@ pub(crate) mod own_swarm_summary;
 pub(crate) use consult::{mark_session_consult_policy, session_is_consult};
 mod context_notes;
 mod conversation_search;
+pub(crate) mod debug;
 pub mod diagnostics_list;
 mod edit;
+pub(crate) mod edit_diagnostics;
 mod edit_form;
-mod edit_stats;
+pub(crate) mod edit_stats;
 pub(crate) mod eval;
 mod file_diff;
 pub(crate) mod file_lock;
+mod file_write;
 pub(crate) mod generate_image;
 mod generated_guard;
 mod git_guard;
@@ -58,6 +62,7 @@ mod monitor;
 mod name_suggestions;
 pub(crate) mod nested_agents;
 pub(crate) mod new_context;
+mod notebook;
 pub(crate) mod package_tool;
 mod patch;
 pub mod path_policy;
@@ -94,7 +99,7 @@ pub(crate) mod session_search_index;
 mod skill;
 mod submit_plan;
 mod task;
-pub(crate) use task::bind_task_parent;
+pub(crate) use task::{bind_task_parent, session_model_preset};
 mod todo;
 pub use todo::todo_call_plan;
 mod tool_names;
@@ -125,9 +130,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 thread_local! {
     /// Allow-list for a built-in construction pass on this thread.
     ///
-    /// Set only around a restricted `base_tools` build, so the constructor list
-    /// can skip an excluded tool instead of constructing it and filtering it out
-    /// afterwards. `None` means "construct everything".
+    /// Set only around a restricted `base_tools` build, so the constructor list can skip an
+    /// excluded tool instead of filtering it out afterwards. `None` means "construct everything".
     static BUILD_ALLOW: std::cell::RefCell<Option<HashSet<String>>> =
         const { std::cell::RefCell::new(None) };
 }
@@ -141,21 +145,23 @@ fn build_allows(name: &str) -> bool {
 }
 
 /// Release every per-session cache this module owns.
-///
 /// A closed session must not keep a monitor runtime (and its sampler thread), an
 /// answer ledger, or a durable input store alive. The journals keep the durable
 /// rows; this releases only the in-memory handles.
 pub(crate) fn forget_session_caches(session_id: &str) {
     monitor::forget_session(session_id);
     ask_bridge::forget_session(session_id);
+    browser::forget_session(session_id);
     read_state::forget_session(session_id);
+    crate::artifacts::forget_session(session_id);
     checkpoint::forget_session(session_id);
+    debug::forget_session(session_id);
+    edit_diagnostics::forget_session(session_id);
     eval::forget_session(session_id);
     hashline_edit::forget_session(session_id);
     toolbox::forget_session(session_id);
     horon_agent_session_types::repair_record::forget_session(session_id);
-    // A structured-result child that never reached the completion path (or whose
-    // last status update was missed) must not leave its schema slot behind.
+    // A child that never delivered its structured result leaves its schema slot.
     yield_result::discard(session_id);
 }
 
@@ -522,7 +528,7 @@ struct LazyActivation {
 
 /// The scratch directory a child shell receives, re-exported so the approval
 /// gate can assess the same path bash does, and bash's output cursor.
-pub(crate) use bash::{BackgroundTail, tool_scratch_dir_for_risk};
+pub(crate) use bash::{BackgroundTail, tool_scratch_dir_for_risk, warm_login_state};
 
 /// Registry of available tools (Arc-wrapped for sharing)
 ///
@@ -903,8 +909,7 @@ impl Registry {
             "conversation_search",
             conversation_search::ConversationSearchTool::new(compaction),
         );
-        // Codemode is opt-in (`[tools] codemode = true`). When off, the tool
-        // is never registered, so it costs nothing and never reaches a model.
+        // Each of these has a switch in `[tools]`, and a tool that is off is never built.
         if codemode::enabled() {
             Self::insert_tool(
                 &mut tools_map,
@@ -928,24 +933,25 @@ impl Registry {
             Self::insert_tool(&mut tools_map, "ast_grep", ast_tools::AstGrepTool::new());
             Self::insert_tool(&mut tools_map, "ast_edit", ast_tools::AstEditTool::new());
         }
-        // `lsp` is opt-in (`[tools] lsp = true`): it starts a language server
-        // process, so it stays out of every default profile until asked for.
         if lsp::enabled() {
             Self::insert_tool(&mut tools_map, "lsp", lsp::LspTool::new());
         }
-        // The checkpoint pair is opt-in (`[tools] checkpoint = true`) and useless apart.
+        if debug::enabled() {
+            Self::insert_tool(&mut tools_map, "debug", debug::DebugTool);
+        }
+        if browser::enabled() {
+            Self::insert_tool(&mut tools_map, "browser", browser::BrowserTool);
+        }
+        // One half of the checkpoint pair is useless without the other.
         if checkpoint::enabled() {
             Self::insert_tool(&mut tools_map, "checkpoint", checkpoint::CheckpointTool::new());
             Self::insert_tool(&mut tools_map, "rewind", checkpoint::RewindTool::new());
         }
-        // Context notes are opt-in (`[tools] context_notes = true`): the notes
-        // are injected into every request, so the switch also gates the prompt
-        // section, not just this tool.
+        // Every request carries the notes, so this switch gates their prompt section too.
         if context_notes::enabled() {
             Self::insert_tool(&mut tools_map, "context_notes", context_notes::ContextNotesTool::new());
-            // The rollover keeps the notes and the latest user message, so it
-            // is offered only where the notes exist and `history://current` can
-            // serve the transcript it hides.
+            // The rollover keeps the notes, so it is offered only where they exist
+            // and `history://current` can serve the transcript it hides.
             Self::insert_tool(&mut tools_map, "new_context", new_context::NewContextTool::new());
         }
         if toolbox::enabled() {
@@ -970,12 +976,10 @@ impl Registry {
             write_ms,
             start.elapsed().as_millis()
         ));
-        // The approval tool is the one tool whose registration depends on a
-        // setting rather than a profile: an unattended run has nobody to answer
-        // unless the operator opted in. Registering here, inside the constructor
-        // every production path uses, is what makes the allow-list entry in
-        // `selection_with_ambient` reachable for a run that never becomes an
-        // ambient session.
+        // An unattended run has nobody to answer the approval tool unless the
+        // operator opted in. Registering here, in the constructor every production
+        // path uses, makes its allow-list entry in `selection_with_ambient` reachable
+        // for a run that never becomes an ambient session.
         registry.register_approval_tool_if_enabled().await;
         registry.register_aux_completion_tool_if_enabled().await;
         registry.register_generate_image_tool_if_enabled().await;
@@ -986,10 +990,9 @@ impl Registry {
     /// Build a registry for a session rooted at `working_dir`.
     ///
     /// A trusted `.horon/memory.toml` may pin the memory backend for this
-    /// checkout, so the backend's tools are added here with the same
-    /// directory-aware resolution the session uses. [`Self::new`] has no
-    /// directory and keeps the process configuration alone; the session's
-    /// registered policy still decides which of these tools is reachable.
+    /// checkout, so its tools are added here with the resolution the session uses.
+    /// [`Self::new`] has no directory and keeps the process configuration alone;
+    /// the session's policy still decides which of these tools is reachable.
     pub async fn new_with_working_dir(provider: Arc<dyn Provider>, working_dir: Option<&std::path::Path>) -> Self {
         let registry = Self::new(provider).await;
         let config = crate::config::config();
@@ -1889,9 +1892,7 @@ impl Registry {
         if policy_on_self
             && !crate::plan_mode::allows_effects(&ctx.session_id, plan_effects.unwrap_or(ToolEffects::write()))
         {
-            let mut fields = lifecycle::fields("blocked", name, resolved_name, &input, &ctx);
-            fields.push(("block_reason", lifecycle::FieldValue::Text("plan_mode")));
-            crate::logging::event_warn("TOOL_LIFECYCLE", fields);
+            lifecycle::blocked((name, resolved_name), &input, &ctx, "plan_mode", None);
             return Err(ToolRejected(crate::plan_mode::block_message(resolved_name)).into());
         }
         let tool: Arc<dyn Tool> = if is_custom {
@@ -1984,9 +1985,7 @@ impl Registry {
             if let Some(verdict) = bash_pattern.as_ref()
                 && verdict.approval == crate::config::BashPatternApproval::Deny
             {
-                let mut fields = lifecycle::fields("blocked", name, resolved_name, &input, &ctx);
-                fields.push(("block_reason", lifecycle::FieldValue::Text("bash_pattern")));
-                crate::logging::event_warn("TOOL_LIFECYCLE", fields);
+                lifecycle::blocked((name, resolved_name), &input, &ctx, "bash_pattern", None);
                 return Err(ToolRejected(format!("Blocked by bash pattern '{}' (deny).", verdict.pattern)).into());
             }
             // Only `ApprovalMode::Write` inspects `paths` (for write/append calls
@@ -2067,9 +2066,7 @@ impl Registry {
             None
         };
         if let Some(refusal) = refusal {
-            let mut fields = lifecycle::fields("blocked", name, resolved_name, &input, &ctx);
-            fields.push(("block_reason", lifecycle::FieldValue::Text("approval")));
-            crate::logging::event_warn("TOOL_LIFECYCLE", fields);
+            lifecycle::blocked((name, resolved_name), &input, &ctx, "approval", None);
             return Err(refusal);
         }
 
@@ -2093,9 +2090,13 @@ impl Registry {
                 .await
             };
             if let crate::hooks::GateDecision::Block { reason } = decision {
-                let mut fields = lifecycle::fields("blocked", name, resolved_name, &execution_input, &ctx);
-                fields.push(("block_reason", lifecycle::FieldValue::Text(&reason)));
-                crate::logging::event_warn("TOOL_LIFECYCLE", fields);
+                lifecycle::blocked(
+                    (name, resolved_name),
+                    &execution_input,
+                    &ctx,
+                    "pre_tool_hook",
+                    Some(&reason),
+                );
                 return Err(ToolRejected(format!("Tool call blocked by pre_tool hook: {reason}")).into());
             }
             execution_input
@@ -2120,8 +2121,7 @@ impl Registry {
 
         let execute_started_at = std::time::Instant::now();
         let result = tool.execute(input, ctx.clone()).await;
-        let execute_ms = elapsed_ms(execute_started_at);
-        crate::extensions::observer::tool_after(&ctx, resolved_name, result.is_ok(), execute_ms);
+        let execute_ms = lifecycle::observe_end(&ctx, resolved_name, result.is_ok(), execute_started_at.elapsed());
 
         // The `post_tool` observer fires as soon as the tool returns, before the
         // feedback and guard stages exist, so its DURATION_MS stays the execute
@@ -2708,17 +2708,17 @@ impl Registry {
         }
 
         // Register MCP management tool immediately (with registry for dynamic tool registration)
-        let mcp_tool = mcp::McpManagementTool::new(Arc::clone(&mcp_manager)).with_registry(self.clone());
+        let mcp_tool = mcp::McpManagementTool::new(Arc::clone(&mcp_manager)).with_registry(self);
         self.register("mcp".to_string(), Arc::new(mcp_tool) as Arc<dyn Tool>)
             .await;
         self.register(
             "mcp_search".to_string(),
-            Arc::new(mcp::McpSearchTool::new(Arc::clone(&mcp_manager)).with_registry(self.clone())) as Arc<dyn Tool>,
+            Arc::new(mcp::McpSearchTool::new(Arc::clone(&mcp_manager)).with_registry(self)) as Arc<dyn Tool>,
         )
         .await;
         self.register(
             "mcp_call".to_string(),
-            Arc::new(mcp::McpCallTool::new(Arc::clone(&mcp_manager)).with_registry(self.clone())) as Arc<dyn Tool>,
+            Arc::new(mcp::McpCallTool::new(Arc::clone(&mcp_manager)).with_registry(self)) as Arc<dyn Tool>,
         )
         .await;
 

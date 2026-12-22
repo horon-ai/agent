@@ -190,7 +190,7 @@ impl Agent {
         if let Some(report) = report.as_mut() {
             report.inserted(&self.session.id, &start_message_id);
         }
-        self.save_session()?;
+        self.save_session_ahead()?;
         let turn_started_at = Instant::now();
         let start_message_index = self.message_count();
         self.fire_turn_start_hook("chat");
@@ -289,7 +289,7 @@ impl Agent {
     /// Fire the `turn_end` observer hook with turn outcome metadata.
     /// No-op (without building the payload) when the hook is not configured.
     fn fire_turn_end_hook(&self, result: &Result<()>, started_at: Instant, start_message_index: usize) {
-        crate::extensions::observer::turn_ended(&self.session.id, result.is_ok(), started_at.elapsed());
+        self.observe_turn_end(result.is_ok(), started_at.elapsed());
         if !crate::hooks::hook_configured("turn_end") {
             return;
         }
@@ -555,7 +555,7 @@ impl Agent {
             }
         }
 
-        let tools: Arc<[ToolDefinition]> = self.build_filtered_tool_definitions().await.into();
+        let tools = super::shared_tools::share(self.build_filtered_tool_definitions().await);
 
         // Lock the tool list to prevent cache invalidation when more tools
         // arrive asynchronously mid-session.
@@ -685,7 +685,7 @@ impl Agent {
             // (they are still callable) but never duplicate them as deferred.
             Some(locked) => Arc::clone(locked),
             None => {
-                let eager: Arc<[ToolDefinition]> = ToolDefinition::eager(&current).into();
+                let eager = super::shared_tools::share(ToolDefinition::eager(&current));
                 logging::info(&format!(
                     "Locking eager tool list at {} tools for cache stability (MCP tools deferred)",
                     eager.len()
@@ -1439,6 +1439,7 @@ impl Agent {
         super::consult::register_runtime_options(&self.session, &self.load_tiers);
         self._tool_policy_registration
             .set_a2ui_negotiated(self.a2ui_capabilities.is_some());
+        self.release_default_model_preset();
         crate::tool::bind_task_parent(
             &self.session,
             &self.provider,
@@ -1503,54 +1504,6 @@ impl Agent {
             self.session.active_context().len()
         ));
         Ok(previous_status)
-    }
-
-    /// Persist the state a restored session prepared, and announce it once durable.
-    ///
-    /// Resume folds the environment event and the restored state into one commit,
-    /// recording the event here (not while preparing) so its git probe runs after
-    /// the attachment has delivered History. `session_start` is that commit's
-    /// success signal: a failed save must not announce a session whose state did
-    /// not land. The barrier stays closed on failure, because work on a
-    /// non-durable restore is what this forbids.
-    pub(crate) fn finish_resume_persistence(&mut self) -> Result<()> {
-        let Some(session_id) = self.pending_resume.as_ref().map(|pending| pending.session_id.clone()) else {
-            return Ok(());
-        };
-        let env_snapshot_start = Instant::now();
-        if let Some(pending) = self.pending_resume.as_mut()
-            && !pending.env_snapshot_recorded
-        {
-            // Mark first: a failed save keeps the recorded event in memory, and the
-            // retried commit must persist it once, not twice.
-            pending.env_snapshot_recorded = true;
-            self.prepare_env_snapshot("resume");
-        }
-        let env_snapshot_ms = env_snapshot_start.elapsed().as_millis();
-        let save_start = Instant::now();
-        let saved = self.session.save();
-        let save_ms = save_start.elapsed().as_millis();
-        if let Err(err) = &saved {
-            logging::error(&format!(
-                "Failed to persist resumed session state for {}: {}",
-                session_id, err
-            ));
-        }
-        #[cfg(test)]
-        resume_probe::note_save(&self.session.id, saved.is_ok());
-        if let Err(error) = saved {
-            // Keep refusing external work: the state this session needs is absent.
-            return Err(error.context(super::ResumeCommitFailed { session_id }));
-        }
-        self.clear_pending_resume();
-        #[cfg(test)]
-        resume_probe::note_session_start(&self.session.id);
-        self.fire_session_lifecycle_hook("session_start", "resume");
-        logging::info(&format!(
-            "[TIMING] restore_persist: session={}, env_snapshot={}ms, save={}ms",
-            session_id, env_snapshot_ms, save_ms
-        ));
-        Ok(())
     }
 
     /// Refuse new external work while a restored session's state is not durable.
@@ -1790,7 +1743,7 @@ pub(super) mod resume_probe {
     use std::sync::Mutex;
 
     #[derive(Clone, Debug)]
-    pub(super) struct ResumeAttempt {
+    pub(in crate::agent) struct ResumeAttempt {
         pub session_id: String,
         pub save_succeeded: Option<bool>,
         pub session_start_fired: bool,
@@ -1798,7 +1751,7 @@ pub(super) mod resume_probe {
 
     static ATTEMPTS: Mutex<Vec<ResumeAttempt>> = Mutex::new(Vec::new());
 
-    pub(super) fn note_save(session_id: &str, save_succeeded: bool) {
+    pub(in crate::agent) fn note_save(session_id: &str, save_succeeded: bool) {
         if let Ok(mut attempts) = ATTEMPTS.lock() {
             attempts.push(ResumeAttempt {
                 session_id: session_id.to_string(),
@@ -1808,7 +1761,7 @@ pub(super) mod resume_probe {
         }
     }
 
-    pub(super) fn note_session_start(session_id: &str) {
+    pub(in crate::agent) fn note_session_start(session_id: &str) {
         if let Ok(mut attempts) = ATTEMPTS.lock()
             && let Some(attempt) = attempts
                 .iter_mut()
@@ -1819,7 +1772,7 @@ pub(super) mod resume_probe {
         }
     }
 
-    pub(super) fn attempts_for(session_id: &str) -> Vec<ResumeAttempt> {
+    pub(in crate::agent) fn attempts_for(session_id: &str) -> Vec<ResumeAttempt> {
         ATTEMPTS
             .lock()
             .map(|attempts| {

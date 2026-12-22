@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+foldhash = "0.2"
 horon-agent-message-types = { path = "../message-types" }
 horon-agent-time = { path = "../time-types" }
 horon-agent-token-estimate = { path = "../token-estimate" }

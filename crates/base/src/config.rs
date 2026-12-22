@@ -53,6 +53,7 @@ struct ConfigCacheFingerprint {
     path: Option<PathBuf>,
     modified: Option<SystemTime>,
     len: Option<u64>,
+    managed: config_file::managed::Stamp,
     env: Vec<(String, String)>,
 }
 
@@ -64,6 +65,7 @@ impl ConfigCacheFingerprint {
             path,
             modified: metadata.as_ref().and_then(|metadata| metadata.modified().ok()),
             len: metadata.as_ref().map(std::fs::Metadata::len),
+            managed: config_file::managed::stamp(),
             env: config_env_fingerprint(),
         }
     }
@@ -241,15 +243,11 @@ pub fn on_config_reloaded(listener: fn()) {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Config {
-    /// Optional top-level language shorthand (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
-    /// Canonical storage is `[display] language`; top-level `language` is
-    /// accepted so operators can place it at the root of `config.toml`.
+    /// Top-level shorthand for `[display] language` (`auto`, `en`, `ko`, `jp`, `zh`, `es`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<LanguageSetting>,
 
-    /// Optional top-level timezone shorthand (`auto` or an IANA timezone name).
-    /// Canonical storage is `[display] timezone`; top-level `timezone` is
-    /// accepted so operators can place it at the root of `config.toml`.
+    /// Top-level shorthand for `[display] timezone` (`auto` or an IANA timezone name).
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -275,6 +273,12 @@ pub struct Config {
 
     /// Built-in tool exposure configuration
     pub tools: ToolConfig,
+
+    /// The browser of the `browser` tool.
+    pub browser: horon_agent_config_types::BrowserConfig,
+
+    /// Confinement of the processes the model starts. Off by default.
+    pub sandbox: horon_agent_config_types::SandboxConfig,
 
     /// Agent Client Protocol adapter configuration
     pub acp: AcpConfig,
@@ -552,23 +556,17 @@ pub enum BashPtyMode {
     Always,
 }
 
-impl BashPtyMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Off => "off",
-            Self::Always => "always",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "auto" => Some(Self::Auto),
-            "off" => Some(Self::Off),
-            "always" => Some(Self::Always),
-            _ => None,
-        }
-    }
+/// Which language servers check a file the model has just changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EditDiagnostics {
+    /// None; changed files are not checked.
+    Off,
+    /// The ones that are running because the `lsp` tool was used (default).
+    #[default]
+    Running,
+    /// Every installed one, started by the first change it can check.
+    Start,
 }
 
 /// Tool profile applied by a headless launch that selects no profile.
@@ -804,10 +802,8 @@ pub struct ToolConfig {
         alias = "mcp_tools_auto_threshold_tokens"
     )]
     pub mcp_tools_token_threshold: usize,
-    /// Codemode: expose a `codemode` tool that runs model-written
-    /// JavaScript in an embedded QuickJS sandbox able to call every other
-    /// tool (including MCP tools). On by default; `[tools] codemode = false`
-    /// removes it.
+    /// `codemode`: run model-written JavaScript in an embedded QuickJS sandbox
+    /// that can call every other tool, MCP tools included. On by default.
     pub codemode: bool,
     /// `redo`: expose the tool that re-applies the mutation the last
     /// `undo` removed. On by default; `undo` is always available.
@@ -846,15 +842,16 @@ pub struct ToolConfig {
     /// location after whitespace and quote normalization. Off by default.
     pub edit_fuzzy: bool,
     pub enforce_seen_line_guard: bool,
-    /// `lsp`: expose the tool that asks the project's language server
-    /// for diagnostics, definitions, references, hover text, and symbols. On by
-    /// default; the server process starts on the first call and shuts down
-    /// after its idle window.
+    /// `lsp`: expose the tool that asks the project's language server. On by
+    /// default; a server starts on the first call and ends after an idle window.
     pub lsp: bool,
-    /// Managed skills: let `manage_skill create`/`update` write skill
-    /// files into `~/.horon/managed-skills/`. On by default;
-    /// `[tools] managed_skills = false` stops a managed skill from being
-    /// authored.
+    /// Which language servers check a changed file: `running` (default),
+    /// `start` or `off`. The change does not wait; new errors follow later.
+    pub edit_diagnostics: EditDiagnostics,
+    /// `debug`: run a program under a debugger that is installed. On by default.
+    pub debug: bool,
+    /// Managed skills: let `manage_skill create`/`update` write skill files into
+    /// `~/.horon/managed-skills/`. On by default.
     pub managed_skills: bool,
     /// `context_notes`: expose the tool that keeps a small notes file
     /// per session and read it back into every request's dynamic prompt.
@@ -974,6 +971,8 @@ impl Default for ToolConfig {
             edit_fuzzy: false,
             enforce_seen_line_guard: false,
             lsp: true,
+            edit_diagnostics: EditDiagnostics::Running,
+            debug: true,
             managed_skills: true,
             context_notes: true,
             ask_policy: AskPolicy::Recommended,
@@ -1196,6 +1195,7 @@ mod env_overrides;
 pub(crate) use env_keys::memory_backend_env_selected;
 mod mcp;
 mod messages;
+mod model_presets;
 mod persona;
 mod rules;
 mod server;

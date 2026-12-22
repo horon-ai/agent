@@ -1,6 +1,7 @@
 #![cfg_attr(test, allow(clippy::await_holding_lock))]
 
 mod advisor;
+mod call_ids;
 mod compaction;
 mod consult;
 mod conversation_reset;
@@ -8,13 +9,13 @@ mod degradation_event;
 #[cfg(test)]
 #[path = "agent/durable_input_tests.rs"]
 mod durable_input_tests;
+mod edit_errors;
 mod effort_keywords;
 mod environment;
 mod failover_budget;
 mod final_commit;
 mod goal_continuation;
 #[cfg(test)]
-#[path = "agent/goal_continuation_tests.rs"]
 mod goal_continuation_tests;
 mod handoff_compaction;
 pub use handoff_compaction::HandoffOutcome;
@@ -54,6 +55,7 @@ mod round_budget;
 pub(crate) mod run_journal;
 mod session_hooks;
 mod session_replication;
+mod shared_tools;
 mod stable_hash;
 #[cfg(test)]
 pub(crate) use stable_hash::stable_json_len;
@@ -65,6 +67,7 @@ mod soft_interrupt_commit_tests;
 mod status;
 pub mod stream_rules;
 mod streaming;
+mod structured_output;
 mod swarm_budget;
 mod tool_markup_recovery;
 mod tool_result_aging;
@@ -84,12 +87,10 @@ mod turn_start_tests;
 mod turn_streaming_mpsc;
 pub use turn_streaming_mpsc::prose_repeat;
 #[cfg(test)]
-#[path = "agent/a2ui_tests.rs"]
 mod a2ui_tests;
 mod usage;
 mod utils;
 #[cfg(test)]
-#[path = "agent/verdict_store_tests.rs"]
 mod verdict_store_tests;
 
 pub(crate) use self::resume_commit::{ResumeCommitFailed, resume_commit_owed};
@@ -102,7 +103,6 @@ use self::tools::{
     tool_output_to_history_blocks,
 };
 use self::utils::trace_enabled;
-use crate::build;
 use crate::bus::{Bus, BusEvent, SubagentStatus, ToolEvent, ToolStatus};
 use crate::cache_tracker::CacheTracker;
 use crate::compaction::CompactionEvent;
@@ -111,7 +111,7 @@ use crate::logging;
 use crate::message::{ContentBlock, Message, Role, StreamEvent, TOOL_OUTPUT_MISSING_TEXT, ToolCall, ToolDefinition};
 use crate::protocol::{HistoryMessage, ServerEvent};
 use crate::provider::{NativeToolResult, Provider, ProviderRuntimeState};
-use crate::session::{GitState, Session, SessionStatus, StoredDisplayRole, StoredMessage};
+use crate::session::{Session, SessionStatus, StoredDisplayRole, StoredMessage};
 use crate::skill::SkillRegistry;
 use crate::tool::{Registry, ToolContext, ToolExecutionMode};
 use anyhow::Result;
@@ -120,7 +120,7 @@ use horon_agent_time::Timestamp;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex as StdMutex};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -131,18 +131,6 @@ pub use horon_agent_agent_runtime::{
 use interrupts::{InFlightGuard, NoToolCallOutcome, PostToolInterruptOutcome};
 
 const HORON_AGENT_NATIVE_TOOLS: &[&str] = &["communicate"];
-static HORON_AGENT_REPO_SOURCE_STATE: LazyLock<(Option<String>, Option<bool>)> = LazyLock::new(|| {
-    crate::build::get_repo_dir()
-        .map(|repo_dir| {
-            (
-                build::current_git_hash(&repo_dir).ok(),
-                build::is_working_tree_dirty(&repo_dir).ok(),
-            )
-        })
-        .unwrap_or((None, None))
-});
-static WORKING_GIT_STATE_CACHE: LazyLock<StdMutex<HashMap<PathBuf, Option<GitState>>>> =
-    LazyLock::new(|| StdMutex::new(HashMap::new()));
 const STREAM_KEEPALIVE_PONG_ID: u64 = 0;
 
 /// Slice-based form of [`request_prep::kv_cache_request_event_with_tools`],
@@ -252,6 +240,7 @@ fn log_agent_provider_stream_lifecycle(
     api_start: Instant,
     fields: Vec<(&str, String)>,
 ) {
+    crate::otel::model_phase(agent, phase, api_start.elapsed(), &fields);
     let mut owned = vec![
         ("phase".to_string(), phase.to_string()),
         ("provider".to_string(), agent.provider.name().to_string()),
@@ -333,9 +322,8 @@ pub struct Agent {
     /// session and its tier snapshot, so rewriting the rows would only cost a
     /// prompt-cache miss.
     listed_tools_index_frozen: std::sync::atomic::AtomicBool,
-    /// The static prompt last estimated for the prefix log line and its token
-    /// estimate, so an unchanged prefix is not estimated again per request.
-    static_token_estimate: std::sync::Mutex<Option<(String, usize)>>,
+    /// (Length, hash) of the static prompt last estimated for the prefix log line, and its tokens.
+    static_token_estimate: std::sync::Mutex<Option<((usize, u64), usize)>>,
     /// Cached KV-cache signature of eager tools keyed by `Weak<[ToolDefinition]>`.
     eager_tools_signature_cache: std::sync::Mutex<Option<prompt_snapshot::EagerToolsSignatureCache>>,
     /// Whether the MCP fixed surface (`mcp_search`/`mcp_call`) stays eager.
@@ -489,6 +477,8 @@ pub struct Agent {
     /// True when the effort was explicitly pinned (`SetReasoningEffort`), so
     /// keyword overrides cannot lower it below the pinned value.
     reasoning_effort_pinned: bool,
+    /// Model and effort from before a default model preset, until a restore.
+    model_before_preset: Option<(String, Option<String>)>,
     /// True when this agent runs inside the persistent serve/api-bridge daemon.
     /// Idle background compaction only starts here; a one-shot `run` leaves it
     /// false so it never compacts a transcript nobody will resume.
@@ -717,6 +707,7 @@ impl Agent {
             turn_effort_override: None,
             armed_effort_keyword: None,
             reasoning_effort_pinned: false,
+            model_before_preset: None,
             advisor: None,
             advisor_cursor: 0,
             advisor_blocker_turn: None,
@@ -881,16 +872,18 @@ impl Agent {
             .collect()
     }
 
+    /// A session without the configured default model preset; user sessions use
+    /// the constructors that apply it.
     pub fn new(provider: Arc<dyn Provider>, registry: Registry) -> Self {
-        Self::new_with_initial_working_dir(provider, registry, None)
+        Self::new_with_initial_ownership(provider, registry, None, None, true, None, false)
     }
 
-    pub(crate) fn new_with_initial_working_dir(
+    pub fn new_with_initial_working_dir(
         provider: Arc<dyn Provider>,
         registry: Registry,
         working_dir: Option<&str>,
     ) -> Self {
-        Self::new_with_initial_ownership(provider, registry, working_dir, None, true, None)
+        Self::new_with_initial_ownership(provider, registry, working_dir, None, true, None, true)
     }
 
     /// A connection may only be a viewer attaching to an existing Agent.
@@ -900,7 +893,7 @@ impl Agent {
         registry: Registry,
         working_dir: Option<&str>,
     ) -> Self {
-        Self::new_with_initial_ownership(provider, registry, working_dir, None, false, None)
+        Self::new_with_initial_ownership(provider, registry, working_dir, None, false, None, true)
     }
 
     pub(crate) fn new_with_parent_and_initial_working_dir(
@@ -912,7 +905,7 @@ impl Agent {
     ) -> Self {
         let budget = parent_id.as_ref().and_then(|_| swarm_budget::ChildBudget::configured());
         let mut agent =
-            Self::new_with_initial_ownership(provider, registry, working_dir, parent_id, true, narrowed_tools);
+            Self::new_with_initial_ownership(provider, registry, working_dir, parent_id, true, narrowed_tools, true);
         agent.swarm_budget = budget;
         agent
     }
@@ -935,11 +928,13 @@ impl Agent {
         parent_id: Option<String>,
         confirmed: bool,
         narrowed_tools: Option<HashSet<String>>,
+        default_preset: bool,
     ) -> Self {
         let start = Instant::now();
         let tool_selection = crate::config::config().tools.selection();
         let narrowed = narrowed_tools.is_some();
         let default_core_profile = !narrowed && Self::default_core_profile(&crate::config::config().tools);
+        let root = parent_id.is_none();
         let mut session = Session::create(parent_id, None);
         if let Some(working_dir) = working_dir {
             session.working_dir = Some(working_dir.to_string());
@@ -952,6 +947,9 @@ impl Agent {
             tool_selection.disabled_tools,
             default_core_profile,
         );
+        if default_preset && root {
+            agent.apply_default_model_preset();
+        }
         let model = agent.provider_model();
         agent.session.model = (!model.is_empty()).then_some(model);
         agent.session.provider_key = agent.provider_key_for_new_session();
@@ -1533,9 +1531,7 @@ impl Agent {
         // never the resume commit, so it must not announce `session_start`.
         let persisted = !self.session.active_context().is_empty();
         self.close_session_binding();
-        if persisted {
-            self.persist_session_best_effort("session close state");
-        }
+        self.commit_close(persisted);
         self.fire_session_lifecycle_hook("session_end", "close");
     }
 

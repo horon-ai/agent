@@ -103,9 +103,12 @@
 |`[acp] profile`|`standard`|`extended`, `full`|
 |`[tools] redo`|`true`|`false`면 도구가 빠진다|
 |`[tools] edit_mode`|`hashline` (`edit`이 앵커 기반 `ops`를 광고하고, `read`가 기본으로 앵커를 출력)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE`가 한 프로세스에서 우선한다. 값이 없을 때 예전 `hashline_edit = false`, `disabled = ["hashline_edit"]`, `load_mode` `off`는 `replace`를 고른다. `edit`은 어느 mode에서든 두 형식을 모두 받는다|
-|`[tools] ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`|`true`|`false`면 도구가 빠진다|
+|`[tools] ast_tools`, `lsp`, `debug`, `context_notes`, `managed_skills`, `codemode`|`true`|`false`면 도구가 빠진다|
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
+|`[tools] edit_diagnostics`|`running`|`start`, `off`|
+|`[browser] enabled`, `path`|`true`, 빈 값|`false`면 `browser` 도구가 빠진다. `path`는 찾아낸 브라우저 대신 쓸 Chromium 계열 프로그램이다. `HORON_AGENT_BROWSER`는 프로세스 하나에서 `path`를 덮어쓴다|
+|`[sandbox] enabled`, `network`, `writable`|`false`, `true`, `[]`|`enabled = true`는 `bash`, `monitor`, `eval`, `debug`와 파일 도구를 작업 폴더 안으로 제한한다. `HORON_AGENT_SANDBOX`는 프로세스 하나에서 이를 덮어쓴다|
 |`[tools] irc`, `checkpoint`|`true`|`false`면 도구가 빠진다. `HORON_AGENT_IRC`가 단일 프로세스에 대해 `irc`를 덮어쓴다|
 |`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`, `external_policy`, `consent_timeout_secs`, `peer_rate_limit`, `peer_rate_window_secs`, `external_wake_budget`, `external_wake_window_secs`, `max_auto_turns`|`100`, `65536`, `300`, `16`, `ask`, `60`, `30`, `60`, `20`, `600`, `8`|`external_policy`: `ask`, `allow`, `deny`, `confirm`; 숫자 값은 1 이상|
 |`[tools] eval`|`true`|`false`면 도구가 빠진다. 셀은 `PATH`에 Python 3.10 이상이 있어야 하고 `bash`와 똑같이 승인을 묻는다|
@@ -117,6 +120,7 @@
 |`[prewalk] enabled`|`false`|`true`. 켜면 설정 검증을 통과하는 `into`(모델 ID 또는 `role:<name>`)가 필요하다|
 |`[storage] sync`|`full`|`fast`. `HORON_AGENT_STORAGE_SYNC`가 단일 프로세스에 대해 덮어쓰며, 알 수 없는 값은 경고 한 줄과 함께 `full`로 폴백한다|
 |`[features] pricing_refresh`|`false`|`true`. `HORON_AGENT_PRICING_REFRESH=1` 또는 `0`이 단일 프로세스에 대해 덮어쓴다|
+|`[features] otel`|`false`|`true`. `HORON_AGENT_OTEL=1` 또는 `0`이 단일 프로세스에 대해 덮어쓴다|
 |`[server] idle_hibernation_secs`|`1800`|`0`이면 정리를 끈다. `HORON_AGENT_IDLE_HIBERNATION_SECS`가 단일 프로세스에 대해 덮어쓴다|
 |`HORON_AGENT_HOSTING_MODE`|미설정(호스팅 아님)|`per-user-container`, `shared-worker`. 다른 값은 시작 오류|
 |`HORON_AGENT_TENANT_ID`|미설정|ASCII 소문자·숫자·하이픈 1∼63자(시작과 끝은 영문자나 숫자). 모든 호스티드 모드에서 필수이며 감사 라벨로만 쓴다|
@@ -217,9 +221,10 @@ python3 scripts/ci/check_headless_graph.py
 - **PR OS 및 soak 범위:** 이식성 Rust PR은 `ubuntu-latest`와 Linux 호스트 Windows 크로스 검사 둘을 `HORON_AGENT_SOAK_CYCLES=20`으로 실행한다. `macos-latest`, 네이티브 `windows-build-test`, `tui_smoke`는 해당하는 플랫폼/TUI 경로, 공용 Linux-macOS `#[path]` 소스, 매니페스트, 락파일 또는 `ci:all-os`/`ci:full` 라벨이 촉발할 때만 PR에서 돈다. 모호한 diff나 조회 실패는 보수적으로 `rust=true`와 `full_matrix=true`로 간주한다.
 - **`dev`·`main` 푸시, 수동 실행, 재실행:** 문서 전용이 아닌 `dev` 푸시는 3개 OS 모두, 전체 크레이트·타깃 스위트, `HORON_AGENT_SOAK_CYCLES=200`을 실행한다. 헤드가 이미 `origin/main`에 있는 `dev` 푸시, `main` 푸시, 수동 실행, `dev` 재실행, 그리고 조회·diff 실패는 모두 전체를 실행한다. 릴리스 근거(`scripts/release/check_ci.py`)는 완전히 성공한 푸시 실행만 인정하며, 문서 전용 `dev` 실행은 릴리스 근거가 아니다. 그 실행에서 `Re-run all jobs`를 돌리면 전체 실행이 된다.
 - **이미 `dev`에서 검증된 릴리스 풀 리퀘스트:** `main`으로 향하는 풀 리퀘스트의 헤드가 같은 워크플로의 최근 성공 `dev` 푸시 실행 헤드와 같고, 머지 커밋(`GITHUB_SHA`, 체크아웃된 `refs/pull/N/merge`)이 그 헤드와 문서만 다르다면 문서 전용 레인(`docs_only=true`)으로 분류된다. 그 푸시 실행이 같은 코드에서 모든 게이트를 이미 돌렸기 때문이다. `main`의 이력이 아니라 머지 커밋을 비교하므로 `main`이 cherry-pick으로 이미 받은 변경은 세지 않는다. `ci:all-os`/`ci:full` 라벨이 붙거나 다른 헤드이거나 머지가 코드를 더하거나 머지 커밋이 없거나 조회·diff가 실패하면 일반 풀 리퀘스트로 분류한다. `package-compat.yml`과 `package-windows.yml`은 `main` 대상 풀 리퀘스트에서 전혀 돌지 않는다. 두 워크플로의 `dev`와 `main` 푸시 실행이 같은 파일을 다룬다.
-- **Rust 캐시는 `main`에서만 저장한다.** `main`이 기본 브랜치이므로 모든 브랜치와 풀 리퀘스트가 `main`의 항목을 복원할 수 있는 반면, `main`은 `dev` 항목을 복원하지 못하며 두 사본을 두면 10 GB 캐시 한도를 넘는다. CI, 구조 성능, 패키지, 소크(soak) 캐시는 첫 시도 `main` 실행에서 저장하고, 벤치마크·로딩 A/B·Windows 스모크 캐시는 실행 ref가 `main`일 때만 저장한다. `tests/test_ci_workflow_guards.py`가 각 `save-if` 조건을 고정한다.
+- **Rust 캐시마다 저장하는 브랜치는 하나다.** `ci.yml`, `structural-perf.yml`과 패키지 워크플로 두 개는 `dev`의 첫 시도 실행에서 저장하고, `dev`와 `dev`로 향하는 모든 풀 리퀘스트가 그 사본을 복원한다. 한 벌이 10 GB 한도 중 약 4 GB라서 `main`은 사본을 두지 않으며, 릴리스마다 한 번 도는 `main` 실행은 모두 새로 컴파일한다. 아무 브랜치에서나 수동 실행하는 워크플로(벤치마크, 로딩 A/B, Windows 스모크)는 `main`에 저장한다. 그런 실행이 복원할 수 있는 사본은 그것뿐이다. `tests/test_ci_workflow_guards.py`가 각 `save-if`를 검사한다. 항목이 밀려나면 코드 게이트를 돌리는 다음 `dev` 푸시가 다시 채운다. 릴리스 빌드(태그가 저장한 것은 아무도 복원하지 못한다)와 주간 소크·FreeBSD 실행은 캐시를 쓰지 않는다. 풀 리퀘스트가 저장한 캐시는 그 풀 리퀘스트만 복원할 수 있으므로, 닫힐 때 `pr-cache-cleanup.yml`이 지운다.
 - `CI Required`와 `Structural performance required`는 항상 완료되며 게이트가 실패했거나 취소됐을 때만 실패한다. 건너뛴 게이트 때문에 검사가 대기 상태로 남지 않도록 이 둘을 필수 체크로 사용한다.
 - 모든 액션은 `# vX` 주석과 함께 커밋 해시로 고정한다(Dependabot이 최신 유지). `release.yml`, `release-tag.yml`, 배포 워크플로는 이 게이팅 대상이 아니다. `actionlint`는 아무것도 보고하지 않아야 한다(`Workflow Lint`).
+- **실행기를 배정받지 못한 작업은 다시 실행한다.** GitHub는 호스팅 실행기를 15분 동안 기다린 작업을 취소하며, 대부분 macOS arm64 작업이다. `rerun-unassigned.yml`이 실행기를 받을 때까지 그 작업을 다시 실행한다. 이 워크플로는 `main`에 있는 사본으로 동작한다. 다른 실행에는 `python3 scripts/ci/rerun_unassigned.py <run-id>`를 쓴다. 이런 취소는 변경의 실패가 아니다.
 - **`main`과 `dev` 밖에서는 후속 실행이 이전 실행을 취소한다.** 그 밖의 모든 ref에서는 같은 ref의 새 실행이 이전 실행을 취소한다. `main`의 푸시 실행은 릴리스 근거이므로 실행 중인 것은 취소하지 않는다. `dev`에서는 새 실행이 실행 중인 것을 기다린다. 취소된 `dev` 실행은 녹색 헤드를 남기지 않아 다음 푸시가 더 오래된 실행과 비교되고 모든 게이트를 다시 돌리기 때문이다. GitHub가 대기 중인 실행을 더 새 실행으로 교체하므로 기다리는 실행은 많아야 하나이고, 그 실행은 자신이 기다린 실행과 비교해 분류된다. `dev`의 푸시와 수동 실행은 같은 그룹을 쓴다. 취소되거나 실패한 `dev` 푸시 실행 뒤에는 그 실행의 `Re-run all jobs`를 사용한다. `dev`를 `main` 커밋으로 fast-forward하지 않는다(동기화는 머지 커밋 PR). 그러면 취소된 `dev` 실행이 릴리스 커밋의 최신 푸시 실행이 돼 `scripts/release/check_ci.py`가 거부한다.
 
 ## 작업 규칙: 워크트리, 브랜치, 커밋, 풀 리퀘스트

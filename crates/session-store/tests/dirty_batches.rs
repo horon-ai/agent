@@ -182,6 +182,93 @@ fn a_marker_lost_to_power_loss_never_serves_a_stale_listing_or_context() {
     }
 }
 
+#[test]
+fn a_session_someone_else_is_writing_is_listed_at_its_newest_record() {
+    // Given an owner whose last save has not published its listing row yet.
+    let (paths, id, mut writer, root, _points, _) = fixture(None);
+    let next = message(&root);
+    writer.batched(|writer| writer.append(&next).map(|_| ())).unwrap();
+    let marker = paths.root().join(".catalog.dirty/cache");
+    assert!(marker.is_file());
+    // When the sessions are listed while the owner still holds its lock.
+    let rows = catalog::list(&paths, ReadProbe::default()).unwrap();
+    // Then the row is the newest record, and nothing was cleared for the owner.
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].head, next.envelope().event_id);
+    assert_eq!(
+        catalog::row(&paths, &id, ReadProbe::default()).unwrap().head,
+        next.envelope().event_id
+    );
+    assert!(marker.is_file(), "the owner still has to publish its files");
+    // The owner goes on undisturbed.
+    writer.rebuild_cache(None).unwrap();
+    assert!(!marker.exists());
+    drop(writer);
+    assert_readers_serve(&paths, &id, &next.envelope().event_id, 1, "after the owner closed");
+    fs::remove_dir_all(paths.root()).unwrap();
+}
+
+#[test]
+fn a_session_without_a_complete_record_does_not_hide_the_others() {
+    for point in [IoPoint::LogWrite, IoPoint::LogBodyWritten] {
+        // Given one listed session and one whose first record never completed.
+        let (paths, _id, writer, root, _points, _) = fixture(None);
+        drop(writer);
+        let unborn = SessionId::parse("unborn").unwrap();
+        let mut failing = BlockingWriter::with_hook(
+            paths.clone(),
+            unborn.clone(),
+            Box::new(move |seen| match seen == point {
+                true => Err(std::io::Error::from_raw_os_error(28)),
+                false => Ok(()),
+            }),
+        )
+        .unwrap();
+        let first = EventDraft::new(
+            unborn.clone(),
+            EventId::new_v4(),
+            None,
+            OriginId::new_v4(),
+            Timestamp::UNIX_EPOCH,
+            EventKind::new(KnownEventKind::SessionCreated),
+            serde_json::json!({"metadata": SessionMetadata::default(), "branch_root": false}),
+        )
+        .seal()
+        .unwrap();
+        assert!(failing.append(&first).is_err());
+        assert!(paths.events_log(&unborn).unwrap().is_file());
+        let heads = || -> Vec<EventId> {
+            let rows = catalog::list(&paths, ReadProbe::default()).unwrap();
+            rows.into_iter().map(|row| row.head).collect()
+        };
+        // Then the listing shows the other one, before and after the owner is gone.
+        assert_eq!(heads(), [root.envelope().event_id.clone()], "{point:?}, owned");
+        drop(failing);
+        assert_eq!(heads(), [root.envelope().event_id.clone()], "{point:?}, abandoned");
+        fs::remove_dir_all(paths.root()).unwrap();
+    }
+}
+
+#[test]
+fn a_listing_waits_for_the_row_another_process_is_writing() {
+    let (paths, _id, writer, root, _points, _) = fixture(None);
+    drop(writer);
+    let holder = fs::OpenOptions::new()
+        .write(true)
+        .open(paths.root().join(".catalog.lock"))
+        .unwrap();
+    holder.lock().unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(holder);
+    });
+    let rows = catalog::list(&paths, ReadProbe::default()).unwrap();
+    release.join().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].head, root.envelope().event_id);
+    fs::remove_dir_all(paths.root()).unwrap();
+}
+
 const CRASH_CHILD_ROOT: &str = "HORON_AGENT_STORE_TEST_CRASH_ROOT";
 
 /// Child half of the kill test: one save writes its original, then the process

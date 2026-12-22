@@ -49,9 +49,11 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
         "task",
         "wait",
         "checkpoint",
+        "browser",
         "codemode",
         "context_notes",
         "conversation_search",
+        "debug",
         "eval",
         "generate_image",
         "goal",
@@ -68,7 +70,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
     }
 
     // Mode-only and internal tools stay out until their own condition holds.
-    for off in ["schedule", "invalid", "request_permission", "submit_plan"] {
+    for off in ["invalid", "request_permission", "submit_plan"] {
         assert!(!allowed.contains(off), "core profile must exclude {off}");
     }
 
@@ -76,7 +78,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
     // constant lists, the switch-joined irc and checkpoint pair, the dispatcher.
     assert_eq!(
         allowed.len(),
-        18 + 16 + 3 + 1,
+        18 + 19 + 3 + 1,
         "core profile is the two tool lists plus irc, checkpoint/rewind, and the dispatcher"
     );
 }

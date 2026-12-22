@@ -67,3 +67,37 @@ async fn undo_refuses_after_external_change_and_force_overrides() {
         "force must restore the recorded before-state"
     );
 }
+
+/// Two files changed by one call, and the second one made unwritable.
+#[tokio::test]
+async fn an_undo_that_cannot_finish_changes_nothing_and_can_run_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (first, second) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+    let ctx = context(dir.path(), "undo-half", "two-files");
+    let change = |path: &Path| super::PendingFile {
+        path: path.to_path_buf(),
+        before: super::bytes(b"before"),
+        after: super::bytes(b"after"),
+    };
+    for path in [&first, &second] {
+        std::fs::write(path, "after").expect("seed");
+    }
+    super::record(&ctx, vec![change(&first), change(&second)]);
+    let set_readonly = |readonly: bool| {
+        let mut permissions = std::fs::metadata(&second).expect("metadata").permissions();
+        permissions.set_readonly(readonly);
+        std::fs::set_permissions(&second, permissions).expect("permissions");
+    };
+    let read = |path: &Path| std::fs::read_to_string(path).expect("read");
+
+    set_readonly(true);
+    let tool = UndoTool::new();
+    let undo = || tool.execute(serde_json::json!({}), ctx.clone());
+    let error = undo().await.expect_err("a read-only file cannot be restored");
+    assert!(format!("{error:#}").contains("b.txt"), "{error:#}");
+    assert_eq!((read(&first), read(&second)), ("after".into(), "after".into()));
+
+    set_readonly(false);
+    undo().await.expect("the same undo succeeds later");
+    assert_eq!((read(&first), read(&second)), ("before".into(), "before".into()));
+}

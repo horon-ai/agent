@@ -1,4 +1,4 @@
-use horon_agent_time::Timestamp;
+use horon_agent_time::{Duration as TimeDelta, Timestamp};
 use serde::{Deserialize, Serialize};
 
 mod manager;
@@ -67,6 +67,63 @@ impl ScheduleTarget {
     }
 }
 
+/// How a task comes back after it was delivered.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Repeat {
+    pub every_secs: i64,
+    /// The last moment it may be due, so a loop that was forgotten ends.
+    pub until: Timestamp,
+    /// How often it is delivered from here on; no limit without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_left: Option<u32>,
+}
+
+impl Repeat {
+    /// A turn costs money, and a shorter interval leaves no time for one.
+    pub const SHORTEST: TimeDelta = TimeDelta::minutes(1);
+    pub const LIFETIME: TimeDelta = TimeDelta::days(7);
+
+    pub fn new(every: TimeDelta, now: Timestamp, runs: Option<u32>) -> Self {
+        Self {
+            every_secs: every.whole_seconds(),
+            until: now + Self::LIFETIME,
+            runs_left: runs,
+        }
+    }
+
+    /// `every 10m, 5 to go`.
+    pub fn describe(&self) -> String {
+        let every = prompt::format_duration_rough(TimeDelta::seconds(self.every_secs));
+        match self.runs_left {
+            Some(runs) => format!("every {every}, {runs} to go"),
+            None => format!("every {every}"),
+        }
+    }
+}
+
+impl ScheduledItem {
+    /// The task as it is due next, when it repeats and is delivered `now`.
+    ///
+    /// The interval counts from now, not from when it was due: a daemon that was
+    /// away delivers it once and does not catch up.
+    pub(crate) fn after_delivery(&self, now: Timestamp) -> Option<Self> {
+        let repeat = self.repeat.as_ref()?;
+        let runs_left = match repeat.runs_left {
+            Some(runs) => Some(runs.checked_sub(1).filter(|runs| *runs > 0)?),
+            None => None,
+        };
+        let scheduled_for = now + TimeDelta::seconds(repeat.every_secs);
+        (scheduled_for <= repeat.until).then(|| Self {
+            scheduled_for,
+            repeat: Some(Repeat {
+                runs_left,
+                ..repeat.clone()
+            }),
+            ..self.clone()
+        })
+    }
+}
+
 /// A scheduled ambient task
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScheduledItem {
@@ -88,6 +145,8 @@ pub struct ScheduledItem {
     pub git_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additional_context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
 }
 
 /// Persistent ambient state
@@ -144,6 +203,8 @@ pub struct ScheduleRequest {
     pub git_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additional_context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
 }
 
 // ---------------------------------------------------------------------------

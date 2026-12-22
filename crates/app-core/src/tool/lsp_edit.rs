@@ -6,7 +6,7 @@
 //! guard on every file, per-path locks, a byte check against the content the
 //! plan was computed from, and one undo unit for the whole call.
 
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::{Result, anyhow, bail};
 use horon_agent_lsp::{FileEdit, TextEdit, WorkspaceEdit};
 use std::path::{Path, PathBuf};
@@ -187,15 +187,10 @@ pub(super) async fn commit(ctx: &crate::tool::ToolContext, plans: &[PlannedFile]
         }
     }
 
-    let mut pending = Vec::with_capacity(plans.len());
+    // Records what was written also when a later file fails.
+    let mut journal = crate::tool::undo::Journal::begin(ctx);
     for plan in plans {
-        let before = crate::tool::undo::capture(&plan.path).await;
-        tokio::fs::write(&plan.path, &plan.after).await?;
-        pending.push(crate::tool::undo::PendingFile {
-            path: plan.path.clone(),
-            before,
-            after: crate::tool::undo::bytes(plan.after.as_bytes()),
-        });
+        journal.wrote(crate::tool::file_write::replace(&plan.path, plan.after.as_bytes(), None).await?);
         crate::tool::edit_stats::record(ctx, &plan.before, &plan.after, false).await;
         let diff = crate::tool::file_diff::unified(&plan.display, &plan.display, &plan.before, &plan.after);
         let summary = format!(
@@ -203,16 +198,15 @@ pub(super) async fn commit(ctx: &crate::tool::ToolContext, plans: &[PlannedFile]
             plan.edits,
             if plan.edits == 1 { "" } else { "s" }
         );
-        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+        crate::tool::edit_diagnostics::publish(FileTouch {
             session_id: ctx.session_id.clone(),
             path: plan.path.clone(),
             op: FileOp::Edit,
             intent: None,
             summary: Some(summary),
             detail: build_preview(&diff),
-        }));
+        });
     }
-    crate::tool::undo::record(ctx, pending);
 
     for plan in plans {
         body.push_str(&format!(

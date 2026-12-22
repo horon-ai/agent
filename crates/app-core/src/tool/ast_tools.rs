@@ -7,7 +7,7 @@
 //! costs nothing.
 
 use super::{ConcurrencyClass, Tool, ToolContext, ToolEffects, ToolOutput};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
 use horon_agent_ast::{CompiledPattern, Lang, Match as AstMatch};
@@ -424,18 +424,20 @@ impl Tool for AstEditTool {
             }
         }
 
-        let mut pending = Vec::with_capacity(changed.len());
+        // Records what was written also when a later file fails.
+        let mut journal = super::undo::Journal::begin(&ctx);
         for plan in &changed {
             let _lock = super::file_lock::lock(&plan.path).await;
             let before = super::undo::capture(&plan.path).await;
-            tokio::fs::write(&plan.path, &plan.rewritten).await?;
-            pending.push(super::undo::PendingFile {
-                path: plan.path.clone(),
-                before,
-                after: super::undo::bytes(plan.rewritten.as_bytes()),
-            });
+            if before != super::undo::bytes(plan.original.as_bytes()) {
+                anyhow::bail!(
+                    "{} changed while its rewrite was computed; it and the files after it were not written. Run the call again.",
+                    plan.display
+                );
+            }
+            journal.wrote(super::file_write::replace(&plan.path, plan.rewritten.as_bytes(), Some(before)).await?);
         }
-        super::undo::record(&ctx, pending);
+        drop(journal);
 
         let mut body = format!(
             "Edited {} file{}: {total} replacement{}\n",
@@ -452,7 +454,7 @@ impl Tool for AstEditTool {
             let (diff, stats) =
                 super::file_diff::unified_with_stats(&plan.display, &plan.display, &plan.original, &plan.rewritten);
             super::edit_stats::record_counts(&ctx, stats).await;
-            Bus::global().publish(BusEvent::FileTouch(FileTouch {
+            super::edit_diagnostics::publish(FileTouch {
                 session_id: ctx.session_id.clone(),
                 path: plan.path.clone(),
                 op: FileOp::Edit,
@@ -463,7 +465,7 @@ impl Tool for AstEditTool {
                     if plan.replacements == 1 { "" } else { "s" }
                 )),
                 detail: super::file_diff::touch_preview(&diff),
-            }));
+            });
             body.push('\n');
             body.push_str(diff.trim_end());
             body.push('\n');

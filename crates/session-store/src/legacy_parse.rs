@@ -78,6 +78,7 @@ pub(crate) fn metadata(meta: &Map<String, Value>) -> Result<SessionMetadata, Sto
         "reasoning_effort",
         "reasoning_effort_pinned",
         "subagent_model",
+        "model_preset",
         "agent_model_overrides",
         "improve_mode",
         "autoreview_enabled",

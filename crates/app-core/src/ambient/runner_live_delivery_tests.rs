@@ -67,6 +67,7 @@ fn scheduled_live_delivery_reaches_subscribed_client() {
                 relevant_files: vec![],
                 git_branch: None,
                 additional_context: None,
+                repeat: None,
             };
             runner
                 .deliver_scheduled_direct_item(&provider, &item)
@@ -89,7 +90,7 @@ fn scheduled_live_delivery_reaches_subscribed_client() {
             .expect("scheduled output and Done must reach the original attachment");
             assert!(saw_text, "live attachment must receive the scheduled response");
             let error = runner
-                .notify_live_session("missing-scheduled-target", "not delivered")
+                .notify_live_session("missing-scheduled-target", "not delivered", false)
                 .await
                 .expect_err("unknown target must remain an error");
             assert!(error.to_string().contains("not currently live"), "{error:#}");

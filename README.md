@@ -110,7 +110,7 @@ With no profile configured, a model call stops before the network and names the 
 
 Set `stream_first_event_timeout_secs` and `stream_idle_timeout_secs` in a named profile to limit startup and pauses during a streamed reply independently.
 Set `max_in_flight_requests` to cap concurrent requests across sessions using the same profile.
-Use `/modelpreset` in the terminal to preview and apply a named set of [session model choices](https://agent.horon.ai/reference/provider/model#session-model-presets).
+Use `/modelpreset` in the terminal, or `--model-preset <name>` at launch, to switch the main model and effort and every subagent's together with a named [model preset](https://agent.horon.ai/reference/provider/model#session-model-presets).
 Use `horon --isolated-profile <name>` to keep config, sessions, credentials and daemon sockets in an isolated local profile ([install notes](https://agent.horon.ai/reference/release/install#launcher-aliases-horon-hrn)).
 
 ## Ways to run it
@@ -161,6 +161,8 @@ Headless mode covers every subcommand below except bare `horon`, which opens TUI
 `horon run --config overlay.toml "<message>"` layers a TOML file over `config.toml` for that run only. The flag is repeatable. Later files win per key, omitted keys inherit, and tables merge key by key. A file that does not parse names itself, and the merged result is validated before any provider work.
 
 `horon run --system-prompt <text|@file>` replaces the system prompt for that run and `--append-system-prompt <text|@file>` adds up to 16 KiB after the composed prompt. The tool definitions are sent either way, an append keeps the base prompt in place, and neither flag affects another session or a default run.
+
+`horon run --output-schema <schema|@file> "<message>"` prints only a JSON value that matches the JSON Schema. The model gets the validation errors and three more tries when a value does not match, and the run exits `1` when none does.
 
 `horon run --plan --approve-plan "<message>"` approves the plan the model submits instead of waiting for an answer, so the run continues to its configured execution model (`[prewalk]`) under the normal approval policy. It requires `--plan`.
 
@@ -232,6 +234,7 @@ Both talk the harness API (protocol v1) over the `api-bridge` socket and can sta
 | Unattended runs | Turn recovery, `horon runtime-state` for durable pending inputs and `horon approvals` for a run that stopped waiting on a person ([docs](https://agent.horon.ai/reference/safety/safety)). |
 | Agent-to-agent messaging | An `irc` mailbox bus, on by default (`[tools] irc = false` removes it), lets agents in one daemon `send`, `wait`, `inbox` and `list` ([docs](https://agent.horon.ai/reference/runtime/irc)). |
 | Personas | Give the agent another name and voice (tone, length, Korean speech level, how it addresses you) from a validated TOML file: `horon persona`, `/persona` in the TUI or `run --persona`. A persona changes prose only, never tools, permissions or safety, and the default `horon` leaves the prompt as it is ([docs](https://agent.horon.ai/reference/runtime/persona)). |
+| GitHub Action | `uses: horon-ai/agent@<tag>` runs a prompt in a workflow on Linux, macOS or Windows and returns the answer as an output ([docs](docs/github-action.md)). |
 | Workspace trust | Project-local MCP config is skipped until its digest is trusted, and `--trust-workspace` records the decision ([docs](https://agent.horon.ai/reference/safety/security)). |
 | TLS without OpenSSL | rustls with the union of bundled webpki roots and the OS trust store; the Linux binary needs only glibc, libm and libgcc_s ([docs](https://agent.horon.ai/reference/release/install)). |
 
@@ -301,6 +304,8 @@ These are single-commit CI samples, not a guarantee. The full tables for eight t
 | `[acp] profile` | `standard` | `extended`, `full` |
 | `[tools] ask_policy` | `recommended` | `error` |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
+| `[tools] edit_diagnostics` | `running` | `start`, `off` |
+| `[sandbox] enabled` | `false` | `true` lets commands and file tools change only the workspace ([details](https://agent.horon.ai/reference/safety/security#sandbox-for-commands)) |
 | `[tools] bash_direnv` | `false` | `true` imports new variables from approved direnv files in a trusted workspace |
 | `[tools] output_column_cap` | `0` (disabled) | Positive Unicode character count per text preview line |
 | `[features] turn_recovery` | `conservative` | `aggressive`, `off` |

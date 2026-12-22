@@ -109,6 +109,35 @@ per-user boundary from [hosting](/reference/architecture/hosting) (a container o
 Fly Machine, a dedicated `HORON_HOME`, a separate runtime directory, and no TCP
 gateway), not behind this gate.
 
+## Managed settings
+
+`managed.toml` in the folder `platform::paths::managed_config_dir` names holds settings for everyone on a machine. `crates/base/src/config/managed.rs` puts them over the configuration at the end of `Config::apply_env_overrides`, which every load goes through, so no file, overlay, flag or variable comes after them.
+
+- **The folder** is one only an administrator can create or write, and no variable of the process moves it. On Windows it is under `Program Files` on the system drive, because any user may create a folder in `ProgramData`.
+- **Every value has to take effect.** Many settings read an unknown value as their default, which would drop a policy without a word. The file is therefore applied to the defaults once and compared: an unknown key, a value that comes back as another one, or a top-level `language` or `timezone` (which `[display]` outranks) is an error.
+- **An error stops the start** (`Config::check_managed` in `src/cli/startup.rs`), except for `update`, `install-release`, `version` and `config`. A process that is running logs it and keeps what the file said before. Removing the file lifts the policy.
+- **Session overrides**: the approval mode an ACP connection chooses for its turns is raised to the managed one (`crates/app-core/src/tool/approval_override.rs`). A run's own floor could only raise it already.
+- **What it does not cover**: `mcp.json`, `tui.toml`, trust decisions and packages. It is no boundary against a user who can run other programs.
+
+The file is read on each load of the configuration, and its change is noticed like that of `config.toml`.
+
+## Sandbox for commands
+
+`[sandbox] enabled = true` confines the processes a model starts: `bash` in every form, `monitor`, the `eval` kernel and the debugger of `debug` with its program. The limits are built in `crates/app-core/src/sandbox.rs` from the session's own directory and applied by `platform::process::confine` before the program starts, so everything it starts inherits them.
+
+| System | Files | Network with `network = false` |
+|---|---|---|
+| Linux 5.13 or later | Landlock, applied between `fork` and `exec` | A seccomp filter denies every socket that is not a Unix socket (x86-64 and arm64) |
+| macOS | `sandbox-exec` with a generated profile, about 9 ms per command | The same profile, which also closes the name resolver's socket |
+| Windows, FreeBSD, older Linux | Commands are refused | Commands are refused |
+
+- **Writable folders** are the working directory, `--add-dir` folders, the temporary folders, `[sandbox] writable`, and the git folder of the repository the workspace belongs to. A confined command can rewrite the workspace's `.git`, so one that points elsewhere counts only when that repository lists this worktree.
+- **File tools** keep to the same folders, through the boundary hosted processes use (`crates/app-core/src/tool/path_policy.rs`).
+- **Ways around it that are closed**: an editor's terminal is not used, `mcp` `connect` refuses a command the model names, and a child session cannot start outside the folders.
+- **What it does not cover**: reading files, changing permissions or timestamps (Landlock has no right for them), Unix sockets such as Docker's, and programs a person configured (MCP servers, packages, language servers, hooks). A command can also leave something in the workspace, such as a git hook, that a program outside the sandbox runs later.
+
+With the sandbox off, nothing is computed and commands start as before.
+
 ## Python eval
 
 A Python cell takes the same approval tier as `bash`. The tool declares process, write and network effects, so `[tools] approval_mode = "yolo"` and `"off"` start a cell without asking, while `"write"` and `"all"` ask first. An eligible workspace-scoped tool grant can answer the prompt, but path and folder grants do not authorize the cell itself. `[tools.bash_patterns]` reads a `bash` command, so it does not inspect Python code, and `[tools] restricted_paths` matches the paths a call names, which a cell does not. What a cell can do is bounded by the OS permissions of the agent user, not by those rules: a cell that runs under an auto-approving mode runs with the user's filesystem, network and process access, including every credential file the user can read. The kernel inherits only selected environment variables. `[tools] eval = false` removes the tool entirely, `[tools.load_mode] eval = "off"` removes it from one profile, and a default listing `core` session without a Python interpreter on `PATH` lists it without eagerly sending its schema. A cell cannot start until a suitable Python 3.10 or later is available.
@@ -167,9 +196,9 @@ The bundle is written to a local directory with `std::fs::write` only, and the p
 
 ### Turning it on and off
 
-`[features] crash_bundles` defaults to `true` (`crates/config-types/src/feature.rs:94`). Setting it to `false` means the panic hook writes no bundle and tool dispatches are not recorded either. The hook still writes the redacted `PANIC` line to the log and the error log, because that line belongs to the log, not to the bundle (`crash.rs:112` `panic_report`).
+`[features] crash_bundles` defaults to `true` (`crates/config-types/src/feature.rs:99`). Setting it to `false` means the panic hook writes no bundle and tool dispatches are not recorded either. The hook still writes the redacted `PANIC` line to the log and the error log, because that line belongs to the log, not to the bundle (`crash.rs:112` `panic_report`).
 
-The hook is installed once at startup (`src/cli/startup.rs:153`). Later calls only update the enabled flag (`crash.rs:91` `install_panic_hook`). So re-reading configuration and turning the feature on or off still leaves the already installed hook following that flag.
+The hook is installed once at startup (`src/cli/startup.rs:174`). Later calls only update the enabled flag (`crash.rs:91` `install_panic_hook`). So re-reading configuration and turning the feature on or off still leaves the already installed hook following that flag.
 
 ### Limits
 
@@ -193,14 +222,35 @@ Every error line an agent-binary process (`serve`, `run`, `repl`, `acp`, `rpc`, 
 | `PANIC` | The panic hook | Yes; the panic location is part of the message |
 | Any other level | `INFO`, `WARN`, `DEBUG`, `AUTH`, `TOOL`, and the rest | No |
 
-- The copy is the main-log line with `[at <file>:<line>] ` inserted right after the context prefix (`crates/logging/src/lib.rs:352` `write_with`). The main-log line itself is unchanged.
-- `<file>:<line>` is the nearest call of the logging function, recorded with `#[track_caller]` (`crates/logging/src/lib.rs:450` `error`). A helper that forwards its level to `logging::event` shows its own line, as `crates/app-core/src/agent.rs:297` does for provider stream events.
+- The copy is the main-log line with `[at <file>:<line>] ` inserted right after the context prefix (`crates/logging/src/lib.rs:358` `write_with`). The main-log line itself is unchanged.
+- `<file>:<line>` is the nearest call of the logging function, recorded with `#[track_caller]` (`crates/logging/src/lib.rs:449` `error`). A helper that forwards its level to `logging::event` shows its own line, as `crates/app-core/src/agent.rs:297` does for provider stream events.
 - The `PANIC` line reads `thread '<thread>' panicked at <file>:<line>:<col>: <message>`, followed by ` (crash bundle: <dir>)` when a bundle was written (`crash.rs:119` `panic_line`). Thread, location, and message pass through the same `redact_secrets` pass and 2048-character cut as the bundle, and line breaks are escaped so one panic stays one line.
-- Writing the panic line does not wait on the logger lock without bound: the lock is tried at most 50 times, 2 ms apart, and the context prefix is left out when its state is busy (`crates/logging/src/lib.rs:468` `panic_report`). Redaction still logs through the ordinary, blocking logger lock, as it already did for the bundle: an info line whenever it removes a secret shape (`crates/base/src/message.rs:79` `info`), and debug lines when `HORON_AGENT_TRACE` is set. So a panic raised while its own thread holds the logger lock stops in the hook when the panic text holds a secret shape or tracing is on.
+- Writing the panic line does not wait on the logger lock without bound: the lock, and then that of the file, is tried at most 50 times, 2 ms apart, and the context prefix is left out when its state is busy (`crates/logging/src/lib.rs:467` `panic_report`). Redaction still logs through the ordinary, blocking logger lock, as it already did for the bundle: an info line whenever it removes a secret shape (`crates/base/src/message.rs:79` `info`), and debug lines when `HORON_AGENT_TRACE` is set. So a panic raised while its own thread holds the logger lock stops in the hook when the panic text holds a secret shape or tracing is on.
 - The `errors/` directory and the day's file are created owner-only at the first error line of that day, never at startup, so a process that logs no error creates nothing (`error_log.rs:92` `file_for`). The file name uses the local date of each line, so a daemon that runs past midnight starts the next day's file.
-- When a process starts, error files older than 7 days are removed together with the main log files (`crates/logging/src/lib.rs:794` `cleanup_old_logs_in`). A daemon that runs for weeks prunes again only at its next start.
+- A warning, an error, and a panic are in the main log when their caller goes on, after everything logged before them. Other lines are written together by a thread of their own, about 10 ms later, so a step of a turn does not wait for the disk (`crates/logging/src/output.rs`). Every way a process ends or is replaced writes them out first (`logging::exit`, `horon_agent_platform::replace_process`). A process that is killed can lose those last milliseconds.
+- When a process starts, error files older than 7 days are removed together with the main log files (`crates/logging/src/lib.rs:790` `cleanup_old_logs_in`). A daemon that runs for weeks prunes again only at its next start.
 - If the error file cannot be opened, one note per day goes to stderr and the main log is written as before.
-- A panic before the crash hook is installed (`src/cli/startup.rs:153`) leaves no line.
+- A panic before the crash hook is installed (`src/cli/startup.rs:174`) leaves no line.
+
+## OpenTelemetry
+
+`[features] otel` (default `false`, `HORON_AGENT_OTEL` per process) is the one setting that makes the agent report on itself, and only to the collector the operator names (`crates/app-core/src/otel.rs`). It sends three signals; `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER` set to `none` each turn one off.
+
+- **Traces.** One turn is one trace. `invoke_agent horon` covers the turn, `chat <model>` each model call and `execute_tool <name>` each tool call, with the attribute names of the OpenTelemetry conventions for generative AI. A child agent's turn hangs under its parent's while that one runs. `toolbox` has no span of its own; the tool it calls has.
+- **Metrics.** Added up in the process over all its sessions, so no series names a session (`crates/app-core/src/otel/metrics.rs`).
+
+  | Metric | Kind | Attributes beside the operation, provider and model |
+  |---|---|---|
+  | `gen_ai.invoke_agent.duration`, `gen_ai.client.inference.duration`, `gen_ai.execute_tool.duration` | histogram, seconds | `error.type`, and `gen_ai.tool.name` for a tool |
+  | `gen_ai.client.inference.usage.input_tokens`, `.output_tokens`, `.cache_read.input_tokens`, `.cache_write.input_tokens` | sum | `gen_ai.token.modality`, always `unknown` |
+  | `horon.cost.usage` | sum, USD at list price | only for a route billed by the token |
+  | `horon.session.count` | sum | `horon.session.source`: `create`, `resume` or `attach` |
+  | `horon.lines_of_code.count` | sum | `type`: `added` or `removed` |
+
+- **Events.** Log records for what is no work of its own: `horon.session.start`, `horon.session.end`, `horon.tool.blocked` with `horon.gate` (`plan_mode`, `bash_pattern`, `approval` or `pre_tool_hook`), `horon.approval.resolved` and `horon.compaction`. One that happens in a turn carries the ids of the turn's span.
+- **What none of them holds.** Prompts, answers, tool inputs and results, and error texts, nor what a `pre_tool` hook said. A failure is a kind in `error.type`: `turn_failed`, `tool_error`, `provider_error`, `context_overflow` or `cancelled`. Model, tool and MCP server names do leave the machine.
+- **Where it goes.** `OTEL_EXPORTER_OTLP_ENDPOINT` and the other standard variables, over HTTP with JSON bodies (`crates/app-core/src/otel/export.rs`). Redirects are not followed, because they would carry the headers to another host. A collector on this machine is reached without the system proxy. `service.instance.id` is new for every process unless `OTEL_RESOURCE_ATTRIBUTES` sets it, so the totals of two processes stay apart.
+- **What it costs.** With the setting off, one check per call. With it on, each signal has a queue of 2048 and a task that sends what has gathered: spans after at most 5 seconds or 512 of them, events after 1 second, metrics once a minute and only when something was added. A full queue drops items; a turn never waits. `408`, `429`, `502`, `503`, `504` and a failed connection are tried four more times, any other refusal drops the request. The log names a reason once, not for every request. Past 2000 series, new ones share one that carries `otel.metric.overflow`. A process that ends gives its last items 3 seconds.
 
 ## API exposure and credentials
 

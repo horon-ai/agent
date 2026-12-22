@@ -1,10 +1,25 @@
-use super::{Session, event_store};
+use super::event_actor::{Publishes, SHARED_CONFIRMATION};
+use super::{Session, event_pool::Derived, event_store};
 use anyhow::{Context, Result};
 use horon_agent_session_store as store;
 use std::io::Read;
 
+/// When a save answers its caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pace {
+    /// Once everything it wrote is durable.
+    Confirmed,
+    /// Once its records are in the log; the writer confirms them soon after.
+    Ahead,
+}
+
 impl Session {
-    pub(super) fn flush_events(&mut self, paths: &store::SessionPaths, id: &store::SessionId) -> Result<()> {
+    pub(super) fn flush_events(
+        &mut self,
+        paths: &store::SessionPaths,
+        id: &store::SessionId,
+        pace: Pace,
+    ) -> Result<()> {
         let writer = self
             .event_state
             .writer
@@ -18,19 +33,33 @@ impl Session {
             .envelope()
             .event_id
             .clone();
-        let commit_paths = paths.clone();
-        let commit_id = id.clone();
-        let expected_prefix = self.event_state.source_hash.clone();
-        let prefix_len = self.event_state.pending_base_len;
         let explicit_head = self.event_state.explicit_head;
-        // Consumed before any I/O so a failed commit cannot leave the flag
-        // armed for a later, unrelated commit: the next one rebuilds normally.
-        let skip_cache = std::mem::take(&mut self.event_state.skip_cache_once) && self.event_state.defer_final_cache;
+        let cached_head = explicit_head.then(|| selected.clone());
         let external_source = self.event_state.external_source.clone();
         let runtime = super::event_wire::LocalRuntime::capture(self);
-        let confirmed_binding = self.event_state.confirmed_binding.clone();
-        writer.call(move |writer| {
-            writer.batched(|writer| -> Result<()> {
+        let expected_row = self.event_state.expected_row.take();
+        // Only the log may be ahead of its confirmation. A commit that also moves
+        // the selected head or the binding answers when those are durable, unless
+        // a journal row states the binding already or is being written.
+        let binding_stated = expected_row.is_some()
+            || matches!(&self.event_state.local_binding, Some(published) if published.states_same(&runtime));
+        let ahead = pace == Pace::Ahead && !explicit_head && external_source.is_none() && binding_stated;
+        // The row's version of the binding is known to this commit alone.
+        let publishes = if expected_row.is_some() {
+            Publishes::Row
+        } else {
+            Publishes::State
+        };
+
+        let append = {
+            let (paths, id) = (paths.clone(), id.clone());
+            let expected_prefix = self.event_state.source_hash.clone();
+            let prefix_len = self.event_state.pending_base_len;
+            let external_source = external_source.clone();
+            // Taken, so a commit that fails leaves no view of a log it may have
+            // extended: the retry reads and checks the whole file.
+            let known_log = self.event_state.log.take();
+            move |writer: &mut store::BlockingWriter| -> Result<Option<store::RunningDigest>> {
                 if let Some(source) = &external_source {
                     event_store::validate_external(source)?;
                 }
@@ -40,69 +69,111 @@ impl Session {
                     .iter()
                     .map(store::PreparedRecord::new)
                     .collect::<Result<Vec<_>, _>>()?;
-                // Validation streams the log through one fixed buffer instead of
-                // reading it whole: the same bytes are hashed and compared, but the
-                // peak temporary allocation no longer follows the log size.
-                let mut opened = match std::fs::File::open(commit_paths.events_log(&commit_id)?) {
-                    Ok(log) => Some(log),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                    Err(error) => return Err(error.into()),
+                // A log that is still the file this facade digested holds exactly
+                // the captured prefix, so its digest is extended by the new bytes.
+                // Any other log is read and compared byte for byte, through one
+                // fixed buffer.
+                let mut digest = match known_log {
+                    Some(log)
+                        if u64::try_from(prefix_len)? == log.digest.bytes()
+                            && expected_prefix.as_deref() == Some(log.digest.hex().as_str())
+                            && log.is_of(writer.look_at_log()?.as_ref()) =>
+                    {
+                        Some(log.digest)
+                    }
+                    _ => {
+                        let mut opened = match std::fs::File::open(paths.events_log(&id)?) {
+                            Ok(log) => Some(log),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                            Err(error) => return Err(error.into()),
+                        };
+                        validate_commit_source(
+                            opened.as_mut().map(|file| file as &mut dyn Read),
+                            prefix_len,
+                            expected_prefix.as_deref(),
+                            records.iter().map(store::PreparedRecord::as_bytes),
+                        )?;
+                        opened.is_none().then(store::RunningDigest::default)
+                    }
                 };
-                validate_commit_source(
-                    opened.as_mut().map(|file| file as &mut dyn Read),
-                    prefix_len,
-                    expected_prefix.as_deref(),
-                    records.iter().map(store::PreparedRecord::as_bytes),
-                )?;
                 for record in records {
+                    if let Some(digest) = &mut digest {
+                        digest.extend(record.as_bytes());
+                    }
                     writer.append_prepared(record)?;
                 }
+                Ok(digest)
+            }
+        };
+        let confirm = {
+            let (paths, id) = (paths.clone(), id.clone());
+            let confirmed_binding = self.event_state.confirmed_binding.clone();
+            move |writer: &mut store::BlockingWriter| -> Result<()> {
                 // One flush confirms every original this commit wrote, and it runs
                 // before any head or binding below may name one of them: a batched
                 // append defers its flush, so this is the commit's one flush.
                 writer.flush_pending_log()?;
-                if let Some(source) = external_source {
+                if let Some(source) = &external_source {
                     event_store::publish_local_durable(
-                        &commit_paths.session_dir(&commit_id)?.join("local-explicit-source.json"),
-                        &source,
-                        commit_paths.sync_mode(),
+                        &paths.session_dir(&id)?.join("local-explicit-source.json"),
+                        source,
+                        paths.sync_mode(),
                     )?;
                 }
+                let stated = match expected_row.as_deref() {
+                    Some((binding, row)) if row.landed() => Some(binding),
+                    _ => confirmed_binding.as_deref(),
+                };
                 // Selection and the runtime binding are local, durable, and never
                 // exported as replica state. Their files are flushed individually
                 // and the session directory once, after both.
-                let runtime_changed = runtime.publish(&commit_paths, &commit_id, confirmed_binding.as_ref())?;
-                let selected_changed = event_store::select(&commit_paths, &commit_id, &selected, explicit_head)?;
+                let runtime_changed = runtime.publish(&paths, &id, stated)?;
+                let selected_changed = event_store::select(&paths, &id, &selected, explicit_head)?;
                 if runtime_changed || selected_changed {
-                    event_store::sync_local_state(&commit_paths, &commit_id)?;
-                }
-                // One derived rebuild for the whole commit: every original above is
-                // durable and the head is already selected, so the checkpoint and the
-                // shared catalog are published once here instead of once per event.
-                //
-                // A one-shot run leaves the final commit's rebuild to the next
-                // reader. Every reader validates the cached stamp against this log,
-                // so the untouched cache is refused and rebuilt there; the write
-                // this saves is the one nobody reads before the process exits.
-                let cached_head = explicit_head.then_some(selected.clone());
-                if !skip_cache {
-                    if let Err(error) = writer.rebuild_cache(cached_head.as_ref()) {
-                        crate::logging::warn(&format!(
-                            "Session originals committed; derived cache needs repair: {error}"
-                        ));
-                    } else if let Some(deferred) = writer.cache_warning() {
-                        // After a successful rebuild the only warning left is a
-                        // listing row deferred because another writer held the
-                        // shared catalog. Its dirty marker keeps it due and the
-                        // next listing publishes it, so it is routine contention.
-                        crate::logging::debug(&format!("Session originals committed; {deferred}"));
-                    }
+                    event_store::sync_local_state(&paths, &id)?;
                 }
                 Ok(())
-            })
-        })?;
+            }
+        };
+        let committed = if ahead {
+            writer.commit_ahead(append, (publishes, Box::new(confirm)), SHARED_CONFIRMATION)?
+        } else {
+            writer.commit(append, Box::new(confirm))?
+        };
+        let log = committed
+            .value
+            .zip(committed.log)
+            .and_then(|(digest, file)| event_store::LogView::of_digested(digest, file));
+        self.event_state.unconfirmed = ahead;
+        // The originals are in the log and the head is selected. The checkpoint and
+        // the shared catalog are written once, when no commit is waiting, and
+        // every reader checks them against this log until then.
+        let publish = writer.defer(Derived::Store, self.derived_pause(), move |writer| {
+            if let Err(error) = writer.rebuild_cache(cached_head.as_ref()) {
+                crate::logging::warn(&format!(
+                    "Session originals committed; derived cache needs repair: {error}"
+                ));
+            } else if let Some(deferred) = writer.cache_warning() {
+                // After a successful rebuild the only warning left is a listing
+                // row deferred because another writer held the shared catalog. Its
+                // dirty marker keeps it due and the next listing publishes it, so
+                // it is routine contention.
+                crate::logging::debug(&format!("Session originals committed; {deferred}"));
+            }
+        });
+        if let Err(error) = publish {
+            // The commit stands: the next reader rebuilds what was not queued.
+            crate::logging::warn(&format!(
+                "Session originals committed; derived cache was not queued: {error}"
+            ));
+        }
         self.event_state.head = self.event_state.pending.last().map(|e| e.envelope().event_id.clone());
-        self.event_state.source_hash = event_store::source_hash(paths, id)?;
+        let known = log.as_ref().map(|log| log.digest.hex());
+        self.event_state.log = log;
+        self.event_state.source_hash = match known {
+            Some(hash) => Some(hash),
+            None => self.current_source(paths, id)?,
+        };
         self.event_state.pending.clear();
         Ok(())
     }

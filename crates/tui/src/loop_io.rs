@@ -20,12 +20,20 @@ use crate::app::{Action, App};
 use crate::clipboard::{self, Prepared};
 use crate::scroll;
 use crate::sdk_bridge::{Command, Incoming};
+use crate::terminal_input::TerminalInput;
+use crate::wake::Waking;
 
-/// How long the loop waits for a keystroke before looking at the screen again.
+/// The longest the loop rests while something goes on that cannot end the rest.
 ///
-/// This is a bound on input latency, not a frame rate: a key waits for it, so it
-/// stays short whatever the motion settings say.
-pub(crate) const POLL: Duration = Duration::from_millis(50);
+/// Keys and the bridge end it themselves. The spinner, a drag held past the
+/// edge and what [`App::is_watching`] names cannot.
+const REST: Duration = Duration::from_millis(50);
+
+/// The longest it rests while nothing does, for the files it checks once a second.
+const STILL_REST: Duration = Duration::from_millis(500);
+
+/// How long after a frame the screen counts as still.
+const STILL_AFTER: Duration = Duration::from_millis(250);
 
 /// The longest queued input may hold a frame back.
 ///
@@ -62,6 +70,11 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
         let previously_changed = changed;
         changed = Redraw::Immediate;
         match delivery {
+            Incoming::Connected(connection) => app.connected(*connection),
+            Incoming::ConnectFailed(message) => {
+                app.connect_failed(message);
+                break;
+            }
             Incoming::PromptAccepted { session_id, text } => {
                 if let Some(plugin) = &app.herdr {
                     plugin.prompt(&session_id, text);
@@ -237,7 +250,7 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
 /// follow-up never overtakes them. A model cycle pressed before the catalog was
 /// known walks once the answer is in. The `resources` reading is asked for on
 /// its own clock and changes nothing until it answers.
-pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Command>) -> bool {
+pub(crate) fn dispatch_owed(app: &mut App, commands: &Waking<Command>) -> bool {
     let mut sent = false;
     while let Some(action) = app.outbox.pop_front() {
         dispatch(app, commands, action);
@@ -270,7 +283,7 @@ pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Co
 }
 
 /// Send one user action to the bridge thread.
-pub(crate) fn dispatch(app: &mut App, commands: &std::sync::mpsc::Sender<Command>, action: Action) {
+pub(crate) fn dispatch(app: &mut App, commands: &Waking<Command>, action: Action) {
     let command = match action {
         // The message leaves the client here: each image anchor becomes the
         // `[Image #k]` marker where it sat, and the images follow in that order.
@@ -412,6 +425,7 @@ pub(crate) fn hand_over_draft<B>(
     terminal: &mut ratatui::Terminal<B>,
     app: &mut App,
     title: &mut crate::title::WindowTitle,
+    input: &mut TerminalInput,
     mouse_captured: &mut bool,
 ) -> Option<String>
 where
@@ -430,7 +444,7 @@ where
     // image's chip again.
     let draft = app.input.text();
     let shown = app.attachments.to_editor(&draft).into_owned();
-    let handed = with_terminal(terminal, app, title, mouse_captured, || {
+    let handed = with_terminal(terminal, app, title, input, mouse_captured, || {
         crate::editor::edit(&shown, &program)
     });
     let outcome = match handed {
@@ -467,6 +481,7 @@ pub(crate) fn hand_over_artifact<B>(
     terminal: &mut ratatui::Terminal<B>,
     app: &mut App,
     title: &mut crate::title::WindowTitle,
+    input: &mut TerminalInput,
     mouse_captured: &mut bool,
     path: &std::path::Path,
 ) -> Option<String>
@@ -482,7 +497,7 @@ where
         }
     };
     let source = path.to_path_buf();
-    let handed = with_terminal(terminal, app, title, mouse_captured, || {
+    let handed = with_terminal(terminal, app, title, input, mouse_captured, || {
         crate::editor::open_copy(&source, &program)
     });
     let outcome = match handed {
@@ -519,6 +534,7 @@ fn with_terminal<B, T>(
     terminal: &mut ratatui::Terminal<B>,
     app: &mut App,
     title: &mut crate::title::WindowTitle,
+    input: &mut TerminalInput,
     mouse_captured: &mut bool,
     run: impl FnOnce() -> T,
 ) -> std::io::Result<T>
@@ -526,6 +542,7 @@ where
     B: ratatui::backend::Backend,
     B::Error: std::fmt::Display,
 {
+    input.release();
     crate::terminal::hand_over();
     let outcome = run();
     let resumed = crate::terminal::take_back(terminal);
@@ -658,6 +675,7 @@ pub(crate) fn draw_due<W>(
     terminal: &mut Terminal<CrosstermBackend<W>>,
     app: &mut App,
     frames: &mut Frames,
+    input: &mut TerminalInput,
     changed: bool,
 ) -> Result<(), String>
 where
@@ -672,7 +690,8 @@ where
         && app.prompt.is_none()
         && !app.input_blocked
         && frames.last_draw.elapsed() < CATCH_UP
-        && input_queued()
+        // A keyboard that cannot be read is reported by the loop's own read.
+        && matches!(input.waiting(), Ok(true))
     {
         return Ok(());
     }
@@ -681,11 +700,6 @@ where
     };
     app.motion_frame = frame;
     crate::draw_synchronized(terminal, app).map_err(|error| error.to_string())
-}
-
-/// Whether the terminal has already sent input the loop has not read.
-fn input_queued() -> bool {
-    matches!(crossterm::event::poll(Duration::ZERO), Ok(true))
 }
 
 /// Schedule automatic frames without delaying input or advancing the spinner
@@ -729,6 +743,20 @@ impl Frames {
         self.stream = true;
     }
 
+    /// How long the loop may rest: until text that arrived between two frames
+    /// may be drawn, and [`STILL_REST`] when nothing is being watched and the
+    /// screen stands still.
+    pub fn rest(&self, watching: bool, now: Instant) -> Duration {
+        let since = now.duration_since(self.last_draw);
+        if self.stream {
+            self.motion.stream_interval().saturating_sub(since).min(REST)
+        } else if watching || since < STILL_AFTER {
+            REST
+        } else {
+            STILL_REST
+        }
+    }
+
     pub fn due(&mut self, animate: bool, now: Instant) -> Option<usize> {
         let mut spinner_due = false;
         if let Some(interval) = self.motion.frame_interval().filter(|_| animate) {
@@ -752,5 +780,28 @@ impl Frames {
         self.stream = false;
         self.last_draw = now;
         Some(self.frame)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Motion;
+
+    #[test]
+    fn only_a_still_screen_with_nothing_to_watch_rests_long() {
+        let drawn = Instant::now();
+        let mut frames = Frames::new(Motion::default(), drawn);
+        let rest =
+            |frames: &Frames, watching, after| frames.rest(watching, drawn + Duration::from_millis(after)).as_millis();
+        assert_eq!(rest(&frames, false, 1_000), 500);
+        assert_eq!(rest(&frames, true, 1_000), 50);
+        assert_eq!(
+            rest(&frames, false, 100),
+            50,
+            "a drag draws in every pass and must go on"
+        );
+        frames.request_stream();
+        assert_eq!(rest(&frames, false, 1_000), 0, "text is waiting for its frame");
     }
 }

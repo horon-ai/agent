@@ -11,6 +11,7 @@ impl Agent {
     /// No-op when the hook is not configured.
     pub(crate) fn fire_session_lifecycle_hook(&self, event_name: &'static str, source: &str) {
         crate::extensions::observer::session_lifecycle(&self.session.id, event_name, source, self.working_dir());
+        crate::otel::session_lifecycle(&self.session.id, event_name, source);
         if !crate::hooks::hook_configured(event_name) {
             return;
         }
@@ -33,6 +34,7 @@ impl Agent {
     /// when the hook is not configured.
     pub(super) fn fire_turn_start_hook(&self, source: &str) {
         crate::extensions::observer::turn_started(&self.session.id, source);
+        crate::otel::turn_started(&self.session.id, self.session.parent_id.as_deref());
         if !crate::hooks::hook_configured("turn_start") {
             return;
         }
@@ -45,5 +47,12 @@ impl Agent {
             event = event.cwd(cwd);
         }
         crate::hooks::dispatch_observer(event);
+    }
+
+    /// Tell the observers that are always there, packages and telemetry, that
+    /// the turn ended. The `turn_end` hook is the caller's.
+    pub(super) fn observe_turn_end(&self, ok: bool, elapsed: std::time::Duration) {
+        crate::extensions::observer::turn_ended(&self.session.id, ok, elapsed);
+        crate::otel::turn_ended(&self.session.id, ok);
     }
 }

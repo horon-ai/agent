@@ -7,7 +7,7 @@ use std::io;
 use std::process::Command;
 
 use horon_agent_platform_api::log::{self, PlatformLogLevel};
-pub use horon_agent_platform_api::{ReadyChild, StopRequest};
+pub use horon_agent_platform_api::{Confinement, ReadyChild, StopRequest};
 
 use crate::Current;
 use crate::PlatformAdapter;
@@ -36,6 +36,15 @@ pub fn configure_system_allocator(use_system_allocator: bool) {
     Current::configure_system_allocator(use_system_allocator);
 }
 
+/// Return the pages the system allocator keeps for freed blocks to the OS.
+///
+/// `false` means this platform's allocator has no such call. It walks the whole
+/// heap under the allocator's own locks, so call it when work has paused, not in
+/// the middle of it.
+pub fn release_free_heap() -> bool {
+    Current::release_free_heap()
+}
+
 /// The main-thread stack size the entry point must request.
 ///
 /// `None` means the platform default is big enough and the entry point runs on
@@ -52,6 +61,16 @@ pub fn main_thread_stack_size() -> Option<usize> {
 /// report `false` and leave shutdown to the caller.
 pub fn bind_process_lifetime_to_parent() -> bool {
     Current::bind_process_lifetime_to_parent()
+}
+
+/// Make the running process `pid` end when the answer is dropped or this process
+/// ends, whichever comes first.
+///
+/// # Errors
+/// `Unsupported` except on Windows. Elsewhere, give the process a pipe whose end
+/// it notices.
+pub fn end_with_this_process(pid: u32) -> io::Result<Box<dyn Send + Sync>> {
+    Current::end_with_this_process(pid)
 }
 
 /// Ask the process group led by `pid` to stop.
@@ -101,6 +120,19 @@ pub fn shell_command_escaped(command: &str, temp_dir: Option<&std::path::Path>) 
     Current::shell_command_escaped(command, temp_dir)
 }
 
+/// A command that runs `command` within `limits`, enforced by the operating
+/// system for the process and everything it starts.
+///
+/// Set its pipes on the answer; the environment, folder and arguments `command`
+/// already has are kept.
+///
+/// # Errors
+/// `Unsupported` where this system cannot enforce the limits. Never answers with
+/// a command that would run without them.
+pub fn confine(command: Command, limits: &Confinement) -> io::Result<Command> {
+    Current::confine(command, limits)
+}
+
 /// Working directories of the processes this platform can inspect, used to
 /// keep maintenance from deleting a directory a live process still sits in.
 pub fn process_working_dirs() -> Vec<std::path::PathBuf> {
@@ -128,6 +160,10 @@ pub fn machine_capacity() -> horon_agent_platform_api::MachineCapacity {
     *CAPACITY.get_or_init(Current::machine_capacity)
 }
 
+#[cfg(test)]
+mod confine_tests;
+#[cfg(test)]
+mod heap_release_tests;
 #[cfg(test)]
 mod process_usage_tests;
 

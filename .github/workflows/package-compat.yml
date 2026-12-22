@@ -317,10 +317,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          # Only `main` (the default branch) saves: every branch and pull
-          # request can restore its entries, and one copy stays under the cache
-          # quota instead of `dev` and `main` evicting each other.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
+          # Only `dev` saves; see ci.yml.
+          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
           cache-on-failure: "false"
           key: package-compat-${{ matrix.target }}
           cache-all-crates: "true"
@@ -328,9 +326,12 @@ jobs:
       - name: Build the agent binary and the example package (Unix)
         if: runner.os != 'Windows'
         shell: bash
+        # The test build includes the agent binary the test starts, so a plain
+        # `cargo build --bin horon-agent` here would compile the whole workspace
+        # a second time and the test would never use the result.
         run: |
           set -euo pipefail
-          cargo build --locked --bin horon-agent
+          cargo test --locked --test package_end_to_end --no-run
           cargo build --locked -p horon-package-example
 
       - name: Build the agent binary and the example package (Windows)
@@ -340,8 +341,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & cargo build --locked --bin horon-agent
-          if ($LASTEXITCODE -ne 0) { throw 'the agent binary did not build' }
+          & cargo test --locked --test package_end_to_end --no-run
+          if ($LASTEXITCODE -ne 0) { throw 'the agent binary and its test did not build' }
           & cargo build --locked -p horon-package-example
           if ($LASTEXITCODE -ne 0) { throw 'the example package did not build' }
 

@@ -512,6 +512,10 @@ tool's: `name`, `description`, `tools` (allow list), `model`, `effort`,
 `output_schema` (JSON Schema). The Markdown body is the role prompt. `tools`
 accepts a YAML sequence or a comma-delimited string.
 
+A `task` child whose role has an `output_schema` ends its turn when it submits a complete result through
+`yield`, so no closing request is sent. If it ends a turn without one, it is asked for it twice at most.
+A `swarm` child goes on after `yield`, because its closing text is part of its report.
+
 Resolution happens before any session exists:
 
 - Explicit spawn parameters override definition values, so a caller can reuse a
@@ -535,6 +539,7 @@ A child's model and effort come from the first layer that sets them
 
 | Layer | Model | Effort |
 | --- | --- | --- |
+| Session [model preset](/reference/provider/model#session-model-presets): `subagents.<name>`, then `subagents.all` | `model` | `effort` |
 | `[subagents.<name>]` in `config.toml` | `model` | `effort` |
 | Definition frontmatter | `model` | `effort` |
 | Session subagent model (`/subagent_model`) | yes | no |
@@ -545,7 +550,7 @@ An effort above what the model offers moves to the strongest offered level at or
 lowest offered level when none is), and an unknown effort value falls through to the next layer. A model the provider refuses runs the
 child on the parent's model and reports `model_note`. Between `queued` and `running` the child
 reports `agent: <role> · <model> · <effort>`, which the terminal panel shows on the task row. A named
-`swarm` spawn applies `[subagents.<name>]` before the definition, below explicit arguments.
+`swarm` spawn applies the session preset and then `[subagents.<name>]` before the definition, below explicit arguments.
 
 `swarm` action `list_agent_defs` lists the definitions visible from the current
 workspace along with each entry's scope (`project`, `user`, or `bundled`). It is a separate action from `list`, which still means "list swarm

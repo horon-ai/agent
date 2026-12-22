@@ -11,7 +11,7 @@
 //! [`ApiEvent`]s unchanged.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
@@ -22,6 +22,7 @@ use horon_agent_sdk::{
 use time::OffsetDateTime;
 
 use crate::context::ContextReport;
+use crate::wake::Waking;
 
 mod daemon_settings;
 mod export;
@@ -39,6 +40,8 @@ mod steer;
 mod swarm;
 
 #[cfg(test)]
+mod pump_tests;
+#[cfg(test)]
 mod side_tests;
 
 pub use jobs::BackgroundJobRow;
@@ -46,13 +49,12 @@ pub use messages::{Command, Incoming, WithdrawPurpose};
 pub use package_commands::PackageOutcome;
 pub use swarm::SwarmRow;
 
-/// How long the bridge waits for a command before it pumps the event stream
-/// again. Short enough that keystrokes feel instant.
-const COMMAND_POLL: Duration = Duration::from_millis(20);
-
-/// How long one event read blocks. Long enough that an idle client is not a
-/// busy loop; short enough that a command is picked up promptly.
-const EVENT_POLL: Duration = Duration::from_millis(30);
+/// The longest the bridge rests before it looks again.
+///
+/// A command and an event both end the rest themselves (`wake`,
+/// [`EventStream::unpark_on_event`]). This is for what cannot: a client that is
+/// gone without a last command.
+const REST: Duration = Duration::from_secs(2);
 
 /// How many ready events one pass forwards before it hands control back.
 ///
@@ -143,13 +145,18 @@ pub struct AttachedSession {
     pub title: Option<String>,
 }
 
-/// The handles one connected UI keeps.
+/// The queues between the client and its bridge thread.
 pub struct Runtime {
-    pub session_id: String,
     /// Queue to the bridge thread.
-    pub commands: Sender<Command>,
+    pub commands: Waking<Command>,
     /// Queue from the bridge thread.
     pub events: Receiver<Incoming>,
+}
+
+/// What the first connection reached.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connection {
+    pub session_id: String,
     /// One-line description of what the client is attached to.
     pub description: String,
     /// The directory the session was opened in, as the daemon reports it.
@@ -178,11 +185,49 @@ pub struct Runtime {
     pub scope: String,
 }
 
-/// Connect, attach to or create a session, and start the bridge thread.
+/// Start the bridge thread, which connects and then attaches to or creates a
+/// session.
+///
+/// Returns at once, so the client draws while the harness is still starting.
+/// The first event is [`Incoming::Connected`] or [`Incoming::ConnectFailed`],
+/// and commands queued before it run after it.
 ///
 /// `attach` is a session id to resume instead of creating a new session.
 /// `working_dir` only applies when a session is created; attaching to an
 /// existing session keeps the directory it already has.
+pub fn connect(
+    options: ConnectOptions,
+    attach: Option<String>,
+    working_dir: Option<String>,
+) -> std::io::Result<Runtime> {
+    let (command_tx, command_rx) = mpsc::channel();
+    let (event_tx, event_rx) = mpsc::channel();
+    let events = Waking::new(event_tx, thread::current());
+    let worker = thread::Builder::new()
+        .name("horon-tui-bridge".to_string())
+        .spawn(
+            move || match open(options, attach.as_deref(), working_dir.as_deref(), &events) {
+                Ok(opened) => run_worker(opened, command_rx, events),
+                // A client that already left needs no reason.
+                Err(message) => drop(events.send(Incoming::ConnectFailed(message))),
+            },
+        )?;
+    Ok(Runtime {
+        commands: Waking::new(command_tx, worker.thread().clone()),
+        events: event_rx,
+    })
+}
+
+/// The connection and session the bridge thread starts with.
+struct Opened {
+    client: HoronAgentClient,
+    stream: EventStream,
+    session: SessionInfo,
+    socket: String,
+    dial: sessions::Dial,
+}
+
+/// Make the first connection and tell the client about it.
 ///
 /// The error is a sentence a user can act on, not a protocol code: it is drawn
 /// in the failure banner exactly as it arrives.
@@ -191,7 +236,12 @@ pub struct Runtime {
 /// connection fails need different fixes: a daemon that is not running, a
 /// client and daemon built against different protocol versions, and a session
 /// id the daemon does not have.
-pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Option<&str>) -> Result<Runtime, String> {
+fn open(
+    options: ConnectOptions,
+    attach: Option<&str>,
+    working_dir: Option<&str>,
+    events: &Waking<Incoming>,
+) -> Result<Opened, String> {
     let socket = options
         .socket_path
         .clone()
@@ -201,7 +251,6 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
     // create. It also records whether the endpoint is this user's own daemon
     // (see `Dial::local`).
     let dial = sessions::Dial::of(&options);
-    let local = dial.local;
     let client = HoronAgentClient::connect(options).map_err(|error| sessions::explain_connect(&error, &socket))?;
     // Subscribed before the request, because the identity event (provider,
     // model, reasoning effort) is published while the request is in flight: the
@@ -213,41 +262,35 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
     // every event of the session it just attached to. The worker applies the
     // filter that matters, against the id the answer names.
     let stream = client.events(None);
-    let where_ = socket.display().to_string();
-    let (session, initial_attached) = sessions::open_initial(&client, attach, working_dir, &where_)?;
-    let session_id = session.session_id.clone();
-    let workspace = session.working_dir.clone();
-    let (command_tx, command_rx) = mpsc::channel();
-    let (event_tx, event_rx) = mpsc::channel();
-    let description = format!("{} · {}", socket.display(), session_id);
-    if let Some((attached, attached_dir)) = initial_attached {
-        event_tx
-            .send(Incoming::Attached {
-                session: Box::new(attached),
-                working_dir: attached_dir,
-            })
-            .map_err(|error| format!("could not queue initial session history: {error}"))?;
+    let socket = socket.display().to_string();
+    let (session, initial_attached) = sessions::open_initial(&client, attach, working_dir, &socket)?;
+    let connected = Incoming::Connected(Box::new(Connection {
+        session_id: session.session_id.clone(),
+        description: format!("{socket} · {}", session.session_id),
+        workspace: session.working_dir.clone(),
+        local: dial.local,
+        scope: socket.clone(),
+    }));
+    let history = initial_attached.map(|(attached, working_dir)| Incoming::Attached {
+        session: Box::new(attached),
+        working_dir,
+    });
+    for incoming in std::iter::once(connected).chain(history) {
+        events
+            .send(incoming)
+            .map_err(|_| "the client left while it was connecting".to_string())?;
     }
-    let worker_client = client.clone();
-    thread::Builder::new()
-        .name("horon-tui-bridge".to_string())
-        .spawn({
-            let followed = (session_id, workspace.clone());
-            move || run_worker(worker_client, stream, followed, where_, dial, command_rx, event_tx)
-        })
-        .map_err(|error| format!("could not start the harness bridge thread: {error}"))?;
-    Ok(Runtime {
-        session_id: session.session_id,
-        commands: command_tx,
-        events: event_rx,
-        description,
-        workspace,
-        local,
-        scope: socket.display().to_string(),
+    Ok(Opened {
+        client,
+        stream,
+        session,
+        socket,
+        dial,
     })
 }
 
-/// The bridge thread: alternate between pumping events and reading commands.
+/// The bridge thread: alternate between pumping events and reading commands,
+/// and rest while there is neither.
 ///
 /// `session_id` and `stream` are the session the thread follows, so they move
 /// when the session changes, and everything after the move (sends, cancels,
@@ -256,18 +299,17 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
 /// holds, while a new session opens a second connection, creates its session
 /// there and leaves the first — a connection gets one session, from its first
 /// create.
-fn run_worker(
-    mut client: HoronAgentClient,
-    mut stream: EventStream,
-    followed: (String, Option<String>),
-    socket: String,
-    dial: sessions::Dial,
-    commands: Receiver<Command>,
-    events: Sender<Incoming>,
-) {
+fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incoming>) {
+    let Opened {
+        mut client,
+        mut stream,
+        session,
+        socket,
+        dial,
+    } = opened;
     // The directory travels with the session so a reconnect that finds it gone
     // can open the replacement where the user was working.
-    let (mut session_id, mut working_dir) = followed;
+    let (mut session_id, mut working_dir) = (session.session_id, session.working_dir);
     // One answer before the first keystroke, so the first frame already names
     // the model and the effort instead of waiting for a message to learn them.
     // A failure is one notice and nothing else: the identity event that follows
@@ -320,10 +362,12 @@ fn run_worker(
         // reported even while the client sits idle with nothing to send.
         let mut refresh_todos = false;
         let mut refresh_usage = false;
+        // Named on every pass, because a command can put another stream in place.
+        stream.unpark_on_event(thread::current());
         let step = pump(
             &events,
-            |timeout| {
-                stream.next_result_timeout(timeout).inspect(|event| {
+            || {
+                stream.next_result_timeout(Duration::ZERO).inspect(|event| {
                     match event {
                         Some(ApiEvent::TodoChanged { session_id: owner }) if owner == &session_id => {
                             refresh_todos = true
@@ -581,9 +625,12 @@ fn run_worker(
 /// What one pump pass decided for the worker loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
-    /// Nothing was ready; the caller may block waiting for a command.
+    /// Nothing was ready; the caller may rest until something is.
     Idle,
-    /// At least one event was forwarded, so more may be ready right now.
+    /// At least one event was read, so more may be ready right now. That holds
+    /// for an event the client is not shown too: one that asks for a report
+    /// makes the worker wait for the answer, which uses up the wake-up of
+    /// whatever arrives meanwhile.
     Flowing,
     /// The stream failed; [`Incoming::Closed`] has already been sent.
     Closed,
@@ -597,13 +644,8 @@ const CONNECTION_CLOSED: &str = "the harness connection closed";
 
 /// Forward the events that are already ready, up to [`EVENT_BATCH`].
 ///
-/// One event per pass was the old cost: every pass then waited
-/// [`COMMAND_POLL`] on the command queue, so a stream faster than about fifty
-/// events a second fell further behind for as long as it lasted, and the SDK's
-/// bounded subscription eventually closed with `event_buffer_overflow`. Here
-/// the first read may block, which is what keeps an idle client off the CPU,
-/// and every read after a hit is a non-blocking poll, so a burst drains at the
-/// speed the queue can be written.
+/// No read blocks, so a burst drains at the speed the queue can be written; the
+/// worker rests in [`take_command`] when a pass found nothing.
 ///
 /// The batch bound is what keeps the pass finite: without it a stream that
 /// never pauses would starve the command queue, including the `Cancel` that a
@@ -611,9 +653,9 @@ const CONNECTION_CLOSED: &str = "the harness connection closed";
 /// still reported as [`Incoming::Closed`].
 ///
 /// A closed connection is not a stream error: the SDK answers `Ok(None)` on a
-/// closed stream for ever, so `closed` is asked after every empty read. Without
-/// it an idle client would keep saying it is ready and poll a dead channel as
-/// fast as the loop goes round.
+/// closed stream for ever, so an empty read ends the pass for good when `closed`
+/// already held before it. Asked after the read instead, it would drop an event
+/// that arrived in between together with the end of its connection.
 ///
 /// The stream is subscribed unfiltered because the daemon rewrites a typed
 /// session prefix to the full id: a subscription filtered by what the user typed
@@ -622,31 +664,28 @@ const CONNECTION_CLOSED: &str = "the harness connection closed";
 /// event that is forwarded costs no copy and the check itself allocates
 /// nothing.
 ///
-/// `next` is the stream read, generic so the batch can be exercised without a
-/// daemon: `Ok(Some(event))` is a frame, `Ok(None)` is a timeout.
-fn pump<F, E>(events: &Sender<Incoming>, mut next: F, closed: impl Fn() -> bool, session_id: &str) -> Step
+/// `next` is the stream read: `Ok(Some(event))` is a frame, `Ok(None)` is an
+/// empty stream.
+fn pump<F, E>(events: &Waking<Incoming>, mut next: F, closed: impl Fn() -> bool, session_id: &str) -> Step
 where
-    F: FnMut(Duration) -> Result<Option<ApiEvent>, E>,
+    F: FnMut() -> Result<Option<ApiEvent>, E>,
     E: std::fmt::Display,
 {
-    let mut timeout = EVENT_POLL;
-    let mut forwarded = false;
+    let mut step = Step::Idle;
     for _ in 0..EVENT_BATCH {
-        match next(timeout) {
+        let ended = closed();
+        match next() {
             Ok(Some(event)) => {
-                // The read succeeded, so the next one may poll rather than
-                // block, whether or not this event is kept.
-                timeout = Duration::ZERO;
+                step = Step::Flowing;
                 if !sessions::belongs(&event, session_id) || matches!(event, ApiEvent::TodoChanged { .. }) {
                     continue;
                 }
                 if events.send(Incoming::Event(Box::new(event))).is_err() {
                     return Step::UiGone;
                 }
-                forwarded = true;
             }
             Ok(None) => {
-                if closed() {
+                if ended {
                     drop(events.send(Incoming::Closed(CONNECTION_CLOSED.to_string())));
                     return Step::Closed;
                 }
@@ -660,10 +699,10 @@ where
             }
         }
     }
-    if forwarded { Step::Flowing } else { Step::Idle }
+    step
 }
 
-fn report_todos(events: &Sender<Incoming>, client: &HoronAgentClient, session_id: &str) -> bool {
+fn report_todos(events: &Waking<Incoming>, client: &HoronAgentClient, session_id: &str) -> bool {
     if !client.supports("todo_state") || !client.supports(horon_agent_sdk::api::CAPABILITY_LIVE_TODO_V1) {
         return true;
     }
@@ -686,7 +725,7 @@ fn report_todos(events: &Sender<Incoming>, client: &HoronAgentClient, session_id
 /// status segment that cannot be filled is no reason to put a line in the
 /// transcript. A daemon that answers with a value nobody recorded sends an
 /// empty snapshot, which the segment hides.
-fn report_usage(events: &Sender<Incoming>, client: &HoronAgentClient, session_id: &str) -> bool {
+fn report_usage(events: &Waking<Incoming>, client: &HoronAgentClient, session_id: &str) -> bool {
     match runtime::usage(client, session_id) {
         Some(snapshot) => events.send(Incoming::Usage(snapshot)).is_ok(),
         None => true,
@@ -700,7 +739,7 @@ fn report_usage(events: &Sender<Incoming>, client: &HoronAgentClient, session_id
 /// failure is one notice rather than a refused command: `request_failed` also
 /// settles state that belongs to the user's own requests. A harness too old to
 /// know the command is silent, which `skills::read` decided by answering `None`.
-fn report_skills(events: &Sender<Incoming>, result: Result<Option<Incoming>, Error>) -> bool {
+fn report_skills(events: &Waking<Incoming>, result: Result<Option<Incoming>, Error>) -> bool {
     match result {
         Ok(Some(incoming)) => events.send(incoming).is_ok(),
         Ok(None) => true,
@@ -718,7 +757,7 @@ fn report_skills(events: &Sender<Incoming>, result: Result<Option<Incoming>, Err
 /// supplies no package command rather than a failure. Any other refusal is one
 /// notice: the read was the client's own, not a command the user gave, so it
 /// must not settle state belonging to their requests.
-fn report_package_commands(events: &Sender<Incoming>, result: Result<Option<Incoming>, Error>) -> bool {
+fn report_package_commands(events: &Waking<Incoming>, result: Result<Option<Incoming>, Error>) -> bool {
     match result {
         Ok(Some(incoming)) => events.send(incoming).is_ok(),
         Ok(None) => true,
@@ -733,30 +772,27 @@ fn report_package_commands(events: &Sender<Incoming>, result: Result<Option<Inco
 #[derive(Debug)]
 enum CommandPoll {
     Command(Command),
-    /// Nothing queued, or the timeout passed with nothing queued.
+    /// Nothing queued.
     Idle,
     /// The UI dropped the sender, so the worker has nothing left to serve.
     Disconnected,
 }
 
-/// Take one command, blocking only when the stream is not flowing.
+/// Take one command, resting only when the stream is not flowing either.
 ///
-/// While events are arriving the check must not sleep, or a burst would still
-/// delay a keystroke by the timer; [`pump`]'s batch bound then guarantees the
-/// check runs often. When the stream is idle this is where the thread parks,
+/// [`pump`]'s batch bound guarantees that a burst of events still lets this
+/// check run often. With nothing on either side this is where the thread parks,
 /// which is why an idle client costs nothing.
 fn take_command(commands: &Receiver<Command>, flowing: bool) -> CommandPoll {
-    if flowing {
-        return match commands.try_recv() {
-            Ok(command) => CommandPoll::Command(command),
-            Err(mpsc::TryRecvError::Empty) => CommandPoll::Idle,
-            Err(mpsc::TryRecvError::Disconnected) => CommandPoll::Disconnected,
-        };
-    }
-    match commands.recv_timeout(COMMAND_POLL) {
+    match commands.try_recv() {
         Ok(command) => CommandPoll::Command(command),
-        Err(mpsc::RecvTimeoutError::Timeout) => CommandPoll::Idle,
-        Err(mpsc::RecvTimeoutError::Disconnected) => CommandPoll::Disconnected,
+        Err(mpsc::TryRecvError::Disconnected) => CommandPoll::Disconnected,
+        Err(mpsc::TryRecvError::Empty) => {
+            if !flowing {
+                thread::park_timeout(REST);
+            }
+            CommandPoll::Idle
+        }
     }
 }
 

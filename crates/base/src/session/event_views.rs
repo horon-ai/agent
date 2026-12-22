@@ -3,6 +3,16 @@ use anyhow::{Context, Result};
 use horon_agent_session_store as store;
 
 impl Session {
+    /// Whether a tool call with this id is part of the session, saved or not.
+    pub fn has_tool_call(&self, id: &str) -> bool {
+        self.event_state.tools.contains(id)
+            || self
+                .messages
+                .iter()
+                .flat_map(|message| &message.content)
+                .any(|block| matches!(block, crate::message::ContentBlock::ToolUse { id: used, .. } if used == id))
+    }
+
     /// Copy a visible conversation into an independent session and retain its source identity.
     pub fn inherit_history(&mut self, parent: &Session) -> Result<()> {
         anyhow::ensure!(self.id != parent.id, "fork requires an independent session identity");
@@ -137,6 +147,17 @@ impl Session {
         Ok(history)
     }
 
+    /// How many messages [`Self::history_messages`] returns.
+    ///
+    /// Every turn asks, so only a session whose transcript was stripped from
+    /// memory reads the log for it.
+    pub fn history_message_count(&self) -> Result<usize> {
+        if self.persist_state.transcript_stripped {
+            return Ok(self.history_messages()?.len());
+        }
+        Ok(self.event_state.active_start + self.messages.len())
+    }
+
     /// A transient export/rendering object; it never owns a writer or writes over its source.
     pub fn history_snapshot(&self) -> Result<Self> {
         let history = self.history_messages()?;
@@ -234,7 +255,7 @@ impl Session {
 
     /// Select an existing branch without copying or deleting its messages.
     pub fn select_event_head(&mut self, head: &str) -> Result<()> {
-        if let Some(error) = &self.event_state.blocked {
+        if let Some(error) = self.event_state.blocked.as_deref() {
             anyhow::ensure!(error.code == store::StoreErrorCode::ConflictHeads, error.clone());
         } else if self.has_unsaved_event_changes()? {
             self.save()?;
