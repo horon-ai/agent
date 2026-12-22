@@ -40,6 +40,8 @@ mod steer;
 mod swarm;
 
 #[cfg(test)]
+mod pump_tests;
+#[cfg(test)]
 mod side_tests;
 
 pub use jobs::BackgroundJobRow;
@@ -651,9 +653,9 @@ const CONNECTION_CLOSED: &str = "the harness connection closed";
 /// still reported as [`Incoming::Closed`].
 ///
 /// A closed connection is not a stream error: the SDK answers `Ok(None)` on a
-/// closed stream for ever, so `closed` is asked after every empty read. Without
-/// it an idle client would keep saying it is ready and poll a dead channel as
-/// fast as the loop goes round.
+/// closed stream for ever, so an empty read ends the pass for good when `closed`
+/// already held before it. Asked after the read instead, it would drop an event
+/// that arrived in between together with the end of its connection.
 ///
 /// The stream is subscribed unfiltered because the daemon rewrites a typed
 /// session prefix to the full id: a subscription filtered by what the user typed
@@ -671,6 +673,7 @@ where
 {
     let mut step = Step::Idle;
     for _ in 0..EVENT_BATCH {
+        let ended = closed();
         match next() {
             Ok(Some(event)) => {
                 step = Step::Flowing;
@@ -682,7 +685,7 @@ where
                 }
             }
             Ok(None) => {
-                if closed() {
+                if ended {
                     drop(events.send(Incoming::Closed(CONNECTION_CLOSED.to_string())));
                     return Step::Closed;
                 }

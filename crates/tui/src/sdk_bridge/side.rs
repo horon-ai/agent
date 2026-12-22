@@ -346,6 +346,9 @@ fn drain(
         if started.elapsed() > ANSWER_DEADLINE {
             return Err(SideFault::timeout(client.cancel(child).err()));
         }
+        // Asked before the read, so the end of the turn is still read when the
+        // connection ends right behind it.
+        let ended = client.is_closed();
         match stream.next_result_timeout(EVENT_POLL) {
             Ok(Some(event)) => {
                 let (effects, progress) = observe(&event, id, child, &mut preview);
@@ -380,7 +383,7 @@ fn drain(
                 }
             }
             Ok(None) => {
-                if client.is_closed() {
+                if ended {
                     return Err(SideFault::disconnected());
                 }
             }

@@ -133,9 +133,11 @@ fn an_event_and_the_end_of_the_stream_unpark_the_named_thread() {
 
     let started = std::time::Instant::now();
     let mut heard = None;
-    while !client.is_closed() {
+    loop {
+        let ended = client.is_closed();
         match stream.next_result_timeout(Duration::ZERO).expect("no overflow") {
             Some(event) => heard = Some(event),
+            None if ended => break,
             None => std::thread::park_timeout(Duration::from_secs(20)),
         }
     }
