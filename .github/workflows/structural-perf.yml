@@ -106,7 +106,7 @@ jobs:
         with:
           key: structural-perf-${{ runner.os }}
           # Only `main` (the default branch) saves; see ci.yml.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
           cache-on-failure: "false"
 
       - name: Install mold linker (Linux)

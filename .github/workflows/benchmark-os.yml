@@ -229,7 +229,7 @@ jobs:
           # branch restores the `main` entry, but an entry it saved could be
           # restored by nothing outside that branch, and each one is about
           # 0.5 GB that would evict the CI caches from the 10 GB quota.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
 
       - name: Select suites
         id: sel
@@ -299,7 +299,7 @@ jobs:
           cache-all-crates: "true"
           cache-on-failure: "true"
           # Same `main`-only rule as the candidate cache above.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
 
       - name: Build the baseline release binary
         # The same profile as the candidate step below, from its own checkout
@@ -821,7 +821,7 @@ jobs:
           key: benchmark-compile-${{ runner.os }}
           cache-on-failure: "true"
           # Same `main`-only rule as the build job's cache.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
 
       - name: Wait for free disk space deletion
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && runner.os == 'Linux' }}
