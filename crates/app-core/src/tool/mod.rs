@@ -153,6 +153,7 @@ pub(crate) fn forget_session_caches(session_id: &str) {
     ask_bridge::forget_session(session_id);
     browser::forget_session(session_id);
     read_state::forget_session(session_id);
+    crate::artifacts::forget_session(session_id);
     checkpoint::forget_session(session_id);
     debug::forget_session(session_id);
     edit_diagnostics::forget_session(session_id);

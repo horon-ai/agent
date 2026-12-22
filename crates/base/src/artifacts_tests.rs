@@ -35,3 +35,43 @@ fn session_ids_outside_the_safe_alphabet_are_refused() {
     assert!(save("../escape", "bash", "text").is_err());
     assert!(path("", 0).is_err());
 }
+
+#[test]
+fn artifacts_saved_at_the_same_time_have_ids_of_their_own() {
+    let _home = TempHome::new();
+    let save_some = |tool: &'static str| -> Vec<u64> {
+        (0..20)
+            .map(|_| save("ses_parallel", tool, tool).expect("saved"))
+            .collect()
+    };
+    let mut ids: Vec<u64> = std::thread::scope(|scope| {
+        ["read", "bash", "grep", "eval"]
+            .map(|tool| scope.spawn(move || save_some(tool)))
+            .into_iter()
+            .flat_map(|saves| saves.join().expect("a thread"))
+            .collect()
+    });
+    ids.sort_unstable();
+    assert_eq!(ids, (0..80).collect::<Vec<_>>());
+}
+
+#[test]
+fn an_id_is_never_taken_twice_even_beside_another_process() {
+    let _home = TempHome::new();
+    assert_eq!(save("ses_beside", "bash", "mine").expect("saved"), 0);
+    let dir = session_dir("ses_beside").expect("a folder");
+    std::fs::write(dir.join("1.bash.log"), "theirs").expect("another process saves");
+    std::fs::write(dir.join("7.bash.log"), "theirs").expect("another process saves");
+    assert_eq!(save("ses_beside", "bash", "mine").expect("saved"), 8);
+    assert_eq!(std::fs::read_to_string(dir.join("1.bash.log")).expect("kept"), "theirs");
+}
+
+#[test]
+fn a_session_whose_folder_was_removed_can_save_again() {
+    let _home = TempHome::new();
+    save("ses_removed", "bash", "old").expect("saved");
+    std::fs::remove_dir_all(session_dir("ses_removed").expect("a folder")).expect("removed");
+    let id = save("ses_removed", "bash", "new").expect("saved");
+    let kept = std::fs::read_to_string(path("ses_removed", id).expect("a path")).expect("kept");
+    assert_eq!(kept, "new");
+}

@@ -63,15 +63,31 @@ pub(super) struct Committed<T> {
 
 /// How long an answered commit waits for others to share its confirmation.
 ///
-/// Long enough for a tool that only looks at something, whose call and result are
-/// two commits, and far shorter than a model takes to answer.
-pub(super) const SHARED_CONFIRMATION: Duration = Duration::from_millis(5);
+/// A flush that is running holds up the next commit. So it lets a tool pass that
+/// only looks at something, which takes milliseconds between the commit of its call
+/// and that of its result, and runs beside one that takes longer, or else the next
+/// commit that has to be durable would pay for it. A model takes far longer to
+/// answer than all of this.
+pub(super) const SHARED_CONFIRMATION: Pause = Pause {
+    delay: Duration::from_millis(10),
+    limit: Duration::from_millis(30),
+    lapses: false,
+};
+
+/// What a confirmation does besides flushing the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Publishes {
+    /// The state of its session, which that of a newer commit replaces.
+    State,
+    /// Something of its own, so it runs even when a newer one follows.
+    Row,
+}
 
 /// The commits that were answered before the disk confirmed them.
 #[derive(Default)]
 struct Owed {
-    /// What makes each of them durable, oldest first.
-    confirms: Vec<Confirm>,
+    /// What makes them durable, oldest first. Every one flushes the whole log.
+    confirms: Vec<(Publishes, Confirm)>,
     /// Keeps a shutdown waiting for them.
     open: Option<SaveGuard>,
     /// Whether the last attempt failed. The next commit then tries again before
@@ -90,7 +106,7 @@ impl Owed {
         let mut owed = Self::of(owed);
         // A shutdown waits for this attempt, not for a disk that keeps failing.
         let _open = owed.open.take();
-        while let Some(confirm) = owed.confirms.first() {
+        while let Some((_, confirm)) = owed.confirms.first() {
             if let Err(error) = confirm(writer) {
                 owed.failed = true;
                 return Err(error.context("an earlier commit of this session is not durable"));
@@ -99,6 +115,14 @@ impl Owed {
         }
         owed.failed = false;
         Ok(())
+    }
+
+    /// Take out the confirmation a newer commit's stands for. Every commit does,
+    /// so it is the last one or there is none.
+    fn take_replaced(owed: &Mutex<Self>) -> Option<(Publishes, Confirm)> {
+        Self::of(owed)
+            .confirms
+            .pop_if(|(publishes, _)| *publishes == Publishes::State)
     }
 
     /// Try again what failed, so that no commit is answered on top of it.
@@ -118,6 +142,8 @@ pub(super) struct Writer {
     owed: Arc<Mutex<Owed>>,
     /// Whether any commit was answered ahead of its confirmation.
     went_ahead: AtomicBool,
+    /// Whether the session was found without a migration receipt.
+    pub(super) has_no_receipt: AtomicBool,
     operation: Mutex<Operation>,
     #[cfg(any(test, feature = "test-support"))]
     preparation_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -329,6 +355,7 @@ impl Writer {
             worker: Some(worker),
             owed: Arc::default(),
             went_ahead: AtomicBool::new(false),
+            has_no_receipt: AtomicBool::new(false),
             operation: Mutex::new(Operation {
                 incarnation: store::EventId::new_v4(),
                 generation: 0,
@@ -394,8 +421,9 @@ impl Writer {
 
     /// Run `append` and answer it once `confirm` made it durable.
     ///
-    /// Commits that were answered ahead share its flush: they are confirmed after
-    /// `append` and before `confirm`, which may name what they wrote.
+    /// Commits that were answered ahead share its flush. Its state replaces
+    /// theirs; what else they publish comes after `append` and before `confirm`,
+    /// which may name it.
     pub(super) fn commit<T: Send + 'static>(
         &self,
         append: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
@@ -406,8 +434,14 @@ impl Writer {
             Owed::settle_failed(&owed, writer)?;
             let value = writer.batched(|writer| {
                 let value = append(writer)?;
-                Owed::settle(&owed, writer)?;
-                confirm(writer)?;
+                let replaced = Owed::take_replaced(&owed);
+                if let Err(error) = Owed::settle(&owed, writer).and_then(|()| confirm(writer)) {
+                    // Nothing stands for it now, so it is owed again.
+                    let mut owed = Owed::of(&owed);
+                    owed.failed |= replaced.is_some();
+                    owed.confirms.extend(replaced);
+                    return Err(error);
+                }
                 anyhow::Ok(value)
             })?;
             Ok(Committed {
@@ -419,7 +453,7 @@ impl Writer {
 
     /// Run `append` and answer it before `confirm` makes it durable.
     ///
-    /// `confirm` follows within `shared`, or with the next job that has to be
+    /// `confirm` follows after `shared`, or with the next job that has to be
     /// durable if that comes first, and covers every commit answered until then.
     /// When it fails, the next commit tries it again first and fails with its
     /// error if it fails once more, so no commit is answered on top of one the
@@ -427,31 +461,30 @@ impl Writer {
     pub(super) fn commit_ahead<T: Send + 'static>(
         &self,
         append: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
-        confirm: Confirm,
-        shared: Duration,
+        (publishes, confirm): (Publishes, Confirm),
+        shared: Pause,
     ) -> Result<Committed<T>> {
         self.went_ahead.store(true, Ordering::Relaxed);
         let owed = Arc::clone(&self.owed);
         // A shutdown waits for the confirmation as it does for the answer.
         let open = SaveGuard::extend();
-        let committed = self.run(move |writer| {
+        let (committed, none_owed) = self.run(move |writer| {
             Owed::settle_failed(&owed, writer)?;
             let value = writer.batched_ahead(append)?;
+            // A commit that had to be durable may have confirmed the earlier ones.
+            let none_owed = Owed::of(&owed).confirms.is_empty();
+            drop(Owed::take_replaced(&owed));
             let mut owed = Owed::of(&owed);
-            owed.confirms.push(confirm);
+            owed.confirms.push((publishes, confirm));
             owed.open.get_or_insert(open);
-            Ok(Committed {
+            let committed = Committed {
                 value,
                 log: writer.log_identity(),
-            })
+            };
+            Ok((committed, none_owed))
         })?;
         let owed = Arc::clone(&self.owed);
-        let pause = Pause {
-            delay: shared,
-            limit: Duration::ZERO,
-            lapses: false,
-        };
-        self.leave(Later::Confirmation, pause, move |writer| {
+        self.leave((Later::Confirmation, none_owed), shared, move |writer| {
             if let Err(error) = Owed::settle(&owed, writer) {
                 crate::logging::warn(&format!("{error:#}; the session's next commit tries again"));
             }
@@ -494,7 +527,7 @@ impl Writer {
         job: impl FnOnce(&mut store::BlockingWriter) + Send + 'static,
     ) -> Result<()> {
         let owed = Arc::clone(&self.owed);
-        self.leave(Later::Files(files), pause, move |writer| {
+        self.leave((Later::Files(files), false), pause, move |writer| {
             if let Err(error) = Owed::settle(&owed, writer) {
                 crate::logging::warn(&format!("{error:#}; the session's next commit tries again"));
             }
@@ -504,7 +537,7 @@ impl Writer {
 
     fn leave(
         &self,
-        work: Later,
+        (work, starts_anew): (Later, bool),
         pause: Pause,
         job: impl FnOnce(&mut store::BlockingWriter) + Send + 'static,
     ) -> Result<()> {
@@ -514,6 +547,7 @@ impl Writer {
                 session: self.session,
                 work,
                 pause,
+                starts_anew,
                 job: Box::new(job),
             }))
             .map_err(|_| anyhow!("session writer stopped"))
@@ -577,4 +611,4 @@ impl Drop for Writer {
 
 #[cfg(test)]
 #[path = "event_actor_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -1,4 +1,5 @@
-use super::{Session, event_actor::SHARED_CONFIRMATION, event_pool::Derived, event_store};
+use super::event_actor::{Publishes, SHARED_CONFIRMATION};
+use super::{Session, event_pool::Derived, event_store};
 use anyhow::{Context, Result};
 use horon_agent_session_store as store;
 use std::io::Read;
@@ -43,6 +44,12 @@ impl Session {
         let binding_stated = expected_row.is_some()
             || matches!(&self.event_state.local_binding, Some(published) if published.states_same(&runtime));
         let ahead = pace == Pace::Ahead && !explicit_head && external_source.is_none() && binding_stated;
+        // The row's version of the binding is known to this commit alone.
+        let publishes = if expected_row.is_some() {
+            Publishes::Row
+        } else {
+            Publishes::State
+        };
 
         let append = {
             let (paths, id) = (paths.clone(), id.clone());
@@ -70,7 +77,7 @@ impl Session {
                     Some(log)
                         if u64::try_from(prefix_len)? == log.digest.bytes()
                             && expected_prefix.as_deref() == Some(log.digest.hex().as_str())
-                            && log.is_current(&paths, &id)? =>
+                            && log.is_of(writer.look_at_log()?.as_ref()) =>
                     {
                         Some(log.digest)
                     }
@@ -129,7 +136,7 @@ impl Session {
             }
         };
         let committed = if ahead {
-            writer.commit_ahead(append, Box::new(confirm), SHARED_CONFIRMATION)?
+            writer.commit_ahead(append, (publishes, Box::new(confirm)), SHARED_CONFIRMATION)?
         } else {
             writer.commit(append, Box::new(confirm))?
         };

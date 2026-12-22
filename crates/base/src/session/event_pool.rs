@@ -24,8 +24,8 @@
 //! aside for it, several times what the session it last served holds.
 //!
 //! A commit that may be answered before the disk has it leaves its confirmation
-//! as a deferred job too, a few milliseconds away, so the commits of one step
-//! share one flush.
+//! as a deferred job too, some milliseconds away, so the commits of one step
+//! share one flush and none of them waits for it.
 //!
 //! Derived files are not part of a commit. A commit leaves them as a deferred
 //! job, and the worker runs it once no commit is waiting, so a turn never waits
@@ -106,6 +106,9 @@ pub(super) struct Deferred {
     pub session: u64,
     pub work: Later,
     pub pause: Pause,
+    /// Whether an older job for the same work has nothing left to do, so that
+    /// the limit counts from this one.
+    pub starts_anew: bool,
     pub job: Job,
 }
 
@@ -243,6 +246,10 @@ pub(super) fn settle() {
     if on_worker_thread() {
         return;
     }
+    #[cfg(test)]
+    let _tests = super::event_actor::tests::UNSETTLED
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
     let (done, settled) = mpsc::channel();
     for worker in POOL.iter().filter_map(OnceLock::get) {
         // A thread ends only when no job is left, so a worker without one has none.
@@ -315,13 +322,19 @@ impl DeferredJobs {
             .0
             .iter_mut()
             .find(|waiting| waiting.deferred.session == session && waiting.deferred.work == work);
+        let mut latest = at + deferred.pause.limit;
         if let Some(waiting) = older {
-            // `latest` stays, so newer jobs cannot postpone the work forever.
-            waiting.at = at.min(waiting.latest);
-            waiting.deferred = deferred;
+            if !deferred.starts_anew {
+                // Newer jobs cannot postpone the work forever.
+                latest = waiting.latest;
+            }
+            *waiting = Waiting {
+                deferred,
+                at: at.min(latest),
+                latest,
+            };
             return;
         }
-        let latest = at + deferred.pause.limit;
         self.0.push(Waiting { deferred, at, latest });
     }
 

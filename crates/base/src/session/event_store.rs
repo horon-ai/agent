@@ -267,9 +267,14 @@ impl LogView {
         })
     }
 
+    /// Whether `file` is what this view digested.
+    pub(super) fn is_of(&self, file: Option<&store::LogIdentity>) -> bool {
+        !self.stamp.is_empty() && file.is_some_and(|log| log.stamp == self.stamp)
+    }
+
     /// Whether the log is still the file this view digested.
     pub(super) fn is_current(&self, paths: &store::SessionPaths, id: &store::SessionId) -> Result<bool> {
-        Ok(!self.stamp.is_empty() && store::LogIdentity::read(paths, id)?.is_some_and(|log| log.stamp == self.stamp))
+        Ok(self.is_of(store::LogIdentity::read(paths, id)?.as_ref()))
     }
 }
 
