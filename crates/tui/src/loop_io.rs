@@ -64,6 +64,11 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
         let previously_changed = changed;
         changed = Redraw::Immediate;
         match delivery {
+            Incoming::Connected(connection) => app.connected(*connection),
+            Incoming::ConnectFailed(message) => {
+                app.connect_failed(message);
+                break;
+            }
             Incoming::PromptAccepted { session_id, text } => {
                 if let Some(plugin) = &app.herdr {
                     plugin.prompt(&session_id, text);
