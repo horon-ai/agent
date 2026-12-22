@@ -1,6 +1,6 @@
 use super::read_state::EditEvidence;
 use super::{Tool, ToolContext, ToolOutput};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -392,7 +392,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let applied = &applied[0];
         let diff = generate_diff(&edit.old_string, &edit.new_string, applied.start_line);
         let end_line = applied.start_line + edit.new_string.lines().count().saturating_sub(1);
-        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+        super::edit_diagnostics::publish(FileTouch {
             session_id: ctx.session_id.clone(),
             path: path.to_path_buf(),
             op: FileOp::Edit,
@@ -405,7 +405,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
                 if applied.occurrences == 1 { "" } else { "s" }
             )),
             detail: super::file_diff::touch_preview(&diff),
-        }));
+        });
         let context = extract_context(&new_content, applied.start_line, end_line, 3);
         let note = applied.note.clone().unwrap_or_default();
         format!(
@@ -415,7 +415,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
     } else {
         let diff = generate_diff_summary(&content, &new_content);
         let replaced: usize = applied.iter().map(|edit| edit.occurrences).sum();
-        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+        super::edit_diagnostics::publish(FileTouch {
             session_id: ctx.session_id.clone(),
             path: path.to_path_buf(),
             op: FileOp::Edit,
@@ -426,7 +426,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
                 if replaced == 1 { "" } else { "s" }
             )),
             detail: super::file_diff::touch_preview(&diff),
-        }));
+        });
         let mut body = format!("Edited {}: applied {} edits\n", params.file_path, edits.len());
         for (index, edit) in applied.iter().enumerate() {
             body.push_str(&format!(

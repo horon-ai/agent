@@ -554,23 +554,17 @@ pub enum BashPtyMode {
     Always,
 }
 
-impl BashPtyMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Off => "off",
-            Self::Always => "always",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "auto" => Some(Self::Auto),
-            "off" => Some(Self::Off),
-            "always" => Some(Self::Always),
-            _ => None,
-        }
-    }
+/// Which language servers check a file the model has just changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EditDiagnostics {
+    /// None; changed files are not checked.
+    Off,
+    /// The ones that are running because the `lsp` tool was used (default).
+    #[default]
+    Running,
+    /// Every installed one, started by the first change it can check.
+    Start,
 }
 
 /// Tool profile applied by a headless launch that selects no profile.
@@ -849,6 +843,9 @@ pub struct ToolConfig {
     /// `lsp`: expose the tool that asks the project's language server. On by
     /// default; a server starts on the first call and ends after an idle window.
     pub lsp: bool,
+    /// Which language servers check a changed file: `running` (default),
+    /// `start` or `off`. The change does not wait; new errors follow later.
+    pub edit_diagnostics: EditDiagnostics,
     /// `debug`: run a program under a debugger that is installed. On by default.
     pub debug: bool,
     /// Managed skills: let `manage_skill create`/`update` write skill files into
@@ -972,6 +969,7 @@ impl Default for ToolConfig {
             edit_fuzzy: false,
             enforce_seen_line_guard: false,
             lsp: true,
+            edit_diagnostics: EditDiagnostics::Running,
             debug: true,
             managed_skills: true,
             context_notes: true,

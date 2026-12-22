@@ -277,6 +277,7 @@ Boundaries, each with the gate that enforces it:
 |`[tools] ast_tools`, `lsp`, `debug`, `context_notes`, `managed_skills`, `codemode`|`true`|`false` removes the tool|
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
+|`[tools] edit_diagnostics`|`running`|`start`, `off`|
 |`[browser] enabled`, `path`|`true`, empty|`false` removes the `browser` tool; `path` names a program of the Chromium family instead of the one it finds; `HORON_AGENT_BROWSER` overrides `path` for one process|
 |`[sandbox] enabled`, `network`, `writable`|`false`, `true`, `[]`|`enabled = true` confines `bash`, `monitor`, `eval`, `debug` and the file tools to the workspace; `HORON_AGENT_SANDBOX` overrides it for one process|
 |`[tools] irc`, `checkpoint`|`true`|`false` removes the tool; `HORON_AGENT_IRC` overrides `irc` for one process|

@@ -9,6 +9,7 @@ mod degradation_event;
 #[cfg(test)]
 #[path = "agent/durable_input_tests.rs"]
 mod durable_input_tests;
+mod edit_errors;
 mod effort_keywords;
 mod environment;
 mod failover_budget;
