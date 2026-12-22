@@ -69,6 +69,24 @@ async fn test_stdin_forwarding_single_line() {
     );
 }
 
+/// The status a background task ends with. The deadline is far beyond what the
+/// commands here need: how soon an end is seen depends on the machine's load
+/// (#593), and a task that never ends still fails.
+async fn finished(task_id: &str) -> crate::background::TaskStatusFile {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let status = crate::background::global()
+            .status(task_id)
+            .await
+            .expect("status should exist");
+        if status.status != BackgroundTaskStatus::Running {
+            return status;
+        }
+        assert!(std::time::Instant::now() < deadline, "the task never ended");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 #[tokio::test]
 async fn test_foreground_timeout_promotes_and_command_keeps_running() {
     let tool = BashTool::new();
@@ -102,18 +120,8 @@ async fn test_foreground_timeout_promotes_and_command_keeps_running() {
         "output artifact should exist immediately after promotion"
     );
 
-    // Wait for the promoted command to finish on its own.
-    let mut final_status = None;
-    for _ in 0..40 {
-        if let Some(status) = crate::background::global().status(&task_id).await
-            && status.status != BackgroundTaskStatus::Running
-        {
-            final_status = Some(status);
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    let status = final_status.expect("promoted background task should finish");
+    // The promoted command finishes on its own.
+    let status = finished(&task_id).await;
     assert_eq!(status.status, BackgroundTaskStatus::Completed);
 
     let output = crate::background::global()
@@ -158,12 +166,7 @@ async fn test_reload_persistable_bash_continues_in_background() {
     let status_file =
         std::path::PathBuf::from(metadata["status_file"].as_str().expect("status_file should be present"));
 
-    tokio::time::sleep(std::time::Duration::from_millis(1400)).await;
-
-    let status = crate::background::global()
-        .status(&task_id)
-        .await
-        .expect("status should exist");
+    let status = finished(&task_id).await;
     assert_eq!(status.status, BackgroundTaskStatus::Completed);
     let output = crate::background::global()
         .output(&task_id)
@@ -200,27 +203,8 @@ async fn test_background_command_respects_timeout() {
         .expect("task id should be present")
         .to_string();
 
-    let mut final_status = None;
-    // Wall-clock deadline rather than a fixed iteration count. The command's own
-    // timeout is 100ms, but the *observation* of the resulting Failed status
-    // depends on scheduler latency, and a 50 x 50ms budget starved when the full
-    // suite runs in parallel on a loaded machine (issue #593). A generous
-    // deadline keeps the assertion strict while removing the timing race: a real
-    // regression still fails, it just is not reported as a flake.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while std::time::Instant::now() < deadline {
-        let status = crate::background::global()
-            .status(&task_id)
-            .await
-            .expect("status should exist");
-        if status.status == BackgroundTaskStatus::Failed {
-            final_status = Some(status);
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-
-    let status = final_status.expect("background task should fail after timeout");
+    let status = finished(&task_id).await;
+    assert_eq!(status.status, BackgroundTaskStatus::Failed);
     assert_eq!(status.exit_code, Some(124));
     assert!(
         status.error.as_deref().unwrap_or_default().contains("timed out"),
