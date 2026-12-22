@@ -4,13 +4,16 @@
 //! agent lock, so these commands read registries the turn never locks:
 //! `observations` reads the notes registry, and `resources` reads the
 //! registry of processes the session's tools started
-//! ([`crate::session_processes`]).
+//! ([`crate::session_processes`]). A loop is stopped while its turn runs.
 
 use anyhow::{Result, bail};
 use horon_agent_harness_api::{RuntimeCommand, SessionResources, ToolProcessUsage};
 use serde_json::Value;
 
 use crate::session_processes::{self, ResourceSnapshot};
+
+#[path = "loop_command.rs"]
+pub(super) mod loop_command;
 
 /// The answer to `command` when it is one a session gives without its agent,
 /// or `None` for every other command.
@@ -26,6 +29,7 @@ pub(super) async fn lock_free(
         RuntimeCommand::Language => Some(crate::i18n::command_language(session_id, args)),
         RuntimeCommand::Timezone => Some(crate::timezone::execute_command(session_id, args)),
         RuntimeCommand::Persona => Some(crate::persona_session::command(session_id, args)),
+        RuntimeCommand::Loop => Some(loop_command::command(session_id, args)),
         _ => None,
     }
 }

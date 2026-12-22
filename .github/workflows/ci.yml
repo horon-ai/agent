@@ -1656,6 +1656,10 @@ jobs:
             -- server::session_resources::tests::
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 6 \
+            -- server::session_resources::loop_command::tests:: --test-threads=1
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 1 \
             -- agent::provider::model_preset::tests::
 

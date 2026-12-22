@@ -125,6 +125,7 @@ RuntimeCommand: TypeAlias = Literal[
     "timezone",
     "subagents",
     "persona",
+    "loop",
 ]
 
 PackageCommandKind: TypeAlias = Literal["template", "executable"]

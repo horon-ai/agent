@@ -416,6 +416,11 @@ pub fn lookup_harness(lang: Language, name: &str) -> Option<&'static str> {
         (L::Jp, "persona") => "エージェントのペルソナ（名前と口調）を表示・切替・編集します",
         (L::Zh, "persona") => "查看、切换或编辑代理的人设（名字与语气）",
         (L::Es, "persona") => "muestra, cambia o edita la persona del agente: su nombre y su voz",
+        (L::En, "loop") => "repeat a prompt: /loop [10m] [x5] <prompt>; /loop lists, /loop stop ends it",
+        (L::Ko, "loop") => "지시를 되풀이합니다: /loop [10m] [x5] <지시>, /loop는 목록, /loop stop은 중지",
+        (L::Jp, "loop") => "指示を繰り返します: /loop [10m] [x5] <指示>、/loop で一覧、/loop stop で停止",
+        (L::Zh, "loop") => "重复执行指令：/loop [10m] [x5] <指令>，/loop 列出，/loop stop 停止",
+        (L::Es, "loop") => "repite una instrucción: /loop [10m] [x5] <texto>; /loop las lista, /loop stop las detiene",
 
         (L::En, "plan") => "enter or leave plan mode",
         (L::Ko, "plan") => "읽기 전용 계획(plan) 모드로 들어가거나 나갑니다",

@@ -220,7 +220,7 @@ impl Client {
         Ok(id)
     }
 
-    pub async fn notify_session(&mut self, session_id: &str, message: &str) -> Result<u64> {
+    pub async fn notify_session(&mut self, session_id: &str, message: &str, only_if_idle: bool) -> Result<u64> {
         let id = self.next_id;
         self.next_id += 1;
 
@@ -228,6 +228,7 @@ impl Client {
             id,
             session_id: session_id.to_string(),
             message: message.to_string(),
+            only_if_idle,
         };
         let json = serde_json::to_string(&request)? + "\n";
         self.writer.write_all(json.as_bytes()).await?;
