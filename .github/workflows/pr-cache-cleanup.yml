@@ -1,0 +1,30 @@
+name: Pull Request Cache Cleanup
+
+env:
+  HORON_AGENT_CI: "1"
+
+# Only the pull request that saved a cache can restore it. Once it is closed its
+# entries are dead weight, and they push the ones `main` and `dev` share out of
+# the repository's 10 GB.
+#
+# pull_request_target gives the token its write access on pull requests from
+# forks and Dependabot too. The job never checks out or runs their code.
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    name: Delete the closed pull request's caches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Delete caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: gh cache delete --all --ref "$REF" --succeed-on-no-caches

@@ -164,7 +164,7 @@ if [ "${HORON_AGENT_SKIP_SERVER_RELOAD:-}" != "1" ]; then
   "$install_dir/horon-agent" server reload --when-disconnected </dev/null 2>/dev/null || true
 fi
 
-if ! echo "$PATH" | tr ':' '\n' | grep -qx "$install_dir"; then
+if ! echo "$PATH" | tr ':' '\n' | grep -x "$install_dir" >/dev/null; then
   echo ""
   echo "Tip: add $install_dir to PATH if needed."
 fi
