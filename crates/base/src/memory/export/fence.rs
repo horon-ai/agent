@@ -33,6 +33,7 @@
 
 use super::{VolumeLayout, now_rfc3339, write_private_file};
 use anyhow::{Context, Result, anyhow};
+use horon_agent_platform::SyncMode;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -217,11 +218,7 @@ fn checkpoint_store(store_root: &Path) -> Result<u64> {
 fn sync_index(store_root: &Path) -> Result<()> {
     let index_path = store_root.join(crate::memory::store::INDEX_FILE_NAME);
     if index_path.exists() {
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .open(&index_path)
-            .with_context(|| format!("cannot reopen the index {}", index_path.display()))?;
-        file.sync_all()
+        horon_agent_platform::sync_file_at(&index_path, SyncMode::Full)
             .with_context(|| format!("cannot flush the index {}", index_path.display()))?;
     }
     Ok(())
@@ -232,12 +229,7 @@ fn sync_page_files(wiki_root: &Path) -> Result<usize> {
     let files = crate::memory::store::scan_wiki(wiki_root)?;
     let mut flushed = 0;
     for file in files {
-        let handle = std::fs::OpenOptions::new()
-            .read(true)
-            .open(&file.absolute)
-            .with_context(|| format!("cannot reopen the page file {}", file.relative))?;
-        handle
-            .sync_all()
+        horon_agent_platform::sync_file_at(&file.absolute, SyncMode::Full)
             .with_context(|| format!("cannot flush the page file {}", file.relative))?;
         flushed += 1;
     }
