@@ -68,7 +68,7 @@ async fn end_of_run_crash_states_load_the_higher_version() {
         .expect("the journal opens");
         store
             .append_run_stopped(
-                "run-1",
+                &Agent::mint_run_id(),
                 StopCause::Completed,
                 None,
                 Some(Binding::new(closed_rev, SessionStatus::Closed)),
