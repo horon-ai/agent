@@ -2,6 +2,7 @@
 use crate::cache_io::Stamp;
 use crate::index::Index;
 use crate::*;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -207,7 +208,7 @@ impl BlockingWriter {
         };
         if self.state.context_selected != selected.is_some()
             || selected.is_some_and(|head| *head != context.head)
-            || self.state.index.rows.last().is_none_or(|row| row.id != context.head)
+            || self.state.index.last().is_none_or(|row| !row.is(&context.head))
         {
             return Ok(false);
         }
@@ -306,8 +307,8 @@ impl BlockingWriter {
             return Ok(false);
         }
         let value = match sealed.blob() {
-            Some(bytes) => event.hydrate_from_blob(bytes)?.payload,
-            None => event.payload_value()?.clone(),
+            Some(bytes) => Cow::Owned(event.hydrate_from_blob(bytes)?.payload),
+            None => Cow::Borrowed(event.payload_value()?),
         };
         match crate::projection_payload::Payload::parse(event, &value)? {
             crate::projection_payload::Payload::Appended(payload) => {
@@ -403,7 +404,7 @@ impl WriterState {
     pub fn check_event(&self, source: (&SessionPaths, &SessionId), event: &EventEnvelope) -> Result<bool, StoreError> {
         let existing = self.index.find(&event.event_id);
         if let Some(old) = existing {
-            if old.hash != event.content_hash {
+            if !old.has_hash(&event.content_hash) {
                 return Err(StoreError::hash_conflict(
                     "same event id has different content",
                     Vec::new(),

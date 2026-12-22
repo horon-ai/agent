@@ -122,7 +122,7 @@ frame a real `shift+up` draws, so a change to how the newest item or the block u
 
 ### What sessions share
 
-An open session costs its own transcript and state. What is the same for all of them is held once.
+An open session costs its own transcript and state. Its writer adds an index row of 96 bytes per stored event, which keeps identities and hashes as values (`crates/session-store/src/index.rs`), and at most 16 KB of the newest messages, as the text its checkpoint carries. What is the same for all sessions is held once.
 
 - **Provider connection.** Every session of a profile is a fork of one runtime per profile (`profile_runtime` in `crates/base/src/provider/external.rs`). The forks share the endpoint, the credential, what the endpoint rejected before, the models it listed and the tool catalog below; the selected model, effort and service tier are the session's own. An edited profile or a replaced credential builds a new runtime for the sessions that start after it.
 - **Tool catalog.** The converted catalog of a profile is kept beside the profile as the text a request contains (`crates/provider-openai/src/chat/wire_tools.rs`). Sessions that build the same one at the same time all take the copy that was finished first.

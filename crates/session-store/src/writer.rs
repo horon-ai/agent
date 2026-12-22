@@ -275,7 +275,7 @@ impl BlockingWriter {
                 .state
                 .index
                 .find(&event.event_id)
-                .is_some_and(|row| row.hash == event.content_hash);
+                .is_some_and(|row| row.has_hash(&event.content_hash));
             if !committed {
                 return Err(StoreError::busy("retry the reserved event before submitting another"));
             }

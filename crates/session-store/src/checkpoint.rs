@@ -360,9 +360,8 @@ impl SessionCache {
             crate::catalog_row::CatalogEntry::new(context, Stamp::read(&self.paths.events_log(&context.session_id)?)?);
         publish_derived(disk, &dir.join("summary.json"), &encode(&summary)?, &self.probe)?;
         let anchor_hash = index
-            .rows
             .last()
-            .map(|r| r.hash.clone())
+            .map(crate::index::Location::hash)
             .ok_or_else(|| StoreError::unknown_session("empty log"))?;
         let checkpoint = Checkpoint {
             version: 2,
