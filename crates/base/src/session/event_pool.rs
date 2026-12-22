@@ -63,8 +63,8 @@ pub(super) const WORKER_IDLE: Duration = Duration::from_millis(100);
 
 /// How long waiting commits may hold back a deferred job.
 ///
-/// A session whose files are due is reported busy to a reader in another
-/// process, so a worker that never runs out of commits still publishes.
+/// Without its files a session is read from its whole log, so a worker that
+/// never runs out of commits still publishes.
 const DEFERRED_LIMIT: Duration = Duration::from_secs(1);
 
 /// Which derived files a deferred job writes. A newer job for the same files
@@ -224,7 +224,7 @@ pub(super) fn worker(key: &Key) -> &'static Worker {
 /// Wait until the derived files of every commit answered so far are written.
 ///
 /// A reader in this process that lists sessions right after a commit calls it
-/// first, because a session whose files are still due is reported busy.
+/// first, so that it reads the files instead of every log behind them.
 pub(super) fn settle() {
     if on_worker_thread() {
         return;

@@ -24,6 +24,53 @@ fn session_dir(session: &Session) -> Result<std::path::PathBuf> {
         .context("session directory missing")
 }
 
+/// Another process owns the session, has committed, and has yet to write the
+/// caches or is in the middle of its next record.
+#[test]
+fn a_session_another_process_writes_is_read_from_its_originals() -> Result<()> {
+    use std::io::Write as _;
+    let _lock = tests::lock_env();
+    let (_home_dir, home_path) = cases::canonical_tempdir("horon-agent-owned-elsewhere-")?;
+    let _home = tests::EnvVarGuard::set("HORON_HOME", &home_path);
+    let mut session = Session::create_with_id("owned_elsewhere".into(), None, None);
+    session.working_dir = Some(home_path.display().to_string());
+    session.add_message(Role::User, text("first prompt"));
+    session.save()?;
+    let (directory, log) = (session_dir(&session)?, session.event_log_path()?);
+    drop(session);
+
+    // The lock is taken past this process's registry, as another process does.
+    let owner = store::BlockingWriter::lock_for_exchange(
+        crate::session::event_store::paths()?,
+        store::SessionId::parse("owned_elsewhere")?,
+        (Box::new(|_| Ok(())), store::ReadProbe::default()),
+    )?;
+    std::fs::remove_file(directory.join("checkpoint.json"))?;
+    let read = || -> Result<Session> {
+        let loaded = Session::load("owned_elsewhere")?;
+        assert_eq!(loaded.messages.len(), 1);
+        assert_eq!(loaded.messages[0].content_preview(), "first prompt");
+        let directory = Session::lightweight_working_directory("owned_elsewhere")?;
+        assert_eq!(directory, Some(home_path.display().to_string()));
+        Ok(loaded)
+    };
+    read().context("caches not written yet")?;
+
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&log)?
+        .write_all(b"{\"schema_version\":")?;
+    let written = std::fs::read(&log)?;
+    let mut loaded = read().context("in the middle of a record")?;
+
+    // What was read is not a licence to write.
+    loaded.add_message(Role::User, text("not mine"));
+    assert!(loaded.save().is_err());
+    assert_eq!(std::fs::read(&log)?, written);
+    drop(owner);
+    Ok(())
+}
+
 #[test]
 fn local_head_and_runtime_survive_reopen() -> Result<()> {
     let _lock = tests::lock_env();
