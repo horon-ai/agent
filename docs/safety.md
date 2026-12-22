@@ -7,7 +7,7 @@
 | Mode | Asks before |
 | --- | --- |
 | `yolo` (default), `off` | Nothing ordinary; the independent guards below still apply |
-| `write` | Running a process (including `eval`), accessing the network, or writing or appending to a named file. A write effect alone with no path, such as `todo`, does not prompt. |
+| `write` | Running a process (including `eval` and `debug`), accessing the network, or writing or appending to a named file. A write effect alone with no path, such as `todo`, does not prompt. |
 | `all` | Every call that is not read-only |
 
 In the terminal client a parked call shows a prompt: `y` once, `a` always (for calls like it), `n` deny. `[tools] bash_patterns` rules are checked before the mode; the first match wins. Scoped workspace-tool, file and folder approval grants persist for `[tools] approval_grant_ttl_days` (default `7`) and can be managed with `horon approvals grants list` and `horon approvals grants revoke`. `[tools] restricted_paths` and `[tools] dual_confirm_classes` add explicit protected paths and dual-confirmation classes. An unattended session that stops for approval is answered with `horon approvals resolve` ([sessions.md](sessions.md)).
@@ -35,7 +35,7 @@ When a guard refuses, change the plan (a narrower path, a different command), do
 
 | Case | What happens |
 | --- | --- |
-| `bash`, `monitor` or `eval` writes in the working directory, an `--add-dir` folder, a temporary folder, the repository's `.git` or a `[sandbox] writable` folder | Works as usual |
+| `bash`, `monitor`, `eval` or `debug` writes in the working directory, an `--add-dir` folder, a temporary folder, the repository's `.git` or a `[sandbox] writable` folder | Works as usual |
 | They write, delete or rename anywhere else | The system refuses it (`Operation not permitted`, `Permission denied`), also for programs the command starts; the result ends with a `[sandbox: …]` line |
 | `[sandbox] network = false` | They cannot open network connections, localhost included on Linux and macOS; `webfetch` and `web_search` still work |
 | `write`, `edit` and the other file tools name a path outside those folders | Refused (`workspace boundary`) |

@@ -139,7 +139,7 @@ image = "my-image-model"
 | --- | --- | --- |
 | Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`) | `core` | `full`, `acp`, `minimal`/`lite`, `none` |
 | `[acp] profile` | `standard` | `extended`, `full` |
-| `[tools] redo`, `ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`, `checkpoint`, `eval`, `generate_image` | `true` (`eval` needs Python 3.10+ on `PATH`; `generate_image` registers only when `roles.image` is set) | `false` removes the tool |
+| `[tools] redo`, `ast_tools`, `lsp`, `debug`, `context_notes`, `managed_skills`, `codemode`, `checkpoint`, `eval`, `generate_image` | `true` (`eval` needs Python 3.10+ on `PATH`; `generate_image` registers only when `roles.image` is set) | `false` removes the tool |
 | `[tools] edit_mode` | `hashline` | `replace`; `HORON_AGENT_EDIT_MODE` overrides it for one process |
 | `[tools] ask_policy` | `recommended` | `error` |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
@@ -161,6 +161,7 @@ image = "my-image-model"
 | `[prewalk] enabled` | `false` | `true`, which then requires `into` |
 | `[storage] sync` | `full` | `fast` |
 | `[features] pricing_refresh` | `false` | `true` |
+| `[features] otel` | `false` | `true` sends OpenTelemetry traces; `HORON_AGENT_OTEL` ([reference](/reference/safety/security#opentelemetry-traces)) |
 | `[server] idle_hibernation_secs` | `1800` | `0` disables the sweep; `HORON_AGENT_IDLE_HIBERNATION_SECS` |
 | `[hosting] allow_shared_children`, `allowed_mcp_servers` | per hosting mode / unset (all reachable) | `false` or exact server name list narrows policy only (`[hosting] mode` is ignored with a warning) |
 | `[harness_api] bind`, `insecure_behind_proxy` | unset (local socket only) / `false` | `IP:PORT` and `true` (only behind a TLS-terminating proxy with issued credentials) |

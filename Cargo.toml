@@ -24,6 +24,7 @@ members = [
     "crates/import-core",
     "crates/pdf",
     "crates/lsp",
+    "crates/dap",
     "crates/logging",
     "crates/background-types",
     "crates/batch-types",

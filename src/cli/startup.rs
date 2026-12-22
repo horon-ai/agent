@@ -47,7 +47,11 @@ pub fn run_standalone() -> Result<()> {
         .enable_all()
         .thread_keep_alive(BLOCKING_THREAD_IDLE)
         .build()?;
-    let result = runtime.block_on(run_with_args(args, true));
+    let result = runtime.block_on(async {
+        let result = run_with_args(args, true).await;
+        crate::otel::flush().await;
+        result
+    });
     let exit_code = result.as_ref().err().and_then(|error| {
         if error.is::<super::commands::RunDeadlineExceeded>() {
             Some(124)

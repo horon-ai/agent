@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What the shells, monitors and Python kernels a model asks for may change and
+/// What the shells, monitors, kernels and debuggers a model starts may change and
 /// reach. The operating system enforces it for the process and its children.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
