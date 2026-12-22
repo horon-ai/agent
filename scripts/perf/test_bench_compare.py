@@ -4,7 +4,7 @@
 The expensive parts (spawning agents) are exercised by the smoke run, not here;
 these tests pin only the arithmetic and report shapes that silently rot:
 
-- "each additional session" is a least-squares slope, and it degrades to None
+- "each additional session" is a slope, and it degrades to None
   rather than inventing a number when only one session count was measured;
 - ratios treat horon as 1.0x and never divide by zero;
 - the JSON envelope always carries suite/schema/host/started_at/results/skipped;
@@ -56,6 +56,11 @@ class StatsTests(unittest.TestCase):
         # 40 MB at 1 session, 50 MB at 2, 60 MB at 3 -> exactly 10 MB/session.
         slope = bc.linear_slope([1, 2, 3], [40e6, 50e6, 60e6])
         self.assertAlmostEqual(slope, 10e6, delta=1)
+
+    def test_one_stray_point_does_not_decide_the_slope(self) -> None:
+        # OpenCode in run 51025922433: its garbage collector had not run at 5.
+        slope = bc.linear_slope([1, 5, 10, 40], [243.1e6, 445.7e6, 255.4e6, 267.9e6])
+        self.assertAlmostEqual(slope, 0.42e6, delta=0.01e6)
 
 
 class RatioTests(unittest.TestCase):

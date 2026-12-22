@@ -20,7 +20,7 @@ Measured:
                     sessions x K turns, the number of live processes in those
                     trees at the same samples, plus the server's own thread and
                     descriptor counts after the turns; "first session" and
-                    "each additional session" (least-squares slope)
+                    "each additional session" (median slope)
   skill             one headless prompt that loads and uses the fixture skill
                     (``fixtures/bench_skill``), with the route each agent takes
                     and whether the fixture sentinel came back
@@ -2609,7 +2609,7 @@ def plan_first_session(points: list[dict], key: str) -> float | None:
 
 
 def slope_series(points: list[dict], key: str) -> float | None:
-    """Least-squares slope over clean points only.
+    """Slope over clean points only.
 
     A point whose turns timed out still records *some* RSS, but mixing that with
     a healthy point produces a meaningless "each additional session" figure,
@@ -3328,7 +3328,7 @@ def render_markdown(
         )
         lines.append(
             f"**Session memory** (idle after {turns} turn(s) per session; sizes are process-tree sums, "
-            f"RSS; PSS also recorded on Linux). \"Each additional\" is the least-squares slope across the "
+            f"RSS; PSS also recorded on Linux). \"Each additional\" is the median slope across the "
             f"measured session counts; 0 B means growth stayed below RSS sampling noise. Threads and "
             f"open files (handles on Windows) are what the system counts after the turns.{process_note}"
         )
