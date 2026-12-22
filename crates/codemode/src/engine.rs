@@ -2,7 +2,10 @@
 //! rquickjs-sys has no prebuilt bindings.
 
 use super::{Host, Limits, RunOutput, ToolInfo};
-use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, Function, Promise, Value as JsValue, prelude::Async};
+use rquickjs::{
+    AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Function, JobError, Promise, Value as JsValue,
+    prelude::Async,
+};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -219,7 +222,10 @@ async fn run_on_thread(code: String, shared: Arc<Shared>, started: Instant) -> R
     });
 
     let result = tokio::select! {
-        result = script => result,
+        result = script => match result {
+            Ok(result) => result,
+            Err(failed) => Err(ctx.with(|ctx| failed_job(&ctx, &failed)).await),
+        },
         _ = tokio::time::sleep(timeout) => Err(format!("timed out after {}s", timeout.as_secs())),
         _ = cancelled => Err("cancelled".to_string()),
     };
@@ -233,6 +239,15 @@ async fn run_on_thread(code: String, shared: Arc<Shared>, started: Instant) -> R
     drop(ctx);
     drop(rt);
     result
+}
+
+/// What ended a script outside its promises: the interrupt at the time limit, or
+/// no memory left.
+fn failed_job(ctx: &rquickjs::Ctx<'_>, failed: &JobError) -> String {
+    match failed.into_value(ctx) {
+        Ok(exception) => format_js_error(&CaughtError::from_error(ctx, ctx.throw(exception)).to_string()),
+        Err(error) => error.to_string(),
+    }
 }
 
 fn format_js_error(raw: &str) -> String {
