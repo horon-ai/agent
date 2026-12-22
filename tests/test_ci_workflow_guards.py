@@ -339,7 +339,8 @@ class WorkflowGuardTests(unittest.TestCase):
 
     def test_macos_target_reuse_and_cached_tools(self):
         ci_text = (ROOT / '.github/workflows/ci.yml').read_text()
-        self.assertIn('scripts/ci/check_warnings.sh --target ${{ matrix.target }}', ci_text)
+        # The only thing that fails a build on an Apple- or Windows-only warning.
+        self.assertRegex(ci_text.split('\njobs:\n', 1)[0], r'(?m)^  CARGO_BUILD_WARNINGS: deny$')
         self.assertIn(
             'cargo test --locked --target ${{ matrix.target }} -p horon-package-example --test extension_layouts',
             ci_text,

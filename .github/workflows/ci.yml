@@ -2677,17 +2677,9 @@ jobs:
       # artifacts file: its binary is built by the compile step, and a second
       # `cargo test --test e2e` here would rebuild the selection set (#19).
 
-      # macOS only: the quality job already runs the same gate on Linux, and a
-      # second whole-workspace `cargo check` on the ubuntu matrix entry is a
-      # second full compile of a release build that is already on disk. macOS is
-      # the only place this gate sees Apple-specific warnings. Windows still has
-      # its own cfg-gated surface and is not yet warning-clean, so it stays
-      # out.
-      - name: Enforce warning budget (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          scripts/ci/check_warnings.sh --target ${{ matrix.target }}
+      # The warning budget runs in the quality job only. Here a warning already
+      # failed the build: CARGO_BUILD_WARNINGS=deny covers every workspace crate
+      # the steps above compiled, Apple-specific code included.
 
       - name: Install cargo-audit
         if: runner.os == 'Linux'
