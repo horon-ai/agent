@@ -398,11 +398,12 @@ jobs:
             # horon-agent toggle per update and reset the menu bar item's placement.
             # Re-sign ad-hoc with a stable identifier. The TUI is the
             # process the CLI execs, so it gets the same stable-identifier
-            # treatment under its own identifier.
+            # treatment under its own identifier. `grep -q` would leave at the
+            # match while codesign still writes, and pipefail fails the step then.
             codesign --force --sign - --identifier com.horon-agent.cli dist/${{ matrix.artifact }}
-            codesign -dv dist/${{ matrix.artifact }} 2>&1 | grep -qx 'Identifier=com.horon-agent.cli'
+            codesign -dv dist/${{ matrix.artifact }} 2>&1 | grep -x 'Identifier=com.horon-agent.cli' >/dev/null
             codesign --force --sign - --identifier com.horon-tui.cli dist/${{ matrix.tui_artifact }}
-            codesign -dv dist/${{ matrix.tui_artifact }} 2>&1 | grep -qx 'Identifier=com.horon-tui.cli'
+            codesign -dv dist/${{ matrix.tui_artifact }} 2>&1 | grep -x 'Identifier=com.horon-tui.cli' >/dev/null
           fi
           ( cd dist && cp ../LICENSE LICENSE && tar czf ${{ matrix.artifact }}.tar.gz ${{ matrix.artifact }} LICENSE )
           ( cd dist && tar czf ${{ matrix.tui_artifact }}.tar.gz ${{ matrix.tui_artifact }} LICENSE )
@@ -1083,7 +1084,7 @@ jobs:
             exit 1
           fi
           for archive in "${archives[@]}"; do
-            if ! tar tzf "$archive" | sed 's#^\./##' | grep -qx LICENSE; then
+            if ! tar tzf "$archive" | sed 's#^\./##' | grep -x LICENSE >/dev/null; then
               echo "Release archive has no top-level LICENSE: $archive" >&2
               exit 1
             fi

@@ -1424,7 +1424,7 @@ jobs:
         # the sandbox and the system's certificates.
         run: |
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-platform-linux --min-passed 19 --timeout 600
+            --package horon-agent-platform-linux --min-passed 20 --timeout 600
 
       - name: Run bash gate and background cohort
         if: ${{ runner.os == 'Linux' && (steps.impact.outputs.scoped != 'true' || contains(format(',{0},', steps.impact.outputs.scoped_packages_csv), ',horon-agent-app-core,')) }}
@@ -3022,6 +3022,8 @@ jobs:
           }
 
           Invoke-CompiledTest -StepName 'Windows power tests' -Key 'horon-agent-platform-windows::lib::horon_agent_platform_windows' -ListFilter 'power::tests::' -TestArgs @('power::tests::', '--nocapture') -MinListed 1 -MinPassed 1
+          Invoke-CompiledTest -StepName 'Windows session store contracts' -Key 'horon-agent-base::lib::horon_agent_base' -ListFilter 'session::' -TestArgs @('session::', '--test-threads=1', '--nocapture') -MinListed 42 -MinPassed 42 -FreshHome
+          Invoke-CompiledTest -StepName 'Windows memory export contracts' -Key 'horon-agent-base::lib::horon_agent_base' -ListFilter 'memory::export::' -TestArgs @('memory::export::', '--test-threads=1', '--nocapture') -MinListed 8 -MinPassed 8 -FreshHome
           Invoke-CompiledTest -StepName 'Windows package manifest contracts' -Key 'horon-agent-base::test::package_manifest' -TestArgs @('--nocapture') -MinListed 1 -MinPassed 1 -FreshHome
           Invoke-CompiledTest -StepName 'Windows package catalog contracts' -Key 'horon-agent-base::test::package_catalog' -TestArgs @('--nocapture') -MinListed 1 -MinPassed 1 -FreshHome
           Invoke-CompiledTest -StepName 'Windows extension wire contracts' -Key 'horon-agent-app-core::lib::horon_agent_app_core' -ListFilter 'extensions::wire::tests' -TestArgs @('extensions::wire::tests', '--nocapture') -MinListed 2 -MinPassed 2 -FreshHome

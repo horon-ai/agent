@@ -42,6 +42,17 @@ pub fn sync_file(file: &File, mode: SyncMode) -> io::Result<()> {
     Current::sync_file(file, mode)
 }
 
+/// Flush the contents of the file at `path`, for a caller that holds no handle
+/// it wrote through.
+///
+/// Windows flushes only a handle that may write, so the file is opened that way
+/// there. Unix flushes any handle, and a file its owner made read-only stays
+/// flushable.
+pub fn sync_file_at(path: &Path, mode: SyncMode) -> io::Result<()> {
+    let file = std::fs::OpenOptions::new().read(true).write(cfg!(windows)).open(path)?;
+    sync_file(&file, mode)
+}
+
 /// Flush bytes appended to a file whose creation a [`sync_file`] already
 /// confirmed. As durable as `sync_file`, and cheaper on Windows.
 ///

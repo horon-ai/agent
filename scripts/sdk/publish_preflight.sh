@@ -49,7 +49,7 @@ if [ "$files" -gt 0 ]; then
 else
   note_problem "the tarball contains no dist/ files; prepack may have failed"
 fi
-if printf '%s\n' "$pack" | grep -qE 'npm notice.*(src/|test/)'; then
+if printf '%s\n' "$pack" | grep -E 'npm notice.*(src/|test/)' >/dev/null; then
   note_problem "sources or tests are leaking into the tarball; check \`files\`"
 else
   echo "  ok: no sources or tests in the tarball"

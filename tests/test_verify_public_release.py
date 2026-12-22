@@ -162,7 +162,7 @@ class PublicReleaseTests(unittest.TestCase):
         gate = workflow.index("name: Require the licence in every release archive")
         attach = workflow.index("name: Attach all completed platform assets")
         self.assertLess(gate, attach)
-        self.assertIn('grep -qx LICENSE', workflow[gate:attach])
+        self.assertIn('grep -x LICENSE', workflow[gate:attach])
         self.assertNotIn("continue-on-error", workflow[gate:attach])
 
     def test_a_prerelease_tag_expects_the_prerelease_flag(self):

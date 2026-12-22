@@ -2,7 +2,7 @@
 use crate::legacy::{LegacySource, conflict, corrupt};
 use crate::*;
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -65,15 +65,10 @@ fn pid_guard(raw: &[u8]) -> Result<(), StoreError> {
     if pid == 0 {
         return Err(corrupt("invalid legacy PID zero"));
     }
-    // No unsafe FFI and no shell interpolation. ps exit 1 means no matching PID.
-    let output = std::process::Command::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "pid="])
-        .output()?;
-    match output.status.code() {
-        Some(0) => Err(StoreError::busy("live legacy session owner")),
-        Some(1) => Ok(()),
-        _ => Err(StoreError::internal(StoreErrorCode::Io, "PID liveness query failed")),
+    if horon_agent_platform::is_process_running(pid) {
+        return Err(StoreError::busy("live legacy session owner"));
     }
+    Ok(())
 }
 
 pub(crate) fn guard(source: &LegacySource) -> Result<(), StoreError> {
@@ -218,7 +213,7 @@ pub(crate) fn sync_tree(path: &Path, mode: SyncMode) -> Result<(), StoreError> {
         if kind.is_dir() {
             sync_tree(&entry.path(), mode)?;
         } else if kind.is_file() {
-            crate::blobs::sync_file(&File::open(entry.path())?, mode)?;
+            horon_agent_platform::sync_file_at(&entry.path(), mode)?;
         } else {
             return Err(crate::blobs::unsafe_path(&entry.path()));
         }
