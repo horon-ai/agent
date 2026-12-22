@@ -3,8 +3,8 @@
 //! The facade is unchanged for callers: `call` still blocks until its job ran,
 //! jobs of one session still run in submission order, and dropping the last
 //! facade still drains queued jobs before the session's file lock is released.
-//! What changed is where they run: a fixed set of long-lived pool threads
-//! (`event_pool`) instead of a thread per session.
+//! What changed is where they run: a fixed set of pool workers (`event_pool`)
+//! instead of a thread per session.
 use anyhow::{Context, Result, anyhow};
 use horon_agent_session_store as store;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,7 +63,7 @@ pub(super) struct Writer {
     _slot: Arc<WriterSlot>,
     /// Handle of this session in its worker's map; never reused.
     session: u64,
-    commands: Option<mpsc::Sender<super::event_pool::Command>>,
+    worker: Option<&'static super::event_pool::Worker>,
     /// The confirmation of a commit that was answered ahead of it and failed.
     owed: Arc<Mutex<Option<Confirm>>>,
     /// Whether any commit was answered ahead of its confirmation.
@@ -245,27 +245,21 @@ impl Writer {
             })
         });
         state.running = true;
-        let submitted = super::event_pool::submit(
-            &key,
-            super::event_pool::Command::Open {
-                session,
-                lease: WriterSlotLease(Arc::clone(&slot)),
-                open,
-                ready,
-            },
-        );
-        let commands = match submitted {
-            Ok(commands) => commands,
-            Err(failed) => {
-                state.running = false;
-                slot.stopped.notify_all();
-                drop(state);
-                // Dropping the command drops the lease, which takes the slot
-                // state lock this function just released.
-                drop(failed);
-                return Err(anyhow!("session writer pool stopped"));
-            }
-        };
+        let worker = super::event_pool::worker(&key);
+        if let Err(failed) = worker.send(super::event_pool::Command::Open {
+            session,
+            lease: WriterSlotLease(Arc::clone(&slot)),
+            open,
+            ready,
+        }) {
+            state.running = false;
+            slot.stopped.notify_all();
+            drop(state);
+            // Dropping the command drops the lease, which takes the slot
+            // state lock this function just released.
+            drop(failed);
+            return Err(anyhow!("session writer thread did not start"));
+        }
         let opened = started.recv().context("session writer startup stopped")?;
         if let Err(error) = &opened
             && error.code == store::StoreErrorCode::Busy
@@ -282,7 +276,7 @@ impl Writer {
         let writer = Arc::new(Self {
             _slot: Arc::clone(&slot),
             session,
-            commands: Some(commands),
+            worker: Some(worker),
             owed: Arc::default(),
             went_ahead: AtomicBool::new(false),
             operation: Mutex::new(Operation {
@@ -372,8 +366,7 @@ impl Writer {
         let owed = Arc::clone(&self.owed);
         // A shutdown waits for the confirmation as it does for the answer.
         let open_save = confirm.is_some().then(super::persistence::SaveGuard::extend);
-        self.commands
-            .as_ref()
+        self.worker
             .context("writer already stopped")?
             .send(super::event_pool::Command::Run {
                 session: self.session,
@@ -407,8 +400,7 @@ impl Writer {
         pause: super::event_pool::Pause,
         job: impl FnOnce(&mut store::BlockingWriter) + Send + 'static,
     ) -> Result<()> {
-        self.commands
-            .as_ref()
+        self.worker
             .context("writer already stopped")?
             .send(super::event_pool::Command::Defer(super::event_pool::Deferred {
                 session: self.session,
@@ -422,8 +414,7 @@ impl Writer {
     /// Queue a job without waiting for it, so a test can have work in flight.
     #[cfg(test)]
     pub(super) fn enqueue_job(&self, job: impl FnOnce(&mut store::BlockingWriter) + Send + 'static) -> Result<()> {
-        self.commands
-            .as_ref()
+        self.worker
             .context("writer already stopped")?
             .send(super::event_pool::Command::Run {
                 session: self.session,
@@ -437,7 +428,7 @@ impl Drop for Writer {
     fn drop(&mut self) {
         #[cfg(test)]
         tests::note_drop_started(self);
-        let Some(commands) = self.commands.take() else {
+        let Some(worker) = self.worker.take() else {
             return;
         };
         if self.went_ahead.load(Ordering::Relaxed) {
@@ -451,12 +442,12 @@ impl Drop for Writer {
                     }
                 }),
             };
-            if commands.send(settle).is_err() {
+            if worker.send(settle).is_err() {
                 return;
             }
         }
         let (done, closed) = mpsc::channel();
-        if commands
+        if worker
             .send(super::event_pool::Command::Close {
                 session: self.session,
                 done,

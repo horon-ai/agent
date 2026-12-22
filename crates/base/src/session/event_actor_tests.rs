@@ -1,4 +1,4 @@
-use super::super::event_pool::{Derived, Pause};
+use super::super::event_pool::{Derived, Pause, WORKER_IDLE};
 use super::*;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -67,6 +67,29 @@ fn pool_writer(id: &str) -> Result<(tempfile::TempDir, Arc<Writer>)> {
     let paths = store::SessionPaths::new(root.path().join("sessions"));
     let writer = Writer::open(paths, store::SessionId::parse(id)?)?;
     Ok((root, writer))
+}
+
+/// Between two turns no thread waits for a session, which keeps its lock and
+/// goes on where it was.
+#[test]
+fn a_session_outlives_the_thread_that_wrote_for_it() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let paths = store::SessionPaths::new(root.path().join("sessions"));
+    let id = store::SessionId::parse("session_pool_idle")?;
+    let writer = Writer::open(paths.clone(), id.clone())?;
+    let thread = || writer.call(|_| Ok(std::thread::current().id()));
+    let first = thread()?;
+    // Other tests share the workers and may keep this one busy for a while.
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        std::thread::sleep(WORKER_IDLE * 3);
+        let owned = store::BlockingWriter::open(paths.clone(), id.clone());
+        assert_eq!(owned.err().map(|error| error.code), Some(store::StoreErrorCode::Busy));
+        if thread()? != first {
+            return Ok(());
+        }
+        assert!(std::time::Instant::now() < deadline, "the idle thread did not end");
+    }
 }
 
 #[test]
