@@ -467,20 +467,23 @@ impl Writer {
         let owed = Arc::clone(&self.owed);
         // A shutdown waits for the confirmation as it does for the answer.
         let open = SaveGuard::extend();
-        let committed = self.run(move |writer| {
+        let (committed, none_owed) = self.run(move |writer| {
             Owed::settle_failed(&owed, writer)?;
             let value = writer.batched_ahead(append)?;
+            // A commit that had to be durable may have confirmed the earlier ones.
+            let none_owed = Owed::of(&owed).confirms.is_empty();
             drop(Owed::take_replaced(&owed));
             let mut owed = Owed::of(&owed);
             owed.confirms.push((publishes, confirm));
             owed.open.get_or_insert(open);
-            Ok(Committed {
+            let committed = Committed {
                 value,
                 log: writer.log_identity(),
-            })
+            };
+            Ok((committed, none_owed))
         })?;
         let owed = Arc::clone(&self.owed);
-        self.leave(Later::Confirmation, shared, move |writer| {
+        self.leave((Later::Confirmation, none_owed), shared, move |writer| {
             if let Err(error) = Owed::settle(&owed, writer) {
                 crate::logging::warn(&format!("{error:#}; the session's next commit tries again"));
             }
@@ -523,7 +526,7 @@ impl Writer {
         job: impl FnOnce(&mut store::BlockingWriter) + Send + 'static,
     ) -> Result<()> {
         let owed = Arc::clone(&self.owed);
-        self.leave(Later::Files(files), pause, move |writer| {
+        self.leave((Later::Files(files), false), pause, move |writer| {
             if let Err(error) = Owed::settle(&owed, writer) {
                 crate::logging::warn(&format!("{error:#}; the session's next commit tries again"));
             }
@@ -533,7 +536,7 @@ impl Writer {
 
     fn leave(
         &self,
-        work: Later,
+        (work, starts_anew): (Later, bool),
         pause: Pause,
         job: impl FnOnce(&mut store::BlockingWriter) + Send + 'static,
     ) -> Result<()> {
@@ -543,6 +546,7 @@ impl Writer {
                 session: self.session,
                 work,
                 pause,
+                starts_anew,
                 job: Box::new(job),
             }))
             .map_err(|_| anyhow!("session writer stopped"))

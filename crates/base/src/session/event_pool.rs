@@ -106,6 +106,9 @@ pub(super) struct Deferred {
     pub session: u64,
     pub work: Later,
     pub pause: Pause,
+    /// Whether an older job for the same work has nothing left to do, so that
+    /// the limit counts from this one.
+    pub starts_anew: bool,
     pub job: Job,
 }
 
@@ -315,13 +318,19 @@ impl DeferredJobs {
             .0
             .iter_mut()
             .find(|waiting| waiting.deferred.session == session && waiting.deferred.work == work);
+        let mut latest = at + deferred.pause.limit;
         if let Some(waiting) = older {
-            // `latest` stays, so newer jobs cannot postpone the work forever.
-            waiting.at = at.min(waiting.latest);
-            waiting.deferred = deferred;
+            if !deferred.starts_anew {
+                // Newer jobs cannot postpone the work forever.
+                latest = waiting.latest;
+            }
+            *waiting = Waiting {
+                deferred,
+                at: at.min(latest),
+                latest,
+            };
             return;
         }
-        let latest = at + deferred.pause.limit;
         self.0.push(Waiting { deferred, at, latest });
     }
 

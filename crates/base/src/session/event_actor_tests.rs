@@ -223,6 +223,26 @@ fn later_commits_postpone_a_confirmation_only_so_far() -> Result<()> {
 }
 
 #[test]
+fn a_confirmed_commit_does_not_hurry_the_next_one() -> Result<()> {
+    let (_root, writer) = pool_writer("session_pool_clock")?;
+    let (note, order) = mpsc::channel();
+    let soon = Pause {
+        delay: Duration::from_millis(500),
+        ..UNSHARED
+    };
+    writer.commit_ahead(|_| Ok(()), state(noted(&note, "first")), soon)?;
+    writer.commit(|_| Ok(()), Box::new(noted(&note, "durable")))?;
+    writer.commit_ahead(|_| Ok(()), state(noted(&note, "next")), UNSHARED)?;
+    assert_eq!(order.recv()?, "durable");
+    assert_eq!(
+        order.recv_timeout(Duration::from_secs(1)),
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "the wait of the first one is over"
+    );
+    Ok(())
+}
+
+#[test]
 fn derived_files_follow_the_confirmation_of_their_commit() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_files_after")?;
     let (note, order) = mpsc::channel();
