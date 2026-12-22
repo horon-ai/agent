@@ -74,15 +74,7 @@ impl AcpRuntime {
         let (_probe, history) = self
             .subscribe_new_session(&subscribe_request(1, Some(&cwd), None, None, false))
             .await?;
-        let ServerEvent::History {
-            provider_model,
-            available_models,
-            ..
-        } = history
-        else {
-            unreachable!("request_history only returns history")
-        };
-        Ok(self.record_readiness(provider_model.as_deref(), &available_models))
+        Ok(self.record_readiness(history.provider_model.as_deref(), &history.available_models))
     }
 
     /// IS-15: `auth/login {methodId}` behaves like v1 `authenticate`, and a

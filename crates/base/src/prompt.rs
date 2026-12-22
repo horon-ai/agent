@@ -1,5 +1,6 @@
 //! System prompt management
 
+use std::borrow::Cow;
 use std::path::Path;
 
 mod discovery;
@@ -68,7 +69,7 @@ pub const DEFAULT_SWARM_PROMPT: &str = include_str!("prompt/swarm_prompt.md");
 /// Load the swarm prompt used to steer swarm model routing. Precedence:
 /// project `./.horon/swarm-prompt.md`, then global `~/.horon/swarm-prompt.md`,
 /// then the built-in [`DEFAULT_SWARM_PROMPT`].
-pub fn load_swarm_prompt(working_dir: Option<&Path>) -> String {
+pub fn load_swarm_prompt(working_dir: Option<&Path>) -> Cow<'static, str> {
     let project_dir = working_dir.unwrap_or(Path::new("."));
     let candidates = [
         Some(project_dir.join(".horon").join("swarm-prompt.md")),
@@ -80,11 +81,11 @@ pub fn load_swarm_prompt(working_dir: Option<&Path>) -> String {
         if let Ok(content) = std::fs::read_to_string(&path) {
             let trimmed = content.trim();
             if !trimmed.is_empty() {
-                return trimmed.to_string();
+                return Cow::Owned(trimmed.to_string());
             }
         }
     }
-    DEFAULT_SWARM_PROMPT.trim().to_string()
+    Cow::Borrowed(DEFAULT_SWARM_PROMPT.trim())
 }
 
 /// Reasoning-effort sentinel that enables swarm orchestration. Providers

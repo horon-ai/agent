@@ -599,7 +599,10 @@ impl AcpRuntime {
     /// history fallback synthesizes the empty snapshot instead of failing), so
     /// a disconnected daemon here is a real failure worth reporting rather than
     /// hiding behind a reconnect.
-    pub(super) async fn subscribe_new_session(&self, subscribe: &Request) -> Result<(DaemonSession, ServerEvent)> {
+    pub(super) async fn subscribe_new_session(
+        &self,
+        subscribe: &Request,
+    ) -> Result<(DaemonSession, Box<SessionHistory>)> {
         let subscribe_id = subscribe.id();
         let (reader, writer) = self.connect_daemon().await?;
         let session = DaemonSession::new(String::new(), reader, writer, subscribe_id + 1);
@@ -616,7 +619,7 @@ impl AcpRuntime {
             .subscribe_new_session(&subscribe)
             .await
             .map_err(|err| internal("Failed to create HoronAgent session", &err))?;
-        let ServerEvent::History {
+        let SessionHistory {
             session_id,
             provider_name,
             provider_model,
@@ -624,10 +627,7 @@ impl AcpRuntime {
             reasoning_effort,
             acp_protocol_version,
             ..
-        } = created
-        else {
-            unreachable!("request_history only returns history")
-        };
+        } = *created;
         // A daemon older than this adapter ignores the Subscribe's
         // `protocol_version` and never sends the v2-only events a prompt is
         // answered with, so every prompt would be rejected although it ran.
@@ -719,7 +719,7 @@ impl AcpRuntime {
         let history = request_history(session)
             .await
             .map_err(|err| internal("Failed to read the session history", &err))?;
-        let ServerEvent::History {
+        let SessionHistory {
             messages,
             images,
             provider_name,
@@ -728,10 +728,7 @@ impl AcpRuntime {
             reasoning_effort,
             acp_protocol_version,
             ..
-        } = history
-        else {
-            unreachable!("request_history only returns history")
-        };
+        } = *history;
         if self.spoken_version() == Some(AcpVersion::V2)
             && let Err(error) = require_v2_daemon(acp_protocol_version)
         {
@@ -832,17 +829,18 @@ impl AcpRuntime {
             };
             match answered.map_err(|err| AttachFailure::Fatal(internal("Failed to attach HoronAgent session", &err)))? {
                 ServerEvent::Ack { .. } => {}
-                ServerEvent::History {
-                    session_id,
-                    messages,
-                    images,
-                    provider_name,
-                    provider_model,
-                    available_models,
-                    reasoning_effort,
-                    acp_protocol_version,
-                    ..
-                } => {
+                ServerEvent::History(history) => {
+                    let SessionHistory {
+                        session_id,
+                        messages,
+                        images,
+                        provider_name,
+                        provider_model,
+                        available_models,
+                        reasoning_effort,
+                        acp_protocol_version,
+                        ..
+                    } = *history;
                     found = session_id == target_session_id;
                     if !found {
                         continue;

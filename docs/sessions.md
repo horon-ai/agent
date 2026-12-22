@@ -48,4 +48,4 @@ Sessions with no client attached (swarm workers, scheduled work) keep running in
 
 ## Storage durability
 
-`[storage] sync = "full"` (default) flushes originals so they survive power loss; `fast` survives a crash but not a power loss. Derived caches are rebuilt, not flushed.
+`[storage] sync = "full"` (default) flushes originals so they survive power loss; `fast` survives a crash but not a power loss. Derived caches are rebuilt, not flushed. A turn sends its next model request while the disk confirms what was just said, and waits for it before a tool changes anything and before the turn is reported as done.

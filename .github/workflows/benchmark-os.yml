@@ -164,6 +164,8 @@ jobs:
       # (opt-level 1, incremental), and the competitors are measured from their
       # own published release builds. Both horon builds here use these values.
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
+      CARGO_PROFILE_RELEASE_LTO: "fat"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:

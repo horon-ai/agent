@@ -163,7 +163,7 @@ impl Client {
     pub async fn get_history(&mut self) -> Result<Vec<crate::protocol::HistoryMessage>> {
         let event = self.get_history_event().await?;
         match event {
-            ServerEvent::History { messages, .. } => Ok(messages),
+            ServerEvent::History(history) => Ok(history.messages),
             _ => Ok(Vec::new()),
         }
     }

@@ -147,7 +147,8 @@ reasoning and the pinning tests are in [`session-store.mdx`](/reference/protocol
 A batch commit issues one log flush. Appends inside `BlockingWriter::batched` write all original bytes and then defer the flush, and
 `flush_pending_log` at the end of the batch issues that single flush. Selection state such as `local-head.json` is written only after that
 flush succeeds. If the flush fails, `batched` returns an error and leaves no confirmed selection state, so resending the same event puts it
-in the log only once. Blob flushes are still per blob.
+in the log only once. Blob flushes are still per blob. `batched_ahead` leaves that flush to the caller, which owes `flush_pending_log`
+before anything outside the log relies on the records; [`session-store.mdx`](/reference/protocol/session-store) lists where a turn waits.
 
 Derivatives are written to a temporary file and only renamed. `cache_io::publish_derived` and `event_store::publish_local_derived` are that
 path and do not fsync.

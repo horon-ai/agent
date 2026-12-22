@@ -632,17 +632,17 @@ pub fn wait_for_socket(path: &Path, what: &str, timeout: Duration) -> Result<()>
     let deadline = Instant::now() + timeout;
     // Runtime startup normally takes only a few milliseconds after the first
     // failed dial. A fixed 100ms sleep therefore imposed almost exactly 100ms
-    // of artificial latency on every cold desktop launch. Start aggressively,
-    // then back off so a genuinely broken runtime still costs little CPU while
-    // we wait for the diagnostic timeout.
-    let mut retry_delay = Duration::from_millis(2);
-    const MAX_RETRY_DELAY: Duration = Duration::from_millis(25);
+    // of artificial latency on every cold desktop launch. Look every millisecond
+    // while a healthy start is due, then rarely, so a genuinely broken runtime
+    // still costs little CPU while we wait for the diagnostic timeout.
+    const STARTS_WITHIN: Duration = Duration::from_millis(200);
+    let begun = Instant::now();
     while Instant::now() < deadline {
         if socket_accepts(path) {
             return Ok(());
         }
-        std::thread::sleep(retry_delay.min(deadline.saturating_duration_since(Instant::now())));
-        retry_delay = (retry_delay * 2).min(MAX_RETRY_DELAY);
+        let delay = if begun.elapsed() < STARTS_WITHIN { 1 } else { 25 };
+        std::thread::sleep(Duration::from_millis(delay).min(deadline.saturating_duration_since(Instant::now())));
     }
     Err(Error::new(
         ErrorKind::LaunchFailed,

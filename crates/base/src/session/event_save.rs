@@ -1,11 +1,11 @@
-use super::{Session, event_actor::Writer, event_store};
+use super::{Session, event_actor::Writer, event_commit::Pace, event_store};
 use anyhow::{Context, Result, bail};
 use horon_agent_session_store as store;
 use horon_agent_time::Timestamp;
 use serde_json::{Value, json};
 
 impl Session {
-    pub(super) fn save_events(&mut self, force: bool) -> Result<()> {
+    pub(super) fn save_events(&mut self, force: bool, pace: Pace) -> Result<()> {
         if self.event_state.memory_only {
             return Ok(());
         }
@@ -63,7 +63,7 @@ impl Session {
         // Retry the exact reserved bytes before preparing any newly dirty changes.
         let retried = !self.event_state.pending.is_empty();
         if retried {
-            self.flush_events(&paths, &id)?;
+            self.flush_events(&paths, &id, Pace::Confirmed)?;
         }
         // Another writer can append metadata to a session a live turn owns — the
         // ambient resume marker does — without touching the transcript. Those
@@ -134,6 +134,8 @@ impl Session {
                 }
                 Ok(())
             })?;
+            // The writer took this job after every confirmation it still owed.
+            self.event_state.unconfirmed = false;
             self.event_state.local_binding = Some(super::event_wire::LocalRuntime::capture(self));
             self.reset_persist_state(true);
             return Ok(());
@@ -290,7 +292,7 @@ impl Session {
             0
         };
         self.event_state.pending = prepared;
-        self.flush_events(&paths, &id)?;
+        self.flush_events(&paths, &id, pace)?;
         self.event_state.paths = Some(paths.clone());
         self.event_state.bound_id = Some(self.id.clone());
         if !self.persist_state.transcript_stripped {

@@ -404,10 +404,11 @@ async fn resume_history(socket: &Path, session_id: &str) -> Vec<(String, String)
             .await
             .expect("resume timeout")
             .expect("resume event");
-        if let ServerEvent::History { id, messages, .. } = event
-            && id == resume_id
+        if let ServerEvent::History(history) = event
+            && history.id == resume_id
         {
-            return messages
+            return history
+                .messages
                 .into_iter()
                 .map(|message| (message.role, message.content))
                 .collect();

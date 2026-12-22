@@ -205,6 +205,7 @@ pub(super) fn initial_subscribe_terminal_env(request: &Request) -> Vec<(String, 
 /// connection ends.
 pub(super) fn spawn_deferred_prewarm(agent: &Arc<Mutex<Agent>>) -> tokio::task::JoinHandle<()> {
     let snapshot_agent = Arc::clone(agent);
+    crate::tool::warm_login_state();
     tokio::spawn(async move {
         let (provider, tools, static_part, context) = {
             let guard = snapshot_agent.lock().await;
