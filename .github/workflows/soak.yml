@@ -2,6 +2,7 @@ name: Attach/Detach Soak
 
 env:
   HORON_AGENT_CI: "1"
+  CARGO_INCREMENTAL: "0"
 
 # Runs the 1,000-cycle attach/detach soak, the form `packages/docs-site/reference/performance/results.mdx`
 # depends on. The 200-cycle default form runs in `ci.yml` on every code change,
@@ -94,15 +95,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: soak-${{ runner.os }}
-          # Save only on a first attempt on `main` (the weekly schedule runs
-          # there): every branch can restore `main` entries, never the reverse,
-          # and a second per-branch copy would evict the CI caches (ci.yml).
-          save-if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
-          cache-on-failure: "false"
 
       - name: Contract test the soak report shape
         # Fast and compile-free: proves the parse of the run's own summary line

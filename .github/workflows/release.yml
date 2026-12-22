@@ -316,11 +316,6 @@ jobs:
         continue-on-error: true
         id: sccache
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-          cache-all-crates: "true"
-
       - name: Install mold linker (Linux)
         if: runner.os == 'Linux' && matrix.compat_container != true
         run: |
@@ -476,11 +471,6 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: x86_64-pc-windows-msvc
-          cache-all-crates: "true"
-
       - name: Install pinned justrust
         shell: bash
         run: bash scripts/ci/install_justrust.sh
@@ -593,11 +583,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-pc-windows-msvc
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: aarch64-pc-windows-msvc
-          cache-all-crates: "true"
 
       - name: Build release binary
         shell: pwsh
