@@ -2680,7 +2680,6 @@ def summarize_oneshot(runs: list[dict], syscall_runs: list[dict] | None = None) 
     time grows with the tool's call count rather than with the work it does.
     """
     times = [run["ms"] for run in runs if run.get("ms") is not None]
-    peaks = [run["peak_rss_bytes"] for run in runs if run.get("peak_rss_bytes")]
     summary = bc.summarize(times)
     errors = [run["error"] for run in runs if run.get("error")]
     roundtrips = [run.get("tool_roundtrip") for run in runs if run.get("tool_roundtrip") is not None]
@@ -2690,7 +2689,7 @@ def summarize_oneshot(runs: list[dict], syscall_runs: list[dict] | None = None) 
     return {
         "ms": summary["median"] if summary else None,
         "summary": summary,
-        "peak_rss_bytes": max(peaks) if peaks else None,
+        "peak_rss_bytes": bc.median_peak(runs),
         "tool_roundtrip": (all(roundtrips) if roundtrips else None),
         "mock_requests": [run.get("mock_requests") for run in runs],
         "fsync_calls": syscall_summary["median"] if syscall_summary else None,
@@ -2711,7 +2710,6 @@ def summarize_scenario(runs: list[dict]) -> dict:
     agent silently drops, must not be reported as a successful round trip.
     """
     times = [run["ms"] for run in runs if run.get("ms") is not None]
-    peaks = [run["peak_rss_bytes"] for run in runs if run.get("peak_rss_bytes")]
     summary = bc.summarize(times)
     errors = [run["error"] for run in runs if run.get("error")]
     ready = [run["mcp_ready_ms"] for run in runs if run.get("mcp_ready_ms") is not None]
@@ -2732,7 +2730,7 @@ def summarize_scenario(runs: list[dict]) -> dict:
     return {
         "ms": summary["median"] if summary else None,
         "summary": summary,
-        "peak_rss_bytes": max(peaks) if peaks else None,
+        "peak_rss_bytes": bc.median_peak(runs),
         "tool_round_trip": round_trip,
         "status": "ok" if round_trip else "failed",
         "failure": failure,

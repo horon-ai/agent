@@ -350,6 +350,11 @@ class StraceTests(unittest.TestCase):
         self.assertEqual(summary["fsync_calls"], 42)
         self.assertEqual(summary["fsync_calls_runs"], [40, 44, 42])
 
+    def test_a_cold_first_run_does_not_set_the_memory_cell(self) -> None:
+        runs = [{"ms": 10.0, "sentinel_seen": True, "peak_rss_bytes": peak} for peak in (76e6, 55e6, 54e6)]
+        for summarize in (bench.summarize_oneshot, bench.summarize_scenario):
+            self.assertEqual(summarize(runs)["peak_rss_bytes"], 55e6)
+
     def test_summarize_oneshot_without_syscalls_stays_empty(self) -> None:
         summary = bench.summarize_oneshot([{"ms": 10.0, "fsync_calls": None}])
         self.assertIsNone(summary["fsync_calls"])

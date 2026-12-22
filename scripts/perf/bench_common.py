@@ -178,6 +178,16 @@ def summarize(values: Iterable[float]) -> dict | None:
 stats = summarize
 
 
+def median_peak(runs: Iterable[dict]) -> float | None:
+    """The median of the runs' peak memory, as every other cell is a median.
+
+    The first process after an install maps its files into an empty page cache
+    and can hold 20 MB more than each run after it.
+    """
+    peaks = summarize(run["peak_rss_bytes"] for run in runs if run.get("peak_rss_bytes"))
+    return peaks["median"] if peaks else None
+
+
 def linear_slope(xs: list[float], ys: list[float]) -> float | None:
     """Least-squares slope of ys over xs; None when x has no spread."""
     if len(xs) != len(ys) or len(xs) < 2:
