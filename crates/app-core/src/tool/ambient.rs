@@ -1081,18 +1081,23 @@ pub(crate) fn emit_approval_pending(session_id: &str, request_id: &str, action: 
 /// approval gate, `"runner"` from the ambient runner, and `"tool"` from the
 /// ambient `request_permission` tool.
 pub(crate) fn emit_approval_resolved(session_id: &str, request_id: &str, approved: bool, via: &str, resolved_by: &str) {
-    let event = ServerEvent::ApprovalResolved {
-        request_id: request_id.to_string(),
-        approved,
-        via: via.to_string(),
-        resolved_by: resolved_by.to_string(),
-    };
+    crate::otel::approval_resolved(session_id, approved, via, resolved_by);
+    let event = resolved_event(request_id, approved, via, resolved_by);
     report_emit(
         session_id,
         request_id,
         "ApprovalResolved",
         emit_session_event(session_id, event),
     );
+}
+
+fn resolved_event(request_id: &str, approved: bool, via: &str, resolved_by: &str) -> ServerEvent {
+    ServerEvent::ApprovalResolved {
+        request_id: request_id.to_string(),
+        approved,
+        via: via.to_string(),
+        resolved_by: resolved_by.to_string(),
+    }
 }
 
 /// Record the resolved event on the wait record, then emit it once.
@@ -1107,12 +1112,7 @@ fn queue_approval_resolved(
     via: &str,
     resolved_by: &str,
 ) {
-    let event = ServerEvent::ApprovalResolved {
-        request_id: request_id.to_string(),
-        approved,
-        via: via.to_string(),
-        resolved_by: resolved_by.to_string(),
-    };
+    let event = resolved_event(request_id, approved, via, resolved_by);
     match serde_json::to_value(&event) {
         Ok(pending) => {
             let update = store.update_with(request_id, move |stored| {

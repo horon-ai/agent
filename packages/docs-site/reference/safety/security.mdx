@@ -219,14 +219,25 @@ Every error line an agent-binary process (`serve`, `run`, `repl`, `acp`, `rpc`, 
 - If the error file cannot be opened, one note per day goes to stderr and the main log is written as before.
 - A panic before the crash hook is installed (`src/cli/startup.rs:174`) leaves no line.
 
-## OpenTelemetry traces
+## OpenTelemetry
 
-`[features] otel` (default `false`, `HORON_AGENT_OTEL` per process) is the one setting that makes the agent report on itself, and only to the collector the operator names (`crates/app-core/src/otel.rs`).
+`[features] otel` (default `false`, `HORON_AGENT_OTEL` per process) is the one setting that makes the agent report on itself, and only to the collector the operator names (`crates/app-core/src/otel.rs`). It sends three signals; `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER` set to `none` each turn one off.
 
-- **What a trace holds.** One turn is one trace. `invoke_agent horon` covers the turn, `chat <model>` each model call and `execute_tool <name>` each tool call, with the attribute names of the OpenTelemetry conventions for generative AI. A child agent's turn hangs under its parent's while that one runs. `toolbox` has no span of its own; the tool it calls has.
-- **What it never holds.** Prompts, answers, tool inputs and results, and error texts. A failure is a kind in `error.type`: `turn_failed`, `tool_error`, `provider_error`, `context_overflow` or `cancelled`. Model, tool and MCP server names do leave the machine.
-- **Where it goes.** `OTEL_EXPORTER_OTLP_ENDPOINT` and the other standard variables, over HTTP with JSON bodies (`crates/app-core/src/otel/export.rs`). Redirects are not followed, because they would carry the headers to another host. A collector on this machine is reached without the system proxy.
-- **What it costs.** With the setting off, one check per event. With it on, a span goes into a queue of 2048 and one task sends batches of up to 512, at the latest after 5 seconds. A full queue drops spans; a turn never waits. `408`, `429`, `502`, `503`, `504` and a failed connection are tried four more times, any other refusal drops the batch. A process that ends gives its last spans 3 seconds.
+- **Traces.** One turn is one trace. `invoke_agent horon` covers the turn, `chat <model>` each model call and `execute_tool <name>` each tool call, with the attribute names of the OpenTelemetry conventions for generative AI. A child agent's turn hangs under its parent's while that one runs. `toolbox` has no span of its own; the tool it calls has.
+- **Metrics.** Added up in the process over all its sessions, so no series names a session (`crates/app-core/src/otel/metrics.rs`).
+
+  | Metric | Kind | Attributes beside the operation, provider and model |
+  |---|---|---|
+  | `gen_ai.invoke_agent.duration`, `gen_ai.client.inference.duration`, `gen_ai.execute_tool.duration` | histogram, seconds | `error.type`, and `gen_ai.tool.name` for a tool |
+  | `gen_ai.client.inference.usage.input_tokens`, `.output_tokens`, `.cache_read.input_tokens`, `.cache_write.input_tokens` | sum | `gen_ai.token.modality`, always `unknown` |
+  | `horon.cost.usage` | sum, USD at list price | only for a route billed by the token |
+  | `horon.session.count` | sum | `horon.session.source`: `create`, `resume` or `attach` |
+  | `horon.lines_of_code.count` | sum | `type`: `added` or `removed` |
+
+- **Events.** Log records for what is no work of its own: `horon.session.start`, `horon.session.end`, `horon.tool.blocked` with `horon.gate` (`plan_mode`, `bash_pattern`, `approval` or `pre_tool_hook`), `horon.approval.resolved` and `horon.compaction`. One that happens in a turn carries the ids of the turn's span.
+- **What none of them holds.** Prompts, answers, tool inputs and results, and error texts, nor what a `pre_tool` hook said. A failure is a kind in `error.type`: `turn_failed`, `tool_error`, `provider_error`, `context_overflow` or `cancelled`. Model, tool and MCP server names do leave the machine.
+- **Where it goes.** `OTEL_EXPORTER_OTLP_ENDPOINT` and the other standard variables, over HTTP with JSON bodies (`crates/app-core/src/otel/export.rs`). Redirects are not followed, because they would carry the headers to another host. A collector on this machine is reached without the system proxy. `service.instance.id` is new for every process unless `OTEL_RESOURCE_ATTRIBUTES` sets it, so the totals of two processes stay apart.
+- **What it costs.** With the setting off, one check per call. With it on, each signal has a queue of 2048 and a task that sends what has gathered: spans after at most 5 seconds or 512 of them, events after 1 second, metrics once a minute and only when something was added. A full queue drops items; a turn never waits. `408`, `429`, `502`, `503`, `504` and a failed connection are tried four more times, any other refusal drops the request. The log names a reason once, not for every request. Past 2000 series, new ones share one that carries `otel.metric.overflow`. A process that ends gives its last items 3 seconds.
 
 ## API exposure and credentials
 

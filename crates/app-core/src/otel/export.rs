@@ -1,9 +1,9 @@
-//! Sending spans: OTLP over HTTP with JSON bodies.
+//! Sending telemetry: OTLP over HTTP with JSON bodies.
 //!
-//! A task of its own collects spans and posts them in batches. What the
-//! collector refuses for now is sent again a few times; what it refuses for good
-//! is dropped, as the protocol asks. Memory is bounded by the queue and the one
-//! batch in flight, however long the collector is away.
+//! Each signal has a task of its own that collects items and posts them
+//! together. What the collector refuses for now is sent again a few times; what
+//! it refuses for good is dropped, as the protocol asks. Memory is bounded by the
+//! queue and the one request in flight, however long the collector is away.
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,46 +15,84 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use super::Span;
 use crate::logging;
 
-/// Spans that may wait. The numbers are the defaults of OpenTelemetry's own
-/// batch processor.
+/// Items that may wait, the default of OpenTelemetry's own batch processor.
 const WAITING: usize = 2048;
-const BATCH: usize = 512;
-const DELAY: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Tries after the first one, a second apart and then twice as long each time.
 const RETRIES: u32 = 4;
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
-/// Where spans go and what they say about this process.
+pub(super) type Attributes = Vec<(&'static str, Value)>;
+
+/// One kind of telemetry, as the protocol and its variables name it.
+pub(super) struct Signal {
+    /// `TRACES` in `OTEL_TRACES_EXPORTER`.
+    pub variable: &'static str,
+    pub path: &'static str,
+    /// The three levels of a request body.
+    pub levels: [&'static str; 3],
+    /// What a log line calls its items.
+    pub items: &'static str,
+    /// Items that are sent without waiting for more.
+    pub full: usize,
+    /// How long the first item waits for others: the variable and its default in
+    /// milliseconds.
+    pub interval: (&'static str, u64),
+}
+
+/// What a signal collects between two requests.
+pub(super) trait Batch: Send + 'static {
+    type Item: Send + 'static;
+    const SIGNAL: Signal;
+    fn add(&mut self, item: Self::Item);
+    /// How many items no request has carried yet.
+    fn waiting(&self) -> usize;
+    /// What a request says now. Nothing waits after it.
+    fn take(&mut self) -> Vec<Value>;
+}
+
+/// Where a signal goes and how often.
 #[derive(Debug)]
 pub(super) struct Target {
     url: String,
     headers: HeaderMap,
-    resource: Vec<(String, String)>,
     timeout: Duration,
+    interval: Duration,
 }
 
 impl Target {
-    /// Read OpenTelemetry's standard variables through `var`.
-    pub(super) fn from_env(var: impl Fn(&str) -> Option<String>) -> Self {
-        let set = |name: &str| {
-            var(name)
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-        };
-        // A variable for traces alone wins over the one for every signal.
+    /// Read OpenTelemetry's standard variables through `var`. `None` when they
+    /// turn the signal off.
+    pub(super) fn from_env(signal: &Signal, var: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let set = |name: &str| setting(&var, name);
+        // A variable for one signal wins over the one for all of them.
         let either = |name: &str| {
-            set(&format!("OTEL_EXPORTER_OTLP_TRACES_{name}")).or_else(|| set(&format!("OTEL_EXPORTER_OTLP_{name}")))
+            set(&format!("OTEL_EXPORTER_OTLP_{}_{name}", signal.variable))
+                .or_else(|| set(&format!("OTEL_EXPORTER_OTLP_{name}")))
         };
-        let url = set("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT").unwrap_or_else(|| {
+        let exporter = format!("OTEL_{}_EXPORTER", signal.variable);
+        if let Some(chosen) = set(&exporter)
+            && !chosen.split(',').any(|name| name.trim().eq_ignore_ascii_case("otlp"))
+        {
+            if !chosen.eq_ignore_ascii_case("none") {
+                logging::warn(&format!(
+                    "OpenTelemetry: no {} are sent, {exporter} names {chosen:?} and only otlp is supported",
+                    signal.items
+                ));
+            }
+            return None;
+        }
+        let url = set(&format!("OTEL_EXPORTER_OTLP_{}_ENDPOINT", signal.variable)).unwrap_or_else(|| {
             let base = set("OTEL_EXPORTER_OTLP_ENDPOINT").unwrap_or_else(|| "http://localhost:4318".to_string());
-            format!("{}/v1/traces", base.trim_end_matches('/'))
+            format!("{}/{}", base.trim_end_matches('/'), signal.path)
         });
         if either("PROTOCOL").as_deref() == Some("grpc") {
-            logging::warn("OpenTelemetry: spans are sent over HTTP, not gRPC; name the collector's HTTP port (4318)");
+            logging::warn(&format!(
+                "OpenTelemetry: {} are sent over HTTP, not gRPC; name the collector's HTTP port (4318)",
+                signal.items
+            ));
         }
         let mut headers = HeaderMap::new();
         for (name, value) in either("HEADERS").iter().flat_map(|text| pairs(text)) {
@@ -68,31 +106,21 @@ impl Target {
                 )),
             }
         }
-        let mut resource = set("OTEL_RESOURCE_ATTRIBUTES").map_or_else(Vec::new, |text| pairs(&text));
-        let mut put = |name: &str, value: String| {
-            resource.retain(|(key, _)| key != name);
-            resource.push((name.to_string(), value));
-        };
-        put("service.version", horon_agent_build_meta::version().to_string());
-        if let Some(name) = set("OTEL_SERVICE_NAME") {
-            put("service.name", name);
-        } else if !resource.iter().any(|(key, _)| key == "service.name") {
-            resource.push(("service.name".to_string(), "horon-agent".to_string()));
-        }
-        let timeout = match either("TIMEOUT").map(|value| value.parse()) {
+        let milliseconds = |value: Option<String>, default: Duration| match value.map(|value| value.parse()) {
             Some(Ok(milliseconds)) => Duration::from_millis(milliseconds),
             Some(Err(_)) => {
-                logging::warn("OpenTelemetry: the timeout is a number of milliseconds; the default is used");
-                TIMEOUT
+                logging::warn("OpenTelemetry: times are numbers of milliseconds; the default is used");
+                default
             }
-            None => TIMEOUT,
+            None => default,
         };
-        Self {
+        let (interval, default) = signal.interval;
+        Some(Self {
             url,
             headers,
-            resource,
-            timeout,
-        }
+            timeout: milliseconds(either("TIMEOUT"), TIMEOUT),
+            interval: milliseconds(set(interval), Duration::from_millis(default)),
+        })
     }
 
     fn client(&self) -> reqwest::Result<reqwest::Client> {
@@ -111,6 +139,13 @@ impl Target {
     }
 }
 
+/// A variable that says something.
+pub(super) fn setting(var: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    var(name)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
 fn is_local(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| match url.host() {
         Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
@@ -118,6 +153,27 @@ fn is_local(url: &str) -> bool {
         Some(url::Host::Ipv6(address)) => address.is_loopback(),
         None => false,
     })
+}
+
+/// What every item says about this process.
+pub(super) fn resource(var: &impl Fn(&str) -> Option<String>) -> Value {
+    let mut labels = setting(var, "OTEL_RESOURCE_ATTRIBUTES").map_or_else(Vec::new, |text| pairs(&text));
+    let mut put = |name: &str, value: String, always: bool| {
+        if always {
+            labels.retain(|(key, _)| key != name);
+        }
+        if !labels.iter().any(|(key, _)| key == name) {
+            labels.push((name.to_string(), value));
+        }
+    };
+    put("service.version", horon_agent_build_meta::version().to_string(), true);
+    let name = setting(var, "OTEL_SERVICE_NAME");
+    let named = name.is_some();
+    put("service.name", name.unwrap_or_else(|| "horon-agent".to_string()), named);
+    // Totals of two processes must not be taken for one that jumps back and forth.
+    put("service.instance.id", uuid::Uuid::new_v4().to_string(), false);
+    let labels = labels.iter().map(|(key, value)| attribute(key, &json!(value)));
+    json!({"attributes": labels.collect::<Vec<_>>()})
 }
 
 /// `a=1,b=two%20words`. An entry that is not one is left out, the others stay.
@@ -132,32 +188,35 @@ fn pairs(text: &str) -> Vec<(String, String)> {
     text.split(',').filter_map(pair).collect()
 }
 
-enum Message {
-    Span(Box<Span>),
+enum Message<T> {
+    Item(Box<T>),
     /// Send what there is, then answer.
     Flush(oneshot::Sender<()>),
 }
 
-pub(super) struct Exporter {
-    queue: mpsc::Sender<Message>,
-    /// Whether the log already says that spans are lost.
+pub(super) struct Exporter<B: Batch> {
+    queue: mpsc::Sender<Message<B::Item>>,
+    /// Whether the log already says that items are lost.
     losing: AtomicBool,
 }
 
-impl Exporter {
-    pub(super) fn start(target: Target) -> Self {
+impl<B: Batch> Exporter<B> {
+    pub(super) fn start(target: Target, resource: Value, batch: B) -> Self {
         let (queue, inbox) = mpsc::channel(WAITING);
-        tokio::spawn(run(target, inbox));
+        tokio::spawn(run(target, resource, batch, inbox));
         Self {
             queue,
             losing: AtomicBool::new(false),
         }
     }
 
-    pub(super) fn send(&self, span: Span) {
-        let sent = self.queue.try_send(Message::Span(Box::new(span)));
+    pub(super) fn send(&self, item: B::Item) {
+        let sent = self.queue.try_send(Message::Item(Box::new(item)));
         if sent.is_err() && !self.losing.swap(true, Ordering::Relaxed) {
-            logging::warn("OpenTelemetry: spans are dropped, the collector does not take them fast enough");
+            logging::warn(&format!(
+                "OpenTelemetry: {} are dropped, the collector does not take them fast enough",
+                B::SIGNAL.items
+            ));
         }
     }
 
@@ -165,74 +224,146 @@ impl Exporter {
         let (done, sent) = oneshot::channel();
         let all = async { self.queue.send(Message::Flush(done)).await.is_ok() && sent.await.is_ok() };
         if !matches!(tokio::time::timeout(limit, all).await, Ok(true)) {
-            logging::warn("OpenTelemetry: the last spans were not sent in time");
+            logging::warn(&format!(
+                "OpenTelemetry: the last {} were not sent in time",
+                B::SIGNAL.items
+            ));
         }
     }
 }
 
-async fn run(target: Target, mut inbox: mpsc::Receiver<Message>) {
+async fn run<B: Batch>(target: Target, resource: Value, mut batch: B, mut inbox: mpsc::Receiver<Message<B::Item>>) {
     let client = match target.client() {
         Ok(client) => client,
         Err(error) => {
-            logging::warn(&format!("OpenTelemetry: no spans are sent: {error}"));
+            logging::warn(&format!("OpenTelemetry: no {} are sent: {error}", B::SIGNAL.items));
             return;
         }
     };
-    let mut batch: Vec<Span> = Vec::new();
+    let mut courier = Courier {
+        client,
+        target,
+        resource,
+        said: None,
+    };
     let mut due = Instant::now();
     loop {
-        let message = if batch.is_empty() {
+        let message = if batch.waiting() == 0 {
             inbox.recv().await
         } else {
             match tokio::time::timeout_at(due, inbox.recv()).await {
                 Ok(message) => message,
                 Err(_) => {
-                    deliver(&client, &target, &mut batch, RETRIES).await;
+                    courier.deliver(&mut batch, RETRIES).await;
                     continue;
                 }
             }
         };
         match message {
-            Some(Message::Span(span)) => {
-                if batch.is_empty() {
-                    due = Instant::now() + DELAY;
+            Some(Message::Item(item)) => {
+                if batch.waiting() == 0 {
+                    due = Instant::now() + courier.target.interval;
                 }
-                batch.push(*span);
-                if batch.len() >= BATCH {
-                    deliver(&client, &target, &mut batch, RETRIES).await;
+                batch.add(*item);
+                if batch.waiting() >= B::SIGNAL.full {
+                    courier.deliver(&mut batch, RETRIES).await;
                 }
             }
             Some(Message::Flush(done)) => {
                 // The process is ending: one try, no waiting for a better time.
-                deliver(&client, &target, &mut batch, 0).await;
+                courier.deliver(&mut batch, 0).await;
                 if done.send(()).is_err() {
                     return;
                 }
             }
-            None => return deliver(&client, &target, &mut batch, 0).await,
+            None => return courier.deliver(&mut batch, 0).await,
         }
     }
 }
 
-async fn deliver(client: &reqwest::Client, target: &Target, batch: &mut Vec<Span>, retries: u32) {
-    if batch.is_empty() {
-        return;
-    }
-    let spans = batch.len();
-    let body = encode(&target.resource, batch).to_string();
-    batch.clear();
-    let mut pause = Duration::from_secs(1);
-    for retry in 0..=retries {
-        let refused = match post(client, target, body.clone()).await {
-            Ok(()) => return,
-            Err(refused) => refused,
-        };
-        let Some(wait) = refused.again.filter(|_| retry < retries) else {
-            logging::warn(&format!("OpenTelemetry: {spans} spans were not sent: {}", refused.why));
+struct Courier {
+    client: reqwest::Client,
+    target: Target,
+    resource: Value,
+    /// Why the last request failed, which the log says once and not every time.
+    said: Option<String>,
+}
+
+impl Courier {
+    async fn deliver<B: Batch>(&mut self, batch: &mut B, retries: u32) {
+        if batch.waiting() == 0 {
             return;
+        }
+        let [resources, scopes, items] = B::SIGNAL.levels;
+        let body = json!({resources: [{
+            "resource": self.resource,
+            scopes: [{
+                "scope": {"name": "horon-agent", "version": horon_agent_build_meta::version()},
+                items: batch.take(),
+            }],
+        }]})
+        .to_string();
+        let mut pause = Duration::from_secs(1);
+        for retry in 0..=retries {
+            let refused = match self.post(body.clone()).await {
+                Ok(()) => {
+                    self.said = None;
+                    return;
+                }
+                Err(refused) => refused,
+            };
+            let Some(wait) = refused.again.filter(|_| retry < retries) else {
+                if self.said.as_ref() != Some(&refused.why) {
+                    logging::warn(&format!(
+                        "OpenTelemetry: {} were not sent: {}",
+                        B::SIGNAL.items,
+                        refused.why
+                    ));
+                    self.said = Some(refused.why);
+                }
+                return;
+            };
+            tokio::time::sleep(wait.unwrap_or(pause).min(LONGEST_WAIT)).await;
+            pause *= 2;
+        }
+    }
+
+    async fn post(&self, body: String) -> Result<(), Refused> {
+        let request = self
+            .client
+            .post(&self.target.url)
+            .headers(self.target.headers.clone())
+            .header(CONTENT_TYPE, "application/json")
+            .body(body);
+        let response = request.send().await.map_err(|error| Refused {
+            again: (!error.is_builder()).then_some(None),
+            why: error.without_url().to_string(),
+        })?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let for_now = matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT
+                | StatusCode::TOO_MANY_REQUESTS
+                | StatusCode::BAD_GATEWAY
+                | StatusCode::SERVICE_UNAVAILABLE
+                | StatusCode::GATEWAY_TIMEOUT
+        );
+        let seconds = response
+            .headers()
+            .get(RETRY_AFTER)
+            .map(|value| value.to_str().map(str::parse));
+        let after = match seconds {
+            Some(Ok(Ok(seconds))) => Some(Duration::from_secs(seconds)),
+            // Absent, or a date: the pause this side would take anyway.
+            _ => None,
         };
-        tokio::time::sleep(wait.unwrap_or(pause).min(LONGEST_WAIT)).await;
-        pause *= 2;
+        Err(Refused {
+            why: format!("the collector answered {status}"),
+            again: for_now.then_some(after),
+        })
     }
 }
 
@@ -242,85 +373,8 @@ struct Refused {
     again: Option<Option<Duration>>,
 }
 
-async fn post(client: &reqwest::Client, target: &Target, body: String) -> Result<(), Refused> {
-    let request = client
-        .post(&target.url)
-        .headers(target.headers.clone())
-        .header(CONTENT_TYPE, "application/json")
-        .body(body);
-    let response = request.send().await.map_err(|error| Refused {
-        again: (!error.is_builder()).then_some(None),
-        why: error.without_url().to_string(),
-    })?;
-    let status = response.status();
-    if status.is_success() {
-        return Ok(());
-    }
-    let for_now = matches!(
-        status,
-        StatusCode::REQUEST_TIMEOUT
-            | StatusCode::TOO_MANY_REQUESTS
-            | StatusCode::BAD_GATEWAY
-            | StatusCode::SERVICE_UNAVAILABLE
-            | StatusCode::GATEWAY_TIMEOUT
-    );
-    let seconds = response
-        .headers()
-        .get(RETRY_AFTER)
-        .map(|value| value.to_str().map(str::parse));
-    let after = match seconds {
-        Some(Ok(Ok(seconds))) => Some(Duration::from_secs(seconds)),
-        // Absent, or a date: the pause this side would take anyway.
-        _ => None,
-    };
-    Err(Refused {
-        why: format!("the collector answered {status}"),
-        again: for_now.then_some(after),
-    })
-}
-
-fn encode(resource: &[(String, String)], spans: &[Span]) -> Value {
-    let resource: Vec<Value> = resource
-        .iter()
-        .map(|(key, value)| attribute(key, &json!(value)))
-        .collect();
-    let spans: Vec<Value> = spans.iter().map(encode_span).collect();
-    json!({"resourceSpans": [{
-        "resource": {"attributes": resource},
-        "scopeSpans": [{
-            "scope": {"name": "horon-agent", "version": horon_agent_build_meta::version()},
-            "spans": spans,
-        }],
-    }]})
-}
-
-fn encode_span(span: &Span) -> Value {
-    // Numbers of `Span.SpanKind` and `Status.StatusCode`; names are not allowed.
-    const INTERNAL: u8 = 1;
-    const CLIENT: u8 = 3;
-    const ERROR: u8 = 2;
-    let mut attributes: Vec<Value> = span
-        .attributes
-        .iter()
-        .map(|(key, value)| attribute(key, value))
-        .collect();
-    let mut encoded = json!({
-        "traceId": hex(&span.trace),
-        "spanId": hex(&span.id),
-        "name": span.name,
-        "kind": if span.client { CLIENT } else { INTERNAL },
-        "startTimeUnixNano": nanos(span.start),
-        "endTimeUnixNano": nanos(span.end),
-    });
-    if let Some(parent) = &span.parent {
-        encoded["parentSpanId"] = json!(hex(parent));
-    }
-    if let Some(error) = span.error {
-        attributes.push(attribute("error.type", &json!(error)));
-        encoded["status"] = json!({"code": ERROR});
-    }
-    encoded["attributes"] = json!(attributes);
-    encoded
+pub(super) fn attributes(list: &[(&'static str, Value)]) -> Vec<Value> {
+    list.iter().map(|(key, value)| attribute(key, value)).collect()
 }
 
 fn attribute(key: &str, value: &Value) -> Value {
@@ -338,13 +392,13 @@ fn any_value(value: &Value) -> Value {
     }
 }
 
-fn nanos(time: SystemTime) -> String {
+pub(super) fn nanos(time: SystemTime) -> String {
     time.duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos())
         .to_string()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes
         .iter()
         .fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {

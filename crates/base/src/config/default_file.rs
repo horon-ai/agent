@@ -118,9 +118,9 @@ stream_rules = false
 # Stop a response that repeats the same long sentence four times in a row.
 # Code blocks, tables, headings and lists are not counted.
 repeat_guard = false
-# Send OpenTelemetry traces of turns, model calls and tool calls, without their
-# content, to OTEL_EXPORTER_OTLP_ENDPOINT (default http://localhost:4318).
-# Env override: HORON_AGENT_OTEL.
+# Send OpenTelemetry traces, metrics and events of turns, model calls and tool
+# calls, without their content, to OTEL_EXPORTER_OTLP_ENDPOINT (default
+# http://localhost:4318). Env override: HORON_AGENT_OTEL.
 otel = false
 # Each [[stream_rules]] entry names an id, a Rust regex pattern, and the body to
 # inject. Optional keys: scope (["text"] default, "tool", "tool:<name>"), paths

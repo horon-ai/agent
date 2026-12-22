@@ -63,7 +63,7 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |
 | `[features] pricing_refresh` | `false` | `true`; `HORON_AGENT_PRICING_REFRESH=1\|0` per process |
-| `[features] otel` | `false` | `true` sends OpenTelemetry traces; `HORON_AGENT_OTEL` per process ([telemetry](#opentelemetry-traces)) |
+| `[features] otel` | `false` | `true` sends OpenTelemetry traces, metrics and events; `HORON_AGENT_OTEL` per process ([telemetry](#opentelemetry)) |
 | `[prewalk] enabled` | `false` | `true`, which needs `into` (a model id or `role:<name>`) |
 | `[storage] sync` | `full` (power-loss durable) | `fast` (crash durable); `HORON_AGENT_STORAGE_SYNC` per process |
 | `[server] idle_hibernation_secs` | `1800` (releases derived caches, a Python `eval` kernel, a program under `debug` and the `browser`) | `0` disables; `HORON_AGENT_IDLE_HIBERNATION_SECS` per process |
@@ -94,20 +94,29 @@ See [tools.md](tools.md) for tiers.
 | `HORON_AGENT_RUN_AUTO_POKE=0` | `horon run` does not continue unfinished todos |
 | `HORON_AGENT_API_BIND`, `HORON_AGENT_API_INSECURE_BEHIND_PROXY` | TCP listener of `api-bridge` ([harness-api.md](harness-api.md)) |
 
-## OpenTelemetry traces
+## OpenTelemetry
 
-`[features] otel = true` (or `HORON_AGENT_OTEL=1`) sends traces to an OpenTelemetry collector. One turn is one trace, with a span for each model call and each tool call; a subagent's turn sits under the turn that started it. Spans carry names, durations, token counts, the session and tool call ids, and the kind of a failure. They never carry prompts, answers, tool inputs or results, or error texts.
+`[features] otel = true` (or `HORON_AGENT_OTEL=1`) sends traces, metrics and events to an OpenTelemetry collector.
 
-The standard variables choose where they go. The server reads them when it starts.
+- **Traces**: one per turn, with a span for each model call and each tool call; a subagent's turn sits under the turn that started it.
+- **Metrics**: how long turns, model calls and tool calls take (`gen_ai.invoke_agent.duration`, `gen_ai.client.inference.duration`, `gen_ai.execute_tool.duration`), tokens (`gen_ai.client.inference.usage.*`), cost at list price (`horon.cost.usage`, only for routes billed by the token), sessions started (`horon.session.count`) and changed lines (`horon.lines_of_code.count`, `type` is `added` or `removed`).
+- **Events**: `horon.session.start` and `.end`, `horon.tool.blocked` (a refused call and what refused it), `horon.approval.resolved`, `horon.compaction`.
+
+They carry names, durations, counts, the session and tool call ids, and the kind of a failure. They never carry prompts, answers, tool inputs or results, or error texts.
+
+The standard variables choose what is sent and where. The server reads them when it starts.
 
 | Variable | Effect |
 | --- | --- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Collector address, default `http://localhost:4318`; `/v1/traces` is added |
-| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | The full address instead |
+| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | `none` turns that signal off; default `otlp` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Collector address, default `http://localhost:4318`; `/v1/traces`, `/v1/metrics` or `/v1/logs` is added |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `..._METRICS_ENDPOINT`, `..._LOGS_ENDPOINT` | The full address of one signal instead |
 | `OTEL_EXPORTER_OTLP_HEADERS` | `name=value,name=value`, URL-encoded, for keys |
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Name (default `horon-agent`) and labels of this process |
 | `OTEL_EXPORTER_OTLP_TIMEOUT` | Milliseconds per request, default `10000` |
+| `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between metric requests, default `60000` |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | `cumulative` (default) or `delta`, for a backend that adds up itself |
 
-Spans are sent over HTTP as JSON; gRPC is not supported, so name the collector's HTTP port. No spans arriving? The server log has an `OpenTelemetry:` line for each refused or dropped batch.
+Everything is sent over HTTP as JSON; gRPC is not supported, so name the collector's HTTP port. Nothing arriving? The server log has an `OpenTelemetry:` line that says why a request was refused. A collector without a metrics or logs pipeline answers `404`; set that signal's exporter to `none`.
 
 Provider keys and profiles are covered in [providers.md](providers.md).
