@@ -63,9 +63,15 @@ pub(super) struct Committed<T> {
 
 /// How long an answered commit waits for others to share its confirmation.
 ///
-/// Long enough for a tool that only looks at something, whose call and result are
-/// two commits, and far shorter than a model takes to answer.
-pub(super) const SHARED_CONFIRMATION: Duration = Duration::from_millis(5);
+/// A flush that is running holds up the next commit, so it starts once the
+/// commits of a step are through: a tool that only looks at something takes
+/// milliseconds between the commit of its call and that of its result. A model
+/// takes far longer to answer than all of this.
+pub(super) const SHARED_CONFIRMATION: Pause = Pause {
+    delay: Duration::from_millis(20),
+    limit: Duration::from_millis(30),
+    lapses: false,
+};
 
 /// The commits that were answered before the disk confirmed them.
 #[derive(Default)]
@@ -419,7 +425,7 @@ impl Writer {
 
     /// Run `append` and answer it before `confirm` makes it durable.
     ///
-    /// `confirm` follows within `shared`, or with the next job that has to be
+    /// `confirm` follows after `shared`, or with the next job that has to be
     /// durable if that comes first, and covers every commit answered until then.
     /// When it fails, the next commit tries it again first and fails with its
     /// error if it fails once more, so no commit is answered on top of one the
@@ -428,7 +434,7 @@ impl Writer {
         &self,
         append: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
         confirm: Confirm,
-        shared: Duration,
+        shared: Pause,
     ) -> Result<Committed<T>> {
         self.went_ahead.store(true, Ordering::Relaxed);
         let owed = Arc::clone(&self.owed);
@@ -446,12 +452,7 @@ impl Writer {
             })
         })?;
         let owed = Arc::clone(&self.owed);
-        let pause = Pause {
-            delay: shared,
-            limit: Duration::ZERO,
-            lapses: false,
-        };
-        self.leave(Later::Confirmation, pause, move |writer| {
+        self.leave(Later::Confirmation, shared, move |writer| {
             if let Err(error) = Owed::settle(&owed, writer) {
                 crate::logging::warn(&format!("{error:#}; the session's next commit tries again"));
             }

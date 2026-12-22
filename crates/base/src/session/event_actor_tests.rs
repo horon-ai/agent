@@ -65,6 +65,13 @@ fn pool_drop_drains_queued_jobs_before_releasing_lock() -> Result<()> {
 /// Longer than any test runs.
 const NEVER: Duration = Duration::from_secs(3600);
 
+/// A confirmation that comes only when something asks for it.
+const UNSHARED: Pause = Pause {
+    delay: NEVER,
+    limit: Duration::ZERO,
+    lapses: false,
+};
+
 fn pool_writer(id: &str) -> Result<(tempfile::TempDir, Arc<Writer>)> {
     let root = tempfile::tempdir()?;
     let paths = store::SessionPaths::new(root.path().join("sessions"));
@@ -155,7 +162,7 @@ fn a_commit_that_waits_confirms_the_ones_answered_ahead_of_it() -> Result<()> {
         writer.commit_ahead(
             noted(&note, commit),
             Box::new(noted(&note, &format!("{commit} kept"))),
-            NEVER,
+            UNSHARED,
         )?;
     }
     assert_eq!(
@@ -174,11 +181,15 @@ fn a_commit_that_waits_confirms_the_ones_answered_ahead_of_it() -> Result<()> {
 }
 
 #[test]
-fn a_later_commit_does_not_postpone_a_confirmation() -> Result<()> {
+fn later_commits_postpone_a_confirmation_only_so_far() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_unasked")?;
     let (note, order) = mpsc::channel();
-    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "first")), Duration::from_millis(20))?;
-    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "second")), NEVER)?;
+    let soon = Pause {
+        delay: Duration::from_millis(20),
+        ..UNSHARED
+    };
+    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "first")), soon)?;
+    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "second")), UNSHARED)?;
     // Nobody asks for it, and it comes.
     for expected in ["first", "second"] {
         assert_eq!(order.recv_timeout(Duration::from_secs(60))?, expected);
@@ -190,7 +201,7 @@ fn a_later_commit_does_not_postpone_a_confirmation() -> Result<()> {
 fn derived_files_follow_the_confirmation_of_their_commit() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_files_after")?;
     let (note, order) = mpsc::channel();
-    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "kept")), NEVER)?;
+    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "kept")), UNSHARED)?;
     let written = note.clone();
     writer.defer(Derived::Store, AT_ONCE, move |_| {
         let _ = written.send("files".to_owned());
@@ -216,19 +227,19 @@ fn failing(failures: usize) -> (Confirm, Arc<AtomicUsize>) {
 fn no_commit_is_answered_on_top_of_one_the_disk_refused() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_owed")?;
     let (confirm, tries) = failing(3);
-    writer.commit_ahead(|_| Ok(()), confirm, NEVER)?;
+    writer.commit_ahead(|_| Ok(()), confirm, UNSHARED)?;
     let kept = || -> Confirm { Box::new(|_| Ok(())) };
     let refused = [
         writer.commit(|_| Ok(()), kept()).map(drop),
         // It has failed now, so not even a commit that would not wait passes it.
-        writer.commit_ahead(|_| Ok(()), kept(), NEVER).map(drop),
+        writer.commit_ahead(|_| Ok(()), kept(), UNSHARED).map(drop),
         writer.call(|_| Ok(())),
     ];
     for refused in refused {
         let refused = refused.expect_err("the earlier commit is in the way");
         assert!(format!("{refused:#}").contains("the disk is full"), "{refused:#}");
     }
-    writer.commit_ahead(|_| Ok(()), kept(), NEVER)?;
+    writer.commit_ahead(|_| Ok(()), kept(), UNSHARED)?;
     writer.call(|_| Ok(()))?;
     assert_eq!(
         tries.load(Ordering::SeqCst),
@@ -242,7 +253,7 @@ fn no_commit_is_answered_on_top_of_one_the_disk_refused() -> Result<()> {
 fn a_closing_session_tries_a_failed_confirmation_once_more() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_owed_close")?;
     let (confirm, tries) = failing(1);
-    writer.commit_ahead(|_| Ok(()), confirm, NEVER)?;
+    writer.commit_ahead(|_| Ok(()), confirm, UNSHARED)?;
     drop(writer);
     assert_eq!(tries.load(Ordering::SeqCst), 2);
     Ok(())

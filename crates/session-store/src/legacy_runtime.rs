@@ -146,9 +146,16 @@ pub fn runtime_sources(
                 }
             }
             let home = paths.root().parent().ok_or_else(migration_required)?;
+            // The snapshot is asked about first. Almost no session has one, and
+            // Windows answers a question about the log only once a flush of it
+            // that is running has ended.
+            let snapshot = local_snapshot(home, id);
+            if matches!(fs::symlink_metadata(&snapshot), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+                return Ok(None);
+            }
             // Only a canonical log can be admitted here; a legacy-only home has no
             // runtime source decision to make yet.
-            if paths.events_log(id)?.try_exists()? && local_source_applicable(home, id)? {
+            if paths.events_log(id)?.try_exists()? && local_source_applicable(&snapshot, id)? {
                 return Err(migration_required());
             }
             return Ok(None);
@@ -220,13 +227,16 @@ pub fn runtime_sources(
     Ok(Some(value.sources))
 }
 
+fn local_snapshot(home: &Path, id: &SessionId) -> std::path::PathBuf {
+    home.join("sessions").join(format!("{}.json", id.as_str()))
+}
+
 /// The primary legacy snapshot `sessions/<id>.json` is the only file the offline
 /// replay can apply for this id. A missing file, another session's body, or bytes
 /// that do not parse as a snapshot cannot be migrated for this id, so they are not
 /// applicable local sources and must not mask an already valid canonical log.
-fn local_source_applicable(home: &Path, id: &SessionId) -> Result<bool, StoreError> {
-    let path = home.join("sessions").join(format!("{}.json", id.as_str()));
-    match fs::symlink_metadata(&path) {
+fn local_source_applicable(path: &Path, id: &SessionId) -> Result<bool, StoreError> {
+    match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => {}
         Ok(_) => return Err(migration_required()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -234,7 +244,7 @@ fn local_source_applicable(home: &Path, id: &SessionId) -> Result<bool, StoreErr
     }
     // Only the identity is deserialized; other fields are skipped while streaming,
     // so a large historical snapshot is never buffered as a whole.
-    match serde_json::from_reader::<_, LocalSourceIdentity>(BufReader::new(fs::File::open(&path)?)) {
+    match serde_json::from_reader::<_, LocalSourceIdentity>(BufReader::new(fs::File::open(path)?)) {
         Ok(identity) => Ok(identity.id == id.as_str()),
         Err(_) => Ok(false),
     }

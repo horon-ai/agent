@@ -24,8 +24,8 @@
 //! aside for it, several times what the session it last served holds.
 //!
 //! A commit that may be answered before the disk has it leaves its confirmation
-//! as a deferred job too, a few milliseconds away, so the commits of one step
-//! share one flush.
+//! as a deferred job too, some milliseconds away, so the commits of one step
+//! share one flush and none of them waits for it.
 //!
 //! Derived files are not part of a commit. A commit leaves them as a deferred
 //! job, and the worker runs it once no commit is waiting, so a turn never waits

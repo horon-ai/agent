@@ -12,8 +12,11 @@
 //! names here is a change there.
 
 use anyhow::{Context, Result};
+use std::collections::HashMap;
 use std::fs;
+use std::io::{ErrorKind, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use crate::storage;
 
@@ -52,6 +55,44 @@ fn sanitize_tool(tool: &str) -> String {
     name
 }
 
+/// What a session's folder holds.
+struct Folder {
+    /// The id of the next artifact.
+    next: u64,
+    /// The size of all artifacts together.
+    bytes: u64,
+}
+
+/// The folders this process saves to. Listing one takes as long as the session
+/// is old, so it happens once and not for every tool result.
+static FOLDERS: LazyLock<Mutex<HashMap<PathBuf, Folder>>> = LazyLock::new(Mutex::default);
+
+fn folders() -> MutexGuard<'static, HashMap<PathBuf, Folder>> {
+    FOLDERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Forget the folder of a session that ended.
+pub fn forget_session(session_id: &str) {
+    if let Ok(dir) = session_dir(session_id) {
+        folders().remove(&dir);
+    }
+}
+
+/// Take the next id in `dir`, which exists afterwards.
+fn take_id(dir: &Path) -> Result<u64> {
+    let mut folders = folders();
+    if let Some(folder) = folders.get_mut(dir) {
+        folder.next += 1;
+        return Ok(folder.next - 1);
+    }
+    fs::create_dir_all(dir).with_context(|| format!("create artifact directory {}", dir.display()))?;
+    let kept = list(dir);
+    let id = kept.iter().map(|artifact| artifact.id + 1).max().unwrap_or(0);
+    let bytes = kept.iter().map(|artifact| artifact.size).sum();
+    folders.insert(dir.to_path_buf(), Folder { next: id + 1, bytes });
+    Ok(id)
+}
+
 /// Save `text` as the next artifact for `session_id` and return its id.
 ///
 /// Ids are allocated by incrementing the largest numeric prefix present, so a
@@ -64,23 +105,38 @@ pub fn save(session_id: &str, tool: &str, text: &str) -> Result<u64> {
 /// Save a shared tool preview's original, with an optional lower file cap.
 pub fn save_with_file_cap(session_id: &str, tool: &str, text: &str, cap_mib: Option<usize>) -> Result<u64> {
     let dir = session_dir(session_id)?;
-    fs::create_dir_all(&dir).with_context(|| format!("create artifact directory {}", dir.display()))?;
     let tool = sanitize_tool(tool);
-    let mut id = next_id(&dir);
+    let mut recreated = false;
     loop {
+        let id = take_id(&dir)?;
         let path = dir.join(format!("{id}.{tool}{ARTIFACT_SUFFIX}"));
-        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                write_bounded(&mut file, text, cap_mib)
-                    .with_context(|| format!("write artifact {}", path.display()))?;
-                enforce_session_cap(&dir);
-                return Ok(id);
+        let mut file = match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => file,
+            // Another process saves for this session too, or removed its folder.
+            Err(error)
+                if error.kind() == ErrorKind::AlreadyExists || (error.kind() == ErrorKind::NotFound && !recreated) =>
+            {
+                recreated |= error.kind() == ErrorKind::NotFound;
+                folders().remove(&dir);
+                continue;
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => id += 1,
             Err(error) => {
                 return Err(error).with_context(|| format!("create artifact {}", path.display()));
             }
+        };
+        let written =
+            write_bounded(&mut file, text, cap_mib).with_context(|| format!("write artifact {}", path.display()))?;
+        drop(file);
+        let mut folders = folders();
+        if let Some(folder) = folders.get_mut(&dir) {
+            folder.bytes += written;
+            if folder.bytes > SESSION_CAP_BYTES {
+                // Under the lock, so that nobody takes an id from a listing that
+                // is being shortened.
+                folder.bytes = enforce_session_cap(&dir);
+            }
         }
+        return Ok(id);
     }
 }
 
@@ -112,32 +168,37 @@ pub fn spill(session_id: &str, tool: &str, text: &str, inline_budget: usize) -> 
     }
 }
 
-fn next_id(dir: &Path) -> u64 {
-    let mut max: Option<u64> = None;
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(stem) = name.strip_suffix(ARTIFACT_SUFFIX) else {
-                continue;
-            };
-            let Some(prefix) = stem.split('.').next() else {
-                continue;
-            };
-            if let Ok(id) = prefix.parse::<u64>() {
-                max = Some(max.map_or(id, |current: u64| current.max(id)));
-            }
-        }
-    }
-    max.map_or(0, |current| current + 1)
+/// One artifact on disk.
+struct Artifact {
+    id: u64,
+    path: PathBuf,
+    size: u64,
 }
 
-fn write_bounded(file: &mut std::fs::File, text: &str, cap_mib: Option<usize>) -> Result<()> {
-    use std::io::Write;
+fn list(dir: &Path) -> Vec<Artifact> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let stem = name.strip_suffix(ARTIFACT_SUFFIX)?;
+            Some(Artifact {
+                id: stem.split('.').next()?.parse().ok()?,
+                path: entry.path(),
+                size: entry.metadata().map_or(0, |metadata| metadata.len()),
+            })
+        })
+        .collect()
+}
 
+/// Write `text`, cut to the cap, and return how many bytes that took.
+fn write_bounded(file: &mut std::fs::File, text: &str, cap_mib: Option<usize>) -> Result<u64> {
     let file_cap = cap_mib.map_or(ARTIFACT_KEEP_BYTES * 2, |mib| mib.clamp(1, 16) * 1024 * 1024);
     if text.len() <= file_cap {
         file.write_all(text.as_bytes())?;
-        return Ok(());
+        return Ok(text.len() as u64);
     }
     let keep = cap_mib.map_or(ARTIFACT_KEEP_BYTES, |_| (file_cap - 160) / 2);
     let head_end = floor_char_boundary(text, keep);
@@ -176,7 +237,7 @@ fn write_bounded(file: &mut std::fs::File, text: &str, cap_mib: Option<usize>) -
         )?;
     }
     file.write_all(&text.as_bytes()[tail_start..])?;
-    Ok(())
+    Ok(file.stream_position()?)
 }
 
 fn floor_char_boundary(text: &str, at: usize) -> usize {
@@ -187,34 +248,21 @@ fn floor_char_boundary(text: &str, at: usize) -> usize {
     at
 }
 
-/// Delete the lowest-id artifacts until the session is back under its cap.
-fn enforce_session_cap(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut files: Vec<(u64, PathBuf, u64)> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let stem = name.strip_suffix(ARTIFACT_SUFFIX)?;
-            let id = stem.split('.').next()?.parse::<u64>().ok()?;
-            let size = entry.metadata().ok()?.len();
-            Some((id, entry.path(), size))
-        })
-        .collect();
-    let mut total: u64 = files.iter().map(|(_, _, size)| *size).sum();
-    if total <= SESSION_CAP_BYTES {
-        return;
-    }
-    files.sort_by_key(|(id, _, _)| *id);
-    for (_, path, size) in files {
+/// Delete the lowest-id artifacts until the session is back under its cap, and
+/// return how many bytes are left.
+fn enforce_session_cap(dir: &Path) -> u64 {
+    let mut artifacts = list(dir);
+    let mut total: u64 = artifacts.iter().map(|artifact| artifact.size).sum();
+    artifacts.sort_by_key(|artifact| artifact.id);
+    for artifact in artifacts {
         if total <= SESSION_CAP_BYTES {
             break;
         }
-        if fs::remove_file(&path).is_ok() {
-            total = total.saturating_sub(size);
+        if fs::remove_file(&artifact.path).is_ok() {
+            total = total.saturating_sub(artifact.size);
         }
     }
+    total
 }
 
 #[cfg(test)]
