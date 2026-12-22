@@ -60,6 +60,7 @@ mod monitor;
 mod name_suggestions;
 pub(crate) mod nested_agents;
 pub(crate) mod new_context;
+mod notebook;
 pub(crate) mod package_tool;
 mod patch;
 pub mod path_policy;
@@ -142,7 +143,6 @@ fn build_allows(name: &str) -> bool {
 }
 
 /// Release every per-session cache this module owns.
-///
 /// A closed session must not keep a monitor runtime (and its sampler thread), an
 /// answer ledger, or a durable input store alive. The journals keep the durable
 /// rows; this releases only the in-memory handles.

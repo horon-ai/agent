@@ -673,6 +673,20 @@ Refusal text names the source a name belongs to. A skill from a working folder's
 
 In plan mode every action that writes is refused, `install` included, which additionally declares the network effect for its clone. `manage_skill` declares those effects per action, and the plan-mode gate blocks calls with the write effect before execution. That gate is described in [Tool effects, plan mode, and approval tiers](#tool-effects-plan-mode-and-approval-tiers).
 
+## Jupyter notebooks as cells
+
+`read`, `edit` and `write` handle an `.ipynb` file as text with one heading per cell, `# %% [code] id=calc` (`crates/app-core/src/tool/notebook.rs`). The model needs no notebook tool and no cell numbers, and pays no tokens for JSON escapes or embedded images.
+
+| Step | What happens |
+|---|---|
+| `read` | Every cell is shown under its heading. The outputs follow the last line in short form: 2,000 bytes per cell, about 16,000 per notebook, and only the type and size of an image. |
+| `edit` | The change is made in that text, and only the cells that differ are written anew. All other bytes stay, so a long number in an output is never rounded. |
+| A changed code cell | Its `outputs` and `execution_count` are cleared, because they belong to the old code. Its id and metadata stay. |
+| A new heading | Makes a cell. Notebooks of format 4.5 or later get an id for it. |
+| `write` with a cell heading in the first line | Makes a notebook, or replaces one and keeps the cells that did not change. |
+
+A notebook stays plain JSON when it could not be shown without loss: a format before 4, JSON that does not parse, or a cell that contains a line like a heading. `read path:raw`, `apply_patch`, `replace` and `agentgrep` always work on the JSON. An unchanged notebook that is read again is sent again, because running it changes its outputs and not its cells.
+
 ## Reading pull requests and issues
 
 `read` resolves `pr://` and `issue://` through the GitHub CLI (`crates/app-core/src/tool/read_github.rs`). `gh` supplies the account, the repository of the working folder and a company's own server, so Horon stores no token.
