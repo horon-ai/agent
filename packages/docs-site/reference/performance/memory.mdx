@@ -283,8 +283,17 @@ and glibc hands back what it cached for a thread only when the thread ends.
 
 `release_retained_heap` asks the system allocator through `platform::process::release_free_heap`: `malloc_trim` on glibc,
 `malloc_zone_pressure_relief` on macOS, and `HeapSetInformation(HeapOptimizeResources)` followed by `HeapCompact` on Windows. musl has no such call.
-On macOS the pages go back to the system at once, and the process footprint (Activity Monitor's "Memory") falls, but the resident size counts
-them until something else needs them. The RSS cells of the macOS benchmark therefore do not show a release.
+
+A Mac counts a page that was given back as resident until something else needs it. A release shows in the process footprint (Activity Monitor's
+"Memory"), not in the RSS cells of the macOS benchmark. How much the call does depends on the system (run 50939171345, footprint of about 50 MB of
+blocks after they were freed and after the call):
+
+| Blocks | macOS 15.8, freed | macOS 15.8, after the call | macOS 26.7, freed | macOS 26.7, after the call |
+|---|---|---|---|---|
+| 512 bytes | 2.2 MB | 0 MB | 0.6 MB | 0.6 MB |
+| 64 KB | 2.8 MB | 0.1 MB | 49.3 MB | 49.3 MB |
+
+macOS 26 gives most small blocks back as they are freed, keeps freed 64 KB blocks for reuse, and the call changes neither.
 
 ## Allocator A/B: glibc stays the Linux default
 
