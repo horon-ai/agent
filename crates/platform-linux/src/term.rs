@@ -57,6 +57,7 @@ fn check_inner(pid: u32, strict: bool) -> StdinState {
 
 /// The descriptor a thread is blocked reading, from the line
 /// `/proc/PID/syscall` holds: the number of the call and its arguments.
+#[cfg(target_os = "linux")]
 fn read_descriptor(call: &str) -> Option<u32> {
     let mut fields = call.split_whitespace();
     let is_read = fields.next()?.parse() == Ok(libc::SYS_read);
@@ -64,6 +65,12 @@ fn read_descriptor(call: &str) -> Option<u32> {
         return None;
     };
     is_read.then_some(descriptor)
+}
+
+/// Non-Linux systems do not expose `/proc/PID/syscall` in the Linux format.
+#[cfg(not(target_os = "linux"))]
+fn read_descriptor(_call: &str) -> Option<u32> {
+    None
 }
 
 /// Whether `descriptor` of `pid` is the file its stdin is.
@@ -242,6 +249,7 @@ mod tests {
         assert_eq!(state("sleep 2 < /dev/null; true"), StdinState::NotReading);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn only_a_read_names_a_descriptor() {
         let line = |call: libc::c_long, first: &str| format!("{call} {first} 0x7ffd 0x2000 0x0");
