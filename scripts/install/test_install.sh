@@ -310,7 +310,7 @@ fi
 grep -q '^https://github.com/horon-ai/agent/releases/download/v1.2.3/horon-agent-linux-x86_64.tar.gz$' "$url_log"
 grep -q '^https://github.com/horon-ai/agent/releases/download/v1.2.3/SHA256SUMS$' "$url_log"
 grep -q '^https://github.com/horon-ai/agent/releases/download/v1.2.3/horon-tui-linux-x86_64.tar.gz$' "$url_log"
-if grep -v -e '^https://github.com/horon-ai/agent/' "$url_log" | grep -q .; then
+if grep -v -e '^https://github.com/horon-ai/agent/' "$url_log" | grep . >/dev/null; then
   echo "installer contacted a non-canonical release host" >&2
   exit 1
 fi

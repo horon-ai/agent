@@ -110,7 +110,7 @@ if (( moved == 1 )); then
   # script spawned (setsid with `--wait`, or `rm` itself), which lives until the
   # deletion ends, so `--wait` waits for the real work and not for a launcher.
   detach=(nohup)
-  if command -v setsid >/dev/null 2>&1 && setsid --help 2>&1 | grep -q -- '--wait'; then
+  if command -v setsid >/dev/null 2>&1 && setsid --help 2>&1 | grep -- '--wait' >/dev/null; then
     detach=(nohup setsid --wait)
   fi
   if [[ -n "$SUDO" ]]; then
