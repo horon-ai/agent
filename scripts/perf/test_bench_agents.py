@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -162,8 +164,51 @@ while True:
 """
 
 
+# Works for a second in a home it does not know and takes no key meanwhile. It
+# notes every start, and ends when it is asked to.
+NEWCOMER = r"""
+import os, signal, sys, time, tty
+tty.setraw(0)
+def note(word):
+    with open(os.environ["NOTES"], "a") as notes:
+        notes.write(word + "\n")
+def leave(*_):
+    note("left")
+    sys.exit(0)
+signal.signal(signal.SIGTERM, leave)
+if not os.path.exists("installed"):
+    end = time.process_time() + 1
+    while time.process_time() < end:
+        pass
+    open("installed", "w").close()
+    note("installed")
+os.write(1, b"welcome\r\n")
+while True:
+    typed = os.read(0, 64)
+    os.write(1, b"mock-ok" if typed == b"\r" else typed)
+"""
+
+
 @unittest.skipIf(os.name == "nt", "there is no pty on Windows")
 class TerminalRun(unittest.TestCase):
+    def test_what_an_agent_does_once_is_done_before_the_first_run(self) -> None:
+        short = {"SETTLE_S": 0.1, "IDLE_S": 0.1, "KEYS": "αβγ", "PAUSE_BETWEEN_KEYS_S": 0.01, "CALM_S": 0.3,
+                 "LOOK_S": 0.1}
+        with tempfile.TemporaryDirectory() as folder:
+            notes = os.path.join(folder, "notes")
+
+            def launch(_name, _binary, _mock, _root, _cwd):
+                return [sys.executable, "-c", NEWCOMER], {**os.environ, "NOTES": notes}
+
+            with mock.patch.multiple(bench_terminal, launch=launch, **short), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                [row] = bench_terminal.measure({"jcode": "jcode"}, 2)
+            with open(notes, encoding="utf-8") as fh:
+                told = fh.read().split()
+        self.assertEqual(row["completed_runs"], 2, row["failure"])
+        self.assertLess(row["ready_ms"], 900, "the installation is not part of a run")
+        self.assertEqual(told, ["installed", "left", "left", "left"])
+
     def test_a_client_is_measured_from_its_start_to_its_answer(self) -> None:
         short = {"SETTLE_S": 0.1, "IDLE_S": 0.2, "KEYS": "αβγ", "PAUSE_BETWEEN_KEYS_S": 0.01}
         with tempfile.TemporaryDirectory() as folder, mock.patch.multiple(bench_terminal, **short):
