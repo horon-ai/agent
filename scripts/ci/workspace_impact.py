@@ -54,8 +54,9 @@ FULL_COMMON_PACKAGES: tuple[str, ...] = (
     "horon-agent-config-types",
     "horon-agent-extension-sdk",
     "horon-agent-command-risk",
+    "horon-agent-dap",
 )
-LINUX_ONLY_PACKAGES: tuple[str, ...] = ("horon-agent-embedding",)
+LINUX_ONLY_PACKAGES: tuple[str, ...] = ("horon-agent-embedding", "horon-agent-platform-linux")
 PACKAGE_EXAMPLE_NAME = "horon-package-example"
 
 # Shared files with hidden non-Cargo couplings.
