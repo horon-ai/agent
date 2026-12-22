@@ -224,22 +224,34 @@ fn later_commits_postpone_a_confirmation_only_so_far() -> Result<()> {
 
 #[test]
 fn a_confirmed_commit_does_not_hurry_the_next_one() -> Result<()> {
-    let (_root, writer) = pool_writer("session_pool_clock")?;
     let (note, order) = mpsc::channel();
-    let soon = Pause {
-        delay: Duration::from_millis(500),
-        ..UNSHARED
-    };
-    writer.commit_ahead(|_| Ok(()), state(noted(&note, "first")), soon)?;
-    writer.commit(|_| Ok(()), Box::new(noted(&note, "durable")))?;
-    writer.commit_ahead(|_| Ok(()), state(noted(&note, "next")), UNSHARED)?;
-    assert_eq!(order.recv()?, "durable");
-    assert_eq!(
-        order.recv_timeout(Duration::from_secs(1)),
-        Err(mpsc::RecvTimeoutError::Timeout),
-        "the wait of the first one is over"
-    );
-    Ok(())
+    let mut delay = Duration::from_millis(500);
+    loop {
+        let (_root, writer) = pool_writer("session_pool_clock")?;
+        let started = std::time::Instant::now();
+        let soon = Pause { delay, ..UNSHARED };
+        writer.commit_ahead(|_| Ok(()), state(noted(&note, "first")), soon)?;
+        writer.commit(|_| Ok(()), Box::new(noted(&note, "durable")))?;
+        writer.commit_ahead(|_| Ok(()), state(noted(&note, "next")), UNSHARED)?;
+        let (reached, held) = mpsc::channel();
+        writer.enqueue_job(move |_| {
+            let _ = reached.send(std::time::Instant::now());
+        })?;
+        // The worker holds the last wait from here on. On a disk so busy that the
+        // first one ran out before that, the try shows nothing.
+        if held.recv()? < started + delay {
+            assert_eq!(order.recv()?, "durable");
+            assert_eq!(
+                order.recv_timeout(delay * 2),
+                Err(mpsc::RecvTimeoutError::Timeout),
+                "the wait of the first one is over"
+            );
+            return Ok(());
+        }
+        drop(writer);
+        order.try_iter().for_each(drop);
+        delay *= 4;
+    }
 }
 
 #[test]
