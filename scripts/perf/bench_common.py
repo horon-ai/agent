@@ -406,6 +406,8 @@ if IS_WINDOWS:
         _wintypes.DWORD,
     ]
     _kernel32.K32GetProcessMemoryInfo.restype = _wintypes.BOOL
+    _kernel32.GetProcessHandleCount.argtypes = [_wintypes.HANDLE, _ctypes.POINTER(_wintypes.DWORD)]
+    _kernel32.GetProcessHandleCount.restype = _wintypes.BOOL
     _kernel32.PeekNamedPipe.argtypes = [
         _wintypes.HANDLE,
         _wintypes.LPVOID,
@@ -422,18 +424,18 @@ _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _PROCESS_VM_READ = 0x0010
 
 
-def _windows_processes() -> list[tuple[int, int]]:
-    """Every running process as (pid, parent pid), from one Toolhelp snapshot."""
+def _windows_processes() -> list[tuple[int, int, int]]:
+    """Every running process as (pid, parent pid, threads), from one Toolhelp snapshot."""
     snapshot = _kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     if not snapshot or snapshot == _wintypes.HANDLE(-1).value:
         return []
-    entries: list[tuple[int, int]] = []
+    entries: list[tuple[int, int, int]] = []
     try:
         entry = _ProcessEntry32W()
         entry.dwSize = _ctypes.sizeof(_ProcessEntry32W)
         ok = _kernel32.Process32FirstW(snapshot, _ctypes.byref(entry))
         while ok:
-            entries.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID)))
+            entries.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID), int(entry.cntThreads)))
             ok = _kernel32.Process32NextW(snapshot, _ctypes.byref(entry))
     finally:
         _kernel32.CloseHandle(snapshot)
@@ -442,10 +444,25 @@ def _windows_processes() -> list[tuple[int, int]]:
 
 def windows_children_map() -> dict[int, list[int]]:
     children: dict[int, list[int]] = {}
-    for pid, parent in _windows_processes():
+    for pid, parent, _threads in _windows_processes():
         if pid != parent:
             children.setdefault(parent, []).append(pid)
     return children
+
+
+def windows_thread_counts() -> dict[int, int]:
+    return {pid: threads for pid, _parent, threads in _windows_processes()}
+
+
+def windows_handle_count(pid: int) -> int | None:
+    handle = windows_open_process(pid)
+    if handle is None:
+        return None
+    try:
+        count = _wintypes.DWORD()
+        return int(count.value) if _kernel32.GetProcessHandleCount(handle, _ctypes.byref(count)) else None
+    finally:
+        windows_close_handle(handle)
 
 
 def windows_open_process(pid: int) -> int | None:
@@ -806,7 +823,7 @@ def terminate_pgroup(pgid: int | None, timeout: float = 10.0) -> None:
         except (OSError, subprocess.SubprocessError):
             return
         deadline = time.perf_counter() + timeout
-        while time.perf_counter() < deadline and any(pid == pgid for pid, _ in _windows_processes()):
+        while time.perf_counter() < deadline and any(pid == pgid for pid, _, _ in _windows_processes()):
             time.sleep(0.05)
         return
     import signal

@@ -75,6 +75,7 @@ pub mod todo_panel;
 mod tool_expand;
 pub mod tool_line;
 pub mod transcript;
+mod vim;
 mod visual_blocks;
 mod voice;
 mod window;
@@ -386,6 +387,7 @@ fn run_interactive(
     keyboard::guard_panics();
     scroll::guard_panics();
     progress::guard_panics();
+    vim::caret::guard_panics();
     // A terminal that refuses the mode is not a reason to stop: a paste then
     // arrives as ordinary keystrokes, which the editor already handles.
     if let Err(error) = paste::enable() {
@@ -790,7 +792,7 @@ where
     W: std::io::Write,
 {
     crossterm::queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
-    let drawn = draw(terminal, app);
+    let drawn = draw(terminal, app).and_then(|()| vim::caret::show(terminal.backend_mut(), app.vim.block_caret()));
     let ended = crossterm::execute!(terminal.backend_mut(), EndSynchronizedUpdate);
     drawn.and(ended)
 }

@@ -81,14 +81,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bench_common as bc  # noqa: E402
 import bench_core_oneshot as bco  # noqa: E402
+import bench_counters  # noqa: E402
 import bench_fsync_paths as bfp  # noqa: E402
 import bench_peak  # noqa: E402
 import bench_request_bytes as brb  # noqa: E402
+import bench_standings  # noqa: E402
+import bench_tool_rounds as btr  # noqa: E402
 import bench_unsaved_oneshot as buo  # noqa: E402
 
 SUITE = "compare"
 DEFAULT_TOOLS = ["horon", "jcode", "claude_code", "codex", "opencode", "pi", "omp", "omo"]
-SCENARIO_NAMES = ("oneshot", "oneshot_core", "oneshot_unsaved", "sessions", "skill", "mcp")
+SCENARIO_NAMES = ("oneshot", "oneshot_core", "oneshot_unsaved", "sessions", "skill", "mcp",
+                  btr.SCENARIO, btr.RESUME)
 DEFAULT_SCENARIOS = list(SCENARIO_NAMES)
 TURN_PROMPT = "List the files in the current directory, then reply with mock-ok."
 SESSION_TURNS = [
@@ -1290,15 +1294,13 @@ def measure_daemon_sessions(
     turns: int,
     cwd: str,
     timeout: float,
-    probe=None,
     diagnostics=None,
 ) -> dict:
     """Generic N-session harness for a single daemon process.
 
-    ``probe`` optionally returns the daemon's ``server:memory`` payload; its
-    thread and descriptor counts are sampled once every session has saved a
-    turn, so a per-session cost shows up in the population comparison. The live
-    process count in the daemon's tree is read in the same walk as the bytes.
+    Threads and open files are counted once every session has saved a turn, so a
+    per-session cost shows up in the population comparison. The live process
+    count in the daemon's tree is read in the same walk as the bytes.
     """
     daemon = None
     sessions: list[UnixDebugSession] = []
@@ -1343,9 +1345,8 @@ def measure_daemon_sessions(
                     "turn_ms": round(elapsed, 2),
                 }
             )
-        counters, counter_error = read_process_counters(probe)
         if samples:
-            samples[-1].update(counters)
+            samples[-1].update(bench_counters.of_trees([daemon.proc.pid]))
             # Taken after the RSS sample above so the inspection cannot move it.
             samples[-1]["live_heap_bytes"] = live_heap_bytes(daemon.proc.pid)
             samples[-1]["rss_anon_bytes"] = bc.process_tree_status_bytes(daemon.proc.pid, "RssAnon")
@@ -1359,8 +1360,6 @@ def measure_daemon_sessions(
             "turn_ms": turn_times,
             "errors": errors,
             "sessions_created": len(sessions),
-            "counters": counters,
-            "counter_error": counter_error,
             "thread_names": thread_name_counts(daemon.proc.pid),
         }
     finally:
@@ -1483,24 +1482,6 @@ def sessions_client(debug_socket: str, command: str, timeout: float = 60.0) -> s
     raise TimeoutError("debug command timed out")
 
 
-COUNTER_KEYS = ("thread_count", "fd_count")
-
-
-def server_memory_probe(debug_socket: str):
-    """Callable that reads the daemon's own process counters.
-
-    ``server:memory`` is the surface that reports the server process's thread
-    and descriptor counts; it belongs to the horon/jcode command family, so it
-    is passed only to daemons that speak it and every failure stays a skip
-    reason instead of a measurement error.
-    """
-
-    def probe() -> dict:
-        return json.loads(sessions_client(debug_socket, "server:memory", timeout=30))
-
-    return probe
-
-
 def horon_memory_diagnostics(debug_socket: str):
     """Callable that splits a horon daemon's post-turn RSS by what holds it.
 
@@ -1529,35 +1510,6 @@ def horon_memory_diagnostics(debug_socket: str):
         return out
 
     return run
-
-
-def read_process_counters(probe) -> tuple[dict, str | None]:
-    """Thread/descriptor counts from a ``server:memory`` payload.
-
-    Returns the counters that were present plus, when any were not, the reason.
-    A tool without that debug command, or one whose payload has a different
-    process shape, leaves the counters out rather than reporting a zero.
-    """
-    if probe is None:
-        return {}, "no server:memory probe for this tool"
-    try:
-        payload = probe()
-    except Exception as exc:  # noqa: BLE001
-        return {}, f"server:memory unavailable: {str(exc)[:120]}"
-    process = payload.get("process") if isinstance(payload, dict) else None
-    if not isinstance(process, dict):
-        return {}, "server:memory reported no process section"
-    counters: dict[str, int] = {}
-    missing: list[str] = []
-    for key in COUNTER_KEYS:
-        value = process.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            counters[key] = value
-        else:
-            missing.append(key)
-    if missing:
-        return counters, "server:memory did not report " + ", ".join(missing)
-    return counters, None
 
 
 def make_jcode_daemon(binary: str, root: str, cwd: str):
@@ -1817,6 +1769,7 @@ def measure_proc_sessions(make_session, session_count: int, turns: int, timeout:
                     "turn_ms": round(elapsed, 2),
                 }
             )
+        samples[-1].update(bench_counters.of_trees(roots))
         return {
             "sessions": session_count,
             "samples": samples,
@@ -1948,6 +1901,7 @@ def measure_opencode_sessions(
                     "turn_ms": round(elapsed, 2),
                 }
             )
+        samples[-1].update(bench_counters.of_trees([proc.pid]))
         return {
             "sessions": session_count,
             "samples": samples,
@@ -1998,6 +1952,10 @@ class ToolRunner:
     def mcp(self, mock: MockServer, root: str, cwd: str, timeout: float) -> dict:
         """One headless prompt that starts the fixture MCP server and calls it."""
         return unsupported(f"{self.label} has no local stdio MCP support")
+
+    def conversation(self, mock: MockServer, root: str, cwd: str) -> btr.Conversation:
+        """A stored conversation with the agent's usual tools, all of them allowed to run."""
+        raise NotImplementedError
 
     def env_for_version(self, root: str) -> dict:
         raise NotImplementedError
@@ -2063,8 +2021,15 @@ class HoronRunner(ToolRunner):
             turns,
             cwd,
             timeout,
-            probe=server_memory_probe(debug_socket_for(os.path.join(root, "run", "bench.sock"))),
             diagnostics=horon_memory_diagnostics(debug_socket_for(os.path.join(root, "run", "bench.sock"))),
+        )
+
+    def conversation(self, mock: MockServer, root: str, cwd: str) -> btr.Conversation:
+        base = [self.binary, "--no-update", "run", "--quiet", "--provider-profile", "mock", "--model", "mock-model"]
+        return btr.Conversation(
+            self._root(root, mock),
+            lambda prompt: [*base, prompt],
+            lambda prompt: [*base, "--continue", prompt],
         )
 
 
@@ -2109,7 +2074,18 @@ class JcodeRunner(ToolRunner):
             turns,
             cwd,
             timeout,
-            probe=server_memory_probe(debug_socket_for(os.path.join(root, "run", "bench.sock"))),
+        )
+
+    def conversation(self, mock: MockServer, root: str, cwd: str) -> btr.Conversation:
+        def newest() -> str:
+            # `--resume` takes an id, which is the name the session is stored under.
+            stored = Path(root, "home", "sessions").glob("session_*")
+            return max(stored, key=lambda entry: entry.stat().st_mtime).name.split(".", 1)[0]
+
+        return btr.Conversation(
+            self._root(root, mock),
+            lambda prompt: jcode_oneshot_argv(self.binary, prompt, tools=None),
+            lambda prompt: buo.with_flag(jcode_oneshot_argv(self.binary, prompt, tools=None), f"--resume={newest()}"),
         )
 
 
@@ -2159,6 +2135,13 @@ class ClaudeRunner(ToolRunner):
     def sessions(self, mock: MockServer, root: str, cwd: str, count: int, turns: int, timeout: float) -> dict:
         env = claude_env(root, mock.base_url)
         return measure_proc_sessions(lambda: ClaudeSession(self.binary, cwd, env), count, turns, timeout)
+
+    def conversation(self, mock: MockServer, root: str, cwd: str) -> btr.Conversation:
+        return btr.Conversation(
+            claude_env(root, mock.base_url),
+            lambda prompt: claude_oneshot_argv(self.binary, prompt),
+            lambda prompt: buo.with_flag(claude_oneshot_argv(self.binary, prompt), "--continue"),
+        )
 
 
 class CodexRunner(ToolRunner):
@@ -2212,6 +2195,19 @@ class CodexRunner(ToolRunner):
             lambda: CodexSession(self.binary, cwd, env, base_url), count, turns, timeout
         )
 
+    def conversation(self, mock: MockServer, root: str, cwd: str) -> btr.Conversation:
+        def argv(prompt: str) -> list[str]:
+            # The one-shot row only reads; these calls also write a file.
+            line = codex_oneshot_argv(self.binary, mock.base_url or "", prompt)
+            line[line.index("read-only")] = "workspace-write"
+            return line
+
+        return btr.Conversation(
+            codex_env(root),
+            argv,
+            lambda prompt: [*argv(prompt)[:-1], "resume", "--last", prompt],
+        )
+
 
 class OpencodeRunner(ToolRunner):
     name = "opencode"
@@ -2243,6 +2239,13 @@ class OpencodeRunner(ToolRunner):
     def sessions(self, mock: MockServer, root: str, cwd: str, count: int, turns: int, timeout: float) -> dict:
         return measure_opencode_sessions(
             self.binary, root, cwd, count, turns, timeout, mock.base_url or ""
+        )
+
+    def conversation(self, mock: MockServer, root: str, cwd: str) -> btr.Conversation:
+        return btr.Conversation(
+            opencode_env(root, mock.base_url or ""),
+            lambda prompt: opencode_oneshot_argv(self.binary, prompt),
+            lambda prompt: buo.with_flag(opencode_oneshot_argv(self.binary, prompt), "--continue"),
         )
 
 
@@ -2279,6 +2282,9 @@ class PiRunner(ToolRunner):
     def sessions(self, mock: MockServer, root: str, cwd: str, count: int, turns: int, timeout: float) -> dict:
         env = pi_env(root, mock.base_url or "")
         return measure_proc_sessions(lambda: PiSession(self.binary, cwd, env), count, turns, timeout)
+
+    def conversation(self, mock: MockServer, root: str, cwd: str) -> btr.Conversation:
+        return stored(pi_env(root, mock.base_url or ""), functools.partial(pi_oneshot_argv, self.binary))
 
 
 class OmpRunner(ToolRunner):
@@ -2326,6 +2332,9 @@ class OmpRunner(ToolRunner):
             timeout,
         )
 
+    def conversation(self, mock: MockServer, root: str, cwd: str) -> btr.Conversation:
+        return stored(omp_env(root, mock.base_url or ""), functools.partial(omp_oneshot_argv, self.binary))
+
 
 class OmoRunner(ToolRunner):
     """oh-my-openagent's omo: the same pi RPC protocol over the senpi engine."""
@@ -2370,6 +2379,19 @@ class OmoRunner(ToolRunner):
             turns,
             timeout,
         )
+
+    def conversation(self, mock: MockServer, root: str, cwd: str) -> btr.Conversation:
+        # Its default set has no plain shell tool, and the list is an allowlist.
+        argv = functools.partial(omo_oneshot_argv, self.binary, tools="bash,read,write,grep")
+        return stored(omo_env(root, mock.base_url or ""), argv)
+
+
+def stored(env: dict, argv) -> btr.Conversation:
+    """The pi family: the one-shot command without its ``--no-session``."""
+    def start(prompt: str) -> list[str]:
+        return [part for part in argv(prompt) if part != "--no-session"]
+
+    return btr.Conversation(env, start, lambda prompt: buo.with_flag(start(prompt), "--continue"))
 
 
 RUNNERS = {
@@ -2434,7 +2456,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sessions", type=int, nargs="+", default=[1, 5, 10],
                         help="concurrent session counts (default: 1 5 10)")
     parser.add_argument("--turns", type=int, default=3, help="turns per session (default: 3)")
-    parser.add_argument("--version-runs", type=int, default=5, help="--version repeats (default: 5)")
+    parser.add_argument("--version-runs", type=int, default=15, help="--version repeats (default: 15)")
     parser.add_argument(
         "--oneshot-runs",
         type=int,
@@ -2760,6 +2782,8 @@ def _empty_result(runner: ToolRunner) -> dict:
         "sessions_memory": None,
         "skill": None,
         "mcp": None,
+        btr.SCENARIO: None,
+        btr.RESUME: None,
         "install_size_bytes": None,
         "error": None,
     }
@@ -2802,7 +2826,7 @@ def _measure_session_point(runner: ToolRunner, mock: MockServer, root: str, cwd:
         "post_turn_live_heap_bytes": (post or {}).get("live_heap_bytes"),
         "thread_count": (post or {}).get("thread_count"),
         "fd_count": (post or {}).get("fd_count"),
-        "counter_error": measurement.get("counter_error"),
+        "counter_error": (post or {}).get("counter_error"),
         "samples": measurement["samples"],
         "turn_ms": measurement.get("turn_ms"),
         "errors": errors,
@@ -2960,6 +2984,13 @@ def measure_tools(
                     continue
                 keep_last_log(runs_by_row[index])
                 result[scenario] = summarize_scenario(runs_by_row[index])
+
+        if long_runs := {btr.SCENARIO, btr.RESUME} & selected:
+            btr.measure(runners, results, mock, oneshot_runs, timeout, run_once=measure_oneshot,
+                        new_root=_prepare_scenario_root, roots=roots, wanted=long_runs)
+            for result in results:
+                for scenario in long_runs:
+                    keep_last_log((result.get(scenario) or {}).get("runs") or [])
     finally:
         for root, _cwd in roots.values():
             shutil.rmtree(root, ignore_errors=True)
@@ -3108,6 +3139,8 @@ def render_markdown(
         lines.append("Skipped: " + ", ".join(f"{s['name']} ({s['reason']})" for s in skipped))
         lines.append("")
 
+    lines.extend(bench_standings.markdown(bench_standings.compare_rows(results)))
+
     # Version / binary
     rows = []
     for result in results:
@@ -3213,6 +3246,9 @@ def render_markdown(
         )
         lines.append("")
 
+    # A report written before these rows existed has no values and no section.
+    lines.extend(btr.markdown_section(results))
+
     if "sessions" in scenarios:
         # Sessions
         base_additional = baseline_value(results, ("sessions_memory", "each_additional_idle_rss_bytes"))
@@ -3257,7 +3293,7 @@ def render_markdown(
             f"**Session memory** (idle after {turns} turn(s) per session; sizes are process-tree sums, "
             f"RSS; PSS also recorded on Linux). \"Each additional\" is the least-squares slope across the "
             f"measured session counts; 0 B means growth stayed below RSS sampling noise. Threads and "
-            f"descriptors come from the daemon's own `server:memory` after the turns.{process_note}"
+            f"open files (handles on Windows) are what the system counts after the turns.{process_note}"
         )
         lines.append("")
         session_columns = ["Tool", "First session", "Each additional", "vs horon (additional)",

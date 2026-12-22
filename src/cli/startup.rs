@@ -19,6 +19,13 @@ pub(crate) mod setup;
 mod stream_rule_preview;
 mod tokens;
 
+/// How long a thread that ran file or process work stays for more of it.
+///
+/// Such work comes in bursts a few milliseconds apart, then waits seconds for a
+/// model. Between bursts the threads only hold memory, one per call that ever
+/// ran at the same time, and starting one again takes well under a millisecond.
+const BLOCKING_THREAD_IDLE: std::time::Duration = std::time::Duration::from_millis(200);
+
 fn sync_output_style_from_config() {
     crate::output_style::set_emoji_enabled(crate::config::config().display.emoji);
 }
@@ -36,8 +43,15 @@ pub fn run_standalone() -> Result<()> {
     // A provider install that loses to one already installed process-wide is the
     // intended no-op, so drop the returned handle instead of keeping it.
     drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    let result = runtime.block_on(run_with_args(args, true));
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_keep_alive(BLOCKING_THREAD_IDLE)
+        .build()?;
+    let result = runtime.block_on(async {
+        let result = run_with_args(args, true).await;
+        crate::otel::flush().await;
+        result
+    });
     let exit_code = result.as_ref().err().and_then(|error| {
         if error.is::<super::commands::RunDeadlineExceeded>() {
             Some(124)

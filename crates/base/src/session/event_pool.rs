@@ -1,4 +1,4 @@
-//! Fixed pool of session writer threads.
+//! Bounded pool of session writer threads.
 //!
 //! A session used to own one `session-events` thread so that its commits were
 //! serialized and its `BlockingWriter` (and the file lock inside it) lived on a
@@ -17,6 +17,9 @@
 //!   `BlockingWriter` is released. `Close` is queued behind them and acked after
 //!   the entry is gone, which is what the old thread `join()` provided.
 //!
+//! A worker's thread starts with the first session that falls to it, so a process
+//! with one session has one, and a process that writes none has none.
+//!
 //! Derived files are not part of a commit. A commit leaves them as a deferred
 //! job, and the worker runs it once no commit is waiting, so a turn never waits
 //! for a file that can be rebuilt and a burst of commits writes it once.
@@ -26,8 +29,8 @@ use horon_agent_session_store as store;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{LazyLock, mpsc};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 /// One registry key per session directory, shared with the actor registry.
@@ -52,8 +55,8 @@ pub(super) const WORKER_NAME: &str = "session-writer";
 
 /// How long waiting commits may hold back a deferred job.
 ///
-/// A session whose files are due is reported busy to a reader in another
-/// process, so a worker that never runs out of commits still publishes.
+/// Without its files a session is read from its whole log, so a worker that
+/// never runs out of commits still publishes.
 const DEFERRED_LIMIT: Duration = Duration::from_secs(1);
 
 /// Which derived files a deferred job writes. A newer job for the same files
@@ -104,11 +107,9 @@ struct Worker {
     commands: mpsc::Sender<Command>,
 }
 
-static POOL: LazyLock<Vec<Worker>> = LazyLock::new(start_workers);
-
-/// Whether [`POOL`] exists, so a process that never wrote a session does not
-/// start its threads to ask whether they are done.
-static STARTED: AtomicBool = AtomicBool::new(false);
+/// The workers by index: unset until a session needs one, `None` when its thread
+/// could not be started.
+static POOL: [OnceLock<Option<Worker>>; MAX_WORKERS] = [const { OnceLock::new() }; MAX_WORKERS];
 
 /// Session handles are unique forever, so a `Run` queued for a closed session
 /// can never reach a session that opened later.
@@ -118,58 +119,51 @@ thread_local! {
     static ON_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Number of writer threads this process will use.
+/// The most writer threads this process will use.
 pub(super) fn pool_size() -> usize {
-    std::thread::available_parallelism()
-        .map(|parallelism| parallelism.get())
-        .unwrap_or(1)
-        .clamp(MIN_WORKERS, MAX_WORKERS)
+    // Read once: on Linux the answer comes from the process's cgroup files.
+    static SIZE: LazyLock<usize> = LazyLock::new(|| {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .clamp(MIN_WORKERS, MAX_WORKERS)
+    });
+    *SIZE
 }
 
-fn start_workers() -> Vec<Worker> {
-    STARTED.store(true, Ordering::Release);
-    let mut workers = Vec::with_capacity(pool_size());
-    for index in 0..pool_size() {
-        let (commands, receiver) = mpsc::channel();
-        let spawned = std::thread::Builder::new()
-            .name(format!("{WORKER_NAME}-{index}"))
-            .spawn(move || {
-                ON_WORKER.with(|flag| flag.set(true));
-                serve(receiver);
-            });
-        match spawned {
-            Ok(_thread) => workers.push(Worker { commands }),
-            Err(error) => {
-                // A process that cannot start a writer thread cannot commit at
-                // all; the remaining workers still serve, and a fully failed
-                // pool reports an error from every `submit`.
-                crate::logging::error(&format!("Session writer worker {index} did not start: {error}"));
-            }
+fn start_worker(index: usize) -> Option<Worker> {
+    let (commands, receiver) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name(format!("{WORKER_NAME}-{index}"))
+        .spawn(move || {
+            ON_WORKER.with(|flag| flag.set(true));
+            serve(receiver);
+        });
+    match spawned {
+        Ok(_thread) => Some(Worker { commands }),
+        Err(error) => {
+            crate::logging::error(&format!("Session writer worker {index} did not start: {error}"));
+            None
         }
     }
-    workers
 }
 
-/// Worker index that owns `key`, or `None` when no worker could be started.
-fn slot(key: &Key) -> Option<usize> {
-    let workers = &*POOL;
-    if workers.is_empty() {
-        return None;
-    }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    key.hash(&mut hasher);
-    Some((hasher.finish() % workers.len() as u64) as usize)
-}
-
-/// Worker that owns `key`.
+/// Worker that owns `key`, or `None` when no worker could be started.
 ///
 /// The registry key is already canonicalized, so two spellings of one session
 /// directory cannot land on different workers and open two `BlockingWriter`s
 /// for one lock. `DefaultHasher::new()` is keyed identically for every instance,
 /// so a key maps to the same worker for the life of the process; a `RandomState`
-/// here would re-bucket on every call.
+/// here would re-bucket on every call. A worker that did not start stays that
+/// way, so passing its sessions on to the next one is as stable.
 fn worker(key: &Key) -> Option<&'static Worker> {
-    slot(key).map(|index| &POOL[index])
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let size = pool_size();
+    let first = (hasher.finish() % size as u64) as usize;
+    (first..first + size).find_map(|index| {
+        let index = index % size;
+        POOL[index].get_or_init(|| start_worker(index)).as_ref()
+    })
 }
 
 /// Queue `command` on the worker that owns `key` and hand back that worker's
@@ -190,13 +184,14 @@ pub(super) fn submit(
 /// Wait until the derived files of every commit answered so far are written.
 ///
 /// A reader in this process that lists sessions right after a commit calls it
-/// first, because a session whose files are still due is reported busy.
+/// first, so that it reads the files instead of every log behind them.
 pub(super) fn settle() {
-    if !STARTED.load(Ordering::Acquire) || on_worker_thread() {
+    if on_worker_thread() {
         return;
     }
     let (done, settled) = mpsc::channel();
-    for worker in &*POOL {
+    // A worker that has not started holds no job either.
+    for worker in POOL.iter().filter_map(|worker| worker.get()?.as_ref()) {
         // A worker that is gone holds no job, and its sender is dropped here.
         let _gone = worker.commands.send(Command::Settle { done: done.clone() });
     }

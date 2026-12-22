@@ -229,7 +229,7 @@ a client treats that as "not measured here".
 | `processes` | One `ToolProcessUsage` per process a tool started, highest CPU share first |
 | `unavailable` | What the host could not measure: `process_table`, `cpu_count`, `memory_total`; omitted when empty |
 
-A `ToolProcessUsage` names the tool in `kind` (`bash`, `background`, `eval`,
+A `ToolProcessUsage` names the tool in `kind` (`bash`, `background`, `debug`, `eval`,
 `mcp`, `monitor`; a client accepts others), a one-line `label`, the root `pid`,
 `process_count` (the root and its live descendants), `cpu_percent` (CPU used
 since the previous reading as a share of every logical processor together, so
@@ -380,8 +380,8 @@ not know the event ignores it.
 ```
 
 `kind` is one of `schema_keyword_dropped` (a keyword, or `format:<value>`, outside
-the dialect), `strict_disabled` (the tool was sent with `strict: false`) and
-`duplicate_tool_dropped` (a second definition of the same name was not sent).
+the dialect), `strict_disabled` (only in messages stored by 0.1.34 and earlier: the
+tool was sent with `strict: false`, as every tool is now) and `duplicate_tool_dropped` (a second definition of the same name was not sent).
 Each distinct (kind, tool, target) is reported once per session, not once per
 request; a daemon restart may report it once more.
 

@@ -568,7 +568,7 @@ fn source_line_from_text(text: &str, line: u32) -> Option<std::borrow::Cow<'_, s
     }
 }
 
-fn display_path(path: &Path, base: &Path) -> String {
+pub(super) fn display_path(path: &Path, base: &Path) -> String {
     path.strip_prefix(base)
         .map(|relative| relative.display().to_string())
         .unwrap_or_else(|_| path.display().to_string())

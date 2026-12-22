@@ -38,10 +38,10 @@ pub fn configure_system_allocator(use_system_allocator: bool) {
 
 /// Return the pages the system allocator keeps for freed blocks to the OS.
 ///
-/// `Some` tells whether anything was released, `None` that this platform's
-/// allocator has no such call. It walks the whole heap under the allocator's
-/// own locks, so call it when work has paused, not in the middle of it.
-pub fn release_free_heap() -> Option<bool> {
+/// `false` means this platform's allocator has no such call. It walks the whole
+/// heap under the allocator's own locks, so call it when work has paused, not in
+/// the middle of it.
+pub fn release_free_heap() -> bool {
     Current::release_free_heap()
 }
 

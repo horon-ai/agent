@@ -1,6 +1,7 @@
 //! Turn-end hook that keeps an active goal running.
 //!
-//! Both turn loops call [`Agent::maybe_continue_goal`] after their own recovery
+//! Both turn loops reach [`Agent::maybe_continue_goal`] through
+//! `maybe_continue_run`, after their own recovery
 //! branches have declined the turn end and before they settle the final answer.
 //! The decision itself is the pure policy in
 //! `horon_agent_agent_runtime::goal_continuation`; this module reads the state it

@@ -39,6 +39,10 @@ name: Benchmark
 # A suite fails only when its script itself errors; a missing competitor is
 # listed as skipped.
 
+# `ref` is what is measured and defaults to main whatever branch the run was
+# dispatched on, so the run says it by name.
+run-name: "Benchmark of ${{ inputs.ref || 'main' }} (${{ inputs.os || 'all' }}: ${{ inputs.suites || 'all' }})"
+
 on:
   workflow_call:
     inputs:
@@ -58,7 +62,7 @@ on:
         required: false
         default: all
       suites:
-        description: "Comma-separated suites; `all` means every regular suite and never install, which must be named explicitly. `compare` also measures `packages`, the cost of no package, an installed one and one call"
+        description: "Comma-separated suites; `all` means every regular suite and never install, which must be named explicitly. `compare` also measures `terminal`, the same agents' interactive clients, and `packages`, the cost of no package, an installed one and one call"
         type: string
         required: false
         default: all
@@ -106,7 +110,7 @@ on:
         required: false
         default: all
       suites:
-        description: "Comma-separated suites: compare, packages, startup, loading, tools, reload, tui, compile, install, or all. `all` covers every regular suite and never install; name install to opt in. compare measures packages too"
+        description: "Comma-separated suites: compare, terminal, packages, startup, loading, tools, reload, tui, compile, install, or all. `all` covers every regular suite and never install; name install to opt in. compare measures terminal and packages too"
         required: false
         default: all
       competitors:
@@ -221,7 +225,7 @@ jobs:
           fi
           competitors=",${COMPETITORS//[[:space:]]/},"
           compare=false
-          if [[ -n "${hosts//,/}" && ( ",$suites," == *,all,* || ",$suites," == *,compare,* ) ]]; then
+          if [[ -n "${hosts//,/}" && ",$suites," =~ ,(all|compare|terminal), ]]; then
             compare=true
           fi
           jcode=false

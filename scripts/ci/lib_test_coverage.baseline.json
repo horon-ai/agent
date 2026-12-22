@@ -92,7 +92,6 @@
       "tool::todo::tests",
       "tool::webfetch::tests",
       "tool::websearch::tests",
-      "tool::yield_result::tests",
       "turn_cancel_registry::tests",
       "update::release_asset::tests"
     ],

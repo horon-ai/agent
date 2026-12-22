@@ -54,6 +54,7 @@ impl App {
             self.sync_suggestions();
         }
         let action = self.handle_key(key);
+        self.vim.settle(&mut self.input);
         if !self.replaying() {
             self.sync_slash();
             self.sync_suggestions();
@@ -326,6 +327,30 @@ impl App {
                 return None;
             }
         }
+        // Vim's keys come after every surface above the draft and before the
+        // map, so `esc` leaves insert mode first and stops the turn only when
+        // Vim has nothing left to end.
+        let revision = self.input.revision();
+        let reply = self.vim.on_key(key, &mut self.input);
+        if self.input.revision() != revision {
+            self.history.reset();
+        }
+        match reply {
+            crate::vim::Reply::Passed => {}
+            crate::vim::Reply::Taken => return None,
+            crate::vim::Reply::HistoryPrevious => {
+                self.history_previous();
+                return None;
+            }
+            crate::vim::Reply::HistoryNext => {
+                self.history_next();
+                return None;
+            }
+            crate::vim::Reply::HistorySearch => {
+                self.open_history_search();
+                return None;
+            }
+        }
         match bound {
             Some(keys::ids::APP_SUBMIT) => {
                 if key.code == KeyCode::Enter
@@ -336,6 +361,7 @@ impl App {
                     return None;
                 }
                 let typed = self.input.take();
+                self.vim.begin_draft();
                 // A backslash at the end of the draft asks for another line
                 // rather than a send: the escape comes off and the draft breaks
                 // there. Nothing is remembered or queued, because the message
@@ -395,6 +421,7 @@ impl App {
             }
             Some(keys::ids::APP_FOLLOW_UP) => {
                 let typed = self.input.take();
+                self.vim.begin_draft();
                 let line = self.compose_draft(typed);
                 if line.trim().is_empty() {
                     return None;
@@ -567,6 +594,12 @@ impl App {
             return;
         }
         self.history.reset();
+        self.vim.watch(&self.input);
+        self.paste_into_draft(text);
+        self.vim.settle(&mut self.input);
+    }
+
+    fn paste_into_draft(&mut self, text: &str) {
         // Files dropped onto the terminal arrive as their paths, and a paste of
         // a clipboard that holds only an image arrives empty: each image
         // becomes a chip at the caret rather than text. A path that cannot be
@@ -736,6 +769,7 @@ impl App {
             // and the release keeps it on screen for `ctrl+c` to copy.
             MouseEventKind::Down(MouseButton::Left) => {
                 self.input.place_caret(mouse.column, mouse.row);
+                self.vim.settle(&mut self.input);
                 self.selection = (mouse.row < self.pane.top + u16::try_from(self.pane.rows).unwrap_or(u16::MAX))
                     .then(|| crate::selection::Selection::start(self.pane.locate(mouse.column, mouse.row).0));
                 return;

@@ -91,6 +91,7 @@ where
 /// Undo the modes the client turned on, or only step off the screen.
 fn release(pop_title: bool) {
     paste::disable();
+    crate::vim::caret::reset();
     // Popped before the screen is left: the alternate screen keeps its own
     // stack of key-report flags, and the push went onto that one.
     keyboard::disable();

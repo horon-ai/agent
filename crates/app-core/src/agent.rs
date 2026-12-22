@@ -15,7 +15,6 @@ mod failover_budget;
 mod final_commit;
 mod goal_continuation;
 #[cfg(test)]
-#[path = "agent/goal_continuation_tests.rs"]
 mod goal_continuation_tests;
 mod handoff_compaction;
 pub use handoff_compaction::HandoffOutcome;
@@ -67,6 +66,7 @@ mod soft_interrupt_commit_tests;
 mod status;
 pub mod stream_rules;
 mod streaming;
+mod structured_output;
 mod swarm_budget;
 mod tool_markup_recovery;
 mod tool_result_aging;
@@ -86,7 +86,6 @@ mod turn_start_tests;
 mod turn_streaming_mpsc;
 pub use turn_streaming_mpsc::prose_repeat;
 #[cfg(test)]
-#[path = "agent/a2ui_tests.rs"]
 mod a2ui_tests;
 mod usage;
 mod utils;
@@ -253,6 +252,7 @@ fn log_agent_provider_stream_lifecycle(
     api_start: Instant,
     fields: Vec<(&str, String)>,
 ) {
+    crate::otel::model_phase(agent, phase, api_start.elapsed(), &fields);
     let mut owned = vec![
         ("phase".to_string(), phase.to_string()),
         ("provider".to_string(), agent.provider.name().to_string()),

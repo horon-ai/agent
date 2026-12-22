@@ -252,7 +252,7 @@ TypeScript에서 `listPackageCommands`와 `runPackageCommand`로 노출한다. A
 | `processes` | 툴이 띄운 프로세스마다 `ToolProcessUsage` 하나, CPU 몫이 큰 순서 |
 | `unavailable` | 호스트가 잴 수 없었던 것: `process_table`, `cpu_count`, `memory_total`. 비어 있으면 생략 |
 
-`ToolProcessUsage`는 툴 이름 `kind`(`bash`, `background`, `eval`, `mcp`,
+`ToolProcessUsage`는 툴 이름 `kind`(`bash`, `background`, `debug`, `eval`, `mcp`,
 `monitor`이며 클라이언트는 다른 값도 받아들인다), 한 줄 `label`, 루트 `pid`,
 `process_count`(루트와 살아 있는 하위 프로세스 수), `cpu_percent`(이전 측정 이후
 쓴 CPU를 모든 논리 코어를 합친 값에 대한 비율로, 100이 머신 전체),
@@ -396,6 +396,8 @@ TypeScript에서 `listPackageCommands`와 `runPackageCommand`로 노출한다. A
 `kind`는 셋 중 하나다. `schema_keyword_dropped`는 방언 밖의 키워드나
 `format:<값>`을 뺀 경우, `strict_disabled`는 도구를 `strict: false`로 보낸 경우,
 `duplicate_tool_dropped`는 같은 이름의 두 번째 정의를 보내지 않은 경우다.
+지금은 모든 도구를 `strict: false`로 보내므로 `strict_disabled`는 0.1.34 이하가
+저장한 메시지에만 있다.
 같은 (kind, tool, target)은 요청마다가 아니라 세션마다 한 번 보고하며, 데몬을
 다시 시작하면 한 번 더 보고될 수 있다.
 

@@ -118,6 +118,10 @@ stream_rules = false
 # Stop a response that repeats the same long sentence four times in a row.
 # Code blocks, tables, headings and lists are not counted.
 repeat_guard = false
+# Send OpenTelemetry traces of turns, model calls and tool calls, without their
+# content, to OTEL_EXPORTER_OTLP_ENDPOINT (default http://localhost:4318).
+# Env override: HORON_AGENT_OTEL.
+otel = false
 # Each [[stream_rules]] entry names an id, a Rust regex pattern, and the body to
 # inject. Optional keys: scope (["text"] default, "tool", "tool:<name>"), paths
 # (globs matched against a tool call's file_path/path argument), repeat
@@ -291,6 +295,10 @@ edit_fuzzy = false
 # gopls for Go, or pyright for Python; it must be on PATH. A server starts on
 # the first call and shuts down after ten idle minutes.
 lsp = true
+# `debug`: adds a `debug` tool that runs a program under a debugger: lldb-dap or
+# gdb for native programs, debugpy for Python, Delve for Go. It uses the one that
+# is installed and starts nothing until the first call.
+debug = true
 # Managed skills: let `manage_skill create`/`update` write skill files into
 # ~/.horon/managed-skills/. An authored skill of the same name always wins, and
 # descriptions are sanitized before they reach the prompt. Set false to stop a
@@ -435,7 +443,7 @@ codex_user = false
 expose_roots = false
 
 [sandbox]
-# Let the commands the model starts (`bash`, `monitor`, `eval`) and its file tools
+# Let the commands the model starts (`bash`, `monitor`, `eval`, `debug`) and its file tools
 # change only the workspace, its --add-dir folders, temporary folders and `writable`.
 # The operating system enforces it (Linux 5.13+, macOS); elsewhere commands are
 # refused while it is on. Env override: HORON_AGENT_SANDBOX.

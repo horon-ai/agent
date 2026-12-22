@@ -448,6 +448,19 @@ When `write` creates a new file whose content starts with `#!`, it also grants t
 - The result body gains a sentence saying the file was made executable. It is absent when permissions were not changed.
 - Windows has no execute bit, so nothing happens. The same-named function under `#[cfg(not(unix))]` returns `false`.
 
+## Todo updates
+
+A plan of ten steps changes twenty times, and output is the slowest part of a request. So `todo` takes a whole list once and single changes after that (`crates/app-core/src/tool/todo_update.rs`).
+
+| Argument | Effect |
+|---|---|
+| `todos` | Replaces the list |
+| `update` | Changes the todos it names by `id`, and only the fields it carries. An unknown id with `content` adds a todo, and one without it is refused. A refused update changes nothing. |
+| `plan`, `goals` | The assessment of the request and of each group. The list stays. |
+| none | Returns the list, the plan and the goals |
+
+A write answers with one line of counts (`Saved 3 todos: 1 in_progress, 1 pending, 1 completed.`), because the model just sent the content. Clients read the whole list from the result's metadata. An ACP replay rebuilds the plan by applying every stored write in order (`todo_call_plan`).
+
 ## The blocked state in todo
 
 The `todo` tool accepts `blocked` as a status. Writing a task that cannot proceed for an external reason as `pending` or `in_progress` loses the reason, and the list alone no longer says what is being awaited.
@@ -457,7 +470,7 @@ The `todo` tool accepts `blocked` as a status. Writing a task that cannot procee
 - Surrounding whitespace is trimmed before saving.
 - Completion checks do not treat `blocked` as done. A list whose only remaining item is `blocked` is not complete, and the automatic nudge counts that item as remaining work (`crates/todo-policy/src/followup.rs` `is_incomplete_todo`). It also does not count as `in_progress` for the rule that allows only one in-progress item.
 - ACP plan entries have only three states, so `blocked` is exported as `pending` (`crates/app-core/src/tool/todo.rs` `plan_entries`). That means an open item nobody is working on right now, and the reason stays on the item's own `blocker`.
-- The tool result JSON includes `blocker`, so whoever reads the list can read the reason.
+- A read includes `blocker`, so whoever reads the list can read the reason.
 
 ## Live background output notices
 
@@ -1093,6 +1106,19 @@ Restoration running before the gate is the design's invariant. An approver who s
 The mapping between placeholders and real values lives only in process memory. A per-session vault holds the real-to-placeholder table, the reverse table, and a per-name counter, and writes nothing to disk. It disappears when the process ends. Debug output prints item counts, not values, so a log line or a crash bundle cannot leak credentials through the vault itself.
 
 `block` mode refuses with an error starting `SECRET_BLOCK`, naming how many hits matched which label and how to switch to `obfuscate`.
+
+## Debugger (debug)
+
+The `debug` tool (`crates/app-core/src/tool/debug.rs`) runs a program under the debugger that is installed: `lldb-dap` or gdb 14 and later for native programs, debugpy for Python, Delve for Go. `crates/dap` speaks the Debug Adapter Protocol to it and installs nothing. How to use it is in `docs/shell.md`.
+
+- A session debugs one program at a time. The tool keeps it between calls, counts it in `session_resources` as `debug`, and ends it when the session closes, when a new `start` replaces it, or after `[server] idle_hibernation_secs`.
+- A call that lets the program run waits for the next stop, and its answer carries what a model would ask for next: the place with the source around it, the exception, the first scope of variables, up to four callers and the output since the last call. Only files inside the workspace are read for the source lines, because the path comes from the program.
+- A Python program that calls `sys.exit` is leaving, not failing. debugpy stops there when the code is not zero; the tool lets the program go and reports its exit code.
+- `stack`, `variables`, `threads` and `output` declare read effects. Every other action declares process, write and network effects, because running the program or evaluating an expression can do whatever a command can. Plan mode and the approval modes follow from that.
+- `start` passes the program and its arguments through the destructive-command gate of `bash`.
+- With `[sandbox]` on, every process the crate starts is confined, the ones that only look for a debugger included: the interpreter they try can be a file of the project. `attach` is refused then, because the program already runs outside the limits.
+- `[tools] debug = false` removes the tool.
+
 ## Language server (lsp)
 
 The `lsp` tool asks the project's language server what the compiler knows, and can apply the edits the server computes. Actions are `diagnostics`, `definition`, `references`, `hover`, `symbols`, `status`, `rename`, and `code_actions`.
