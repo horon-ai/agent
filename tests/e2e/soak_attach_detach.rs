@@ -499,7 +499,7 @@ async fn attach_once(socket_path: &Path, target_session_id: &str) -> Result<()> 
     anyhow::ensure!(
         events
             .iter()
-            .any(|event| matches!(event, ServerEvent::History { id, .. } if *id == subscribe_id)),
+            .any(|event| matches!(event, ServerEvent::History(history) if history.id == subscribe_id)),
         "attach to {target_session_id} returned no history event"
     );
     drop(client);

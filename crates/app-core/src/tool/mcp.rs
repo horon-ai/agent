@@ -193,7 +193,7 @@ impl McpSearchTool {
         }
     }
 
-    pub fn with_registry(mut self, registry: crate::tool::Registry) -> Self {
+    pub fn with_registry(mut self, registry: &crate::tool::Registry) -> Self {
         self.registry = Some(registry.downgrade());
         self
     }
@@ -334,7 +334,7 @@ impl McpCallTool {
         }
     }
 
-    pub fn with_registry(mut self, registry: crate::tool::Registry) -> Self {
+    pub fn with_registry(mut self, registry: &crate::tool::Registry) -> Self {
         self.registry = Some(registry.downgrade());
         self
     }
@@ -575,7 +575,7 @@ impl McpManagementTool {
         }
     }
 
-    pub fn with_registry(mut self, registry: crate::tool::Registry) -> Self {
+    pub fn with_registry(mut self, registry: &crate::tool::Registry) -> Self {
         self.registry = Some(registry.downgrade());
         self
     }

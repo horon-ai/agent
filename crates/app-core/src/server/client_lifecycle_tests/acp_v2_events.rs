@@ -369,13 +369,13 @@ async fn barrier(conn: &mut Conn, id: u64) -> Vec<(String, ServerEvent)> {
 async fn history(conn: &mut Conn, id: u64) -> (String, Vec<crate::protocol::HistoryMessage>) {
     conn.send(json!({"type": "get_history", "id": id})).await;
     let lines = conn
-        .until_raw(|event| matches!(event, ServerEvent::History { id: reply, .. } if *reply == id))
+        .until_raw(|event| matches!(event, ServerEvent::History(history) if history.id == id))
         .await;
     let (line, event) = lines.into_iter().last().expect("the history reply");
-    let ServerEvent::History { messages, .. } = event else {
+    let ServerEvent::History(history) = event else {
         unreachable!()
     };
-    (line, messages)
+    (line, history.messages)
 }
 
 #[tokio::test]

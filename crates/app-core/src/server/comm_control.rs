@@ -2176,7 +2176,7 @@ pub(super) async fn handle_comm_task_control(
                     Arc::clone(event_counter),
                     swarm_event_tx.clone(),
                 );
-                let summary = plan_graph_status_for(&swarm_id, swarm_plans).await;
+                let summary = Box::new(plan_graph_status_for(&swarm_id, swarm_plans).await);
                 let _ = client_event_tx.send(ServerEvent::CommTaskControlResponse {
                     id,
                     action: action.as_str().to_string(),
@@ -2203,7 +2203,7 @@ pub(super) async fn handle_comm_task_control(
                     sessions,
                 )
                 .await;
-                let summary = plan_graph_status_for(&swarm_id, swarm_plans).await;
+                let summary = Box::new(plan_graph_status_for(&swarm_id, swarm_plans).await);
                 let _ = client_event_tx.send(ServerEvent::CommTaskControlResponse {
                     id,
                     action: action.as_str().to_string(),

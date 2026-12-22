@@ -2708,17 +2708,17 @@ impl Registry {
         }
 
         // Register MCP management tool immediately (with registry for dynamic tool registration)
-        let mcp_tool = mcp::McpManagementTool::new(Arc::clone(&mcp_manager)).with_registry(self.clone());
+        let mcp_tool = mcp::McpManagementTool::new(Arc::clone(&mcp_manager)).with_registry(self);
         self.register("mcp".to_string(), Arc::new(mcp_tool) as Arc<dyn Tool>)
             .await;
         self.register(
             "mcp_search".to_string(),
-            Arc::new(mcp::McpSearchTool::new(Arc::clone(&mcp_manager)).with_registry(self.clone())) as Arc<dyn Tool>,
+            Arc::new(mcp::McpSearchTool::new(Arc::clone(&mcp_manager)).with_registry(self)) as Arc<dyn Tool>,
         )
         .await;
         self.register(
             "mcp_call".to_string(),
-            Arc::new(mcp::McpCallTool::new(Arc::clone(&mcp_manager)).with_registry(self.clone())) as Arc<dyn Tool>,
+            Arc::new(mcp::McpCallTool::new(Arc::clone(&mcp_manager)).with_registry(self)) as Arc<dyn Tool>,
         )
         .await;
 

@@ -7,6 +7,7 @@
 //! [`horon_agent_perf_counters::record_prompt_source_read`], so the cost of an
 //! unchanged request is a number the structural gate can read.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use super::{ContextInfo, DEFAULT_SYSTEM_PROMPT};
@@ -17,7 +18,7 @@ use super::{ContextInfo, DEFAULT_SYSTEM_PROMPT};
 ///
 /// This is a *replacement* hook. To merely add guidance on top of the default,
 /// use `.horon/prompt-overlay.md` instead.
-pub fn load_base_system_prompt(working_dir: Option<&Path>) -> String {
+pub fn load_base_system_prompt(working_dir: Option<&Path>) -> Cow<'static, str> {
     let project_dir = working_dir.unwrap_or(Path::new("."));
     let candidates = [
         Some(project_dir.join(".horon").join("system-prompt.md")),
@@ -30,13 +31,13 @@ pub fn load_base_system_prompt(working_dir: Option<&Path>) -> String {
         if let Ok(content) = std::fs::read_to_string(&path) {
             let trimmed = content.trim();
             if !trimmed.is_empty() {
-                return trimmed.to_string();
+                return Cow::Owned(trimmed.to_string());
             }
         }
     }
     // Trimmed like a replacement file, so the parts join with one blank line
     // and not two.
-    DEFAULT_SYSTEM_PROMPT.trim_end().to_string()
+    Cow::Borrowed(DEFAULT_SYSTEM_PROMPT.trim_end())
 }
 
 /// The base prompt as a one-off build uses it: renamed and followed by the
@@ -44,7 +45,7 @@ pub fn load_base_system_prompt(working_dir: Option<&Path>) -> String {
 pub(super) fn base_system_prompt_parts(working_dir: Option<&Path>) -> Vec<String> {
     let base = load_base_system_prompt(working_dir);
     let persona = crate::persona::resolve(None, working_dir);
-    let mut parts = vec![persona.substituted_base(&base).unwrap_or(base)];
+    let mut parts = vec![persona.substituted_base(&base).unwrap_or_else(|| base.into_owned())];
     if let Some(section) = persona.section {
         parts.push(section);
     }
@@ -62,7 +63,7 @@ pub(super) fn base_system_prompt_parts(working_dir: Option<&Path>) -> Vec<String
 pub struct StaticPromptSources {
     /// The base prompt as read, kept so a persona switch re-applies without
     /// reading the file again.
-    loaded_base: String,
+    loaded_base: Cow<'static, str>,
     /// The built-in base prompt renamed for the applied persona; `None` keeps
     /// `loaded_base` as it is.
     renamed_base: Option<String>,

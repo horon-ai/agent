@@ -4,7 +4,7 @@
 
 use super::dispatch;
 use super::provider_init::ProviderChoice;
-use crate::protocol::{Request, ServerEvent};
+use crate::protocol::{Request, ServerEvent, SessionHistory};
 use crate::transport::{ReadHalf, WriteHalf};
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -212,16 +212,12 @@ impl AcpRuntime {
                 Ok(format!("Switched model to `{selected}`."))
             }
             AcpSlashCommand::Models => {
-                let event = request_model_catalog(session).await?;
-                let ServerEvent::History {
+                let SessionHistory {
                     provider_name,
                     provider_model,
                     available_models,
                     ..
-                } = event
-                else {
-                    unreachable!("request_model_catalog only returns history")
-                };
+                } = *request_model_catalog(session).await?;
                 let (current, models) = {
                     let mut state = session.ui_state.lock().await;
                     if provider_name.is_some() {
