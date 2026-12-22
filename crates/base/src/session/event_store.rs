@@ -418,6 +418,7 @@ impl Session {
         let short = self.event_state.short_run;
         super::event_pool::Pause {
             delay: if short { SHORT_RUN_PAUSE } else { TURN_PAUSE },
+            limit: super::event_pool::FILES_LIMIT,
             lapses: short,
         }
     }

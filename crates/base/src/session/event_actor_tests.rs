@@ -1,12 +1,12 @@
-use super::super::event_pool::{Derived, Pause, WORKER_IDLE};
+use super::super::event_pool::{FILES_LIMIT, WORKER_IDLE};
 use super::*;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::sync::atomic::AtomicUsize;
-use std::time::Duration;
 
 const AT_ONCE: Pause = Pause {
     delay: Duration::ZERO,
+    limit: FILES_LIMIT,
     lapses: false,
 };
 
@@ -61,6 +61,9 @@ fn pool_drop_drains_queued_jobs_before_releasing_lock() -> Result<()> {
     reopened.call(|_| Ok(()))?;
     Ok(())
 }
+
+/// Longer than any test runs.
+const NEVER: Duration = Duration::from_secs(3600);
 
 fn pool_writer(id: &str) -> Result<(tempfile::TempDir, Arc<Writer>)> {
     let root = tempfile::tempdir()?;
@@ -125,7 +128,8 @@ fn a_closing_session_writes_its_files_and_a_short_run_leaves_them() -> Result<()
         let (_root, writer) = pool_writer(id)?;
         let (ran, written) = mpsc::channel();
         let pause = Pause {
-            delay: Duration::from_secs(3600),
+            delay: NEVER,
+            limit: FILES_LIMIT,
             lapses,
         };
         writer.defer(Derived::Store, pause, move |_| {
@@ -137,27 +141,63 @@ fn a_closing_session_writes_its_files_and_a_short_run_leaves_them() -> Result<()
     Ok(())
 }
 
+/// A step that reports `name` once it runs.
+fn noted(order: &mpsc::Sender<String>, name: &str) -> impl Fn(&mut store::BlockingWriter) -> Result<()> + Send + use<> {
+    let (order, name) = (order.clone(), name.to_owned());
+    move |_| Ok(order.send(name.clone())?)
+}
+
 #[test]
-fn a_commit_answered_ahead_is_confirmed_before_the_next_job() -> Result<()> {
-    let (_root, writer) = pool_writer("session_pool_ahead")?;
-    let (release, held) = mpsc::channel::<()>();
+fn a_commit_that_waits_confirms_the_ones_answered_ahead_of_it() -> Result<()> {
+    let (_root, writer) = pool_writer("session_pool_shared")?;
     let (note, order) = mpsc::channel();
-    let confirmed = note.clone();
-    // The answer comes although the confirmation still waits.
-    writer.call_ahead(
-        |_| Ok(()),
-        Box::new(move |_| {
-            held.recv()?;
-            confirmed.send("confirmed")?;
-            Ok(())
-        }),
-    )?;
-    writer.enqueue_job(move |_| {
-        let _ = note.send("next job");
+    for commit in ["first", "second"] {
+        writer.commit_ahead(
+            noted(&note, commit),
+            Box::new(noted(&note, &format!("{commit} kept"))),
+            NEVER,
+        )?;
+    }
+    assert_eq!(
+        order.try_iter().collect::<Vec<_>>(),
+        ["first", "second"],
+        "both are answered before the disk has them"
+    );
+    writer.commit(noted(&note, "third"), Box::new(noted(&note, "third kept")))?;
+    // One flush after the last record covers all three, and what the third one
+    // publishes comes last.
+    assert_eq!(
+        order.try_iter().collect::<Vec<_>>(),
+        ["third", "first kept", "second kept", "third kept"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_later_commit_does_not_postpone_a_confirmation() -> Result<()> {
+    let (_root, writer) = pool_writer("session_pool_unasked")?;
+    let (note, order) = mpsc::channel();
+    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "first")), Duration::from_millis(20))?;
+    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "second")), NEVER)?;
+    // Nobody asks for it, and it comes.
+    for expected in ["first", "second"] {
+        assert_eq!(order.recv_timeout(Duration::from_secs(60))?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn derived_files_follow_the_confirmation_of_their_commit() -> Result<()> {
+    let (_root, writer) = pool_writer("session_pool_files_after")?;
+    let (note, order) = mpsc::channel();
+    writer.commit_ahead(|_| Ok(()), Box::new(noted(&note, "kept")), NEVER)?;
+    let written = note.clone();
+    writer.defer(Derived::Store, AT_ONCE, move |_| {
+        let _ = written.send("files".to_owned());
     })?;
-    release.send(())?;
-    writer.call(|_| Ok(()))?;
-    assert_eq!(order.try_iter().collect::<Vec<_>>(), ["confirmed", "next job"]);
+    for expected in ["kept", "files"] {
+        assert_eq!(order.recv_timeout(Duration::from_secs(60))?, expected);
+    }
     Ok(())
 }
 
@@ -173,17 +213,26 @@ fn failing(failures: usize) -> (Confirm, Arc<AtomicUsize>) {
 }
 
 #[test]
-fn no_commit_is_answered_on_top_of_one_that_is_not_durable() -> Result<()> {
+fn no_commit_is_answered_on_top_of_one_the_disk_refused() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_owed")?;
-    let (confirm, tries) = failing(2);
-    writer.call_ahead(|_| Ok(()), confirm)?;
-    let refused = writer.call(|_| Ok(())).expect_err("the earlier commit is in the way");
-    assert!(format!("{refused:#}").contains("the disk is full"), "{refused:#}");
-    writer.call(|_| Ok(()))?;
+    let (confirm, tries) = failing(3);
+    writer.commit_ahead(|_| Ok(()), confirm, NEVER)?;
+    let kept = || -> Confirm { Box::new(|_| Ok(())) };
+    let refused = [
+        writer.commit(|_| Ok(()), kept()),
+        // It has failed now, so not even a commit that would not wait passes it.
+        writer.commit_ahead(|_| Ok(()), kept(), NEVER),
+        writer.call(|_| Ok(())),
+    ];
+    for refused in refused {
+        let refused = refused.expect_err("the earlier commit is in the way");
+        assert!(format!("{refused:#}").contains("the disk is full"), "{refused:#}");
+    }
+    writer.commit_ahead(|_| Ok(()), kept(), NEVER)?;
     writer.call(|_| Ok(()))?;
     assert_eq!(
         tries.load(Ordering::SeqCst),
-        3,
+        4,
         "it is tried until it succeeds, and not again"
     );
     Ok(())
@@ -193,7 +242,7 @@ fn no_commit_is_answered_on_top_of_one_that_is_not_durable() -> Result<()> {
 fn a_closing_session_tries_a_failed_confirmation_once_more() -> Result<()> {
     let (_root, writer) = pool_writer("session_pool_owed_close")?;
     let (confirm, tries) = failing(1);
-    writer.call_ahead(|_| Ok(()), confirm)?;
+    writer.commit_ahead(|_| Ok(()), confirm, NEVER)?;
     drop(writer);
     assert_eq!(tries.load(Ordering::SeqCst), 2);
     Ok(())

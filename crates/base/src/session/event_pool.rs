@@ -23,6 +23,10 @@
 //! An idle thread is not free: it keeps its stack and what the allocator set
 //! aside for it, several times what the session it last served holds.
 //!
+//! A commit that may be answered before the disk has it leaves its confirmation
+//! as a deferred job too, a few milliseconds away, so the commits of one step
+//! share one flush.
+//!
 //! Derived files are not part of a commit. A commit leaves them as a deferred
 //! job, and the worker runs it once no commit is waiting, so a turn never waits
 //! for a file that can be rebuilt and a burst of commits writes it once.
@@ -61,14 +65,22 @@ const WORKER_NAME: &str = "session-writer";
 /// which the server returns freed memory.
 pub(super) const WORKER_IDLE: Duration = Duration::from_millis(100);
 
-/// How long waiting commits may hold back a deferred job.
+/// How long waiting commits may hold back derived files.
 ///
-/// Without its files a session is read from its whole log, so a worker that
-/// never runs out of commits still publishes.
-const DEFERRED_LIMIT: Duration = Duration::from_secs(1);
+/// Without them a session is read from its whole log, so a worker that never
+/// runs out of commits still publishes.
+pub(super) const FILES_LIMIT: Duration = Duration::from_secs(1);
 
-/// Which derived files a deferred job writes. A newer job for the same files
-/// replaces the older one, whose result it would overwrite.
+/// What a deferred job does. A newer job for the same work replaces the older
+/// one, whose result it includes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Later {
+    /// Confirms the commits that were answered ahead.
+    Confirmation,
+    Files(Derived),
+}
+
+/// Which derived files a deferred job writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Derived {
     /// The store's checkpoint, index, summary and listing row.
@@ -82,6 +94,8 @@ pub(super) enum Derived {
 pub(super) struct Pause {
     /// How long it waits for a newer one before it runs.
     pub delay: Duration,
+    /// How much longer newer ones and waiting commits may hold it back.
+    pub limit: Duration,
     /// Whether a session that closes first drops the job. The next reader then
     /// rebuilds the files, as it would after a crash.
     pub lapses: bool,
@@ -90,7 +104,7 @@ pub(super) struct Pause {
 /// Work a commit leaves behind for its worker's next idle moment.
 pub(super) struct Deferred {
     pub session: u64,
-    pub files: Derived,
+    pub work: Later,
     pub pause: Pause,
     pub job: Job,
 }
@@ -288,26 +302,26 @@ struct Waiting {
     latest: Instant,
 }
 
-/// The deferred jobs of one worker, at most two per session.
+/// The deferred jobs of one worker, at most three per session.
 #[derive(Default)]
 struct DeferredJobs(Vec<Waiting>);
 
 impl DeferredJobs {
-    /// Hold `deferred`, in place of the older job for the same files.
+    /// Hold `deferred`, in place of the older job for the same work.
     fn hold(&mut self, deferred: Deferred) {
         let at = Instant::now() + deferred.pause.delay;
-        let (session, files) = (deferred.session, deferred.files);
+        let (session, work) = (deferred.session, deferred.work);
         let older = self
             .0
             .iter_mut()
-            .find(|waiting| waiting.deferred.session == session && waiting.deferred.files == files);
+            .find(|waiting| waiting.deferred.session == session && waiting.deferred.work == work);
         if let Some(waiting) = older {
-            // `latest` stays, so newer jobs cannot postpone the files forever.
+            // `latest` stays, so newer jobs cannot postpone the work forever.
             waiting.at = at.min(waiting.latest);
             waiting.deferred = deferred;
             return;
         }
-        let latest = at + DEFERRED_LIMIT;
+        let latest = at + deferred.pause.limit;
         self.0.push(Waiting { deferred, at, latest });
     }
 
