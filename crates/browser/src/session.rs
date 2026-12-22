@@ -213,6 +213,10 @@ impl Browser {
         if self.send(None, "Browser.close", &json!({})).is_ok() {
             process.ended(FAREWELL).await;
         }
+        drop(process);
+        // Its pages went first, and the end of its pipe is noticed elsewhere.
+        // Whoever asks in between hears why nothing is open any more.
+        self.link.close("it was closed");
     }
 
     /// Whether questions such as `confirm` are answered with yes from now on.
