@@ -229,12 +229,25 @@ pub fn estimate_tokens_for_family(text: &str, family: TokenFamily) -> usize {
     let bytes = text.as_bytes();
     let mut tokens = 0.0_f64;
     let mut at = 0;
+    let kind_at = |at: usize| bytes.get(at).map(|byte| BYTE_KINDS[usize::from(*byte)]);
     while at < bytes.len() {
-        let mut run = Run::default();
         // Length of the ASCII alphanumeric segment in progress. Everything else
         // ends it, so a dense JSON or code run prices each short identifier or
         // number separately instead of averaging out at the prose rate.
         let mut segment = 0;
+        while kind_at(at) == Some(ByteKind::Alphanumeric) {
+            segment += 1;
+            at += 1;
+        }
+        if matches!(kind_at(at), None | Some(ByteKind::Break)) {
+            // A plain word, as most of a transcript is, or nothing.
+            if segment > 0 {
+                tokens += (segment as f64 / ASCII_CHARS_PER_TOKEN).max(1.0);
+            }
+            at += 1;
+            continue;
+        }
+        let mut run = Run::default();
         while let Some(&byte) = bytes.get(at) {
             match BYTE_KINDS[usize::from(byte)] {
                 ByteKind::Alphanumeric => {
@@ -267,9 +280,7 @@ pub fn estimate_tokens_for_family(text: &str, family: TokenFamily) -> usize {
         run.end_segment(segment);
         // The byte that ended the run.
         at += 1;
-        if !run.is_empty() {
-            tokens += run.tokens(family);
-        }
+        tokens += run.tokens(family);
     }
     ((tokens + 0.5) as usize).max(1)
 }
@@ -333,10 +344,6 @@ impl Run {
 
     fn chars(&self) -> usize {
         self.alphanumerics + self.punctuation + self.blanks + self.script_chars
-    }
-
-    fn is_empty(&self) -> bool {
-        self.chars() == 0
     }
 
     fn tokens(&self, family: TokenFamily) -> f64 {

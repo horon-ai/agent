@@ -63,8 +63,7 @@ use journal::{PersistVectorMode, SessionJournalMeta, SessionPersistState};
 pub use maintenance::prune_old_session_backups;
 pub use memory_profile::SessionMemoryProfileSnapshot;
 use memory_profile::{
-    ContentBlockMemoryStats, RESIDENT_TAIL_BUDGET_BYTES, SessionMemoryProfileCache, summarize_blocks,
-    summarize_message_content,
+    RESIDENT_TAIL_BUDGET_BYTES, SessionMemoryProfileCache, summarize_blocks, summarize_message_content,
 };
 use model::SESSION_CONTEXT_PREFIX;
 pub use model::{StoredReplayEvent, StoredReplayEventKind};

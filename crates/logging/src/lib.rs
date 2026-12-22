@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::fs::{self, File};
+use std::fs;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -906,10 +906,10 @@ mod tests {
 
         let write = |name: &str, age_old: bool| {
             let path = dir.join(name);
-            let mut f = File::create(&path).expect("create file");
-            f.write_all(b"x").ok();
+            fs::write(&path, b"x").expect("create file");
             if age_old {
-                f.set_modified(old_mtime).expect("set mtime");
+                let file = fs::File::options().write(true).open(&path).expect("open file");
+                file.set_modified(old_mtime).expect("set mtime");
             }
             path
         };
