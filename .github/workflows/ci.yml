@@ -2479,6 +2479,21 @@ jobs:
             --timeout 600 --min-passed 1 \
             -- agent::rewind_summary:: --nocapture
 
+      - name: Run resume commit cohort
+        shell: bash
+        # `agent::turn_execution::turn_execution_resume_tests` covers what a
+        # restore saves and when, and `agent::utils::tests` the repository state
+        # its environment record reads without starting git.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- agent::turn_execution::turn_execution_resume_tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 4 \
+            -- agent::utils::tests:: --nocapture
+
       - name: Run compaction and handoff cohorts
         shell: bash
         # Compaction in `horon-agent-app-core` is only run through filtered

@@ -162,6 +162,50 @@ async fn loading_live_resume_persists_env_event_in_one_save_then_fires_session_s
 }
 
 #[tokio::test]
+async fn a_one_shot_resume_is_saved_with_the_message_that_starts_its_turn() {
+    let _lock = crate::storage::lock_test_env();
+    let _env = ResumeTestEnv::new();
+    let session_id = "session_one_shot_resume";
+    write_resume_fixture(session_id);
+    let mut agent = resume_test_agent().closing_after_run();
+
+    let commits_before = durable_metadata_commits(session_id);
+    agent
+        .restore_session_for_one_shot_run(session_id)
+        .expect("resume session");
+    assert_eq!(
+        durable_metadata_commits(session_id),
+        commits_before,
+        "the message follows at once, so nothing is saved for the restore alone"
+    );
+    assert!(crate::agent::resume_commit_owed(session_id));
+
+    agent.add_turn_start_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "and go on".to_string(),
+            cache_control: None,
+        }],
+        None,
+    );
+    agent.save_first_commit().expect("save the turn's first commit");
+    assert!(agent.confirm_conversation(), "the disk confirms it");
+    assert!(!crate::agent::resume_commit_owed(session_id));
+    let attempts = resume_probe::attempts_for(session_id);
+    assert_eq!(attempts.len(), 1, "one save carries the restored state and the message");
+    assert!(attempts[0].session_start_fired);
+
+    let reloaded = Session::load(session_id).expect("reload resumed session");
+    assert_eq!(reloaded.active_context().len(), 2);
+    assert_eq!(reloaded.status, crate::session::SessionStatus::Active);
+    let resumes = reloaded
+        .env_snapshots
+        .iter()
+        .filter(|snapshot| snapshot.reason == "resume");
+    assert_eq!(resumes.count(), 1);
+}
+
+#[tokio::test]
 async fn failed_resume_commit_is_retried_by_the_next_entry() {
     let _lock = crate::storage::lock_test_env();
     let _env = ResumeTestEnv::new();

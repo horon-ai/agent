@@ -171,16 +171,6 @@ pub fn current_git_diff(repo_dir: &Path) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-/// Check if working tree is dirty
-pub fn is_working_tree_dirty(repo_dir: &Path) -> Result<bool> {
-    let output = Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(repo_dir)
-        .output()?;
-
-    Ok(!output.stdout.is_empty())
-}
-
 /// Get commit message for a hash
 pub fn get_commit_message(repo_dir: &Path, hash: &str) -> Result<String> {
     let output = Command::new("git")

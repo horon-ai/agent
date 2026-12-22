@@ -102,7 +102,6 @@ use self::tools::{
     tool_output_to_history_blocks,
 };
 use self::utils::trace_enabled;
-use crate::build;
 use crate::bus::{Bus, BusEvent, SubagentStatus, ToolEvent, ToolStatus};
 use crate::cache_tracker::CacheTracker;
 use crate::compaction::CompactionEvent;
@@ -111,7 +110,7 @@ use crate::logging;
 use crate::message::{ContentBlock, Message, Role, StreamEvent, TOOL_OUTPUT_MISSING_TEXT, ToolCall, ToolDefinition};
 use crate::protocol::{HistoryMessage, ServerEvent};
 use crate::provider::{NativeToolResult, Provider, ProviderRuntimeState};
-use crate::session::{GitState, Session, SessionStatus, StoredDisplayRole, StoredMessage};
+use crate::session::{Session, SessionStatus, StoredDisplayRole, StoredMessage};
 use crate::skill::SkillRegistry;
 use crate::tool::{Registry, ToolContext, ToolExecutionMode};
 use anyhow::Result;
@@ -120,7 +119,7 @@ use horon_agent_time::Timestamp;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex as StdMutex};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -131,18 +130,6 @@ pub use horon_agent_agent_runtime::{
 use interrupts::{InFlightGuard, NoToolCallOutcome, PostToolInterruptOutcome};
 
 const HORON_AGENT_NATIVE_TOOLS: &[&str] = &["communicate"];
-static HORON_AGENT_REPO_SOURCE_STATE: LazyLock<(Option<String>, Option<bool>)> = LazyLock::new(|| {
-    crate::build::get_repo_dir()
-        .map(|repo_dir| {
-            (
-                build::current_git_hash(&repo_dir).ok(),
-                build::is_working_tree_dirty(&repo_dir).ok(),
-            )
-        })
-        .unwrap_or((None, None))
-});
-static WORKING_GIT_STATE_CACHE: LazyLock<StdMutex<HashMap<PathBuf, Option<GitState>>>> =
-    LazyLock::new(|| StdMutex::new(HashMap::new()));
 const STREAM_KEEPALIVE_PONG_ID: u64 = 0;
 
 /// Slice-based form of [`request_prep::kv_cache_request_event_with_tools`],
