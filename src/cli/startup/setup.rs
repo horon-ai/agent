@@ -754,7 +754,7 @@ pub(crate) fn run(options: SetupOptions) -> Result<()> {
         writeln!(out)?;
         drop(out);
         if required_missing {
-            std::process::exit(1);
+            crate::logging::exit(1);
         }
         return Ok(());
     }
@@ -763,7 +763,7 @@ pub(crate) fn run(options: SetupOptions) -> Result<()> {
     println!();
     if options.check {
         if required_missing {
-            std::process::exit(1);
+            crate::logging::exit(1);
         }
         return Ok(());
     }

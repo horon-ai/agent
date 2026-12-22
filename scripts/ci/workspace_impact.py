@@ -46,6 +46,7 @@ FULL_COMMON_PACKAGES: tuple[str, ...] = (
     "horon-tui",
     "horon-agent-time",
     "horon-agent-token-estimate",
+    "horon-agent-compaction-core",
     "horon-agent-platform",
     "horon-agent-import-core",
     "horon-agent-schema-dialect",

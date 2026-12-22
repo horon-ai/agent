@@ -532,6 +532,7 @@ async fn one_dispatch_allocates_a_bounded_amount() {
     )
     .await;
 
+    horon_agent_app_core::logging::flush();
     let log_path = horon_agent_app_core::logging::log_path().expect("the logger resolved a log file");
     let contents =
         std::fs::read_to_string(&log_path).unwrap_or_else(|error| panic!("read {}: {error}", log_path.display()));

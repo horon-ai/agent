@@ -60,5 +60,7 @@ fn run_main() -> Result<()> {
     // the platform tunes that where the switch exists and does nothing when a
     // different global allocator is linked.
     horon_agent_platform::process::configure_system_allocator(!cfg!(feature = "jemalloc"));
-    horon_agent::cli::startup::run_standalone()
+    let result = horon_agent::cli::startup::run_standalone();
+    horon_agent::logging::flush();
+    result
 }

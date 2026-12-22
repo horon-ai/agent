@@ -98,7 +98,7 @@ pub(crate) fn spawn_termination_signal_handler(
             crate::logging::warn(&format!("Shutdown: failed to unregister server {server_name}: {error}"));
         }
         cleanup_server_runtime_files(&socket_path, &debug_socket_path);
-        std::process::exit(0);
+        crate::logging::exit(0);
     });
 }
 
@@ -287,7 +287,7 @@ pub(crate) fn spawn_temporary_lifecycle_monitor(
 async fn shutdown_temporary_server(server_name: &str, socket_path: &Path, debug_socket_path: &Path) -> ! {
     let _ = crate::registry::unregister_server(server_name).await;
     cleanup_server_runtime_files(socket_path, debug_socket_path);
-    std::process::exit(TEMP_SERVER_EXIT_CODE);
+    crate::logging::exit(TEMP_SERVER_EXIT_CODE);
 }
 
 fn parent_pid() -> Option<u32> {

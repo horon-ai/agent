@@ -69,7 +69,7 @@ pub fn run_standalone() -> Result<()> {
             std::time::Duration::from_millis(250)
         };
         runtime.shutdown_timeout(shutdown_wait);
-        std::process::exit(code);
+        crate::logging::exit(code);
     }
     result
 }

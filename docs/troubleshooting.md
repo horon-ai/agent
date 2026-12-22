@@ -52,7 +52,7 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 
 ## Gathering evidence
 
-`horon provider diagnose --check`, `horon config check`, `horon session inspect <id>`, `horon mcp list`, and the daemon log under `<home>/logs/`.
+`horon provider diagnose --check`, `horon config check`, `horon session inspect <id>`, `horon mcp list`, and the daemon log under `<home>/logs/`. A warning or an error is in that file at once; other lines follow within a few milliseconds.
 
 To fix a failure, start with the error log, `<home>/logs/errors/horon-agent-errors-<date>.log`. It holds only that day's `ERROR`, `CRASH` and `PANIC` lines:
 

@@ -150,7 +150,7 @@ fn check(json: bool) -> Result<()> {
         println!("ok\t{}", path.as_deref().unwrap_or("(no config file)"));
     }
     if failure.is_some() {
-        std::process::exit(1);
+        crate::logging::exit(1);
     }
     Ok(())
 }
