@@ -23,6 +23,7 @@ mod direnv;
 mod foreground_worker;
 mod notify;
 mod shell_command;
+pub(super) use shell_command::set_child_environment;
 use shell_command::{build_detached_shell_wrapper, build_shell_command, configure_background_command_stdio};
 mod stream;
 
@@ -1411,11 +1412,8 @@ use bash_pty::{BoxedReader, BoxedWriter};
 use destructive_gate::destructive_command_refusal;
 pub use destructive_gate::validate_direct_bash_policy;
 
-/// The destructive-command gate, exposed so a monitored command cannot skip it.
-///
-/// A command monitor runs the same policy the `bash` tool applies, so a command
-/// refused here would be refused there too; without this a monitor would be a
-/// way around the gate.
+/// The destructive-command gate for `monitor` and `debug`, which run commands of
+/// the model too: without it either would be a way around what `bash` refuses.
 pub(super) fn monitored_command_refusal(command: &str, working_dir: Option<std::path::PathBuf>) -> Option<String> {
     destructive_command_refusal(command, None, working_dir)
 }

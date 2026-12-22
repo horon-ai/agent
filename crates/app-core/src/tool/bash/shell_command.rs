@@ -53,6 +53,12 @@ pub(super) fn build_detached_shell_wrapper(
         return Ok(None);
     };
     let mut cmd = crate::sandbox::apply(shell, sandbox)?;
+    set_child_environment(&mut cmd);
+    Ok(Some(cmd))
+}
+
+/// The environment of a program that runs without the shell this module starts.
+pub(in crate::tool) fn set_child_environment(cmd: &mut StdCommand) {
     if non_interactive_env_enabled() {
         for (name, value) in non_interactive_env(false) {
             cmd.env(name, value.as_ref());
@@ -61,5 +67,4 @@ pub(super) fn build_detached_shell_wrapper(
     if let Some(dir) = tool_scratch_dir() {
         cmd.env("TMPDIR", &dir).env("HORON_AGENT_SCRATCH_DIR", dir);
     }
-    Ok(Some(cmd))
 }

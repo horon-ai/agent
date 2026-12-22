@@ -8,6 +8,7 @@
 | A long job or a server that keeps running | `bash` with `name` (or `run_in_background: true`), then `wait` |
 | Be told when a file changes or a one-off command ends | `monitor` |
 | Python with state kept between cells | `eval` |
+| See what a program does: stop it, step, read variables | `debug` |
 | A script that calls several tools with loops or filters | `codemode` (JavaScript) |
 | Several independent tool calls at once | `batch` |
 
@@ -51,6 +52,31 @@ When the artifact budget is full, `HORON_AGENT_JOBS_ARTIFACT_RETENTION=rotate` (
 - Approval follows the same tiers as `bash`. Python runs with the agent user's OS permissions, not inside the QuickJS sandbox. See [safety.md](safety.md).
 - Inside a cell: `await tool.read(file_path="x")`, `await tool.bash(command="...")`; a refusal raises `RuntimeError`.
 - Inline output up to 50 KiB; more is kept at an `artifact://` address.
+
+## `debug`
+
+Runs a program under the debugger that is installed. Prefer it to adding print statements when a wrong value has to be traced.
+
+| Program | Debugger | When it is missing |
+| --- | --- | --- |
+| Rust, C, C++, Swift, Zig: an executable built with debug info | `lldb-dap` (LLVM or Xcode), else gdb 14+ | install LLVM or gdb |
+| A `.py` file, or `module` such as `pytest` | debugpy, from the project's virtual environment first | `pip install debugpy` |
+| A `.go` file, a package folder or a `_test.go` file | Delve | `go install github.com/go-delve/delve/cmd/dlv@latest` |
+
+| Action | Use |
+| --- | --- |
+| `start` (`program` or `module`, `args`, `cwd`, `env`, `stop_on_entry`), `attach` (`pid`) | Begin; one program per session, a new one replaces it |
+| `breakpoints` | Set `breakpoints` and `remove` others. `start` and `attach` take `breakpoints` too |
+| `continue`, `step` (`step`: `over`, `into`, `out`), `pause` | Go on until the next stop, at most `timeout_secs` (default 30, up to 300) |
+| `variables`, `evaluate` (`expression`), `stack`, `threads` | Look closer; `frame` picks a caller by its position |
+| `output`, `stop` | Read what it printed; end it |
+
+- A breakpoint is `path:line` or a function name, with an optional condition: `src/a.py:12 if n == 3`.
+- Every stop already shows the place with its source lines, the exception, the local variables, the callers and new output, so a separate `stack` or `variables` call is rarely needed.
+- A breakpoint that was moved or could not be set is reported with the reason.
+- A call that ends in `Still running.` waited its whole limit: `continue` waits on, `pause` interrupts.
+- `start`, `evaluate` and stepping ask for approval like `bash`, a program `bash` would refuse is refused here too, and `[sandbox]` confines the debugger with its program. With the sandbox on, `attach` is refused.
+- The program ends with the session, and after the idle window of `[server] idle_hibernation_secs`.
 
 ## `codemode`
 

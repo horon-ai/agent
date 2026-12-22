@@ -103,10 +103,10 @@
 |`[acp] profile`|`standard`|`extended`, `full`|
 |`[tools] redo`|`true`|`false`면 도구가 빠진다|
 |`[tools] edit_mode`|`hashline` (`edit`이 앵커 기반 `ops`를 광고하고, `read`가 기본으로 앵커를 출력)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE`가 한 프로세스에서 우선한다. 값이 없을 때 예전 `hashline_edit = false`, `disabled = ["hashline_edit"]`, `load_mode` `off`는 `replace`를 고른다. `edit`은 어느 mode에서든 두 형식을 모두 받는다|
-|`[tools] ast_tools`, `lsp`, `context_notes`, `managed_skills`, `codemode`|`true`|`false`면 도구가 빠진다|
+|`[tools] ast_tools`, `lsp`, `debug`, `context_notes`, `managed_skills`, `codemode`|`true`|`false`면 도구가 빠진다|
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
-|`[sandbox] enabled`, `network`, `writable`|`false`, `true`, `[]`|`enabled = true`는 `bash`, `monitor`, `eval`과 파일 도구를 작업 폴더 안으로 제한한다. `HORON_AGENT_SANDBOX`는 프로세스 하나에서 이를 덮어쓴다|
+|`[sandbox] enabled`, `network`, `writable`|`false`, `true`, `[]`|`enabled = true`는 `bash`, `monitor`, `eval`, `debug`와 파일 도구를 작업 폴더 안으로 제한한다. `HORON_AGENT_SANDBOX`는 프로세스 하나에서 이를 덮어쓴다|
 |`[tools] irc`, `checkpoint`|`true`|`false`면 도구가 빠진다. `HORON_AGENT_IRC`가 단일 프로세스에 대해 `irc`를 덮어쓴다|
 |`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`, `external_policy`, `consent_timeout_secs`, `peer_rate_limit`, `peer_rate_window_secs`, `external_wake_budget`, `external_wake_window_secs`, `max_auto_turns`|`100`, `65536`, `300`, `16`, `ask`, `60`, `30`, `60`, `20`, `600`, `8`|`external_policy`: `ask`, `allow`, `deny`, `confirm`; 숫자 값은 1 이상|
 |`[tools] eval`|`true`|`false`면 도구가 빠진다. 셀은 `PATH`에 Python 3.10 이상이 있어야 하고 `bash`와 똑같이 승인을 묻는다|
@@ -118,6 +118,7 @@
 |`[prewalk] enabled`|`false`|`true`. 켜면 설정 검증을 통과하는 `into`(모델 ID 또는 `role:<name>`)가 필요하다|
 |`[storage] sync`|`full`|`fast`. `HORON_AGENT_STORAGE_SYNC`가 단일 프로세스에 대해 덮어쓰며, 알 수 없는 값은 경고 한 줄과 함께 `full`로 폴백한다|
 |`[features] pricing_refresh`|`false`|`true`. `HORON_AGENT_PRICING_REFRESH=1` 또는 `0`이 단일 프로세스에 대해 덮어쓴다|
+|`[features] otel`|`false`|`true`. `HORON_AGENT_OTEL=1` 또는 `0`이 단일 프로세스에 대해 덮어쓴다|
 |`[server] idle_hibernation_secs`|`1800`|`0`이면 정리를 끈다. `HORON_AGENT_IDLE_HIBERNATION_SECS`가 단일 프로세스에 대해 덮어쓴다|
 |`HORON_AGENT_HOSTING_MODE`|미설정(호스팅 아님)|`per-user-container`, `shared-worker`. 다른 값은 시작 오류|
 |`HORON_AGENT_TENANT_ID`|미설정|ASCII 소문자·숫자·하이픈 1∼63자(시작과 끝은 영문자나 숫자). 모든 호스티드 모드에서 필수이며 감사 라벨로만 쓴다|

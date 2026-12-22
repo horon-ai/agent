@@ -845,11 +845,11 @@ pub struct ToolConfig {
     /// location after whitespace and quote normalization. Off by default.
     pub edit_fuzzy: bool,
     pub enforce_seen_line_guard: bool,
-    /// `lsp`: expose the tool that asks the project's language server
-    /// for diagnostics, definitions, references, hover text, and symbols. On by
-    /// default; the server process starts on the first call and shuts down
-    /// after its idle window.
+    /// `lsp`: expose the tool that asks the project's language server. On by
+    /// default; a server starts on the first call and ends after an idle window.
     pub lsp: bool,
+    /// `debug`: run a program under a debugger that is installed. On by default.
+    pub debug: bool,
     /// Managed skills: let `manage_skill create`/`update` write skill
     /// files into `~/.horon/managed-skills/`. On by default;
     /// `[tools] managed_skills = false` stops a managed skill from being
@@ -973,6 +973,7 @@ impl Default for ToolConfig {
             edit_fuzzy: false,
             enforce_seen_line_guard: false,
             lsp: true,
+            debug: true,
             managed_skills: true,
             context_notes: true,
             ask_policy: AskPolicy::Recommended,

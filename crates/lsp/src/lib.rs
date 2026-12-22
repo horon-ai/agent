@@ -10,7 +10,7 @@
 //! next request instead of being reported forever.
 
 mod client;
-mod framing;
+pub mod framing;
 mod server;
 
 pub use client::{Client, running_clients};
