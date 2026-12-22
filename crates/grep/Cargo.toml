@@ -1,0 +1,22 @@
+[package]
+name = "horon-agent-grep"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Code search behind the `agentgrep` tool"
+
+[lib]
+name = "horon_agent_grep"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+ignore = "0.4"
+memchr = "2"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

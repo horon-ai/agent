@@ -29,19 +29,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "agentgrep"
-version = "0.1.7"
-source = "git+https://github.com/1jehuang/agentgrep.git?tag=v0.1.7#525fc54117962f5f75f93cbffb53b8becf7b3add"
-dependencies = [
- "clap",
- "globset",
- "ignore",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1741,7 +1728,6 @@ dependencies = [
 name = "horon-agent-app-core"
 version = "0.1.0"
 dependencies = [
- "agentgrep",
  "anyhow",
  "async-stream",
  "async-trait",
@@ -1764,6 +1750,7 @@ dependencies = [
  "horon-agent-dap",
  "horon-agent-edit-safety",
  "horon-agent-extension-types",
+ "horon-agent-grep",
  "horon-agent-harness-api",
  "horon-agent-import-core",
  "horon-agent-irc-core",
@@ -2056,6 +2043,19 @@ name = "horon-agent-gateway-types"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "horon-agent-grep"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ignore",
+ "memchr",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
