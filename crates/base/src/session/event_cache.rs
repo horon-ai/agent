@@ -24,38 +24,9 @@ struct Record {
     auxiliary: Value,
 }
 
-/// The identity of the event log's file, or `None` when it does not exist yet.
-pub(super) fn log_stamp(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<String>> {
-    Ok(log_identity(paths, id)?.map(|(stamp, _length)| stamp))
-}
-
-/// The identity of the event log's file and its length, from one look at it.
-pub(super) fn log_identity(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<(String, u64)>> {
-    let meta = match std::fs::metadata(paths.events_log(id)?) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    // Fixed-width decimal fields keep the stamp's length a function of the file's state alone.
-    // The facade embeds this string in a record with a byte budget, so a clock or a log size that
-    // happens to change its digit count must not move the publish decision at the limit.
-    // Comparison is plain string equality, so padding changes no meaning.
-    let stamp = horon_agent_platform::fs::file_stamp(&meta);
-    let identity = format!(
-        "{}:{}:{:012}:{}:{:09}:{}:{:09}",
-        stamp.device,
-        stamp.inode,
-        meta.len(),
-        stamp.modified.0,
-        stamp.modified.1,
-        stamp.changed.0,
-        stamp.changed.1
-    );
-    Ok(Some((identity, meta.len())))
-}
-
 fn stamp(paths: &store::SessionPaths, id: &store::SessionId) -> Result<String> {
-    log_stamp(paths, id)?.context("session log missing")
+    let log = store::LogIdentity::read(paths, id)?.context("session log missing")?;
+    Ok(log.stamp)
 }
 
 /// UTF-8 bytes of every string in `value`, which bounds its canonical JSON text from below:
@@ -81,7 +52,12 @@ fn record_of(
 ) -> Result<Record> {
     Ok(Record {
         head: session.event_state.head.clone().context("cache head missing")?,
-        source_stamp: stamp(paths, id)?,
+        source_stamp: match &session.event_state.log {
+            // The record describes the log this session knows, and a reader
+            // compares it with the one on disk.
+            Some(log) if !log.stamp.is_empty() => log.stamp.clone(),
+            _ => stamp(paths, id)?,
+        },
         source_hash: session.event_state.source_hash.clone().context("source hash missing")?,
         active_start: session.event_state.active_start,
         explicit_head: session.event_state.explicit_head,
@@ -143,8 +119,8 @@ fn serialized_len<T: serde::Serialize>(value: &T) -> Result<usize> {
 
 /// Drops a derived cache file that no longer describes this session, so a record that grew past
 /// the limit is not left behind as a stale entry for the state it used to hold.
-fn drop_cache(session: &Session, file: PathBuf) -> Result<()> {
-    write_beside(session, move || remove_file(&file))
+fn drop_cache(session: &Session, file: impl FnOnce() -> Result<PathBuf> + Send + 'static) -> Result<()> {
+    write_beside(session, move || remove_file(&file()?))
 }
 
 /// Write the facade file after the caller has moved on.
@@ -172,7 +148,10 @@ pub(super) fn publish(session: &Session) -> Result<()> {
         .clone()
         .context("cache session paths missing")?;
     let id = store::SessionId::parse(&session.id)?;
-    let file = paths.session_dir(&id)?.join("facade-cache.json");
+    let file = {
+        let (paths, id) = (paths.clone(), id.clone());
+        move || -> Result<PathBuf> { Ok(paths.session_dir(&id)?.join("facade-cache.json")) }
+    };
     let auxiliary = session.auxiliary_value();
     // Large auxiliary originals remain queryable; never truncate them into a cache.
     if string_bytes(&auxiliary) > FACADE_LIMIT {
@@ -194,7 +173,7 @@ pub(super) fn publish(session: &Session) -> Result<()> {
         return drop_cache(session, file);
     }
     let encoded = json!({"payload":payload,"sha256":store::sha256_hex(bytes.as_bytes())});
-    write_beside(session, move || event_store::publish_local_derived(&file, &encoded))
+    write_beside(session, move || event_store::publish_local_derived(&file()?, &encoded))
 }
 
 /// The session as its record and checkpoint hold it.

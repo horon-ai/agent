@@ -62,7 +62,7 @@ A `.catalog.dirty/<id>` marker is an empty file with no content. Readers check p
 
 - The marker is created before the first original append of the batch. When creation fails, the append returns an error and no bytes enter the event log (`IoPoint::DirtyCreated`).
 - Neither the marker file nor its directory entry is flushed. This decision removed one directory fsync per commit (about 5 for a one-shot question).
-- A marker created once inside a batch is reused as it is.
+- A marker is reused as it is, across batches too, until a publication removes it. One look per append tells whether it is still the same file.
 
 **Why dropping the fsync is safe.** Without a marker there is no path that trusts a stale derived file. Every derived file also stores the `Stamp` of the original event log (device, inode, length, mtime, ctime) and compares it against the current log on every read. `checkpoint.rs::load` checks the stamps of the log, index and summary for a checkpoint, and `catalog.rs::list` checks the row's stamp and `summary.json` for a listing row. An original append grows the log, so the stamp necessarily changes, and a mismatched derived file is rebuilt from the originals under the writer lock. The log is flushed before the save finishes, so when power is lost and the marker or its directory disappears, what remains is "a grown log plus derived files with stale stamps", and that combination always leads to regeneration. The cost is one regeneration at the next read.
 
@@ -87,6 +87,8 @@ A turn does not wait for the disk before every model request. `save_ahead` answe
 | Any other tool call | yes, so nothing a tool changed can outlive the record of who asked for it |
 | The turn is reported as ended, or its inputs are marked delivered | yes |
 | A commit that also moves the selected head, records an explicit source, or publishes a binding no journal row states | yes |
+
+The writer stamps the log at the end of each batch and answers the commit with that stamp (`BlockingWriter::log_identity`), so the turn does not look at the file afterwards. On Windows a look at a file that is being flushed is answered only once the disk is done, which made every save that did not wait wait after all.
 
 A commit that waits is appended first and flushed once, together with the ones answered ahead of it, whose heads and bindings are published before its own. A flush that fails is tried again before the session's next commit, and that commit fails with its error if it fails once more. No commit is answered on top of one the disk refused, and none that waits is answered on top of one that is not durable. A shutdown and a closing session wait for it as well. The tests are `batch_sync.rs` in the store, and `event_actor_tests.rs` and `session_tests/durability.rs` in `crates/base/src`.
 

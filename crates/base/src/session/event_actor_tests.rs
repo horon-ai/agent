@@ -219,9 +219,9 @@ fn no_commit_is_answered_on_top_of_one_the_disk_refused() -> Result<()> {
     writer.commit_ahead(|_| Ok(()), confirm, NEVER)?;
     let kept = || -> Confirm { Box::new(|_| Ok(())) };
     let refused = [
-        writer.commit(|_| Ok(()), kept()),
+        writer.commit(|_| Ok(()), kept()).map(drop),
         // It has failed now, so not even a commit that would not wait passes it.
-        writer.commit_ahead(|_| Ok(()), kept(), NEVER),
+        writer.commit_ahead(|_| Ok(()), kept(), NEVER).map(drop),
         writer.call(|_| Ok(())),
     ];
     for refused in refused {
