@@ -75,6 +75,30 @@ pub fn parent_pid() -> Option<u32> {
     (ppid > 0).then_some(ppid as u32)
 }
 
+/// The arrivals of `SIGCHLD`, or nothing when it cannot be watched.
+pub struct ChildExits(Option<tokio::signal::unix::Signal>);
+
+impl ChildExits {
+    pub fn watch() -> Self {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()) {
+            Ok(stream) => Self(Some(stream)),
+            Err(error) => {
+                report(Level::Warn, &format!("Failed to watch SIGCHLD: {error}"));
+                Self(None)
+            }
+        }
+    }
+
+    pub async fn next(&mut self) {
+        if let Some(stream) = &mut self.0
+            && stream.recv().await.is_some()
+        {
+            return;
+        }
+        std::future::pending::<()>().await;
+    }
+}
+
 /// Wait until the process is asked to terminate gracefully (`SIGTERM` or
 /// `SIGINT`).
 ///
