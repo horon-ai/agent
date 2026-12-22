@@ -889,9 +889,11 @@ def _measure_oneshot(
     if trace_path:
         argv = bfp.strace_argv(argv, trace_path, SYSCALL_NAMES) if paths else strace_argv(argv, trace_path)
     try:
-        before = mock.stats()["request_count"]
+        stats = mock.stats()
+        before, mock_errors = stats["request_count"], len(stats.get("errors") or [])
     except Exception:  # noqa: BLE001
-        before = 0
+        before = mock_errors = 0
+    mock_failure = None
     log_marks = _log_marks(env)
     start_local_time = _local_time()
     started = time.perf_counter()
@@ -930,6 +932,7 @@ def _measure_oneshot(
     try:
         after = mock.stats()
         requests = after["requests"][before:]
+        mock_failure = next(iter((after.get("errors") or [])[mock_errors:]), None)
         roundtrip = any(r.get("issued_tool_call") for r in requests) and any(
             r.get("has_tool_result") for r in requests
         )
@@ -966,7 +969,9 @@ def _measure_oneshot(
         saw_requests = None
 
     error = None
-    if timed_out:
+    if mock_failure:
+        error = f"the mock model server failed, not the agent: {mock_failure}"
+    elif timed_out:
         error = f"timeout after {timeout:.0f}s"
     elif proc.returncode not in (0, None):
         detail = (stderr or "").strip().splitlines()

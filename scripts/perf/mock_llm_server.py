@@ -49,7 +49,9 @@ import re
 import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import mock_tool_rounds as rounds
 
@@ -103,8 +105,9 @@ MCP_TEXT_PROPS = ("text", "input", "message", "content", "value", "query", "prom
 # A route an agent prints in its prompt for an MCP tool it reaches by reading a
 # URI instead of exposing a function (omp 18.x).
 MCP_ROUTE_RE = re.compile(r"xd://[^\s\"'`)\]}]*" + MCP_TOOL_SUFFIX)
-# omp 19.x mounts MCP tools as embedded `bash` commands under `## MCP Tool Commands`.
-MCP_COMMAND_RE = re.compile(r"(?:→|->)\s*`([A-Za-z0-9_:-]*" + MCP_TOOL_SUFFIX + r")`")
+# omp 19.x mounts MCP tools as embedded `bash` commands under `## MCP Tool Commands`:
+# `- "bench_echo" → `mcp__bench_echo``, and since 19.8 `- `mcp__bench_echo` (MCP tool …)`.
+MCP_COMMAND_RE = re.compile(r"(?:→|->|-)\s*`([A-Za-z0-9_:-]*" + MCP_TOOL_SUFFIX + r")`")
 # omp 19.x exposes MCP servers as `eval` prelude namespaces (`help://eval/<name>`
 # or inlined `<name>\nGlobal `<name>``), separate from built-in eval topics.
 BUILTIN_EVAL_TOPICS = frozenset({
@@ -700,6 +703,8 @@ class Stats:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.requests: list[dict] = []
+        # What went wrong in this server itself, one line per request it failed.
+        self.errors: list[str] = []
         self.started_at = time.time()
         self.retry_fixture_ready = threading.Event()
         self._call_seq = 0
@@ -715,9 +720,17 @@ class Stats:
         with self.lock:
             self.requests.append(entry)
 
+    def failed(self, error: Exception) -> str:
+        frame = traceback.extract_tb(error.__traceback__)[-1]
+        line = f"{type(error).__name__}: {error} ({Path(frame.filename).name}:{frame.lineno})"
+        with self.lock:
+            self.errors.append(line)
+        return line
+
     def snapshot(self) -> dict:
         with self.lock:
             requests = list(self.requests)
+            errors = list(self.errors)
         counts: dict[str, int] = {}
         for entry in requests:
             counts[entry["endpoint"]] = counts.get(entry["endpoint"], 0) + 1
@@ -729,6 +742,7 @@ class Stats:
             "tool_results_seen": sum(1 for r in requests if r.get("has_tool_result")),
             "sentinels_seen": sum(1 for r in requests if r.get("sentinel_seen")),
             "requests": requests,
+            "errors": errors,
         }
 
 
@@ -833,6 +847,19 @@ class Handler(BaseHTTPRequestHandler):
                 STATS.retry_fixture_ready.clear()
             self._send_json({"ok": True})
             return
+        try:
+            self._answer(path, body)
+        except OSError:
+            # The agent hung up; that is its business.
+            raise
+        except Exception as error:  # noqa: BLE001
+            # Without an answer the agent reports a broken connection, and the
+            # benchmark would blame the agent for it.
+            self._send_json({"error": {"message": f"mock server failed: {STATS.failed(error)}"}}, status=500)
+        if self._entry is not None:
+            self._entry["answered_at"] = time.time()
+
+    def _answer(self, path: str, body: dict) -> None:
         if path.endswith("/chat/completions") and TUI_RETRY_MARKER in json.dumps(body):
             if not STATS.retry_fixture_ready.is_set():
                 self._send_json({"error": {"message": "TUI retry fixture provider failure"}}, status=400)
@@ -849,8 +876,6 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"data": [], "object": "list"})
         else:
             self._send_json({"error": {"message": f"unknown path {path}"}}, status=404)
-        if self._entry is not None:
-            self._entry["answered_at"] = time.time()
 
     # ---- shared scenario ------------------------------------------------
     def _scenario(self, kind: str, body: dict, endpoint: str) -> dict:

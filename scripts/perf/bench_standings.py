@@ -42,8 +42,10 @@ def _first_request(result: dict) -> float | None:
 
 
 def _request_bytes(result: dict) -> float | None:
-    first = brb.first_request(result.get("oneshot"))
-    return first.get("body_bytes") if isinstance(first, dict) else None
+    # The one-shot rows of some agents run with a short tool list; the tool
+    # rounds run with the tools a user has.
+    first = brb.usual_request(result.get("tool_rounds"))
+    return first.get("body_bytes") if first else None
 
 
 def _scenario(name: str, field: str):
@@ -69,7 +71,7 @@ COMPARE = (
     ("One prompt, until the first model request", _first_request, bc.fmt_ms),
     ("One prompt, peak memory", _scenario("oneshot", "peak_rss_bytes"), bc.fmt_bytes),
     ("One prompt that keeps no session", _scenario("oneshot_unsaved", "ms"), bc.fmt_ms),
-    ("Size of the first model request", _request_bytes, bc.fmt_bytes),
+    ("Size of a model request with the usual tools", _request_bytes, bc.fmt_bytes),
     ("Disk flushes when no session is kept", _scenario("oneshot_unsaved", "fsync_calls"), _count),
     ("Loading a skill", _scenario("skill", "ms"), bc.fmt_ms),
     ("Loading a skill, peak memory", _scenario("skill", "peak_rss_bytes"), bc.fmt_bytes),
