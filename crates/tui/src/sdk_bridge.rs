@@ -54,7 +54,7 @@ pub use swarm::SwarmRow;
 /// A command and an event both end the rest themselves (`wake`,
 /// [`EventStream::unpark_on_event`]). This is for what cannot: a client that is
 /// gone without a last command.
-const REST: Duration = Duration::from_millis(250);
+const REST: Duration = Duration::from_secs(2);
 
 /// How many ready events one pass forwards before it hands control back.
 ///
