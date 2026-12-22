@@ -13,7 +13,7 @@ mod client;
 pub mod framing;
 mod server;
 
-pub use client::{Client, running_clients};
+pub use client::{Client, has_started, running_clients};
 pub use server::{ServerSpec, is_installed, server_for_name, server_for_path, workspace_root};
 
 /// How serious one diagnostic is, in the order a reader cares about it.

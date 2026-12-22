@@ -6,7 +6,7 @@
 //! guard on every file, per-path locks, a byte check against the content the
 //! plan was computed from, and one undo unit for the whole call.
 
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::{Result, anyhow, bail};
 use horon_agent_lsp::{FileEdit, TextEdit, WorkspaceEdit};
 use std::path::{Path, PathBuf};
@@ -198,14 +198,14 @@ pub(super) async fn commit(ctx: &crate::tool::ToolContext, plans: &[PlannedFile]
             plan.edits,
             if plan.edits == 1 { "" } else { "s" }
         );
-        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+        crate::tool::edit_diagnostics::publish(FileTouch {
             session_id: ctx.session_id.clone(),
             path: plan.path.clone(),
             op: FileOp::Edit,
             intent: None,
             summary: Some(summary),
             detail: build_preview(&diff),
-        }));
+        });
     }
 
     for plan in plans {

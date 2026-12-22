@@ -5,7 +5,7 @@
 //! (bad pattern, count mismatch, unreadable file) nothing is written.
 
 use super::{Tool, ToolContext, ToolOutput};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use regex::{NoExpand, Regex, RegexBuilder};
@@ -272,14 +272,14 @@ impl Tool for ReplaceTool {
                     journal.wrote(written);
                 }
                 super::edit_stats::record(&ctx, &change.before, &change.after, false).await;
-                Bus::global().publish(BusEvent::FileTouch(FileTouch {
+                super::edit_diagnostics::publish(FileTouch {
                     session_id: ctx.session_id.clone(),
                     path: change.path.clone(),
                     op: FileOp::Edit,
                     intent: params.intent.clone().filter(|value| !value.trim().is_empty()),
                     summary: Some(format!("replaced {} match{}", change.count, plural_es(change.count))),
                     detail: None,
-                }));
+                });
             }
             config_watch.finish(&mut body);
         }

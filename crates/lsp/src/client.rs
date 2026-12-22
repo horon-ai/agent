@@ -103,8 +103,26 @@ impl Client {
             }
             cache.insert(key, Arc::clone(&client));
         }
+        STARTED.store(true, Ordering::Relaxed);
         spawn_idle_monitor(&client);
         Ok(client)
+    }
+
+    /// The live client that serves `path`, if one was started. Starts none.
+    pub async fn running(path: &Path) -> Option<Arc<Client>> {
+        let path = canonical(path);
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        cache()
+            .lock()
+            .await
+            .values()
+            .filter(|client| {
+                client.is_alive()
+                    && client.spec.extensions.contains(&extension.as_str())
+                    && path.starts_with(&client.root)
+            })
+            .max_by_key(|client| client.root.components().count())
+            .cloned()
     }
 
     /// The server's short name.
@@ -141,24 +159,59 @@ impl Client {
         self.touch();
 
         let deadline = Instant::now() + timeout;
-        let notified = self.diagnostics_notify.notified();
-        tokio::pin!(notified);
-
         let baseline = self.ensure_open(&path).await?;
+        if let Some((_, items)) = self.report_after(&uri, baseline, deadline).await {
+            return Ok(items);
+        }
+        let items = self.diagnostics.lock().await.get(&uri).map(|s| s.items.clone());
+        Ok(items.unwrap_or_default())
+    }
 
+    /// Diagnostics for the content of one file now on disk, or `None` when the
+    /// server reports nothing about it before `timeout`.
+    ///
+    /// A server may report twice, what it finds at once before what takes
+    /// longer, so the answer is the last report that no other follows within
+    /// `quiet`.
+    pub async fn settled_diagnostics(
+        &self,
+        path: &Path,
+        timeout: Duration,
+        quiet: Duration,
+    ) -> Result<Option<Vec<Diagnostic>>> {
+        let path = canonical(path);
+        let uri = path_to_uri(&path);
+        self.touch();
+
+        let deadline = Instant::now() + timeout;
+        let mut generation = self.ensure_open(&path).await?;
+        let mut latest = None;
         loop {
-            notified.set(self.diagnostics_notify.notified());
-            if let Some(state) = self.diagnostics.lock().await.get(&uri)
-                && state.generation > baseline
+            let until = match latest {
+                None => deadline,
+                Some(_) => deadline.min(Instant::now() + quiet),
+            };
+            let Some((newer, items)) = self.report_after(&uri, generation, until).await else {
+                return Ok(latest);
+            };
+            generation = newer;
+            latest = Some(items);
+        }
+    }
+
+    /// The first report about `uri` newer than `generation`, with its own
+    /// generation, or `None` at `deadline`.
+    async fn report_after(&self, uri: &str, generation: u64, deadline: Instant) -> Option<(u64, Vec<Diagnostic>)> {
+        loop {
+            // Taken before the look, so a report in between is not missed.
+            let published = self.diagnostics_notify.notified();
+            if let Some(state) = self.diagnostics.lock().await.get(uri)
+                && state.generation > generation
             {
-                return Ok(state.items.clone());
+                return Some((state.generation, state.items.clone()));
             }
-            let now = Instant::now();
-            if now >= deadline {
-                let items = self.diagnostics.lock().await.get(&uri).map(|s| s.items.clone());
-                return Ok(items.unwrap_or_default());
-            }
-            let _ = tokio::time::timeout(deadline - now, notified.as_mut()).await;
+            let left = deadline.checked_duration_since(Instant::now())?;
+            let _ = tokio::time::timeout(left, published).await;
         }
     }
 
@@ -668,6 +721,13 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.stop_process();
     }
+}
+
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this process ever started a language server.
+pub fn has_started() -> bool {
+    STARTED.load(Ordering::Relaxed)
 }
 
 /// Every live language server process.

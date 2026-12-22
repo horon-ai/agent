@@ -1,5 +1,5 @@
 use super::{Tool, ToolContext, ToolOutput};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
 use horon_agent_edit_safety::FileContent;
@@ -142,7 +142,7 @@ impl Tool for WriteTool {
         let detail = build_file_touch_preview(&diff);
 
         // Publish file touch event for swarm coordination
-        Bus::global().publish(BusEvent::FileTouch(FileTouch {
+        super::edit_diagnostics::publish(FileTouch {
             session_id: ctx.session_id.clone(),
             path: path.to_path_buf(),
             op: FileOp::Write,
@@ -153,7 +153,7 @@ impl Tool for WriteTool {
                 format!("created new file ({} lines)", line_count)
             }),
             detail,
-        }));
+        });
 
         let mut body = if existed {
             format!(
