@@ -292,6 +292,14 @@ pub(super) fn subcommands(command: &str) -> Option<&'static [Word]> {
                 ]
             }
         }
+        "loop" => {
+            const {
+                &[
+                    word("list", "show the loops of this session"),
+                    word("stop", "stop them, or the one whose id follows"),
+                ]
+            }
+        }
         // A run starts with a number of hours, which is free text; the words
         // are the ones that read or stop the run in progress.
         "overnight" => {

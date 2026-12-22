@@ -415,6 +415,9 @@ pub enum Request {
         id: u64,
         session_id: String,
         message: String,
+        /// Refuse it while a turn runs instead of putting it into that turn.
+        #[serde(default)]
+        only_if_idle: bool,
     },
 
     /// Set the active model by name.

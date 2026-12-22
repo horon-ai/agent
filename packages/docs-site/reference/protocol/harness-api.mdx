@@ -81,6 +81,8 @@ A client on another machine supplies its own transport: terminate TLS at the pro
 
 Send `runtime_command` with the command `goal` and arguments `["1200", "Ship a fix"]` to attach a goal to the selected session. The first argument is a positive token ceiling. The response contains the saved goal and a display message. The command leaves an existing active goal in place and returns an error if another is requested.
 
+Send the command `loop` to repeat a prompt in the session: `["10m","x6","check the deploy"]` starts one, `[]` lists them, and `["stop"]` or `["stop","<id>"]` ends them. `data.loops` holds `id`, `prompt`, `next`, `every_secs`, `until` and `runs_left` of each, `data.started` the id of a new one and `data.stopped` the ids that ended. See [Loops](/reference/runtime/turns#loops).
+
 ## Language and timezone
 
 When `hello_ok.capabilities` includes `runtime_commands`, send `runtime_command` for the attached session. Empty `args` reads the current setting. A single value saves the global default and clears the override for that session. Pass `session` first to change just one session.

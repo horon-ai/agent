@@ -303,6 +303,7 @@ pub(super) async fn execute(
         RuntimeCommand::Persona => {
             return crate::persona_session::command(agent.session_id(), args);
         }
+        RuntimeCommand::Loop => return super::session_resources::loop_command::command(agent.session_id(), args),
         RuntimeCommand::Goal => {
             let [budget, title @ ..] = args else {
                 bail!("Usage: /goal <token-budget> <objective>");

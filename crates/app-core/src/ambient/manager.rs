@@ -87,10 +87,25 @@ impl AmbientManager {
             relevant_files: request.relevant_files,
             git_branch: request.git_branch,
             additional_context: request.additional_context,
+            repeat: request.repeat,
         };
 
         self.queue.push(item);
         Ok(id)
+    }
+
+    /// Put back a repeated task that was taken but not delivered, unless it was
+    /// stopped meanwhile. It is due again after `delay` and keeps its run.
+    pub(crate) fn postpone(&mut self, item: &ScheduledItem, delay: TimeDelta) -> Result<()> {
+        // Its last run leaves nothing in the queue that could have been stopped.
+        let last = item.after_delivery(Timestamp::now()).is_none();
+        if self.queue.remove_by_id(&item.id)?.is_some() || last {
+            self.queue.push(ScheduledItem {
+                scheduled_for: Timestamp::now() + delay,
+                ..item.clone()
+            });
+        }
+        Ok(())
     }
 
     /// Cancel a queued scheduled item by ID.

@@ -452,5 +452,6 @@ fn title(command: RuntimeCommand) -> &'static str {
         RuntimeCommand::Timezone => "timezone",
         RuntimeCommand::Subagents => "subagents",
         RuntimeCommand::Persona => "persona",
+        RuntimeCommand::Loop => "loop",
     }
 }

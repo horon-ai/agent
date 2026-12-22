@@ -94,6 +94,8 @@ bind 값은 리터럴 주소로 해석하며 이름을 조회하지 않는다. �
 
 `runtime_command`에 명령 `goal`과 인자 `["1200", "Ship a fix"]`를 보내 선택한 세션에 목표를 연결한다. 첫 인자는 양수인 토큰 상한이다. 응답에는 저장한 목표와 표시할 메시지가 들어 있다. 이미 활성 목표가 있으면 그대로 두고 새 요청에 오류를 반환한다.
 
+명령 `loop`는 세션에서 지시를 되풀이한다. `["10m","x6","check the deploy"]`는 시작하고, `[]`는 목록을 보여 주며, `["stop"]`이나 `["stop","<id>"]`는 끝낸다. `data.loops`에는 항목마다 `id`, `prompt`, `next`, `every_secs`, `until`, `runs_left`가 들어 있고, `data.started`는 새로 시작한 것의 id, `data.stopped`는 끝낸 것의 id다. [반복 실행](/ko/reference/runtime/turns#반복-실행)을 참고한다.
+
 ## 언어와 시간대
 
 `hello_ok.capabilities`에 `runtime_commands`가 있으면 연결한 세션에 `runtime_command`를 보낸다. `args`가 비어 있으면 현재 설정을 읽는다. 값 하나만 보내면 전역 설정을 저장하고 해당 세션의 덮어쓰기를 해제한다. 세션에만 적용하려면 첫 인자로 `session`을 넣는다.

@@ -7,7 +7,7 @@ use super::{CHECKPOINT_TOOLS, IRC_TOOL};
 ///
 /// Every built-in tool this build has is reachable in the default profile: this
 /// constant plus [`CORE_DISCOVERABLE_TOOLS`] plus [`TOOLBOX_TOOL`](super::TOOLBOX_TOOL). Only
-/// mode-only and per-session tools stay out: `schedule`, `invalid`,
+/// mode-only and per-session tools stay out: `invalid`,
 /// `request_permission`, `submit_plan`, and the ambient cycle tools. `irc`,
 /// `checkpoint`, and `rewind` join through their own switches; a tool whose
 /// switch is off is never registered, and `[tools] enabled`/`disabled` and
@@ -71,6 +71,7 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "memory",
     "new_context",
     "redo",
+    "schedule",
     "task",
     "wait",
 ];
