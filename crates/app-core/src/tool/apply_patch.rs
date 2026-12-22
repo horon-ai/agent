@@ -1,5 +1,5 @@
 use super::{Tool, ToolContext, ToolOutput, ToolVerdict};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -551,7 +551,7 @@ fn publish_file_touch(
     intent: Option<&str>,
 ) {
     let detail = super::file_diff::touch_preview(diff);
-    Bus::global().publish(BusEvent::FileTouch(FileTouch {
+    super::edit_diagnostics::publish(FileTouch {
         session_id: ctx.session_id.clone(),
         path: resolved.to_path_buf(),
         op: FileOp::Edit,
@@ -561,7 +561,7 @@ fn publish_file_touch(
             .map(str::to_string),
         summary: Some(format!("{} via apply_patch", verb)),
         detail,
-    }));
+    });
     let _ = display_path;
 }
 

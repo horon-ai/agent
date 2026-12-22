@@ -295,6 +295,11 @@ edit_fuzzy = false
 # gopls for Go, or pyright for Python; it must be on PATH. A server starts on
 # the first call and shuts down after ten idle minutes.
 lsp = true
+# Language servers that check a file after the model changed it: "running" uses
+# those the `lsp` tool has started, "start" also starts an installed one, "off"
+# checks nothing. The change does not wait for the check. New errors reach the
+# model with the results of a later tool call, or before the turn ends.
+edit_diagnostics = "running"
 # `debug`: adds a `debug` tool that runs a program under a debugger: lldb-dap or
 # gdb for native programs, debugpy for Python, Delve for Go. It uses the one that
 # is installed and starts nothing until the first call.

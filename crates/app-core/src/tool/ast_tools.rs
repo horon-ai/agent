@@ -7,7 +7,7 @@
 //! costs nothing.
 
 use super::{ConcurrencyClass, Tool, ToolContext, ToolEffects, ToolOutput};
-use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
+use crate::bus::{FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
 use horon_agent_ast::{CompiledPattern, Lang, Match as AstMatch};
@@ -454,7 +454,7 @@ impl Tool for AstEditTool {
             let (diff, stats) =
                 super::file_diff::unified_with_stats(&plan.display, &plan.display, &plan.original, &plan.rewritten);
             super::edit_stats::record_counts(&ctx, stats).await;
-            Bus::global().publish(BusEvent::FileTouch(FileTouch {
+            super::edit_diagnostics::publish(FileTouch {
                 session_id: ctx.session_id.clone(),
                 path: plan.path.clone(),
                 op: FileOp::Edit,
@@ -465,7 +465,7 @@ impl Tool for AstEditTool {
                     if plan.replacements == 1 { "" } else { "s" }
                 )),
                 detail: super::file_diff::touch_preview(&diff),
-            }));
+            });
             body.push('\n');
             body.push_str(diff.trim_end());
             body.push('\n');

@@ -144,6 +144,7 @@ image = "my-image-model"
 | `[tools] edit_mode` | `hashline` | `replace`; `HORON_AGENT_EDIT_MODE` overrides it for one process |
 | `[tools] ask_policy` | `recommended` | `error` |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
+| `[tools] edit_diagnostics` | `running` | `start`, `off` |
 | `[sandbox] enabled`, `network`, `writable` | `false`, `true`, `[]` | `enabled = true` confines commands and file tools to the workspace; `HORON_AGENT_SANDBOX` ([reference](/reference/safety/security#sandbox-for-commands)) |
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC` overrides it per process |
 | `[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency` | `100`, `65536`, `300`, `16` | any value >= 1 |

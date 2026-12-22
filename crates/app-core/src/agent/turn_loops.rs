@@ -1476,7 +1476,7 @@ impl Agent {
                 if self.maybe_continue_incomplete_response(stop_reason.as_deref())? {
                     continue;
                 }
-                if self.maybe_continue_run()? {
+                if self.goes_on_with_edit_errors(&mut in_flight).await || self.maybe_continue_run()? {
                     continue;
                 }
                 // Surface silent guardrail/refusal stops instead of returning

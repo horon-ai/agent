@@ -720,6 +720,7 @@ impl Agent {
             }
             return Vec::new();
         }
+        self.queue_edit_errors();
         let messages: Vec<SoftInterruptMessage> = {
             let queue = match self.soft_interrupt_queue.lock() {
                 Ok(queue) => queue,
@@ -891,6 +892,7 @@ impl Agent {
             return Ok(NoToolCallOutcome::ContinueWithoutEvent);
         }
         logging::info("Turn complete - no tool calls");
+        self.await_edit_checks().await;
         let injected = self.inject_soft_interrupts(in_flight).await;
         if !injected.is_empty() {
             return Ok(NoToolCallOutcome::ContinueWithSoftInterrupt { injected, point: "B" });

@@ -303,6 +303,7 @@ jcode v1.11.7(릴리스 `v1.11.7`, 커밋 `632b29e76cfe615b0e34253b025a10447ad24
 | `[acp] profile` | `standard` | `extended`, `full` |
 | `[tools] ask_policy` | `recommended` | `error` |
 | `[tools] bash_pty` | `auto` | `off`, `always` |
+| `[tools] edit_diagnostics` | `running` | `start`, `off` |
 | `[sandbox] enabled` | `false` | `true`는 명령과 파일 도구가 작업 폴더만 바꾸게 한다([자세히](https://agent.horon.ai/ko/reference/safety/security#명령-샌드박스)) |
 | `[tools] bash_direnv` | `false` | `true`는 신뢰한 작업 폴더에서 승인된 direnv 파일의 새 변수를 가져온다 |
 | `[tools] output_column_cap` | `0`(꺼짐) | 텍스트 미리보기 한 줄에 표시할 유니코드 문자 수(양의 정수) |

@@ -106,6 +106,7 @@
 |`[tools] ast_tools`, `lsp`, `debug`, `context_notes`, `managed_skills`, `codemode`|`true`|`false`면 도구가 빠진다|
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
+|`[tools] edit_diagnostics`|`running`|`start`, `off`|
 |`[browser] enabled`, `path`|`true`, 빈 값|`false`면 `browser` 도구가 빠진다. `path`는 찾아낸 브라우저 대신 쓸 Chromium 계열 프로그램이다. `HORON_AGENT_BROWSER`는 프로세스 하나에서 `path`를 덮어쓴다|
 |`[sandbox] enabled`, `network`, `writable`|`false`, `true`, `[]`|`enabled = true`는 `bash`, `monitor`, `eval`, `debug`와 파일 도구를 작업 폴더 안으로 제한한다. `HORON_AGENT_SANDBOX`는 프로세스 하나에서 이를 덮어쓴다|
 |`[tools] irc`, `checkpoint`|`true`|`false`면 도구가 빠진다. `HORON_AGENT_IRC`가 단일 프로세스에 대해 `irc`를 덮어쓴다|
