@@ -9,7 +9,7 @@ pub(crate) use async_trait::async_trait;
 pub(crate) use futures::{SinkExt, StreamExt, stream};
 pub(crate) use horon_agent::agent::Agent;
 pub(crate) use horon_agent::message::{ContentBlock, Message, Role, StreamEvent, ToolDefinition};
-pub(crate) use horon_agent::protocol::{Request, ServerEvent};
+pub(crate) use horon_agent::protocol::{Request, ServerEvent, SessionHistory};
 pub(crate) use horon_agent::provider::{EventStream, Provider};
 pub(crate) use horon_agent::server;
 pub(crate) use horon_agent::session::{Session, StoredCompactionState};
@@ -430,7 +430,7 @@ pub(crate) async fn collect_until_history_unix(
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
         let event = timeout(Duration::from_secs(1), client.read_event()).await??;
-        let is_target_history = matches!(event, ServerEvent::History { id, .. } if id == target_id);
+        let is_target_history = matches!(&event, ServerEvent::History(history) if history.id == target_id);
         events.push(event);
         if is_target_history {
             return Ok(events);
@@ -458,7 +458,7 @@ async fn collect_until_history_ws(client: &mut WsTestClient, target_id: u64) -> 
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
         let event = client.read_event().await?;
-        let is_target_history = matches!(event, ServerEvent::History { id, .. } if id == target_id);
+        let is_target_history = matches!(&event, ServerEvent::History(history) if history.id == target_id);
         events.push(event);
         if is_target_history {
             return Ok(events);
@@ -468,35 +468,36 @@ async fn collect_until_history_ws(client: &mut WsTestClient, target_id: u64) -> 
 }
 
 pub(crate) fn summarize_history_invariant(event: &ServerEvent) -> Option<String> {
-    match event {
-        ServerEvent::History {
-            id,
-            messages,
-            provider_name,
-            provider_model,
-            available_models,
-            available_model_routes,
-            mcp_servers,
-            skills,
-            client_count,
-            upstream_provider,
-            reasoning_effort,
-            ..
-        } => Some(format!(
-            "history:{id}:messages={}:provider={}:model={}:available_models={:?}:routes={:?}:mcp={:?}:skills={:?}:client_count={:?}:upstream={:?}:reasoning={:?}",
-            messages.len(),
-            provider_name.as_deref().unwrap_or(""),
-            provider_model.as_deref().unwrap_or(""),
-            available_models,
-            available_model_routes,
-            mcp_servers,
-            skills,
-            client_count,
-            upstream_provider,
-            reasoning_effort,
-        )),
-        _ => None,
-    }
+    let ServerEvent::History(history) = event else {
+        return None;
+    };
+    let SessionHistory {
+        id,
+        messages,
+        provider_name,
+        provider_model,
+        available_models,
+        available_model_routes,
+        mcp_servers,
+        skills,
+        client_count,
+        upstream_provider,
+        reasoning_effort,
+        ..
+    } = &**history;
+    Some(format!(
+        "history:{id}:messages={}:provider={}:model={}:available_models={:?}:routes={:?}:mcp={:?}:skills={:?}:client_count={:?}:upstream={:?}:reasoning={:?}",
+        messages.len(),
+        provider_name.as_deref().unwrap_or(""),
+        provider_model.as_deref().unwrap_or(""),
+        available_models,
+        available_model_routes,
+        mcp_servers,
+        skills,
+        client_count,
+        upstream_provider,
+        reasoning_effort,
+    ))
 }
 
 pub(crate) struct TransportScenarioResult {
@@ -542,7 +543,7 @@ pub(crate) async fn run_unix_transport_scenario() -> Result<TransportScenarioRes
 
         let history_event = client.get_history_event().await?;
         let server_session_id = match &history_event {
-            ServerEvent::History { session_id, .. } => session_id.clone(),
+            ServerEvent::History(history) => history.session_id.clone(),
             other => anyhow::bail!("expected unix history event, got {other:?}"),
         };
         let history_events = vec![history_event];
@@ -670,7 +671,7 @@ pub(crate) async fn run_websocket_transport_scenario() -> Result<TransportScenar
         let server_session_id = history_events
             .iter()
             .find_map(|event| match event {
-                ServerEvent::History { session_id, .. } => Some(session_id.clone()),
+                ServerEvent::History(history) => Some(history.session_id.clone()),
                 _ => None,
             })
             .ok_or_else(|| anyhow::anyhow!("missing websocket history session id"))?;
@@ -688,7 +689,7 @@ pub(crate) async fn run_websocket_transport_scenario() -> Result<TransportScenar
             let message_count = events
                 .iter()
                 .find_map(|event| match event {
-                    ServerEvent::History { messages, .. } => Some(messages.len()),
+                    ServerEvent::History(history) => Some(history.messages.len()),
                     _ => None,
                 })
                 .unwrap_or(0);

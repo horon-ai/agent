@@ -363,6 +363,28 @@ fn every_wire_sends_the_callers_tools_from_any_fork() {
     }
 }
 
+/// Copies would fill the cache and push out the catalogs of other callers.
+#[test]
+fn sessions_that_start_together_share_one_catalog() {
+    let cache = WireToolsCache::default();
+    let tools = [ToolDefinition::new("read", "Reads.", json!({"type": "object"}))];
+    let all_building = std::sync::Barrier::new(4);
+    let request = || {
+        cache.get(&tools, Default::default, |_| {
+            all_building.wait();
+            Some(ToolsField::Tree(json!([])))
+        })
+    };
+    let catalogs: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4).map(|_| scope.spawn(request)).collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().expect("a catalog"))
+            .collect()
+    });
+    assert!(catalogs.iter().all(|catalog| Arc::ptr_eq(catalog, &catalogs[0])));
+}
+
 #[test]
 fn a_profile_that_sets_its_own_tools_keeps_them() {
     let provider = provider("http://127.0.0.1:1/v1").with_extra_body(json!({"tools": [{"type": "web_search"}]}));

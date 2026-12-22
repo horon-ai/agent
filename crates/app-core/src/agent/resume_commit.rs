@@ -8,6 +8,8 @@
 //! agent lock see whether a session still owes one.
 
 use super::Agent;
+use crate::logging;
+use crate::message::ToolCall;
 use anyhow::Result;
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -87,5 +89,50 @@ impl Agent {
             return self.finish_resume_persistence();
         }
         self.session.save()
+    }
+
+    /// Save what the next model request is built from, without waiting for the
+    /// disk to confirm it.
+    ///
+    /// The records are in the log when this returns, and the session's writer
+    /// confirms them while the model answers. Nothing the turn does outside the
+    /// session, and nothing it reports as done, comes before that: a tool that
+    /// changes anything runs after [`Self::save_before_calls`], and the turn ends
+    /// with [`Self::confirm_conversation`].
+    pub(crate) fn save_session_ahead(&mut self) -> Result<()> {
+        if self.pending_resume.is_some() {
+            return self.finish_resume_persistence();
+        }
+        self.session.save_ahead()
+    }
+
+    /// Save an answer that asks for `calls`, before any of them runs.
+    ///
+    /// What a tool changes must not be there after a power cut that took the
+    /// record of who asked for it, so this waits for the disk unless every call
+    /// only looks at something.
+    pub(super) fn save_before_calls(&mut self, calls: &[ToolCall]) -> Result<()> {
+        let only_looks = |call: &ToolCall| {
+            self.registry
+                .declared_effects_for_input_sync(&call.name, &call.input)
+                .is_some_and(|effects| effects.parallel_safe())
+        };
+        if !calls.is_empty() && calls.iter().all(only_looks) {
+            self.save_session_ahead()
+        } else {
+            self.save_session()
+        }
+    }
+
+    /// Wait for the saves this turn did not wait for. `false` when one of them
+    /// cannot be confirmed.
+    pub(super) fn confirm_conversation(&mut self) -> bool {
+        match self.session.confirm_saves() {
+            Ok(()) => true,
+            Err(error) => {
+                logging::error(&format!("Session {} is not saved: {error:#}", self.session.id));
+                false
+            }
+        }
     }
 }

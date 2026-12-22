@@ -10,7 +10,7 @@
 
 use crate::cli::dispatch;
 use crate::cli::provider_init::ProviderChoice;
-use crate::protocol::{Request, ServerEvent};
+use crate::protocol::{Request, ServerEvent, SessionHistory};
 use crate::transport::{ReadHalf, WriteHalf};
 use anyhow::Result;
 use std::collections::HashMap;
@@ -116,7 +116,7 @@ pub(super) async fn connect(
     cwd: Option<&std::path::Path>,
     resume: Option<&str>,
     connector: Option<Connector>,
-) -> Result<(Daemon, ServerEvent, mpsc::UnboundedReceiver<ServerEvent>)> {
+) -> Result<(Daemon, Box<SessionHistory>, mpsc::UnboundedReceiver<ServerEvent>)> {
     connect_with_a2ui(provider_choice, model, provider_profile, cwd, resume, connector, None).await
 }
 
@@ -128,7 +128,7 @@ pub(super) async fn connect_with_a2ui(
     resume: Option<&str>,
     connector: Option<Connector>,
     a2ui: Option<&super::command::A2uiCapabilities>,
-) -> Result<(Daemon, ServerEvent, mpsc::UnboundedReceiver<ServerEvent>)> {
+) -> Result<(Daemon, Box<SessionHistory>, mpsc::UnboundedReceiver<ServerEvent>)> {
     let (reader, writer) = match connector {
         Some(connector) => connector().await?,
         None => {
@@ -156,11 +156,11 @@ pub(super) async fn connect_with_a2ui(
     daemon.request(&subscribe).await?;
 
     let history_request = Request::GetHistory { id: daemon.next_id() };
-    let history_reply = daemon.request_settled(&history_request).await?;
-    if !matches!(history_reply, ServerEvent::History { .. }) {
-        anyhow::bail!("unexpected reply to get_history: {history_reply:?}");
+    let reply = daemon.request_settled(&history_request).await?;
+    match reply {
+        ServerEvent::History(history) => Ok((daemon, history, fg_rx)),
+        other => anyhow::bail!("unexpected reply to get_history: {other:?}"),
     }
-    Ok((daemon, history_reply, fg_rx))
 }
 
 pub(super) fn build_configure_a2ui_request(
@@ -274,12 +274,12 @@ fn reply_id(event: &ServerEvent) -> Option<u64> {
         | ServerEvent::ContextMessageAdded { id }
         | ServerEvent::Done { id }
         | ServerEvent::Error { id, .. }
-        | ServerEvent::History { id, .. }
         | ServerEvent::ModelChanged { id, .. }
         | ServerEvent::ReasoningEffortChanged { id, .. }
         | ServerEvent::State { id, .. }
         | ServerEvent::ToolCallCancelResult { id, .. }
         | ServerEvent::UserMessageInserted { id, .. } => Some(*id),
+        ServerEvent::History(history) => Some(history.id),
         _ => None,
     }
 }

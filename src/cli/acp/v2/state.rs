@@ -795,7 +795,7 @@ impl V2Stream {
             }
             // Replies whose waiter is gone, and the selector the side channel owns.
             ServerEvent::Ack { .. }
-            | ServerEvent::History { .. }
+            | ServerEvent::History(_)
             | ServerEvent::State { .. }
             | ServerEvent::ModelChanged { .. }
             | ServerEvent::ReasoningEffortChanged { .. }

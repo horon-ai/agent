@@ -15,7 +15,8 @@ pub(crate) struct Location {
     pub sparse: bool,
     pub message: bool,
     pub blob: Option<PayloadRef>,
-    pub active: Option<ActiveMessage>,
+    /// Boxed: most events are not messages, and the row would double in size.
+    pub active: Option<Box<ActiveMessage>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -179,11 +180,11 @@ impl Index {
                 .rows
                 .get_mut(idx)
                 .ok_or_else(|| crate::recovery::corrupt("active append absent"))?;
-            row.active = Some(ActiveMessage {
+            row.active = Some(Box::new(ActiveMessage {
                 order,
                 source,
                 revised: effective != &message.event_id,
-            });
+            }));
         }
         Ok(())
     }
@@ -197,11 +198,11 @@ impl Index {
             .rows
             .get_mut(idx)
             .ok_or_else(|| crate::recovery::corrupt("appended event absent"))?;
-        row.active = Some(ActiveMessage {
+        row.active = Some(Box::new(ActiveMessage {
             order,
             source: row.reference(),
             revised: false,
-        });
+        }));
         Ok(())
     }
 }

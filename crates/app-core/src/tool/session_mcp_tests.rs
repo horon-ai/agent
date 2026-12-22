@@ -211,13 +211,13 @@ async fn session_registry_with(servers: Vec<(String, McpServerConfig)>) -> (Regi
     registry
         .register(
             "mcp_search".to_string(),
-            Arc::new(McpSearchTool::new(Arc::clone(&configured)).with_registry(registry.clone())) as Arc<dyn Tool>,
+            Arc::new(McpSearchTool::new(Arc::clone(&configured)).with_registry(&registry)) as Arc<dyn Tool>,
         )
         .await;
     registry
         .register(
             "mcp_call".to_string(),
-            Arc::new(McpCallTool::new(Arc::clone(&configured)).with_registry(registry.clone())) as Arc<dyn Tool>,
+            Arc::new(McpCallTool::new(Arc::clone(&configured)).with_registry(&registry)) as Arc<dyn Tool>,
         )
         .await;
     if !servers.is_empty() {

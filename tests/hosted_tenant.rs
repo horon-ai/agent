@@ -320,14 +320,11 @@ async fn resume_history(socket: &Path, session_id: &str) -> Result<Vec<(String, 
             .await
             .map_err(|_| "resume timeout".to_string())?
             .map_err(|error| error.to_string())?;
-        if let ServerEvent::History {
-            id: history_id,
-            messages,
-            ..
-        } = event
-            && history_id == id
+        if let ServerEvent::History(history) = event
+            && history.id == id
         {
-            return Ok(messages
+            return Ok(history
+                .messages
                 .into_iter()
                 .map(|message| (message.role, message.content))
                 .collect());

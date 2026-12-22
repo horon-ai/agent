@@ -166,6 +166,8 @@ pub struct DurableRuntimeStore {
     /// Whether this store's own full flush confirmed the file now under
     /// `journal_path`, so later flushes only have to confirm appended rows.
     file_confirmed: bool,
+    /// Told once the row being appended is in the file, before it is flushed.
+    written: Option<Box<dyn FnOnce() + Send>>,
     hooks: HookSlot,
 }
 
@@ -218,6 +220,7 @@ impl DurableRuntimeStore {
             poisoned: None,
             recoveries: Vec::new(),
             file_confirmed: false,
+            written: None,
             hooks,
         };
         store.with_writer_lock(|store| store.load_locked())?;
@@ -304,6 +307,23 @@ impl DurableRuntimeStore {
     pub fn append(&mut self, id: &str, payload: Payload) -> JournalResult<JournalRecord> {
         validate_record_id(id)?;
         self.with_writer_lock(|store| store.append_locked(id, payload))
+    }
+
+    /// Append as [`Self::append`] does, calling `written` before the flush.
+    ///
+    /// The row is in the file then: a crash of this process keeps it, and a
+    /// reader waits for the writer lock this call still holds. A row whose flush
+    /// fails is taken back, and `written` is not called for one that was refused.
+    pub fn append_announced(
+        &mut self,
+        id: &str,
+        payload: Payload,
+        written: impl FnOnce() + Send + 'static,
+    ) -> JournalResult<JournalRecord> {
+        self.written = Some(Box::new(written));
+        let appended = self.append(id, payload);
+        self.written = None;
+        appended
     }
 
     /// Append a `run.started` row that carries the session binding.
@@ -795,6 +815,9 @@ impl DurableRuntimeStore {
             .map_err(|error| JournalError::io_context("open the journal for append", &path, error))?;
         self.hit(JournalIoPoint::RecordWrite)?;
         file.write_all(bytes)?;
+        if let Some(written) = self.written.take() {
+            written();
+        }
         self.hit(JournalIoPoint::RecordFileSync)?;
         let mode = crate::config::config().storage_sync_mode();
         if self.file_confirmed && previous_len > 0 {

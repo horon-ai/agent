@@ -71,15 +71,8 @@ impl WireToolsCache {
     ) -> Arc<WireTools> {
         let epoch = self.epoch.load(Ordering::Acquire);
         let known = learned();
-        {
-            let mut kept = self.kept();
-            let found = kept
-                .iter()
-                .position(|entry| entry.epoch == epoch && entry.learned == known && entry.inputs == tools);
-            if let Some(entry) = found.and_then(|index| kept.remove(index)) {
-                kept.push_front(Arc::clone(&entry));
-                return entry;
-            }
+        if let Some(entry) = newest(&mut self.kept(), epoch, &known, tools) {
+            return entry;
         }
 
         let mut receipts = Vec::new();
@@ -93,6 +86,11 @@ impl WireToolsCache {
         });
         if self.epoch.load(Ordering::Acquire) == epoch && learned() == entry.learned {
             let mut kept = self.kept();
+            // Sessions that start together build one catalog at the same time;
+            // all of them take the copy that was finished first.
+            if let Some(first) = newest(&mut kept, epoch, &entry.learned, tools) {
+                return first;
+            }
             kept.push_front(Arc::clone(&entry));
             kept.truncate(KEPT);
         }
@@ -104,6 +102,21 @@ impl WireToolsCache {
         self.epoch.fetch_add(1, Ordering::AcqRel);
         self.kept().clear();
     }
+}
+
+/// The kept catalog of `tools`, moved to the front.
+fn newest(
+    kept: &mut VecDeque<Arc<WireTools>>,
+    epoch: u64,
+    learned: &LearnedQuirks,
+    tools: &[ToolDefinition],
+) -> Option<Arc<WireTools>> {
+    let found = kept
+        .iter()
+        .position(|entry| entry.epoch == epoch && entry.learned == *learned && entry.inputs == tools)?;
+    let entry = kept.remove(found)?;
+    kept.push_front(Arc::clone(&entry));
+    Some(entry)
 }
 
 /// Serialize `body`, writing `tools` where its `tools` field is a null placeholder.

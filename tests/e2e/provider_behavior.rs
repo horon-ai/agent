@@ -104,13 +104,8 @@ async fn test_resume_restores_model_and_tool_history() -> Result<()> {
     while Instant::now() < deadline {
         let event = tokio::time::timeout(Duration::from_secs(1), client.read_event()).await??;
         match event {
-            ServerEvent::History {
-                id,
-                messages,
-                provider_model,
-                ..
-            } if id == resume_id => {
-                history_event = Some((messages, provider_model));
+            ServerEvent::History(history) if history.id == resume_id => {
+                history_event = Some((history.messages, history.provider_model));
                 break;
             }
             _ => {}

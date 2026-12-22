@@ -285,19 +285,31 @@ impl BlockingWriter {
     /// Returns the path or I/O error of the flush. The pending debt stays recorded,
     /// so a retry flushes the same bytes instead of acknowledging them.
     pub fn flush_pending_log(&mut self) -> Result<(), StoreError> {
-        if !self.state.pending_log_sync {
-            return Ok(());
+        if self.state.pending_log_sync {
+            let file = match self.state.batch_log.take() {
+                Some(file) => file,
+                // Opened writable because a platform flush may be `fdatasync`.
+                None => checked_file(&self.paths.events_log(&self.id)?, true)?,
+            };
+            let flushed = self.sync_log(&file);
+            if self.state.batch {
+                self.state.batch_log = Some(file);
+            }
+            flushed?;
         }
-        let file = match self.state.batch_log.take() {
-            Some(file) => file,
-            // Opened writable because a platform flush may be `fdatasync`.
-            None => checked_file(&self.paths.events_log(&self.id)?, true)?,
-        };
-        let flushed = self.sync_log(&file);
-        if self.state.batch {
-            self.state.batch_log = Some(file);
+        if self.state.directory_owed {
+            self.sync_log_directory()?;
         }
-        flushed
+        Ok(())
+    }
+
+    /// Confirm the entry that names the log in the session directory.
+    fn sync_log_directory(&mut self) -> Result<(), StoreError> {
+        self.disk
+            .sync_dir(&self.paths.session_dir(&self.id)?, IoPoint::LogDirectorySync)?;
+        self.state.log_directory_durable = true;
+        self.state.directory_owed = false;
+        Ok(())
     }
 
     /// Flush the log and settle its pending debt.
@@ -390,10 +402,13 @@ impl BlockingWriter {
         }
         // The directory entry only changes when the log is created; after that
         // the name is already durable and only the file's contents move.
-        if created || !self.state.log_directory_durable {
-            self.disk
-                .sync_dir(&self.paths.session_dir(&self.id)?, IoPoint::LogDirectorySync)?;
-            self.state.log_directory_durable = true;
+        if created {
+            self.state.log_directory_durable = false;
+        }
+        if !self.state.log_directory_durable && self.state.confirm_later {
+            self.state.directory_owed = true;
+        } else if !self.state.log_directory_durable {
+            self.sync_log_directory()?;
         } else {
             self.disk.hit(IoPoint::LogDirectorySync)?;
         }

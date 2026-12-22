@@ -203,7 +203,7 @@ pub use horon_agent_extension_types::control::{
 pub use wire::{
     AcpClientCapabilities, AcpSubscribeOptions, AskSelection, BackgroundWorkEvent, BackgroundWorkItem, ClientRpcError,
     CompactMethod, FileDiffWire, HandoffCompactionReport, PermissionDecision, PlanEntryWire, Request,
-    RuntimeModelIdentity, ServerEvent, SessionMcpServer, TodoEditResultEvent,
+    RuntimeModelIdentity, ServerEvent, SessionHistory, SessionMcpServer, TodoEditResultEvent,
 };
 pub use wire::{SessionToolConfig, SessionToolDefinition, TaskGraphNodeSpec};
 
