@@ -32,6 +32,28 @@
 | `edits` given and the shorthand fields are empty strings | The shorthand is ignored |
 | `[tools] enforce_seen_line_guard = true` and the lines were not read | Refused until you `read` that range |
 
+## Jupyter notebooks
+
+`read` shows an `.ipynb` file as its cells, and `edit` and `write` take the same form back.
+
+```
+# %% [markdown] id=intro
+# Title
+# %% [code] id=calc
+x = 41
+```
+
+| Need | Do |
+| --- | --- |
+| Change a cell | `read`, then `edit` its lines as in any file |
+| Add a cell | Insert a heading `# %% [code]`, `[markdown]` or `[raw]` and its lines; the id is made for you |
+| Move or remove a cell | Move or remove its heading together with its lines |
+| Create a notebook | `write` a new `.ipynb` whose first line is a cell heading |
+| See the outputs | They follow the last line of a `read`, shortened; images appear as their type and size |
+| Work on the JSON itself | `read path:raw`, then `apply_patch` or `replace` |
+
+A changed code cell loses its old outputs and execution count. Every other byte of the file stays as it was. A notebook older than format 4, or one whose cells contain a line like a heading, is shown as JSON.
+
 ## `apply_patch`
 
 1. Every file in the patch is checked before anything is written, against the content earlier hunks leave behind (a file updated twice sees its first update).
