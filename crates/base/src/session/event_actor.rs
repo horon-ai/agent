@@ -5,10 +5,13 @@
 //! facade still drains queued jobs before the session's file lock is released.
 //! What changed is where they run: a fixed set of pool workers (`event_pool`)
 //! instead of a thread per session.
+use super::event_pool::{Derived, Later, Pause};
+use super::persistence::SaveGuard;
 use anyhow::{Context, Result, anyhow};
 use horon_agent_session_store as store;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError, Weak, mpsc};
+use std::time::Duration;
 
 /// One registry key per session directory.
 ///
@@ -49,14 +52,53 @@ enum Startup {
 /// It runs again until it succeeds, so it must accept work it has already done.
 pub(super) type Confirm = Box<dyn Fn(&mut store::BlockingWriter) -> Result<()> + Send>;
 
-/// Confirm the commit `owed` names, if there is one.
-fn settle_owed(owed: &Mutex<Option<Confirm>>, writer: &mut store::BlockingWriter) -> Result<()> {
-    let mut owed = owed.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(confirm) = owed.as_ref() {
-        confirm(writer).context("an earlier commit of this session is not durable")?;
-        *owed = None;
+/// How long an answered commit waits for others to share its confirmation.
+///
+/// Long enough for a tool that only looks at something, whose call and result are
+/// two commits, and far shorter than a model takes to answer.
+pub(super) const SHARED_CONFIRMATION: Duration = Duration::from_millis(5);
+
+/// The commits that were answered before the disk confirmed them.
+#[derive(Default)]
+struct Owed {
+    /// What makes each of them durable, oldest first.
+    confirms: Vec<Confirm>,
+    /// Keeps a shutdown waiting for them.
+    open: Option<SaveGuard>,
+    /// Whether the last attempt failed. The next commit then tries again before
+    /// it is answered.
+    failed: bool,
+}
+
+impl Owed {
+    fn of(owed: &Mutex<Self>) -> MutexGuard<'_, Self> {
+        owed.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    Ok(())
+
+    /// Confirm every commit answered so far. The first one flushes the log for
+    /// all of them.
+    fn settle(owed: &Mutex<Self>, writer: &mut store::BlockingWriter) -> Result<()> {
+        let mut owed = Self::of(owed);
+        // A shutdown waits for this attempt, not for a disk that keeps failing.
+        let _open = owed.open.take();
+        while let Some(confirm) = owed.confirms.first() {
+            if let Err(error) = confirm(writer) {
+                owed.failed = true;
+                return Err(error.context("an earlier commit of this session is not durable"));
+            }
+            drop(owed.confirms.remove(0));
+        }
+        owed.failed = false;
+        Ok(())
+    }
+
+    /// Try again what failed, so that no commit is answered on top of it.
+    fn settle_failed(owed: &Mutex<Self>, writer: &mut store::BlockingWriter) -> Result<()> {
+        if Self::of(owed).failed {
+            return Self::settle(owed, writer);
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct Writer {
@@ -64,8 +106,7 @@ pub(super) struct Writer {
     /// Handle of this session in its worker's map; never reused.
     session: u64,
     worker: Option<&'static super::event_pool::Worker>,
-    /// The confirmation of a commit that was answered ahead of it and failed.
-    owed: Arc<Mutex<Option<Confirm>>>,
+    owed: Arc<Mutex<Owed>>,
     /// Whether any commit was answered ahead of its confirmation.
     went_ahead: AtomicBool,
     operation: Mutex<Operation>,
@@ -330,32 +371,81 @@ impl Writer {
         Ok(())
     }
 
+    /// Run `job` once every commit before it is durable.
     pub(super) fn call<T: Send + 'static>(
         &self,
         job: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        self.run(job, None)
+        let owed = Arc::clone(&self.owed);
+        self.run(move |writer| {
+            Owed::settle(&owed, writer)?;
+            job(writer)
+        })
     }
 
-    /// Run `job` and answer it before `confirm` makes it durable.
+    /// Run `append` and answer it once `confirm` made it durable.
     ///
-    /// `confirm` follows on the worker, ahead of every later job of this session.
-    /// When it fails, the next job tries it again first and fails with its error
-    /// if it fails once more, so no commit is answered on top of one that a power
-    /// cut could still take away.
-    pub(super) fn call_ahead<T: Send + 'static>(
+    /// Commits that were answered ahead share its flush: they are confirmed after
+    /// `append` and before `confirm`, which may name what they wrote.
+    pub(super) fn commit<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
+        append: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
         confirm: Confirm,
     ) -> Result<T> {
+        let owed = Arc::clone(&self.owed);
+        self.run(move |writer| {
+            Owed::settle_failed(&owed, writer)?;
+            writer.batched(|writer| {
+                let value = append(writer)?;
+                Owed::settle(&owed, writer)?;
+                confirm(writer)?;
+                Ok(value)
+            })
+        })
+    }
+
+    /// Run `append` and answer it before `confirm` makes it durable.
+    ///
+    /// `confirm` follows within `shared`, or with the next job that has to be
+    /// durable if that comes first, and covers every commit answered until then.
+    /// When it fails, the next commit tries it again first and fails with its
+    /// error if it fails once more, so no commit is answered on top of one the
+    /// disk refused.
+    pub(super) fn commit_ahead<T: Send + 'static>(
+        &self,
+        append: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
+        confirm: Confirm,
+        shared: Duration,
+    ) -> Result<T> {
         self.went_ahead.store(true, Ordering::Relaxed);
-        self.run(job, Some(confirm))
+        let owed = Arc::clone(&self.owed);
+        // A shutdown waits for the confirmation as it does for the answer.
+        let open = SaveGuard::extend();
+        let value = self.run(move |writer| {
+            Owed::settle_failed(&owed, writer)?;
+            let value = writer.batched_ahead(append)?;
+            let mut owed = Owed::of(&owed);
+            owed.confirms.push(confirm);
+            owed.open.get_or_insert(open);
+            Ok(value)
+        })?;
+        let owed = Arc::clone(&self.owed);
+        let pause = Pause {
+            delay: shared,
+            limit: Duration::ZERO,
+            lapses: false,
+        };
+        self.leave(Later::Confirmation, pause, move |writer| {
+            if let Err(error) = Owed::settle(&owed, writer) {
+                crate::logging::warn(&format!("{error:#}; the session's next commit tries again"));
+            }
+        })?;
+        Ok(value)
     }
 
     fn run<T: Send + 'static>(
         &self,
         job: impl FnOnce(&mut store::BlockingWriter) -> Result<T> + Send + 'static,
-        confirm: Option<Confirm>,
     ) -> Result<T> {
         // A job that waits for the worker running it never returns; other
         // sessions on that worker would wait with it.
@@ -363,26 +453,13 @@ impl Writer {
             return Err(anyhow!("session writer cannot be called from a pool worker"));
         }
         let (reply, result) = mpsc::channel();
-        let owed = Arc::clone(&self.owed);
-        // A shutdown waits for the confirmation as it does for the answer.
-        let open_save = confirm.is_some().then(super::persistence::SaveGuard::extend);
         self.worker
             .context("writer already stopped")?
             .send(super::event_pool::Command::Run {
                 session: self.session,
                 job: Box::new(move |writer| {
-                    let _open_save = open_save;
-                    let answer = settle_owed(&owed, writer).and_then(|()| job(writer));
-                    let confirm = confirm.filter(|_| answer.is_ok());
-                    if reply.send(answer).is_err() {
+                    if reply.send(job(writer)).is_err() {
                         crate::logging::warn("Session commit reply was cancelled; its records are retained");
-                    }
-                    if confirm.is_none() {
-                        return;
-                    }
-                    *owed.lock().unwrap_or_else(PoisonError::into_inner) = confirm;
-                    if let Err(error) = settle_owed(&owed, writer) {
-                        crate::logging::warn(&format!("{error:#}; the session's next commit tries again"));
                     }
                 }),
             })
@@ -390,21 +467,36 @@ impl Writer {
         result.recv().context("session writer reply lost")?
     }
 
-    /// Leave `job` to the worker's next idle moment.
+    /// Leave `job`, which writes derived files, to the worker's next idle moment.
     ///
-    /// Only for derived files: nothing reports whether the job ran, and a session
-    /// that closes first may leave it out.
+    /// Nothing reports whether the job ran, and a session that closes first may
+    /// leave it out. It runs after the commits it derives from are confirmed.
     pub(super) fn defer(
         &self,
-        files: super::event_pool::Derived,
-        pause: super::event_pool::Pause,
+        files: Derived,
+        pause: Pause,
+        job: impl FnOnce(&mut store::BlockingWriter) + Send + 'static,
+    ) -> Result<()> {
+        let owed = Arc::clone(&self.owed);
+        self.leave(Later::Files(files), pause, move |writer| {
+            if let Err(error) = Owed::settle(&owed, writer) {
+                crate::logging::warn(&format!("{error:#}; the session's next commit tries again"));
+            }
+            job(writer);
+        })
+    }
+
+    fn leave(
+        &self,
+        work: Later,
+        pause: Pause,
         job: impl FnOnce(&mut store::BlockingWriter) + Send + 'static,
     ) -> Result<()> {
         self.worker
             .context("writer already stopped")?
             .send(super::event_pool::Command::Defer(super::event_pool::Deferred {
                 session: self.session,
-                files,
+                work,
                 pause,
                 job: Box::new(job),
             }))
@@ -437,7 +529,7 @@ impl Drop for Writer {
             let settle = super::event_pool::Command::Run {
                 session: self.session,
                 job: Box::new(move |writer| {
-                    if let Err(error) = settle_owed(&owed, writer) {
+                    if let Err(error) = Owed::settle(&owed, writer) {
                         crate::logging::error(&format!("Session closed, but {error:#}"));
                     }
                 }),

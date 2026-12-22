@@ -219,13 +219,28 @@ pub(crate) fn new_file(path: &Path) -> Result<File, std::io::Error> {
     Ok(file)
 }
 
+/// Open the private file at `path` for writing, creating it when it is absent.
+pub(crate) fn existing_or_new_file(path: &Path) -> Result<File, std::io::Error> {
+    match checked_file(path, true) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => match new_file(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => checked_file(path, true),
+            created => created,
+        },
+        existing => existing,
+    }
+}
+
+/// Open the event log for appending, and say whether this call created it.
 pub(crate) fn log_file(path: &Path) -> Result<(File, bool), std::io::Error> {
-    let (file, created) = match options().read(true).append(true).create_new(true).open(path) {
-        Ok(file) => (file, true),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            (options().read(true).append(true).open(path)?, false)
+    let existing = || options().read(true).append(true).open(path);
+    let (file, created) = match existing() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match options().read(true).append(true).create_new(true).open(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (existing()?, false),
+                created => (created?, true),
+            }
         }
-        Err(error) => return Err(error),
+        opened => (opened?, false),
     };
     check_file(path, &file)?;
     Ok((file, created))

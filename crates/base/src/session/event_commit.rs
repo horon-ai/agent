@@ -1,4 +1,4 @@
-use super::{Session, event_pool::Derived, event_store};
+use super::{Session, event_actor::SHARED_CONFIRMATION, event_pool::Derived, event_store};
 use anyhow::{Context, Result};
 use horon_agent_session_store as store;
 use std::io::Read;
@@ -8,7 +8,7 @@ use std::io::Read;
 pub(super) enum Pace {
     /// Once everything it wrote is durable.
     Confirmed,
-    /// Once its records are in the log; the writer confirms them next.
+    /// Once its records are in the log; the writer confirms them soon after.
     Ahead,
 }
 
@@ -128,25 +128,14 @@ impl Session {
                 Ok(())
             }
         };
-        let view = {
-            let (paths, id) = (paths.clone(), id.clone());
-            // Stamped after the batch closed the log, so the times are final.
-            move |digest: Option<store::RunningDigest>| {
-                digest.and_then(|digest| event_store::LogView::of_digested(digest, &paths, &id))
-            }
-        };
-        let log = if ahead {
-            writer.call_ahead(move |writer| Ok(view(writer.batched_ahead(append)?)), Box::new(confirm))?
+        let digest = if ahead {
+            writer.commit_ahead(append, Box::new(confirm), SHARED_CONFIRMATION)?
         } else {
-            writer.call(move |writer| {
-                let digest = writer.batched(|writer| -> Result<Option<store::RunningDigest>> {
-                    let digest = append(writer)?;
-                    confirm(writer)?;
-                    Ok(digest)
-                })?;
-                Ok(view(digest))
-            })?
+            writer.commit(append, Box::new(confirm))?
         };
+        // Stamped after the batch closed the log, so the times are final. This
+        // session is the only one that appends, and it waited for the answer.
+        let log = digest.and_then(|digest| event_store::LogView::of_digested(digest, paths, id));
         self.event_state.unconfirmed = ahead;
         // The originals are in the log and the head is selected. The checkpoint and
         // the shared catalog are written once, when no commit is waiting, and

@@ -1,5 +1,5 @@
 //! Session-lifetime exclusive writer. Use WriterHandle outside blocking workers.
-use crate::blobs::{Disk, check_file, checked_file, io_error, log_file, new_file, verify_blob};
+use crate::blobs::{Disk, check_file, checked_file, existing_or_new_file, io_error, log_file, verify_blob};
 use crate::recovery::{corrupt, quarantine};
 use crate::*;
 use std::fs::File;
@@ -145,11 +145,7 @@ impl BlockingWriter {
         // flushed when this call creates it.
         disk.ensure_dir(&directory)?;
         let lock_path = directory.join(".writer.lock");
-        let lock = match new_file(&lock_path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => checked_file(&lock_path, true)?,
-            Err(error) => return Err(io_error(error)),
-        };
+        let lock = existing_or_new_file(&lock_path).map_err(io_error)?;
         lock_exclusive(&lock)?;
         // Wrapped as soon as it is ours, so an error below still releases the
         // session instead of leaving it to close alone.
@@ -220,20 +216,14 @@ impl BlockingWriter {
         // directory work once instead of once per append.
         if self.state.batch
             && let Some(durable) = &self.state.batch_dirty
-            && crate::cache_io::Stamp::optional(&path)?.as_ref() == Some(durable)
+            && crate::cache_io::Stamp::holds(Some(durable), &path)?
         {
             return Ok(());
         }
         self.disk.ensure_dir(&directory)?;
         // Opened without following a link, so a replaced marker can never
         // redirect this write into another file.
-        match new_file(&path) {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                checked_file(&path, true)?;
-            }
-            Err(error) => return Err(error.into()),
-        }
+        let marker = existing_or_new_file(&path)?;
         // The marker is created before the originals it covers, and a failed
         // create still refuses the append. It is not flushed: it only tells a
         // reader to rebuild sooner, and every derived file is checked against
@@ -242,7 +232,7 @@ impl BlockingWriter {
         // packages/docs-site/reference/protocol/session-store.mdx.
         self.disk.hit(IoPoint::DirtyCreated)?;
         if self.state.batch {
-            self.state.batch_dirty = Some(crate::cache_io::Stamp::read(&path)?);
+            self.state.batch_dirty = Some(crate::cache_io::Stamp::of(&marker.metadata()?));
         }
         Ok(())
     }

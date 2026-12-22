@@ -137,7 +137,7 @@ impl Session {
     ///
     /// The records are in the log when this returns, so every reader sees them
     /// and only a power cut can still take them away. The session's writer
-    /// confirms them next, ahead of anything else it does for this session.
+    /// confirms them within milliseconds, together with the saves that follow.
     ///
     /// For state whose loss would lose nothing but itself. Call
     /// [`Self::confirm_saves`], or save as usual, before reporting the state as

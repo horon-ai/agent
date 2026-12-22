@@ -1,6 +1,5 @@
 //! Host-local listing index. Session locks are acquired only outside catalog locks.
-use crate::blobs::new_file;
-use crate::blobs::{Disk, checked_file};
+use crate::blobs::{Disk, checked_file, existing_or_new_file};
 use crate::cache_io::{Stamp, decode, encode, publish_derived};
 use crate::catalog_row::CatalogEntry;
 pub use crate::catalog_row::{SessionListing, SkippedEntry, Summary};
@@ -49,11 +48,7 @@ fn lock(paths: &SessionPaths) -> Result<CatalogLock, StoreError> {
         return Err(crate::blobs::unsafe_path(paths.root()));
     }
     let path = paths.root().join(".catalog.lock");
-    let file = match new_file(&path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => checked_file(&path, true)?,
-        Err(e) => return Err(e.into()),
-    };
+    let file = existing_or_new_file(&path)?;
     crate::writer::lock_exclusive_named(&file, "catalog index")?;
     Ok(CatalogLock(file))
 }

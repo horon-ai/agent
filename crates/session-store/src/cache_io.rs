@@ -205,14 +205,32 @@ impl Stamp {
     pub fn read(path: &Path) -> Result<Self, StoreError> {
         // The stamp is read through the verified handle, so a path swap between
         // the open and the metadata call cannot report a different file.
-        let stamp = horon_agent_platform::fs::file_stamp(&checked_file(path, false)?.metadata()?);
-        Ok(Self {
+        Ok(Self::of(&checked_file(path, false)?.metadata()?))
+    }
+    /// The stamp of a file whose handle was verified when it was opened.
+    pub fn of(metadata: &fs::Metadata) -> Self {
+        let stamp = horon_agent_platform::fs::file_stamp(metadata);
+        Self {
             device: stamp.device,
             inode: stamp.inode,
             len: stamp.len,
             modified: stamp.modified,
             changed: stamp.changed,
-        })
+        }
+    }
+    /// Whether `path` is still as `recorded`: the same file, untouched since, or
+    /// absent when nothing was recorded.
+    ///
+    /// The recorded file was verified through its handle. A new owner, mode or
+    /// link moves its change time, so nothing has to be opened again to see that
+    /// it is still safe. Anything else is a `false`, and whoever then opens the
+    /// path verifies it.
+    pub fn holds(recorded: Option<&Self>, path: &Path) -> Result<bool, StoreError> {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) => Ok(metadata.is_file() && recorded == Some(&Self::of(&metadata))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(recorded.is_none()),
+            Err(e) => Err(e.into()),
+        }
     }
     /// When the file was last written, as `(seconds, nanoseconds)`.
     pub fn written(&self) -> (i64, i64) {

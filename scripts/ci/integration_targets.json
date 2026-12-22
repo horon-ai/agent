@@ -462,7 +462,7 @@
     {
       "package": "horon-agent-session-store",
       "target": "writer_failures",
-      "min_passed": 9
+      "min_passed": 10
     },
     {
       "package": "horon-agent-session-types",
