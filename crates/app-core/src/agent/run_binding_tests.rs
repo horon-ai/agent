@@ -33,7 +33,8 @@ fn mirror_rev(session_id: &str) -> u64 {
 }
 
 /// The four end-of-run states resolve to the copy that holds the higher
-/// version, and a session no copy describes falls back to its defaults.
+/// version. A session no copy describes is closed: nothing says that a process
+/// still runs it.
 #[tokio::test]
 async fn end_of_run_crash_states_load_the_higher_version() {
     let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
@@ -48,11 +49,9 @@ async fn end_of_run_crash_states_load_the_higher_version() {
             }],
         );
         session.save().expect("the session saves");
-        let live = session.status.clone();
         let live_mirror = std::fs::read(mirror_path(id)).expect("the live mirror exists");
         session.mark_closed();
         session.save().expect("the close saves");
-        let closed = session.status.clone();
         let closed_rev = mirror_rev(id);
         drop(session);
 
@@ -92,10 +91,9 @@ async fn end_of_run_crash_states_load_the_higher_version() {
         }
 
         let reloaded = Session::load(id).expect("the session loads");
-        let expected = if matches!(state, State::MirrorOnly | State::Neither) {
-            live.clone()
-        } else {
-            closed.clone()
+        let expected = match state {
+            State::MirrorOnly => SessionStatus::Active,
+            State::Both | State::RowOnly | State::Neither => SessionStatus::Closed,
         };
         assert_eq!(reloaded.status, expected, "{state:?} reads the newer copy");
     }
