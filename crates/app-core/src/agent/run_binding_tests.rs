@@ -117,3 +117,19 @@ impl State {
         }
     }
 }
+
+/// A row is flushed under its journal's lock, and one session's disk must not
+/// hold up another session's turn.
+#[tokio::test]
+async fn a_row_waits_only_for_rows_of_its_own_session() {
+    let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+    let row = || Payload::RunStarted(RunStarted::with_binding(None, None));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let slow = dispatch_run_row("row_slow", &Agent::mint_run_id(), row(), move || {
+        held.recv().expect("the test releases it");
+    });
+    let quick = dispatch_run_row("row_quick", &Agent::mint_run_id(), row(), || {});
+    assert!(quick.landed());
+    release.send(()).expect("the slow row waits");
+    assert!(slow.landed());
+}

@@ -69,13 +69,21 @@ pub(super) enum Derived {
     Facade,
 }
 
+/// When a deferred job runs.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pause {
+    /// How long it waits for a newer one before it runs.
+    pub delay: Duration,
+    /// Whether a session that closes first drops the job. The next reader then
+    /// rebuilds the files, as it would after a crash.
+    pub lapses: bool,
+}
+
 /// Work a commit leaves behind for its worker's next idle moment.
 pub(super) struct Deferred {
     pub session: u64,
     pub files: Derived,
-    /// How long the job waits for a newer one before it runs. A session that
-    /// closes earlier drops a waiting job, and runs one that was not to wait.
-    pub delay: Duration,
+    pub pause: Pause,
     pub job: Job,
 }
 
@@ -253,7 +261,7 @@ struct DeferredJobs(Vec<Waiting>);
 impl DeferredJobs {
     /// Hold `deferred`, in place of the older job for the same files.
     fn hold(&mut self, deferred: Deferred) {
-        let at = Instant::now() + deferred.delay;
+        let at = Instant::now() + deferred.pause.delay;
         let (session, files) = (deferred.session, deferred.files);
         let older = self
             .0
@@ -367,9 +375,7 @@ fn serve(commands: mpsc::Receiver<Command>) {
             }
             Command::Close { session, done } => {
                 while let Some(due) = waiting.take(|job| job.deferred.session == session) {
-                    // A job that was to wait belongs to a short run that ends
-                    // here: the next reader rebuilds what it would have written.
-                    if due.delay.is_zero() {
+                    if !due.pause.lapses {
                         run_deferred(&mut sessions, due);
                     }
                 }

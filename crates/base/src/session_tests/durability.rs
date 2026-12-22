@@ -124,3 +124,59 @@ fn facade_cache_loss_rebuilds() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_save_answered_ahead_is_readable_at_once_and_confirmed_on_request() -> Result<()> {
+    let _lock = tests::lock_env();
+    let (_home_dir, home_path) = cases::canonical_tempdir("horon-agent-save-ahead-")?;
+    let _home = tests::EnvVarGuard::set("HORON_HOME", &home_path);
+    let mut session = Session::create_with_id("save_ahead".into(), None, None);
+
+    // The first save also publishes who runs the session, so it waits.
+    session.add_message(Role::User, text("first prompt"));
+    session.save_ahead()?;
+    assert!(!session.event_state.unconfirmed);
+
+    session.add_message(Role::User, text("second prompt"));
+    session.save_ahead()?;
+    assert!(
+        session.event_state.unconfirmed,
+        "a save that only extends the log does not wait"
+    );
+    assert!(std::fs::read_to_string(session.event_log_path()?)?.contains("second prompt"));
+    session.confirm_saves()?;
+    assert!(!session.event_state.unconfirmed);
+
+    // A save that waits confirms the ones before it as well.
+    session.add_message(Role::User, text("third prompt"));
+    session.save_ahead()?;
+    session.add_message(Role::User, text("fourth prompt"));
+    session.save()?;
+    assert!(!session.event_state.unconfirmed);
+    drop(session);
+    assert_eq!(Session::load("save_ahead")?.history_messages()?.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn a_binding_stated_by_a_row_is_published_after_the_row() -> Result<()> {
+    let _lock = tests::lock_env();
+    let (_home_dir, home_path) = cases::canonical_tempdir("horon-agent-expected-row-")?;
+    let _home = tests::EnvVarGuard::set("HORON_HOME", &home_path);
+    for (id, landed) in [("row_landed", true), ("row_lost", false)] {
+        let mut session = Session::create_with_id(id.into(), None, None);
+        let binding = session.next_journal_binding()?;
+        let landing = RowLanding::default();
+        session.expect_journal_binding(binding.clone(), landing.clone());
+        session.add_message(Role::User, text("prompt"));
+        // The save does not wait for the row, and the file does not precede it.
+        session.save_ahead()?;
+        let mirror = session_dir(&session)?.join("local-runtime.json");
+        assert!(!mirror.exists(), "{id}");
+        landing.settle(landed);
+        session.confirm_saves()?;
+        let published: serde_json::Value = serde_json::from_slice(&std::fs::read(&mirror)?)?;
+        assert_eq!(published["rev"], binding.rev, "{id}");
+    }
+    Ok(())
+}
