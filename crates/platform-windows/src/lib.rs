@@ -533,7 +533,7 @@ impl PlatformAdapter for Adapter {
         // defaults and no equivalent switch.
     }
 
-    fn release_free_heap() -> Option<bool> {
+    fn release_free_heap() -> bool {
         use windows_sys::Win32::System::Memory::{
             GetProcessHeap, HeapCompact, HeapOptimizeResources, HeapSetInformation,
         };
@@ -551,15 +551,15 @@ impl PlatformAdapter for Adapter {
         unsafe {
             // First empty the caches of small freed blocks, then decommit the
             // larger blocks that this joins together.
-            let optimized = HeapSetInformation(
+            HeapSetInformation(
                 std::ptr::null_mut(),
                 HeapOptimizeResources,
                 std::ptr::from_ref(&request).cast(),
                 std::mem::size_of_val(&request),
             );
-            let largest_free = HeapCompact(GetProcessHeap(), 0);
-            Some(optimized != 0 || largest_free != 0)
+            HeapCompact(GetProcessHeap(), 0);
         }
+        true
     }
 
     fn main_thread_stack_size() -> Option<usize> {

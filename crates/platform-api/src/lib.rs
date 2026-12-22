@@ -465,9 +465,9 @@ pub trait PlatformAdapter {
 
     /// Return the pages the system allocator keeps for freed blocks to the OS.
     ///
-    /// `Some` tells whether anything was released. `None` means this platform's
-    /// allocator has no such call.
-    fn release_free_heap() -> Option<bool>;
+    /// `false` means this platform's allocator has no such call. How much went back
+    /// is not reported: macOS answers zero for memory it did give back.
+    fn release_free_heap() -> bool;
 
     /// The main-thread stack size the entry point must request.
     ///

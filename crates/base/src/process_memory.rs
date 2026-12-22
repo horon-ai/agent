@@ -469,13 +469,13 @@ pub fn release_retained_heap(reason: &str) {
 #[cfg(not(feature = "jemalloc"))]
 fn release_system_heap(reason: &str) -> bool {
     let released = horon_agent_platform::process::release_free_heap();
-    let outcome = match released {
-        Some(true) => "released pages",
-        Some(false) => "no pages to release",
-        None => "not supported by this allocator",
+    let outcome = if released {
+        "done"
+    } else {
+        "not supported by this allocator"
     };
     logging::debug(&format!("heap release ({reason}): {outcome}"));
-    released.is_some()
+    released
 }
 
 static LAST_HEAP_RELEASE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

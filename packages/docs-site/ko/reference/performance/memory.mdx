@@ -280,6 +280,7 @@ hibernation의 몫은 도구 인덱스 + 다시 만들어진 projection이며, `
 
 `release_retained_heap`은 `platform::process::release_free_heap`으로 시스템 할당자에 요청한다. glibc는 `malloc_trim`, macOS는
 `malloc_zone_pressure_relief`, Windows는 `HeapSetInformation(HeapOptimizeResources)`에 이어 `HeapCompact`를 부른다. musl에는 이런 호출이 없다.
+macOS에서는 페이지가 곧바로 시스템으로 돌아가 프로세스의 실사용 메모리(활성 상태 보기의 "메모리")가 줄지만, 상주 메모리는 다른 곳에서 그 페이지를 쓸 때까지 계속 센다. 그래서 macOS 벤치마크의 RSS 칸에는 반환이 보이지 않는다.
 
 ## 할당자 A/B: Linux 기본값은 glibc 유지
 
