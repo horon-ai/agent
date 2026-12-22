@@ -77,7 +77,7 @@ impl Session {
                     Some(log)
                         if u64::try_from(prefix_len)? == log.digest.bytes()
                             && expected_prefix.as_deref() == Some(log.digest.hex().as_str())
-                            && log.is_current(&paths, &id)? =>
+                            && log.is_of(writer.look_at_log()?.as_ref()) =>
                     {
                         Some(log.digest)
                     }

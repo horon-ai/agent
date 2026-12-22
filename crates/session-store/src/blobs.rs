@@ -230,6 +230,13 @@ pub(crate) fn existing_or_new_file(path: &Path) -> Result<File, std::io::Error> 
     }
 }
 
+/// Open the event log for appending when there is one.
+pub(crate) fn existing_log(path: &Path) -> Result<File, std::io::Error> {
+    let file = options().read(true).append(true).open(path)?;
+    check_file(path, &file)?;
+    Ok(file)
+}
+
 /// Open the event log for appending, and say whether this call created it.
 pub(crate) fn log_file(path: &Path) -> Result<(File, bool), std::io::Error> {
     let existing = || options().read(true).append(true).open(path);

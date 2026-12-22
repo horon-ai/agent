@@ -1,8 +1,11 @@
 //! Session-lifetime exclusive writer. Use WriterHandle outside blocking workers.
-use crate::blobs::{Disk, check_file, checked_file, existing_or_new_file, io_error, log_file, verify_blob};
+use crate::blobs::{
+    Disk, check_file, checked_file, existing_log, existing_or_new_file, io_error, log_file, verify_blob,
+};
 use crate::recovery::{corrupt, quarantine};
 use crate::*;
 use std::fs::File;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
@@ -172,10 +175,13 @@ impl BlockingWriter {
 
     /// Take the log as it is now, returning what was read when it had changed.
     fn reconcile(&mut self) -> Result<Option<Arc<ScanReport>>, StoreError> {
-        self.check_lock()?;
-        if self.state.unchanged(&self.paths, &self.id)? {
+        // One check of the session directory covers the lock and the log.
+        let directory = self.paths.session_dir(&self.id)?;
+        check_file(&directory.join(".writer.lock"), &self.lock.0)?;
+        if self.log_unchanged(&directory.join("events.jsonl"))? && self.state.blobs_unchanged(&self.paths, &self.id)? {
             return Ok(None);
         }
+        self.state.batch_log = None;
         let report = match crate::resume_once::take(&self.paths, &self.id)? {
             Some(report) => report,
             None => Arc::new(crate::recovery::scan_observed(
@@ -195,6 +201,38 @@ impl BlockingWriter {
         self.state.source = crate::cache_io::Stamp::optional(&self.paths.events_log(&self.id)?)?;
         self.state.context = None;
         Ok(Some(report))
+    }
+
+    /// Whether `log` is still as this writer left it.
+    ///
+    /// A batch keeps the handle that was opened to see that, and appends to it.
+    pub(crate) fn log_unchanged(&mut self, log: &Path) -> Result<bool, StoreError> {
+        let Some(source) = self.state.source.as_ref().filter(|_| self.state.batch) else {
+            return crate::cache_io::Stamp::holds(self.state.source.as_ref(), log);
+        };
+        match existing_log(log) {
+            Ok(file) => {
+                let unchanged = crate::cache_io::Stamp::of(&file.metadata()?) == *source;
+                self.state.batch_log = unchanged.then_some(file);
+                Ok(unchanged)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Look at the log for the batch that runs, and say which file it is.
+    ///
+    /// The batch's first append relies on this look, so whoever compares the
+    /// answer with the log it knows needs none of its own.
+    /// # Errors
+    /// Returns the error that append would: a lost lock or a damaged log.
+    pub fn look_at_log(&mut self) -> Result<Option<LogIdentity>, StoreError> {
+        if !self.state.batch_checked {
+            self.reconcile()?;
+            self.state.batch_looked = self.state.batch;
+        }
+        Ok(self.log_identity())
     }
 
     pub(crate) fn pending_id(&self) -> Option<&EventId> {
@@ -337,7 +375,8 @@ impl BlockingWriter {
         // written under the lock it still holds, so one check covers them all.
         // The mark is down while an append runs: one that fails halfway makes
         // the next one read the log again.
-        if !std::mem::take(&mut self.state.batch_checked) {
+        let looked = std::mem::take(&mut self.state.batch_looked);
+        if !std::mem::take(&mut self.state.batch_checked) && !looked {
             self.state.batch_log = None;
             self.reconcile()?;
         }

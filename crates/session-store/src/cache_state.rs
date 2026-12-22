@@ -22,6 +22,8 @@ pub(crate) struct WriterState {
     pub batch_log: Option<std::fs::File>,
     /// Whether every byte since this batch checked the log is its own.
     pub batch_checked: bool,
+    /// Whether this batch looked at the log and has not appended yet.
+    pub batch_looked: bool,
     /// The dirty marker as this writer last left it.
     pub marker: Option<Stamp>,
     pub warning: Option<StoreError>,
@@ -189,13 +191,14 @@ impl BlockingWriter {
     /// so the next append reads the log again.
     fn end_batch(&mut self) {
         self.state.batch_log = None;
+        self.state.batch_looked = false;
         if std::mem::take(&mut self.state.batch_checked) {
             // The handle that wrote it was verified when it was opened, so one look
             // is enough. A log that cannot be stamped is read again before the
             // next append.
-            let look = self.paths.events_log(&self.id).map(std::fs::symlink_metadata);
-            self.state.source = match look {
-                Ok(Ok(metadata)) if metadata.is_file() => Some(Stamp::of(&metadata)),
+            let log = self.paths.root().join(self.id.as_str()).join("events.jsonl");
+            self.state.source = match std::fs::symlink_metadata(log) {
+                Ok(metadata) if metadata.is_file() => Some(Stamp::of(&metadata)),
                 _ => None,
             };
         }
@@ -428,10 +431,8 @@ impl WriterState {
         }
         Ok(existing.is_some())
     }
-    pub fn unchanged(&self, paths: &SessionPaths, id: &SessionId) -> Result<bool, StoreError> {
-        if !Stamp::holds(self.source.as_ref(), &paths.events_log(id)?)? {
-            return Ok(false);
-        }
+    /// Whether the payloads the log refers to are still the files they were.
+    pub fn blobs_unchanged(&self, paths: &SessionPaths, id: &SessionId) -> Result<bool, StoreError> {
         if self.blobs.is_empty() {
             return Ok(true);
         }
@@ -506,12 +507,8 @@ mod tests {
         assert!(writer.state.pending_log_sync && writer.state.directory_owed);
         writer.flush_pending_log().expect("the log is confirmed");
         assert!(!writer.state.pending_log_sync && !writer.state.directory_owed);
-        assert!(
-            writer
-                .state
-                .unchanged(&writer.paths, &writer.id)
-                .expect("the log is there")
-        );
+        let log = writer.paths.events_log(&writer.id).expect("a safe path");
+        assert!(writer.log_unchanged(&log).expect("the log is there"));
         drop(writer);
         std::fs::remove_dir_all(root).expect("the folder goes away");
     }
