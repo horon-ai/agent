@@ -23,11 +23,17 @@ use crate::sdk_bridge::{Command, Incoming};
 use crate::terminal_input::TerminalInput;
 use crate::wake::Waking;
 
-/// The longest the loop rests before it looks again.
+/// The longest the loop rests while something goes on that cannot end the rest.
 ///
-/// Keys and the bridge end the rest themselves. This is for what cannot: the
-/// spinner, a watched file, and a local command that finished on its own thread.
+/// Keys and the bridge end it themselves. The spinner, a drag held past the
+/// edge and what [`App::is_watching`] names cannot.
 const REST: Duration = Duration::from_millis(50);
+
+/// The longest it rests while nothing does, for the files it checks once a second.
+const STILL_REST: Duration = Duration::from_millis(500);
+
+/// How long after a frame the screen counts as still.
+const STILL_AFTER: Duration = Duration::from_millis(250);
 
 /// The longest queued input may hold a frame back.
 ///
@@ -738,13 +744,17 @@ impl Frames {
     }
 
     /// How long the loop may rest: until text that arrived between two frames
-    /// may be drawn, and never longer than [`REST`].
-    pub fn rest(&self, now: Instant) -> Duration {
-        if !self.stream {
-            return REST;
-        }
+    /// may be drawn, and [`STILL_REST`] when nothing is being watched and the
+    /// screen stands still.
+    pub fn rest(&self, watching: bool, now: Instant) -> Duration {
         let since = now.duration_since(self.last_draw);
-        self.motion.stream_interval().saturating_sub(since).min(REST)
+        if self.stream {
+            self.motion.stream_interval().saturating_sub(since).min(REST)
+        } else if watching || since < STILL_AFTER {
+            REST
+        } else {
+            STILL_REST
+        }
     }
 
     pub fn due(&mut self, animate: bool, now: Instant) -> Option<usize> {
@@ -770,5 +780,28 @@ impl Frames {
         self.stream = false;
         self.last_draw = now;
         Some(self.frame)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Motion;
+
+    #[test]
+    fn only_a_still_screen_with_nothing_to_watch_rests_long() {
+        let drawn = Instant::now();
+        let mut frames = Frames::new(Motion::default(), drawn);
+        let rest =
+            |frames: &Frames, watching, after| frames.rest(watching, drawn + Duration::from_millis(after)).as_millis();
+        assert_eq!(rest(&frames, false, 1_000), 500);
+        assert_eq!(rest(&frames, true, 1_000), 50);
+        assert_eq!(
+            rest(&frames, false, 100),
+            50,
+            "a drag draws in every pass and must go on"
+        );
+        frames.request_stream();
+        assert_eq!(rest(&frames, false, 1_000), 0, "text is waiting for its frame");
     }
 }

@@ -102,6 +102,17 @@ impl App {
                     .is_some_and(|side| !side.is_done() && side.failure().is_none()))
     }
 
+    /// Whether the frame loop has to look for something by itself: the next
+    /// spinner frame, or a result that does not wake it.
+    pub(crate) fn is_watching(&self) -> bool {
+        self.animating()
+            || self.voice.phase() != crate::voice::Phase::Idle
+            || self.voice.live.phase().is_active()
+            || self.replay_plays()
+            || crate::commands::shell::is_running()
+            || crate::commands::update::is_running()
+    }
+
     /// The spinner glyph the status segment draws, if any.
     ///
     /// Only a turn in flight animates, and only while the preset allows it: a
