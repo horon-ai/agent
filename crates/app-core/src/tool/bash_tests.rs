@@ -311,10 +311,10 @@ async fn bash_holds_a_risky_delete_until_justified_then_runs_it() {
     std::fs::create_dir_all(&target).expect("target");
     std::fs::write(target.join("f.txt"), "x").expect("file");
 
-    // The concrete outside-workspace directory is allowed by policy. Its glob
-    // keeps this test focused on the Confirm path for a statically unknown set
-    // of affected files.
-    let command = format!("rm -rf {}/* && rmdir {}", target.display(), target.display());
+    // What is deleted stands in a file, so the command alone does not tell. A
+    // path written out would be judged by where the system keeps temporary files.
+    std::fs::write(workdir.join("list"), target.to_string_lossy().as_bytes()).expect("list");
+    let command = "rm -rf \"$(cat list)\"";
     let tool = BashTool::new();
 
     // First attempt: no justification, so it is held.
