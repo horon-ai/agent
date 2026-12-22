@@ -963,6 +963,12 @@ Mutating file tools (`write`, `edit`, `apply_patch`, `replace`, `patch`) write o
 
 With `[tools] read_summary = true`, an unqualified `read` of a Markdown file over 400 lines and up to 2 MiB shows a heading outline. It lists up to 100 headings with inclusive source ranges. Each range ends before the next heading. Headings inside fenced code are skipped. Use `full: true` or an explicit line range to read the original text within the regular read limits.
 
+### `agentgrep` engine
+
+`crates/grep` searches inside the process and starts no `rg`. One thread walks the tree while the others read the files it has found, sixteen at a time; past 4,000 entries every thread walks (`workspace.rs`). A file is first tested as a whole, and only one that can match is taken apart into lines, symbols and groups (`search.rs`).
+
+Which files count follows ripgrep: `.gitignore` inside a repository, `.ignore` and `.rgignore` everywhere, hidden files only on request, links followed. A `glob` is part of the walk, so `!dist/` skips the folder unread and `*.log` finds logs an ignore file names. A `path` or `file` that names one file reads that file and nothing else. The order of the result does not depend on the threads.
+
 ### `agentgrep` match context
 
 In grep mode, set `before` and `after` to show neighboring lines with their original line numbers. Each value defaults to zero and is capped at 20. Overlapping windows share a single copy of each line. An `@` marks matches. `paths_only: true` keeps the path list format.
