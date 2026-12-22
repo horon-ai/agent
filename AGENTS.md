@@ -548,7 +548,8 @@ workflow (two-dot diff).
   `tests/test_ci_workflow_guards.py` checks each `save-if`. After entries were
   evicted, `gh workflow run ci.yml --ref main` refills them without a release.
   Release builds (nothing can restore what a tag saved) and the weekly soak and
-  FreeBSD runs use no cache.
+  FreeBSD runs use no cache. Only a pull request itself can restore what it
+  saved, so `pr-cache-cleanup.yml` deletes its caches when it closes.
 - `CI Required` and `Structural performance required` always finish and fail
   only when a gate failed or was cancelled; use them as the required checks so
   a skipped gate never leaves a check pending.
