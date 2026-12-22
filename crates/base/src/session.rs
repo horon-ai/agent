@@ -316,8 +316,6 @@ pub struct Session {
     #[serde(skip)]
     provider_messages_cache: Vec<Message>,
     #[serde(skip)]
-    provider_message_prefix_hashes_cache: Vec<u64>,
-    #[serde(skip)]
     provider_messages_cache_len: usize,
     #[serde(skip)]
     provider_messages_cache_mode: PersistVectorMode,
@@ -548,12 +546,8 @@ impl Session {
 
     fn reset_provider_messages_cache(&mut self) {
         self.provider_messages_cache.clear();
-        self.provider_message_prefix_hashes_cache.clear();
         self.provider_messages_cache_len = 0;
         self.provider_messages_cache_mode = PersistVectorMode::Full;
-        self.memory_profile_cache.provider_cache_count = 0;
-        self.memory_profile_cache.provider_cache_json_bytes = 0;
-        self.memory_profile_cache.provider_cache_stats = ContentBlockMemoryStats::default();
     }
 
     /// Drop the derived provider-facing transcript once the current request has
@@ -565,29 +559,8 @@ impl Session {
     /// can make that duplicate tens of MiB per active session.
     pub fn release_provider_messages_cache(&mut self) {
         self.provider_messages_cache = Vec::new();
-        self.provider_message_prefix_hashes_cache = Vec::new();
         self.provider_messages_cache_len = 0;
         self.provider_messages_cache_mode = PersistVectorMode::Full;
-        self.memory_profile_cache.provider_cache_count = 0;
-        self.memory_profile_cache.provider_cache_json_bytes = 0;
-        self.memory_profile_cache.provider_cache_stats = ContentBlockMemoryStats::default();
-    }
-
-    fn push_provider_message_cache_entry(&mut self, message: Message) {
-        let message_hash = crate::message::stable_message_hash(&message);
-        let prefix_hash = self
-            .provider_message_prefix_hashes_cache
-            .last()
-            .copied()
-            .map(|prev| crate::message::extend_stable_hash(prev, message_hash))
-            .unwrap_or(message_hash);
-        self.memory_profile_cache.provider_cache_count += 1;
-        self.memory_profile_cache.provider_cache_json_bytes += estimate_json_bytes(&message);
-        self.memory_profile_cache
-            .provider_cache_stats
-            .merge_from(&summarize_blocks(&message.content));
-        self.provider_messages_cache.push(message);
-        self.provider_message_prefix_hashes_cache.push(prefix_hash);
     }
 
     fn mark_memory_profile_dirty(&mut self) {
@@ -596,8 +569,6 @@ impl Session {
 
     fn rebuild_memory_profile_cache(&mut self) {
         let message_stats = summarize_message_content(self.messages.iter().map(|message| &message.content));
-        let provider_cache_stats =
-            summarize_message_content(self.provider_messages_cache.iter().map(|message| &message.content));
 
         self.memory_profile_cache = SessionMemoryProfileCache {
             messages_count: self.messages.len(),
@@ -609,9 +580,6 @@ impl Session {
             memory_injections_json_bytes: self.memory_injections.iter().map(estimate_json_bytes).sum(),
             replay_events_count: self.replay_events.len(),
             replay_events_json_bytes: self.replay_events.iter().map(estimate_json_bytes).sum(),
-            provider_cache_count: self.provider_messages_cache.len(),
-            provider_cache_json_bytes: self.provider_messages_cache.iter().map(estimate_json_bytes).sum(),
-            provider_cache_stats,
         };
         self.memory_profile_dirty = false;
     }
@@ -625,27 +593,30 @@ impl Session {
     pub fn memory_profile_snapshot(&mut self) -> SessionMemoryProfileSnapshot {
         self.ensure_memory_profile_cache();
         let compaction_json_bytes = self.compaction.as_ref().map(estimate_json_bytes).unwrap_or(0);
+        let provider_cache_stats =
+            summarize_message_content(self.provider_messages_cache.iter().map(|message| &message.content));
+        let provider_cache_json_bytes = self.provider_projection_json_bytes();
 
         SessionMemoryProfileSnapshot {
             message_count: self.memory_profile_cache.messages_count,
             released_prefix_message_count: self.event_state.active_start,
             resident_tail_budget_bytes: RESIDENT_TAIL_BUDGET_BYTES,
-            provider_cache_message_count: self.memory_profile_cache.provider_cache_count,
+            provider_cache_message_count: self.provider_messages_cache.len(),
             env_snapshot_count: self.memory_profile_cache.env_snapshots_count,
             memory_injection_count: self.memory_profile_cache.memory_injections_count,
             replay_event_count: self.memory_profile_cache.replay_events_count,
             payload_text_bytes: self.memory_profile_cache.message_stats.payload_text_bytes(),
             total_json_bytes: self.memory_profile_cache.messages_json_bytes
-                + self.memory_profile_cache.provider_cache_json_bytes
+                + provider_cache_json_bytes
                 + self.memory_profile_cache.env_snapshots_json_bytes
                 + self.memory_profile_cache.memory_injections_json_bytes
                 + self.memory_profile_cache.replay_events_json_bytes
                 + compaction_json_bytes,
-            provider_cache_json_bytes: self.memory_profile_cache.provider_cache_json_bytes,
+            provider_cache_json_bytes,
             canonical_tool_result_bytes: self.memory_profile_cache.message_stats.tool_result_bytes,
-            provider_cache_tool_result_bytes: self.memory_profile_cache.provider_cache_stats.tool_result_bytes,
+            provider_cache_tool_result_bytes: provider_cache_stats.tool_result_bytes,
             canonical_large_blob_bytes: self.memory_profile_cache.message_stats.large_block_bytes,
-            provider_cache_large_blob_bytes: self.memory_profile_cache.provider_cache_stats.large_block_bytes,
+            provider_cache_large_blob_bytes: provider_cache_stats.large_block_bytes,
         }
     }
 
@@ -739,7 +710,6 @@ impl Session {
             migration_epoch: 0,
             persist_state: SessionPersistState::default(),
             provider_messages_cache: Vec::new(),
-            provider_message_prefix_hashes_cache: Vec::new(),
             provider_messages_cache_len: 0,
             provider_messages_cache_mode: PersistVectorMode::Full,
             provider_messages_cache_key: ProviderMessagesCacheKey::default(),
@@ -812,7 +782,6 @@ impl Session {
             migration_epoch: 0,
             persist_state: SessionPersistState::default(),
             provider_messages_cache: Vec::new(),
-            provider_message_prefix_hashes_cache: Vec::new(),
             provider_messages_cache_len: 0,
             provider_messages_cache_mode: PersistVectorMode::Full,
             provider_messages_cache_key: ProviderMessagesCacheKey::default(),
@@ -1633,9 +1602,7 @@ request in this new forked session, using the inherited conversation only as con
         let key = self.current_provider_messages_cache_key();
         if self.provider_messages_cache_mode != PersistVectorMode::Clean || self.provider_messages_cache_key != key {
             self.release_provider_messages_cache();
-            for message in self.messages_for_provider_uncached() {
-                self.push_provider_message_cache_entry(message);
-            }
+            self.provider_messages_cache = self.messages_for_provider_uncached();
             self.provider_messages_cache_len = self.messages.len();
             self.provider_messages_cache_key = key;
             self.provider_messages_cache_mode = PersistVectorMode::Clean;
@@ -1697,11 +1664,10 @@ request in this new forked session, using the inherited conversation only as con
         (self.provider_context_materializations, self.provider_context_clones)
     }
 
-    pub fn provider_message_prefix_hashes(&mut self) -> &[u64] {
-        let _ = self.provider_messages();
+    /// For every message the provider gets, a hash of it and all before it.
+    pub fn provider_message_prefix_hashes(&mut self) -> Vec<u64> {
         let mut previous = None;
-        self.provider_message_prefix_hashes_cache = self
-            .provider_messages_cache
+        self.provider_messages()
             .iter()
             .map(|message| {
                 let message_hash = crate::message::stable_message_hash(message);
@@ -1711,8 +1677,7 @@ request in this new forked session, using the inherited conversation only as con
                 previous = Some(hash);
                 hash
             })
-            .collect();
-        &self.provider_message_prefix_hashes_cache
+            .collect()
     }
 
     pub fn messages_for_provider_uncached(&self) -> Vec<Message> {
@@ -1732,19 +1697,19 @@ request in this new forked session, using the inherited conversation only as con
         self.provider_context_clones = self.provider_context_clones.saturating_add(1);
         let messages = self.provider_messages().to_vec();
         horon_agent_perf_counters::record_request_deep_copy(
-            u64::try_from(self.memory_profile_cache.provider_cache_json_bytes).unwrap_or(u64::MAX),
+            u64::try_from(self.provider_projection_json_bytes()).unwrap_or(u64::MAX),
             u64::try_from(messages.len()).unwrap_or(u64::MAX),
         );
         messages
     }
 
-    /// Serialized JSON bytes of the cached provider projection.
+    /// Serialized JSON bytes of the cached provider projection, which a request
+    /// copy duplicates. Zero before the first materialization.
     ///
-    /// Maintained incrementally while the projection is rebuilt, so this is a
-    /// field read rather than a re-serialization. Zero before the first
-    /// materialization; a request copy duplicates exactly these bytes.
+    /// This serializes the projection to count it, so it is for a report and not
+    /// for every request.
     pub fn provider_projection_json_bytes(&self) -> usize {
-        self.memory_profile_cache.provider_cache_json_bytes
+        self.provider_messages_cache.iter().map(estimate_json_bytes).sum()
     }
 
     /// Drop heavyweight transcript vectors after remote startup has rendered the

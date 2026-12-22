@@ -226,113 +226,166 @@ pub fn estimate_tokens(text: &str) -> usize {
 /// The result is never zero: an empty string still occupies a token boundary in
 /// a request, and zero would let a caller treat it as free.
 pub fn estimate_tokens_for_family(text: &str, family: TokenFamily) -> usize {
+    let bytes = text.as_bytes();
     let mut tokens = 0.0_f64;
-
-    for run in text.split(is_run_break).filter(|run| !run.is_empty()) {
-        let mut hangul = 0_usize;
-        let mut han = 0_usize;
-        let mut kana = 0_usize;
-        let mut arabic = 0_usize;
-        let mut indic = 0_usize;
-        let mut other_letter = 0_usize;
-        let mut emoji = 0_usize;
-        let mut symbol = 0_usize;
-        let mut ascii_alnum = 0_usize;
-        let mut ascii_punct = 0_usize;
-        let mut run_chars = 0_usize;
-        // Length of the ASCII alphanumeric segment in progress, and the tokens
-        // its closed predecessors cost. Punctuation ends a segment, so a dense
-        // JSON or code run prices each short identifier or number separately
-        // instead of letting the whole run average out at the prose rate.
-        let mut segment_len = 0_usize;
-        let mut segment_tokens = 0.0_f64;
-
-        for c in run.chars() {
-            run_chars += 1;
-            if c.is_ascii() {
-                if c.is_ascii_alphanumeric() {
-                    ascii_alnum += 1;
-                    segment_len += 1;
-                } else {
-                    if !c.is_ascii_whitespace() {
-                        ascii_punct += 1;
-                    }
-                    close_ascii_segment(&mut segment_len, &mut segment_tokens);
+    let mut at = 0;
+    while at < bytes.len() {
+        let mut run = Run::default();
+        // Length of the ASCII alphanumeric segment in progress. Everything else
+        // ends it, so a dense JSON or code run prices each short identifier or
+        // number separately instead of averaging out at the prose rate.
+        let mut segment = 0;
+        while let Some(&byte) = bytes.get(at) {
+            match BYTE_KINDS[usize::from(byte)] {
+                ByteKind::Alphanumeric => {
+                    segment += 1;
+                    at += 1;
+                    continue;
                 }
-                continue;
+                ByteKind::Break => break,
+                ByteKind::Punctuation => {
+                    run.punctuation += 1;
+                    at += 1;
+                }
+                ByteKind::Blank => {
+                    run.blanks += 1;
+                    at += 1;
+                }
+                ByteKind::Script => {
+                    // Whole characters were passed, so another one starts here.
+                    let Some(c) = text.get(at..).and_then(|rest| rest.chars().next()) else {
+                        break;
+                    };
+                    run.scripts[classify(c) as usize] += 1;
+                    run.script_chars += 1;
+                    at += c.len_utf8();
+                }
             }
-            close_ascii_segment(&mut segment_len, &mut segment_tokens);
-            match classify(c) {
-                CharClass::Hangul => hangul += 1,
-                CharClass::Han => han += 1,
-                CharClass::Kana => kana += 1,
-                CharClass::Arabic => arabic += 1,
-                CharClass::Indic => indic += 1,
-                CharClass::OtherLetter => other_letter += 1,
-                CharClass::Emoji => emoji += 1,
-                CharClass::Symbol => symbol += 1,
-            }
+            run.end_segment(segment);
+            segment = 0;
         }
+        run.end_segment(segment);
+        // The byte that ended the run.
+        at += 1;
+        if !run.is_empty() {
+            tokens += run.tokens(family);
+        }
+    }
+    ((tokens + 0.5) as usize).max(1)
+}
 
-        close_ascii_segment(&mut segment_len, &mut segment_tokens);
+/// What a byte is to the estimate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ByteKind {
+    /// An ASCII letter or digit.
+    Alphanumeric,
+    /// Only the whitespace characters that actually appear in transcripts split
+    /// a run, so rare controls cannot silently break a token in two.
+    Break,
+    /// Other ASCII whitespace, which costs nothing.
+    Blank,
+    Punctuation,
+    /// Part of a character that is not ASCII.
+    Script,
+}
 
+/// The kind of every byte. A transcript is priced several times in every step of
+/// a turn, so the common characters are looked up and never decoded.
+static BYTE_KINDS: [ByteKind; 256] = {
+    let mut kinds = [ByteKind::Script; 256];
+    let mut byte = 0_u8;
+    while byte.is_ascii() {
+        kinds[byte as usize] = if byte.is_ascii_alphanumeric() {
+            ByteKind::Alphanumeric
+        } else if matches!(byte, b' ' | b'\t' | b'\r' | b'\n') {
+            ByteKind::Break
+        } else if byte.is_ascii_whitespace() {
+            ByteKind::Blank
+        } else {
+            ByteKind::Punctuation
+        };
+        byte += 1;
+    }
+    kinds
+};
+
+/// The character mix of one run between two breaks.
+#[derive(Default)]
+struct Run {
+    alphanumerics: usize,
+    punctuation: usize,
+    blanks: usize,
+    /// What the alphanumeric segments cost one by one.
+    segment_tokens: usize,
+    script_chars: usize,
+    /// How many characters there are of each [`CharClass`].
+    scripts: [usize; CharClass::Symbol as usize + 1],
+}
+
+impl Run {
+    /// Close an ASCII alphanumeric segment, charging it at the measured
+    /// characters-per-token rate with a floor of one token.
+    fn end_segment(&mut self, chars: usize) {
+        self.alphanumerics += chars;
+        // 4.87 characters per token, rounded up.
+        self.segment_tokens += (chars * 100).div_ceil(487);
+    }
+
+    fn chars(&self) -> usize {
+        self.alphanumerics + self.punctuation + self.blanks + self.script_chars
+    }
+
+    fn is_empty(&self) -> bool {
+        self.chars() == 0
+    }
+
+    fn tokens(&self, family: TokenFamily) -> f64 {
         // A run that is at least half punctuation is symbol-dense: a tokenizer
         // splits it at most delimiters, so short identifiers and numbers each
         // cost about a token and averaging the whole run at the prose rate
         // undershoots. Word-like runs keep the prose rate.
-        let ascii_alnum_tokens = if ascii_punct * 100 >= run_chars * SEGMENT_DENSITY_PERCENT {
-            segment_tokens
+        let alphanumeric = if self.punctuation * 100 >= self.chars() * SEGMENT_DENSITY_PERCENT {
+            self.segment_tokens as f64
         } else {
-            ascii_alnum as f64 / ASCII_CHARS_PER_TOKEN
+            self.alphanumerics as f64 / ASCII_CHARS_PER_TOKEN
         };
-
-        // Han and kana share one run length because both are CJK text that
-        // merges across characters inside prose and stops merging when
-        // repeated, but each class keeps its own floor.
-        let cjk_len = han + kana;
-        let han_merge = cjk_merge(cjk_len, han_min_merge());
-        let kana_merge = cjk_merge(cjk_len, kana_min_merge());
-        let script = hangul as f64 * family.hangul_rate()
-            + han as f64 * family.han_rate() * han_merge
-            + kana as f64 * family.kana_rate() * kana_merge
-            + arabic as f64 * family.arabic_rate()
-            + indic as f64 * family.indic_rate()
-            + other_letter as f64 * family.other_letter_rate()
-            + emoji as f64 * family.emoji_rate()
-            + symbol as f64 * family.symbol_rate();
-
-        if hangul > 0 {
+        let script = if self.script_chars == 0 {
+            0.0
+        } else {
+            self.script_tokens(family)
+        };
+        if self.count(CharClass::Hangul) > 0 {
             // Hangul syllables already account for most of a mixed run, and
             // charging its punctuation again was measured to overshoot Korean
             // samples, so only the ASCII tail is added here.
-            tokens += script + ascii_alnum_tokens;
-        } else {
-            // A one-character run still costs a token, hence the floor of one
-            // before punctuation is added on top. A run of non-ASCII script
-            // characters is priced as a whole, so the floor applies to the
-            // script cost rather than being charged again beside it.
-            let body = (script + ascii_alnum_tokens).max(1.0);
-            tokens += body + ascii_punct as f64 * PUNCT_RATE;
+            return script + alphanumeric;
         }
+        // A one-character run still costs a token, hence the floor of one
+        // before punctuation is added on top. A run of non-ASCII script
+        // characters is priced as a whole, so the floor applies to the
+        // script cost rather than being charged again beside it.
+        (script + alphanumeric).max(1.0) + self.punctuation as f64 * PUNCT_RATE
     }
 
-    ((tokens + 0.5) as usize).max(1)
-}
-
-/// Closes the ASCII alphanumeric segment in progress, charging it at the
-/// measured characters-per-token rate with a floor of one token. A segment is
-/// the run of letters and digits between two delimiters.
-fn close_ascii_segment(segment_len: &mut usize, segment_tokens: &mut f64) {
-    if *segment_len > 0 {
-        *segment_tokens += ((*segment_len as f64) / ASCII_CHARS_PER_TOKEN).ceil().max(1.0);
-        *segment_len = 0;
+    fn count(&self, class: CharClass) -> usize {
+        self.scripts[class as usize]
     }
-}
 
-/// Only the whitespace characters that actually appear in transcripts split a
-/// run, so rare controls cannot silently break a token in two.
-fn is_run_break(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\r' | '\n')
+    fn script_tokens(&self, family: TokenFamily) -> f64 {
+        let price = |class, rate: f64| self.count(class) as f64 * rate;
+        // Han and kana share one run length because both are CJK text that
+        // merges across characters inside prose and stops merging when
+        // repeated, but each class keeps its own floor.
+        let cjk_len = self.count(CharClass::Han) + self.count(CharClass::Kana);
+        price(CharClass::Hangul, family.hangul_rate())
+            + price(CharClass::Han, family.han_rate()) * cjk_merge(cjk_len, han_min_merge())
+            + price(CharClass::Kana, family.kana_rate()) * cjk_merge(cjk_len, kana_min_merge())
+            + price(CharClass::Arabic, family.arabic_rate())
+            + price(CharClass::Indic, family.indic_rate())
+            + price(CharClass::OtherLetter, family.other_letter_rate())
+            + price(CharClass::Emoji, family.emoji_rate())
+            + price(CharClass::Symbol, family.symbol_rate())
+    }
 }
 
 /// Prices one non-ASCII character. The ASCII classes are handled before this

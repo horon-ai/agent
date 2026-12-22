@@ -220,9 +220,6 @@ pub(super) struct SessionMemoryProfileCache {
     pub(super) memory_injections_json_bytes: usize,
     pub(super) replay_events_count: usize,
     pub(super) replay_events_json_bytes: usize,
-    pub(super) provider_cache_count: usize,
-    pub(super) provider_cache_json_bytes: usize,
-    pub(super) provider_cache_stats: ContentBlockMemoryStats,
 }
 
 #[derive(Debug, Clone, Serialize)]
