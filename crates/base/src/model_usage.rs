@@ -381,7 +381,7 @@ struct Record {
     turn_id: String,
     serving: Serving,
     /// Where a catalog refresh the route lookup starts can run.
-    runtime: Option<tokio::runtime::Handle>,
+    runtime: Result<tokio::runtime::Handle, tokio::runtime::TryCurrentError>,
     timestamp: u64,
     recorded: Box<dyn FnOnce(ModelRoute) + Send>,
 }
@@ -423,7 +423,7 @@ pub fn record_turn(
         path: path()?,
         turn_id: turn_id.to_owned(),
         serving: Serving::capture(provider, selected_method),
-        runtime: tokio::runtime::Handle::try_current().ok(),
+        runtime: tokio::runtime::Handle::try_current(),
         timestamp: now(),
         recorded: Box::new(recorded),
     };

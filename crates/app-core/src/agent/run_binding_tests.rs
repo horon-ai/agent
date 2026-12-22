@@ -3,7 +3,7 @@
 
 use super::*;
 
-use horon_agent_base::durable_runtime::{Binding, DurableRuntimeStore, JournalOptions, StopCause};
+use horon_agent_base::durable_runtime::{Binding, DurableRuntimeStore, JournalOptions, RunStopped, StopCause};
 
 fn home() -> std::path::PathBuf {
     horon_agent_base::storage::horon_agent_dir().expect("the sandbox home resolves")
@@ -56,7 +56,11 @@ async fn end_of_run_crash_states_load_the_higher_version() {
         let closed_rev = mirror_rev(id);
         drop(session);
 
-        // The stop row states the closed binding at the version the close wrote.
+        // The stop row states the closed binding at the version the close wrote,
+        // and the journal takes it only for a run it saw start.
+        let run_id = Agent::mint_run_id();
+        let closed_binding = Some(Binding::new(closed_rev, SessionStatus::Closed));
+        let stopped = RunStopped::with_binding(StopCause::Completed, None, closed_binding);
         let mut store = DurableRuntimeStore::open_in_with(
             &journal_root(),
             id,
@@ -67,12 +71,10 @@ async fn end_of_run_crash_states_load_the_higher_version() {
         )
         .expect("the journal opens");
         store
-            .append_run_stopped(
-                &Agent::mint_run_id(),
-                StopCause::Completed,
-                None,
-                Some(Binding::new(closed_rev, SessionStatus::Closed)),
-            )
+            .append(&run_id, Payload::RunStarted(RunStarted::with_binding(None, None)))
+            .expect("the start row lands");
+        store
+            .append(&run_id, Payload::RunStopped(stopped))
             .expect("the stop row lands");
         drop(store);
 
