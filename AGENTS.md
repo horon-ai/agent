@@ -542,12 +542,14 @@ workflow (two-dot diff).
   request. `package-compat.yml` and `package-windows.yml` do
   not run on pull requests into `main` at all; their `dev` and `main` push runs
   cover the same files.
-- **Rust caches are saved only on `main`.** `main` is the default branch, so
-  every branch and pull request restores its entries, while `main` cannot
-  restore `dev` entries and two copies overflow the 10 GB cache quota. Every
-  Rust cache saves on a first attempt whose ref is `main`, or never;
+- **One branch saves each Rust cache.** `ci.yml`, `structural-perf.yml` and the
+  two package workflows save on a first attempt on `dev`, whose copy `dev` and
+  every pull request into it restore. One set is about 4 GB of the 10 GB quota,
+  so `main` keeps none and its one run per release compiles everything. What is
+  dispatched from any branch (benchmarks, loading A/B, Windows smoke) saves on
+  `main`, the only copy such a run can restore.
   `tests/test_ci_workflow_guards.py` checks each `save-if`. After entries were
-  evicted, `gh workflow run ci.yml --ref main` refills them without a release.
+  evicted, the next push to `dev` that runs the code gates refills them.
   Release builds (nothing can restore what a tag saved) and the weekly soak and
   FreeBSD runs use no cache. Only a pull request itself can restore what it
   saved, so `pr-cache-cleanup.yml` deletes its caches when it closes.

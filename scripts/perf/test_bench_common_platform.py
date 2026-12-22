@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -118,6 +119,35 @@ class PipeBusy(unittest.TestCase):
 
 
 @unittest.skipIf(bc.IS_WINDOWS, "Unix-socket round trip")
+class EndOfAGroup(unittest.TestCase):
+    def start(self, script: str) -> subprocess.Popen:
+        child = subprocess.Popen(
+            [sys.executable, "-c", script], stdout=subprocess.PIPE, text=True, **bc.new_group_kwargs()
+        )
+        self.addCleanup(child.communicate)
+        self.assertEqual(child.stdout.readline(), "ready\n")
+        return child
+
+    def test_a_group_that_ended_is_not_waited_for(self) -> None:
+        child = self.start("import time; print('ready', flush=True); time.sleep(60)")
+        started = time.perf_counter()
+        bc.terminate_pgroup(child.pid)
+        self.assertLess(time.perf_counter() - started, 5)
+
+    @unittest.skipIf(bc.IS_WINDOWS, "taskkill ends the whole tree at once")
+    def test_a_member_that_ignores_the_first_signal_is_killed(self) -> None:
+        stubborn = (
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "print('ready', flush=True); time.sleep(60)"
+        )
+        child = self.start(
+            f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {stubborn!r}]); time.sleep(60)"
+        )
+        bc.terminate_pgroup(child.pid, timeout=0.5)
+        # The pipe ends once nobody holds it any more.
+        child.communicate(timeout=10)
+
+
 class UnixSocket(unittest.TestCase):
     def test_missing_socket_is_not_ready(self) -> None:
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:

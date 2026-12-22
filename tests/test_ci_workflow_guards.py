@@ -254,19 +254,24 @@ class WorkflowGuardTests(unittest.TestCase):
                 self.assertIn('RUSTUP_TOOLCHAIN: stable', block)
         soak_text = (ROOT / '.github/workflows/soak.yml').read_text()
         self.assertIn('RUSTUP_TOOLCHAIN: stable', soak_text)
-        # Only `main`, the default branch, saves Rust caches: every branch and
-        # pull request restores `main` entries, and nothing else can restore
-        # what a branch or a tag saved. A release tag that saved five entries
-        # took 3 GB of the 10 GB quota and evicted every entry CI restores.
-        save_if = "save-if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}"
+        # One branch saves each Rust cache, the one whose copy its runs can
+        # restore: `dev` for what runs on `dev` and on pull requests into it,
+        # `main` for what is dispatched from any branch. Nothing restores what
+        # a tag saved: five entries of a release took 3 GB of the 10 GB quota
+        # and evicted every entry CI restores.
+        def save_if(branch):
+            return f"save-if: ${{{{ github.ref == 'refs/heads/{branch}' && github.run_attempt == '1' }}}}"
+
+        on_dev = {'ci.yml', 'structural-perf.yml', 'package-compat.yml', 'package-windows.yml'}
         cached = set()
         for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
             for idx, blk in enumerate(path.read_text().split('uses: Swatinem/rust-cache@')[1:]):
                 segment = blk.split('\n      -', 1)[0]
                 cached.add(path.name)
                 with self.subTest(workflow=path.name, idx=idx):
-                    self.assertTrue(save_if in segment or 'save-if: false' in segment)
-        self.assertLessEqual({'ci.yml', 'structural-perf.yml', 'package-compat.yml'}, cached)
+                    branch = 'dev' if path.name in on_dev else 'main'
+                    self.assertTrue(save_if(branch) in segment or 'save-if: false' in segment)
+        self.assertLessEqual(on_dev, cached)
 
     def test_documentation_only_changes_never_leave_a_required_check_pending(self):
         # A skipped job reports "skipped", which a branch rule waits on forever.
