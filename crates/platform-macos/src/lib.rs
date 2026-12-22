@@ -277,6 +277,10 @@ impl PlatformAdapter for Adapter {
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
     }
 
+    fn managed_config_dir() -> PathBuf {
+        PathBuf::from("/Library/Application Support/Horon")
+    }
+
     fn system_locale() -> Option<String> {
         locale::system_locale()
     }

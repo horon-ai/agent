@@ -91,6 +91,18 @@ description: "워크스페이스 신뢰 게이트, 호스팅 모드의 MCP·확�
 
 한계: 이 게이트는 MCP 서버와 패키지 자식만 다룬다. `bash`, `eval`, 훅 명령은 대상이 아니며, 호스팅 배포에서는 이 게이트가 아니라 [호스팅](/ko/reference/architecture/hosting) 문서의 사용자별 경계(컨테이너 또는 Fly Machine, 전용 `HORON_HOME`, 분리한 런타임 디렉터리, TCP 게이트웨이 없음)가 이들을 막는다.
 
+## 관리자 설정
+
+`platform::paths::managed_config_dir`가 가리키는 폴더의 `managed.toml`은 한 기기의 모든 사용자에게 적용되는 설정을 담는다. `crates/base/src/config/managed.rs`가 모든 설정 읽기가 지나는 `Config::apply_env_overrides`의 끝에서 이 값을 얹으므로, 어떤 파일, 오버레이, 플래그, 환경 변수도 그 뒤에 오지 않는다.
+
+- **폴더**는 관리자만 만들거나 쓸 수 있는 곳이고, 프로세스의 어떤 환경 변수로도 옮길 수 없다. Windows에서는 누구나 `ProgramData`에 폴더를 만들 수 있으므로 시스템 드라이브의 `Program Files` 아래를 쓴다.
+- **모든 값이 실제로 적용돼야 한다.** 많은 설정은 모르는 값을 기본값으로 읽는데, 그러면 정책이 말없이 사라진다. 그래서 파일을 기본값에 한 번 적용해 비교한다. 모르는 키, 다른 값으로 돌아오는 값, `[display]`에 밀리는 최상위 `language`와 `timezone`은 오류다.
+- **오류가 있으면 시작하지 않는다**(`src/cli/startup.rs`의 `Config::check_managed`). `update`, `install-release`, `version`, `config`는 예외다. 이미 실행 중인 프로세스는 오류를 기록하고 파일이 전에 말한 값을 유지한다. 파일을 지우면 정책이 풀린다.
+- **세션별 변경**: ACP 연결이 자기 턴에 고른 승인 모드는 관리자가 정한 모드까지 올린다(`crates/app-core/src/tool/approval_override.rs`). 실행 하나가 정하는 하한은 원래 올리기만 한다.
+- **다루지 않는 것**: `mcp.json`, `tui.toml`, 신뢰 결정, 패키지. 다른 프로그램을 실행할 수 있는 사용자를 막는 경계는 아니다.
+
+파일은 설정을 읽을 때마다 읽고, 바뀌면 `config.toml`처럼 알아챈다.
+
 ## 명령 샌드박스
 
 `[sandbox] enabled = true`는 모델이 띄우는 프로세스, 곧 모든 형태의 `bash`, `monitor`, `eval` 커널, `debug`의 디버거와 그 프로그램을 제한한다. 제한은 `crates/app-core/src/sandbox.rs`가 세션 자신의 디렉터리에서 만들고 `platform::process::confine`이 프로그램이 시작되기 전에 적용하므로, 그 프로그램이 띄우는 모든 것이 물려받는다.

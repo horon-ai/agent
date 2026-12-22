@@ -588,6 +588,17 @@ message, the status transition, the stop on the following turn, a goal with no
 budget never wrapping up, the refusal of a zero budget, and the round trip and
 the older-file load.
 
+## Loops
+
+`/loop` and the `every_minutes` of the `schedule` tool repeat a prompt in a session. A loop is an item of the ambient schedule queue with a `Repeat` (`crates/app-core/src/ambient.rs`), so it survives the client and a restart of the daemon, and `horon_agent_app_core::ambient::runner` delivers it like any task that is due.
+
+- **Next run.** Taking a due item leaves its next occurrence in the queue in the same write (`ScheduledItem::after_delivery`). The interval counts from the delivery, so a daemon that was away delivers once and does not catch up.
+- **No interruption.** The runner sends `NotifySession` with `only_if_idle`. A session at work answers with an error, and the same run comes back after 15 seconds (`AmbientManager::postpone`), unless the loop was stopped meanwhile. A one-time task still enters the running turn as an interrupt.
+- **Limits.** One minute at least between runs, 7 days in all, and the count `xN` when there is one. A loop whose session is gone ends at its next delivery.
+- **Stopping.** `loop` is a lock-free runtime command (`session_resources.rs::lock_free`), because the session's agent is locked while a run is under way.
+
+Tests: `crates/app-core/src/server/loop_command_tests.rs`.
+
 ## Handoff compaction
 
 A handoff compaction writes a generated handoff document as the boundary instead

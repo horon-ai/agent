@@ -365,6 +365,23 @@ fn run_hardening_worker() {
     }
 }
 
+/// The drive Windows is installed on, asked of the system itself.
+pub(crate) fn system_drive() -> PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+
+    let mut buffer = [0u16; 260];
+    // SAFETY: the buffer is writable for the length that is passed.
+    let length = unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    let windows = buffer
+        .get(..length as usize)
+        .map(|name| PathBuf::from(std::ffi::OsString::from_wide(name)));
+    match windows.as_deref().and_then(|windows| windows.ancestors().last()) {
+        Some(drive) if drive.has_root() => drive.to_path_buf(),
+        _ => PathBuf::from("C:\\"),
+    }
+}
+
 fn set_windows_acl_owner_only(path: &Path, inheritance: windows_sys::Win32::Security::ACE_FLAGS) -> io::Result<()> {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;

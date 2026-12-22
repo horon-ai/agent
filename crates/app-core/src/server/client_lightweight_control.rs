@@ -301,15 +301,9 @@ pub(super) async fn handle_lightweight_control_request(
         Request::InvalidateOpenAiUsage { id, account_label } => {
             super::provider_control::handle_invalidate_openai_usage(id, account_label, &client_event_tx).await;
         }
-        Request::NotifySession {
-            id,
-            session_id,
-            message,
-        } => {
+        request @ Request::NotifySession { .. } => {
             handle_notify_session(
-                id,
-                session_id,
-                message,
+                request,
                 NotifySessionContext {
                     sessions,
                     soft_interrupt_queues,

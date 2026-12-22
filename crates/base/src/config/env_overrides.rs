@@ -1,7 +1,8 @@
 use super::*;
 
 impl Config {
-    /// Apply environment variable overrides
+    /// Apply environment variable overrides, and then what an administrator
+    /// fixed, which nothing overrides.
     #[expect(
         clippy::collapsible_if,
         reason = "Environment override parsing is intentionally explicit and grouped by config area"
@@ -924,6 +925,8 @@ impl Config {
         {
             self.hindsight.mental_model_auto_seed = parsed;
         }
+
+        super::config_file::managed::enforce(self);
     }
 }
 

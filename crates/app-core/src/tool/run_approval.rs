@@ -11,7 +11,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 static FLOORS: LazyLock<Mutex<HashMap<String, ApprovalMode>>> = LazyLock::new(Default::default);
 
-fn rank(mode: ApprovalMode) -> u8 {
+pub(super) fn rank(mode: ApprovalMode) -> u8 {
     match mode {
         ApprovalMode::Yolo | ApprovalMode::Off => 0,
         ApprovalMode::Write => 1,

@@ -564,6 +564,17 @@ from = "plan-model"
 다음 턴의 정지, 예산 없는 목표가 랩업되지 않음, 0 예산 거부, 왕복 저장과 옛 파일 적재를
 덮는다.
 
+## 반복 실행
+
+`/loop`와 `schedule` 도구의 `every_minutes`는 세션에서 지시를 되풀이한다. 반복은 `Repeat`가 붙은 예약 대기열 항목이다(`crates/app-core/src/ambient.rs`). 그래서 클라이언트가 닫히거나 데몬이 다시 시작해도 이어지고, `horon_agent_app_core::ambient::runner`가 다른 예약 작업과 똑같이 전달한다.
+
+- **다음 실행.** 때가 된 항목을 꺼내면서 같은 쓰기로 다음 차례를 대기열에 남긴다(`ScheduledItem::after_delivery`). 간격은 전달한 때부터 세므로, 멈춰 있던 데몬은 한 번만 전달하고 밀린 실행을 몰아서 하지 않는다.
+- **끼어들지 않음.** 실행기는 `only_if_idle`을 붙여 `NotifySession`을 보낸다. 일하는 중인 세션은 오류로 답하고, 그 사이 멈추지 않았다면 같은 실행이 15초 뒤에 다시 온다(`AmbientManager::postpone`). 한 번만 실행하는 작업은 지금처럼 진행 중인 턴에 인터럽트로 들어간다.
+- **한도.** 실행 간격은 최소 1분이고 전체 기간은 7일이며, `xN`을 주면 그 횟수까지다. 세션이 사라진 반복은 다음 전달 때 끝난다.
+- **멈추기.** 실행 중에는 세션의 에이전트가 잠겨 있으므로 `loop`는 잠금 없이 답하는 런타임 명령이다(`session_resources.rs::lock_free`).
+
+시험: `crates/app-core/src/server/loop_command_tests.rs`.
+
 ## 핸드오프 압축
 
 핸드오프 압축은 모델 요약 대신 생성한 핸드오프 문서를 경계로 쓴다. 이 문서는 세션이

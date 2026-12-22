@@ -2,6 +2,8 @@ use super::*;
 use crate::storage::horon_agent_dir;
 use std::path::PathBuf;
 
+#[path = "managed.rs"]
+pub(super) mod managed;
 #[path = "overlay.rs"]
 mod overlay;
 
@@ -45,6 +47,7 @@ impl Config {
     /// and `[providers.*]`, and verifies `[provider] default_provider` names a
     /// configured or built-in provider.
     pub fn check_strict() -> anyhow::Result<Self> {
+        Self::check_managed()?;
         let path_display = Self::path()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "config.toml".to_string());

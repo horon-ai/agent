@@ -7,6 +7,7 @@ use super::{
     remove_session_from_swarm, swarm_id_for_session,
 };
 use crate::agent::Agent;
+use crate::ambient::runner::SESSION_BUSY;
 use crate::protocol::{FeatureToggle, NotificationType, Request, ServerEvent};
 use crate::session::Session;
 use horon_agent_agent_runtime::SoftInterruptSource;
@@ -29,7 +30,17 @@ pub(super) struct NotifySessionContext<'a> {
     pub client_event_tx: &'a mpsc::UnboundedSender<ServerEvent>,
 }
 
-pub(super) async fn handle_notify_session(id: u64, session_id: String, message: String, ctx: NotifySessionContext<'_>) {
+/// Serve one [`Request::NotifySession`]; any other request is not for it.
+pub(super) async fn handle_notify_session(request: Request, ctx: NotifySessionContext<'_>) {
+    let Request::NotifySession {
+        id,
+        session_id,
+        message,
+        only_if_idle,
+    } = request
+    else {
+        return;
+    };
     let target_has_client = {
         let connections = ctx.client_connections.read().await;
         connections
@@ -37,7 +48,7 @@ pub(super) async fn handle_notify_session(id: u64, session_id: String, message: 
             .any(|connection| connection.session_id == session_id)
     };
 
-    let ran_immediately = if target_has_client {
+    let ran_immediately = if target_has_client || only_if_idle {
         super::live_turn::run_live_system_turn_if_idle(
             &session_id,
             &message,
@@ -55,7 +66,8 @@ pub(super) async fn handle_notify_session(id: u64, session_id: String, message: 
         false
     };
 
-    let notified = if ran_immediately {
+    let refused = only_if_idle && !ran_immediately;
+    let notified = if ran_immediately || refused {
         false
     } else {
         let members = ctx.swarm_members.read().await;
@@ -81,7 +93,7 @@ pub(super) async fn handle_notify_session(id: u64, session_id: String, message: 
         }
     };
 
-    let queued_interrupt = if ran_immediately {
+    let queued_interrupt = if ran_immediately || refused {
         false
     } else {
         queue_soft_interrupt_for_session(
@@ -98,9 +110,11 @@ pub(super) async fn handle_notify_session(id: u64, session_id: String, message: 
     if ran_immediately || notified || queued_interrupt {
         let _ = ctx.client_event_tx.send(ServerEvent::Done { id });
     } else {
+        let live = refused && ctx.sessions.read().await.contains_key(&session_id);
+        let state = if live { SESSION_BUSY } else { "is not currently live" };
         let _ = ctx.client_event_tx.send(ServerEvent::Error {
             id,
-            message: format!("Session '{}' is not currently live", session_id),
+            message: format!("Session '{session_id}' {state}"),
             retry_after_secs: None,
         });
     }
