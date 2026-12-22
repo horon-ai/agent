@@ -274,7 +274,7 @@ effort = "medium"
     );
     let provider = Arc::new(RoleProvider::new());
     let mut agent = role_parent(provider).await;
-    agent.apply_named_model_preset("focus", false).unwrap();
+    agent.apply_named_model_preset("focus").unwrap();
     let tasks = json!([{"agent": "plan", "task": "job-plan"}, {"agent": "worker", "task": "job-worker"}]);
 
     let rows = run_tasks(&agent, tasks.clone()).await;

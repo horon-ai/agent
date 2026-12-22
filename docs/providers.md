@@ -92,7 +92,8 @@ effort = "xhigh"
 
 - A preset may also set the session targets: `roles = { swarm = "...", review = "..." }` (`swarm`, `review`, `judge`, `memory`, `ambient`).
 - A preset value wins over `[subagents.<name>]` and the rest of the [subagent order](swarm.md#subagent-model-and-effort); what it leaves out follows that order.
-- `--model` and `--thinking` win over the preset for the main session.
+- In `run` and `repl`, a model named for the launch (`--model`) wins over the preset for the main session, as does `run --thinking` for its effort. `horon --model-preset` applies the preset as `/modelpreset apply` does.
+- `save`, `delete` and `default` rewrite `config.toml` without its comments.
 - Models must be in the active provider profile. An invalid preset changes nothing; a default preset that does not fit is skipped with a logged warning.
 
 ## Model roles

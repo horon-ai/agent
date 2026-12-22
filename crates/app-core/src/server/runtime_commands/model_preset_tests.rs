@@ -77,6 +77,16 @@ async fn saving_keeps_the_current_choices_and_default_and_delete_manage_them() {
     assert!(run(&mut agent, "default ghost").is_err());
     assert!(run(&mut agent, "save Not/Valid").is_err());
 
+    // A delete that cannot be written leaves the session on its preset.
+    let path = home.path().join("config.toml");
+    let written = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, "[model_presets.mine\n").unwrap();
+    Config::invalidate_cache();
+    assert!(run(&mut agent, "delete mine").is_err());
+    assert_eq!(agent.model_preset_name().as_deref(), Some("mine"));
+    std::fs::write(&path, written).unwrap();
+    Config::invalidate_cache();
+
     run(&mut agent, "delete mine").unwrap();
     let config = Config::load();
     assert!(config.model_presets.is_empty());

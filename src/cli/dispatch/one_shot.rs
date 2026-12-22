@@ -147,7 +147,7 @@ async fn run_inner(
             agent.add_additional_dir(directory)?;
         }
         if let Some(name) = args.launch.model_preset.as_deref() {
-            for unknown in agent.apply_named_model_preset(name, args.model.is_some())? {
+            for unknown in agent.apply_named_model_preset(name)? {
                 super::output::stderr_info(format!("model preset '{name}': no subagent named '{unknown}'"));
             }
         }

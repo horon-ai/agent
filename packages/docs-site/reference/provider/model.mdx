@@ -171,7 +171,7 @@ The session stores the preset's name. Subagent entries are read when a subagent 
 
 `save`, `delete` and `default` rewrite `config.toml` without its comments.
 
-To start with a preset, set `[agents] model_preset = "focus"` (or `HORON_AGENT_MODEL_PRESET`) for every new top-level session, or pass `--model-preset focus` to `run`, `repl` or the interactive client. A resumed session keeps the preset it had unless `--model-preset` names another. A model named for the launch (`--model`, `HORON_AGENT_MODEL` or `--role default=`) wins over the default preset's model and over `--model-preset` in `run` and `repl`, and `run --thinking` wins over its effort. A default preset that does not fit the active profile is skipped with a warning in the log; `--model-preset` fails instead. No preset is built in, because model ids depend on the provider profile.
+To start with a preset, set `[agents] model_preset = "focus"` (or `HORON_AGENT_MODEL_PRESET`) for every new top-level session, or pass `--model-preset focus` to `run`, `repl` or the interactive client. A resumed session keeps the preset it had unless `--model-preset` names another. A model named for the launch (`--model` or `--role default=`) wins over the default preset's model and over `--model-preset` in `run` and `repl`, and `run --thinking` wins over its effort. A default preset that does not fit the active profile is skipped with a warning in the log; `--model-preset` fails instead. No preset is built in, because model ids depend on the provider profile.
 
 ## Model roles
 

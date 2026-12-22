@@ -477,8 +477,8 @@ pub struct Agent {
     /// True when the effort was explicitly pinned (`SetReasoningEffort`), so
     /// keyword overrides cannot lower it below the pinned value.
     reasoning_effort_pinned: bool,
-    /// The provider as it was before a default model preset, until a restore.
-    provider_before_preset: Option<Arc<dyn Provider>>,
+    /// Model and effort from before a default model preset, until a restore.
+    model_before_preset: Option<(String, Option<String>)>,
     /// True when this agent runs inside the persistent serve/api-bridge daemon.
     /// Idle background compaction only starts here; a one-shot `run` leaves it
     /// false so it never compacts a transcript nobody will resume.
@@ -707,7 +707,7 @@ impl Agent {
             turn_effort_override: None,
             armed_effort_keyword: None,
             reasoning_effort_pinned: false,
-            provider_before_preset: None,
+            model_before_preset: None,
             advisor: None,
             advisor_cursor: 0,
             advisor_blocker_turn: None,

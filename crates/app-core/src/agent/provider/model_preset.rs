@@ -91,14 +91,14 @@ impl Agent {
             .collect())
     }
 
-    /// Apply `[model_presets.<name>]` from the configuration. See
-    /// `Agent::model_preset`.
-    pub fn apply_named_model_preset(&mut self, name: &str, keep_model: bool) -> Result<Vec<String>> {
+    /// Apply `[model_presets.<name>]` from the configuration, keeping a model
+    /// the launch named. See `Agent::model_preset`.
+    pub fn apply_named_model_preset(&mut self, name: &str) -> Result<Vec<String>> {
         let preset = crate::config::config()
             .model_presets
             .get(name)
             .ok_or_else(|| anyhow::anyhow!("Unknown model preset: {name}"))?;
-        self.model_preset(name, preset, true, keep_model)
+        self.model_preset(name, preset, true, LAUNCH_MODEL_PINNED.load(Ordering::Relaxed))
     }
 
     /// Preview or apply the preset saved as `name`. `keep_model` applies all of
@@ -135,14 +135,32 @@ impl Agent {
     /// Stop using the active preset. The main model and effort stay; the
     /// preset's worker targets and subagent entries no longer apply.
     pub(crate) fn clear_model_preset(&mut self) -> Result<Option<String>> {
-        let previous = self.active_preset_roles();
+        let roles = self.active_preset_roles();
+        self.drop_model_preset(&roles)
+    }
+
+    /// Remove the preset `name` from the configuration and stop using it if it
+    /// is active. A failed removal leaves the session as it was.
+    pub(crate) fn delete_model_preset(&mut self, name: &str) -> Result<bool> {
+        // Read before the delete: dropping needs the preset's own worker targets.
+        let roles = self.active_preset_roles();
+        if !Config::delete_model_preset(name)? {
+            return Ok(false);
+        }
+        if self.session.model_preset.as_deref() == Some(name) {
+            self.drop_model_preset(&roles)?;
+        }
+        Ok(true)
+    }
+
+    fn drop_model_preset(&mut self, roles: &AgentModelOverrides) -> Result<Option<String>> {
         let Some(name) = self.session.model_preset.take() else {
             return Ok(None);
         };
         self.rebind_task_parent();
         self.session.save_prepared()?;
         self.session
-            .replace_agent_model_overrides(&previous, &AgentModelOverrides::new())?;
+            .replace_agent_model_overrides(roles, &AgentModelOverrides::new())?;
         self.save_session()?;
         Ok(Some(name))
     }
@@ -210,7 +228,7 @@ impl Agent {
             return;
         };
         let keep_model = LAUNCH_MODEL_PINNED.load(Ordering::Relaxed);
-        let before = self.provider.fork();
+        let before = (self.provider.model(), self.provider.reasoning_effort());
         let applied = match config.model_presets.get(name) {
             Some(preset) => self.check_model_preset(preset, keep_model).and_then(|_| {
                 if let Some(model) = preset.model.as_deref().filter(|_| !keep_model) {
@@ -235,7 +253,7 @@ impl Agent {
         };
         match applied {
             Ok(()) => {
-                self.provider_before_preset = Some(before);
+                self.model_before_preset = Some(before);
                 self.session.model_preset = Some(name.to_string());
                 self.rebind_task_parent();
                 self.refresh_compaction_budget();
@@ -245,14 +263,23 @@ impl Agent {
     }
 
     /// A restored session that stored no model or effort must not pick up the
-    /// ones a default preset gave this agent, so the provider goes back to how
-    /// it was before the preset.
-    pub(crate) fn release_default_preset_provider(&mut self) {
-        if let Some(provider) = self.provider_before_preset.take()
-            && (self.session.model.is_none() || self.session.reasoning_effort.is_none())
-        {
-            self.provider = provider;
+    /// ones a default preset gave this agent. The caller and the tools share the
+    /// provider, so it is set back in place before the session's own choices are
+    /// applied.
+    pub(crate) fn release_default_model_preset(&mut self) {
+        let Some((model, effort)) = self.model_before_preset.take() else {
+            return;
+        };
+        let restored = self.provider.restore_model(&model).and_then(|()| {
+            if self.provider.reasoning_effort() == effort {
+                return Ok(());
+            }
+            self.provider.set_reasoning_effort(effort.as_deref().unwrap_or(""))
+        });
+        if let Err(error) = restored {
+            crate::logging::warn(&format!("Default model preset not released: {error}"));
         }
+        self.refresh_compaction_budget();
     }
 
     fn active_preset_roles(&self) -> AgentModelOverrides {

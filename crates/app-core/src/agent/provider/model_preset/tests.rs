@@ -35,7 +35,7 @@ fn new_sessions_take_the_default_preset_and_a_launch_model_outranks_its_model() 
     assert_eq!(pinned.model_preset_name().as_deref(), Some("deep"));
 
     // The choice is stored with the session, so a resume keeps it.
-    agent.apply_named_model_preset("deep", false).unwrap();
+    agent.apply_named_model_preset("deep").unwrap();
     let restored = Session::load(agent.session_id()).unwrap();
     assert_eq!(restored.model_preset.as_deref(), Some("deep"));
 
@@ -50,11 +50,15 @@ fn new_sessions_take_the_default_preset_and_a_launch_model_outranks_its_model() 
         }],
     );
     plain.save().unwrap();
-    let mut resumed = start();
+    let shared = provider.fork();
+    let mut resumed = Agent::new_with_initial_working_dir(shared.clone(), crate::tool::Registry::empty(), None);
     resumed.restore_session(&plain.id).unwrap();
     assert_eq!(resumed.provider_model(), "daily");
     assert_eq!(resumed.provider_reasoning_effort(), None);
     assert_eq!(resumed.model_preset_name(), None);
+    // The caller reports the model from the provider it passed in.
+    assert_eq!(shared.model(), "daily");
+    assert_eq!(shared.reasoning_effort(), None);
     crate::config::Config::invalidate_cache();
 }
 

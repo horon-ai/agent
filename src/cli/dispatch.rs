@@ -131,9 +131,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
         args.provider = provider_choice_for_named_profile(profile_name);
     }
     super::launch_overrides::apply(&mut args)?;
-    crate::agent::Agent::set_launch_model_pinned(
-        args.model.is_some() || std::env::var_os("HORON_AGENT_MODEL").is_some_and(|model| !model.is_empty()),
-    );
+    crate::agent::Agent::set_launch_model_pinned(args.model.is_some());
     if args.launch.model_preset.is_some() && !matches!(args.command, None | Some(Command::Run { .. } | Command::Repl)) {
         anyhow::bail!(
             "--model-preset applies to `run`, `repl` and the interactive client; for a server set [agents] model_preset or HORON_AGENT_MODEL_PRESET"
@@ -275,7 +273,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
                 provider_init::init_provider_and_registry(&args.provider, args.model.as_deref()).await?;
             let mut agent = agent::Agent::new_with_initial_working_dir(provider, registry, None);
             if let Some(name) = args.launch.model_preset.as_deref() {
-                agent.apply_named_model_preset(name, args.model.is_some())?;
+                agent.apply_named_model_preset(name)?;
             }
             agent.repl().await?;
         }

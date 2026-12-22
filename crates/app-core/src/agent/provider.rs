@@ -429,6 +429,7 @@ impl Agent {
     }
 
     pub fn set_reasoning_effort(&mut self, effort: &str) -> Result<Option<String>> {
+        anyhow::ensure!(!effort.trim().is_empty(), "the reasoning effort cannot be empty");
         self.provider.set_reasoning_effort(effort)?;
         self.session.invalidate_event_generation()?;
         let current = self.provider.reasoning_effort();

@@ -171,7 +171,7 @@ effort = "xhigh"
 
 `save`, `delete`, `default`는 `config.toml`을 주석 없이 다시 쓴다.
 
-프리셋으로 시작하려면 새 최상위 세션 전부에는 `[agents] model_preset = "focus"`(또는 `HORON_AGENT_MODEL_PRESET`)를 두고, 한 번은 `run`, `repl`, 대화형 클라이언트에 `--model-preset focus`를 준다. 재개한 세션은 `--model-preset`으로 다른 것을 지정하지 않으면 원래 프리셋을 유지한다. 실행에 지정한 모델(`--model`, `HORON_AGENT_MODEL`, `--role default=`)은 기본 프리셋의 모델과 `run`, `repl`의 `--model-preset`보다 우선하고, `run --thinking`은 프리셋의 추론 강도보다 우선한다. 활성 프로파일에 맞지 않는 기본 프리셋은 로그에 경고를 남기고 건너뛰며 `--model-preset`은 실패한다. 모델 ID는 공급자 프로파일마다 달라서 내장 프리셋은 없다.
+프리셋으로 시작하려면 새 최상위 세션 전부에는 `[agents] model_preset = "focus"`(또는 `HORON_AGENT_MODEL_PRESET`)를 두고, 한 번은 `run`, `repl`, 대화형 클라이언트에 `--model-preset focus`를 준다. 재개한 세션은 `--model-preset`으로 다른 것을 지정하지 않으면 원래 프리셋을 유지한다. 실행에 지정한 모델(`--model`, `--role default=`)은 기본 프리셋의 모델과 `run`, `repl`의 `--model-preset`보다 우선하고, `run --thinking`은 프리셋의 추론 강도보다 우선한다. 활성 프로파일에 맞지 않는 기본 프리셋은 로그에 경고를 남기고 건너뛰며 `--model-preset`은 실패한다. 모델 ID는 공급자 프로파일마다 달라서 내장 프리셋은 없다.
 
 ## 모델 역할
 

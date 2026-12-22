@@ -54,10 +54,7 @@ pub(super) fn execute(agent: &mut Agent, args: &[String]) -> Result<(Value, Stri
             ))
         }
         ["delete", name] => {
-            if agent.model_preset_name().as_deref() == Some(*name) {
-                agent.clear_model_preset()?;
-            }
-            if !Config::delete_model_preset(name)? {
+            if !agent.delete_model_preset(name)? {
                 bail!("Unknown model preset: {name}");
             }
             Ok((json!({"deleted": name}), format!("Deleted model preset '{name}'.")))
