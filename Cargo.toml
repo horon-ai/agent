@@ -23,6 +23,7 @@ members = [
     "crates/gateway-types",
     "crates/import-core",
     "crates/pdf",
+    "crates/grep",
     "crates/lsp",
     "crates/dap",
     "crates/browser",
