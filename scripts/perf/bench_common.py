@@ -818,6 +818,27 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+def _group_running(pgid: int) -> bool:
+    """Whether a process of the group still runs.
+
+    On Linux a process that ended stays a member until its parent reaps it, and
+    the parent is mostly this script: the group is then gone in all but name.
+    """
+    try:
+        os.killpg(pgid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    if not sys.platform.startswith("linux"):
+        return True
+    for entry in os.listdir("/proc"):
+        # "pid (comm) state ppid pgrp ...", where comm may hold spaces and ")".
+        stat = _read_proc_text(f"/proc/{entry}/stat") if entry.isdigit() else None
+        fields = stat.rpartition(")")[2].split() if stat else []
+        if len(fields) > 2 and fields[2] == str(pgid) and fields[0] not in "ZX":
+            return True
+    return False
+
+
 def terminate_pgroup(pgid: int | None, timeout: float = 10.0) -> None:
     """Kill a whole process group (Windows: the process tree), waiting for it to die.
 
@@ -851,11 +872,7 @@ def terminate_pgroup(pgid: int | None, timeout: float = 10.0) -> None:
             return
         deadline = time.perf_counter() + wait
         while time.perf_counter() < deadline:
-            try:
-                os.killpg(pgid, 0)
-            except ProcessLookupError:
-                return
-            except PermissionError:
+            if not _group_running(pgid):
                 return
             time.sleep(0.05)
 
