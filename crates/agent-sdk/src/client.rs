@@ -187,10 +187,10 @@ impl EventStream {
     /// Unpark `reader` whenever this stream has something to report: an event,
     /// the error that ends it, or its end.
     ///
-    /// It is for a thread that waits for more than one thing. The thread reads
-    /// with a zero timeout until nothing is left and then calls
-    /// [`std::thread::park`]; what arrives in between makes that call return at
-    /// once. One thread is told, the last one named.
+    /// For a thread that waits for more than one thing: it reads with a zero
+    /// timeout until nothing is left and then calls [`std::thread::park`], which
+    /// returns at once for what arrived in between. Only an empty read that began
+    /// after `is_closed` held is the end. One thread is told, the last one named.
     pub fn unpark_on_event(&self, reader: std::thread::Thread) {
         self.buffer.unpark_on_event(reader);
     }
