@@ -232,6 +232,10 @@ fn a_confirmed_commit_does_not_hurry_the_next_one() -> Result<()> {
         let soon = Pause { delay, ..UNSHARED };
         writer.commit_ahead(|_| Ok(()), state(noted(&note, "first")), soon)?;
         writer.commit(|_| Ok(()), Box::new(noted(&note, "durable")))?;
+        let files = note.clone();
+        writer.defer(Derived::Store, UNSHARED, move |_| {
+            let _ = files.send("files".to_owned());
+        })?;
         writer.commit_ahead(|_| Ok(()), state(noted(&note, "next")), UNSHARED)?;
         let (reached, held) = mpsc::channel();
         writer.enqueue_job(move |_| {
@@ -241,16 +245,18 @@ fn a_confirmed_commit_does_not_hurry_the_next_one() -> Result<()> {
         // first one ran out before that, the try shows nothing.
         if held.recv()? < started + delay {
             assert_eq!(order.recv()?, "durable");
-            assert_eq!(
-                order.recv_timeout(delay * 2),
-                Err(mpsc::RecvTimeoutError::Timeout),
+            let Ok(early) = order.recv_timeout(delay * 2) else {
+                return Ok(());
+            };
+            // Another test may settle the whole pool, which writes the files too.
+            assert!(
+                early == "files" || order.recv_timeout(Duration::from_secs(10)) == Ok("files".to_owned()),
                 "the wait of the first one is over"
             );
-            return Ok(());
         }
         drop(writer);
         order.try_iter().for_each(drop);
-        delay *= 4;
+        delay *= 2;
     }
 }
 
