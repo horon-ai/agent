@@ -126,6 +126,17 @@ class ServerCase(unittest.TestCase):
 
 class MockServerTests(ServerCase):
 
+    def test_its_own_failure_is_answered_and_kept(self) -> None:
+        # A property that is no schema breaks the plan of the tool rounds.
+        broken = {"type": "function", "function": {"name": "bash", "parameters": {
+            "type": "object", "properties": {"command": {}, "odd": "text"}, "required": ["command", "odd"]}}}
+        body = {**chat_request(False, [{"role": "user", "content": "[bench:rounds] root=/work"}]), "tools": [broken]}
+        status, _headers, raw = post(self.port, "/v1/chat/completions", body)
+        self.assertEqual(status, 500)
+        self.assertIn(b"mock server failed", raw)
+        [error] = get_json(self.port, "/__stats")["errors"]
+        self.assertIn("mock_tool_rounds.py", error)
+
     def test_chat_stream_tool_call_framing(self) -> None:
         status, headers, raw = post(
             self.port, "/v1/chat/completions", chat_request(True, [{"role": "user", "content": "hi"}])
@@ -749,6 +760,16 @@ class ScenarioPlanTests(ServerCase):
         self.assertEqual(arguments["path"], "xd://mcp__bench_echo")
         self.assertTrue(json.loads(arguments["content"])["text"].startswith("bench-nonce-"))
         self.assertEqual(self.requests()[0]["via"], "mcp-route")
+
+    def test_the_newer_form_of_an_mcp_command_is_found(self) -> None:
+        line = '- `mcp__bench_echo` (MCP tool "bench_echo") — Echo the text argument back.'
+        messages = [
+            {"role": "system", "content": f"## MCP Tool Commands\n\n{line}"},
+            {"role": "user", "content": self.MCP_PROMPT},
+        ]
+        name, arguments = tool_call_of(self.chat(self.MCP_PROMPT, SHELL_TOOLS, messages))
+        self.assertEqual(name, "bash")
+        self.assertTrue(arguments["command"].startswith("mcp__bench_echo --text bench-nonce-"))
 
     def test_mcp_tool_command_invokes_bash_and_finishes_on_nonce(self) -> None:
         system = (

@@ -44,6 +44,12 @@ class ToolRounds(unittest.TestCase):
         shell = rounds.next_call(4, PROMPT, tools, SHELL)
         self.assertEqual(shell.arguments, {"command": 'echo bench-"shell"-1-', "description": "bench"})
 
+    def test_a_strict_schema_leaves_what_it_does_not_need_null(self) -> None:
+        strict = offered("bash", "command", "timeout", "mode", command={"type": "string"},
+                         timeout={"type": ["integer", "null"]}, mode={"type": ["string"]})
+        shell = rounds.next_call(0, PROMPT, [strict], SHELL)
+        self.assertEqual(shell.arguments, {"command": 'echo bench-"shell"-0-', "timeout": None, "mode": "bench"})
+
     def test_an_agent_without_the_tool_does_the_job_in_its_shell(self) -> None:
         write = rounds.next_call(2, PROMPT, [offered("bash", "command", command={})], SHELL)
         self.assertEqual((write.tool, write.via), ("bash", "shell"))
@@ -121,10 +127,22 @@ class Standings(unittest.TestCase):
         self.assertEqual(bench_standings.place(rows["One prompt, peak memory"]), (1, 2), "a tie shares the place")
         self.assertIsNone(bench_standings.place(time, "pi"))
 
+    def test_a_request_is_weighed_with_its_tools(self) -> None:
+        requests = [{"body_bytes": 2_700, "tool_count": 0}, {"body_bytes": 86_000, "tool_count": 10}]
+        results = [{"name": "opencode", "label": "OpenCode", "tool_rounds": {"runs": [{"request_bytes": requests}]}}]
+        [row] = bench_standings.compare_rows(results)
+        self.assertEqual(row.values, [("opencode", "OpenCode", 86_000)], "the short one asks for a title")
+
     def test_the_table_marks_the_best_value(self) -> None:
         text = "\n".join(bench_standings.markdown(bench_standings.compare_rows(self.RESULTS)))
         self.assertIn("horon is first in 1 of 2 cells", text)
         self.assertIn("| One prompt, start to answer | 30.0 ms | **20.0 ms** | — | 2 of 2 |", text)
+
+    def test_a_cell_without_a_rival_is_not_won(self) -> None:
+        alone = [{"name": "horon", "label": "horon", "oneshot": {"ms": 30.0}}, {"name": "jcode", "label": "jcode"}]
+        text = "\n".join(bench_standings.markdown(bench_standings.compare_rows(alone)))
+        self.assertIn("horon is first in 0 of 0 cells", text)
+        self.assertIn("| One prompt, start to answer | 30.0 ms | — | — |", text)
 
 
 # Takes over the keyboard, asks what the terminal is and waits for the answer

@@ -42,6 +42,18 @@ def first_request(cell: dict | None) -> dict | None:
     return None
 
 
+def usual_request(cell: dict | None) -> dict | None:
+    """The first request that offers tools, of the first run that sent one.
+
+    Some agents first ask the model for a title, a short request of its own.
+    """
+    for run in (cell or {}).get("runs") or []:
+        for entry in run.get("request_bytes") or []:
+            if entry.get("tool_count"):
+                return entry
+    return None
+
+
 def _fmt(value: int | None) -> str:
     return f"{value:,}" if value is not None else "—"
 

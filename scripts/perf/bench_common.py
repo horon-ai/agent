@@ -106,6 +106,10 @@ def isolated_home_env(root: str, prefix: str, home_var: str | None = None) -> di
     ``HORON_AGENT_RUNTIME_DIR``.
     """
     env = os.environ.copy()
+    # A process started in another folder keeps these, and an agent that believes
+    # them (OpenCode) works in the benchmark's checkout instead of its own folder.
+    for stale in ("PWD", "OLDPWD"):
+        env.pop(stale, None)
     home = os.path.join(root, "home")
     run = os.path.join(root, "run")
     cache = os.path.join(root, "cache")

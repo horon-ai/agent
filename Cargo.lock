@@ -792,6 +792,7 @@ dependencies = [
  "crossterm_winapi",
  "derive_more",
  "document-features",
+ "futures-core",
  "mio",
  "parking_lot",
  "rustix",
@@ -2526,6 +2527,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
+ "futures-core",
  "horon-agent-build-meta",
  "horon-agent-sdk",
  "horon-agent-tool-types",

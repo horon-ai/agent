@@ -83,6 +83,8 @@ async fn collect_events_until_done(
     events
 }
 
+#[path = "client_session_tests/attachment.rs"]
+mod attachment_tests;
 #[path = "client_session_tests/reload.rs"]
 mod reload_tests;
 #[path = "client_session_tests/resume.rs"]
