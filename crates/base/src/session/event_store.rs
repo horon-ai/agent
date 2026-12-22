@@ -219,18 +219,26 @@ pub(super) fn source_hash(paths: &store::SessionPaths, id: &store::SessionId) ->
 
 /// Digest the whole event log and remember which file it was.
 pub(super) fn read_log(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<LogView>> {
-    let before = super::event_cache::log_stamp(paths, id)?;
-    let mut log = match std::fs::File::open(paths.events_log(id)?) {
+    read_log_to(paths, id, u64::MAX)
+}
+
+/// Digest the first `end` bytes of the event log, which its owner may be extending.
+///
+/// The view matches the file only while the file holds nothing else, so a
+/// session read this way cannot be saved over records it never saw.
+pub(super) fn read_log_to(paths: &store::SessionPaths, id: &store::SessionId, end: u64) -> Result<Option<LogView>> {
+    let before = super::event_cache::log_identity(paths, id)?;
+    let log = match std::fs::File::open(paths.events_log(id)?) {
         Ok(log) => log,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let digest = store::RunningDigest::read(&mut log)?;
+    let digest = store::RunningDigest::read(&mut std::io::Read::take(log, end))?;
     horon_agent_perf_counters::record_hash_bytes_read(digest.bytes());
     horon_agent_perf_counters::record_store_bytes_read(digest.bytes());
     horon_agent_perf_counters::record_full_source_hash(digest.bytes());
-    let stamp = match (before, super::event_cache::log_stamp(paths, id)?) {
-        (Some(before), Some(after)) if before == after => after,
+    let stamp = match (before, super::event_cache::log_identity(paths, id)?) {
+        (Some(before), Some(after)) if before == after && after.1 == digest.bytes() => after.0,
         _ => String::new(),
     };
     Ok(Some(LogView { digest, stamp }))
