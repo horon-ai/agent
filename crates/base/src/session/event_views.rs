@@ -255,7 +255,7 @@ impl Session {
 
     /// Select an existing branch without copying or deleting its messages.
     pub fn select_event_head(&mut self, head: &str) -> Result<()> {
-        if let Some(error) = &self.event_state.blocked {
+        if let Some(error) = self.event_state.blocked.as_deref() {
             anyhow::ensure!(error.code == store::StoreErrorCode::ConflictHeads, error.clone());
         } else if self.has_unsaved_event_changes()? {
             self.save()?;
