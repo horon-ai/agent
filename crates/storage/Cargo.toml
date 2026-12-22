@@ -6,7 +6,6 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-dirs = "6"
 horon-agent-core = { path = "../core" }
 horon-agent-platform = { path = "../platform" }
 rand = "0.9.3"

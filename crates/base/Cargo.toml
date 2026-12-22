@@ -59,7 +59,6 @@ toml_edit = "0.20"
 # File operations
 
 # Utilities
-dirs = "6"               # home directory
 anyhow = "1"
 libc = "0.2"             # Unix system calls (flock)
 horon-agent-time = { path = "../time-types" }

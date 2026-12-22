@@ -95,7 +95,7 @@ pub(crate) fn denial_note(output: &str, exit_code: Option<i32>) -> Option<String
 }
 
 fn from_home(folder: &str) -> PathBuf {
-    match (folder.strip_prefix("~/"), dirs::home_dir()) {
+    match (folder.strip_prefix("~/"), horon_agent_platform::paths::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest),
         _ => PathBuf::from(folder),
     }

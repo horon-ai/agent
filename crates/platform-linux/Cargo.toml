@@ -10,6 +10,7 @@ name = "horon_agent_platform_linux"
 path = "src/lib.rs"
 
 [dependencies]
+dirs = "6"
 horon-agent-platform-api = { path = "../platform-api" }
 libc = "0.2"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }

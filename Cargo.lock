@@ -1680,7 +1680,6 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "clap",
- "dirs",
  "futures",
  "hex",
  "horon-agent-app-core",
@@ -1732,7 +1731,6 @@ dependencies = [
  "async-stream",
  "async-trait",
  "base64 0.22.1",
- "dirs",
  "fancy-regex 0.20.0",
  "flate2",
  "futures",
@@ -1830,7 +1828,6 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
- "dirs",
  "futures",
  "hex",
  "hmac",
@@ -2226,6 +2223,7 @@ dependencies = [
 name = "horon-agent-platform-linux"
 version = "0.1.0"
 dependencies = [
+ "dirs",
  "horon-agent-platform-api",
  "libc",
  "rcgen",
@@ -2240,6 +2238,7 @@ dependencies = [
 name = "horon-agent-platform-macos"
 version = "0.1.0"
 dependencies = [
+ "dirs",
  "horon-agent-platform-api",
  "libc",
  "rcgen",
@@ -2367,7 +2366,6 @@ dependencies = [
 name = "horon-agent-schema-dialect"
 version = "0.1.0"
 dependencies = [
- "dirs",
  "horon-agent-schema-dialect",
  "serde",
  "serde_json",
@@ -2423,7 +2421,6 @@ name = "horon-agent-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "dirs",
  "horon-agent-core",
  "horon-agent-platform",
  "rand 0.9.3",

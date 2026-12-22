@@ -232,12 +232,17 @@ impl PlatformAdapter for Adapter {
         resources::host_resources(disk_path)
     }
 
+    fn home_dir() -> Option<PathBuf> {
+        dirs::home_dir()
+    }
+
     fn user_config_home() -> Option<PathBuf> {
-        // The XDG base-directory convention: `$XDG_CONFIG_HOME`, or `~/.config`
-        // when it is unset.
+        // The XDG base-directory convention: `$XDG_CONFIG_HOME`, which counts
+        // only when it is absolute, or `~/.config`.
         std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .filter(|folder| folder.is_absolute())
+            .or_else(|| Self::home_dir().map(|home| home.join(".config")))
     }
 
     fn managed_config_dir() -> PathBuf {

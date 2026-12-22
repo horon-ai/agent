@@ -115,7 +115,6 @@ clap = { version = "4", features = ["derive"] }
 # File operations
 
 # Utilities
-dirs = "6"               # home directory
 anyhow = "1"
 horon-agent-time = { path = "crates/time-types" }
 

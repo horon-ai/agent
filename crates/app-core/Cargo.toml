@@ -64,7 +64,6 @@ ignore = "0.4"
 similar = "2"            # diffing for edits
 
 # Utilities
-dirs = "6"               # home directory
 anyhow = "1"
 libc = "0.2"             # Unix system calls (flock)
 horon-agent-time = { path = "../time-types" }

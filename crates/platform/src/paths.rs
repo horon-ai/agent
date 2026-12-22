@@ -18,13 +18,18 @@ pub fn user_runtime_dir() -> Option<PathBuf> {
     Current::user_runtime_dir()
 }
 
+/// The user's home directory.
+pub fn home_dir() -> Option<PathBuf> {
+    Current::home_dir()
+}
+
 /// The per-user configuration directory for `app`.
 ///
 /// macOS keeps application support outside the dotfile namespace, Windows
 /// keeps roaming data in `%APPDATA%`, and the other Unix systems follow the XDG
-/// base-directory convention. A platform whose environment names no home
-/// directory returns `None` rather than a path relative to the working
-/// directory, which would put a config file somewhere surprising.
+/// base-directory convention. Without a home directory it is `None` rather than
+/// a path relative to the working directory, which would put a config file
+/// somewhere surprising.
 pub fn user_config_dir(app: &str) -> Option<PathBuf> {
     Current::user_config_home().map(|home| home.join(app))
 }

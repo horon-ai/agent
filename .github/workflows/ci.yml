@@ -102,7 +102,7 @@ jobs:
           fetch-depth: 0
 
       - name: Classifier contract test
-        run: python3 -m unittest -v scripts/ci/test_classify_changes.py scripts/ci/test_workspace_impact.py scripts/ci/test_rerun_unassigned.py
+        run: python3 -m unittest -v scripts/ci/test_classify_changes.py scripts/ci/test_workspace_impact.py scripts/ci/test_rerun_unassigned.py scripts/ci/test_check_windows_imports.py
 
       - name: Classify changed paths
         id: classify
@@ -2777,6 +2777,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw 'Windows release build failed'
           }
+
+      - name: The agent links no library of the desktop
+        shell: bash
+        # One call of a dependency into `shell32.dll` loads a dozen of them each
+        # time the agent starts.
+        run: python -I scripts/ci/check_windows_imports.py target/x86_64-pc-windows-msvc/release/horon-agent.exe
 
       - name: Build horon-tui binary
         shell: pwsh
