@@ -203,6 +203,10 @@ codegen-units = 16
 incremental = false
 strip = "symbols"
 
+# There is no `[profile.test]`: `test` inherits all of this, the package
+# overrides below included. A setting written there again, even with the same
+# value, makes cargo treat the two as different builds, and `cargo test` after
+# `cargo build` then compiles every dependency a second time.
 [profile.dev]
 debug = 0
 incremental = true
@@ -215,14 +219,10 @@ opt-level = 0
 opt-level = 3
 [profile.selfdev.package.unicode-segmentation]
 opt-level = 3
-[profile.test.package.unicode-segmentation]
-opt-level = 3
 
 [profile.dev.package.compact_str]
 opt-level = 3
 [profile.selfdev.package.compact_str]
-opt-level = 3
-[profile.test.package.compact_str]
 opt-level = 3
 
 # Keep the raster image pipeline optimized in dev/selfdev/test builds.
@@ -236,42 +236,30 @@ opt-level = 3
 opt-level = 3
 [profile.selfdev.package.image]
 opt-level = 3
-[profile.test.package.image]
-opt-level = 3
 
 [profile.dev.package.png]
 opt-level = 3
 [profile.selfdev.package.png]
-opt-level = 3
-[profile.test.package.png]
 opt-level = 3
 
 [profile.dev.package.zune-jpeg]
 opt-level = 3
 [profile.selfdev.package.zune-jpeg]
 opt-level = 3
-[profile.test.package.zune-jpeg]
-opt-level = 3
 
 [profile.dev.package.fdeflate]
 opt-level = 3
 [profile.selfdev.package.fdeflate]
-opt-level = 3
-[profile.test.package.fdeflate]
 opt-level = 3
 
 [profile.dev.package.miniz_oxide]
 opt-level = 3
 [profile.selfdev.package.miniz_oxide]
 opt-level = 3
-[profile.test.package.miniz_oxide]
-opt-level = 3
 
 [profile.dev.package.base64]
 opt-level = 3
 [profile.selfdev.package.base64]
-opt-level = 3
-[profile.test.package.base64]
 opt-level = 3
 
 # session_search scans multi-megabyte session files with memchr-based
@@ -279,8 +267,6 @@ opt-level = 3
 [profile.dev.package.memchr]
 opt-level = 3
 [profile.selfdev.package.memchr]
-opt-level = 3
-[profile.test.package.memchr]
 opt-level = 3
 
 # The embedding stack (tract ONNX inference + HF tokenizer) runs the MiniLM
@@ -294,61 +280,38 @@ opt-level = 3
 opt-level = 3
 [profile.selfdev.package.tract-core]
 opt-level = 3
-[profile.test.package.tract-core]
-opt-level = 3
 [profile.dev.package.tract-linalg]
 opt-level = 3
 [profile.selfdev.package.tract-linalg]
-opt-level = 3
-[profile.test.package.tract-linalg]
 opt-level = 3
 [profile.dev.package.tract-data]
 opt-level = 3
 [profile.selfdev.package.tract-data]
 opt-level = 3
-[profile.test.package.tract-data]
-opt-level = 3
 [profile.dev.package.tract-hir]
 opt-level = 3
 [profile.selfdev.package.tract-hir]
-opt-level = 3
-[profile.test.package.tract-hir]
 opt-level = 3
 [profile.dev.package.tract-onnx]
 opt-level = 3
 [profile.selfdev.package.tract-onnx]
 opt-level = 3
-[profile.test.package.tract-onnx]
-opt-level = 3
 [profile.dev.package.tract-onnx-opl]
 opt-level = 3
 [profile.selfdev.package.tract-onnx-opl]
-opt-level = 3
-[profile.test.package.tract-onnx-opl]
 opt-level = 3
 [profile.dev.package.tract-nnef]
 opt-level = 3
 [profile.selfdev.package.tract-nnef]
 opt-level = 3
-[profile.test.package.tract-nnef]
-opt-level = 3
 [profile.dev.package.ndarray]
 opt-level = 3
 [profile.selfdev.package.ndarray]
-opt-level = 3
-[profile.test.package.ndarray]
 opt-level = 3
 [profile.dev.package.tokenizers]
 opt-level = 3
 [profile.selfdev.package.tokenizers]
 opt-level = 3
-[profile.test.package.tokenizers]
-opt-level = 3
-
-[profile.test]
-debug = 0
-incremental = true
-codegen-units = 256
 
 [dev-dependencies]
 async-stream = "0.3"

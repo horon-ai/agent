@@ -543,10 +543,12 @@ workflow (two-dot diff).
   cover the same files.
 - **Rust caches are saved only on `main`.** `main` is the default branch, so
   every branch and pull request restores its entries, while `main` cannot
-  restore `dev` entries and two copies overflow the 10 GB cache quota. CI,
-  structural-perf, package and soak caches save on a first-attempt `main` run;
-  benchmark, loading A/B and Windows smoke caches save only when the run's ref
-  is `main`. `tests/test_ci_workflow_guards.py` pins each `save-if`.
+  restore `dev` entries and two copies overflow the 10 GB cache quota. Every
+  Rust cache saves on a first attempt whose ref is `main`, or never;
+  `tests/test_ci_workflow_guards.py` checks each `save-if`. After entries were
+  evicted, `gh workflow run ci.yml --ref main` refills them without a release.
+  Release builds (nothing can restore what a tag saved) and the weekly soak and
+  FreeBSD runs use no cache.
 - `CI Required` and `Structural performance required` always finish and fail
   only when a gate failed or was cancelled; use them as the required checks so
   a skipped gate never leaves a check pending.

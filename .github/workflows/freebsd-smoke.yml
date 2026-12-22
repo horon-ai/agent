@@ -107,6 +107,9 @@ jobs:
           release: "15.1"
           envs: OFFICIAL_TAG GITHUB_REPOSITORY
           usesh: true
+          # The guest image is 1 GB, a tenth of the repository's cache quota,
+          # and this job runs once a week.
+          disable-cache: "true"
           # Give the build VM enough room: aws-lc-sys + tract pull in heavy C/Rust.
           mem: 6144
           cpu: 4
