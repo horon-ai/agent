@@ -51,6 +51,7 @@ pub use horon_agent_tool_types::a2ui::{
 };
 pub mod network_retry;
 pub mod notifications;
+pub mod otel;
 pub mod overnight;
 pub mod perf;
 pub mod persona_session;

@@ -289,7 +289,7 @@ impl Agent {
     /// Fire the `turn_end` observer hook with turn outcome metadata.
     /// No-op (without building the payload) when the hook is not configured.
     fn fire_turn_end_hook(&self, result: &Result<()>, started_at: Instant, start_message_index: usize) {
-        crate::extensions::observer::turn_ended(&self.session.id, result.is_ok(), started_at.elapsed());
+        self.observe_turn_end(result.is_ok(), started_at.elapsed());
         if !crate::hooks::hook_configured("turn_end") {
             return;
         }

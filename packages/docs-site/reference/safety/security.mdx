@@ -184,9 +184,9 @@ The bundle is written to a local directory with `std::fs::write` only, and the p
 
 ### Turning it on and off
 
-`[features] crash_bundles` defaults to `true` (`crates/config-types/src/feature.rs:94`). Setting it to `false` means the panic hook writes no bundle and tool dispatches are not recorded either. The hook still writes the redacted `PANIC` line to the log and the error log, because that line belongs to the log, not to the bundle (`crash.rs:112` `panic_report`).
+`[features] crash_bundles` defaults to `true` (`crates/config-types/src/feature.rs:99`). Setting it to `false` means the panic hook writes no bundle and tool dispatches are not recorded either. The hook still writes the redacted `PANIC` line to the log and the error log, because that line belongs to the log, not to the bundle (`crash.rs:112` `panic_report`).
 
-The hook is installed once at startup (`src/cli/startup.rs:153`). Later calls only update the enabled flag (`crash.rs:91` `install_panic_hook`). So re-reading configuration and turning the feature on or off still leaves the already installed hook following that flag.
+The hook is installed once at startup (`src/cli/startup.rs:174`). Later calls only update the enabled flag (`crash.rs:91` `install_panic_hook`). So re-reading configuration and turning the feature on or off still leaves the already installed hook following that flag.
 
 ### Limits
 
@@ -217,7 +217,16 @@ Every error line an agent-binary process (`serve`, `run`, `repl`, `acp`, `rpc`, 
 - The `errors/` directory and the day's file are created owner-only at the first error line of that day, never at startup, so a process that logs no error creates nothing (`error_log.rs:92` `file_for`). The file name uses the local date of each line, so a daemon that runs past midnight starts the next day's file.
 - When a process starts, error files older than 7 days are removed together with the main log files (`crates/logging/src/lib.rs:794` `cleanup_old_logs_in`). A daemon that runs for weeks prunes again only at its next start.
 - If the error file cannot be opened, one note per day goes to stderr and the main log is written as before.
-- A panic before the crash hook is installed (`src/cli/startup.rs:153`) leaves no line.
+- A panic before the crash hook is installed (`src/cli/startup.rs:174`) leaves no line.
+
+## OpenTelemetry traces
+
+`[features] otel` (default `false`, `HORON_AGENT_OTEL` per process) is the one setting that makes the agent report on itself, and only to the collector the operator names (`crates/app-core/src/otel.rs`).
+
+- **What a trace holds.** One turn is one trace. `invoke_agent horon` covers the turn, `chat <model>` each model call and `execute_tool <name>` each tool call, with the attribute names of the OpenTelemetry conventions for generative AI. A child agent's turn hangs under its parent's while that one runs. `toolbox` has no span of its own; the tool it calls has.
+- **What it never holds.** Prompts, answers, tool inputs and results, and error texts. A failure is a kind in `error.type`: `turn_failed`, `tool_error`, `provider_error`, `context_overflow` or `cancelled`. Model, tool and MCP server names do leave the machine.
+- **Where it goes.** `OTEL_EXPORTER_OTLP_ENDPOINT` and the other standard variables, over HTTP with JSON bodies (`crates/app-core/src/otel/export.rs`). Redirects are not followed, because they would carry the headers to another host. A collector on this machine is reached without the system proxy.
+- **What it costs.** With the setting off, one check per event. With it on, a span goes into a queue of 2048 and one task sends batches of up to 512, at the latest after 5 seconds. A full queue drops spans; a turn never waits. `408`, `429`, `502`, `503`, `504` and a failed connection are tried four more times, any other refusal drops the batch. A process that ends gives its last spans 3 seconds.
 
 ## API exposure and credentials
 
