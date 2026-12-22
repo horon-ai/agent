@@ -2,15 +2,26 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use super::{Args, output, resolve_resume_arg};
+use super::{Args, Command, output, resolve_resume_arg};
 use crate::session::event_store_api as store;
 
 pub(super) fn resolve(args: &mut Args) -> Result<()> {
+    // `run` loads the session itself, appends to it and ends. Every other
+    // command hands the id to a server.
+    let resumes_here = matches!(args.command, Some(Command::Run { .. }));
+    find(args, resumes_here)?;
+    if resumes_here && let Some(id) = args.resume.as_deref() {
+        store::resume_once::name(&store::SessionId::parse(id)?);
+    }
+    Ok(())
+}
+
+fn find(args: &mut Args, resumes_here: bool) -> Result<()> {
     if args.continue_latest {
         let cwd = std::env::current_dir()?.canonicalize()?;
         let home = crate::storage::horon_agent_dir()?;
         let home = if home.try_exists()? { home.canonicalize()? } else { home };
-        let session_id = latest_workspace_session(&home, &cwd)?;
+        let session_id = latest_workspace_session(&home, &cwd, resumes_here)?;
         output::stderr_info(format!("Continuing session {session_id}"));
         args.resume = Some(session_id);
         return Ok(());
@@ -26,14 +37,19 @@ pub(super) fn resolve(args: &mut Args) -> Result<()> {
     resolve_resume_arg(args)
 }
 
-pub(super) fn latest_workspace_session(home: &Path, cwd: &Path) -> Result<String> {
+pub(super) fn latest_workspace_session(home: &Path, cwd: &Path, resumes_here: bool) -> Result<String> {
     let paths = store::SessionPaths::new(home.join("sessions"));
     let no_session = || anyhow::anyhow!("No eligible saved session in workspace {}", cwd.display());
     if !paths.root().try_exists()? {
         return Err(no_session());
     }
     let probe = store::ReadProbe::default();
-    let rows = match store::catalog::list(&paths, probe.clone()) {
+    let list = if resumes_here {
+        store::catalog::list_to_resume
+    } else {
+        store::catalog::list
+    };
+    let rows = match list(&paths, probe.clone()) {
         Ok(rows) => rows,
         Err(error) if error.code == store::StoreErrorCode::Busy => {
             let mut rows = Vec::new();

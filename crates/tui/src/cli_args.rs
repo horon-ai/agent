@@ -2,6 +2,9 @@
 
 use horon_agent_tool_types::{LanguageSetting, TimezoneSetting};
 
+use horon_agent_sdk::RuntimeCommand;
+
+use crate::sdk_bridge::Command;
 use crate::{gallery, settings};
 
 /// Parsed command line.
@@ -51,6 +54,34 @@ pub struct Args {
 }
 
 impl Args {
+    /// What the launch flags ask of the session, in the order they apply.
+    ///
+    /// The extra roots go before the goal, so its first turn already sees them.
+    pub(crate) fn startup_commands(&self) -> Vec<Command> {
+        let ask = |command, arguments| Command::Runtime { command, arguments };
+        let roots = self.add_dirs.iter().map(|directory| {
+            ask(
+                RuntimeCommand::Dirs,
+                vec!["add".to_string(), directory.display().to_string()],
+            )
+        });
+        let goal = self
+            .goal
+            .clone()
+            .zip(self.goal_budget)
+            .map(|(title, budget)| ask(RuntimeCommand::Goal, vec![budget.to_string(), title]));
+        let plan = self.plan.then(|| ask(RuntimeCommand::Plan, vec!["on".to_string()]));
+        let language = self.language.map(|language| {
+            let arguments = vec!["session".to_string(), language.as_str().to_string()];
+            ask(RuntimeCommand::Language, arguments)
+        });
+        let timezone = self.timezone.map(|timezone| {
+            let arguments = vec!["session".to_string(), timezone.as_str().to_string()];
+            ask(RuntimeCommand::Timezone, arguments)
+        });
+        roots.chain(goal).chain(plan).chain(language).chain(timezone).collect()
+    }
+
     /// Parse the arguments after the program name.
     pub fn parse<I>(args: I) -> Result<Self, String>
     where

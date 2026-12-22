@@ -31,6 +31,7 @@ use self::copy::CopyRequest;
 pub use self::action::Action;
 pub(crate) use self::blocks::skills_apply;
 use self::forks::ForkOrigin;
+pub(crate) use self::opening::Opening;
 pub(crate) use self::settings::PreviewChange;
 
 mod action;
@@ -46,6 +47,7 @@ mod jobs;
 mod keys;
 mod language;
 mod notes;
+mod opening;
 mod package;
 mod picker;
 mod pins;
@@ -265,6 +267,7 @@ pub struct App {
     /// Requests an event or an answer produced, sent on the loop's next pass
     /// in the order they were made.
     pub(crate) outbox: VecDeque<Action>,
+    first_connection: opening::FirstConnection,
     /// Latest session status string, e.g. `idle` or `generating`.
     pub session_status: Option<String>,
     /// Session the client is attached to, from the last event that named it.
@@ -516,6 +519,7 @@ impl App {
             steer_serial: 0,
             turn_end: None,
             outbox: VecDeque::new(),
+            first_connection: opening::FirstConnection::default(),
             session_status: None,
             session_id: None,
             session_title: None,

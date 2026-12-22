@@ -244,12 +244,8 @@ pub(crate) fn read_record_with_log(
         scratch.reserve(expected - scratch.capacity());
     }
     (&mut *file).take(location.length).read_to_end(scratch)?;
-    let event = decode_record_line(scratch)?;
-    if event.session_id != *id
-        || event.event_id != location.id
-        || event.content_hash != location.hash
-        || encode_record_line(&event)? != *scratch
-    {
+    let (event, canonical) = crate::schema::decode_original_line(scratch)?;
+    if !canonical || event.session_id != *id || event.event_id != location.id || event.content_hash != location.hash {
         return Err(crate::recovery::corrupt("indexed original mismatch"));
     }
     if let Some(reference) = &event.payload_ref {

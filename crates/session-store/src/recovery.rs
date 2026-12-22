@@ -87,11 +87,11 @@ fn validate_line(line: &[u8], id: &SessionId, known: &BTreeMap<EventId, String>)
     if line.len() > MAX_RECORD_BYTES {
         return Err(corrupt("oversized record"));
     }
-    let event = decode_record_line(line)?;
+    let (event, canonical) = crate::schema::decode_original_line(line)?;
     if event.session_id != *id {
         return Err(corrupt("record belongs to another session"));
     }
-    if encode_record_line(&event)? != line {
+    if !canonical {
         return Err(corrupt("record is not canonical"));
     }
     if known.contains_key(&event.event_id) {

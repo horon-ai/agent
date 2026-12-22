@@ -145,13 +145,18 @@ pub struct AttachedSession {
     pub title: Option<String>,
 }
 
-/// The handles one connected UI keeps.
+/// The queues between the client and its bridge thread.
 pub struct Runtime {
-    pub session_id: String,
     /// Queue to the bridge thread.
     pub commands: Waking<Command>,
     /// Queue from the bridge thread.
     pub events: Receiver<Incoming>,
+}
+
+/// What the first connection reached.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connection {
+    pub session_id: String,
     /// One-line description of what the client is attached to.
     pub description: String,
     /// The directory the session was opened in, as the daemon reports it.
@@ -180,11 +185,49 @@ pub struct Runtime {
     pub scope: String,
 }
 
-/// Connect, attach to or create a session, and start the bridge thread.
+/// Start the bridge thread, which connects and then attaches to or creates a
+/// session.
+///
+/// Returns at once, so the client draws while the harness is still starting.
+/// The first event is [`Incoming::Connected`] or [`Incoming::ConnectFailed`],
+/// and commands queued before it run after it.
 ///
 /// `attach` is a session id to resume instead of creating a new session.
 /// `working_dir` only applies when a session is created; attaching to an
 /// existing session keeps the directory it already has.
+pub fn connect(
+    options: ConnectOptions,
+    attach: Option<String>,
+    working_dir: Option<String>,
+) -> std::io::Result<Runtime> {
+    let (command_tx, command_rx) = mpsc::channel();
+    let (event_tx, event_rx) = mpsc::channel();
+    let events = Waking::new(event_tx, thread::current());
+    let worker = thread::Builder::new()
+        .name("horon-tui-bridge".to_string())
+        .spawn(
+            move || match open(options, attach.as_deref(), working_dir.as_deref(), &events) {
+                Ok(opened) => run_worker(opened, command_rx, events),
+                // A client that already left needs no reason.
+                Err(message) => drop(events.send(Incoming::ConnectFailed(message))),
+            },
+        )?;
+    Ok(Runtime {
+        commands: Waking::new(command_tx, worker.thread().clone()),
+        events: event_rx,
+    })
+}
+
+/// The connection and session the bridge thread starts with.
+struct Opened {
+    client: HoronAgentClient,
+    stream: EventStream,
+    session: SessionInfo,
+    socket: String,
+    dial: sessions::Dial,
+}
+
+/// Make the first connection and tell the client about it.
 ///
 /// The error is a sentence a user can act on, not a protocol code: it is drawn
 /// in the failure banner exactly as it arrives.
@@ -193,7 +236,12 @@ pub struct Runtime {
 /// connection fails need different fixes: a daemon that is not running, a
 /// client and daemon built against different protocol versions, and a session
 /// id the daemon does not have.
-pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Option<&str>) -> Result<Runtime, String> {
+fn open(
+    options: ConnectOptions,
+    attach: Option<&str>,
+    working_dir: Option<&str>,
+    events: &Waking<Incoming>,
+) -> Result<Opened, String> {
     let socket = options
         .socket_path
         .clone()
@@ -203,7 +251,6 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
     // create. It also records whether the endpoint is this user's own daemon
     // (see `Dial::local`).
     let dial = sessions::Dial::of(&options);
-    let local = dial.local;
     let client = HoronAgentClient::connect(options).map_err(|error| sessions::explain_connect(&error, &socket))?;
     // Subscribed before the request, because the identity event (provider,
     // model, reasoning effort) is published while the request is in flight: the
@@ -215,38 +262,30 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
     // every event of the session it just attached to. The worker applies the
     // filter that matters, against the id the answer names.
     let stream = client.events(None);
-    let where_ = socket.display().to_string();
-    let (session, initial_attached) = sessions::open_initial(&client, attach, working_dir, &where_)?;
-    let session_id = session.session_id.clone();
-    let workspace = session.working_dir.clone();
-    let (command_tx, command_rx) = mpsc::channel();
-    let (event_tx, event_rx) = mpsc::channel();
-    let description = format!("{} · {}", socket.display(), session_id);
-    if let Some((attached, attached_dir)) = initial_attached {
-        event_tx
-            .send(Incoming::Attached {
-                session: Box::new(attached),
-                working_dir: attached_dir,
-            })
-            .map_err(|error| format!("could not queue initial session history: {error}"))?;
+    let socket = socket.display().to_string();
+    let (session, initial_attached) = sessions::open_initial(&client, attach, working_dir, &socket)?;
+    let connected = Incoming::Connected(Box::new(Connection {
+        session_id: session.session_id.clone(),
+        description: format!("{socket} · {}", session.session_id),
+        workspace: session.working_dir.clone(),
+        local: dial.local,
+        scope: socket.clone(),
+    }));
+    let history = initial_attached.map(|(attached, working_dir)| Incoming::Attached {
+        session: Box::new(attached),
+        working_dir,
+    });
+    for incoming in std::iter::once(connected).chain(history) {
+        events
+            .send(incoming)
+            .map_err(|_| "the client left while it was connecting".to_string())?;
     }
-    let worker_client = client.clone();
-    let events = Waking::new(event_tx, thread::current());
-    let worker = thread::Builder::new()
-        .name("horon-tui-bridge".to_string())
-        .spawn({
-            let followed = (session_id, workspace.clone());
-            move || run_worker(worker_client, stream, followed, where_, dial, command_rx, events)
-        })
-        .map_err(|error| format!("could not start the harness bridge thread: {error}"))?;
-    Ok(Runtime {
-        session_id: session.session_id,
-        commands: Waking::new(command_tx, worker.thread().clone()),
-        events: event_rx,
-        description,
-        workspace,
-        local,
-        scope: socket.display().to_string(),
+    Ok(Opened {
+        client,
+        stream,
+        session,
+        socket,
+        dial,
     })
 }
 
@@ -260,18 +299,17 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
 /// holds, while a new session opens a second connection, creates its session
 /// there and leaves the first — a connection gets one session, from its first
 /// create.
-fn run_worker(
-    mut client: HoronAgentClient,
-    mut stream: EventStream,
-    followed: (String, Option<String>),
-    socket: String,
-    dial: sessions::Dial,
-    commands: Receiver<Command>,
-    events: Waking<Incoming>,
-) {
+fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incoming>) {
+    let Opened {
+        mut client,
+        mut stream,
+        session,
+        socket,
+        dial,
+    } = opened;
     // The directory travels with the session so a reconnect that finds it gone
     // can open the replacement where the user was working.
-    let (mut session_id, mut working_dir) = followed;
+    let (mut session_id, mut working_dir) = (session.session_id, session.working_dir);
     // One answer before the first keystroke, so the first frame already names
     // the model and the effort instead of waiting for a message to learn them.
     // A failure is one notice and nothing else: the identity event that follows

@@ -172,6 +172,66 @@ fn all_known_kinds_roundtrip_through_the_canonical_line() {
 }
 
 #[test]
+fn the_stored_line_is_the_records_json_with_every_key_sorted() {
+    // The keys arrive out of order at both levels, and the numbers are ones a
+    // careless encoder changes.
+    let payload = json!({
+        "reason": "r",
+        "list": [{"b": 2, "a": "é\"\n"}, 1.0, -0.0, null],
+        "big": u64::MAX,
+        "archived": true,
+    });
+    let sealed = draft(KnownEventKind::ArchiveChanged, payload).seal().expect("seal");
+    let line = encode_record_line(sealed.envelope()).expect("encode");
+    let expected = concat!(
+        r#"{"content_hash":"0d4ae8f38552acfbc8f220b7e39e4dc2aa6338975d326af6d22ba8cd780994aa","#,
+        r#""event_id":"00000000-0000-4000-8000-000000000001","kind":"archive_changed","#,
+        r#""origin_id":"11111111-1111-4111-8111-111111111111","#,
+        r#""parent_event_id":"00000000-0000-4000-8000-000000000000","#,
+        r#""payload":{"archived":true,"big":18446744073709551615,"#,
+        r#""list":[{"a":"é\"\n","b":2},1.0,-0.0,null],"reason":"r"},"#,
+        r#""schema_version":1,"session_id":"sess-1","timestamp":"2023-11-14T22:13:20.000000000Z"}"#,
+        "\n",
+    );
+    assert_eq!(String::from_utf8(line).expect("text"), expected);
+}
+
+#[test]
+fn a_record_spelled_another_way_is_damage() {
+    let paths = SessionPaths::new(scratch("spelling"));
+    let created = draft(
+        KnownEventKind::SessionCreated,
+        payload_for(KnownEventKind::SessionCreated),
+    )
+    .seal()
+    .expect("seal");
+    let mut writer = BlockingWriter::open(paths.clone(), session()).expect("writer");
+    writer.append(&created).expect("append");
+    drop(writer);
+    let next = EventDraft {
+        event_id: eid(2),
+        parent_event_id: Some(eid(1)),
+        ..draft(KnownEventKind::ArchiveChanged, json!({"archived": true}))
+    }
+    .seal()
+    .expect("seal");
+    let line = String::from_utf8(encode_record_line(next.envelope()).expect("encode")).expect("text");
+    // The same JSON value, so its hash still holds, with one space more.
+    let spaced = line.replacen("\"kind\":", "\"kind\": ", 1);
+    let log = paths.events_log(&session()).expect("log path");
+    let mut original = fs::read(&log).expect("read the log");
+    original.extend_from_slice(spaced.as_bytes());
+    fs::write(&log, original).expect("write the log");
+
+    let report = full_scan(&paths, &session()).expect("scan");
+    let damage = report.damage.as_ref().expect("the spelling is refused");
+    assert_eq!(damage.code, StoreErrorCode::CorruptLog);
+    assert_eq!(report.events.len(), 1, "the record before it is kept");
+    let refused = EventGraph::from_scan(&session(), &report, |_| unreachable!("no blobs")).expect_err("damage");
+    assert_eq!(refused.code, StoreErrorCode::CorruptLog);
+}
+
+#[test]
 fn an_oversized_record_is_externalized_to_a_blob_and_hydrates_back() {
     let big = "x".repeat(MAX_RECORD_BYTES + 1024);
     let payload = json!({"archived": false, "tool_result": big, "tool_use_id": "t-1"});
@@ -192,9 +252,8 @@ fn an_oversized_record_is_externalized_to_a_blob_and_hydrates_back() {
     assert!(stored_line.len() <= MAX_RECORD_BYTES);
 
     let hydrated = envelope.hydrate_from_blob(&blob).expect("hydrate");
-    assert_eq!(hydrated.payload, canonicalize_value(&payload));
+    assert_eq!(hydrated.payload, payload);
     assert_eq!(hydrated.content_hash, envelope.content_hash);
-    assert_eq!(hydrated.canonical_json, envelope.canonical_json().expect("canonical"));
     assert_eq!(encode_record_line(&envelope).expect("re-encode"), stored_line);
     assert_eq!(
         decode_record_line(&stored_line).expect("decode"),
@@ -203,7 +262,7 @@ fn an_oversized_record_is_externalized_to_a_blob_and_hydrates_back() {
     );
 
     let mut inline = envelope.clone();
-    inline.payload = Some(canonicalize_value(&payload));
+    inline.payload = Some(payload);
     inline.payload_ref = None;
     inline.content_hash = inline.content_hash_of().expect("hash");
     let err = encode_record_line(&inline).expect_err("an oversized inline record is refused");

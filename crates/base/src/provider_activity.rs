@@ -78,8 +78,21 @@ fn load_store() -> ProviderActivityStore {
     crate::storage::read_json(&ledger_path()).unwrap_or_default()
 }
 
+/// Persist the ledger.
+///
+/// Spend is added up nowhere else, so a ledger that holds some reaches the disk
+/// before this returns. A last-used time does not have to: the next use writes
+/// it again, and every run pays for this write.
 fn save_store(store: &ProviderActivityStore) {
-    let _ = crate::storage::write_json_secret(&ledger_path(), store);
+    let holds_spend = store.entries.values().any(|entry| entry.spend.is_some());
+    let saved = if holds_spend {
+        crate::storage::write_json_secret(&ledger_path(), store)
+    } else {
+        crate::storage::write_json_secret_fast(&ledger_path(), store)
+    };
+    if let Err(error) = saved {
+        crate::logging::warn(&format!("Could not record provider activity: {error}"));
+    }
 }
 
 fn now_unix_secs() -> u64 {

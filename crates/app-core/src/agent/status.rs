@@ -11,13 +11,10 @@ impl Agent {
     }
 
     pub fn message_count(&self) -> usize {
-        self.session
-            .history_messages()
-            .map(|history| history.len())
-            .unwrap_or_else(|error| {
-                logging::warn(&format!("Cannot count session history: {error}"));
-                self.session.active_history_offset() + self.session.active_context().len()
-            })
+        self.session.history_message_count().unwrap_or_else(|error| {
+            logging::warn(&format!("Cannot count session history: {error}"));
+            self.session.active_history_offset() + self.session.active_context().len()
+        })
     }
 
     /// Number of model-visible conversation messages (excludes the immutable

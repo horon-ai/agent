@@ -114,7 +114,7 @@ use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 use ratatui::Terminal;
 use ratatui::backend::{Backend, CrosstermBackend};
 
-use crate::app::App;
+use crate::app::{App, Opening};
 use crate::progress::Channels;
 use crate::sdk_bridge::{Command, Runtime};
 use crate::terminal::show_failure;
@@ -204,83 +204,32 @@ where
             return 1;
         }
     }
+    let startup = args.startup_commands();
     let working_dir = args.cwd.as_ref().map(|dir| dir.display().to_string());
     let launch_dir = path_completion::launch_directory(args.cwd);
-    match sdk_bridge::connect(
-        connect_options(args.socket),
-        args.session.as_deref(),
-        working_dir.as_deref(),
-    ) {
-        Ok(runtime) => {
-            // The session's extra roots are sent before the goal so a goal's
-            // first turn already sees them in its session context.
-            for directory in &args.add_dirs {
-                if let Err(error) = runtime.commands.send(Command::Runtime {
-                    command: horon_agent_sdk::RuntimeCommand::Dirs,
-                    arguments: vec!["add".to_string(), directory.display().to_string()],
-                }) {
-                    show_failure(&format!(
-                        "could not add workspace directory {}: {error}",
-                        directory.display()
-                    ));
-                    return 1;
-                }
-            }
-            if let Some((title, budget)) = args.goal.zip(args.goal_budget)
-                && let Err(error) = runtime.commands.send(Command::Runtime {
-                    command: horon_agent_sdk::RuntimeCommand::Goal,
-                    arguments: vec![budget.to_string(), title],
-                })
-            {
-                show_failure(&format!("could not queue the startup goal: {error}"));
-                return 1;
-            }
-            if args.plan
-                && let Err(error) = runtime.commands.send(Command::Runtime {
-                    command: horon_agent_sdk::RuntimeCommand::Plan,
-                    arguments: vec!["on".into()],
-                })
-            {
-                show_failure(&format!("could not queue plan mode: {error}"));
-                return 1;
-            }
-            if let Some(language) = args.language
-                && let Err(error) = runtime.commands.send(Command::Runtime {
-                    command: horon_agent_sdk::RuntimeCommand::Language,
-                    arguments: vec!["session".into(), language.as_str().to_string()],
-                })
-            {
-                show_failure(&format!("could not queue language override: {error}"));
-                return 1;
-            }
-            if let Some(tz) = args.timezone
-                && let Err(error) = runtime.commands.send(Command::Runtime {
-                    command: horon_agent_sdk::RuntimeCommand::Timezone,
-                    arguments: vec!["session".into(), tz.as_str().into()],
-                })
-            {
-                show_failure(&format!("could not apply launch timezone: {error}"));
-                return 1;
-            }
-            run_interactive(
-                runtime,
-                &mut reloader,
-                &mut keys,
-                launch_dir,
-                Launch {
-                    hide_thinking: args.hide_thinking,
-                    pick_session: args.resume,
-                },
-            )
+    let runtime = match sdk_bridge::connect(connect_options(args.socket), args.session, working_dir) {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            show_failure(&format!("could not start the harness bridge thread: {error}"));
+            return 1;
         }
-        Err(message) => {
-            // A failed connection is an ordinary state, not a crash: draw the
-            // banner if a terminal is available, always leave the sentence on
-            // stderr, and exit non-zero so a script can see the failure.
-            show_failure(&message);
-            1
+    };
+    for command in startup {
+        if runtime.commands.send(command).is_err() {
+            // The bridge ended already, and its last event says why.
+            break;
         }
     }
+    run_interactive(
+        runtime,
+        &mut reloader,
+        &mut keys,
+        launch_dir,
+        Launch {
+            hide_thinking: args.hide_thinking,
+            pick_session: args.resume,
+        },
+    )
 }
 
 /// What a launch flag asks the first screen to do.
@@ -293,8 +242,8 @@ struct Launch {
 
 /// Drive the real terminal until the user leaves.
 ///
-/// `launch_dir` is the directory the session was asked for, used only when the
-/// daemon's answer names none, so `--cwd` and the session keep one workspace.
+/// `launch_dir` is the directory the session was asked for. It is on screen until
+/// the daemon's answer names one, so `--cwd` and the session keep one workspace.
 fn run_interactive(
     runtime: Runtime,
     reloader: &mut settings::Reloader,
@@ -303,22 +252,13 @@ fn run_interactive(
     launch: Launch,
 ) -> i32 {
     let mut themes = ThemeLoader::new();
-    let workspace = runtime.workspace.clone();
-    // The endpoint names the list of pins this client reads and writes: two
-    // daemons can issue the same session id, so the file keeps them apart.
-    let pin_scope = runtime.scope.clone();
-    // Read before the events travel with the app: the flag decides whether a
-    // keystroke may read this machine's disk for the session.
-    let local = runtime.local;
-    let mut app = App::new(runtime.description.clone(), runtime.events);
+    let mut app = App::new(String::new(), runtime.events);
     app.detected_language = horon_agent_sdk::api::detect_system_language();
     // Notes live in a file this client owns, read here so a replay's notes are
     // on screen with the conversation they describe and never on a path a test
     // or an embedded `App` writes to.
     app.notes = notes::NoteStore::owned();
     app.load_notes();
-    app.pins.store = session_pins::PinStore::owned(pin_scope);
-    app.load_pins();
     // The alternate screen hides stderr, so also show warnings in the transcript.
     for warning in reloader.warnings() {
         app.warn(format!("settings: {warning}"));
@@ -347,30 +287,20 @@ fn run_interactive(
         app.transcript
             .push_notice(format!("profile: {}", profile.to_string_lossy()));
     }
-    // The session's own directory names the workspace: `--cwd` is what the
-    // create was asked for, and a resumed session reports the directory it
-    // already has. A daemon that names none still gets the launch directory on
-    // screen, but path completion stays off, because where the session works
-    // is then only a guess.
-    app.workspace_known = workspace.is_some();
-    app.cwd = workspace.or_else(|| launch_dir.map(|dir| dir.display().to_string()));
+    app.cwd = launch_dir.map(|dir| dir.display().to_string());
     if app.cwd.is_none() {
         match std::env::current_dir() {
             Ok(directory) => app.cwd = Some(directory.display().to_string()),
             Err(error) => app.warn(format!("cannot read the working directory: {error}")),
         }
     }
-    app.workspace_is_local = local;
     app.reload_commands();
-    // `--resume` (bare `horon --resume` on a terminal) opens the list `/resume`
-    // shows, for the directory the client works in. The session the connect
-    // created stays unstored until it holds a message, so picking another one
-    // leaves nothing behind.
-    if launch.pick_session
-        && let Some(action) = app.change_session("resume", "Resume session", "")
-    {
-        loop_io::dispatch(&mut app, &runtime.commands, action);
-    }
+    let title_enabled = reloader.settings().boolean("title.enabled").unwrap_or(true);
+    app.open_connecting(Opening {
+        pick_session: launch.pick_session,
+        pins: session_pins::PinStore::owned,
+        tab: title_enabled.then(|| runtime.commands.clone()),
+    });
     // `try_init` installs the restoring panic hook itself, so a panic inside
     // the alternate screen still leaves the terminal usable.
     let mut terminal = match ratatui::try_init() {
@@ -400,10 +330,6 @@ fn run_interactive(
     // refuses keeps its plain keys, where `alt+enter` still starts a new line.
     if let Err(error) = keyboard::enable() {
         app.warn(format!("keyboard: {error}"));
-    }
-    let title_enabled = reloader.settings().boolean("title.enabled").unwrap_or(true);
-    if title_enabled && local {
-        app.herdr = herdr_plugin::Plugin::start(runtime.commands.clone(), &runtime.session_id, app.cwd.as_deref());
     }
     let mut title = title::WindowTitle::stdout(title_enabled);
     // Decided once: the terminal's answer about its own title handling does not
@@ -448,6 +374,12 @@ fn run_interactive(
     }
     if let Some(error) = signals_error {
         eprintln!("horon-tui: terminal signals: {error}");
+    }
+    if let Some(message) = app.take_connect_failure() {
+        // An ordinary state, not a crash: the banner is drawn once, and the
+        // sentence stays on stderr with a code a script can see.
+        show_failure(&message);
+        return 1;
     }
     // Back on the shell's own screen: leave the command that reopens this
     // session, as the last thing the client prints.
@@ -703,31 +635,38 @@ where
         // The header has been drawn, so the command may start: after the frame,
         // not inside the key handler, so the target shows before any output.
         crate::commands::shell::start_pending();
-        let waiting = match input.waiting() {
-            Ok(false) => {
-                std::thread::park_timeout(frames.rest(std::time::Instant::now()));
-                input.waiting()
+        // What was typed before the connection stood comes before anything new.
+        let event = match app.next_held() {
+            Some(event) => Some(event),
+            None => {
+                let waiting = match input.waiting() {
+                    Ok(false) => {
+                        std::thread::park_timeout(frames.rest(std::time::Instant::now()));
+                        input.waiting()
+                    }
+                    known => known,
+                };
+                match waiting {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        failure = Some(format!("cannot read the keyboard: {error}"));
+                        app.running = false;
+                        app.exit_code = 1;
+                        break;
+                    }
+                }
+                input.take()
             }
-            known => known,
         };
-        match waiting {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(error) => {
-                failure = Some(format!("cannot read the keyboard: {error}"));
-                app.running = false;
-                app.exit_code = 1;
-                break;
-            }
+        // Windows key releases must not submit another message.
+        if event.as_ref().is_some_and(|event| event.is_key_release()) {
+            continue;
         }
-        match input.take() {
+        match event.and_then(|event| app.admit(event)) {
             // Do not coalesce a resize with the next key: the old frame may have been readable.
             Some(crossterm::event::Event::Resize(_, _)) => app.input_blocked = true,
             Some(crossterm::event::Event::Key(key)) => {
-                // Windows key releases must not submit another message.
-                if key.is_release() {
-                    continue;
-                }
                 if let Some(action) = app.on_key(key) {
                     // Editor actions borrow the terminal owned by this loop.
                     let error = match action {

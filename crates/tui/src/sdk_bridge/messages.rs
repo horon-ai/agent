@@ -212,6 +212,10 @@ pub enum Command {
 /// Something the harness told the UI, or a failure worth showing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
+    /// The first connection stands; everything after this is about its session.
+    Connected(Box<super::Connection>),
+    /// No first connection could be made: the sentence the user can act on.
+    ConnectFailed(String),
     PromptAccepted {
         session_id: String,
         text: String,

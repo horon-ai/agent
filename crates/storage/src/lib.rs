@@ -260,6 +260,11 @@ pub fn write_json_secret<T: Serialize + ?Sized>(path: &Path, value: &T) -> Resul
     write_json_inner(path, value, true, true)
 }
 
+/// [`write_json_fast`] for a file only its owner may read.
+pub fn write_json_secret_fast<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
+    write_json_inner(path, value, false, true)
+}
+
 /// Fast JSON write: atomic rename but no fsync. Good for frequent saves where
 /// durability on power loss is not critical (e.g., session saves during tool execution).
 /// Data is still safe against process crashes (atomic rename protects against partial writes).

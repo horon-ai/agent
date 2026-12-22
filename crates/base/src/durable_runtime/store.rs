@@ -7,10 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use horon_agent_time::Timestamp;
 use uuid::Uuid;
 
-use super::record::{
-    Binding, Checkpoint, JOURNAL_VERSION, JournalRecord, Payload, RecordKind, RunStarted, RunStopped, RuntimeState,
-    StopCause,
-};
+use super::record::{Binding, Checkpoint, JOURNAL_VERSION, JournalRecord, Payload, RecordKind, RuntimeState};
 use super::replay::{self, RetentionCaps, ScanReport, ScanStart};
 use super::{JournalError, JournalResult};
 
@@ -324,30 +321,6 @@ impl DurableRuntimeStore {
         let appended = self.append(id, payload);
         self.written = None;
         appended
-    }
-
-    /// Append a `run.started` row that carries the session binding.
-    pub fn append_run_started(
-        &mut self,
-        run_id: &str,
-        input_id: Option<String>,
-        binding: Option<Binding>,
-    ) -> JournalResult<JournalRecord> {
-        self.append(run_id, Payload::RunStarted(RunStarted::with_binding(input_id, binding)))
-    }
-
-    /// Append a `run.stopped` row that carries the session binding.
-    pub fn append_run_stopped(
-        &mut self,
-        run_id: &str,
-        cause: StopCause,
-        input_id: Option<String>,
-        binding: Option<Binding>,
-    ) -> JournalResult<JournalRecord> {
-        self.append(
-            run_id,
-            Payload::RunStopped(RunStopped::with_binding(cause, input_id, binding)),
-        )
     }
 
     /// Fold the replayed state into one checkpoint row.

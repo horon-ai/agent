@@ -214,6 +214,10 @@ impl Stamp {
             changed: stamp.changed,
         })
     }
+    /// When the file was last written, as `(seconds, nanoseconds)`.
+    pub fn written(&self) -> (i64, i64) {
+        self.modified
+    }
 }
 
 #[derive(Serialize, Deserialize)]
