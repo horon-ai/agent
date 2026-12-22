@@ -2860,6 +2860,7 @@ jobs:
               'test', '--locked', '--target', 'x86_64-pc-windows-msvc',
               '-p', 'horon-agent',
               '-p', 'horon-tui',
+              '-p', 'horon-agent-platform',
               '-p', 'horon-agent-platform-windows',
               '-p', 'horon-agent-base',
               '-p', 'horon-agent-app-core',
@@ -3022,6 +3023,7 @@ jobs:
               'resources::tests::snapshot_reports_real_memory_load_and_battery',
               'resources::tests::disk_fact_reads_the_system_volume',
               'resources::tests::disk_fact_is_skipped_when_no_path_is_asked_for',
+              'process_usage::tests::own_memory_facts_follow_what_this_process_does',
               'process_usage::tests::process_usage_reads_this_process_cpu_and_resident_size',
               'process_usage::tests::process_usage_includes_a_spawned_child',
               'process_usage::tests::process_usage_reports_a_missing_pid_as_absent',
@@ -3060,6 +3062,7 @@ jobs:
             Invoke-CompiledTest -StepName "targeted $key" -Key $key -RequiredNames $names -TestArgs (@($names) + @('--nocapture')) -MinListed $names.Count -MinPassed $names.Count -TimeoutSeconds 600
           }
 
+          Invoke-CompiledTest -StepName 'Windows platform contracts' -Key 'horon-agent-platform::lib::horon_agent_platform' -TestArgs @('--nocapture') -MinListed 7 -MinPassed 7
           Invoke-CompiledTest -StepName 'Windows power tests' -Key 'horon-agent-platform-windows::lib::horon_agent_platform_windows' -ListFilter 'power::tests::' -TestArgs @('power::tests::', '--nocapture') -MinListed 1 -MinPassed 1
           Invoke-CompiledTest -StepName 'Windows session store contracts' -Key 'horon-agent-base::lib::horon_agent_base' -ListFilter 'session::' -TestArgs @('session::', '--test-threads=1', '--nocapture') -MinListed 42 -MinPassed 42 -FreshHome
           Invoke-CompiledTest -StepName 'Windows memory export contracts' -Key 'horon-agent-base::lib::horon_agent_base' -ListFilter 'memory::export::' -TestArgs @('memory::export::', '--test-threads=1', '--nocapture') -MinListed 8 -MinPassed 8 -FreshHome

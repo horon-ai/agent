@@ -53,6 +53,7 @@ pub struct ProcessMemoryFacts {
     /// Bytes committed to the main thread's stack, where the platform reports
     /// it separately.
     pub main_stack_bytes: Option<u64>,
-    /// Open file descriptors, where the platform can count them cheaply.
+    /// Open file descriptors, where the platform can count them cheaply; on
+    /// Windows open handles, which stand for more than files.
     pub fd_count: Option<u64>,
 }
