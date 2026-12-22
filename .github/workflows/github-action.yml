@@ -66,20 +66,20 @@ jobs:
           [ "$RESPONSE" = "mock-ok" ]
           [[ "$SESSION" == session_* ]]
 
-      - name: Ask an endpoint that is not there
-        id: failing
-        continue-on-error: true
-        uses: ./
-        with:
-          prompt: hello
-          base-url: http://127.0.0.1:1/v1
-          model: mock-model
-          args: --max-time=60
-
-      - name: Check that the step failed with a reason
+      # The script alone, because a failed step would mark the run.
+      - name: Fail with a reason when the endpoint is not there
         env:
-          OUTCOME: ${{ steps.failing.outcome }}
-          RESPONSE: ${{ steps.failing.outputs.response }}
+          ACTION_PROMPT: hello
+          ACTION_BASE_URL: http://127.0.0.1:1/v1
+          ACTION_MODEL: mock-model
+          ACTION_API_KEY: ""
+          ACTION_TYPE: openai-compatible
+          ACTION_ARGS: --max-time=60
         run: |
-          [ "$OUTCOME" = "failure" ]
-          [ -n "$RESPONSE" ]
+          export GITHUB_OUTPUT="$RUNNER_TEMP/failed.txt" GITHUB_STEP_SUMMARY=/dev/null
+          if scripts/action/run.sh; then
+            echo "the run succeeded"
+            exit 1
+          fi
+          # The line after the marker is the reason, and it is not empty.
+          sed -n '/^response<</{n;p;}' "$GITHUB_OUTPUT" | grep .
