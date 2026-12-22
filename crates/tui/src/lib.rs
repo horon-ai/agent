@@ -641,7 +641,7 @@ where
             None => {
                 let waiting = match input.waiting() {
                     Ok(false) => {
-                        std::thread::park_timeout(frames.rest(std::time::Instant::now()));
+                        std::thread::park_timeout(frames.rest(app.is_watching(), std::time::Instant::now()));
                         input.waiting()
                     }
                     known => known,

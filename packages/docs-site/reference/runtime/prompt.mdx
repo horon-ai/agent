@@ -381,9 +381,9 @@ The two tokenizer families diverge most on Hangul. o200k merges common Korean su
 
 ### Word-run units
 
-Characters are counted by class, but the sum is not used directly. Each whitespace-delimited run is computed separately (`crates/token-estimate/src/lib.rs:231`), because the same characters cost fewer tokens when bound inside a word. A linear model with a fixed weight per character cannot hit the Rust source and JSON benchmarks at once.
+Characters are counted by class, but the sum is not used directly. Each whitespace-delimited run is computed separately (`crates/token-estimate/src/lib.rs:233`), because the same characters cost fewer tokens when bound inside a word. A linear model with a fixed weight per character cannot hit the Rust source and JSON benchmarks at once.
 
-- A run is at least 1 token. An empty string also returns 1 (`crates/token-estimate/src/lib.rs:319`); returning 0 would let the caller read for free.
+- A run is at least 1 token. An empty string also returns 1 (`crates/token-estimate/src/lib.rs:274`); returning 0 would let the caller read for free.
 - ASCII punctuation is added on top of a run's body, because brackets and commas split far finer than words.
 - A run containing Hangul does not add punctuation again. Hangul syllables already make up most of the run, and adding punctuation again overestimated the Korean samples.
 - A run whose punctuation is half its characters or more is treated as symbol-dense. Its ASCII alphanumerics are not averaged at prose ratios; each piece between separators counts as `ceil(length / 4.87)` (minimum 1 token) (`crates/token-estimate/src/lib.rs` `SEGMENT_DENSITY_PERCENT`). Lowering the threshold to 25% or 35% overestimated a short JSON benchmark by 30%, so it was set to 50%. This rule raised `TOKEN_ESTIMATE_VERSION` to `script-aware-v2`.

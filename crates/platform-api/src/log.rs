@@ -28,21 +28,31 @@ pub enum PlatformLogLevel {
 /// Where the reports go: one function per level, chosen by the sink.
 type Sink = fn(PlatformLogLevel, &str);
 
-static SINK: OnceLock<Sink> = OnceLock::new();
+/// Makes sure that everything logged so far is in the file.
+type Flush = fn();
 
-/// Install the sink that receives platform reports.
+static SINK: OnceLock<(Sink, Flush)> = OnceLock::new();
+
+/// Install the sink that receives platform reports, and its flush.
 ///
 /// The first installation wins and later ones are ignored, so the logging
 /// crate's own initialisation is the only one that decides where reports go.
-pub fn set_log_sink(sink: Sink) {
+pub fn set_log_sink(sink: Sink, flush: Flush) {
     // The first installation wins: the sink is fixed for the life of the
     // process, so a late caller cannot move reports that already went out.
-    SINK.get_or_init(|| sink);
+    SINK.get_or_init(|| (sink, flush));
 }
 
 /// Report one message through the installed sink.
 pub fn log(level: PlatformLogLevel, message: &str) {
-    if let Some(sink) = SINK.get() {
+    if let Some((sink, _)) = SINK.get() {
         sink(level, message);
+    }
+}
+
+/// Write out what the sink still holds, before the process is replaced.
+pub fn flush() {
+    if let Some((_, flush)) = SINK.get() {
+        flush();
     }
 }

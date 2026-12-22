@@ -78,7 +78,7 @@ pub async fn run_debug_command(
                 println!("{}", output);
             } else {
                 eprintln!("Error: {}", output);
-                std::process::exit(1);
+                crate::logging::exit(1);
             }
         }
         Some("error") => {
@@ -87,7 +87,7 @@ pub async fn run_debug_command(
                 .and_then(|v| v.as_str())
                 .unwrap_or("Unknown error");
             eprintln!("Error: {}", message);
-            std::process::exit(1);
+            crate::logging::exit(1);
         }
         _ => {
             println!("{}", serde_json::to_string_pretty(&response)?);

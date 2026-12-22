@@ -246,7 +246,7 @@ pub(super) async fn await_reload_signal(
                 Some("no reloadable binary found".to_string()),
             );
         }
-        std::process::exit(42);
+        crate::logging::exit(42);
     }
 }
 

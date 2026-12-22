@@ -47,7 +47,7 @@ pub(crate) fn run(target: &Target, json: bool) -> Result<()> {
         println!("{status}: {message}");
     }
     if health != Health::Ready {
-        std::process::exit(1);
+        crate::logging::exit(1);
     }
     Ok(())
 }

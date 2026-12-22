@@ -163,7 +163,7 @@ fn handle_termination_signal(sig: i32) -> ! {
         print_session_resume_hint(&session_id);
     }
 
-    std::process::exit(128 + sig);
+    crate::logging::exit(128 + sig);
 }
 
 /// Turn the signals that end a session into a recorded crash and an exit.
