@@ -557,6 +557,11 @@ workflow (two-dot diff).
 - Every action is pinned to a commit with a `# vX` comment (Dependabot keeps them
   current); `release.yml`, `release-tag.yml` and the publish workflows are not
   part of this gating. `actionlint` must report nothing (`Workflow Lint`).
+- **A job that no runner took is run again.** GitHub cancels a job that waited 15
+  minutes for a hosted runner, mostly macOS arm64 ones. `rerun-unassigned.yml`
+  runs it again until a runner takes it. It works from the copy on `main`; for
+  another run use `python3 scripts/ci/rerun_unassigned.py <run-id>`. Such a
+  cancellation is not a failure of the change.
 - **Superseded runs are cancelled outside `main` and `dev`.** A newer run on
   the same ref cancels the older one on every other ref. On `main` a push run
   is release evidence, so a running one is never cancelled. On `dev` a newer
