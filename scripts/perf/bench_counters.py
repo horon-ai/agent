@@ -3,8 +3,8 @@
 An agent's own report exists for some agents and some systems only, so a table
 filled from it had holes. The system answers for every process the same way:
 
-- Linux: ``/proc/<pid>/task``, ``/proc/<pid>/fd`` and ``/proc/<pid>/stat``.
-- macOS: ``proc_pidinfo`` for threads and open files, ``ps`` for CPU time.
+- Linux: ``/proc/<pid>/task``, ``/proc/<pid>/fd`` and the CPU clock of the process.
+- macOS: ``proc_pidinfo`` for threads and open files, ``proc_pid_rusage`` for CPU time.
 - Windows: the Toolhelp snapshot for threads and ``GetProcessHandleCount`` for
   handles, which are Windows' wider notion of an open file.
 """
@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import ctypes
 import os
-import subprocess
 import sys
+import time
 
 import bench_common as bc
 
@@ -75,33 +75,30 @@ def of_trees(roots: list[int]) -> dict:
 
 
 def cpu_seconds(pids: list[int]) -> float | None:
-    """CPU time the processes have used so far; None when none of them answers."""
-    if bc.IS_WINDOWS:
-        return None
-    if os.path.isdir("/proc"):
-        ticks = [value for pid in pids if (value := _linux_ticks(pid)) is not None]
-        return sum(ticks) / os.sysconf("SC_CLK_TCK") if ticks else None
+    """CPU time the processes have used so far; None when none of them answers.
+
+    To the nanosecond. ``/proc/<pid>/stat`` and ``ps`` count in steps of 10 ms,
+    which is more than a client at rest uses in seconds.
+    """
+    read = {"linux": _linux_cpu_seconds, "darwin": _mac_cpu_seconds}.get(sys.platform)
+    used = [value for pid in pids if read and (value := read(pid)) is not None]
+    return sum(used) if used else None
+
+
+def _linux_cpu_seconds(pid: int) -> float | None:
     try:
-        listed = subprocess.run(["ps", "-o", "cputime=", "-p", ",".join(map(str, pids))],
-                                capture_output=True, text=True, timeout=10, check=False).stdout.split()
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return sum(_clock_seconds(value) for value in listed) if listed else None
-
-
-def _linux_ticks(pid: int) -> int | None:
-    try:
-        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as fh:
-            # The name field may hold spaces, so counting starts after it.
-            fields = fh.read().rsplit(")", 1)[1].split()
-        return int(fields[11]) + int(fields[12])
-    except (OSError, IndexError, ValueError):
+        # The clock of all threads of a process, as clock_getcpuclockid(3) names it.
+        return time.clock_gettime(~pid << 3 | 2)
+    except OSError:
         return None
 
 
-def _clock_seconds(text: str) -> float:
-    """``1:02:03.45`` or ``2:03.45`` in seconds."""
-    seconds = 0.0
-    for part in text.split(":"):
-        seconds = seconds * 60 + float(part)
-    return seconds
+def _mac_cpu_seconds(pid: int) -> float | None:
+    # `struct rusage_info_v0`: a UUID, then ten 64-bit values, the user and the
+    # system time first. Both are in ticks of the system clock.
+    usage = (ctypes.c_uint64 * 12)()
+    if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(pid, 0, ctypes.byref(usage)) != 0:
+        return None
+    timebase = (ctypes.c_uint32 * 2)()
+    ctypes.CDLL("/usr/lib/libSystem.B.dylib").mach_timebase_info(ctypes.byref(timebase))
+    return (usage[2] + usage[3]) * timebase[0] / timebase[1] / 1e9

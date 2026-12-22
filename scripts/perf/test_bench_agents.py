@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -246,6 +247,27 @@ class Counters(unittest.TestCase):
         with open(os.devnull, encoding="ascii"):
             after = bench_counters.of_trees([os.getpid()])
         self.assertEqual(after["fd_count"], before["fd_count"] + 1)
+
+    def test_a_process_that_works_for_two_milliseconds_did_not_rest(self) -> None:
+        work = ("import sys, time\n"
+                "for _ in sys.stdin:\n"
+                "    end = time.process_time() + 0.002\n"
+                "    while time.process_time() < end: pass\n"
+                "    print(flush=True)\n")
+        with subprocess.Popen([sys.executable, "-c", work], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True) as worker:
+            def turn() -> float:
+                worker.stdin.write("\n")
+                worker.stdin.flush()
+                worker.stdout.readline()
+                return bench_counters.cpu_seconds([worker.pid])
+
+            used = turn()
+            for _ in range(5):
+                used, before = turn(), used
+                self.assertGreaterEqual(used - before, 0.002)
+                self.assertLess(used - before, 0.02)
+            worker.stdin.close()
 
 
 if __name__ == "__main__":

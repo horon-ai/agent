@@ -258,7 +258,7 @@ Session implementations differ per tool (a session inside the daemon versus a pr
 | `first_paint_ms` | Start of the command until it draws any text. Not ranked, because a logo is no use to somebody who wants to type |
 | `key_ms`, `key_p95_ms` | Key press until its letter is on the screen, over 20 keys a run |
 | `turn_ms` | Enter until the answer is on the screen, with one `ls` tool call in between |
-| `idle_cpu` | Share of one CPU used over five seconds in which nobody types |
+| `idle_cpu` | Share of one CPU used over five seconds in which nobody types, from the CPU clocks of the processes. The 10 ms steps of `ps` and `/proc/<pid>/stat` are 0.2% each |
 | `idle_rss_bytes`, `post_turn_rss_bytes` | Memory of everything the command started, a server that detached from it included, before and after the turn |
 
 - The terminal answers what a client asks it (cursor position, colours, device attributes) the way a common one does. Without answers a client waits for its own timeout.
