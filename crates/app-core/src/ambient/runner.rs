@@ -383,6 +383,7 @@ impl AmbientRunnerHandle {
                     .or_else(|| parent.model.clone());
                 child.agent_model_overrides = parent.agent_model_overrides.clone();
                 child.subagent_model = parent.subagent_model.clone();
+                child.model_preset = parent.model_preset.clone();
                 child.improve_mode = parent.improve_mode;
                 child.autoreview_enabled = parent.autoreview_enabled;
                 child.autojudge_enabled = parent.autojudge_enabled;

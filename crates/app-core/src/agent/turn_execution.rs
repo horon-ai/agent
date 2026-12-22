@@ -1439,6 +1439,7 @@ impl Agent {
         super::consult::register_runtime_options(&self.session, &self.load_tiers);
         self._tool_policy_registration
             .set_a2ui_negotiated(self.a2ui_capabilities.is_some());
+        self.release_default_model_preset();
         crate::tool::bind_task_parent(
             &self.session,
             &self.provider,

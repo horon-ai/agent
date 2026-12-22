@@ -64,10 +64,37 @@ A gateway that lists its own models (`/models`) needs no `models` entries: `horo
 | --- | --- |
 | One run | `horon run -m <id> ...` or `--provider-profile <name>` |
 | The current session (TUI) | `/model` (also `/switch`) |
-| A named bundle of model, effort and role models | `[model_presets.<name>]`, then `/modelpreset preview <name>` and `/modelpreset apply <name>` |
+| A named bundle of main and subagent models and efforts | `/modelpreset apply <name>` (`[model_presets.<name>]`; see below) |
 | A different model for a workload | Model roles (below) |
 
 A model switch keeps the session on the profile that serves the new model, so a spawned swarm worker inherits the same profile and model.
+
+## Model presets
+
+```toml
+[model_presets.focus]
+model = "daily-model"
+effort = "high"
+[model_presets.focus.subagents.all]     # every subagent without its own entry
+effort = "low"
+[model_presets.focus.subagents.plan]
+model = "big-model"
+effort = "xhigh"
+```
+
+| Need | How |
+| --- | --- |
+| List, check, switch | `/modelpreset`, `/modelpreset preview <name>`, `/modelpreset apply <name>` |
+| Stop using it (main model and effort stay) | `/modelpreset off` |
+| Keep the current choices under a name, or remove one | `/modelpreset save <name>`, `/modelpreset delete <name>` |
+| Start new sessions with it | `/modelpreset default <name>`, `[agents] model_preset`, `HORON_AGENT_MODEL_PRESET` |
+| Start one run or client with it | `horon run --model-preset <name>`, `horon --model-preset <name>` |
+
+- A preset may also set the session targets: `roles = { swarm = "...", review = "..." }` (`swarm`, `review`, `judge`, `memory`, `ambient`).
+- A preset value wins over `[subagents.<name>]` and the rest of the [subagent order](swarm.md#subagent-model-and-effort); what it leaves out follows that order.
+- In `run` and `repl`, a model named for the launch (`--model`) wins over the preset for the main session, as does `run --thinking` for its effort. `horon --model-preset` applies the preset as `/modelpreset apply` does.
+- `save`, `delete` and `default` rewrite `config.toml` without its comments.
+- Models must be in the active provider profile. An invalid preset changes nothing; a default preset that does not fit is skipped with a logged warning.
 
 ## Model roles
 

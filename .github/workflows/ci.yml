@@ -102,7 +102,7 @@ jobs:
           fetch-depth: 0
 
       - name: Classifier contract test
-        run: python3 -m unittest -v scripts/ci/test_classify_changes.py scripts/ci/test_workspace_impact.py
+        run: python3 -m unittest -v scripts/ci/test_classify_changes.py scripts/ci/test_workspace_impact.py scripts/ci/test_rerun_unassigned.py
 
       - name: Classify changed paths
         id: classify
@@ -1659,6 +1659,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 1 \
             -- agent::provider::model_preset::tests::
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 60 --min-passed 1 \
+            -- server::runtime_commands::model_preset::tests::
 
       - name: Run agentgrep locate cohort
         shell: bash

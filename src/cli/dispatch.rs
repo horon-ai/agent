@@ -131,6 +131,12 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
         args.provider = provider_choice_for_named_profile(profile_name);
     }
     super::launch_overrides::apply(&mut args)?;
+    crate::agent::Agent::set_launch_model_pinned(args.model.is_some());
+    if args.launch.model_preset.is_some() && !matches!(args.command, None | Some(Command::Run { .. } | Command::Repl)) {
+        anyhow::bail!(
+            "--model-preset applies to `run`, `repl` and the interactive client; for a server set [agents] model_preset or HORON_AGENT_MODEL_PRESET"
+        );
+    }
 
     // Headless default tool profile. A plain `serve`/`run`/`api-bridge` launch
     // (or the bare no-subcommand run) that selects no profile exposes only the
@@ -265,7 +271,10 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
         Some(Command::Repl) => {
             let (provider, registry) =
                 provider_init::init_provider_and_registry(&args.provider, args.model.as_deref()).await?;
-            let mut agent = agent::Agent::new(provider, registry);
+            let mut agent = agent::Agent::new_with_initial_working_dir(provider, registry, None);
+            if let Some(name) = args.launch.model_preset.as_deref() {
+                agent.apply_named_model_preset(name)?;
+            }
             agent.repl().await?;
         }
         Some(Command::Update) => {
@@ -608,15 +617,7 @@ async fn run_default_command(args: Args) -> Result<()> {
     startup_profile::mark("client_mode_start");
     let handoff = super::tui_handoff::decide_for_process();
     if !matches!(handoff, super::tui_handoff::Handoff::Exec(_)) {
-        return super::tui_handoff::run(
-            handoff,
-            args.resume.as_deref(),
-            args.goal.as_deref().zip(args.goal_budget),
-            &args.add_dir,
-            args.plan,
-            args.language,
-            args.timezone,
-        );
+        return super::tui_handoff::run(handoff, (&args).into());
     }
 
     let mut server_running = server_is_running().await;
@@ -672,15 +673,7 @@ async fn run_default_command(args: Args) -> Result<()> {
     // installed beside this executable, this process becomes that client, with
     // a resumed session passed along; every other shape (a pipe, `HORON_NO_TUI`,
     // no sibling) keeps the headless message so scripts and CI still see it.
-    super::tui_handoff::run(
-        handoff,
-        args.resume.as_deref(),
-        args.goal.as_deref().zip(args.goal_budget),
-        &args.add_dir,
-        args.plan,
-        args.language,
-        args.timezone,
-    )
+    super::tui_handoff::run(handoff, (&args).into())
 }
 
 pub(crate) async fn server_is_running() -> bool {

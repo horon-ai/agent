@@ -88,6 +88,42 @@ async fn consult_source_session_replaces_a_definitions_tools() {
     assert!(allowed.iter().any(|tool| tool == "read"));
 }
 
+/// A named swarm spawn follows the coordinator session's model preset over
+/// `[subagents.<name>]`.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn model_preset_applies_to_named_swarm_spawn() {
+    let _env_lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().expect("home");
+    let _home = EnvGuard::set("HORON_HOME", home.path());
+    std::fs::write(
+        home.path().join("config.toml"),
+        "[subagents.worker]\nmodel = \"setting-model\"\neffort = \"medium\"\n\n[model_presets.focus.subagents.worker]\neffort = \"xhigh\"\n\n[model_presets.focus.subagents.all]\nmodel = \"preset-model\"\n",
+    )
+    .expect("write config");
+    crate::config::Config::invalidate_cache();
+    let provider: Arc<dyn Provider> = Arc::new(DelayedTestProvider { delay: Duration::ZERO });
+    let mut agent = crate::agent::Agent::new(provider.clone(), crate::tool::Registry::new(provider).await);
+    let project = tempfile::tempdir().expect("project");
+    let ctx = test_ctx(agent.session_id(), project.path());
+    let params: CommunicateInput =
+        serde_json::from_value(json!({"action": "spawn", "label": "w", "agent": "worker", "prompt": "go"}))
+            .expect("spawn input");
+    let spawn = || {
+        let Request::CommSpawn { model, effort, .. } =
+            super::agent_spawn::spawn_request(&ctx, &params, "w".to_string()).expect("spawn request")
+        else {
+            panic!("expected a spawn request");
+        };
+        (model, effort)
+    };
+
+    assert_eq!(spawn(), (Some("setting-model".into()), Some("medium".into())));
+    agent.adopt_model_preset("focus").expect("adopt");
+    assert_eq!(spawn(), (Some("preset-model".into()), Some("xhigh".into())));
+    crate::config::Config::invalidate_cache();
+}
+
 /// A named swarm spawn takes the model and effort from `[subagents.<name>]`
 /// before the definition's own, an `inherit` effort stays unset for the swarm
 /// default, and the call's explicit values still win.

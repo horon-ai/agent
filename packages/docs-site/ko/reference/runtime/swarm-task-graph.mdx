@@ -465,6 +465,7 @@ spawn과 `task` 할당은 역할을 매번 다시 적지 않고 이름으로 부
 
 | 단계 | 모델 | 추론 강도 |
 | --- | --- | --- |
+| 세션 [모델 프리셋](/ko/reference/provider/model#세션-모델-프리셋): `subagents.<name>`, 다음 `subagents.all` | `model` | `effort` |
 | `config.toml`의 `[subagents.<name>]` | `model` | `effort` |
 | 정의 프런트매터 | `model` | `effort` |
 | 세션 하위 에이전트 모델(`/subagent_model`) | 적용 | 미적용 |
@@ -474,7 +475,7 @@ spawn과 `task` 할당은 역할을 매번 다시 적지 않고 이름으로 부
 모델이 제공하는 것보다 높은 추론 강도는 요청 이하에서 제공되는 가장 강한 단계로 옮긴다(요청 이하
 단계가 없으면 제공되는 가장 낮은 단계). 모르는 추론 강도 값은 다음 단계로 넘어간다. 공급자가 거부한 모델은 부모 모델로 자식을 실행하고 `model_note`로
 알린다. 자식은 `queued`와 `running` 사이에 `agent: <role> · <model> · <effort>`를 보고하고 터미널 패널은
-이를 작업 줄에 표시한다. 이름을 준 `swarm` spawn은 명시 인자 다음, 정의보다 앞에 `[subagents.<name>]`을 적용한다.
+이를 작업 줄에 표시한다. 이름을 준 `swarm` spawn은 명시 인자 다음, 정의보다 앞에 세션 프리셋과 `[subagents.<name>]`을 차례로 적용한다.
 
 `swarm` 액션 `list_agent_defs`는 현재 워크스페이스에서 보이는 정의를 각 항목의 범위(`project`,
 `user`, `bundled`)와 함께 나열한다. `list`와 다른

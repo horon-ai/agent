@@ -405,7 +405,7 @@ def summarize(runs: list[dict]) -> dict:
 
 
 def _percent(value: float) -> str:
-    return f"{value * 100:.1f}%"
+    return f"{value * 100:.2f}%"
 
 
 MEASUREMENTS = (

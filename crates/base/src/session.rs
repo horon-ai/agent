@@ -44,6 +44,7 @@ mod purge;
 #[path = "session/purge_tests.rs"]
 mod purge_tests;
 mod render;
+mod replay_events;
 use render::redact_json_value;
 mod resume_marker;
 mod storage_paths;
@@ -233,6 +234,9 @@ pub struct Session {
     /// Optional fixed model to use for subagents launched from this session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_model: Option<String>,
+    /// The active `[model_presets.<name>]`, which also names subagent models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_preset: Option<String>,
     /// Session worker routing. Missing keys follow saved global defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agent_model_overrides: AgentModelOverrides,
@@ -517,6 +521,7 @@ impl Session {
             reasoning_effort: self.reasoning_effort.clone(),
             reasoning_effort_pinned: self.reasoning_effort_pinned,
             subagent_model: self.subagent_model.clone(),
+            model_preset: self.model_preset.clone(),
             agent_model_overrides: self.agent_model_overrides.clone(),
             improve_mode: self.improve_mode,
             autoreview_enabled: self.autoreview_enabled,
@@ -715,6 +720,7 @@ impl Session {
             reasoning_effort: None,
             reasoning_effort_pinned: false,
             subagent_model: None,
+            model_preset: None,
             agent_model_overrides: AgentModelOverrides::new(),
             improve_mode: None,
             autoreview_enabled: None,
@@ -788,6 +794,7 @@ impl Session {
             reasoning_effort: None,
             reasoning_effort_pinned: false,
             subagent_model: None,
+            model_preset: None,
             agent_model_overrides: AgentModelOverrides::new(),
             improve_mode: None,
             autoreview_enabled: None,
@@ -1564,64 +1571,6 @@ request in this new forked session, using the inherited conversation only as con
                 title,
                 content: content.into(),
             },
-        };
-        self.memory_profile_cache.replay_events_count += 1;
-        self.memory_profile_cache.replay_events_json_bytes += estimate_json_bytes(&event);
-        self.replay_events.push(event);
-        self.mark_replay_events_append_dirty();
-    }
-
-    pub fn record_swarm_status_event(&mut self, members: Vec<crate::protocol::SwarmMemberStatus>) {
-        let kind = StoredReplayEventKind::SwarmStatus { members };
-        if self.replay_events.last().is_some_and(|last| last.kind == kind) {
-            return;
-        }
-        let event = StoredReplayEvent {
-            timestamp: Timestamp::now(),
-            kind,
-        };
-        self.memory_profile_cache.replay_events_count += 1;
-        self.memory_profile_cache.replay_events_json_bytes += estimate_json_bytes(&event);
-        self.replay_events.push(event);
-        self.mark_replay_events_append_dirty();
-    }
-
-    pub fn record_swarm_plan_event(
-        &mut self,
-        swarm_id: String,
-        version: u64,
-        items: Vec<crate::plan::PlanItem>,
-        participants: Vec<String>,
-        reason: Option<String>,
-    ) {
-        let kind = StoredReplayEventKind::SwarmPlan {
-            swarm_id,
-            version,
-            items,
-            participants,
-            reason,
-        };
-        if self.replay_events.last().is_some_and(|last| last.kind == kind) {
-            return;
-        }
-        let event = StoredReplayEvent {
-            timestamp: Timestamp::now(),
-            kind,
-        };
-        self.memory_profile_cache.replay_events_count += 1;
-        self.memory_profile_cache.replay_events_json_bytes += estimate_json_bytes(&event);
-        self.replay_events.push(event);
-        self.mark_replay_events_append_dirty();
-    }
-
-    pub fn record_plan_mode_event(&mut self, mode: impl Into<String>) {
-        let kind = StoredReplayEventKind::PlanMode { mode: mode.into() };
-        if self.replay_events.last().is_some_and(|last| last.kind == kind) {
-            return;
-        }
-        let event = StoredReplayEvent {
-            timestamp: Timestamp::now(),
-            kind,
         };
         self.memory_profile_cache.replay_events_count += 1;
         self.memory_profile_cache.replay_events_json_bytes += estimate_json_bytes(&event);

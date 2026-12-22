@@ -195,6 +195,11 @@ pub(super) async fn create_headless_session(
         report_back_to_session_id.clone(),
         narrowed_tools,
     );
+    // A worker follows its coordinator's preset; a session without one keeps the
+    // default its constructor applied.
+    if let Some(coordinator) = report_back_to_session_id.as_deref() {
+        new_agent.inherit_model_preset(crate::tool::session_model_preset(coordinator));
+    }
     if let Some(source) = consult_source.as_ref() {
         new_agent.install_forked_transcript(source)?;
         // Persist the classification, not only the list this agent was born
