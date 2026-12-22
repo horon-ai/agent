@@ -73,6 +73,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -2972,14 +2973,20 @@ def measure_tools(
                         # the tool cannot run is decided on its first attempt.
                         continue
                     tool_root, _tool_cwd = roots[runner.name]
-                    scenario_root, scenario_cwd = _prepare_scenario_root(
-                        tool_root, scenario, repeat
-                    )
+                    scenario_root = None
                     try:
+                        scenario_root, scenario_cwd = _prepare_scenario_root(
+                            tool_root, scenario, repeat
+                        )
                         run = getattr(runner, scenario)(mock, scenario_root, scenario_cwd, timeout)
                     except Exception as exc:  # noqa: BLE001
                         run = {"ms": None, "peak_rss_bytes": None, "sentinel_seen": False,
                                "error": str(exc)[:300]}
+                    finally:
+                        # Some agents unpack hundreds of megabytes into a fresh
+                        # home, and nine of those filled the disk of a runner.
+                        if scenario_root is not None:
+                            shutil.rmtree(scenario_root, ignore_errors=True)
                     if "skipped" in run:
                         result[scenario] = dict(run)
                         continue
@@ -3413,7 +3420,6 @@ def main(argv: list[str] | None = None) -> int:
     overrides = parse_bin_overrides(args.bin)
     install_failures = read_install_failures(args.install_failures)
     started_at = bc.utc_now_iso()
-    results: list[dict] = []
     skipped: list[dict] = []
 
     syscalls = args.syscalls and strace_available()
@@ -3434,40 +3440,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         runners.append(runner_cls(binary, name=name, label=row_label(name)))
 
-    by_name: dict[str, dict] = {}
-    mock = MockServer().start()
-    try:
-        for group in row_groups(runners):
-            names = ", ".join(runner.name for runner in group)
-            bc.eprint(f"[bench_compare] measuring {names}")
-            for result in measure_tools(
-                group,
-                mock,
-                args.sessions,
-                args.turns,
-                args.version_runs,
-                args.oneshot_runs,
-                args.timeout,
-                syscalls=syscalls,
-                scenarios=scenarios,
-            ):
-                by_name[result["name"]] = result
-            bc.eprint(f"[bench_compare] finished {names}")
-    finally:
-        mock.stop()
-    results = [by_name[runner.name] for runner in runners if runner.name in by_name]
-
-    report = bc.build_report(SUITE, results, skipped, started_at)
-    provenance: dict = {}
-    if args.jcode_release:
-        provenance.update(release_provenance(args.jcode_release))
-    if args.competitor_provenance:
-        comp_prov = competitor_provenance(args.competitor_provenance)
-        if comp_prov is not None:
-            provenance["competitors"] = comp_prov
-    if provenance:
-        report["provenance"] = provenance
-    report["parameters"] = {
+    parameters = {
         "sessions": args.sessions,
         "turns": args.turns,
         "version_runs": args.version_runs,
@@ -3475,10 +3448,57 @@ def main(argv: list[str] | None = None) -> int:
         "timeout_s": args.timeout,
         "syscalls": syscalls,
         "scenarios": scenarios,
+    }
+    provenance: dict = {}
+    if args.jcode_release:
+        provenance.update(release_provenance(args.jcode_release))
+    if args.competitor_provenance:
+        comp_prov = competitor_provenance(args.competitor_provenance)
+        if comp_prov is not None:
+            provenance["competitors"] = comp_prov
+
+    by_name: dict[str, dict] = {}
+
+    def make_report() -> dict:
+        results = [by_name[runner.name] for runner in runners if runner.name in by_name]
+        report = bc.build_report(SUITE, results, skipped, started_at)
+        if provenance:
+            report["provenance"] = provenance
         # Which rows this report contains and where each binary came from, so a
         # before/after pair can be traced back to its two commits.
-        "rows": [{"name": result["name"], "binary": result["binary"]} for result in results],
-    }
+        rows = [{"name": result["name"], "binary": result["binary"]} for result in results]
+        report["parameters"] = {**parameters, "rows": rows}
+        return report
+
+    mock = MockServer().start()
+    try:
+        for group in row_groups(runners):
+            names = ", ".join(runner.name for runner in group)
+            bc.eprint(f"[bench_compare] measuring {names}")
+            try:
+                measured = measure_tools(
+                    group,
+                    mock,
+                    args.sessions,
+                    args.turns,
+                    args.version_runs,
+                    args.oneshot_runs,
+                    args.timeout,
+                    syscalls=syscalls,
+                    scenarios=scenarios,
+                )
+            except Exception as exc:  # noqa: BLE001
+                # One agent's failure must not cost the rows of the others.
+                traceback.print_exc()
+                measured = [{**_empty_result(runner), "error": str(exc)[:400]} for runner in group]
+            by_name.update({result["name"]: result for result in measured})
+            bc.eprint(f"[bench_compare] finished {names}")
+            if args.json_out:
+                # A run that is cut short keeps what it has measured so far.
+                bc.write_json(args.json_out, make_report())
+    finally:
+        mock.stop()
+    report = make_report()
     markdown = render_markdown(report, args.sessions, args.turns, scenarios)
     if args.json_out:
         bc.write_json(args.json_out, report)
