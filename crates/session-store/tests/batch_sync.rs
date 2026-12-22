@@ -230,7 +230,7 @@ fn a_batch_answered_ahead_is_readable_at_once_and_owes_its_flush() {
     assert!(fixture.writer.flush_pending_log().is_err());
     fixture.writer.flush_pending_log().unwrap();
     // And the next batch goes on from the same log.
-    commit(&mut fixture, &[second.clone()]).unwrap();
+    commit(&mut fixture, std::slice::from_ref(&second)).unwrap();
     assert_eq!(full_scan(&fixture.paths, &fixture.id).unwrap().events.len(), 3);
     drop(fixture.writer);
     fs::remove_dir_all(fixture.paths.root()).unwrap();
