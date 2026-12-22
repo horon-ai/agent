@@ -26,6 +26,7 @@
 
 - Output over 30,000 bytes becomes head, tail and the lines that mention errors, with the full text at an `artifact://` address.
 - `HORON_AGENT_SCRATCH_DIR` and `TMPDIR` point at the session's scratch folder; `eval` cells get the same variables.
+- In a session of the daemon (the TUI, an editor, an SDK), a command has what your login files set up: the variables, functions and aliases of `~/.bash_profile` or `~/.profile`. A change to those files counts from the next command.
 - A command that looks destructive (for example `rm -rf` of a broad path) goes through the destructive-command gate ([safety.md](safety.md)).
 - `[tools] bash_pty = auto` gives commands a terminal when they need one.
 
