@@ -246,6 +246,10 @@ pub(super) fn settle() {
     if on_worker_thread() {
         return;
     }
+    #[cfg(test)]
+    let _tests = super::event_actor::tests::UNSETTLED
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
     let (done, settled) = mpsc::channel();
     for worker in POOL.iter().filter_map(OnceLock::get) {
         // A thread ends only when no job is left, so a worker without one has none.

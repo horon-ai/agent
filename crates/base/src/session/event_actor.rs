@@ -611,4 +611,4 @@ impl Drop for Writer {
 
 #[cfg(test)]
 #[path = "event_actor_tests.rs"]
-mod tests;
+pub(super) mod tests;
