@@ -14,15 +14,18 @@ use super::{ToolContext, ToolExecutionMode, path_policy};
 use serde_json::Value;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-/// Tell packages and telemetry that a call ran and how it ended.
-pub(super) fn observe_end(ctx: &ToolContext, tool: &str, ok: bool, duration_ms: u64) {
-    crate::extensions::observer::tool_after(ctx, tool, ok, duration_ms);
+/// Tell packages and telemetry that a call ran and how it ended. Returns its time
+/// in whole milliseconds, which is what hooks and the log say.
+pub(super) fn observe_end(ctx: &ToolContext, tool: &str, ok: bool, elapsed: Duration) -> u64 {
+    let whole_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    crate::extensions::observer::tool_after(ctx, tool, ok, whole_ms);
     // `toolbox` hands the call to a tool that comes through here itself.
     if tool != crate::config::TOOLBOX_TOOL {
-        let elapsed = std::time::Duration::from_millis(duration_ms);
         crate::otel::tool_finished(&ctx.session_id, &ctx.tool_call_id, tool, ok, elapsed);
     }
+    whole_ms
 }
 
 /// Log a call that `gate` refused before it ran, and tell telemetry. `detail` is

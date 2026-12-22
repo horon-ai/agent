@@ -2118,8 +2118,7 @@ impl Registry {
 
         let execute_started_at = std::time::Instant::now();
         let result = tool.execute(input, ctx.clone()).await;
-        let execute_ms = elapsed_ms(execute_started_at);
-        lifecycle::observe_end(&ctx, resolved_name, result.is_ok(), execute_ms);
+        let execute_ms = lifecycle::observe_end(&ctx, resolved_name, result.is_ok(), execute_started_at.elapsed());
 
         // The `post_tool` observer fires as soon as the tool returns, before the
         // feedback and guard stages exist, so its DURATION_MS stays the execute
