@@ -60,6 +60,14 @@ pub fn harden_dir_permissions(path: &Path) {
     Current::harden_dir_permissions(path);
 }
 
+/// Whether a directory can be renamed while a file inside it is open.
+///
+/// `false` on Windows, where one open handle anywhere below the directory
+/// refuses the rename.
+pub fn renames_directories_in_use() -> bool {
+    cfg!(not(windows))
+}
+
 /// Whether `metadata` describes a directory only its owner can enter.
 pub fn is_private_dir(metadata: &Metadata) -> bool {
     Current::is_private_dir(metadata)

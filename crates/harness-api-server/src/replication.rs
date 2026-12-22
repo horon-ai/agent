@@ -11,6 +11,7 @@ use horon_agent_harness_api::{
     API_VERSION_MAJOR, ApiEvent, ApiRequest, CanonicalEventRecord, CanonicalRecordRef, ErrorCode, HistoryMessage,
     MAX_HISTORY_PAGE, MAX_REPLICATION_WIRE_BYTES, PayloadRef, ServerFrame, SessionBlobChunk, StoreErrorDetail,
 };
+use horon_agent_platform::SyncMode;
 use horon_agent_session_store as store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -374,7 +375,7 @@ fn select_head(
     let directory = paths.session_dir(id)?;
     publish(&directory.join("local-head.json"), &head)?;
     publish(&directory.join("local-head-explicit.json"), &true)?;
-    std::fs::File::open(&directory)?.sync_all()?;
+    horon_agent_platform::sync_dir(&directory, SyncMode::Full)?;
     let graph = store::EventGraph::open(paths, id)?;
     Ok(ApiEvent::SessionHeads {
         session_id: id.as_str().to_owned(),
@@ -395,7 +396,7 @@ fn publish(path: &Path, value: &impl Serialize) -> Result<(), store::StoreError>
         file.sync_all()?;
     }
     std::fs::rename(&temporary, path)?;
-    std::fs::File::open(directory)?.sync_all()?;
+    horon_agent_platform::sync_dir(directory, SyncMode::Full)?;
     Ok(())
 }
 

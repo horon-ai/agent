@@ -189,13 +189,8 @@ impl Index {
     /// taken. SQLite's own `synchronous=NORMAL` makes WAL commits durable at
     /// checkpoint time, which is why the checkpoint runs first.
     pub fn sync_to_disk(&self) -> Result<()> {
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .open(&self.path)
-            .with_context(|| format!("cannot reopen the index {}", self.path.display()))?;
-        file.sync_all()
-            .with_context(|| format!("cannot flush the index {}", self.path.display()))?;
-        Ok(())
+        horon_agent_platform::sync_file_at(&self.path, horon_agent_platform::SyncMode::Full)
+            .with_context(|| format!("cannot flush the index {}", self.path.display()))
     }
 
     /// The connection, for the modules that query it.
