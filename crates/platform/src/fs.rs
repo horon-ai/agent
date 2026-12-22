@@ -326,11 +326,10 @@ pub fn open_verified_owner_only_secret_file(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn open_verified_owner_only_secret_file_rejects_0644_and_symlink() {
         use std::os::unix::fs::PermissionsExt;
