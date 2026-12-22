@@ -53,6 +53,7 @@ struct ConfigCacheFingerprint {
     path: Option<PathBuf>,
     modified: Option<SystemTime>,
     len: Option<u64>,
+    managed: Option<crate::skill::FileStamp>,
     env: Vec<(String, String)>,
 }
 
@@ -64,6 +65,7 @@ impl ConfigCacheFingerprint {
             path,
             modified: metadata.as_ref().and_then(|metadata| metadata.modified().ok()),
             len: metadata.as_ref().map(std::fs::Metadata::len),
+            managed: config_file::managed::stamp(),
             env: config_env_fingerprint(),
         }
     }

@@ -29,6 +29,11 @@ pub fn user_config_dir(app: &str) -> Option<PathBuf> {
     Current::user_config_home().map(|home| home.join(app))
 }
 
+/// The folder for settings an administrator fixes for everyone on this machine.
+pub fn managed_config_dir() -> PathBuf {
+    Current::managed_config_dir()
+}
+
 /// Whether this desktop can launch a browser for the user.
 ///
 /// `Some(true)` when a launcher is known to exist, `Some(false)` when the

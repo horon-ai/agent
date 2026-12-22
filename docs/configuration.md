@@ -21,6 +21,32 @@
 
 `horon config check [--json]` exits `1` on malformed TOML, an unknown key, an invalid language or timezone, or a `[provider] default_provider` that names no profile. `horon config show [--json]` prints the effective configuration, `horon config get <key>` reads one allow-listed effective key (including `language` and `timezone`), and `horon config set <key> <value>` persists writable settings such as `language` (`auto`, `en`, `ko`, `jp`, `zh`, `es`), `timezone` (`auto` or an IANA zone), or `memory.backend`. A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
 
+## Settings an administrator fixes
+
+An administrator can fix settings for everyone on a machine in one file with the keys of `config.toml`:
+
+| System | File |
+| --- | --- |
+| Linux, FreeBSD | `/etc/horon/managed.toml` |
+| macOS | `/Library/Application Support/Horon/managed.toml` |
+| Windows | `C:\Program Files\Horon\managed.toml` |
+
+```toml
+[tools]
+approval_mode = "write"
+disabled = ["browser"]
+
+[sandbox]
+enabled = true
+```
+
+- Its values win over `config.toml`, `--config` files, flags and environment variables. Tables merge key by key, so everything it does not name stays the user's; a list replaces the user's list.
+- `horon config show` names the file beside each value it fixes, and `horon config set` refuses to change one. When a value does not change although `config.toml` says otherwise, look there first.
+- An editor that switches a session's approval mode can ask more often than the file says, not less.
+- A mistake does not lift a policy: with a file that cannot be read or parsed, has an unknown key, or a value this version does not know, Horon does not start and says what is wrong. A running daemon keeps the values it had. `horon update`, `horon version` and `horon config` still work.
+- Write `language` and `timezone` under `[display]`.
+- It fixes settings, not people: MCP servers come from `mcp.json`, and someone who may run other programs can run another agent.
+
 ## Edit memory settings
 
 Use `/settings` → **Memory** or `horon config set mnemopi.recall_limit 12` to save a backend option. Inside a running session, `/memory config set mnemopi.recall_limit 12` uses the same validation. `horon config get mnemopi.recall_limit` reads the effective value rather than just the saved value: an environment override can still win. The memory editor writes the daemon’s `config.toml`, not the client’s `tui.toml`, and has no credential, endpoint, path, or project-bank controls. See [tui.md](tui.md) for details.
