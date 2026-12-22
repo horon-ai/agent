@@ -15,7 +15,7 @@ const USAGE: &str =
 /// How often a loop runs that names no interval.
 const DEFAULT_EVERY: Duration = Duration::minutes(10);
 
-pub(super) fn command(session_id: &str, args: &[String]) -> Result<(Value, String)> {
+pub(in crate::server) fn command(session_id: &str, args: &[String]) -> Result<(Value, String)> {
     match args {
         [] => list(session_id),
         [verb] if matches!(verb.as_str(), "list" | "status") => list(session_id),
@@ -59,7 +59,7 @@ impl Loop {
         if args.is_empty() || times == Some(0) {
             bail!("{USAGE}");
         }
-        if every < Repeat::SHORTEST || every > Repeat::LIFETIME {
+        if !(Repeat::SHORTEST..=Repeat::LIFETIME).contains(&every) {
             bail!("A loop runs every minute at most, and every 7 days at least");
         }
         Ok(Self {
