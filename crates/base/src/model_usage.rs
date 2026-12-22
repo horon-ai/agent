@@ -157,7 +157,18 @@ fn is_initialized(db: &Connection) -> Result<bool> {
     Ok(started.is_some())
 }
 
+/// Create the ledger, without waiting for the disk: it holds no row yet, and
+/// the first fold confirms the log and the database. A power cut before that
+/// leaves an empty database or a log SQLite reads up to its last whole commit,
+/// and the next [`open`] creates what is missing.
 fn initialize(db: &Connection, now: u64) -> Result<()> {
+    db.pragma_update(None, "synchronous", "OFF")?;
+    let created = create_tables(db, now);
+    db.pragma_update(None, "synchronous", "NORMAL")?;
+    created
+}
+
+fn create_tables(db: &Connection, now: u64) -> Result<()> {
     db.execute_batch(
         "PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS tracking (id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL);
@@ -465,3 +476,7 @@ fn write_record(
     }
     Ok(usage)
 }
+
+#[cfg(test)]
+#[path = "model_usage_tests.rs"]
+mod tests;
