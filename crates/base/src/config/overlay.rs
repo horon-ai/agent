@@ -120,7 +120,7 @@ fn read_table(path: &Path) -> anyhow::Result<toml::Table> {
 }
 
 /// Merge `top` into `base`: tables merge key by key, any other value replaces.
-fn merge(base: &mut toml::Table, top: toml::Table) {
+pub(super) fn merge(base: &mut toml::Table, top: toml::Table) {
     for (key, value) in top {
         match (base.get_mut(&key), value) {
             (Some(toml::Value::Table(base)), toml::Value::Table(top)) => merge(base, top),

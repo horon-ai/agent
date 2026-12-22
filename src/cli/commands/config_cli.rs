@@ -77,6 +77,10 @@ fn get(key: &str) -> Result<()> {
 fn set(key: &str, value: &str) -> Result<()> {
     let key = key.trim();
     let value = value.trim();
+    crate::config::config();
+    if let Some(path) = Config::managed_file_for(key) {
+        anyhow::bail!("{key} is fixed for this machine in {}", path.display());
+    }
     match key {
         "language" | "display.language" => {
             let setting = if value.eq_ignore_ascii_case("default") || value.is_empty() {

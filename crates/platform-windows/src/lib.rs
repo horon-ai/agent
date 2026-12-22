@@ -378,6 +378,12 @@ impl PlatformAdapter for Adapter {
         })
     }
 
+    fn managed_config_dir() -> PathBuf {
+        // Anyone may create a folder in `ProgramData`, and `%ProgramFiles%` is
+        // the process's own to change.
+        fs::system_drive().join("Program Files").join("Horon")
+    }
+
     fn system_locale() -> Option<String> {
         locale::system_locale()
     }

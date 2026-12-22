@@ -281,12 +281,19 @@ pub fn effective_settings() -> Vec<EffectiveSettingRow> {
     let file = FileLayer::read();
     // `var_os` keeps a non-UTF-8 value from being read as "unset", and
     // `to_str` returns `Option`, so no fallible conversion is swallowed here.
-    report(
+    let mut rows = report(
         config,
         file.as_ref(),
         |name| std::env::var_os(name).and_then(|value| value.to_str().map(str::to_owned)),
         launch_origin,
-    )
+    );
+    for row in &mut rows {
+        if let Some(path) = Config::managed_file_for(&row.key) {
+            row.source = EffectiveSource::File;
+            row.origin = Some(path.display().to_string());
+        }
+    }
+    rows
 }
 
 /// The rows for `config`, with each one's source decided from the layers.

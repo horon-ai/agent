@@ -12,6 +12,8 @@
 
 In the terminal client a parked call shows a prompt: `y` once, `a` always (for calls like it), `n` deny. `[tools] bash_patterns` rules are checked before the mode; the first match wins. Scoped workspace-tool, file and folder approval grants persist for `[tools] approval_grant_ttl_days` (default `7`) and can be managed with `horon approvals grants list` and `horon approvals grants revoke`. `[tools] restricted_paths` and `[tools] dual_confirm_classes` add explicit protected paths and dual-confirmation classes. An unattended session that stops for approval is answered with `horon approvals resolve` ([sessions.md](sessions.md)).
 
+An administrator can fix the mode and the sandbox for a whole machine ([configuration.md](configuration.md#settings-an-administrator-fixes)).
+
 ## Plan mode
 
 `alt+m` or `/plan on` makes the session read-only while it drafts a plan. Only read-only calls run; writes, shells and network effects are refused with `plan_mode`. Once the plan is approved, effects are allowed again.

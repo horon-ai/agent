@@ -240,6 +240,10 @@ impl PlatformAdapter for Adapter {
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
     }
 
+    fn managed_config_dir() -> PathBuf {
+        PathBuf::from("/etc/horon")
+    }
+
     fn system_locale() -> Option<String> {
         locale::system_locale()
     }
