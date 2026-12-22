@@ -234,6 +234,7 @@ Both talk the harness API (protocol v1) over the `api-bridge` socket and can sta
 | Unattended runs | Turn recovery, `horon runtime-state` for durable pending inputs and `horon approvals` for a run that stopped waiting on a person ([docs](https://agent.horon.ai/reference/safety/safety)). |
 | Agent-to-agent messaging | An `irc` mailbox bus, on by default (`[tools] irc = false` removes it), lets agents in one daemon `send`, `wait`, `inbox` and `list` ([docs](https://agent.horon.ai/reference/runtime/irc)). |
 | Personas | Give the agent another name and voice (tone, length, Korean speech level, how it addresses you) from a validated TOML file: `horon persona`, `/persona` in the TUI or `run --persona`. A persona changes prose only, never tools, permissions or safety, and the default `horon` leaves the prompt as it is ([docs](https://agent.horon.ai/reference/runtime/persona)). |
+| GitHub Action | `uses: horon-ai/agent@<tag>` runs a prompt in a workflow on Linux, macOS or Windows and returns the answer as an output ([docs](docs/github-action.md)). |
 | Workspace trust | Project-local MCP config is skipped until its digest is trusted, and `--trust-workspace` records the decision ([docs](https://agent.horon.ai/reference/safety/security)). |
 | TLS without OpenSSL | rustls with the union of bundled webpki roots and the OS trust store; the Linux binary needs only glibc, libm and libgcc_s ([docs](https://agent.horon.ai/reference/release/install)). |
 

@@ -1,0 +1,64 @@
+name: Horon Agent
+description: Run Horon Agent on a prompt, against the model endpoint you choose, and use its answer in later steps.
+author: Horon AI
+branding:
+  icon: terminal
+  color: blue
+
+inputs:
+  prompt:
+    description: What the agent should do.
+    required: true
+  base-url:
+    description: "The model endpoint with its version prefix, such as https://llm.example.com/v1."
+    required: true
+  model:
+    description: The model id at that endpoint.
+    required: true
+  api-key:
+    description: The key for the endpoint. Leave it out for an endpoint without one.
+    default: ""
+  type:
+    description: "What the endpoint speaks: openai-compatible, openai-responses, anthropic-compatible or gemini-compatible."
+    default: openai-compatible
+  args:
+    description: "More flags for `horon run`, one per line, such as --max-time=600."
+    default: ""
+  working-directory:
+    description: Where the agent works.
+    default: "."
+  version:
+    description: "The release to install, such as v0.1.34. When empty, the one this action is pinned to, or the latest."
+    default: ""
+
+outputs:
+  response:
+    description: The agent's answer.
+    value: ${{ steps.run.outputs.response }}
+  session-id:
+    description: The id of the session the run left on the runner.
+    value: ${{ steps.run.outputs.session-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Horon Agent
+      shell: bash
+      env:
+        HORON_AGENT_VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: '"$GITHUB_ACTION_PATH/scripts/action/install.sh"'
+    # Inputs travel in the environment, so text that came from an issue or a
+    # pull request is never part of a script.
+    - name: Run Horon Agent
+      id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ACTION_PROMPT: ${{ inputs.prompt }}
+        ACTION_BASE_URL: ${{ inputs.base-url }}
+        ACTION_MODEL: ${{ inputs.model }}
+        ACTION_API_KEY: ${{ inputs.api-key }}
+        ACTION_TYPE: ${{ inputs.type }}
+        ACTION_ARGS: ${{ inputs.args }}
+      run: '"$GITHUB_ACTION_PATH/scripts/action/run.sh"'

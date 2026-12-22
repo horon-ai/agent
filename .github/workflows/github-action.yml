@@ -1,0 +1,85 @@
+name: GitHub Action
+
+# Runs action.yml as another repository would, against the mock model.
+on:
+  pull_request:
+    paths:
+      - action.yml
+      - scripts/action/**
+      - .github/workflows/github-action.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  use:
+    name: Use (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Start the mock model
+        run: |
+          python="$(command -v python3 || command -v python)"
+          nohup "$python" scripts/perf/mock_llm_server.py --port 18799 >"$RUNNER_TEMP/mock.log" 2>&1 &
+          for _ in $(seq 1 50); do
+            curl -s -o /dev/null http://127.0.0.1:18799/ && exit 0
+            sleep 0.2
+          done
+          cat "$RUNNER_TEMP/mock.log"; exit 1
+
+      - name: Ask the agent
+        id: agent
+        uses: ./
+        with:
+          prompt: |
+            Say "hello"; $(exit 9) `exit 9` ${HOME}
+            --and a second line
+          base-url: http://127.0.0.1:18799/v1
+          model: mock-model
+          api-key: not-a-secret
+          args: |
+            --max-time=120
+            --max-cost=1
+
+      - name: Check the answer
+        env:
+          RESPONSE: ${{ steps.agent.outputs.response }}
+          SESSION: ${{ steps.agent.outputs.session-id }}
+        run: |
+          [ "$RESPONSE" = "mock-ok" ]
+          [[ "$SESSION" == session_* ]]
+
+      - name: Ask an endpoint that is not there
+        id: failing
+        continue-on-error: true
+        uses: ./
+        with:
+          prompt: hello
+          base-url: http://127.0.0.1:1/v1
+          model: mock-model
+          args: --max-time=60
+
+      - name: Check that the step failed with a reason
+        env:
+          OUTCOME: ${{ steps.failing.outcome }}
+          RESPONSE: ${{ steps.failing.outputs.response }}
+        run: |
+          [ "$OUTCOME" = "failure" ]
+          [ -n "$RESPONSE" ]
