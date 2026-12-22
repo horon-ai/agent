@@ -1,6 +1,8 @@
 //! Offline, non-destructive legacy migration. No process-global HOME is read.
 pub use crate::legacy_completion::{IndexCompletion, complete_index_migration, complete_index_migration_with_hook};
-pub use crate::legacy_runtime::{LegacyIndexStamp, RuntimeSources, require_index_migration, runtime_sources};
+pub use crate::legacy_runtime::{
+    LegacyIndexStamp, RuntimeSources, require_index_migration, require_no_snapshot, runtime_sources,
+};
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

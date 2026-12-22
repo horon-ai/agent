@@ -41,7 +41,7 @@ impl Session {
     }
 
     fn load_events_mode(paths: store::SessionPaths, id: store::SessionId, include_transcript: bool) -> Result<Self> {
-        super::event_origin::validate_legacy_source(&paths, &id)?;
+        super::event_origin::validate_sources(&paths, &id)?;
         let external_source = super::event_store::external_source(&paths, &id)?;
         let restored = if include_transcript {
             super::event_cache::restore(&paths, &id)?
