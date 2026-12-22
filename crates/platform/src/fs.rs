@@ -167,9 +167,8 @@ pub fn request_owner_only_mode(options: &mut OpenOptions) {
 
 /// Create a directory only its owner can enter.
 ///
-/// On Unix the mode is requested at creation and an existing leaf is an error
-/// the caller decides about; on Windows the whole path is created with the
-/// parent's inherited ACL.
+/// An existing leaf is an error the caller decides about. On Unix the mode is
+/// requested at creation; on Windows the folder has the parent's inherited ACL.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     Current::create_private_dir(path)
 }

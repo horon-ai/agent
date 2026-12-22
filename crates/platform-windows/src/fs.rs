@@ -66,6 +66,48 @@ mod tests {
         assert_eq!(std::fs::read(&to).expect("read to"), b"new");
         assert!(!from.exists(), "the staged file is consumed");
     }
+
+    /// Who may enter `path`, as the system's own tool prints it.
+    fn icacls(path: &Path, change: &[&str]) -> String {
+        let output = std::process::Command::new("icacls")
+            .arg(path)
+            .args(change)
+            .output()
+            .expect("icacls");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    #[test]
+    fn a_folder_that_somebody_else_may_enter_becomes_its_owners_again() {
+        const EVERYONE: &str = "*S-1-1-0";
+        let directory = tempfile::tempdir().expect("temporary directory");
+        icacls(directory.path(), &["/grant", &format!("{EVERYONE}:(OI)(CI)(R)")]);
+        let folder = directory.path().join("private");
+        std::fs::create_dir(&folder).expect("the folder");
+        assert!(
+            icacls(&folder, &[]).contains("(I)"),
+            "the folder has the entries of its parent"
+        );
+
+        set_dir_permissions_owner_only(&folder).expect("restrict");
+        let private = icacls(&folder, &[]);
+        assert!(!private.contains("(I)"), "{private}");
+        assert!(
+            private.contains("(OI)(CI)(IO)(F)"),
+            "what is made in it is private too: {private}"
+        );
+
+        set_dir_permissions_owner_only(&folder).expect("restrict again");
+        assert_eq!(icacls(&folder, &[]), private);
+
+        for change in [&["/grant", &format!("{EVERYONE}:(R)")][..], &["/inheritance:e"]] {
+            icacls(&folder, change);
+            assert_ne!(icacls(&folder, &[]), private, "{change:?}");
+            set_dir_permissions_owner_only(&folder).expect("restrict");
+            assert_eq!(icacls(&folder, &[]), private, "{change:?}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -136,7 +178,9 @@ pub(crate) fn request_owner_only_mode(_options: &mut OpenOptions) {
 }
 
 pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
-    fs::create_dir_all(path)
+    // A folder that is there is an error, as on Unix: the caller restricts a new
+    // one, and that walks everything in it.
+    fs::create_dir(path)
 }
 
 pub(crate) fn verify_private_file(path: &Path, file: &File) -> io::Result<()> {
@@ -382,6 +426,85 @@ pub(crate) fn system_drive() -> PathBuf {
     }
 }
 
+/// Whether `path` lets in `user` and nobody else already, by a list of its own.
+///
+/// Setting the list of a folder again makes Windows go through every file below
+/// it, which grows with the number of sessions, so it is not done for nothing.
+/// Whatever cannot be read counts as not private.
+fn is_owner_only(
+    wide_path: &[u16],
+    user: windows_sys::Win32::Security::PSID,
+    inheritance: windows_sys::Win32::Security::ACE_FLAGS,
+) -> bool {
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::{GENERIC_ALL, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        ACCESS_ALLOWED_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetSecurityDescriptorControl,
+        INHERIT_ONLY_ACE, SE_DACL_PROTECTED, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    };
+    use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+    use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
+
+    let mut acl = null_mut();
+    let mut descriptor = null_mut();
+    // SAFETY: the path ends with a zero, and both results are written on success.
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            wide_path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut acl,
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != 0 {
+        return false;
+    }
+    let private = (|| {
+        let (mut control, mut revision) = (0, 0);
+        // SAFETY: the descriptor is the one just returned and is freed below.
+        if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0
+            || control & SE_DACL_PROTECTED == 0
+            || acl.is_null()
+        {
+            return false;
+        }
+        let (mut here, mut below) = (false, inheritance == 0);
+        // SAFETY: a list that is there is valid for as long as its descriptor.
+        for index in 0..u32::from(unsafe { (*acl).AceCount }) {
+            let mut entry: *mut c_void = null_mut();
+            // SAFETY: the index is within the count of the list.
+            if unsafe { GetAce(acl, index, &mut entry) } == 0 {
+                return false;
+            }
+            // SAFETY: every entry starts with its header, and the type says that
+            // a mask and a SID follow before either of them is read.
+            let entry = unsafe { &*entry.cast::<ACCESS_ALLOWED_ACE>() };
+            if u32::from(entry.Header.AceType) != ACCESS_ALLOWED_ACE_TYPE
+                || unsafe { EqualSid((&raw const entry.SidStart).cast_mut().cast(), user) } == 0
+            {
+                return false;
+            }
+            let flags = u32::from(entry.Header.AceFlags);
+            if entry.Mask & GENERIC_ALL != 0 || entry.Mask & FILE_ALL_ACCESS == FILE_ALL_ACCESS {
+                here |= flags & INHERIT_ONLY_ACE == 0;
+                below |= flags & SUB_CONTAINERS_AND_OBJECTS_INHERIT == SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+            }
+        }
+        here && below
+    })();
+    // SAFETY: the system allocated the descriptor for this call.
+    unsafe {
+        LocalFree(descriptor);
+    }
+    private
+}
+
 fn set_windows_acl_owner_only(path: &Path, inheritance: windows_sys::Win32::Security::ACE_FLAGS) -> io::Result<()> {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
@@ -429,6 +552,11 @@ fn set_windows_acl_owner_only(path: &Path, inheritance: windows_sys::Win32::Secu
         }
         let user = unsafe { &*(token_user.as_ptr().cast::<TOKEN_USER>()) };
 
+        let mut wide_path = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+        if is_owner_only(&wide_path, user.User.Sid, inheritance) {
+            return Ok(());
+        }
+
         let trustee = TRUSTEE_W {
             pMultipleTrustee: null_mut(),
             MultipleTrusteeOperation: 0,
@@ -448,7 +576,6 @@ fn set_windows_acl_owner_only(path: &Path, inheritance: windows_sys::Win32::Secu
             return Err(io::Error::from_raw_os_error(acl_status as i32));
         }
 
-        let mut wide_path = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
         let security_status = unsafe {
             SetNamedSecurityInfoW(
                 wide_path.as_mut_ptr(),

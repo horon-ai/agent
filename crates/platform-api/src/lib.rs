@@ -271,9 +271,9 @@ pub trait PlatformAdapter {
 
     /// Create a directory only its owner can enter.
     ///
-    /// Unix creates it with mode `0o700` and refuses to reuse an existing leaf
-    /// silently through the caller's own retry. Windows creates the whole path
-    /// and inherits the parent's ACL.
+    /// An existing leaf is an error on every system, so that the caller knows a
+    /// new one. Unix creates it with mode `0o700`; on Windows it inherits the
+    /// parent's ACL until the caller restricts it.
     fn create_private_dir(path: &Path) -> io::Result<()>;
 
     /// Verify that `file` is the private regular file `path` names.
