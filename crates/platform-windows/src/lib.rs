@@ -515,6 +515,10 @@ impl PlatformAdapter for Adapter {
         false
     }
 
+    fn end_with_this_process(pid: u32) -> io::Result<Box<dyn Send + Sync>> {
+        Ok(Box::new(package_child::own_running(pid)?))
+    }
+
     fn request_graceful_stop(pid: u32) -> io::Result<StopRequest> {
         // There is no catchable termination signal; the tree is terminated at
         // once, so there is nothing left for an escalation step.

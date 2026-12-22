@@ -35,6 +35,8 @@ pub enum ToolProcessKind {
     Bash,
     /// A command handed to the background manager.
     Background,
+    /// The browser of the `browser` tool.
+    Browser,
     /// The debugger of the `debug` tool, with the program it runs.
     Debug,
     /// The Python kernel of the `eval` tool.
@@ -51,6 +53,7 @@ impl ToolProcessKind {
         match self {
             Self::Bash => "bash",
             Self::Background => "background",
+            Self::Browser => "browser",
             Self::Debug => "debug",
             Self::Eval => "eval",
             Self::Mcp => "mcp",

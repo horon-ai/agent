@@ -7,7 +7,7 @@
 
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use horon_agent_platform_api::{FileIds, FileStamp};
 
@@ -97,6 +97,14 @@ pub fn is_private_file(metadata: &Metadata) -> bool {
 /// Whether `path` names a file this process may execute.
 pub fn is_executable(path: &Path) -> bool {
     Current::is_executable(path)
+}
+
+/// The program a command called `name` starts, looked up on `PATH`.
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .flat_map(|folder| [folder.join(name), folder.join(format!("{name}.exe"))])
+        .find(|program| is_executable(program))
 }
 
 /// Whether metadata from `symlink_metadata` describes a path indirection.

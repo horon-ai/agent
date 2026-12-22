@@ -95,6 +95,7 @@ horon-agent-agent-runtime = { path = "../agent-runtime" }
 horon-agent-ambient-types = { path = "../ambient-types" }
 horon-agent-provider-core = { path = "../provider-core" }
 horon-agent-schema-dialect = { path = "../schema-dialect" }
+horon-agent-browser = { path = "../browser" }
 horon-agent-dap = { path = "../dap" }
 horon-agent-lsp = { path = "../lsp" }
 horon-agent-update-core = { path = "../update-core" }

@@ -57,7 +57,8 @@ use windows_sys::Win32::System::JobObjects::{
     TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
+    THREAD_SUSPEND_RESUME,
 };
 
 /// The longest single pause while the grace period runs out.
@@ -255,6 +256,25 @@ fn lock_executable(program: &Path) -> io::Result<std::fs::File> {
             }
         })?;
     Ok(file)
+}
+
+/// Put a process that runs already into a job of its own and answer the job: the
+/// process and what it starts from now on end when it is closed.
+pub(crate) fn own_running(pid: u32) -> io::Result<OwnedHandle> {
+    let job = create_job()?;
+    // SAFETY: the call takes no pointers, and a null answer is refused below.
+    let process = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
+    if process.is_null() {
+        return Err(described(format!("open process {pid}"), io::Error::last_os_error()));
+    }
+    // SAFETY: `OpenProcess` returned a fresh, uniquely owned handle.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    // SAFETY: both handles are open for this call and carry the rights it needs.
+    if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) } == 0 {
+        let error = io::Error::last_os_error();
+        return Err(described(format!("place process {pid} in its own Job Object"), error));
+    }
+    Ok(job)
 }
 
 /// Create the job that owns one package child's tree.

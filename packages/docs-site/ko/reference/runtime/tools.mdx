@@ -1055,6 +1055,19 @@ grep 모드에서 `before`와 `after`로 일치한 줄 앞뒤를 원래 줄 번�
 
 `block` 모드는 거절할 때 `SECRET_BLOCK`으로 시작하는 오류를 돌려주고, 몇 건이 어느 이름으로 걸렸는지와 `obfuscate`로 바꾸는 방법을 함께 적는다.
 
+## Browser (browser)
+
+`browser` 도구(`crates/app-core/src/tool/browser.rs`)는 설치된 Chromium 계열 브라우저로 웹 페이지를 쓴다. `crates/browser`가 Chrome DevTools Protocol로 대화하고 아무것도 설치하지 않는다. 쓰는 법은 `docs/search-and-web.md`에 있다.
+
+- 세션마다 브라우저 하나를 쓰고, 끝날 때 지우는 임시 프로필을 준다. 첫 `open`에 시작하고 `session_resources`에 `browser`로 센다. 세션이 끝나거나 `close`를 부르거나 `[server] idle_hibernation_secs`가 지나면 끝난다.
+- 연결은 브라우저가 물려받는 파이프라서 이 컴퓨터의 다른 프로그램이 닿을 수 없다. Windows에서는 브라우저의 실행기를 거쳐 파이프를 넘길 수 없으므로, 브라우저가 스스로 고른 루프백 포트로 듣고 잡 객체가 데몬과 함께 끝낸다.
+- `crates/browser/src/page.js`는 페이지의 격리된 영역에서 돌며 페이지를 읽는 순서대로 줄로 바꾼다. 쓸 수 있는 것에는 표시(`e12`)가 붙고, 문서가 바뀔 때까지 그 요소에 남으며, 한 세션에서 같은 표시를 두 번 주지 않는다. 섀도 루트와 같은 출처의 프레임도 포함한다.
+- 도구는 마지막으로 보여 준 글을 기억한다. 동작 뒤에는 달라진 줄만 답하고, 페이지 전체가 더 짧으면 전체를 답한다. 그래서 한 단계의 비용이 페이지 크기에 따라 늘지 않는다.
+- 입력은 요소가 보이고 쓸 수 있고 가려지지 않았는지 확인한 뒤 실제 마우스와 키 이벤트로 보낸다.
+- `look`, `wait`, `screenshot`, `messages`는 읽기 효과를 선언한다. 나머지 동작은 프로세스와 네트워크 효과를 선언하고, 승인 모드가 그에 따른다.
+- `file://` 주소는 경로 정책을 거친다. `[sandbox]`가 켜져 있으면 도구를 거부한다. 브라우저는 자체 시스템 서비스가 필요해 작업 폴더 안으로 제한할 수 없다.
+- `[browser] enabled = false`면 도구가 빠진다.
+
 ## Debugger (debug)
 
 `debug` 도구(`crates/app-core/src/tool/debug.rs`)는 설치된 디버거로 프로그램을 돌린다. 네이티브 프로그램은 `lldb-dap`이나 gdb 14 이상, Python은 debugpy, Go는 Delve를 쓴다. `crates/dap`이 디버그 어댑터 프로토콜로 대화하고 아무것도 설치하지 않는다. 쓰는 법은 `docs/shell.md`에 있다.

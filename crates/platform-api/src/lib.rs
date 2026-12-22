@@ -462,6 +462,15 @@ pub trait PlatformAdapter {
     /// decision to the caller's own shutdown.
     fn bind_process_lifetime_to_parent() -> bool;
 
+    /// Make the running process `pid` end when the answer is dropped or this
+    /// process ends, whichever comes first.
+    ///
+    /// Only Windows can take over a process that runs already, with a job of its
+    /// own. Elsewhere the caller gives the process a pipe whose end it notices.
+    fn end_with_this_process(_pid: u32) -> io::Result<Box<dyn Send + Sync>> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
     /// Ask the process group led by `pid` to stop.
     ///
     /// Unix sends `SIGTERM` to the group, which the daemon can catch; Windows

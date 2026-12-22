@@ -453,6 +453,15 @@ network = true
 # More folders they may change, such as "~/.cargo".
 writable = []
 
+[browser]
+# The `browser` tool: open web pages in a real browser, read them as text, click,
+# type and take pictures. It drives a Chrome, Chromium, Edge or Brave that is
+# installed, with an empty profile that is deleted afterwards, and starts nothing
+# before the first page.
+enabled = true
+# The program to start instead of the one it finds. Env override: HORON_AGENT_BROWSER.
+path = ""
+
 [acp]
 # Agent Client Protocol adapter compatibility profile: standard, extended, or full.
 # standard emits only spec-compatible ACP messages.
