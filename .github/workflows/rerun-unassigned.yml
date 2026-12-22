@@ -1,0 +1,42 @@
+name: Rerun Unassigned Jobs
+
+env:
+  HORON_AGENT_CI: "1"
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
+# GitHub cancels a queued job after 15 minutes without a runner. macOS arm64
+# runners are short for hours at a time, and nothing else is wrong with such a
+# run. `workflow_run` uses the copy of this file on `main`, and never code of
+# the run it looks at.
+on:
+  workflow_run:
+    workflows: [CI, Package compat, GitHub Action]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    name: Run jobs again that no runner took
+    # One of these follows a run through all its attempts.
+    if: >-
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Run them again until a runner takes them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/ci/rerun_unassigned.py "$RUN_ID"
