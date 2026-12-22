@@ -28,6 +28,19 @@ pub fn parent_pid() -> Option<u32> {
     None
 }
 
+/// Windows signals no parent when a child ends, so this never wakes.
+pub struct ChildExits;
+
+impl ChildExits {
+    pub fn watch() -> Self {
+        Self
+    }
+
+    pub async fn next(&mut self) {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// Windows has no graceful POSIX termination signal this process can receive,
 /// so the future never resolves.
 pub async fn wait_for_termination() -> &'static str {
