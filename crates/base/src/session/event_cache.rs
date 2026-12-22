@@ -155,7 +155,7 @@ fn write_beside(session: &Session, write: impl FnOnce() -> Result<()> + Send + '
     let Some(writer) = &session.event_state.writer else {
         return write();
     };
-    writer.defer(Derived::Facade, session.derived_delay(), move |_| {
+    writer.defer(Derived::Facade, session.derived_pause(), move |_| {
         if let Err(error) = write() {
             crate::logging::warn(&format!("Session committed; auxiliary cache needs repair: {error}"));
         }

@@ -16,6 +16,7 @@ adding to it.
 from __future__ import annotations
 
 import os
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -124,27 +125,34 @@ def measure(runners: list, results: list[dict], mock, repeats: int, timeout: flo
 
     worked: list[list[dict]] = [[] for _ in runners]
     resumed: list[list[dict]] = [[] for _ in runners]
-    last: list[tuple[Conversation, str] | None] = [None for _ in runners]
+    last: list[tuple[Conversation, str, str] | None] = [None for _ in runners]
     for repeat in range(REPEATS if SCENARIO in wanted else 1):
         for index, runner in enumerate(runners):
             if results[index]["error"]:
                 continue
-            home, cwd = new_root(roots[runner.name][0], SCENARIO, repeat)
+            if last[index] is not None:
+                # Only the newest conversation is resumed, and a home can be large.
+                shutil.rmtree(last[index][2], ignore_errors=True)
+                last[index] = None
+            home = None
             try:
+                home, cwd = new_root(roots[runner.name][0], SCENARIO, repeat)
                 root = prepare(cwd)
                 conversation = runner.conversation(mock, home, cwd)
                 run, requests = attempt(conversation.start(rounds.prompt(root)), conversation.env, cwd)
                 run["calls"] = read_calls(requests, root)
-                last[index] = (conversation, cwd)
+                last[index] = (conversation, cwd, home)
             except Exception as exc:  # noqa: BLE001 - one row's failure is that row's result
                 run = {"ms": None, "error": str(exc)[:300], "calls": {}}
+                if home is not None:
+                    shutil.rmtree(home, ignore_errors=True)
             worked[index].append(run)
     if RESUME in wanted:
         for _ in range(max(1, repeats)):
             for index, runner in enumerate(runners):
                 if last[index] is None:
                     continue
-                conversation, cwd = last[index]
+                conversation, cwd, _home = last[index]
                 try:
                     run, requests = attempt(conversation.resume(rounds.resume_prompt()), conversation.env, cwd)
                     run["sentinel_seen"] = any(request.get("sentinel_seen") for request in requests)

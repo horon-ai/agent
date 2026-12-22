@@ -120,6 +120,14 @@ The cost of that held path is measured: `crates/tui/examples/scroll_bench.rs` ex
 frame a real `shift+up` draws, so a change to how the newest item or the block under the view is wrapped lands in the `tui` suite's
 `scroll` table instead of going unnoticed behind a frame-at-the-end number.
 
+### What sessions share
+
+An open session costs its own transcript and state. What is the same for all of them is held once.
+
+- **Tool catalog.** The converted catalog of a profile is kept beside the profile as the text a request contains (`crates/provider-openai/src/chat/wire_tools.rs`). Sessions that build the same one at the same time all take the copy that was finished first.
+- **Built-in prompts.** The base prompt and the swarm guidance are borrowed from the binary. Only a file that replaces one is held per session.
+- **Event channels.** A channel reserves room for the largest event in each of the 32 slots it starts with, and a session holds several channels. `ServerEvent` is therefore kept at 208 bytes or less: a larger payload, such as `SessionHistory`, is boxed, and the build fails when one is not.
+
 ### Ratchet expectations
 
 #### Session and transcript memory
@@ -267,13 +275,25 @@ and `server:memory`.
 ## Freed heap after a turn
 
 A turn frees most of what it allocated, but the allocator keeps those pages, so the server's resident size would stay at its peak. When a turn
-ends, the server schedules one release (`crates/app-core/src/server/heap_release.rs`). It runs once no turn has been running for 150 ms, on a
+ends, the server schedules one release (`crates/app-core/src/server/heap_release.rs`). It runs once no turn has been running for 300 ms, on a
 blocking thread, and it covers every session that finished meanwhile. A server that is never quiet releases every 30 s.
+
+The wait is longer than the threads of a turn live. An idle blocking thread ends after 200 ms and the thread of a session writer after 100 ms,
+and glibc hands back what it cached for a thread only when the thread ends.
 
 `release_retained_heap` asks the system allocator through `platform::process::release_free_heap`: `malloc_trim` on glibc,
 `malloc_zone_pressure_relief` on macOS, and `HeapSetInformation(HeapOptimizeResources)` followed by `HeapCompact` on Windows. musl has no such call.
-On macOS the pages go back to the system at once, and the process footprint (Activity Monitor's "Memory") falls, but the resident size counts
-them until something else needs them. The RSS cells of the macOS benchmark therefore do not show a release.
+
+A Mac counts a page that was given back as resident until something else needs it. A release shows in the process footprint (Activity Monitor's
+"Memory"), not in the RSS cells of the macOS benchmark. How much the call does depends on the system (run 50939171345, footprint of about 50 MB of
+blocks after they were freed and after the call):
+
+| Blocks | macOS 15.8, freed | macOS 15.8, after the call | macOS 26.7, freed | macOS 26.7, after the call |
+|---|---|---|---|---|
+| 512 bytes | 2.2 MB | 0 MB | 0.6 MB | 0.6 MB |
+| 64 KB | 2.8 MB | 0.1 MB | 49.3 MB | 49.3 MB |
+
+macOS 26 gives most small blocks back as they are freed, keeps freed 64 KB blocks for reuse, and the call changes neither.
 
 ## Allocator A/B: glibc stays the Linux default
 

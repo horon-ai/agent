@@ -1100,10 +1100,12 @@ pub enum Request {
 pub mod acp_v2_events;
 pub mod event_types;
 mod events;
+mod history;
 mod model_identity;
 pub use acp_v2_events::{BackgroundWorkEvent, BackgroundWorkItem};
 pub use event_types::{FileDiffWire, PlanEntryWire, TodoEditResultEvent};
 pub use events::ServerEvent;
+pub use history::SessionHistory;
 pub use model_identity::RuntimeModelIdentity;
 
 /// One question's chosen option labels, as answered by a client.

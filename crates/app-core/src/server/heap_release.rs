@@ -8,9 +8,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// How long no turn may run before the release. The commit that closes a turn
-/// and its derived files are written in this time.
-const QUIET: Duration = Duration::from_millis(150);
+/// How long no turn may run before the release. In this time the commit that
+/// closes a turn and its derived files are written, and the threads that only
+/// served the turn end, which hands back what the allocator kept for each.
+const QUIET: Duration = Duration::from_millis(300);
 
 /// How long running turns may hold the release back on a server that never rests.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);

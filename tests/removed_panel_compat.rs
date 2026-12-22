@@ -20,7 +20,7 @@ fn old_history_payload_with_removed_panel_fields_still_loads() {
     });
     let decoded: ServerEvent = serde_json::from_value(old).expect("old history must keep loading");
     match decoded {
-        ServerEvent::History { messages, .. } => assert_eq!(messages.len(), 1),
+        ServerEvent::History(history) => assert_eq!(history.messages.len(), 1),
         other => panic!("expected History, got {other:?}"),
     }
 }

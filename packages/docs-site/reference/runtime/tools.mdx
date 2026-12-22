@@ -431,6 +431,15 @@ file. The model reads a path with `read` if it needs the contents.
 | A URL-only `data` entry | Error. The tool never fetches a second host. |
 | Call runs past 180 s | Error. An image is slow, so the bound is generous, but it exists. |
 
+## Login files and the daemon's commands
+
+A daemon that launchd, a service manager or a desktop app started has nothing of what the user's shell sets up, often not even their `PATH`. So it starts its `bash` commands with what a login shell ends up with (`crates/app-core/src/tool/bash/login_state.rs`). One login shell reads the files and reports its variables, functions, aliases and options. What differs from a plain shell goes into the environment of each command, and what only a shell can hold into `$HORON_HOME/state/login-shell.bash`, which bash reads first because `BASH_ENV` names it.
+
+- The report is made when a client opens a session, and again at the first command after a login file changed or ten minutes passed. A login shell for every command would read all of those files each time, which takes longer than most commands.
+- A `BASH_ENV` that the user exports is read as well, and the command itself sees that value or none.
+- When the files fail or need more than ten seconds, a warning is logged and commands start with the daemon's own environment.
+- A one-shot `run` passes on the environment of its caller and reads no login file.
+
 ## `bash` environment from direnv
 
 Set `[tools] bash_direnv = true` with direnv 2.38 or later on `PATH` to load new environment variables for local POSIX shell calls, including PTY and background calls. Horon looks up the file from the shell's starting directory, only inside the session workspace. Both [Horon workspace trust](/reference/safety/security#workspace-trust) and direnv approval are required. If direnv blocks the file, review it and run `direnv allow` in its directory.
@@ -663,6 +672,20 @@ The safety rules for `delete` live in one place, `remove` in `crates/base/src/ma
 Refusal text names the source a name belongs to. A skill from a working folder's `.agents/skills`, for example, reads "a project skill from the agents source (\<directory>)". The text is built by reading the skill source table (`SOURCES` in `crates/base/src/skill/sources.rs`), so it never invents a directory the table does not have.
 
 In plan mode every action that writes is refused, `install` included, which additionally declares the network effect for its clone. `manage_skill` declares those effects per action, and the plan-mode gate blocks calls with the write effect before execution. That gate is described in [Tool effects, plan mode, and approval tiers](#tool-effects-plan-mode-and-approval-tiers).
+
+## Jupyter notebooks as cells
+
+`read`, `edit` and `write` handle an `.ipynb` file as text with one heading per cell, `# %% [code] id=calc` (`crates/app-core/src/tool/notebook.rs`). The model needs no notebook tool and no cell numbers, and pays no tokens for JSON escapes or embedded images.
+
+| Step | What happens |
+|---|---|
+| `read` | Every cell is shown under its heading. The outputs follow the last line in short form: 2,000 bytes per cell, about 16,000 per notebook, and only the type and size of an image. |
+| `edit` | The change is made in that text, and only the cells that differ are written anew. All other bytes stay, so a long number in an output is never rounded. |
+| A changed code cell | Its `outputs` and `execution_count` are cleared, because they belong to the old code. Its id and metadata stay. |
+| A new heading | Makes a cell. Notebooks of format 4.5 or later get an id for it. |
+| `write` with a cell heading in the first line | Makes a notebook, or replaces one and keeps the cells that did not change. |
+
+A notebook stays plain JSON when it could not be shown without loss: a format before 4, JSON that does not parse, or a cell that contains a line like a heading. `read path:raw`, `apply_patch`, `replace` and `agentgrep` always work on the JSON. An unchanged notebook that is read again is sent again, because running it changes its outputs and not its cells.
 
 ## Reading pull requests and issues
 

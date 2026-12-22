@@ -60,6 +60,7 @@ mod monitor;
 mod name_suggestions;
 pub(crate) mod nested_agents;
 pub(crate) mod new_context;
+mod notebook;
 pub(crate) mod package_tool;
 mod patch;
 pub mod path_policy;
@@ -142,7 +143,6 @@ fn build_allows(name: &str) -> bool {
 }
 
 /// Release every per-session cache this module owns.
-///
 /// A closed session must not keep a monitor runtime (and its sampler thread), an
 /// answer ledger, or a durable input store alive. The journals keep the durable
 /// rows; this releases only the in-memory handles.
@@ -524,7 +524,7 @@ struct LazyActivation {
 
 /// The scratch directory a child shell receives, re-exported so the approval
 /// gate can assess the same path bash does, and bash's output cursor.
-pub(crate) use bash::{BackgroundTail, tool_scratch_dir_for_risk};
+pub(crate) use bash::{BackgroundTail, tool_scratch_dir_for_risk, warm_login_state};
 
 /// Registry of available tools (Arc-wrapped for sharing)
 ///
@@ -2708,17 +2708,17 @@ impl Registry {
         }
 
         // Register MCP management tool immediately (with registry for dynamic tool registration)
-        let mcp_tool = mcp::McpManagementTool::new(Arc::clone(&mcp_manager)).with_registry(self.clone());
+        let mcp_tool = mcp::McpManagementTool::new(Arc::clone(&mcp_manager)).with_registry(self);
         self.register("mcp".to_string(), Arc::new(mcp_tool) as Arc<dyn Tool>)
             .await;
         self.register(
             "mcp_search".to_string(),
-            Arc::new(mcp::McpSearchTool::new(Arc::clone(&mcp_manager)).with_registry(self.clone())) as Arc<dyn Tool>,
+            Arc::new(mcp::McpSearchTool::new(Arc::clone(&mcp_manager)).with_registry(self)) as Arc<dyn Tool>,
         )
         .await;
         self.register(
             "mcp_call".to_string(),
-            Arc::new(mcp::McpCallTool::new(Arc::clone(&mcp_manager)).with_registry(self.clone())) as Arc<dyn Tool>,
+            Arc::new(mcp::McpCallTool::new(Arc::clone(&mcp_manager)).with_registry(self)) as Arc<dyn Tool>,
         )
         .await;
 

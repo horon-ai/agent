@@ -13,6 +13,11 @@ use horon_agent_agent_runtime::{
 use horon_agent_base::durable_runtime::{
     Binding, DurableRuntimeStore, Payload, RunStarted, RunStopped, StopCause as JournalStopCause,
 };
+use horon_agent_base::session::RowLanding;
+use std::sync::{Mutex, PoisonError};
+
+/// One session's journal, or `None` until a row needs it.
+type RunJournal = Arc<Mutex<Option<DurableRuntimeStore>>>;
 
 /// The session journals this process already replayed.
 ///
@@ -20,23 +25,24 @@ use horon_agent_base::durable_runtime::{
 /// reopening per turn would turn every turn into a full journal replay. The
 /// store is kept instead and reused: it already catches up on rows other writers
 /// appended before every append, so a cached handle never serves stale state.
-static RUN_JOURNALS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, DurableRuntimeStore>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+///
+/// Each journal has a lock of its own, because a row is flushed under it and one
+/// session's disk is no reason for another session to wait.
+static RUN_JOURNALS: LazyLock<Mutex<HashMap<PathBuf, RunJournal>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// A `run.started` write still running, and the binding it confirms if it lands.
 struct PendingStart {
-    handle: std::thread::JoinHandle<bool>,
+    landing: RowLanding,
     binding: Option<Binding>,
 }
 
-/// `run.started` writes dispatched but not yet joined, keyed by session.
+/// `run.started` writes dispatched but not yet awaited, keyed by session.
 ///
-/// The handle is held here rather than on `Agent` because the entry point must
+/// The answer is held here rather than on `Agent` because the entry point must
 /// reach its turn without yielding first, and this registry lets the write start
-/// before the turn while its join waits until the turn ends.
-static PENDING_RUN_STARTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, PendingStart>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+/// before the turn while the wait for it comes when the turn ends.
+static PENDING_RUN_STARTS: LazyLock<Mutex<HashMap<String, PendingStart>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Starts this process began for a turn before its first commit, by session.
 ///
@@ -44,52 +50,77 @@ static PENDING_RUN_STARTS: std::sync::LazyLock<std::sync::Mutex<std::collections
 /// second start row, so one run keeps one start. A start whose row did not land
 /// is adopted too: the turn still needs its identity, and the binding it would
 /// have confirmed is simply not confirmed.
-static PRESTARTED_RUN_STARTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, RunIdentity>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+static PRESTARTED_RUN_STARTS: LazyLock<Mutex<HashMap<String, RunIdentity>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Dispatch one run row to `session_id`'s journal on a dedicated OS thread.
+fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Write one run row to `session_id`'s journal on a dedicated OS thread.
 ///
-/// The handle is returned rather than awaited, because this entry point must
+/// The answer is returned rather than awaited, because this entry point must
 /// reach its turn and publish its terminal event without yielding: an await in
 /// the turn's tail lets the caller's own timers run before that event lands.
-/// The write still starts before the turn does and is joined before the stop is
-/// recorded, so the journal keeps start-before-stop order, and the join blocks a
-/// few milliseconds instead of yielding the worker.
-fn dispatch_run_row(session_id: &str, run_id: &str, payload: Payload) -> std::thread::JoinHandle<bool> {
+/// Waiting for the answer blocks a few milliseconds instead of yielding the
+/// worker. `written` is called as soon as the row is in the file.
+fn dispatch_run_row(
+    session_id: &str,
+    run_id: &str,
+    payload: Payload,
+    written: impl FnOnce() + Send + 'static,
+) -> RowLanding {
     let session_id = session_id.to_string();
     let run_id = run_id.to_string();
-    std::thread::spawn(move || append_run_row(&session_id, &run_id, payload))
+    let landing = RowLanding::default();
+    let answer = landing.clone();
+    std::thread::spawn(move || {
+        let append = std::panic::AssertUnwindSafe(|| append_run_row(&session_id, &run_id, payload, written));
+        // Whoever waits must hear from this thread even when it panics.
+        answer.settle(std::panic::catch_unwind(append).unwrap_or(false));
+    });
+    landing
 }
 
 /// Append one run row to `session_id`'s journal, on the calling (blocking) thread.
-fn append_run_row(session_id: &str, run_id: &str, payload: Payload) -> bool {
+fn append_run_row(session_id: &str, run_id: &str, payload: Payload, written: impl FnOnce() + Send + 'static) -> bool {
     let Ok(root) = horon_agent_base::storage::horon_agent_dir() else {
         logging::warn(&format!("run row not recorded for {session_id}: no agent home"));
         return false;
     };
-    let key = root
-        .join(horon_agent_base::durable_runtime::JOURNAL_DIR_NAME)
-        .join(session_id);
-    let mut journals = RUN_JOURNALS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let store = match journals.entry(key.clone()) {
-        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-        std::collections::hash_map::Entry::Vacant(entry) => match DurableRuntimeStore::open(session_id) {
-            Ok(store) => entry.insert(store),
+    let journal = Arc::clone(lock(&RUN_JOURNALS).entry(journal_key(root, session_id)).or_default());
+    let mut journal = lock(&journal);
+    let store = match &mut *journal {
+        Some(store) => store,
+        closed => match DurableRuntimeStore::open(session_id) {
+            Ok(store) => closed.insert(store),
             Err(error) => {
                 logging::warn(&format!("run row not recorded for {session_id}: {error}"));
                 return false;
             }
         },
     };
-    match store.append(run_id, payload) {
+    match store.append_announced(run_id, payload, written) {
         Ok(_) => true,
         Err(error) => {
             logging::warn(&format!("run row not recorded for {session_id}: {error}"));
             // A corrupt or gapped journal must not be retried as transient, so
             // the handle is dropped and the next attempt replays it afresh.
-            journals.remove(&key);
+            *journal = None;
             false
         }
+    }
+}
+
+fn journal_key(root: PathBuf, session_id: &str) -> PathBuf {
+    root.join(horon_agent_base::durable_runtime::JOURNAL_DIR_NAME)
+        .join(session_id)
+}
+
+/// Drop the journal kept for a session that closed; the next row reopens it.
+pub(crate) fn forget_session(session_id: &str) {
+    if let Ok(root) = horon_agent_base::storage::horon_agent_dir() {
+        lock(&RUN_JOURNALS).remove(&journal_key(root, session_id));
     }
 }
 
@@ -271,11 +302,7 @@ impl Agent {
         // A one-shot turn confirms its start before the first commit, so the
         // commit's binding publish lands by rename. Adopting that row here keeps
         // the run to one start instead of writing a second one.
-        if let Some(run) = PRESTARTED_RUN_STARTS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&self.session.id)
-        {
+        if let Some(run) = lock(&PRESTARTED_RUN_STARTS).remove(&self.session.id) {
             return run;
         }
         if self.session.is_memory_only() {
@@ -292,12 +319,9 @@ impl Agent {
         let payload = Payload::RunStarted(RunStarted::with_binding(None, binding.clone()));
         // Dispatched, not awaited: the streaming entry point must reach its turn
         // without yielding first. The write still starts before the turn runs and
-        // is joined before the stop is recorded, so start precedes stop on disk.
-        let handle = dispatch_run_row(&self.session.id, identity.run_id(), payload);
-        PENDING_RUN_STARTS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(self.session.id.clone(), PendingStart { handle, binding });
+        // is awaited before the stop is recorded, so start precedes stop on disk.
+        let landing = dispatch_run_row(&self.session.id, identity.run_id(), payload, || {});
+        lock(&PENDING_RUN_STARTS).insert(self.session.id.clone(), PendingStart { landing, binding });
         identity
     }
 
@@ -319,14 +343,11 @@ impl Agent {
     /// a failed one leaves the session on the flushing path, because no journal
     /// row answers the value.
     fn confirm_run_start(&mut self, identity: &RunIdentity) -> bool {
-        let pending = PENDING_RUN_STARTS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&self.session.id);
-        let Some(PendingStart { handle, binding }) = pending else {
+        let pending = lock(&PENDING_RUN_STARTS).remove(&self.session.id);
+        let Some(PendingStart { landing, binding }) = pending else {
             return false;
         };
-        let persisted = handle.join().unwrap_or(false);
+        let persisted = landing.landed();
         note_run_start(&self.session.id, identity.clone(), persisted);
         if persisted && let Some(binding) = binding {
             self.session.note_journal_binding(binding);
@@ -334,41 +355,40 @@ impl Agent {
         persisted
     }
 
-    /// Save the turn's first commit, confirming the run's start before it.
+    /// Save the turn's first commit, writing the run's start beside it.
+    ///
+    /// Neither holds up the model request that follows: the message is in the log
+    /// when this returns, and the session's writer confirms it meanwhile.
     ///
     /// A process that closes the session after this run states the binding its
-    /// first commit publishes in the `run.started` row before the commit writes
-    /// it, so that publish lands by rename: a crash that loses the file still
-    /// reads the row. The same turn adopts the start through [`Self::begin_run`],
-    /// so the run keeps one start row. A row that does not land confirms
-    /// nothing, and the commit takes the flushing path exactly as before.
+    /// first commit publishes in the `run.started` row. The commit's confirmation
+    /// waits for that row and then publishes by rename: a crash that loses the
+    /// file still reads the row. The same turn adopts the start through
+    /// [`Self::begin_run`], so the run keeps one start row. A row that does not
+    /// land confirms nothing, and the publish is flushed instead.
     ///
     /// A failed commit closes a start that did land, so the journal is not left
     /// holding a live run for a turn that never began.
     pub(super) fn save_first_commit(&mut self) -> Result<()> {
         if !self.closes_after_run || self.session.is_memory_only() {
-            return self.save_session();
+            return self.save_session_ahead();
         }
         let run = self.begin_run();
-        let persisted = self.confirm_run_start(&run);
         let session_id = self.session.id.clone();
-        PRESTARTED_RUN_STARTS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(session_id.clone(), run.clone());
-        match self.save_session() {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                PRESTARTED_RUN_STARTS
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .remove(&session_id);
-                if persisted {
-                    self.close_unrun_start(&run);
-                }
-                Err(error)
-            }
+        if let Some(PendingStart {
+            landing,
+            binding: Some(binding),
+        }) = lock(&PENDING_RUN_STARTS).get(&session_id)
+        {
+            self.session.expect_journal_binding(binding.clone(), landing.clone());
         }
+        lock(&PRESTARTED_RUN_STARTS).insert(session_id.clone(), run.clone());
+        self.save_session_ahead().inspect_err(|_| {
+            lock(&PRESTARTED_RUN_STARTS).remove(&session_id);
+            if self.confirm_run_start(&run) {
+                self.close_unrun_start(&run);
+            }
+        })
     }
 
     /// Close the start of a run whose first commit failed, so no live run is
@@ -379,9 +399,7 @@ impl Agent {
             None,
             None,
         ));
-        let persisted = dispatch_run_row(&self.session.id, run.run_id(), payload)
-            .join()
-            .unwrap_or(false);
+        let persisted = dispatch_run_row(&self.session.id, run.run_id(), payload, || {}).landed();
         let mut stop = RunStop::capture(run.run_id(), StopProvenance::InterruptedUnknown);
         if persisted {
             stop.mark_persisted();
@@ -397,9 +415,13 @@ impl Agent {
     /// successful write marks it persisted.
     ///
     /// A session this process closes as soon as the turn returns states the
-    /// binding that close publishes, so the close itself lands by rename. A
-    /// daemon session stays open, so its stop row states nothing and the close
-    /// keeps its flush.
+    /// binding that close publishes, so the close itself lands by rename, and this
+    /// waits until the row is durable. A daemon session stays open, so its stop
+    /// row states nothing and the close keeps its flush. Its turn is reported as
+    /// ended once the row is in the file, and the flush follows. A power cut in
+    /// between leaves the run without a stop, as one a moment earlier would. No
+    /// turn runs again for that: whether a session continues is decided from its
+    /// conversation, which was confirmed before this.
     ///
     /// Returns where the stop landed, so a caller can tell a late stop recorded
     /// as history from the current run's own end.
@@ -422,9 +444,18 @@ impl Agent {
         let persisted = if self.session.is_memory_only() {
             false
         } else {
-            // Synchronous join, for the same reason as the start: the turn's tail
-            // must not yield, and the write itself already runs off this thread.
-            dispatch_run_row(&session_id, run_id, payload).join().unwrap_or(false)
+            // Waited for on this thread, for the same reason as the start: the
+            // turn's tail must not yield, and the write runs off it already.
+            let (announce, written) = std::sync::mpsc::channel();
+            let row = dispatch_run_row(&session_id, run_id, payload, move || {
+                // The receiver waits for this, or for the row that never comes.
+                let _heard = announce.send(());
+            });
+            if self.closes_after_run {
+                row.landed()
+            } else {
+                written.recv().is_ok()
+            }
         };
         if persisted {
             stop.mark_persisted();

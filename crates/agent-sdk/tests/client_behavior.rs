@@ -102,6 +102,49 @@ fn push(event: ApiEvent, writer: &mut dyn Write) {
     write_frame(&mut { writer }, &out).expect("push");
 }
 
+/// A thread that waits for more than the stream parks instead of blocking on it,
+/// so an event and the end of the connection both have to end that rest.
+#[test]
+fn an_event_and_the_end_of_the_stream_unpark_the_named_thread() {
+    let client = fake_harness(|frame, writer| {
+        if let ApiRequest::ListSessions { .. } = &frame.request {
+            // After the caller has read the empty stream and parked.
+            std::thread::sleep(Duration::from_millis(50));
+            push(
+                ApiEvent::TextDelta {
+                    session_id: "s".to_string(),
+                    text: "hello".to_string(),
+                    message_id: None,
+                },
+                writer,
+            );
+            // Ends the harness thread, and with it the connection.
+            std::panic::resume_unwind(Box::new(()));
+        }
+    });
+    let stream = client.events(None);
+    stream.unpark_on_event(std::thread::current());
+    client
+        .notify(ApiRequest::ListSessions {
+            include_archived: false,
+            limit: None,
+        })
+        .expect("the request leaves");
+
+    let started = std::time::Instant::now();
+    let mut heard = None;
+    loop {
+        let ended = client.is_closed();
+        match stream.next_result_timeout(Duration::ZERO).expect("no overflow") {
+            Some(event) => heard = Some(event),
+            None if ended => break,
+            None => std::thread::park_timeout(Duration::from_secs(20)),
+        }
+    }
+    assert!(matches!(heard, Some(ApiEvent::TextDelta { text, .. }) if text == "hello"));
+    assert!(started.elapsed() < Duration::from_secs(10), "a rest ran to its limit");
+}
+
 /// Replies must go to the request that asked for them, not to whichever one
 /// happens to be waiting. Answered out of order on purpose: in-order delivery
 /// would pass even with the correlation removed entirely.

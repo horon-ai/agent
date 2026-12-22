@@ -5,6 +5,7 @@ compiler/installer commands, not a real Docker build.
 """
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -23,6 +24,19 @@ class PublicReleaseTests(unittest.TestCase):
         cargo = (ROOT / "Cargo.toml").read_text()
         self.assertIn('[profile.release]\nopt-level = 1', cargo)
         self.assertIn('[profile.selfdev]\ninherits = "release"\nopt-level = 0', cargo)
+
+    def test_the_measured_binary_is_built_like_the_shipped_one(self):
+        def flags(name):
+            workflow = (ROOT / ".github/workflows" / name).read_text()
+            return dict(re.findall(r'^ +(CARGO_PROFILE_RELEASE_\w+): "(.*)"$', workflow, re.MULTILINE))
+
+        shipped, measured = flags("release.yml"), flags("benchmark-os.yml")
+        self.assertIn("CARGO_PROFILE_RELEASE_LTO", shipped)
+        self.assertEqual(shipped, {name: measured.get(name) for name in shipped})
+        # The portable Linux build runs in a container that inherits nothing.
+        compat = (ROOT / "scripts/release/build_linux_compat.sh").read_text()
+        for name in shipped:
+            self.assertIn(f"-e {name} ", compat)
 
     def test_freebsd_lock_guard_without_git_metadata(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()

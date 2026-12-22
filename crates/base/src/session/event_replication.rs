@@ -289,7 +289,7 @@ impl Session {
         self.event_state.pending_base_len =
             usize::try_from(std::fs::metadata(paths.events_log(&job.session_id)?)?.len())?;
         self.event_state.pending = vec![event];
-        self.flush_events(&paths, &job.session_id)?;
+        self.flush_events(&paths, &job.session_id, super::event_commit::Pace::Confirmed)?;
         self.compaction = Some(stored);
         self.event_state.auxiliary = serde_json::json!({"compaction": self.compaction});
         self.event_state.auxiliary_digest = Some(store::sha256_hex(

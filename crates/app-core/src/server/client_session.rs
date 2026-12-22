@@ -315,9 +315,8 @@ pub(super) async fn ensure_client_swarm_member(
         (working_dir, derived_swarm_id, fallback_name)
     };
 
-    // Prefer the currently restored agent/session identity over the temporary
-    // name captured at raw socket accept time. During resume/reconnect bursts,
-    // the temporary pre-resume session name can otherwise leak onto the real
+    // Prefer the currently restored agent/session identity over the temporary name captured at raw socket accept
+    // time. During resume/reconnect bursts, the temporary pre-resume session name can otherwise leak onto the real
     // resumed session and corrupt swarm metadata.
     let member_name = fallback_name.or_else(|| friendly_name.clone());
     let mut inserted = false;
@@ -363,6 +362,7 @@ pub(super) async fn ensure_client_swarm_member(
             inserted = true;
         }
     }
+    super::attached_clients::mark_client_attached(client_session_id, client_connection_id);
 
     if inserted && let Some(ref swarm_id_ref) = derived_swarm_id {
         let mut swarms = swarms_by_id.write().await;

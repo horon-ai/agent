@@ -1392,7 +1392,7 @@ impl Agent {
                 });
                 let message_id = self.add_message_ext(Role::Assistant, content_blocks, None, token_usage);
                 self.push_embedding_snapshot_if_semantic(&text_content);
-                self.save_session()?;
+                self.save_before_calls(&tool_calls)?;
                 self.record_model_turn_usage(&usage_turn_id);
                 Some(message_id)
             } else {
@@ -2079,7 +2079,7 @@ impl Agent {
             }
 
             if tool_results_dirty {
-                self.save_session()?;
+                self.save_session_ahead()?;
             }
             if self.round_ends_turn()? {
                 break;

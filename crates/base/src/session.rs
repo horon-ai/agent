@@ -80,7 +80,7 @@ pub use storage_paths::{discard_session_original, session_exists, session_journa
 use storage_paths::{estimate_json_bytes, persist_vector_mode_label};
 pub use streaming_guard::StreamingGuard;
 pub use visibility::is_scheduled_task_message;
-pub use {horon_agent_session_types::prompt_title, persistence::drain_saves_for_shutdown};
+pub use {event_wire::RowLanding, horon_agent_session_types::prompt_title, persistence::drain_saves_for_shutdown};
 
 fn stored_messages_to_messages(messages: &[StoredMessage]) -> Vec<Message> {
     messages.iter().map(StoredMessage::to_message).collect()

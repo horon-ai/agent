@@ -129,6 +129,9 @@ pub fn shell_is_posix() -> bool {
 /// A command that runs `command` text detached from the current session and
 /// records its final working directory in `cwd_file` when one is given.
 ///
+/// Not a login shell: the caller passes what the login files set up, which it
+/// reads once instead of per command.
+///
 /// Returns `None` on platforms with no local shell that can perform the
 /// capture.
 pub fn detached_shell_command(command: &str, cwd_file: Option<&Path>) -> Option<Command> {
@@ -138,7 +141,7 @@ pub fn detached_shell_command(command: &str, cwd_file: Option<&Path>) -> Option<
     } else {
         r#"eval "$HORON_AGENT_RELOAD_DETACH_COMMAND"; status=$?; printf '\n--- Command finished with exit code: %s ---\n' "$status"; exit "$status""#
     };
-    cmd.arg("-lc")
+    cmd.arg("-c")
         .arg(script)
         .env("HORON_AGENT_RELOAD_DETACH_COMMAND", command);
     if let Some(path) = cwd_file {

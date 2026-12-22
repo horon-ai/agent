@@ -11,11 +11,10 @@
 //! read; the client sends those again or returns them to the editor, as the
 //! purpose that travels with the answer says.
 
-use std::sync::mpsc::Sender;
-
 use horon_agent_sdk::{Error, HoronAgentClient};
 
 use super::{Command, CommandPoll, Incoming, Step, WithdrawPurpose};
+use crate::wake::Waking;
 
 /// The capability a daemon advertises when it carries soft-interrupt ids.
 const IDS: &str = "soft_interrupt_ids";
@@ -99,7 +98,7 @@ impl Held {
 
     /// Send the answers this pump pass releases; `false` once the client is
     /// gone.
-    pub(super) fn release(&mut self, events: &Sender<Incoming>, step: Step) -> bool {
+    pub(super) fn release(&mut self, events: &Waking<Incoming>, step: Step) -> bool {
         self.take(step).into_iter().all(|answer| events.send(answer).is_ok())
     }
 

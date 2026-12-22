@@ -138,6 +138,10 @@ pub(super) struct EventState {
     /// recorded when a run row carrying it is durable. A mirror publish of this
     /// binding takes its `rev` and needs no flush.
     pub confirmed_binding: Option<crate::durable_runtime::Binding>,
+    /// A binding whose journal row is being written beside the next commit.
+    pub expected_row: Option<(crate::durable_runtime::Binding, super::RowLanding)>,
+    /// Whether the last save was answered before it was durable.
+    pub unconfirmed: bool,
     pub blocked: Option<store::StoreError>,
     pub reset_requested: bool,
     pub generation: u64,
@@ -387,6 +391,12 @@ fn absent(path: &Path) -> Result<bool> {
 /// person would notice a long run missing from a listing.
 const SHORT_RUN_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// How long the derived files of any other session wait for the next commit.
+///
+/// A turn commits several times within milliseconds of a fast tool or model, and
+/// a commit that arrives while the files are written waits for them.
+const TURN_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Wait until every commit this process answered has its derived files on disk.
 ///
 /// A commit is answered once its originals are durable; the listing row and the
@@ -406,12 +416,12 @@ impl Session {
         self.event_state.short_run = on;
     }
 
-    /// How long this session's derived files wait for a newer commit.
-    pub(super) fn derived_delay(&self) -> std::time::Duration {
-        if self.event_state.short_run {
-            SHORT_RUN_PAUSE
-        } else {
-            std::time::Duration::ZERO
+    /// When this session's derived files are written.
+    pub(super) fn derived_pause(&self) -> super::event_pool::Pause {
+        let short = self.event_state.short_run;
+        super::event_pool::Pause {
+            delay: if short { SHORT_RUN_PAUSE } else { TURN_PAUSE },
+            lapses: short,
         }
     }
 

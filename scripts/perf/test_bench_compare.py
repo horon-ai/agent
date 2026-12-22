@@ -1089,6 +1089,50 @@ class ScenarioSelectionTests(unittest.TestCase):
         self.assertEqual(both["skill"]["via"], "file-read")
         self.assertTrue(both["mcp"]["tool_round_trip"])
 
+    def test_a_run_leaves_no_folder_behind(self) -> None:
+        found: list[list[str]] = []
+
+        class FakeRunner:
+            name = "omp"
+            label = "omp"
+            binary = "/b"
+
+            def env_for_version(self, root: str) -> dict:
+                return {}
+
+            def mcp(self, mock, root, cwd, timeout) -> dict:
+                found.append(os.listdir(os.path.dirname(root)))
+                (Path(cwd) / "unpacked").write_bytes(b"x" * 1024)
+                if len(found) == 2:
+                    raise OSError("the disk is full")
+                return {"ms": 1.0, "peak_rss_bytes": 1, "tool_round_trip": True, "sentinel_seen": True}
+
+        saved = self._patched()
+        try:
+            result = bench.measure_tools(
+                [FakeRunner()], FakeMockServer(), [1], 1, 1, 3, 30.0, scenarios=["mcp"]
+            )[0]
+        finally:
+            bench.tool_version, bench.measure_version, bench.measure_install_size = saved
+        self.assertEqual([len(folders) for folders in found], [1, 1, 1])
+        self.assertIsNotNone(result["mcp"])
+
+    def test_one_agents_crash_keeps_the_rows_of_the_others(self) -> None:
+        def measured(group, *_args, **_options) -> list[dict]:
+            if group[0].name == "pi":
+                raise OSError("the disk is full")
+            return [{**bench._empty_result(runner), "version": "1.0"} for runner in group]
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(bench, "measure_tools", measured), \
+                mock.patch.object(bench, "resolve_bin", lambda name, *_rest: f"/bin/{name}"), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            path = os.path.join(folder, "compare.json")
+            bench.main(["--tools", "horon", "pi", "codex", "--json-out", path])
+            rows = {row["name"]: row for row in json.loads(Path(path).read_text(encoding="utf-8"))["results"]}
+        self.assertEqual((rows["horon"]["version"], rows["codex"]["version"]), ("1.0", "1.0"))
+        self.assertEqual(rows["pi"]["error"], "the disk is full")
+
     def test_an_unsupported_scenario_is_decided_once(self) -> None:
         calls: list[str] = []
 

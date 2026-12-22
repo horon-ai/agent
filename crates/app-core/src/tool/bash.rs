@@ -21,6 +21,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 mod direnv;
 mod foreground_worker;
+mod login_state;
 mod notify;
 mod shell_command;
 pub(super) use shell_command::set_child_environment;
@@ -28,6 +29,11 @@ use shell_command::{build_detached_shell_wrapper, build_shell_command, configure
 mod stream;
 
 pub(crate) use stream::BackgroundTail;
+
+/// Read the login files now, so the first command does not wait for them.
+pub(crate) fn warm_login_state() {
+    drop(tokio::spawn(login_state::current()));
+}
 
 /// Context budget for one command's output; the rest is saved as an artifact.
 const MAX_OUTPUT_BYTES: usize = 30_000;
@@ -1655,7 +1661,8 @@ impl BashTool {
         let plan = bash_pty::plan(pty_mode, &params.command)?;
         let has_terminal = matches!(&plan, bash_pty::PtyPlan::Terminal(_));
         let limits = crate::sandbox::limits(&ctx.session_id, ctx.working_dir.as_deref())?;
-        let mut command = build_shell_command(&command_text, has_terminal, limits.as_ref())?;
+        let login = login_state::current().await;
+        let mut command = build_shell_command(&command_text, has_terminal, limits.as_ref(), login.as_deref())?;
         command.envs(direnv);
         command
             .env("HORON_AGENT_SESSION_ID", &ctx.session_id)
@@ -1977,7 +1984,10 @@ impl BashTool {
 
         let limits = crate::sandbox::limits(&ctx.session_id, ctx.working_dir.as_deref())?;
         let capture_path = cwd_capture.as_ref().map(BashCwdCapture::path);
-        let Some(mut cmd) = build_detached_shell_wrapper(&params.command, capture_path, limits.as_ref())? else {
+        let login = login_state::current().await;
+        let Some(mut cmd) =
+            build_detached_shell_wrapper(&params.command, capture_path, limits.as_ref(), login.as_deref())?
+        else {
             anyhow::bail!("this platform has no shell that can record a detached command's working directory");
         };
         cmd.envs(direnv);
@@ -2187,7 +2197,8 @@ impl BashTool {
                 move |output_path| async move {
                     let plan = bash_pty::plan(pty_mode, &command)?;
                     let has_terminal = matches!(&plan, bash_pty::PtyPlan::Terminal(_));
-                    let mut cmd = build_shell_command(&command, has_terminal, limits.as_ref())?;
+                    let login = login_state::current().await;
+                    let mut cmd = build_shell_command(&command, has_terminal, limits.as_ref(), login.as_deref())?;
                     cmd.envs(direnv);
                     cmd.env("HORON_AGENT_SESSION_ID", &session_id_env);
                     cmd.kill_on_drop(true);

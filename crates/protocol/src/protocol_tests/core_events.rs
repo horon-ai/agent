@@ -12,7 +12,10 @@ fn test_history_event_decodes_without_compaction_mode_for_older_servers() -> Res
             "connection_type":"websocket"
         }"#;
     let decoded = parse_event_json(json)?;
-    let ServerEvent::History {
+    let ServerEvent::History(history) = decoded else {
+        return Err(anyhow!("wrong event type"));
+    };
+    let SessionHistory {
         provider_name,
         provider_model,
         available_models,
@@ -20,10 +23,7 @@ fn test_history_event_decodes_without_compaction_mode_for_older_servers() -> Res
         compaction_mode,
         agent_model_overrides,
         ..
-    } = decoded
-    else {
-        return Err(anyhow!("wrong event type"));
-    };
+    } = *history;
     assert_eq!(provider_name.as_deref(), Some("openai"));
     assert_eq!(provider_model.as_deref(), Some("gpt-5.4"));
     assert_eq!(available_models, vec!["gpt-5.4"]);

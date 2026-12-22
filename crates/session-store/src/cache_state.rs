@@ -31,6 +31,11 @@ pub(crate) struct WriterState {
     pub log_file_durable: bool,
     /// Log bytes were written and their flush is deferred to the batch's end.
     pub pending_log_sync: bool,
+    /// Whether this batch is confirmed after it was answered, by the next
+    /// [`BlockingWriter::flush_pending_log`].
+    pub confirm_later: bool,
+    /// The log's directory entry waits for that same call.
+    pub directory_owed: bool,
 }
 
 impl BlockingWriter {
@@ -110,17 +115,56 @@ impl BlockingWriter {
     where
         E: From<StoreError>,
     {
+        self.run_batch(job, true)
+    }
+
+    /// Run `job` as [`Self::batched`] does, leaving its log bytes to be confirmed.
+    ///
+    /// The bytes are in the file, so a reader sees them and a crash of this
+    /// process keeps them; only a power cut can still lose them. The caller owes
+    /// [`Self::flush_pending_log`] before anything outside the log relies on them.
+    /// The next batch of this writer pays the debt too, because a flush confirms
+    /// the whole file.
+    /// # Errors
+    /// Returns the error from `job`. A job that fails is flushed like any other
+    /// batch, and the flush error then outranks its own.
+    /// # Panics
+    /// Resumes a panic from `job` as [`Self::batched`] does.
+    pub fn batched_ahead<T, E>(
+        &mut self,
+        job: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E>
+    where
+        E: From<StoreError>,
+    {
+        self.run_batch(job, false)
+    }
+
+    fn run_batch<T, E>(
+        &mut self,
+        job: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
+        confirm: bool,
+    ) -> std::result::Result<T, E>
+    where
+        E: From<StoreError>,
+    {
         if self.state.batch {
             return job(self);
         }
         self.state.batch = true;
+        self.state.confirm_later = !confirm;
         self.state.batch_dirty = None;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(self)));
         self.state.batch = false;
+        self.state.confirm_later = false;
         self.state.batch_dirty = None;
-        // Bytes the job already wrote must not be left unconfirmed, whether it
-        // returned, failed or panicked.
-        let flushed = self.flush_pending_log();
+        // Bytes a job wrote before it failed or panicked are confirmed even when
+        // the caller would confirm a successful one itself: nobody else will.
+        let flushed = if confirm || !matches!(result, Ok(Ok(_))) {
+            self.flush_pending_log()
+        } else {
+            Ok(())
+        };
         self.end_batch();
         match result {
             Ok(Ok(value)) => flushed.map(|()| value).map_err(E::from),
@@ -411,5 +455,46 @@ impl WriterState {
             self.source = Stamp::optional(&source.0.events_log(source.1)?)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::*;
+
+    /// A writer trusts a log whose identity and times it recorded. The flush that
+    /// follows a batch must not move them, or every commit would read the log again.
+    #[test]
+    fn a_flush_after_the_batch_leaves_the_log_as_it_was_recorded() {
+        let root = std::env::temp_dir().join(format!("horon-ahead-{}", uuid::Uuid::new_v4()));
+        let paths = SessionPaths::new(root.clone());
+        let id = SessionId::parse("ahead").expect("an id");
+        let mut writer = BlockingWriter::open(paths, id.clone()).expect("a writer");
+        writer.enable_cache(ReadProbe::default());
+        let created = EventDraft::new(
+            id,
+            EventId::new_v4(),
+            None,
+            OriginId::new_v4(),
+            Timestamp::UNIX_EPOCH,
+            EventKind::new(KnownEventKind::SessionCreated),
+            serde_json::json!({"metadata": SessionMetadata::default(), "branch_root": false}),
+        )
+        .seal()
+        .expect("an event");
+        writer
+            .batched_ahead(|writer| writer.append(&created))
+            .expect("the event is in the log");
+        assert!(writer.state.pending_log_sync && writer.state.directory_owed);
+        writer.flush_pending_log().expect("the log is confirmed");
+        assert!(!writer.state.pending_log_sync && !writer.state.directory_owed);
+        assert!(
+            writer
+                .state
+                .unchanged(&writer.paths, &writer.id)
+                .expect("the log is there")
+        );
+        drop(writer);
+        std::fs::remove_dir_all(root).expect("the folder goes away");
     }
 }

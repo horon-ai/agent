@@ -4,7 +4,7 @@ use super::server_has_newer_binary;
 use crate::agent::Agent;
 use crate::bus::Bus;
 use crate::message::{ContentBlock, Role};
-use crate::protocol::{ServerEvent, SessionActivitySnapshot, TokenUsageTotals, encode_event};
+use crate::protocol::{ServerEvent, SessionActivitySnapshot, SessionHistory, TokenUsageTotals, encode_event};
 use crate::provider::Provider;
 use crate::session::{Session, SessionStatus};
 use crate::transport::WriteHalf;
@@ -311,7 +311,7 @@ pub(super) async fn handle_get_model_catalog(
         }),
     });
     let encode_started = Instant::now();
-    let event = ServerEvent::History {
+    let event = ServerEvent::History(Box::new(SessionHistory {
         id,
         session_id: session_id.to_string(),
         messages: Vec::new(),
@@ -347,7 +347,7 @@ pub(super) async fn handle_get_model_catalog(
         compaction_mode: Default::default(),
         activity: None,
         acp_protocol_version: None,
-    };
+    }));
     let json = encode_event(&event);
     let encode_ms = encode_started.elapsed().as_millis();
     let write_started = Instant::now();
@@ -546,7 +546,7 @@ async fn send_history_from_persisted_session(
         (all, count)
     };
 
-    let history_event = ServerEvent::History {
+    let history_event = ServerEvent::History(Box::new(SessionHistory {
         id,
         session_id: session_id.to_string(),
         messages,
@@ -582,7 +582,7 @@ async fn send_history_from_persisted_session(
         compaction_mode: crate::config::config().compaction.mode.clone(),
         activity,
         acp_protocol_version: ids.acp_v2.then_some(2),
-    };
+    }));
 
     write_event(writer, &history_event).await
 }
@@ -780,7 +780,7 @@ async fn send_history_with_guard(
         (all, count)
     };
 
-    let history_event = ServerEvent::History {
+    let history_event = ServerEvent::History(Box::new(SessionHistory {
         id,
         session_id: session_id.to_string(),
         messages,
@@ -814,7 +814,7 @@ async fn send_history_with_guard(
         compaction_mode,
         activity,
         acp_protocol_version: ids.acp_v2.then_some(2),
-    };
+    }));
     let encode_start = Instant::now();
     let json = encode_event(&history_event);
     // Free the structured event as soon as the wire bytes exist so only ~1x

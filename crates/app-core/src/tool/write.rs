@@ -115,6 +115,9 @@ impl Tool for WriteTool {
             return Err(anyhow::anyhow!(refusal));
         }
 
+        let cells = super::notebook::written_as_cells(&path, content, old_content.as_deref())?;
+        let content = cells.as_deref().unwrap_or(content);
+
         let wrote_to_client = super::client_fs::write_text(&path, content, &ctx).await?;
         // Only a local create can change a mode, and only its own: an overwrite
         // keeps the mode the file already had.

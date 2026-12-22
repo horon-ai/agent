@@ -13,7 +13,7 @@ async fn build_shell_command_uses_cmd_and_executes_command() {
     if horon_agent_platform::term::shell_is_posix() {
         return;
     }
-    let output = build_shell_command("echo hello-from-cmd", false, None)
+    let output = build_shell_command("echo hello-from-cmd", false, None, None)
         .expect("a shell command")
         .output()
         .await
@@ -42,7 +42,7 @@ async fn build_shell_command_uses_cmd_and_executes_command() {
     .expect("write cmd quoting probe");
 
     let quoted_command = format!("call \"{}\" \"text with spaces\"", probe_path.display());
-    let quoted_output = build_shell_command(&quoted_command, false, None)
+    let quoted_output = build_shell_command(&quoted_command, false, None, None)
         .expect("a shell command")
         .output()
         .await

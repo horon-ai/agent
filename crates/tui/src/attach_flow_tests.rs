@@ -37,8 +37,9 @@ fn attach(app: &mut App, width: u32, height: u32) {
 
 /// What the bridge is handed for `action`.
 fn dispatched(app: &mut App, action: Action) -> Command {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    crate::loop_io::dispatch(app, &sender, action);
+    let (queue, receiver) = std::sync::mpsc::channel();
+    let commands = crate::wake::Waking::new(queue, std::thread::current());
+    crate::loop_io::dispatch(app, &commands, action);
     receiver.try_recv().expect("a command for the bridge")
 }
 

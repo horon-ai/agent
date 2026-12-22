@@ -5,6 +5,7 @@ mod tab;
 
 use crate::herdr::Host;
 use crate::sdk_bridge::Command;
+use crate::wake::Waking;
 use horon_agent_sdk::api::ApiEvent;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -113,7 +114,7 @@ pub(crate) struct Plugin {
     stopped: Receiver<()>,
 }
 impl Plugin {
-    pub fn start(commands: Sender<Command>, id: &str, cwd: Option<&str>) -> Option<Self> {
+    pub fn start(commands: Waking<Command>, id: &str, cwd: Option<&str>) -> Option<Self> {
         let (terminal, socket) = match Host::detect(env)? {
             Host::Core => (env("HC_TERMINAL_ID")?, core_socket()),
             // Original Herdr lacks a versioned tab write. Its native window
@@ -184,7 +185,7 @@ struct Session {
     title: Option<String>,
 }
 impl Session {
-    fn apply(&mut self, update: Update, store: &Store, commands: &Sender<Command>) {
+    fn apply(&mut self, update: Update, store: &Store, commands: &Waking<Command>) {
         let done = matches!(update, Update::Done);
         match update {
             Update::Prompt(text) if self.title.is_none() || self.locked.is_none() => {
@@ -225,7 +226,7 @@ impl Session {
         }
     }
 }
-fn run(target: &Target, commands: &Sender<Command>, rx: Receiver<Update>) {
+fn run(target: &Target, commands: &Waking<Command>, rx: Receiver<Update>) {
     let mut state: Option<Session> = None;
     let mut refresh = false;
     loop {

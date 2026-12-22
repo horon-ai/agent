@@ -68,6 +68,7 @@ mod subagent;
 mod suggestions;
 mod syntax;
 mod terminal;
+mod terminal_input;
 pub mod theme;
 pub mod timezone;
 mod title;
@@ -78,6 +79,7 @@ pub mod transcript;
 mod vim;
 mod visual_blocks;
 mod voice;
+pub mod wake;
 mod window;
 mod work_notes;
 mod wrap;
@@ -581,6 +583,9 @@ pub(crate) fn flush_setting_change(app: &mut App, reloader: &mut settings::Reloa
 
 /// The main loop: drain SDK events, redraw, then read at most one keystroke.
 ///
+/// With nothing to do it parks, and a key or a delivery from the bridge unparks
+/// it (`terminal_input`, `wake`).
+///
 /// A failure that ends the loop is returned instead of printed: the alternate
 /// screen and raw mode are still on here, so a line written to stderr now would
 /// be wiped by the restore. The caller restores first and prints afterwards.
@@ -588,7 +593,7 @@ fn event_loop<W>(
     terminal: &mut Terminal<CrosstermBackend<W>>,
     app: &mut App,
     channels: Channels<'_>,
-    commands: &std::sync::mpsc::Sender<Command>,
+    commands: &wake::Waking<Command>,
     reloader: &mut settings::Reloader,
     themes: &mut ThemeLoader,
     keys: &mut keys::Loader,
@@ -598,6 +603,7 @@ where
 {
     let mut failure = None;
     let mut mouse_captured = false;
+    let mut input = terminal_input::TerminalInput::new();
     let mut frames = loop_io::Frames::new(app.motion, std::time::Instant::now());
     // Redraw the idle clock only when the status line displays it and its minute changes.
     let mut clock = app
@@ -690,14 +696,21 @@ where
         // The frame this pass owes: one for a screen that changed, one the
         // spinner scheduler says is due, and the first after the loop starts.
         // An idle screen reaches none of those and is left untouched.
-        if let Err(message) = loop_io::draw_due(terminal, app, &mut frames, changed) {
+        if let Err(message) = loop_io::draw_due(terminal, app, &mut frames, &mut input, changed) {
             failure = Some(message);
             break;
         }
         // The header has been drawn, so the command may start: after the frame,
         // not inside the key handler, so the target shows before any output.
         crate::commands::shell::start_pending();
-        match crossterm::event::poll(loop_io::POLL) {
+        let waiting = match input.waiting() {
+            Ok(false) => {
+                std::thread::park_timeout(frames.rest(std::time::Instant::now()));
+                input.waiting()
+            }
+            known => known,
+        };
+        match waiting {
             Ok(true) => {}
             Ok(false) => continue,
             Err(error) => {
@@ -707,10 +720,10 @@ where
                 break;
             }
         }
-        match crossterm::event::read() {
+        match input.take() {
             // Do not coalesce a resize with the next key: the old frame may have been readable.
-            Ok(crossterm::event::Event::Resize(_, _)) => app.input_blocked = true,
-            Ok(crossterm::event::Event::Key(key)) => {
+            Some(crossterm::event::Event::Resize(_, _)) => app.input_blocked = true,
+            Some(crossterm::event::Event::Key(key)) => {
                 // Windows key releases must not submit another message.
                 if key.is_release() {
                     continue;
@@ -719,11 +732,16 @@ where
                     // Editor actions borrow the terminal owned by this loop.
                     let error = match action {
                         crate::app::Action::EditDraft => {
-                            loop_io::hand_over_draft(terminal, app, channels.title, &mut mouse_captured)
+                            loop_io::hand_over_draft(terminal, app, channels.title, &mut input, &mut mouse_captured)
                         }
-                        crate::app::Action::OpenArtifact(path) => {
-                            loop_io::hand_over_artifact(terminal, app, channels.title, &mut mouse_captured, &path)
-                        }
+                        crate::app::Action::OpenArtifact(path) => loop_io::hand_over_artifact(
+                            terminal,
+                            app,
+                            channels.title,
+                            &mut input,
+                            &mut mouse_captured,
+                            &path,
+                        ),
                         action => {
                             loop_io::dispatch(app, commands, action);
                             None
@@ -741,7 +759,7 @@ where
             }
             // One paste is one edit of the draft and never a submission: a
             // pasted newline must not send a message the user is still writing.
-            Ok(crossterm::event::Event::Paste(text)) => {
+            Some(crossterm::event::Event::Paste(text)) => {
                 app.on_paste(&text);
                 flush_setting_change(app, reloader, themes);
                 flush_setting_preview(app, reloader, themes);
@@ -749,13 +767,8 @@ where
             // The wheel and a click in the draft are acted on, and only while
             // the setting holds the capture that makes the terminal report
             // them at all.
-            Ok(crossterm::event::Event::Mouse(mouse)) => app.on_mouse(mouse),
-            Ok(_) => {}
-            Err(error) => {
-                failure = Some(format!("cannot read the keyboard: {error}"));
-                app.running = false;
-                app.exit_code = 1;
-            }
+            Some(crossterm::event::Event::Mouse(mouse)) => app.on_mouse(mouse),
+            Some(_) | None => {}
         }
         // Asked for after the event was acted on, so one keystroke costs one
         // frame rather than one per pass.
@@ -766,16 +779,19 @@ where
 
 /// Render one frame.
 ///
-/// A pending repaint request is answered first: `clear` erases the screen and
-/// resets the frame Ratatui keeps, so the draw below writes every cell instead
-/// of only the rows that differ. That is what recovers a screen something else
-/// has overwritten, and it is the whole of what the repaint key does.
+/// A pending repaint request is answered first: a resize to the size it already
+/// has erases the screen and resets the frame Ratatui keeps, so the draw below
+/// writes every cell instead of only the rows that differ. That is what recovers
+/// a screen something else has overwritten, and it is the whole of what the
+/// repaint key does. `Terminal::clear` would also ask the terminal where its
+/// cursor is, and that answer would go to `terminal_input`'s reader.
 pub fn draw<B>(terminal: &mut Terminal<B>, app: &mut App) -> Result<(), B::Error>
 where
     B: Backend,
 {
     if app.take_repaint_request() {
-        terminal.clear()?;
+        let area = terminal.get_frame().area();
+        terminal.resize(area)?;
     }
     terminal.draw(|frame| layout::render(frame, app)).map(|_| ())
 }

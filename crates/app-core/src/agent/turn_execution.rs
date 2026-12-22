@@ -190,7 +190,7 @@ impl Agent {
         if let Some(report) = report.as_mut() {
             report.inserted(&self.session.id, &start_message_id);
         }
-        self.save_session()?;
+        self.save_session_ahead()?;
         let turn_started_at = Instant::now();
         let start_message_index = self.message_count();
         self.fire_turn_start_hook("chat");

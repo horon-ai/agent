@@ -109,14 +109,21 @@ def _choice(schema, wanted: tuple[str, ...]):
 
 def _filled(tool: Offered, arguments: dict) -> dict:
     """``arguments`` plus a harmless value for every other required property."""
-    values = {"integer": 1, "number": 1, "boolean": False, "array": [], "object": {}}
+    values = {"integer": 1, "number": 1, "boolean": False, "array": [], "object": {}, "null": None}
     filled = dict(arguments)
     for name in tool.required:
         if name in filled:
             continue
         schema = tool.props.get(name) or {}
         chosen = _choice(schema, ("grep", "content"))
-        filled[name] = chosen if chosen is not None else values.get(schema.get("type"), "bench")
+        kind = schema.get("type")
+        # A strict schema requires every property and lets the unused ones be null.
+        if isinstance(kind, list):
+            kind = "null" if "null" in kind else next(iter(kind), None)
+        if kind == "null":
+            filled[name] = None
+        else:
+            filled[name] = chosen if chosen is not None else values.get(kind, "bench")
     return filled
 
 

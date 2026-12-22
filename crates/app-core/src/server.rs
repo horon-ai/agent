@@ -1,4 +1,5 @@
 mod a2ui;
+mod attached_clients;
 mod available_models_cache;
 mod available_models_dedup;
 mod await_members_state;
@@ -579,12 +580,12 @@ async fn capture_runtime_memory_attribution_sample(
 mod state;
 mod subscribe_working_dir;
 
+pub(crate) use self::attached_clients::session_has_attached_client;
 pub(super) use self::plan_proposals::PlanProposalStore;
 use self::state::latest_peer_touches;
 #[cfg(test)]
 pub(crate) use self::state::register_session_event_sink;
-pub(crate) use self::state::unregister_session_event_sink;
-pub(crate) use self::state::{EmitOutcome, emit_session_event, session_has_attached_client};
+pub(crate) use self::state::{EmitOutcome, emit_session_event, unregister_session_event_sink};
 pub use self::state::{FileAccess, SessionControlHandle, SwarmEvent, SwarmEventType, SwarmMember, SwarmState};
 use self::state::{
     SessionInterruptQueues, fanout_live_client_event, fanout_session_event, queue_soft_interrupt_for_session,
@@ -651,7 +652,6 @@ const IDLE_TIMEOUT_SECS: u64 = 300;
 const EMBEDDING_IDLE_CHECK_SECS: u64 = 10;
 
 #[cfg(all(test, unix))]
-#[path = "server/hosted_tenant_tests.rs"]
 mod hosted_tenant_tests;
 
 /// Exit code when server shuts down due to idle timeout

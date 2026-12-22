@@ -23,6 +23,7 @@ Besides ordinary files, `read` resolves these addresses. Line selectors (`:40-80
 | `<file>.zip`, `.tar`, `.tar.gz`, `.tgz` | Member list; `archive.zip:dir/file.txt` reads one member | Members over 8 MiB, absolute paths and `..` are refused |
 | `<file>.db`, `.sqlite`, `.sqlite3`, `.db3` | Tables with row counts; `app.db:users` shows the schema and rows, `?limit=&offset=` pages them | Opened read-only |
 | `<file>.pdf` | Extracted text, up to 64 KiB per call | |
+| `<file>.ipynb` | Its cells as text, then their outputs in short form | `:raw` returns the JSON ([editing.md](editing.md#jupyter-notebooks)) |
 | PNG, JPEG, GIF, WebP | Sent to the model as an image when it accepts images | PNG and JPEG are decoded first: a corrupt image is refused with `the image data is corrupt` instead of breaking the conversation |
 | BMP, ICO, TIFF | Converted to PNG, then sent | |
 
