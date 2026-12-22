@@ -696,6 +696,35 @@ class ExtraHoronRowTests(unittest.TestCase):
             self.assertEqual(row["oneshot"]["ms"], 1.0)
             self.assertIsNotNone(row["sessions_memory"])
 
+    def test_only_sessions_that_share_a_process_are_measured_at_the_larger_count(self) -> None:
+        class FakeRunner:
+            def __init__(self, name: str, processes_per_session: int):
+                self.name = self.label = name
+                self.binary = f"/{name}"
+                self.extra = processes_per_session
+
+            def env_for_version(self, root: str) -> dict:
+                return {}
+
+            def sessions(self, mock, root, cwd, count, turns, timeout) -> dict:
+                sample = {"rss_bytes": 40_000_000 + count * 100_000, "process_count": 1 + self.extra * count}
+                return {"samples": [{"phase": "idle", **sample}, {"phase": "turn1", **sample}],
+                        "errors": [], "sessions_created": count, "counter_error": None}
+
+        class FakeMock:
+            def reset(self) -> None:
+                pass
+
+        with mock.patch.object(bench, "tool_version", lambda binary, env: "v1"), \
+                mock.patch.object(bench, "measure_version", lambda argv, env, runs: {"summary": {"median": 1.0}}), \
+                mock.patch.object(bench, "measure_install_size", lambda binary: (1, None)):
+            results = bench.measure_tools(
+                [FakeRunner("daemon", 0), FakeRunner("per_session", 1)],
+                FakeMock(), [1, 5, 10], 1, 1, 1, 30.0, scenarios=["sessions"], shared_sessions=40,
+            )
+        counts = [[point["sessions"] for point in row["sessions_memory"]["points"]] for row in results]
+        self.assertEqual(counts, [[1, 5, 10, 40], [1, 5, 10]])
+
 
 class ReportShapeTests(unittest.TestCase):
     def test_markdown_survives_a_failed_version_probe(self) -> None:

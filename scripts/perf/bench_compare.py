@@ -2461,6 +2461,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="tool binary override, repeatable")
     parser.add_argument("--sessions", type=int, nargs="+", default=[1, 5, 10],
                         help="concurrent session counts (default: 1 5 10)")
+    parser.add_argument("--shared-sessions", type=int, default=40, metavar="N",
+                        help="one more session count for a tool that keeps its sessions in one process, "
+                             "0 for none (default: 40)")
     parser.add_argument("--turns", type=int, default=3, help="turns per session (default: 3)")
     parser.add_argument("--version-runs", type=int, default=15, help="--version repeats (default: 15)")
     parser.add_argument(
@@ -2627,6 +2630,18 @@ def slope_series(points: list[dict], key: str) -> float | None:
     if slope is None:
         return None
     return max(0.0, slope)
+
+
+def sessions_share_a_process(points: list[dict]) -> bool:
+    """Whether more sessions leave the number of processes nearly as it was.
+
+    Such a session costs tens to hundreds of kilobytes, while an allocator asks
+    the system for memory in pieces of that size: up to ten sessions, one piece
+    more or less moves the slope by half. A session with a process of its own
+    costs tens of megabytes, and ten of them settle it.
+    """
+    processes = slope_series(points, "idle_process_count")
+    return processes is not None and processes < 0.5
 
 
 def summarize_sessions(points: list[dict], turns: int) -> dict:
@@ -2867,6 +2882,7 @@ def measure_tools(
     timeout: float,
     syscalls: bool = False,
     scenarios: list[str] | None = None,
+    shared_sessions: int = 0,
 ) -> list[dict]:
     """Measure one or more rows, alternating them phase by phase.
 
@@ -2877,6 +2893,9 @@ def measure_tools(
 
     ``scenarios`` selects which phases run; a phase that is not selected is left
     as ``None`` on every row, so a subset run really does skip it.
+
+    ``shared_sessions`` is a larger session count for the rows whose sessions
+    turn out to share a process, see :func:`sessions_share_a_process`.
     """
     selected = set(scenarios if scenarios is not None else SCENARIO_NAMES)
     results = [_empty_result(runner) for runner in runners]
@@ -2954,6 +2973,14 @@ def measure_tools(
                     root, cwd = roots[runner.name]
                     points_by_row[index].append(
                         _measure_session_point(runner, mock, root, cwd, count, turns, timeout)
+                    )
+            if shared_sessions > max(session_counts):
+                for index, runner in enumerate(runners):
+                    if results[index]["error"] or not sessions_share_a_process(points_by_row[index]):
+                        continue
+                    root, cwd = roots[runner.name]
+                    points_by_row[index].append(
+                        _measure_session_point(runner, mock, root, cwd, shared_sessions, turns, timeout)
                     )
             for index, result in enumerate(results):
                 if not result["error"]:
@@ -3323,6 +3350,11 @@ def render_markdown(
             lines.append("")
 
         # Per-count detail
+        session_counts = sorted(set(session_counts) | {
+            point["sessions"]
+            for result in results
+            for point in (result.get("sessions_memory") or {}).get("points") or []
+        })
         rows = []
         for result in results:
             memory = result.get("sessions_memory") or {}
@@ -3440,6 +3472,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parameters = {
         "sessions": args.sessions,
+        "shared_sessions": args.shared_sessions,
         "turns": args.turns,
         "version_runs": args.version_runs,
         "oneshot_runs": args.oneshot_runs,
@@ -3484,6 +3517,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.timeout,
                     syscalls=syscalls,
                     scenarios=scenarios,
+                    shared_sessions=args.shared_sessions,
                 )
             except Exception as exc:  # noqa: BLE001
                 # One agent's failure must not cost the rows of the others.
