@@ -95,6 +95,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | Other sessions | `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
 | Context | `/compact`, `/clear-context`, `/clear` (pane only) |
 | Retry a failed turn | `/retry` |
+| Repeat a prompt | `/loop [10m] [x5] <prompt>`; `/loop` lists the loops, `/loop stop [id]` ends them ([turns.md](turns.md)) |
 | Install the latest release while keeping sessions connected. Restart the client to use the new TUI. | `/update` |
 | Background work, children, IRC, todos, resources | `/jobs`, `/swarm`, `/irc [status\|peers\|allow\|deny\|revoke\|policy]`, `/todo`, `/resources` (tool-spawned processes with CPU and resident memory) |
 | Queue, artifacts, notes, links | `/queue` (edit, remove, or reorder queued follow-ups), `/artifact [id]` (list or open in `$VISUAL`/`$EDITOR`), `/note [action]`, `/links` |
@@ -115,7 +116,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 
 A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills, anywhere in it: `/skill:` typed anywhere opens the skill list, and the chosen skill is written where it was typed and drawn there as a `✦skill:name` block (`backspace` right after it removes the whole block). Sending moves every listed address to the start of the line, so `/skill:a /skill:b <task>` and `fix /skill:a this /skill:b` both read the two skills.
 
-Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, languages for `/language`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/remote`, `/overnight`, `/mcp`, `/swarm` and `/irc`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
+Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, languages for `/language`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/loop`, `/remote`, `/overnight`, `/mcp`, `/swarm` and `/irc`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
 
 Typing `@` or `~/` at the start of a word opens a list of files and folders: `@word` searches the workspace (skipping what `.gitignore` hides), `@dir/` and `~/dir/` list a folder. `tab` or `enter` takes a row; a folder stays open, a file closes the mention with a space.
 

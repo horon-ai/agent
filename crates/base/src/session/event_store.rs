@@ -131,18 +131,20 @@ pub(super) struct EventState {
     pub identity: Option<super::event_compaction::RouteIdentity>,
     pub fork_source: Option<serde_json::Value>,
     pub external_source: Option<(PathBuf, String)>,
-    pub metadata: Option<store::SessionMetadata>,
-    pub source_metadata: Option<store::SessionMetadata>,
+    /// What this session saved last, and what the store's own projection states.
+    /// They are one value unless a local execution binding differs.
+    pub metadata: Option<Arc<store::SessionMetadata>>,
+    pub source_metadata: Option<Arc<store::SessionMetadata>>,
     pub local_binding: Option<super::event_wire::LocalRuntime>,
     /// The newest session binding the runtime journal carries, read at load or
     /// recorded when a run row carrying it is durable. A mirror publish of this
     /// binding takes its `rev` and needs no flush.
-    pub confirmed_binding: Option<crate::durable_runtime::Binding>,
+    pub confirmed_binding: Option<Box<crate::durable_runtime::Binding>>,
     /// A binding whose journal row is being written beside the next commit.
-    pub expected_row: Option<(crate::durable_runtime::Binding, super::RowLanding)>,
+    pub expected_row: Option<Box<(crate::durable_runtime::Binding, super::RowLanding)>>,
     /// Whether the last save was answered before it was durable.
     pub unconfirmed: bool,
-    pub blocked: Option<store::StoreError>,
+    pub blocked: Option<Box<store::StoreError>>,
     pub reset_requested: bool,
     pub generation: u64,
     /// Whether this process is expected to end soon after its last commit, so
@@ -151,6 +153,16 @@ pub(super) struct EventState {
     /// A memory-only session never writes its event log, checkpoint, catalog
     /// row or writer lock. Only `horon-agent run --no-session` enables this.
     pub memory_only: bool,
+}
+
+impl EventState {
+    /// Remember the metadata a load found, in the source's copy when they agree.
+    pub(super) fn set_metadata(&mut self, metadata: store::SessionMetadata) {
+        self.metadata = Some(match &self.source_metadata {
+            Some(source) if **source == metadata => Arc::clone(source),
+            _ => Arc::new(metadata),
+        });
+    }
 }
 
 pub(super) fn validate_external(source: &(PathBuf, String)) -> Result<()> {
@@ -493,7 +505,7 @@ impl Session {
             || self
                 .event_state
                 .metadata
-                .as_ref()
+                .as_deref()
                 .is_some_and(|metadata| &current != metadata))
     }
 
@@ -517,7 +529,7 @@ impl Session {
     }
 
     pub(super) fn ensure_original_current(&self) -> Result<()> {
-        if let Some(error) = &self.event_state.blocked {
+        if let Some(error) = self.event_state.blocked.as_deref() {
             return Err(error.clone().into());
         }
         if let Some(paths) = &self.event_state.paths {
@@ -562,10 +574,10 @@ impl Session {
 
     pub(super) fn note_event_mutation(&mut self) {
         if let Err(error) = self.invalidate_event_generation() {
-            self.event_state.blocked = Some(store::StoreError::internal(
+            self.event_state.blocked = Some(Box::new(store::StoreError::internal(
                 store::StoreErrorCode::Internal,
                 error.to_string(),
-            ));
+            )));
         }
     }
 

@@ -109,6 +109,18 @@ per-user boundary from [hosting](/reference/architecture/hosting) (a container o
 Fly Machine, a dedicated `HORON_HOME`, a separate runtime directory, and no TCP
 gateway), not behind this gate.
 
+## Managed settings
+
+`managed.toml` in the folder `platform::paths::managed_config_dir` names holds settings for everyone on a machine. `crates/base/src/config/managed.rs` puts them over the configuration at the end of `Config::apply_env_overrides`, which every load goes through, so no file, overlay, flag or variable comes after them.
+
+- **The folder** is one only an administrator can create or write, and no variable of the process moves it. On Windows it is under `Program Files` on the system drive, because any user may create a folder in `ProgramData`.
+- **Every value has to take effect.** Many settings read an unknown value as their default, which would drop a policy without a word. The file is therefore applied to the defaults once and compared: an unknown key, a value that comes back as another one, or a top-level `language` or `timezone` (which `[display]` outranks) is an error.
+- **An error stops the start** (`Config::check_managed` in `src/cli/startup.rs`), except for `update`, `install-release`, `version` and `config`. A process that is running logs it and keeps what the file said before. Removing the file lifts the policy.
+- **Session overrides**: the approval mode an ACP connection chooses for its turns is raised to the managed one (`crates/app-core/src/tool/approval_override.rs`). A run's own floor could only raise it already.
+- **What it does not cover**: `mcp.json`, `tui.toml`, trust decisions and packages. It is no boundary against a user who can run other programs.
+
+The file is read on each load of the configuration, and its change is noticed like that of `config.toml`.
+
 ## Sandbox for commands
 
 `[sandbox] enabled = true` confines the processes a model starts: `bash` in every form, `monitor`, the `eval` kernel and the debugger of `debug` with its program. The limits are built in `crates/app-core/src/sandbox.rs` from the session's own directory and applied by `platform::process::confine` before the program starts, so everything it starts inherits them.

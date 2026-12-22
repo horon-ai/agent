@@ -2629,15 +2629,9 @@ pub(super) async fn handle_client(
                     Err(error) => { let _ = client_event_tx.send(ServerEvent::Error { id, message: error.to_string(), retry_after_secs: None }); },
                 }
             }
-            Request::NotifySession {
-                id,
-                session_id,
-                message,
-            } => {
+            request @ Request::NotifySession { .. } => {
                 handle_notify_session(
-                    id,
-                    session_id,
-                    message,
+                    request,
                     NotifySessionContext {
                         sessions: &sessions,
                         soft_interrupt_queues: &soft_interrupt_queues,

@@ -1005,6 +1005,14 @@ jobs:
             --timeout 600 --min-passed 1 \
             -- cli::commands::config_cli::tests:: --nocapture
 
+      - name: Verify the approval mode an administrator fixes
+        shell: bash
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 2 \
+            -- tool::approval_override::tests:: --nocapture
+
       - name: Run CLI persona cohort
         shell: bash
         # `horon-agent persona` through the real argument parser: the verb
@@ -1648,6 +1656,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- server::session_resources::tests::
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 6 \
+            -- server::session_resources::loop_command::tests:: --test-threads=1
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 60 --min-passed 1 \
@@ -2806,6 +2818,21 @@ jobs:
           bash scripts/npm/smoke_npm_install.sh \
             target/x86_64-pc-windows-msvc/release/horon-agent.exe \
             target/x86_64-pc-windows-msvc/debug/horon-tui.exe
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+
+      - name: SDKs start their own runtime
+        shell: bash
+        # Their own jobs run on Linux, where the socket is a file. Here it is a
+        # named pipe, which a launcher has to look for in another way.
+        run: |
+          agent=target/x86_64-pc-windows-msvc/release/horon-agent.exe
+          python -m pip install --cache-dir "$RUNNER_TEMP/pip-cache" --quiet --disable-pip-version-check "jsonschema>=4.20"
+          python scripts/sdk/live_launch.py "$agent"
+          (cd packages/sdk/typescript && bun install --frozen-lockfile && bun run build)
+          node scripts/sdk/live_launch.mjs "$agent"
 
       - name: Compile Windows test executables
         shell: pwsh

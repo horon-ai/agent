@@ -19,6 +19,7 @@
 //! so mapping it would show the user a prompt they cannot answer.
 
 use super::acp_session;
+use super::run_approval::rank;
 use crate::config::ApprovalMode;
 use crate::protocol::ServerEvent;
 use std::collections::HashMap;
@@ -90,7 +91,15 @@ pub(crate) fn get(session_id: &str) -> Option<ApprovalMode> {
         let entry = installed.get(session_id)?;
         (entry.connection_id.clone(), entry.mode)
     };
-    acp_session::turn_owned_by(session_id, &connection_id).then_some(mode)
+    acp_session::turn_owned_by(session_id, &connection_id).then(|| {
+        let managed = crate::config::Config::managed_file_for("tools.approval_mode").is_some();
+        within_policy(mode, managed.then(|| crate::config::config().tools.approval_mode))
+    })
+}
+
+/// `mode`, or the administrator's when that one asks more often.
+fn within_policy(mode: ApprovalMode, managed: Option<ApprovalMode>) -> ApprovalMode {
+    managed.filter(|managed| rank(*managed) > rank(mode)).unwrap_or(mode)
 }
 
 /// Whether any entry exists for `session_id`, whoever owns the running turn.
@@ -138,6 +147,15 @@ pub(crate) fn handle_request(
 mod tests {
     use super::*;
     use tokio::sync::mpsc;
+
+    #[test]
+    fn an_editor_may_ask_more_often_than_the_administrator_wants_but_not_less() {
+        use ApprovalMode::{All, Off, Write, Yolo};
+        assert_eq!(within_policy(Off, Some(Write)), Write);
+        assert_eq!(within_policy(Write, Some(All)), All);
+        assert_eq!(within_policy(Write, Some(Yolo)), Write);
+        assert_eq!(within_policy(Off, None), Off);
+    }
 
     #[test]
     fn approval_override_applies_only_to_the_owning_connections_turn() {

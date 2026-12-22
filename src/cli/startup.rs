@@ -142,6 +142,13 @@ fn offline_command(args: &Args) -> Option<Result<()>> {
 }
 
 async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
+    // A new version may be what the file needs, and `config` says what is wrong.
+    if !matches!(
+        args.command,
+        Some(Command::Update | Command::InstallRelease { .. } | Command::Version { .. } | Command::Config { .. })
+    ) {
+        crate::config::Config::check_managed()?;
+    }
     if !profile_applied && prepare_isolated_profile(&args)? {
         return Ok(());
     }

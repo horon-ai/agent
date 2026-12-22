@@ -591,6 +591,12 @@ pub trait PlatformAdapter {
     /// environment names no home directory at all.
     fn user_config_home() -> Option<PathBuf>;
 
+    /// The folder for settings that hold for everyone on this machine.
+    ///
+    /// Only an administrator can write or create it, and nothing in the
+    /// environment of a process moves it.
+    fn managed_config_dir() -> PathBuf;
+
     /// The operating system's native user locale tag (for example `"ko-KR"`,
     /// `"ja-JP"`, `"zh-CN"`, `"en-US"`), read without spawning a subprocess.
     ///
