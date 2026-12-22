@@ -4,6 +4,7 @@ use super::event_actor::Writer;
 use super::event_store::{EventState, graph_from_scan, selected};
 use anyhow::{Context, Result, ensure};
 use horon_agent_session_store as store;
+use std::sync::Arc;
 
 impl Session {
     pub(super) fn load_events(paths: store::SessionPaths, id: store::SessionId) -> Result<Self> {
@@ -159,9 +160,9 @@ impl Session {
         let binding = session.restore_local_runtime(&paths, &id)?;
         let log = super::event_store::read_log_to(&paths, &id, scanned)?;
         session.event_state = EventState {
-            source_metadata: Some(projection.metadata().clone()),
+            source_metadata: Some(Arc::new(projection.metadata().clone())),
             local_binding: Some(super::event_wire::LocalRuntime::capture(&session)),
-            confirmed_binding: binding.journal().cloned(),
+            confirmed_binding: binding.journal().cloned().map(Box::new),
             external_source,
             paths: Some(paths.clone()),
             bound_id: Some(id.as_str().to_owned()),
@@ -195,7 +196,8 @@ impl Session {
         session.event_state.identity = Some(session.route_identity());
         session.refresh_agent_model_overrides()?;
         session.backfill_prompt_title();
-        session.event_state.metadata = Some(session.event_metadata()?);
+        let metadata = session.event_metadata()?;
+        session.event_state.set_metadata(metadata);
         session.reset_persist_state(true);
         session.reset_provider_messages_cache();
         session.mark_memory_profile_dirty();

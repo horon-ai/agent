@@ -387,14 +387,14 @@ impl Session {
     /// that binding then takes the row's `rev` and writes the mirror by rename
     /// alone, because the journal already answers the same value after a crash.
     pub fn note_journal_binding(&mut self, binding: Binding) {
-        self.event_state.confirmed_binding = Some(binding);
+        self.event_state.confirmed_binding = Some(Box::new(binding));
     }
 
     /// Say that a run row stating `binding` is being written while the next save
     /// runs. That save publishes the binding by rename once the row landed, and
     /// with a flush of its own if it did not.
     pub fn expect_journal_binding(&mut self, binding: Binding, landing: RowLanding) {
-        self.event_state.expected_row = Some((binding, landing));
+        self.event_state.expected_row = Some(Box::new((binding, landing)));
     }
 
     /// The binding a run row for this session should carry.

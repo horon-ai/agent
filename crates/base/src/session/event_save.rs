@@ -3,6 +3,7 @@ use anyhow::{Context, Result, bail};
 use horon_agent_session_store as store;
 use horon_agent_time::Timestamp;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 impl Session {
     pub(super) fn save_events(&mut self, force: bool, pace: Pace) -> Result<()> {
@@ -46,7 +47,7 @@ impl Session {
             !operation.retry_required,
             store::StoreError::busy("retry the original import page")
         );
-        if let Some(error) = &self.event_state.blocked {
+        if let Some(error) = self.event_state.blocked.as_deref() {
             return Err(error.clone().into());
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -113,7 +114,7 @@ impl Session {
         if incremental
             && head.is_some()
             && self.messages.len() == self.persist_state.messages_len
-            && self.event_state.metadata.as_ref().is_some_and(|committed| {
+            && self.event_state.metadata.as_deref().is_some_and(|committed| {
                 let mut unchanged = metadata.clone();
                 unchanged.updated_at = committed.updated_at;
                 &unchanged == committed
@@ -129,7 +130,7 @@ impl Session {
             let confirmed_binding = self.event_state.confirmed_binding.clone();
             let (runtime_paths, runtime_id) = (paths.clone(), id.clone());
             writer.call(move |_| {
-                if runtime.publish(&runtime_paths, &runtime_id, confirmed_binding.as_ref())? {
+                if runtime.publish(&runtime_paths, &runtime_id, confirmed_binding.as_deref())? {
                     event_store::sync_local_state(&runtime_paths, &runtime_id)?;
                 }
                 Ok(())
@@ -301,7 +302,8 @@ impl Session {
             self.event_state.tools = tools;
         }
         self.event_state.identity = Some(self.route_identity());
-        self.event_state.source_metadata = Some(metadata.clone());
+        let metadata = Arc::new(metadata);
+        self.event_state.source_metadata = Some(Arc::clone(&metadata));
         self.event_state.metadata = Some(metadata);
         self.event_state.local_binding = Some(super::event_wire::LocalRuntime::capture(self));
         self.event_state.reset_requested = false;

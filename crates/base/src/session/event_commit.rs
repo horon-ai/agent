@@ -120,9 +120,9 @@ impl Session {
                         paths.sync_mode(),
                     )?;
                 }
-                let stated = match &expected_row {
+                let stated = match expected_row.as_deref() {
                     Some((binding, row)) if row.landed() => Some(binding),
-                    _ => confirmed_binding.as_ref(),
+                    _ => confirmed_binding.as_deref(),
                 };
                 // Selection and the runtime binding are local, durable, and never
                 // exported as replica state. Their files are flushed individually
