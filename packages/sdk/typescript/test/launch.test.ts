@@ -306,3 +306,31 @@ test(
     fs.rmSync(sandbox, { recursive: true, force: true });
   },
 );
+
+test(
+  "an instance's sockets fit the system's limit wherever the temporary folder is",
+  { skip: process.platform === "win32" ? "shell stub is unix-only" : false },
+  async () => {
+    const { launchInstance } = await import("../src/launch.js");
+    const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "horon-agent-sdk-long-"));
+    const binary = path.join(sandbox, "capture-socket");
+    const capture = path.join(sandbox, "socket.txt");
+    fs.writeFileSync(binary, '#!/bin/sh\nprintf \'%s\' "$HORON_AGENT_API_SOCKET" > "$CAPTURE_PATH"\nexit 1\n', {
+      mode: 0o755,
+    });
+    const temp = path.join(sandbox, "a-long-folder-name-as-macos-has-one-for-every-user");
+    fs.mkdirSync(temp);
+    const before = process.env.TMPDIR;
+    process.env.TMPDIR = temp;
+    try {
+      await assert.rejects(launchInstance({ binary, inheritLogins: false, env: { CAPTURE_PATH: capture } }));
+      const socket = fs.readFileSync(capture, "utf8");
+      assert.ok(Buffer.byteLength(socket) <= 101, `${socket} is too long`);
+      assert.ok(!fs.existsSync(path.dirname(path.dirname(socket))), "the instance's home is left behind");
+    } finally {
+      if (before === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = before;
+      fs.rmSync(sandbox, { recursive: true, force: true });
+    }
+  },
+);
