@@ -175,13 +175,12 @@ def summarize_resume(runs: list[dict]) -> dict:
     good = [run for run in runs if run.get("sentinel_seen") and run.get("ms") is not None and not run.get("error")]
     summary = bc.summarize(run["ms"] for run in good)
     first = bc.summarize(run["request_offsets_ms"][0] for run in good if run.get("request_offsets_ms"))
-    peaks = [run["peak_rss_bytes"] for run in good if run.get("peak_rss_bytes")]
     failure = next((run["error"] for run in runs if run.get("error")), None)
     return {
         "ms": summary["median"] if summary and failure is None else None,
         "summary": summary,
         "first_request_ms": first["median"] if first and failure is None else None,
-        "peak_rss_bytes": max(peaks) if peaks and failure is None else None,
+        "peak_rss_bytes": bc.median_peak(good) if failure is None else None,
         "failure": failure,
         "runs": runs,
     }
