@@ -27,10 +27,17 @@ impl StoreSandbox {
         }
     }
 
+    /// A parent that is stored, which a session without a message is not.
     fn parent(&self, session_id: &str) {
-        crate::session::Session::create_with_id(session_id.to_string(), None, None)
-            .save()
-            .expect("save the parent session");
+        let mut session = crate::session::Session::create_with_id(session_id.to_string(), None, None);
+        session.add_message(
+            crate::message::Role::User,
+            vec![crate::message::ContentBlock::Text {
+                text: "look into it".into(),
+                cache_control: None,
+            }],
+        );
+        session.save().expect("save the parent session");
     }
 
     fn stored(&self, parent_id: &str, child_id: &str, extension: &str) -> std::path::PathBuf {

@@ -1755,6 +1755,7 @@ dependencies = [
  "horon-agent-ambient-types",
  "horon-agent-ast",
  "horon-agent-base",
+ "horon-agent-browser",
  "horon-agent-build-meta",
  "horon-agent-build-support",
  "horon-agent-codemode",
@@ -1913,6 +1914,19 @@ version = "0.1.0"
 dependencies = [
  "horon-agent-message-types",
  "serde",
+]
+
+[[package]]
+name = "horon-agent-browser"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "horon-agent-platform",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

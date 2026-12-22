@@ -16,6 +16,7 @@ pub use bash::validate_direct_bash_policy;
 mod bash_interceptor;
 mod batch;
 mod bg;
+pub(crate) mod browser;
 pub(crate) mod checkpoint;
 pub(crate) mod client_bridge;
 pub(crate) mod client_fs;
@@ -149,6 +150,7 @@ fn build_allows(name: &str) -> bool {
 pub(crate) fn forget_session_caches(session_id: &str) {
     monitor::forget_session(session_id);
     ask_bridge::forget_session(session_id);
+    browser::forget_session(session_id);
     read_state::forget_session(session_id);
     checkpoint::forget_session(session_id);
     debug::forget_session(session_id);
@@ -156,8 +158,7 @@ pub(crate) fn forget_session_caches(session_id: &str) {
     hashline_edit::forget_session(session_id);
     toolbox::forget_session(session_id);
     horon_agent_session_types::repair_record::forget_session(session_id);
-    // A structured-result child that never reached the completion path (or whose
-    // last status update was missed) must not leave its schema slot behind.
+    // A child that never delivered its structured result leaves its schema slot.
     yield_result::discard(session_id);
 }
 
@@ -935,6 +936,9 @@ impl Registry {
         if debug::enabled() {
             Self::insert_tool(&mut tools_map, "debug", debug::DebugTool);
         }
+        if browser::enabled() {
+            Self::insert_tool(&mut tools_map, "browser", browser::BrowserTool);
+        }
         // One half of the checkpoint pair is useless without the other.
         if checkpoint::enabled() {
             Self::insert_tool(&mut tools_map, "checkpoint", checkpoint::CheckpointTool::new());
@@ -943,9 +947,8 @@ impl Registry {
         // Every request carries the notes, so this switch gates their prompt section too.
         if context_notes::enabled() {
             Self::insert_tool(&mut tools_map, "context_notes", context_notes::ContextNotesTool::new());
-            // The rollover keeps the notes and the latest user message, so it
-            // is offered only where the notes exist and `history://current` can
-            // serve the transcript it hides.
+            // The rollover keeps the notes, so it is offered only where they exist
+            // and `history://current` can serve the transcript it hides.
             Self::insert_tool(&mut tools_map, "new_context", new_context::NewContextTool::new());
         }
         if toolbox::enabled() {
@@ -970,12 +973,10 @@ impl Registry {
             write_ms,
             start.elapsed().as_millis()
         ));
-        // The approval tool is the one tool whose registration depends on a
-        // setting rather than a profile: an unattended run has nobody to answer
-        // unless the operator opted in. Registering here, inside the constructor
-        // every production path uses, is what makes the allow-list entry in
-        // `selection_with_ambient` reachable for a run that never becomes an
-        // ambient session.
+        // An unattended run has nobody to answer the approval tool unless the
+        // operator opted in. Registering here, in the constructor every production
+        // path uses, makes its allow-list entry in `selection_with_ambient` reachable
+        // for a run that never becomes an ambient session.
         registry.register_approval_tool_if_enabled().await;
         registry.register_aux_completion_tool_if_enabled().await;
         registry.register_generate_image_tool_if_enabled().await;
@@ -986,10 +987,9 @@ impl Registry {
     /// Build a registry for a session rooted at `working_dir`.
     ///
     /// A trusted `.horon/memory.toml` may pin the memory backend for this
-    /// checkout, so the backend's tools are added here with the same
-    /// directory-aware resolution the session uses. [`Self::new`] has no
-    /// directory and keeps the process configuration alone; the session's
-    /// registered policy still decides which of these tools is reachable.
+    /// checkout, so its tools are added here with the resolution the session uses.
+    /// [`Self::new`] has no directory and keeps the process configuration alone;
+    /// the session's policy still decides which of these tools is reachable.
     pub async fn new_with_working_dir(provider: Arc<dyn Provider>, working_dir: Option<&std::path::Path>) -> Self {
         let registry = Self::new(provider).await;
         let config = crate::config::config();

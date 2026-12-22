@@ -18,6 +18,7 @@ const KEEP: &[&str] = &[
     "ast_grep",
     "bash",
     "batch",
+    "browser",
     "checkpoint",
     "codemode",
     "context_notes",

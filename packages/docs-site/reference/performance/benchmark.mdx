@@ -262,7 +262,8 @@ Session implementations differ per tool (a session inside the daemon versus a pr
 | `idle_rss_bytes`, `post_turn_rss_bytes` | Memory of everything the command started, a server that detached from it included, before and after the turn |
 
 - The terminal answers what a client asks it (cursor position, colours, device attributes) the way a common one does. Without answers a client waits for its own timeout.
-- Every tool starts as it does for a returning user: the welcome tour is done and the folder is trusted. Everything else is its default, and horon is started by the bare command.
+- Every tool starts as it does for a returning user: the welcome tour is done and the folder is trusted. All runs of a tool share one home, and a first launch in it that is not measured answers one prompt and comes to rest. OpenCode installs npm packages with its first start and answers no key until they are there, for example. Everything else is its default, and horon is started by the bare command.
+- A client and its server are asked to end after a run and stopped only when they do not, so the next run starts in a home that was left in order.
 - A run that did not finish is left out of the medians, and the report quotes the end of its screen.
 - Windows has no pty, so the suite records that and measures nothing there.
 

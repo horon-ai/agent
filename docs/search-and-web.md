@@ -13,6 +13,7 @@
 | Definitions, references, hover, symbols, diagnostics, rename, code actions | `lsp` |
 | A web search | `web_search` |
 | One web page | `webfetch` |
+| A page that needs a browser: your app on `localhost`, a form, a sign-in, a picture of it | `browser` |
 | Something said in an earlier session | `session_search` |
 | Something earlier in this conversation (after compaction) | `conversation_search` |
 | Horon's own docs | `horon`, then `read horon://<page>` |
@@ -49,6 +50,29 @@ When a server fails to start, stops responding or times out, the error quotes it
 ## `webfetch`
 
 Downloads up to 5 MB and returns at most 40,000 bytes of text, with the full body in an `artifact://` address. Loopback and private addresses are refused.
+
+## `browser`
+
+Opens pages in a real browser and shows them as text: Chrome, Chromium, Edge or Brave, whichever is installed. Horon installs none and starts it at the first `open`, with an empty profile that is deleted afterwards. Your own browser, its tabs and its logins are not touched.
+
+| Action | Use |
+| --- | --- |
+| `open` (`url`, `size` such as `390x844`, `visible`) | A web address, `localhost:3000` or `file:///path`. The answer is the page's text, with a mark such as `[e12]` on everything that can be used |
+| `click`, `type` (`text`, `submit`, `keep`), `press` (`key`), `select` (`text`), `scroll` (`to`) | Act on `target`, a mark or a CSS selector. The answer shows only the lines that changed |
+| `look` (`target`) | The page again, or one part of it |
+| `wait` (`text` or `target`, `gone`) | Until something is there, or no longer is |
+| `evaluate` (`script`) | JavaScript in the page; the last value is the answer |
+| `screenshot` (`target`, `full_page`) | A picture, for layout and colours |
+| `messages` | What the console and failed requests said since the last call |
+| `back`, `close` | Go back; end the browser |
+
+- Clicks and keys are real input events. A click on something that is covered, disabled or hidden says so instead of doing nothing.
+- An action waits until the page has been still for a moment, at most `timeout_secs` (default 15, up to 120). Errors of the page are shown with the action that caused them.
+- `visible: true` opens a window, so that you can sign in or take part; the session goes on in it.
+- `confirm` and `prompt` dialogs are dismissed unless `accept_dialogs` is set.
+- Everything except `look`, `wait`, `screenshot` and `messages` asks for approval like `bash`. With `[sandbox]` on the tool is refused, because a browser cannot be confined to the workspace.
+- The browser ends with the session, and after the idle window of `[server] idle_hibernation_secs`.
+- `[browser] path` or `HORON_AGENT_BROWSER` names another program of the Chromium family; `[browser] enabled = false` removes the tool.
 
 ## `session_search`
 

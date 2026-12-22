@@ -47,7 +47,7 @@ pub const CORE_TOOLS: &[&str] = &[
 /// [`CORE_TOOLS`] and are listed in the session's system prompt instead of
 /// paying for their schemas in the cached prefix. Each one is still gated by the
 /// switch that registers it (`eval`, `redo`, `ast_tools`,
-/// `lsp`, `debug`, `context_notes`, `checkpoint`, `codemode`, and the model roles
+/// `lsp`, `debug`, `browser`, `context_notes`, `checkpoint`, `codemode`, and the model roles
 /// `generate_image` needs), by `[tools] disabled`, and
 /// by `[tools.load_mode]`, so any of them can be removed without touching the
 /// others. `irc`, `checkpoint`, and `rewind` are absent on purpose: they join
@@ -58,6 +58,7 @@ pub const CORE_DISCOVERABLE_TOOLS: &[&str] = &[
     "ast_edit",
     "ast_grep",
     "batch",
+    "browser",
     "codemode",
     "context_notes",
     "conversation_search",

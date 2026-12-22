@@ -49,6 +49,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
         "task",
         "wait",
         "checkpoint",
+        "browser",
         "codemode",
         "context_notes",
         "conversation_search",
@@ -77,7 +78,7 @@ fn tool_config_core_profile_reaches_every_builtin_tool() {
     // constant lists, the switch-joined irc and checkpoint pair, the dispatcher.
     assert_eq!(
         allowed.len(),
-        18 + 17 + 3 + 1,
+        18 + 18 + 3 + 1,
         "core profile is the two tool lists plus irc, checkpoint/rewind, and the dispatcher"
     );
 }

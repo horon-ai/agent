@@ -306,14 +306,15 @@ pub(super) async fn detach_client_attachment(
     unregister_session_event_sender(swarm_members, session_id, connection_id).await;
 }
 
-/// Release this connection's attachment, then answer `prepare_disconnect`.
+/// Release this connection's attachment and the session's tools, then answer
+/// `prepare_disconnect`.
 ///
 /// `Done` has to be a barrier, not an acknowledgement: a client that detaches
 /// and immediately asks another connection to act on the session — a delete,
 /// which refuses an attached session — must not race the daemon noticing this
-/// socket's half-close. Before this, `Done` only dropped SDK callback ownership
-/// and the attachment survived until the reader loop reached EOF, so the delete
-/// was refused in roughly one round in seven.
+/// socket's half-close. The same holds for a client that configures the
+/// session's tools next: they belong to one connection, and this one may stay
+/// open long after it let go of the session.
 pub(super) async fn release_before_disconnect(
     session_id: &str,
     connection_id: &str,
@@ -322,6 +323,7 @@ pub(super) async fn release_before_disconnect(
     request_id: u64,
     writer: &Arc<Mutex<crate::transport::WriteHalf>>,
 ) -> Result<()> {
+    drop(crate::tool::sdk::ConnectionGuard(connection_id.to_string()));
     detach_client_attachment(session_id, connection_id, client_connections, swarm_members).await;
     super::client_writer::write_direct_event(writer, &crate::protocol::ServerEvent::Done { id: request_id }).await
 }

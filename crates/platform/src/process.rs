@@ -63,6 +63,16 @@ pub fn bind_process_lifetime_to_parent() -> bool {
     Current::bind_process_lifetime_to_parent()
 }
 
+/// Make the running process `pid` end when the answer is dropped or this process
+/// ends, whichever comes first.
+///
+/// # Errors
+/// `Unsupported` except on Windows. Elsewhere, give the process a pipe whose end
+/// it notices.
+pub fn end_with_this_process(pid: u32) -> io::Result<Box<dyn Send + Sync>> {
+    Current::end_with_this_process(pid)
+}
+
 /// Ask the process group led by `pid` to stop.
 ///
 /// Unix sends `SIGTERM` and reports [`StopRequest::Signaled`], which a forced

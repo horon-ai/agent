@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 mod autojudge;
+mod browser;
 mod display;
 mod feature;
 mod gateway;
@@ -24,6 +25,7 @@ pub use horon_agent_time::{ParseTimezoneError, Timezone, TimezoneSetting, Timezo
 pub use horon_agent_tool_types::{Language, LanguageSetting, ParseLanguageError};
 pub use {
     autojudge::{AutoJudgeConfig, DEFAULT_AUTOJUDGE_ATTEMPT_TIMEOUT_MS, MAX_AUTOJUDGE_ATTEMPT_TIMEOUT_MS},
+    browser::BrowserConfig,
     display::DisplayConfig,
     feature::FeatureConfig,
     gateway::GatewayConfig,
@@ -81,11 +83,8 @@ impl CompactionMode {
     }
 }
 
-/// Which compaction engine owns a session.
-///
-/// Exactly one strategy owns compaction at a time. `structured` is horon's own summarizer, `handoff` commits
-/// a generated handoff document as the boundary, and the `openai_*` variants hand ownership to the provider's
-/// native compaction so both never trigger for the same turn.
+/// Which compaction engine owns a session. Exactly one does, so that horon's own
+/// and the provider's never trigger for the same turn.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CompactionStrategy {

@@ -22,8 +22,10 @@ The terminal answers the questions a client asks a terminal (cursor position,
 colours, device attributes) the way a common one does. Without answers a client
 waits for its own timeout, and the suite would measure that.
 
-Each agent starts with the settings a user has after the first start: the
-welcome tour is done and the folder is trusted. Everything else is its default.
+Each agent starts as it does for a returning user: the welcome tour is done, the
+folder is trusted, and one launch that is not measured has answered a prompt and
+come to rest in the same home. OpenCode, for one, installs packages with its
+first start and answers no key meanwhile. Everything else is its default.
 
 Windows has no ``pty``; the report says so instead of leaving the table out.
 """
@@ -67,6 +69,14 @@ PAUSE_BETWEEN_KEYS_S = 0.12
 # Long enough for the work a client puts off until after its first screen.
 SETTLE_S = 2.0
 IDLE_S = 5.0
+# The first launch in a new home has settled once it used next to no CPU for
+# CALM_S on end, looked at every LOOK_S.
+CALM_S = 5.0
+LOOK_S = 1.0
+CALM_CPU = 0.2
+FIRST_LAUNCH_LIMIT_S = 240.0
+# How long a client and its server may take to end by themselves.
+FAREWELL_S = 3.0
 WINDOWS_REASON = "Windows has no pty to run a terminal client on"
 
 ESCAPE = re.compile(
@@ -246,11 +256,16 @@ class Terminal:
         return " ".join(visible(self.text).split())[-600:]
 
     def close(self) -> None:
-        for pid in self.pids():
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+        """End everything, by request first: the next run starts in the same home."""
+        for request in (signal.SIGTERM, signal.SIGKILL):
+            for pid in self.pids():
+                try:
+                    os.kill(pid, request)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            deadline = time.perf_counter() + FAREWELL_S
+            while time.perf_counter() < deadline and (self.process.poll() is None or marked(self.run_id)):
+                self.rest(0.05)
         self.process.wait(timeout=10)
         os.close(self.master)
 
@@ -278,6 +293,39 @@ def marked(run_id: str) -> list[int]:
 # ---------------------------------------------------------------------------
 # One run and its row
 # ---------------------------------------------------------------------------
+
+
+def settle(terminal: Terminal) -> None:
+    """Wait until the client reads keys and has been at rest for a while."""
+    deadline = time.perf_counter() + FIRST_LAUNCH_LIMIT_S
+    calm = 0.0
+    while calm < CALM_S:
+        if time.perf_counter() > deadline:
+            raise TimeoutError("the client never came to rest")
+        pids = terminal.pids()
+        before, since = bench_counters.cpu_seconds(pids), time.perf_counter()
+        terminal.rest(LOOK_S)
+        if terminal.process.poll() is not None:
+            raise RuntimeError("the client ended")
+        after, watched = bench_counters.cpu_seconds(pids), time.perf_counter() - since
+        busy = 0.0 if before is None or after is None else (after - before) / watched
+        calm = calm + watched if busy < CALM_CPU and terminal.takes_keys() else 0.0
+
+
+def first_launch(argv: list[str], cwd: str, env: dict) -> str | None:
+    """Let the client do what it does only once in a home; why it could not."""
+    terminal = Terminal(argv, cwd, env)
+    try:
+        settle(terminal)
+        terminal.send(PROMPT)
+        terminal.rest(0.3)
+        terminal.type("\r", ANSWER, TURN_LIMIT_S)
+        settle(terminal)
+    except (TimeoutError, RuntimeError, OSError) as error:
+        return f"{error}; the screen ended with: {terminal.screen() or 'nothing'}"
+    finally:
+        terminal.close()
+    return None
 
 
 def measure_run(argv: list[str], cwd: str, env: dict) -> dict:
@@ -399,22 +447,28 @@ def markdown(report: dict) -> str:
 def measure(binaries: dict[str, str], runs: int) -> list[dict]:
     mock = compare.MockServer().start()
     collected: dict[str, list[dict]] = {name: [] for name in binaries}
+    roots = {name: bc.short_temp_dir("hterm-") for name in binaries}
     try:
-        for repeat in range(runs):
+        for repeat in range(runs + 1):
             for name, binary in binaries.items():
-                root = bc.short_temp_dir(f"hterm-{repeat}-")
-                cwd = os.path.join(root, "ws")
-                os.makedirs(cwd)
+                cwd = os.path.join(roots[name], "ws")
+                os.makedirs(cwd, exist_ok=True)
                 try:
-                    argv, env = launch(name, binary, mock, root, cwd)
+                    argv, env = launch(name, binary, mock, roots[name], cwd)
+                    if repeat == 0:
+                        print(f"{name} first launch: {first_launch(argv, cwd, env) or 'ok'}", flush=True)
+                        continue
                     collected[name].append(measure_run(argv, cwd, env))
                 except Exception as error:  # noqa: BLE001 - one client's failure is that row's result
+                    if repeat == 0:
+                        print(f"{name} first launch: {type(error).__name__}: {error}"[:300], flush=True)
+                        continue
                     collected[name].append({"error": f"{type(error).__name__}: {error}"[:300]})
-                finally:
-                    shutil.rmtree(root, ignore_errors=True)
-                print(f"{name} run {repeat + 1}: {collected[name][-1].get('error') or 'ok'}", flush=True)
+                print(f"{name} run {repeat}: {collected[name][-1].get('error') or 'ok'}", flush=True)
     finally:
         mock.stop()
+        for root in roots.values():
+            shutil.rmtree(root, ignore_errors=True)
     results = []
     for name, binary in binaries.items():
         runner = compare.runner_class(name)

@@ -1116,6 +1116,19 @@ The mapping between placeholders and real values lives only in process memory. A
 
 `block` mode refuses with an error starting `SECRET_BLOCK`, naming how many hits matched which label and how to switch to `obfuscate`.
 
+## Browser (browser)
+
+The `browser` tool (`crates/app-core/src/tool/browser.rs`) uses web pages in an installed browser of the Chromium family. `crates/browser` speaks the Chrome DevTools Protocol to it and installs nothing. How to use it is in `docs/search-and-web.md`.
+
+- A session has one browser, with a temporary profile that is deleted when it ends. It starts at the first `open`, is counted in `session_resources` as `browser`, and ends with the session, with `close`, or after `[server] idle_hibernation_secs`.
+- The connection is a pipe the browser inherits, so no other program of the machine can reach it. Windows cannot pass one on through the browser's launcher; there the browser listens on a loopback port of its own choosing, and a job object ends it with the daemon.
+- `crates/browser/src/page.js` runs in an isolated world of the page and turns it into lines in reading order. Whatever can be used carries a mark (`e12`) that stays with its element until the page changes documents, and a mark is never given twice in one session. Shadow roots and frames of the same origin are included.
+- The tool keeps the last text it showed. After an action it answers with the lines that differ, or with the whole page when that is shorter, so the cost of a step does not grow with the page.
+- Input is sent as real mouse and key events, after a check that the element is visible, enabled and not covered.
+- `look`, `wait`, `screenshot` and `messages` declare read effects. Every other action declares process and network effects, and the approval modes follow from that.
+- A `file://` address goes through the path policy. `[sandbox]` refuses the tool: a browser needs its own system services and cannot be confined to the workspace.
+- `[browser] enabled = false` removes the tool.
+
 ## Debugger (debug)
 
 The `debug` tool (`crates/app-core/src/tool/debug.rs`) runs a program under the debugger that is installed: `lldb-dap` or gdb 14 and later for native programs, debugpy for Python, Delve for Go. `crates/dap` speaks the Debug Adapter Protocol to it and installs nothing. How to use it is in `docs/shell.md`.

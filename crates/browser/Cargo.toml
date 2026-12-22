@@ -1,0 +1,22 @@
+[package]
+name = "horon-agent-browser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Minimal Chrome DevTools Protocol client used by the `browser` tool"
+
+[lib]
+name = "horon_agent_browser"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+futures = "0.3"
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect"] }
+horon-agent-platform = { path = "../platform" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
