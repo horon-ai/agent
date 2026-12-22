@@ -318,6 +318,24 @@ pub(crate) fn publish_derived(disk: &mut Disk, path: &Path, bytes: &[u8], probe:
     probe.note_write(path, 0, bytes.len())
 }
 
+/// Extend a derived file, which was `length` bytes long, in place.
+///
+/// Whatever names the file carries its stamp, so a reader that meets the write
+/// halfway, or a crash that leaves it so, does not take the file for a finished
+/// one.
+pub(crate) fn extend_derived(
+    disk: &mut Disk,
+    path: &Path,
+    (length, bytes): (u64, &[u8]),
+    probe: &ReadProbe,
+) -> Result<(), StoreError> {
+    let mut file = checked_file(path, true)?;
+    file.seek(SeekFrom::Start(length))?;
+    file.write_all(bytes)?;
+    disk.hit(IoPoint::CacheStaged)?;
+    probe.note_write(path, length, bytes.len())
+}
+
 /// Publish a file the originals cannot rebuild, so the rename itself is durable.
 pub(crate) fn publish(disk: &mut Disk, path: &Path, bytes: &[u8], probe: &ReadProbe) -> Result<(), StoreError> {
     let parent = path

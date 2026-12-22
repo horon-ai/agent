@@ -1,6 +1,6 @@
 //! Host-local listing index. Session locks are acquired only outside catalog locks.
 use crate::blobs::new_file;
-use crate::blobs::{Disk, checked_file, log_file};
+use crate::blobs::{Disk, checked_file};
 use crate::cache_io::{Stamp, decode, encode, publish_derived};
 use crate::catalog_row::CatalogEntry;
 pub use crate::catalog_row::{SessionListing, SkippedEntry, Summary};
@@ -8,8 +8,20 @@ use crate::checkpoint::SessionCache;
 use crate::*;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
+
+/// Whether adding `added` bytes to an index of `total` bytes is when its dead
+/// bytes are counted.
+///
+/// Counting reads every row, so it waits until the index has grown by an eighth
+/// to a quarter of its size since the last time. A commit then costs the same
+/// however many sessions there are.
+fn counts_dead_bytes(total: u64, added: u64) -> bool {
+    let step = (total.next_power_of_two() / 8).max(4096);
+    total / step != total.saturating_add(added) / step
+}
 
 /// Exact dead-byte thresholds; equality does not compact.
 pub fn needs_compaction(dead: u64, live: u64) -> bool {
@@ -199,36 +211,11 @@ pub(crate) fn publish_row(
         Err(error) => return Err(error),
     };
     let path = paths.root().join(".catalog.index.jsonl");
-    let old = probe.read(&path);
-    let (mut current, total, repair) = match old.and_then(|b| rows(&b).map(|r| (r, b.len()))) {
-        Ok((rows, len)) => (
-            rows,
-            u64::try_from(len).map_err(|_| crate::recovery::corrupt("catalog size"))?,
-            false,
-        ),
-        Err(_) => (summaries(paths)?, 0, true),
-    };
-    current.insert(row.session_id.clone(), row.clone());
-    let live = row_bytes(&current)?;
     let mut line = encode(row)?;
     line.push(b'\n');
-    let added = u64::try_from(line.len()).map_err(|_| crate::recovery::corrupt("row size"))?;
-    let live_size = u64::try_from(live.len()).map_err(|_| crate::recovery::corrupt("catalog size"))?;
     disk.hit(IoPoint::CatalogWrite)?;
-    if repair || needs_compaction(total.saturating_add(added).saturating_sub(live_size), live_size) {
-        publish_derived(disk, &path, &live, probe)?;
-    } else {
-        let (mut file, _) = log_file(&path)?;
-        file.write_all(&line)?;
-        // A listing row is derived: the dirty marker beside the original says
-        // it is due, and the next listing or repair republishes it. Nothing is
-        // flushed here, so a crash can only cost a rebuild.
-        disk.hit(IoPoint::CatalogRowStaged)?;
-        probe.note_write(
-            &path,
-            total,
-            usize::try_from(added).map_err(|_| crate::recovery::corrupt("row size"))?,
-        )?;
+    if !append_row(&path, &line, disk, probe)? {
+        rewrite_rows(paths, row, &line, (disk, probe))?;
     }
     disk.hit(IoPoint::CatalogPublished)?;
     let dirty = paths.root().join(".catalog.dirty").join(row.session_id.as_str());
@@ -241,6 +228,77 @@ pub(crate) fn publish_row(
         Err(e) => return Err(e.into()),
     }
     Ok(RowWrite::Written)
+}
+
+/// Append `line` to the index without reading the other rows.
+///
+/// `false` leaves the index as it is: it is absent, unsafe or cut off in the
+/// middle of a row, or its dead bytes are to be counted. A damaged row further up
+/// is found by that count or by the next listing, which both replace the file.
+fn append_row(path: &Path, line: &[u8], disk: &mut Disk, probe: &ReadProbe) -> Result<bool, StoreError> {
+    let Ok(mut file) = checked_file(path, true) else {
+        return Ok(false);
+    };
+    let total = file.seek(SeekFrom::End(0))?;
+    if counts_dead_bytes(total, size(line)?) {
+        return Ok(false);
+    }
+    if total > 0 {
+        let mut last = [0];
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+        if last != *b"\n" {
+            return Ok(false);
+        }
+    }
+    extend_index(&mut file, (path, total), line, (disk, probe))?;
+    Ok(true)
+}
+
+fn size(bytes: &[u8]) -> Result<u64, StoreError> {
+    u64::try_from(bytes.len()).map_err(|_| crate::recovery::corrupt("catalog size"))
+}
+
+/// Write `line` at the end of the index `file`.
+///
+/// A listing row is derived: the dirty marker beside the original says it is due,
+/// and the next listing or repair republishes it. Nothing is flushed here, so a
+/// crash can only cost a rebuild.
+fn extend_index(
+    file: &mut File,
+    (path, total): (&Path, u64),
+    line: &[u8],
+    (disk, probe): (&mut Disk, &ReadProbe),
+) -> Result<(), StoreError> {
+    file.seek(SeekFrom::Start(total))?;
+    file.write_all(line)?;
+    disk.hit(IoPoint::CatalogRowStaged)?;
+    probe.note_write(path, total, line.len())
+}
+
+/// Add `row`, already encoded as `line`, to an index whose rows are all read:
+/// rewrite it when it is damaged or mostly dead, and append otherwise.
+fn rewrite_rows(
+    paths: &SessionPaths,
+    row: &CatalogEntry,
+    line: &[u8],
+    (disk, probe): (&mut Disk, &ReadProbe),
+) -> Result<(), StoreError> {
+    let path = paths.root().join(".catalog.index.jsonl");
+    let old = probe.read(&path);
+    let (mut current, total) = match old.and_then(|bytes| Ok((rows(&bytes)?, size(&bytes)?))) {
+        Ok((rows, total)) => (rows, Some(total)),
+        Err(_) => (summaries(paths)?, None),
+    };
+    current.insert(row.session_id.clone(), row.clone());
+    let live = row_bytes(&current)?;
+    let live_size = size(&live)?;
+    match total {
+        Some(total) if !needs_compaction((total + size(line)?).saturating_sub(live_size), live_size) => {
+            extend_index(&mut checked_file(&path, true)?, (&path, total), line, (disk, probe))
+        }
+        _ => publish_derived(disk, &path, &live, probe),
+    }
 }
 
 /// One session's listing row, so a caller can isolate an unreadable original.

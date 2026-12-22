@@ -382,7 +382,7 @@
     {
       "package": "horon-agent-session-store",
       "target": "cache_batches",
-      "min_passed": 1
+      "min_passed": 4
     },
     {
       "package": "horon-agent-session-store",

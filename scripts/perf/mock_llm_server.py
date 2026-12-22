@@ -1565,6 +1565,18 @@ class Handler(BaseHTTPRequestHandler):
         self._sse("message_stop", {"type": "message_stop"})
 
 
+class MockServer(ThreadingHTTPServer):
+    """Takes every connection at once.
+
+    The default queue holds five. Sessions that all start a turn together
+    overflow it, and a refused connection is only tried again a second later,
+    which would be measured as the client's time.
+    """
+
+    daemon_threads = True
+    request_queue_size = 1024
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0, help="0 picks a free port")
@@ -1580,8 +1592,7 @@ def main(argv: list[str] | None = None) -> int:
     global RETRY_DENIED_TOOL
     RETRY_DENIED_TOOL = args.retry_denied_tool
 
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    server.daemon_threads = True
+    server = MockServer((args.host, args.port), Handler)
     server.verbose = args.verbose  # type: ignore[attr-defined]
     port = server.server_address[1]
     print(json.dumps({"port": port, "url": f"http://{args.host}:{port}"}), flush=True)

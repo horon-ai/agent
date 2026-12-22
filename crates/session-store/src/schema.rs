@@ -93,6 +93,11 @@ impl EventId {
         Ok(Self(normalize_uuid_str(raw.as_ref())?))
     }
 
+    /// An identity exactly as a stored record spelled it.
+    pub(crate) fn spelled(text: String) -> Self {
+        Self(text)
+    }
+
     /// A fresh random (v4) event id for live appends.
     pub fn new_v4() -> Self {
         Self(Uuid::new_v4().to_string())

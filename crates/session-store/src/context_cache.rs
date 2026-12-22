@@ -1,11 +1,12 @@
 //! Bounded body cache plus complete active coverage in the original offset index.
+use crate::cache_io::{json_error, json_len};
 use crate::cache_values::{CachedValue, INLINE_TAIL_BYTES, PayloadField, PayloadSource};
 use crate::index::Index;
 use crate::projection_payload::Payload;
 use crate::*;
 use horon_agent_time::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use serde_json::value::RawValue;
 
 pub(crate) fn prompt_title(message: &horon_agent_session_types::StoredMessage) -> Option<String> {
     use horon_agent_message_types::{ContentBlock, Role};
@@ -25,6 +26,30 @@ pub(crate) fn prompt_title(message: &horon_agent_session_types::StoredMessage) -
         .find_map(horon_agent_session_types::prompt_title)
 }
 
+/// A recent message as the text its checkpoint carries: a session keeps it for as
+/// long as it is open, and only a load reads it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct InlineMessage {
+    event_id: EventId,
+    message: Box<RawValue>,
+}
+
+impl InlineMessage {
+    fn of(message: &ProjectedMessage) -> Result<Self, StoreError> {
+        Ok(Self {
+            event_id: message.event_id.clone(),
+            message: serde_json::value::to_raw_value(&message.message).map_err(json_error)?,
+        })
+    }
+
+    fn projected(&self) -> Result<ProjectedMessage, StoreError> {
+        Ok(ProjectedMessage {
+            event_id: self.event_id.clone(),
+            message: serde_json::from_str(self.message.get()).map_err(json_error)?,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct CachedContext {
     pub session_id: SessionId,
@@ -37,7 +62,7 @@ pub(crate) struct CachedContext {
     pub first_prompt_title: Option<String>,
     pub active_count: usize,
     pub inline_from: usize,
-    pub tail: Vec<ProjectedMessage>,
+    pub tail: Vec<InlineMessage>,
 }
 
 impl CachedContext {
@@ -107,7 +132,10 @@ impl CachedContext {
             context.first_prompt_title = active.iter().find_map(|m| prompt_title(&m.message));
         }
         context.inline_from = inline_suffix(active, index)?;
-        context.tail = active[context.inline_from..].to_vec();
+        context.tail = active[context.inline_from..]
+            .iter()
+            .map(InlineMessage::of)
+            .collect::<Result<_, _>>()?;
         Ok(context)
     }
 
@@ -119,19 +147,13 @@ impl CachedContext {
             .active_count
             .checked_add(1)
             .ok_or_else(|| crate::recovery::corrupt("active count overflow"))?;
-        if !inline_original
-            || serde_json::to_vec(message).map_err(crate::cache_io::json_error)?.len() > INLINE_TAIL_BYTES
-        {
-            self.tail.clear();
-        } else {
-            self.tail.push(message.clone());
-            while serde_json::to_vec(&self.tail)
-                .map_err(crate::cache_io::json_error)?
-                .len()
-                > INLINE_TAIL_BYTES
-            {
+        if inline_original && json_len(message)? <= INLINE_TAIL_BYTES {
+            self.tail.push(InlineMessage::of(message)?);
+            while json_len(&self.tail)? > INLINE_TAIL_BYTES {
                 self.tail.remove(0);
             }
+        } else {
+            self.tail.clear();
         }
         self.inline_from = self
             .active_count
@@ -152,31 +174,22 @@ impl CachedContext {
         let mut tail = Vec::with_capacity(self.active_count);
         if self.inline_from > 0 {
             let index = index.ok_or_else(|| crate::recovery::corrupt("active index required"))?;
-            let mut active: Vec<_> = index
-                .rows
-                .iter()
-                .filter_map(|r| r.active.as_ref().map(|a| (r, a)))
-                .collect();
-            active.sort_by_key(|(_, a)| a.order);
-            if active.len() != self.active_count || active.iter().enumerate().any(|(n, (_, a))| n != a.order) {
-                return Err(crate::recovery::corrupt("active index coverage mismatch"));
-            }
-            for (row, active) in active.into_iter().take(self.inline_from) {
+            for message in index.active(self.active_count)?.into_iter().take(self.inline_from) {
                 let payload = PayloadSource {
-                    record: active.source.clone(),
-                    field: if active.revised {
+                    record: message.source.reference(),
+                    field: if message.revised {
                         PayloadField::Replacement
                     } else {
                         PayloadField::Message
                     },
                 };
                 tail.push(ProjectedMessage {
-                    event_id: row.id.clone(),
+                    event_id: message.row.event_id(),
                     message: payload.resolve_with_log(source, probe, &mut log, &mut scratch)?,
                 });
             }
         }
-        tail.extend_from_slice(&self.tail);
+        tail.extend(self.tail_messages()?);
         if tail.len() != self.active_count {
             return Err(crate::recovery::corrupt("active context coverage mismatch"));
         }
@@ -200,6 +213,11 @@ impl CachedContext {
             tail,
             activity_at: self.activity_at,
         })
+    }
+
+    /// The newest messages, which this cache holds itself.
+    pub fn tail_messages(&self) -> Result<Vec<ProjectedMessage>, StoreError> {
+        self.tail.iter().map(InlineMessage::projected).collect()
     }
 
     pub fn materialize_stub(
@@ -245,23 +263,11 @@ fn inline_suffix(active: &[ProjectedMessage], index: &Index) -> Result<usize, St
     if active.is_empty() {
         return Ok(0);
     }
-    let mut rows = HashMap::with_capacity(index.rows.len());
-    for row in &index.rows {
-        // `Index::get` reports the first row carrying an identity.
-        rows.entry(&row.id).or_insert(row);
-    }
     // Complete coverage: every active message still names an indexed original
     // with a resident source, whether or not it survives into the suffix.
     let mut after_blob = 0;
     for (position, message) in active.iter().enumerate() {
-        let row = rows
-            .get(&message.event_id)
-            .ok_or_else(|| crate::recovery::corrupt("indexed event absent"))?;
-        let source = row
-            .active
-            .as_ref()
-            .ok_or_else(|| crate::recovery::corrupt("active source absent"))?;
-        if source.source.blob.is_some() {
+        if index.active_source(&message.event_id)?.has_blob() {
             after_blob = position + 1;
         }
     }
@@ -271,9 +277,7 @@ fn inline_suffix(active: &[ProjectedMessage], index: &Index) -> Result<usize, St
     let mut start = active.len();
     for message in active[after_blob..].iter().rev() {
         let separator = usize::from(start < active.len());
-        let next = array_bytes
-            .saturating_add(separator)
-            .saturating_add(crate::cache_io::json_len(message)?);
+        let next = array_bytes.saturating_add(separator).saturating_add(json_len(message)?);
         if next > INLINE_TAIL_BYTES {
             break;
         }

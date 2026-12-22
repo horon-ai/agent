@@ -1,25 +1,75 @@
 //! Disposable event locations. No original payload is duplicated here.
-use crate::cache_io::{ObservedFile, ReadProbe, decode, encode};
+//!
+//! A session keeps its index for as long as it is open, so a row holds its
+//! identity and hash as values and names another row by position.
+//! `sparse-index.jsonl` spells all of them out, as [`Row`] does.
+use crate::blobs::Disk;
+use crate::cache_io::{ObservedFile, ReadProbe, Stamp, decode, encode, extend_derived, publish_derived};
+use crate::recovery::corrupt;
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use uuid::Uuid;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Location {
-    pub id: EventId,
-    pub hash: String,
-    pub offset: u64,
-    pub length: u64,
-    pub ordinal: usize,
-    pub sparse: bool,
-    pub message: bool,
-    pub blob: Option<PayloadRef>,
-    /// Boxed: most events are not messages, and the row would double in size.
-    pub active: Option<Box<ActiveMessage>>,
+/// An event identity: the bytes of a uuid in canonical spelling, which is how
+/// this store writes them, or the text of one that is spelled another way.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    Uuid(uuid::Bytes),
+    Text(Box<str>),
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+impl Key {
+    fn of(id: &EventId) -> Self {
+        let text = id.as_str();
+        match Uuid::parse_str(text) {
+            Ok(uuid) if uuid.hyphenated().encode_lower(&mut Uuid::encode_buffer()) == text => {
+                Self::Uuid(uuid.into_bytes())
+            }
+            _ => Self::Text(text.into()),
+        }
+    }
+
+    fn event_id(&self) -> EventId {
+        EventId::spelled(match self {
+            Self::Uuid(bytes) => Uuid::from_bytes(*bytes).to_string(),
+            Self::Text(text) => text.to_string(),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Location {
+    id: Key,
+    hash: [u8; 32],
+    offset: u64,
+    length: u64,
+    blob: Option<Box<PayloadRef>>,
+    active: Option<Active>,
+    message: bool,
+}
+
+// A long session holds tens of thousands of these.
+const _: () = assert!(std::mem::size_of::<Location>() <= 96);
+
+/// Where a message stands in the active conversation, and the row of the record
+/// that holds its current text: its own, or the newest revision.
+#[derive(Clone, Copy, Debug)]
+struct Active {
+    order: u32,
+    source: u32,
+}
+
+/// One active message, as [`Index::active`] lists them.
+pub(crate) struct ActiveMessage<'a> {
+    pub row: &'a Location,
+    pub source: &'a Location,
+    pub revised: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RecordRef {
     pub id: EventId,
     pub hash: String,
@@ -28,36 +78,88 @@ pub(crate) struct RecordRef {
     pub blob: Option<PayloadRef>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct ActiveMessage {
-    pub order: usize,
-    pub source: RecordRef,
-    pub revised: bool,
+/// A row as the index file spells it.
+#[derive(Serialize, Deserialize)]
+struct Row {
+    id: EventId,
+    hash: String,
+    offset: u64,
+    length: u64,
+    ordinal: usize,
+    sparse: bool,
+    message: bool,
+    blob: Option<PayloadRef>,
+    active: Option<ActiveRow>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ActiveRow {
+    order: usize,
+    source: RecordRef,
+    revised: bool,
 }
 
 impl Location {
+    pub fn event_id(&self) -> EventId {
+        self.id.event_id()
+    }
+
+    pub fn is(&self, id: &EventId) -> bool {
+        self.id == Key::of(id)
+    }
+
+    pub fn hash(&self) -> String {
+        crate::schema::hex_encode(&self.hash)
+    }
+
+    pub fn has_hash(&self, hash: &str) -> bool {
+        digest(hash).is_some_and(|digest| digest == self.hash)
+    }
+
+    pub fn has_blob(&self) -> bool {
+        self.blob.is_some()
+    }
+
     pub fn reference(&self) -> RecordRef {
         RecordRef {
-            id: self.id.clone(),
-            hash: self.hash.clone(),
+            id: self.event_id(),
+            hash: self.hash(),
             offset: self.offset,
             length: self.length,
-            blob: self.blob.clone(),
+            blob: self.blob.as_deref().cloned(),
         }
     }
 }
 
+/// The bytes a stored content hash spells.
+fn digest(hash: &str) -> Option<[u8; 32]> {
+    if !crate::schema::is_lower_hex_64(hash) {
+        return None;
+    }
+    let digit = |hex: u8| if hex <= b'9' { hex - b'0' } else { hex - b'a' + 10 };
+    let mut digest = [0; 32];
+    for (byte, &[high, low]) in digest.iter_mut().zip(hash.as_bytes().as_chunks().0) {
+        *byte = (digit(high) << 4) | digit(low);
+    }
+    Some(digest)
+}
+
+fn position(index: usize) -> Result<u32, StoreError> {
+    u32::try_from(index).map_err(|_| corrupt("index length overflow"))
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Index {
-    pub rows: Vec<Location>,
-    by_id: HashMap<EventId, usize>,
+    rows: Vec<Location>,
+    /// The first row of each identity.
+    by_id: HashMap<Key, u32>,
+    /// The file as this index last wrote it, and how many rows it carries. Those
+    /// rows have not changed since.
+    written: Option<(Stamp, usize)>,
 }
 impl Index {
     pub fn from_events(events: &[EventEnvelope]) -> Result<Self, StoreError> {
-        let mut index = Self {
-            rows: Vec::with_capacity(events.len()),
-            by_id: HashMap::with_capacity(events.len()),
-        };
+        let mut index = Self::with_capacity(events.len());
         for event in events {
             index.push(event)?;
         }
@@ -68,95 +170,177 @@ impl Index {
         if events.len() != lengths.len() {
             return Self::from_events(events);
         }
-        let mut rows = Vec::with_capacity(events.len());
-        let mut by_id = HashMap::with_capacity(events.len());
-        let mut offset = 0u64;
-        for (ordinal, (event, &length)) in events.iter().zip(lengths.iter()).enumerate() {
-            if length == 0 {
-                return Err(crate::recovery::corrupt("invalid index location"));
-            }
-            by_id.entry(event.event_id.clone()).or_insert(ordinal);
-            rows.push(Location {
-                id: event.event_id.clone(),
-                hash: event.content_hash.clone(),
-                offset,
-                length,
-                ordinal,
-                sparse: ordinal.is_multiple_of(128),
-                message: matches!(event.kind.known(), Some(KnownEventKind::MessageAppended)),
-                blob: event.payload_ref.clone(),
-                active: None,
-            });
-            offset = offset
-                .checked_add(length)
-                .ok_or_else(|| crate::recovery::corrupt("index offset overflow"))?;
-        }
-        Ok(Self { rows, by_id })
-    }
-
-    pub fn push(&mut self, event: &EventEnvelope) -> Result<(), StoreError> {
-        let ordinal = self.rows.len();
-        let offset = self.rows.last().map_or(0, |r| r.offset.saturating_add(r.length));
-        let length = u64::try_from(encode_record_line(event)?.len())
-            .map_err(|_| crate::recovery::corrupt("index length overflow"))?;
-        self.by_id.entry(event.event_id.clone()).or_insert(ordinal);
-        self.rows.push(Location {
-            id: event.event_id.clone(),
-            hash: event.content_hash.clone(),
-            offset,
-            length,
-            ordinal,
-            sparse: ordinal.is_multiple_of(128),
-            message: matches!(event.kind.known(), Some(KnownEventKind::MessageAppended)),
-            blob: event.payload_ref.clone(),
-            active: None,
-        });
-        Ok(())
-    }
-    pub fn bytes(&self) -> Result<Vec<u8>, StoreError> {
-        let mut bytes = Vec::new();
-        for row in &self.rows {
-            bytes.extend(encode(row)?);
-            bytes.push(b'\n');
-        }
-        Ok(bytes)
-    }
-    pub fn parse(bytes: &[u8]) -> Result<Self, StoreError> {
-        if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
-            return Err(crate::recovery::corrupt("truncated index"));
-        }
-        let mut index = Self::default();
-        let mut offset = 0;
-        for line in bytes.split_inclusive(|b| *b == b'\n') {
-            let row: Location = decode(line)?;
-            if row.ordinal != index.rows.len()
-                || row.offset != offset
-                || row.sparse != row.ordinal.is_multiple_of(128)
-                || row.length == 0
-            {
-                return Err(crate::recovery::corrupt("invalid index location"));
-            }
-            offset = offset
-                .checked_add(row.length)
-                .ok_or_else(|| crate::recovery::corrupt("index offset overflow"))?;
-            let ordinal = index.rows.len();
-            index.by_id.entry(row.id.clone()).or_insert(ordinal);
-            index.rows.push(row);
+        let mut index = Self::with_capacity(events.len());
+        for (event, &length) in events.iter().zip(lengths) {
+            index.push_sized(event, length)?;
         }
         Ok(index)
     }
 
+    fn with_capacity(rows: usize) -> Self {
+        Self {
+            rows: Vec::with_capacity(rows),
+            by_id: HashMap::with_capacity(rows),
+            written: None,
+        }
+    }
+
+    pub fn push(&mut self, event: &EventEnvelope) -> Result<(), StoreError> {
+        let length = u64::try_from(encode_record_line(event)?.len()).map_err(|_| corrupt("index length overflow"))?;
+        self.push_sized(event, length)
+    }
+
+    fn push_sized(&mut self, event: &EventEnvelope, length: u64) -> Result<(), StoreError> {
+        let message = matches!(event.kind.known(), Some(KnownEventKind::MessageAppended));
+        self.insert(
+            (&event.event_id, &event.content_hash),
+            length,
+            message,
+            event.payload_ref.as_ref(),
+        )
+    }
+
+    fn insert(
+        &mut self,
+        (id, hash): (&EventId, &str),
+        length: u64,
+        message: bool,
+        blob: Option<&PayloadRef>,
+    ) -> Result<(), StoreError> {
+        let id = Key::of(id);
+        let row = Location {
+            id: id.clone(),
+            hash: digest(hash)
+                .filter(|_| length > 0)
+                .ok_or_else(|| corrupt("invalid index location"))?,
+            offset: self.end()?,
+            length,
+            blob: blob.cloned().map(Box::new),
+            active: None,
+            message,
+        };
+        let ordinal = position(self.rows.len())?;
+        self.by_id.entry(id).or_insert(ordinal);
+        self.rows.push(row);
+        Ok(())
+    }
+
+    /// Where the next record starts.
+    fn end(&self) -> Result<u64, StoreError> {
+        self.rows.last().map_or(Ok(0), |row| {
+            row.offset
+                .checked_add(row.length)
+                .ok_or_else(|| corrupt("index offset overflow"))
+        })
+    }
+
+    /// Bring the index file up to date and report the file.
+    ///
+    /// A conversation only grows, so the file usually lacks nothing but the rows
+    /// of the last commits. It is written anew when it is not the file this index
+    /// wrote, or when an older row changed.
+    pub fn publish(&mut self, path: &Path, disk: &mut Disk, probe: &ReadProbe) -> Result<Stamp, StoreError> {
+        let written = self
+            .written
+            .take()
+            .filter(|(stamp, _)| Stamp::read(path).is_ok_and(|now| now == *stamp));
+        match written {
+            Some((_, rows)) if rows == self.rows.len() => {}
+            Some((stamp, rows)) => extend_derived(disk, path, (stamp.len, &self.bytes(rows)?), probe)?,
+            None => publish_derived(disk, path, &self.bytes(0)?, probe)?,
+        }
+        let stamp = Stamp::read(path)?;
+        self.written = Some((stamp.clone(), self.rows.len()));
+        Ok(stamp)
+    }
+
+    /// The rows from the one at `first` on, as the file spells them.
+    fn bytes(&self, first: usize) -> Result<Vec<u8>, StoreError> {
+        let mut bytes = Vec::new();
+        for (ordinal, row) in self.rows.iter().enumerate().skip(first) {
+            let RecordRef {
+                id,
+                hash,
+                offset,
+                length,
+                blob,
+            } = row.reference();
+            let active = match row.active {
+                Some(active) => Some(ActiveRow {
+                    order: active.order as usize,
+                    source: self.source(active)?.reference(),
+                    revised: active.source as usize != ordinal,
+                }),
+                None => None,
+            };
+            bytes.extend(encode(&Row {
+                id,
+                hash,
+                offset,
+                length,
+                ordinal,
+                sparse: ordinal.is_multiple_of(128),
+                message: row.message,
+                blob,
+                active,
+            })?);
+            bytes.push(b'\n');
+        }
+        Ok(bytes)
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self, StoreError> {
+        if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
+            return Err(corrupt("truncated index"));
+        }
+        let mut index = Self::default();
+        // A revision stands after the message it replaces.
+        let mut actives = Vec::new();
+        for line in bytes.split_inclusive(|b| *b == b'\n') {
+            let row: Row = decode(line)?;
+            let ordinal = index.rows.len();
+            if row.ordinal != ordinal || row.offset != index.end()? || row.sparse != ordinal.is_multiple_of(128) {
+                return Err(corrupt("invalid index location"));
+            }
+            index.insert((&row.id, &row.hash), row.length, row.message, row.blob.as_ref())?;
+            if let Some(active) = row.active {
+                actives.push((ordinal, active));
+            }
+        }
+        for (ordinal, active) in actives {
+            let source = index.position(&active.source.id)?;
+            if index.rows[source].reference() != active.source || active.revised != (source != ordinal) {
+                return Err(corrupt("invalid active source"));
+            }
+            index.rows[ordinal].active = Some(Active {
+                order: position(active.order)?,
+                source: position(source)?,
+            });
+        }
+        Ok(index)
+    }
+
+    fn position(&self, id: &EventId) -> Result<usize, StoreError> {
+        self.by_id
+            .get(&Key::of(id))
+            .map(|&row| row as usize)
+            .ok_or_else(|| corrupt("indexed event absent"))
+    }
+
     pub fn find(&self, id: &EventId) -> Option<&Location> {
-        self.by_id.get(id).and_then(|&idx| self.rows.get(idx))
+        self.rows.get(*self.by_id.get(&Key::of(id))? as usize)
     }
 
     pub fn contains(&self, id: &EventId) -> bool {
-        self.by_id.contains_key(id)
+        self.by_id.contains_key(&Key::of(id))
     }
 
     pub fn get(&self, id: &EventId) -> Result<&Location, StoreError> {
-        self.find(id)
-            .ok_or_else(|| crate::recovery::corrupt("indexed event absent"))
+        self.find(id).ok_or_else(|| corrupt("indexed event absent"))
+    }
+
+    pub fn last(&self) -> Option<&Location> {
+        self.rows.last()
     }
 
     pub fn project(&mut self, graph: &EventGraph, projection: &Projection) -> Result<(), StoreError> {
@@ -166,44 +350,72 @@ impl Index {
                 revisions.insert(payload.target_event_id.clone(), id);
             }
         }
+        self.written = None;
         for row in &mut self.rows {
             row.active = None;
         }
         for (order, message) in projection.active_messages().iter().enumerate() {
-            let effective = revisions.get(&message.event_id).unwrap_or(&message.event_id);
-            let source = self.get(effective)?.reference();
-            let &idx = self
-                .by_id
-                .get(&message.event_id)
-                .ok_or_else(|| crate::recovery::corrupt("active append absent"))?;
-            let row = self
-                .rows
-                .get_mut(idx)
-                .ok_or_else(|| crate::recovery::corrupt("active append absent"))?;
-            row.active = Some(Box::new(ActiveMessage {
-                order,
-                source,
-                revised: effective != &message.event_id,
-            }));
+            let source = revisions.get(&message.event_id).unwrap_or(&message.event_id);
+            self.activate(&message.event_id, order, source)?;
         }
         Ok(())
     }
 
     pub fn activate_append(&mut self, id: &EventId, order: usize) -> Result<(), StoreError> {
-        let &idx = self
-            .by_id
-            .get(id)
-            .ok_or_else(|| crate::recovery::corrupt("appended event absent"))?;
-        let row = self
-            .rows
-            .get_mut(idx)
-            .ok_or_else(|| crate::recovery::corrupt("appended event absent"))?;
-        row.active = Some(Box::new(ActiveMessage {
-            order,
-            source: row.reference(),
-            revised: false,
-        }));
+        self.activate(id, order, id)
+    }
+
+    fn activate(&mut self, id: &EventId, order: usize, source: &EventId) -> Result<(), StoreError> {
+        let active = Active {
+            order: position(order)?,
+            source: position(self.position(source)?)?,
+        };
+        let row = self.position(id)?;
+        if self.written.as_ref().is_some_and(|(_, rows)| row < *rows) {
+            self.written = None;
+        }
+        self.rows[row].active = Some(active);
         Ok(())
+    }
+
+    fn source(&self, active: Active) -> Result<&Location, StoreError> {
+        self.rows
+            .get(active.source as usize)
+            .ok_or_else(|| corrupt("active source absent"))
+    }
+
+    /// The record that holds the current text of an active message.
+    pub fn active_source(&self, id: &EventId) -> Result<&Location, StoreError> {
+        let active = self.get(id)?.active.ok_or_else(|| corrupt("active source absent"))?;
+        self.source(active)
+    }
+
+    /// The active messages in conversation order, which have to be `count`.
+    pub fn active(&self, count: usize) -> Result<Vec<ActiveMessage<'_>>, StoreError> {
+        let mut rows: Vec<_> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(ordinal, row)| Some((row.active?, ordinal, row)))
+            .collect();
+        rows.sort_unstable_by_key(|(active, ..)| active.order);
+        if rows.len() != count
+            || rows
+                .iter()
+                .enumerate()
+                .any(|(n, (active, ..))| n != active.order as usize)
+        {
+            return Err(corrupt("active index coverage mismatch"));
+        }
+        rows.into_iter()
+            .map(|(active, ordinal, row)| {
+                Ok(ActiveMessage {
+                    row,
+                    source: self.source(active)?,
+                    revised: active.source as usize != ordinal,
+                })
+            })
+            .collect()
     }
 }
 
@@ -246,10 +458,14 @@ pub(crate) fn read_record_with_log(
     (&mut *file).take(location.length).read_to_end(scratch)?;
     let (event, canonical) = crate::schema::decode_original_line(scratch)?;
     if !canonical || event.session_id != *id || event.event_id != location.id || event.content_hash != location.hash {
-        return Err(crate::recovery::corrupt("indexed original mismatch"));
+        return Err(corrupt("indexed original mismatch"));
     }
     if let Some(reference) = &event.payload_ref {
         event.hydrate_from_blob(&probe.read(&paths.blob_file(id, &reference.sha256)?)?)?;
     }
     Ok(event)
 }
+
+#[cfg(test)]
+#[path = "index_tests.rs"]
+mod tests;

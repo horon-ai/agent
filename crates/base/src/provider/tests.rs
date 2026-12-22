@@ -576,5 +576,83 @@ async fn profile_idle_timeout_uses_its_own_budget_after_text() {
     assert!(next.to_string().contains("idle timeout"), "{next}");
 }
 
+/// An endpoint that answers one request with `models`.
+async fn model_list_endpoint(models: &'static str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind fixture");
+    let address = listener.local_addr().expect("fixture address");
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept request");
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(socket.read_u8().await.expect("read request headers"));
+        }
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\
+             Content-Length: {}\r\n\r\n{models}",
+            models.len()
+        );
+        socket.write_all(response.as_bytes()).await.expect("send the list");
+    });
+    format!("http://{address}/v1")
+}
+
+#[tokio::test]
+async fn sessions_of_a_profile_share_what_its_endpoint_told_and_keep_their_own_choices() {
+    let base_url = model_list_endpoint(r#"{"data":[{"id":"found"}]}"#).await;
+    let config: crate::config::NamedProviderConfig = toml::from_str(&format!(
+        "base_url = '{base_url}'\nauth = 'none'\ndefault_model = 'first'"
+    ))
+    .expect("parse profile settings");
+    let open = |config| external::build_named_openai_compatible_runtime("shared", config).expect("build profile");
+
+    let one = open(&config);
+    one.refresh_model_catalog()
+        .await
+        .expect("the endpoint lists its models");
+    one.set_model("found").expect("select a listed model");
+    one.set_reasoning_effort("high").expect("high is a valid level");
+
+    let two = open(&config);
+    assert_eq!(two.available_models_display(), ["first", "found"]);
+    assert_eq!(two.model(), "first");
+    assert_eq!(two.reasoning_effort(), None);
+
+    let mut edited = config.clone();
+    edited.default_model = Some("second".to_owned());
+    let after_edit = open(&edited);
+    assert_eq!(after_edit.available_models_display(), ["second"]);
+    assert_eq!(after_edit.model(), "second");
+}
+
+#[test]
+fn a_replaced_credential_reaches_the_next_session_of_a_profile() {
+    with_clean_provider_test_env(|| {
+        let server = RecordingServer::start();
+        write_provider_config(&format!(
+            r#"
+[providers.rotated]
+type = "openai-compatible"
+base_url = "{}"
+api_key_env = "OPENAI_COMPAT_API_KEY"
+default_model = "rotated-model"
+"#,
+            server.base_url
+        ));
+        let tokio_runtime = enter_test_runtime();
+        for key in ["key-before", "key-after"] {
+            crate::env::set_var("OPENAI_COMPAT_API_KEY", key);
+            let provider = MultiProvider::from_named_provider_profile("rotated").expect("build the profile runtime");
+            let runtime = provider.execution_provider().expect("profile runtime");
+            let sent = tokio_runtime.block_on(async { runtime.complete(&[Message::user("hi")], &[], "", None).await });
+            assert!(sent.is_ok(), "the loopback profile answers with '{key}'");
+            let headers = server.last_request_headers();
+            assert!(headers.contains(&format!("authorization: bearer {key}")), "{headers}");
+        }
+    });
+}
+
 #[path = "aux_boundary_tests.rs"]
 mod aux_boundary;

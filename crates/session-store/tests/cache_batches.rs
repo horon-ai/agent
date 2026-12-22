@@ -201,3 +201,84 @@ fn batched_commit_publishes_derived_state_once_and_keeps_every_original() {
         metadata.envelope().event_id
     );
 }
+
+#[test]
+fn a_commit_adds_its_rows_to_the_index_file_and_rewrites_none() {
+    let (paths, id) = fixture();
+    let mut writer = BlockingWriter::open(paths.clone(), id.clone()).unwrap();
+    let probe = ReadProbe::default();
+    writer.enable_cache(probe.clone());
+    let mut last = created(&id);
+    writer.append(&last).unwrap();
+    let file = paths.session_dir(&id).unwrap().join("sparse-index.jsonl");
+    for turn in 0..3 {
+        let before = fs::read(&file).unwrap();
+        let message = appended(&last, &format!("turn {turn}"));
+        let metadata = metadata_changed(&message);
+        writer
+            .batched(|writer| -> std::result::Result<(), StoreError> {
+                writer.append(&message)?;
+                writer.append(&metadata)?;
+                writer.rebuild_cache(None)
+            })
+            .unwrap();
+        assert!(writer.cache_warning().is_none(), "{:?}", writer.cache_warning());
+        let after = fs::read(&file).unwrap();
+        assert!(after.starts_with(&before));
+        let publications = probe.publications().unwrap();
+        let written = publications.iter().rfind(|receipt| receipt.path == file).unwrap();
+        assert_eq!(written.bytes, after.len() - before.len());
+        last = metadata;
+    }
+    drop(writer);
+    // The file that grew is the file a rebuild from the log writes.
+    let grown = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    checkpoint::SessionCache::new(paths.clone(), ReadProbe::default())
+        .recent(&id, None)
+        .unwrap();
+    assert_eq!(fs::read(&file).unwrap(), grown);
+    fs::remove_dir_all(paths.root()).unwrap();
+}
+
+#[test]
+fn a_listing_row_is_added_without_reading_the_other_sessions() {
+    let (paths, id) = fixture();
+    for other in ["other-1", "other-2", "other-3"] {
+        let other = SessionId::parse(other).unwrap();
+        let mut writer = BlockingWriter::open(paths.clone(), other.clone()).unwrap();
+        writer.enable_cache(ReadProbe::default());
+        writer.append(&created(&other)).unwrap();
+    }
+    let mut writer = BlockingWriter::open(paths.clone(), id.clone()).unwrap();
+    let probe = ReadProbe::default();
+    writer.enable_cache(probe.clone());
+    let mut last = created(&id);
+    writer.append(&last).unwrap();
+    let catalog = paths.root().join(".catalog.index.jsonl");
+    let commits = 120;
+    let mut largest = 0;
+    for turn in 0..commits {
+        last = appended(&last, &format!("turn {turn}"));
+        writer.append(&last).unwrap();
+        assert!(writer.cache_warning().is_none(), "{:?}", writer.cache_warning());
+        largest = largest.max(fs::metadata(&catalog).unwrap().len());
+    }
+    drop(writer);
+    let reads = probe.receipts().unwrap();
+    let whole_reads = reads
+        .iter()
+        .filter(|receipt| receipt.path == catalog && receipt.offset == 0 && receipt.bytes > 0)
+        .count();
+    assert!(
+        whole_reads * 2 < commits,
+        "{whole_reads} of {commits} commits read every row"
+    );
+    // Dead rows are still dropped, and the listing shows every session.
+    assert!(largest < 64 * 1024, "the index grew to {largest} bytes");
+    let rows = catalog::list(&paths, ReadProbe::default()).unwrap();
+    assert_eq!(rows.len(), 4);
+    let row = rows.iter().find(|row| row.session_id == id).unwrap();
+    assert_eq!(row.head, last.envelope().event_id);
+    fs::remove_dir_all(paths.root()).unwrap();
+}
