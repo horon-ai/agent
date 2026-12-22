@@ -126,9 +126,11 @@ pub(crate) fn migrate(
         index_stamps,
         diagnostics: state.diagnostics,
     };
-    let mut writer = BlockingWriter::open(staged.clone(), source.id.clone())?;
-    for event in &events {
-        writer.append(event)?;
+    let mut writer = Some(BlockingWriter::open(staged.clone(), source.id.clone())?);
+    if let Some(writer) = &mut writer {
+        for event in &events {
+            writer.append(event)?;
+        }
     }
     hit(&mut hook, MigrationPoint::EventsStaged)?;
     let bytes = canonical_json(&serde_json::to_value(&manifest).map_err(|e| corrupt(e.to_string()))?)?;
@@ -136,6 +138,7 @@ pub(crate) fn migrate(
     file.write_all(bytes.as_bytes())?;
     hit(&mut hook, MigrationPoint::ManifestSync)?;
     crate::blobs::sync_file(&file, staged.sync_mode())?;
+    drop(file);
     if source.runtime {
         crate::legacy_runtime::mark_first_file(&staged, &source.id)?;
     }
@@ -207,7 +210,21 @@ pub(crate) fn migrate(
     if target.exists() {
         return Err(conflict());
     }
+    // The writer's lock covers the session from its first record on. Where a
+    // directory in use cannot be renamed it is let go for the rename and taken
+    // again under the new name. A caller that gets in between finds a session
+    // without its receipt, and the migration lock above makes it wait.
+    if !horon_agent_platform::fs::renames_directories_in_use() {
+        writer = None;
+    }
     fs::rename(&stage, &target)?;
+    let _writer_lock = match &writer {
+        Some(_) => None,
+        None => Some(crate::writer::WriterLock::acquire(checked_file(
+            &target.join(".writer.lock"),
+            true,
+        )?)?),
+    };
     hit(&mut hook, MigrationPoint::Renamed)?;
     finish(destination, &manifest, &mut hook)?;
     crate::legacy_completion::after_session(destination, &manifest)?;

@@ -22,9 +22,13 @@ fn desired_nofile_soft_limit(current: u64, hard: u64, minimum: u64) -> Option<u6
 ///
 /// `kill(pid, 0)` performs the permission and existence check without sending
 /// a signal. Only `ESRCH` means the process is gone; `EPERM` still proves it
-/// exists.
+/// exists. A number no process can have, as a damaged pid file may hold, would
+/// ask about a whole group as a negative one, so it is answered here.
 pub(crate) fn is_process_running(pid: u32) -> bool {
-    let result = unsafe { libc::kill(pid as i32, 0) };
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    let result = unsafe { libc::kill(pid, 0) };
     if result == 0 {
         return true;
     }
@@ -1027,6 +1031,13 @@ mod tests {
         child.wait().expect("reap the child");
 
         assert!(!is_process_running(pid), "a reaped pid must not be reported as running");
+    }
+
+    #[test]
+    fn a_pid_no_process_can_have_is_not_running() {
+        for pid in [u32::MAX, 1 << 31] {
+            assert!(!is_process_running(pid), "{pid} was reported as running");
+        }
     }
 
     #[test]
