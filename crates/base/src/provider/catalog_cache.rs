@@ -115,7 +115,7 @@ fn cache_path_for_namespace(namespace: &str) -> PathBuf {
             .join(format!("{}_models.json", namespace));
     }
 
-    dirs::home_dir()
+    horon_agent_platform::paths::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".horon")
         .join("cache")

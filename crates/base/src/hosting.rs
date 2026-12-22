@@ -81,7 +81,9 @@ pub struct HostingPaths {
 
 /// The operator home a hosted container must not use.
 pub fn operator_default_home() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".horon")
+    horon_agent_platform::paths::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".horon")
 }
 
 /// Read the boundary inputs from the environment and the resolved config.

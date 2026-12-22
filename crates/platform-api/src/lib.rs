@@ -584,6 +584,14 @@ pub trait PlatformAdapter {
     /// the filesystem whose free space is wanted; `None` skips that fact.
     fn host_resources(disk_path: Option<&Path>) -> PlatformResources;
 
+    /// The user's home directory.
+    ///
+    /// Unix asks `$HOME` and then the account database. Windows asks
+    /// `%USERPROFILE%` and then the profile of the user, and not the shell for a
+    /// known folder: that loads the libraries of the desktop into the process,
+    /// about 3 MB of them, each time it starts.
+    fn home_dir() -> Option<PathBuf>;
+
     /// The base directory this platform keeps application configuration in.
     ///
     /// macOS returns `~/Library/Application Support`, Windows `%APPDATA%`, and

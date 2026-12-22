@@ -272,9 +272,13 @@ impl PlatformAdapter for Adapter {
         resources::host_resources(disk_path)
     }
 
+    fn home_dir() -> Option<PathBuf> {
+        dirs::home_dir()
+    }
+
     fn user_config_home() -> Option<PathBuf> {
         // macOS keeps application support outside the dotfile namespace.
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+        Self::home_dir().map(|home| home.join("Library/Application Support"))
     }
 
     fn managed_config_dir() -> PathBuf {

@@ -747,7 +747,7 @@ fn count_skill_dirs(dir: &Path) -> usize {
 
 /// `path` with the home directory shortened to `~` for a log line.
 fn display_path(path: &Path) -> String {
-    if let Some(home) = dirs::home_dir()
+    if let Some(home) = horon_agent_platform::paths::home_dir()
         && let Ok(rest) = path.strip_prefix(&home)
     {
         return format!("~/{}", rest.display());

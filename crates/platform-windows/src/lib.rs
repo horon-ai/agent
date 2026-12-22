@@ -368,14 +368,17 @@ impl PlatformAdapter for Adapter {
         resources::host_resources(disk_path)
     }
 
+    fn home_dir() -> Option<PathBuf> {
+        std::env::home_dir()
+    }
+
     fn user_config_home() -> Option<PathBuf> {
         // Roaming application data, or the same place under the profile when
         // the environment variable is missing.
-        std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| {
-            std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(|home| PathBuf::from(home).join("AppData/Roaming"))
-        })
+        std::env::var_os("APPDATA")
+            .filter(|folder| !folder.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| Self::home_dir().map(|home| home.join("AppData/Roaming")))
     }
 
     fn managed_config_dir() -> PathBuf {
