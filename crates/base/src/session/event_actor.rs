@@ -63,12 +63,13 @@ pub(super) struct Committed<T> {
 
 /// How long an answered commit waits for others to share its confirmation.
 ///
-/// A flush that is running holds up the next commit, so it starts once the
-/// commits of a step are through: a tool that only looks at something takes
-/// milliseconds between the commit of its call and that of its result. A model
-/// takes far longer to answer than all of this.
+/// A flush that is running holds up the next commit. So it lets a tool pass that
+/// only looks at something, which takes milliseconds between the commit of its call
+/// and that of its result, and runs beside one that takes longer, or else the next
+/// commit that has to be durable would pay for it. A model takes far longer to
+/// answer than all of this.
 pub(super) const SHARED_CONFIRMATION: Pause = Pause {
-    delay: Duration::from_millis(20),
+    delay: Duration::from_millis(10),
     limit: Duration::from_millis(30),
     lapses: false,
 };
