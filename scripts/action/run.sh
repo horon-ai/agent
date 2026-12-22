@@ -10,7 +10,7 @@ result="$root/result.json"
 # The key goes to a file only this user reads, not to the environment of the
 # commands the agent starts.
 if [ -n "$ACTION_API_KEY" ]; then key=--api-key-stdin; else key=--no-api-key; fi
-printf '%s' "$ACTION_API_KEY" | "$horon" provider add action --no-update \
+printf '%s' "$ACTION_API_KEY" | "$horon" provider add action --overwrite --no-update \
   --type "$ACTION_TYPE" --base-url "$ACTION_BASE_URL" --model "$ACTION_MODEL" "$key" >/dev/null
 unset ACTION_API_KEY
 
