@@ -84,7 +84,7 @@ The `crates/platform` modules carry these boundaries.
 | `term` | Standard input state and terminal detection |
 | `watch` | File system change notifications |
 
-Adapters send logs to the `horon_agent_platform_api::log` sink. `horon-agent-logging` depends on the application foundation and the foundation depends on the adapters, so an adapter calling the logging crate directly would be a dependency cycle. Logging installs its own function as the sink when it initializes, so messages land in the same log file at the same level.
+Adapters send logs to the `horon_agent_platform_api::log` sink. `horon-agent-logging` depends on the application foundation and the foundation depends on the adapters, so an adapter calling the logging crate directly would be a dependency cycle. Logging installs its own function as the sink when it initializes, so messages land in the same log file at the same level. It installs its flush with it, which the platform crate calls before it replaces the process.
 
 ### Keep OS `cfg` inside the adapters
 
