@@ -195,6 +195,11 @@ pub(super) async fn create_headless_session(
         report_back_to_session_id.clone(),
         narrowed_tools,
     );
+    new_agent.inherit_model_preset(
+        report_back_to_session_id
+            .as_deref()
+            .and_then(crate::tool::session_model_preset),
+    );
     if let Some(source) = consult_source.as_ref() {
         new_agent.install_forked_transcript(source)?;
         // Persist the classification, not only the list this agent was born

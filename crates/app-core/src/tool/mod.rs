@@ -99,7 +99,7 @@ pub(crate) mod session_search_index;
 mod skill;
 mod submit_plan;
 mod task;
-pub(crate) use task::bind_task_parent;
+pub(crate) use task::{bind_task_parent, session_model_preset};
 mod todo;
 pub use todo::todo_call_plan;
 mod tool_names;

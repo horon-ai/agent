@@ -292,3 +292,18 @@ fn a_frame_drawn_on_a_terminal_is_one_synchronized_update_of_the_same_screen() {
     assert_eq!(drawn.matches("\x1b[?2026h").count(), 1);
     assert_eq!(drawn.matches("\x1b[?2026l").count(), 1);
 }
+
+#[test]
+fn model_preset_flag_applies_the_preset_before_the_goal_starts() {
+    let args = Args::parse(["--goal", "ship", "--goal-budget", "100", "--model-preset=focus"].map(String::from))
+        .expect("arguments");
+    let commands = args.startup_commands();
+    assert_eq!(
+        commands.first(),
+        Some(&crate::sdk_bridge::Command::Runtime {
+            command: horon_agent_sdk::RuntimeCommand::ModelPreset,
+            arguments: vec!["apply".into(), "focus".into()],
+        })
+    );
+    assert_eq!(commands.len(), 2);
+}

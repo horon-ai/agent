@@ -226,6 +226,10 @@ impl Config {
         }
 
         // Agents (spawned helper sessions)
+        if let Ok(v) = std::env::var("HORON_AGENT_MODEL_PRESET") {
+            let trimmed = v.trim();
+            self.agents.model_preset = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        }
         if let Ok(v) = std::env::var("HORON_AGENT_SWARM_MODEL") {
             let trimmed = v.trim();
             self.agents.swarm_model = if trimmed.is_empty() {

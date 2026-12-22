@@ -454,12 +454,7 @@ impl Agent {
 
     pub fn set_subagent_model(&mut self, model: Option<String>) -> Result<()> {
         self.session.subagent_model = model;
-        crate::tool::bind_task_parent(
-            &self.session,
-            &self.provider,
-            self.persistent_runtime,
-            &self.soft_interrupt_queue,
-        );
+        self.rebind_task_parent();
         self.log_env_snapshot("set_subagent_model");
         self.save_session()?;
         Ok(())

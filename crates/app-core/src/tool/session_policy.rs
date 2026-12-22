@@ -25,6 +25,8 @@ pub(in crate::tool) struct SessionToolPolicy {
     /// Additional explicitly granted workspace directories (`--add-dir`).
     pub(super) additional_dirs: Vec<std::path::PathBuf>,
     pub(super) task_parent: Option<super::task::Parent>,
+    /// The session's active model preset, for subagent models.
+    pub(super) model_preset: Option<String>,
     owner: Option<u64>,
 }
 

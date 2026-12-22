@@ -5,6 +5,7 @@ use horon_agent_harness_api::RuntimeCommand;
 use serde_json::{Value, json};
 
 pub(super) mod mcp;
+mod model_preset;
 
 /// A fresh TUI reads Skills immediately after attaching, while idle background
 /// housekeeping may still hold the session. Let that short hold finish, but do
@@ -209,23 +210,7 @@ pub(super) async fn execute(
             json!({"enabled": swarm_enabled, "default_enabled": config.features.swarm, "members": swarm_data})
         }
         RuntimeCommand::Trim => return agent.trim_command(args),
-        RuntimeCommand::ModelPreset => match args {
-            [] => json!({"presets": config.model_presets.keys().collect::<Vec<_>>()}),
-            [action, name] if matches!(action.as_str(), "preview" | "apply") => {
-                let preset = config
-                    .model_presets
-                    .get(name)
-                    .ok_or_else(|| anyhow::anyhow!("Unknown model preset: {name}"))?;
-                let apply = action == "apply";
-                agent.model_preset(preset, apply)?;
-                let data = json!({"name": name, "applied": apply, "preset": preset});
-                if apply {
-                    return Ok((data, format!("Applied model preset '{name}'.")));
-                }
-                data
-            }
-            _ => bail!("Usage: /modelpreset [preview|apply <name>]"),
-        },
+        RuntimeCommand::ModelPreset => return model_preset::execute(agent, args),
         RuntimeCommand::Agents => {
             let (global, args) = match args.split_first() {
                 Some((scope, rest)) if matches!(scope.as_str(), "global" | "default") => (true, rest),

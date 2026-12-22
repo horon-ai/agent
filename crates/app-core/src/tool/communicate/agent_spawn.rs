@@ -145,7 +145,7 @@ fn build_request(
     } else {
         definition.as_ref().and_then(|definition| definition.tools.clone())
     };
-    let (configured_model, configured_effort) = configured_selection(definition.as_ref())?;
+    let (configured_model, configured_effort) = configured_selection(definition.as_ref(), &ctx.session_id)?;
     Ok(Request::CommSpawn {
         id: REQUEST_ID,
         session_id: ctx.session_id.clone(),
@@ -165,24 +165,35 @@ fn build_request(
     })
 }
 
-/// The model and effort a named definition spawns with: its
-/// `[subagents.<name>]` setting first, then its own frontmatter. A model of
-/// `inherit` passes through (the server keeps the coordinator's model) and a
-/// `role:<name>` model resolves through the active profile; an effort of
-/// `inherit` leaves the effort unset so the swarm default applies.
-fn configured_selection(definition: Option<&AgentDefinition>) -> Result<(Option<String>, Option<String>)> {
+/// The model and effort a named definition spawns with: the session preset's
+/// entry for it (then its `all` entry), its `[subagents.<name>]` setting, then
+/// its own frontmatter. A model of `inherit` passes through (the server keeps
+/// the coordinator's model) and a `role:<name>` model resolves through the
+/// active profile; an effort of `inherit` leaves the effort unset so the swarm
+/// default applies.
+fn configured_selection(
+    definition: Option<&AgentDefinition>,
+    session_id: &str,
+) -> Result<(Option<String>, Option<String>)> {
     let Some(definition) = definition else {
         return Ok((None, None));
     };
-    let setting = crate::config::config().subagents.get(&definition.name);
-    let pick = |configured: Option<&String>, own: &Option<String>| {
-        configured
+    let config = crate::config::config();
+    let [own, all] = crate::tool::session_model_preset(session_id)
+        .and_then(|name| config.model_presets.get(&name))
+        .map_or([None, None], |preset| preset.subagent_layers(&definition.name));
+    let setting = config.subagents.get(&definition.name);
+    let pick = |layers: [Option<&String>; 4]| {
+        layers
+            .into_iter()
+            .flatten()
             .map(|value| value.trim())
-            .filter(|value| !value.is_empty())
+            .find(|value| !value.is_empty())
             .map(str::to_string)
-            .or_else(|| own.clone())
     };
-    let model = pick(setting.and_then(|setting| setting.model.as_ref()), &definition.model)
+    let models = [own, all, setting].map(|layer| layer.and_then(|layer| layer.model.as_ref()));
+    let efforts = [own, all, setting].map(|layer| layer.and_then(|layer| layer.effort.as_ref()));
+    let model = pick([models[0], models[1], models[2], definition.model.as_ref()])
         .map(|model| {
             if model.starts_with("role:") {
                 crate::agent::prewalk::concrete_model_id(&model)
@@ -191,7 +202,7 @@ fn configured_selection(definition: Option<&AgentDefinition>) -> Result<(Option<
             }
         })
         .transpose()?;
-    let effort = pick(setting.and_then(|setting| setting.effort.as_ref()), &definition.effort)
+    let effort = pick([efforts[0], efforts[1], efforts[2], definition.effort.as_ref()])
         .filter(|effort| !effort.eq_ignore_ascii_case(crate::config::SUBAGENT_INHERIT));
     Ok((model, effort))
 }

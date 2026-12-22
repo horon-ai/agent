@@ -30,6 +30,8 @@ pub(super) struct SessionJournalMeta {
     #[serde(default)]
     pub(super) reasoning_effort_pinned: bool,
     pub(super) subagent_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) model_preset: Option<String>,
     #[serde(default)]
     pub(super) agent_model_overrides: super::AgentModelOverrides,
     pub(super) improve_mode: Option<SessionImproveMode>,

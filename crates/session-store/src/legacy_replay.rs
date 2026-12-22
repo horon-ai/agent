@@ -125,6 +125,7 @@ pub(crate) fn replay(source: &LegacySource, bundle: &Bundle) -> Result<Replay, S
                     "model",
                     "reasoning_effort",
                     "subagent_model",
+                    "model_preset",
                     "improve_mode",
                     "autoreview_enabled",
                     "autojudge_enabled",
