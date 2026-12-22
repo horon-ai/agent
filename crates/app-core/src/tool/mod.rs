@@ -31,10 +31,11 @@ pub(crate) mod debug;
 pub mod diagnostics_list;
 mod edit;
 mod edit_form;
-mod edit_stats;
+pub(crate) mod edit_stats;
 pub(crate) mod eval;
 mod file_diff;
 pub(crate) mod file_lock;
+mod file_write;
 pub(crate) mod generate_image;
 mod generated_guard;
 mod git_guard;
@@ -126,9 +127,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 thread_local! {
     /// Allow-list for a built-in construction pass on this thread.
     ///
-    /// Set only around a restricted `base_tools` build, so the constructor list
-    /// can skip an excluded tool instead of constructing it and filtering it out
-    /// afterwards. `None` means "construct everything".
+    /// Set only around a restricted `base_tools` build, so the constructor list can skip an
+    /// excluded tool instead of filtering it out afterwards. `None` means "construct everything".
     static BUILD_ALLOW: std::cell::RefCell<Option<HashSet<String>>> =
         const { std::cell::RefCell::new(None) };
 }

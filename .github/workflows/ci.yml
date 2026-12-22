@@ -190,7 +190,9 @@ jobs:
         # this single step covers both and halves the all-features artifacts a
         # hosted runner has to hold.
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        # `--keep-going`: one run names the errors of every crate, not of the
+        # first one that has any.
+        run: cargo clippy --locked --keep-going --all-targets --all-features -- -D warnings
 
       - name: Run clippy on workspace targets
         # Bare `cargo clippy` above selects only the root package, so member
@@ -200,7 +202,7 @@ jobs:
         # --all-targets` with default features covers every member target while
         # keeping the terminal stack out of the root `--all-features` build.
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --keep-going --workspace --all-targets -- -D warnings
 
       - name: Run the author SDK issue verification commands
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
@@ -231,7 +233,7 @@ jobs:
       - name: Benchmark script gate
         if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
         shell: bash
-        run: python3 -m unittest -v scripts/perf/test_bench.py scripts/perf/test_ab_perf.py scripts/perf/test_analyze_memory_log.py scripts/perf/test_bench_suites.py scripts/perf/test_mock_llm_server.py scripts/perf/test_bench_compare.py scripts/perf/test_install_competitors.py scripts/perf/test_bench_docs.py scripts/perf/test_record_charts.py scripts/perf/test_bench_tui.py scripts/perf/test_bench_common_platform.py scripts/perf/test_check_soak.py scripts/perf/test_bench_tools_cpu.py scripts/perf/test_bench_report.py scripts/perf/test_package_workloads.py
+        run: python3 -m unittest -v scripts/perf/test_bench.py scripts/perf/test_ab_perf.py scripts/perf/test_analyze_memory_log.py scripts/perf/test_bench_suites.py scripts/perf/test_mock_llm_server.py scripts/perf/test_bench_compare.py scripts/perf/test_install_competitors.py scripts/perf/test_bench_docs.py scripts/perf/test_record_charts.py scripts/perf/test_bench_tui.py scripts/perf/test_bench_common_platform.py scripts/perf/test_check_soak.py scripts/perf/test_bench_tools_cpu.py scripts/perf/test_bench_report.py scripts/perf/test_package_workloads.py scripts/perf/test_bench_agents.py
 
       - name: npm CLI package gate
         # The npm distribution is generated, so its shape is only real when
@@ -874,7 +876,7 @@ jobs:
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
             --package horon-agent-sdk --min-passed 7 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-session-store --min-passed 1 --timeout 600
+            --package horon-agent-session-store --min-passed 3 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
             --package horon-agent-session-types --min-passed 1 --timeout 600
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
@@ -1833,6 +1835,48 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 4 \
             -- tool::path_policy::path_policy_tests:: --nocapture
+
+      - name: Run file tool cohort
+        shell: bash
+        # Every tool that changes a file writes through `tool::file_write`, and
+        # its journal is what `undo` restores from. `tool::file_write::tests`
+        # runs a write into a real file-size limit and checks that the old file
+        # survives; the undo tests check that a restore that fails halfway can
+        # run again. The other modules are the tools' own contracts, which were
+        # compiled in every run and selected by no step.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- tool::file_write::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 2 \
+            -- tool::undo::undo_tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- tool::ls::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::file_diff::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::edit::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::hashline_edit::hashline_edit_tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::lsp::lsp_edit::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- tool::file_lock::tests:: --nocapture
 
       - name: Run instant handling cohort
         shell: bash
@@ -2861,6 +2905,7 @@ jobs:
               'stream_pair_round_trips_bytes',
               'split_stream_supports_concurrent_read_and_write',
               'directory_sync_is_not_effective_on_windows',
+              'sync_appended_flushes_a_file_opened_for_append_only',
               'resources::tests::snapshot_reports_real_memory_load_and_battery',
               'resources::tests::disk_fact_reads_the_system_volume',
               'resources::tests::disk_fact_is_skipped_when_no_path_is_asked_for',

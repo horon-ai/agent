@@ -117,6 +117,7 @@ fn count_bytes<T: serde::Serialize>(value: &T) -> usize {
 /// The canonical record size, read back from the cache file's own payload so it is measured, not
 /// inferred from a wrapper constant.
 fn record_bytes(session: &Session) -> Option<usize> {
+    horon_agent_base::session::settle_derived_files();
     let bytes = std::fs::read(cache_file(session)).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     value.get("payload").map(count_bytes)
@@ -241,6 +242,7 @@ fn threshold_report(session_id: &str, fixture: &str, past_boundary: bool) -> any
     let auxiliary_serialized_bytes = auxiliary_bytes(&session);
 
     let save = measure(|| session.save());
+    horon_agent_base::session::settle_derived_files();
     let cached = cache_file(&session).exists();
     let cache_bytes = std::fs::metadata(cache_file(&session)).ok().map(|meta| meta.len());
 

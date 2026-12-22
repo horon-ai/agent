@@ -13,7 +13,9 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::ClientConfig;
+use rustls::client::danger::ServerCertVerifier;
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::CertificateDer;
 
 mod fs;
 pub mod log;
@@ -23,6 +25,7 @@ mod process;
 pub mod process_usage;
 pub mod resources;
 mod term;
+pub mod tls;
 
 pub use fs::{FileIds, FileStamp};
 pub use power::{InhibitorState, SleepInhibitor};
@@ -91,6 +94,17 @@ pub trait PlatformAdapter {
     /// Flush `file`'s contents according to `mode`.
     fn sync_file(file: &File, mode: SyncMode) -> io::Result<()>;
 
+    /// Flush bytes appended to `file`, as durably as [`Self::sync_file`], when
+    /// an earlier `sync_file` already confirmed that the file exists under its
+    /// name.
+    ///
+    /// Only Windows tells the two apart: its full flush also writes the volume
+    /// metadata that carries a creation or a rename, and an append needs none
+    /// of that beyond the file's own length and extents.
+    fn sync_appended(file: &File, mode: SyncMode) -> io::Result<()> {
+        Self::sync_file(file, mode)
+    }
+
     /// Flush the directory entry of an existing directory so a file created or
     /// renamed inside it survives a crash.
     ///
@@ -113,11 +127,16 @@ pub trait PlatformAdapter {
     /// flushing the file itself.
     fn directory_sync_is_effective() -> bool;
 
-    /// Build the client TLS configuration this operating system trusts.
+    /// Load the roots a TLS server is checked against on this operating system.
     ///
     /// The trust set is the bundled webpki roots plus the roots the operating
-    /// system trusts, and it is never narrower than that union.
-    fn tls_client_config() -> Arc<ClientConfig>;
+    /// system trusts, and it is never narrower than that union. `extra_roots`
+    /// joins it; production passes none, and tests inject a private CA to prove
+    /// it is accepted beside the real trust set.
+    fn server_verifier(
+        extra_roots: Vec<CertificateDer<'static>>,
+        provider: Arc<CryptoProvider>,
+    ) -> Result<Arc<dyn ServerCertVerifier>, rustls::Error>;
 
     /// Whether a process with `pid` exists.
     ///
@@ -443,6 +462,12 @@ pub trait PlatformAdapter {
     /// nothing to tune. `use_system_allocator` is false when the caller linked a
     /// different global allocator, where this is a no-op.
     fn configure_system_allocator(use_system_allocator: bool);
+
+    /// Return the pages the system allocator keeps for freed blocks to the OS.
+    ///
+    /// `false` means this platform's allocator has no such call. How much went back
+    /// is not reported: macOS answers zero for memory it did give back.
+    fn release_free_heap() -> bool;
 
     /// The main-thread stack size the entry point must request.
     ///

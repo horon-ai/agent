@@ -1,6 +1,8 @@
+use super::super::event_pool::Derived;
 use super::*;
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use std::time::Duration;
 // The pool keeps a `BlockingWriter` in a worker-owned map instead of a stack
 // owned by a thread spawned for one session; `Send` is what allows the move.
 const _: fn() = || {
@@ -50,5 +52,69 @@ fn pool_drop_drains_queued_jobs_before_releasing_lock() -> Result<()> {
     // The file lock is free as soon as drop returns.
     let reopened = Writer::open(paths, id)?;
     reopened.call(|_| Ok(()))?;
+    Ok(())
+}
+
+fn pool_writer(id: &str) -> Result<(tempfile::TempDir, Arc<Writer>)> {
+    let root = tempfile::tempdir()?;
+    let paths = store::SessionPaths::new(root.path().join("sessions"));
+    let writer = Writer::open(paths, store::SessionId::parse(id)?)?;
+    Ok((root, writer))
+}
+
+#[test]
+fn derived_files_wait_for_queued_commits_and_are_written_once() -> Result<()> {
+    let (_root, writer) = pool_writer("session_pool_deferred")?;
+    let (ran, order) = mpsc::channel();
+    let (release, held) = mpsc::channel::<()>();
+    writer.enqueue_job(move |_| {
+        let _ = held.recv();
+    })?;
+    for commit in 0..3 {
+        let committed = ran.clone();
+        writer.enqueue_job(move |_| {
+            let _ = committed.send(format!("commit {commit}"));
+        })?;
+        let written = ran.clone();
+        writer.defer(Derived::Store, Duration::ZERO, move |_| {
+            let _ = written.send(format!("files of {commit}"));
+        })?;
+    }
+    release.send(())?;
+    crate::session::settle_derived_files();
+    assert_eq!(
+        order.try_iter().collect::<Vec<_>>(),
+        ["commit 0", "commit 1", "commit 2", "files of 2"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_closing_session_writes_its_files_and_a_short_run_leaves_them() -> Result<()> {
+    for (id, delay, expected) in [
+        ("session_pool_close", Duration::ZERO, 1),
+        ("session_pool_short", Duration::from_secs(3600), 0),
+    ] {
+        let (_root, writer) = pool_writer(id)?;
+        let (ran, written) = mpsc::channel();
+        writer.defer(Derived::Store, delay, move |_| {
+            let _ = ran.send(());
+        })?;
+        drop(writer);
+        assert_eq!(written.try_iter().count(), expected, "{id}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_panic_while_writing_derived_files_closes_only_that_session() -> Result<()> {
+    let (root, writer) = pool_writer("session_pool_panic")?;
+    writer.defer(Derived::Store, Duration::ZERO, |_| panic!("derived files"))?;
+    crate::session::settle_derived_files();
+    assert!(writer.call(|_| Ok(())).is_err(), "the panicked session is closed");
+    drop(writer);
+    // Its lock was released, so the session opens again and commits.
+    let paths = store::SessionPaths::new(root.path().join("sessions"));
+    Writer::open(paths, store::SessionId::parse("session_pool_panic")?)?.call(|_| Ok(()))?;
     Ok(())
 }

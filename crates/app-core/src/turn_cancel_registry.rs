@@ -167,6 +167,11 @@ pub fn has_active_turn(session_id: &str) -> bool {
         .is_some_and(|map| map.get(session_id).is_some_and(|turns| !turns.is_empty()))
 }
 
+/// Whether a turn is currently registered as running in any session.
+pub fn any_active_turn() -> bool {
+    ACTIVE_TURNS.lock().is_ok_and(|map| !map.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

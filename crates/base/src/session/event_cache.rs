@@ -1,5 +1,5 @@
 //! Rebuildable auxiliary cache; messages always come from SessionCache's bounded representation.
-use super::{Session, event_actor::Writer, event_store};
+use super::{Session, event_actor::Writer, event_pool::Derived, event_store};
 use anyhow::{Context, Result};
 use horon_agent_session_store as store;
 use serde::{Deserialize, Serialize};
@@ -24,14 +24,24 @@ struct Record {
     auxiliary: Value,
 }
 
-fn stamp(paths: &store::SessionPaths, id: &store::SessionId) -> Result<String> {
-    let meta = std::fs::metadata(paths.events_log(id)?)?;
+/// The identity of the event log's file, or `None` when it does not exist yet.
+pub(super) fn log_stamp(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<String>> {
+    Ok(log_identity(paths, id)?.map(|(stamp, _length)| stamp))
+}
+
+/// The identity of the event log's file and its length, from one look at it.
+pub(super) fn log_identity(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<(String, u64)>> {
+    let meta = match std::fs::metadata(paths.events_log(id)?) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
     // Fixed-width decimal fields keep the stamp's length a function of the file's state alone.
     // The facade embeds this string in a record with a byte budget, so a clock or a log size that
     // happens to change its digit count must not move the publish decision at the limit.
     // Comparison is plain string equality, so padding changes no meaning.
     let stamp = horon_agent_platform::fs::file_stamp(&meta);
-    Ok(format!(
+    let identity = format!(
         "{}:{}:{:012}:{}:{:09}:{}:{:09}",
         stamp.device,
         stamp.inode,
@@ -40,7 +50,12 @@ fn stamp(paths: &store::SessionPaths, id: &store::SessionId) -> Result<String> {
         stamp.modified.1,
         stamp.changed.0,
         stamp.changed.1
-    ))
+    );
+    Ok(Some((identity, meta.len())))
+}
+
+fn stamp(paths: &store::SessionPaths, id: &store::SessionId) -> Result<String> {
+    log_stamp(paths, id)?.context("session log missing")
 }
 
 /// UTF-8 bytes of every string in `value`, which bounds its canonical JSON text from below:
@@ -129,12 +144,22 @@ fn serialized_len<T: serde::Serialize>(value: &T) -> Result<usize> {
 /// Drops a derived cache file that no longer describes this session, so a record that grew past
 /// the limit is not left behind as a stale entry for the state it used to hold.
 fn drop_cache(session: &Session, file: PathBuf) -> Result<()> {
-    if let Some(writer) = &session.event_state.writer {
-        writer.call(move |_| remove_file(&file))?;
-    } else {
-        remove_file(&file)?;
-    }
-    Ok(())
+    write_beside(session, move || remove_file(&file))
+}
+
+/// Write the facade file after the caller has moved on.
+///
+/// The file is derived and names the log it describes, so a reader refuses one
+/// that is late and the turn has no reason to wait for it.
+fn write_beside(session: &Session, write: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
+    let Some(writer) = &session.event_state.writer else {
+        return write();
+    };
+    writer.defer(Derived::Facade, session.derived_delay(), move |_| {
+        if let Err(error) = write() {
+            crate::logging::warn(&format!("Session committed; auxiliary cache needs repair: {error}"));
+        }
+    })
 }
 
 pub(super) fn publish(session: &Session) -> Result<()> {
@@ -169,14 +194,13 @@ pub(super) fn publish(session: &Session) -> Result<()> {
         return drop_cache(session, file);
     }
     let encoded = json!({"payload":payload,"sha256":store::sha256_hex(bytes.as_bytes())});
-    if let Some(writer) = &session.event_state.writer {
-        writer.call(move |_| event_store::publish_local_derived(&file, &encoded))?;
-    } else {
-        event_store::publish_local_derived(&file, &encoded)?;
-    }
-    Ok(())
+    write_beside(session, move || event_store::publish_local_derived(&file, &encoded))
 }
 
+/// The session as its record and checkpoint hold it.
+///
+/// `None` when they do not describe the log as it is now, or when another
+/// process owns the session and has not written them yet.
 pub(super) fn restore(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<Session>> {
     restore_inner(paths, id, true)
 }
@@ -223,7 +247,9 @@ fn restore_inner(
         let recent = match cache.recent(id, selected) {
             Ok(recent) => recent,
             Err(error) if error.code == store::StoreErrorCode::Busy => {
-                let writer = Writer::open(paths.clone(), id.clone())?;
+                let Some(writer) = Writer::registered(paths, id)? else {
+                    return Ok(None);
+                };
                 let selected = selected.cloned();
                 writer.call(move |writer| Ok(writer.refresh_cache(selected.as_ref(), store::ReadProbe::default())?))?
             }
@@ -241,7 +267,9 @@ fn restore_inner(
         let stub = match cache.stub_context(id, selected) {
             Ok(stub) => stub,
             Err(error) if error.code == store::StoreErrorCode::Busy => {
-                let writer = Writer::open(paths.clone(), id.clone())?;
+                let Some(writer) = Writer::registered(paths, id)? else {
+                    return Ok(None);
+                };
                 let selected = selected.cloned();
                 writer.call(move |writer| {
                     Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)

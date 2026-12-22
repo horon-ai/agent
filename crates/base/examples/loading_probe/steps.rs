@@ -485,6 +485,8 @@ fn save_scratch(home: &Path, messages: usize) -> Result<Value> {
         session.add_message(role, text(&format!("loading probe scratch message {index}")));
     }
     session.save().context("scratch save")?;
+    // The derived files are part of what a save costs, so the step waits for them.
+    horon_agent_base::session::settle_derived_files();
 
     let log = session.event_log_path()?;
     let bytes = std::fs::read(&log)?;

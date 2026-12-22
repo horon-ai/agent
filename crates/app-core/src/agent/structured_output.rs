@@ -68,7 +68,7 @@ impl Agent {
         );
         self.turn_state.set_final_text(&text);
         self.turn_state.finish(TurnOutcome::Stop)?;
-        self.save_final_answer()?;
+        self.save_session()?;
         Ok(true)
     }
 

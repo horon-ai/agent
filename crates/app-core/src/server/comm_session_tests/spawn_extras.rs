@@ -204,8 +204,10 @@ impl Drop for ConsultSandbox {
 }
 
 /// Every stored file of one session, path-sorted, so a comparison sees any
-/// rewrite of the source's bytes.
+/// rewrite of the source's bytes. The files a commit left to be written after it
+/// are waited for, so they do not pass for a change.
 fn stored_bytes(home: &std::path::Path, session_id: &str) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    crate::session::settle_derived_files();
     let mut files = Vec::new();
     let mut stack = vec![home.join("sessions").join(session_id)];
     while let Some(next) = stack.pop() {

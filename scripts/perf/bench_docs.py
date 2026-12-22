@@ -182,6 +182,9 @@ LANGS = ("en", "ko")
 # place `horon-tui` numbers appear, so the two binaries never share a table.
 HEADLESS_LEVEL = 2
 TUI_FRAGMENT = "tui.md"
+# The other agents' interactive clients beside horon's, above the suite that
+# times `horon-tui` against itself.
+TERMINAL_FRAGMENT = "terminal.md"
 
 # Optional generated blocks. A document carries whichever it wants: RESULTS.md
 # has the charts block, README.md has the summary block, and RESULTS has the
@@ -201,6 +204,7 @@ EXPECTED_COMPETITORS = ("jcode", "claude_code", "codex", "opencode", "pi", "omp"
 # block may be replaced: a compare-only run must not overwrite startup, loading
 # and TUI records from an earlier full run with "not measured".
 REQUIRED_SUITES = (("compare", ("compare.md",)),
+                   ("terminal", ("terminal.md",)),
                    ("packages", ("packages.md",)),
                    ("startup", ("startup.txt",)),
                    ("loading", ("loading-cold.txt", "loading-warm.txt")),
@@ -235,7 +239,7 @@ TEXT = {
         "header": "| OS | Runner | Binary | Status |",
         "headless": "Headless (`horon-agent`)",
         "tui": "TUI (`horon-tui`)",
-        "tui_intro": "The interactive client is a second binary and is measured on its own. These numbers come from the `tui` suite and are never compared with the headless tables above: `first_frame_ms` and `direct_first_frame_ms` are two launches of two different programs, and the handoff is the difference between them.",
+        "tui_intro": "The interactive client is a second binary and is measured on its own. These numbers come from the `terminal` suite, which runs every agent's interactive client by one procedure, and the `tui` suite, and are never compared with the headless tables above: `first_frame_ms` and `direct_first_frame_ms` are two launches of two different programs, and the handoff is the difference between them.",
         "tui_missing": "This run did not produce `tui.md` for {title}, so the TUI was not measured on this OS.",
         "tui_no_platform": "This run has no {title} TUI result. The job did not start or did not upload its result files.",
         "summary_intro": "`.github/workflows/benchmark-docs.yml` rewrites this summary from the run's own `compare.json`; the version label is the binary each runner installed, not a hand-written constant.",
@@ -290,7 +294,7 @@ TEXT = {
         "header": "| OS | 러너 | 바이너리 | 상태 |",
         "headless": "헤드리스 (`horon-agent`)",
         "tui": "TUI (`horon-tui`)",
-        "tui_intro": "대화형 클라이언트는 별도 바이너리이고 따로 잽니다. 이 수치는 `tui` 묶음에서 나오며 위의 헤드리스 표와 비교하지 않습니다. `first_frame_ms` 와 `direct_first_frame_ms` 는 서로 다른 두 프로그램을 각각 띄운 값이고, 핸드오프는 그 둘의 차이입니다.",
+        "tui_intro": "대화형 클라이언트는 별도 바이너리이고 따로 잽니다. 이 수치는 모든 도구의 대화형 클라이언트를 한 절차로 재는 `terminal` 묶음과 `tui` 묶음에서 나오며 위의 헤드리스 표와 비교하지 않습니다. `first_frame_ms` 와 `direct_first_frame_ms` 는 서로 다른 두 프로그램을 각각 띄운 값이고, 핸드오프는 그 둘의 차이입니다.",
         "tui_missing": "이 실행에서 {title} 의 `tui.md` 가 만들어지지 않아 그 OS의 TUI를 재지 못했습니다.",
         "tui_no_platform": "이 실행에서 {title} TUI 결과가 없습니다. 작업이 시작되지 못했거나 결과 파일을 올리지 못했습니다.",
         "summary_intro": "`.github/workflows/benchmark-docs.yml`이 이 요약을 그 실행의 `compare.json`에서 다시 씁니다. 버전 표기는 러너가 실제로 설치한 실행 파일에서 읽은 값이지 손으로 적은 상수가 아닙니다.",
@@ -876,11 +880,12 @@ def _tui_section(dirs: dict[str, Path], lang: str, charts_link: str) -> str:
         if directory is None:
             parts += [heading, text["tui_no_platform"].format(title=title)]
             continue
+        parts.append(heading)
+        terminal = _read(directory / TERMINAL_FRAGMENT)
+        if terminal is not None:
+            parts.append(demote_headings(terminal))
         content = _read(directory / TUI_FRAGMENT)
-        if content is None:
-            parts += [heading, text["tui_missing"].format(title=title)]
-            continue
-        parts += [heading, demote_headings(content)]
+        parts.append(text["tui_missing"].format(title=title) if content is None else demote_headings(content))
     return "\n\n".join(parts)
 
 

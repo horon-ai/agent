@@ -1,4 +1,4 @@
-//! Fixed pool of session writer threads.
+//! Bounded pool of session writer threads.
 //!
 //! A session used to own one `session-events` thread so that its commits were
 //! serialized and its `BlockingWriter` (and the file lock inside it) lived on a
@@ -16,6 +16,13 @@
 //! * a `Writer` drop drains the jobs already queued ahead of it before its
 //!   `BlockingWriter` is released. `Close` is queued behind them and acked after
 //!   the entry is gone, which is what the old thread `join()` provided.
+//!
+//! A worker's thread starts with the first session that falls to it, so a process
+//! with one session has one, and a process that writes none has none.
+//!
+//! Derived files are not part of a commit. A commit leaves them as a deferred
+//! job, and the worker runs it once no commit is waiting, so a turn never waits
+//! for a file that can be rebuilt and a burst of commits writes it once.
 
 use super::event_actor::WriterSlotLease;
 use horon_agent_session_store as store;
@@ -23,7 +30,8 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, mpsc};
+use std::sync::{LazyLock, OnceLock, mpsc};
+use std::time::{Duration, Instant};
 
 /// One registry key per session directory, shared with the actor registry.
 pub(super) type Key = std::path::PathBuf;
@@ -45,6 +53,32 @@ const MAX_WORKERS: usize = 4;
 /// Thread name of every pool worker. Tests count threads by this name.
 pub(super) const WORKER_NAME: &str = "session-writer";
 
+/// How long waiting commits may hold back a deferred job.
+///
+/// Without its files a session is read from its whole log, so a worker that
+/// never runs out of commits still publishes.
+const DEFERRED_LIMIT: Duration = Duration::from_secs(1);
+
+/// Which derived files a deferred job writes. A newer job for the same files
+/// replaces the older one, whose result it would overwrite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Derived {
+    /// The store's checkpoint, index, summary and listing row.
+    Store,
+    /// The session facade's own record.
+    Facade,
+}
+
+/// Work a commit leaves behind for its worker's next idle moment.
+pub(super) struct Deferred {
+    pub session: u64,
+    pub files: Derived,
+    /// How long the job waits for a newer one before it runs. A session that
+    /// closes earlier drops a waiting job, and runs one that was not to wait.
+    pub delay: Duration,
+    pub job: Job,
+}
+
 pub(super) enum Command {
     Open {
         session: u64,
@@ -58,6 +92,11 @@ pub(super) enum Command {
         session: u64,
         job: Job,
     },
+    Defer(Deferred),
+    /// Run every deferred job this worker holds, then answer.
+    Settle {
+        done: mpsc::Sender<()>,
+    },
     Close {
         session: u64,
         done: mpsc::Sender<()>,
@@ -68,7 +107,9 @@ struct Worker {
     commands: mpsc::Sender<Command>,
 }
 
-static POOL: LazyLock<Vec<Worker>> = LazyLock::new(start_workers);
+/// The workers by index: unset until a session needs one, `None` when its thread
+/// could not be started.
+static POOL: [OnceLock<Option<Worker>>; MAX_WORKERS] = [const { OnceLock::new() }; MAX_WORKERS];
 
 /// Session handles are unique forever, so a `Run` queued for a closed session
 /// can never reach a session that opened later.
@@ -78,57 +119,51 @@ thread_local! {
     static ON_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Number of writer threads this process will use.
+/// The most writer threads this process will use.
 pub(super) fn pool_size() -> usize {
-    std::thread::available_parallelism()
-        .map(|parallelism| parallelism.get())
-        .unwrap_or(1)
-        .clamp(MIN_WORKERS, MAX_WORKERS)
+    // Read once: on Linux the answer comes from the process's cgroup files.
+    static SIZE: LazyLock<usize> = LazyLock::new(|| {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .clamp(MIN_WORKERS, MAX_WORKERS)
+    });
+    *SIZE
 }
 
-fn start_workers() -> Vec<Worker> {
-    let mut workers = Vec::with_capacity(pool_size());
-    for index in 0..pool_size() {
-        let (commands, receiver) = mpsc::channel();
-        let spawned = std::thread::Builder::new()
-            .name(format!("{WORKER_NAME}-{index}"))
-            .spawn(move || {
-                ON_WORKER.with(|flag| flag.set(true));
-                serve(receiver);
-            });
-        match spawned {
-            Ok(_thread) => workers.push(Worker { commands }),
-            Err(error) => {
-                // A process that cannot start a writer thread cannot commit at
-                // all; the remaining workers still serve, and a fully failed
-                // pool reports an error from every `submit`.
-                crate::logging::error(&format!("Session writer worker {index} did not start: {error}"));
-            }
+fn start_worker(index: usize) -> Option<Worker> {
+    let (commands, receiver) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name(format!("{WORKER_NAME}-{index}"))
+        .spawn(move || {
+            ON_WORKER.with(|flag| flag.set(true));
+            serve(receiver);
+        });
+    match spawned {
+        Ok(_thread) => Some(Worker { commands }),
+        Err(error) => {
+            crate::logging::error(&format!("Session writer worker {index} did not start: {error}"));
+            None
         }
     }
-    workers
 }
 
-/// Worker index that owns `key`, or `None` when no worker could be started.
-fn slot(key: &Key) -> Option<usize> {
-    let workers = &*POOL;
-    if workers.is_empty() {
-        return None;
-    }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    key.hash(&mut hasher);
-    Some((hasher.finish() % workers.len() as u64) as usize)
-}
-
-/// Worker that owns `key`.
+/// Worker that owns `key`, or `None` when no worker could be started.
 ///
 /// The registry key is already canonicalized, so two spellings of one session
 /// directory cannot land on different workers and open two `BlockingWriter`s
 /// for one lock. `DefaultHasher::new()` is keyed identically for every instance,
 /// so a key maps to the same worker for the life of the process; a `RandomState`
-/// here would re-bucket on every call.
+/// here would re-bucket on every call. A worker that did not start stays that
+/// way, so passing its sessions on to the next one is as stable.
 fn worker(key: &Key) -> Option<&'static Worker> {
-    slot(key).map(|index| &POOL[index])
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let size = pool_size();
+    let first = (hasher.finish() % size as u64) as usize;
+    (first..first + size).find_map(|index| {
+        let index = index % size;
+        POOL[index].get_or_init(|| start_worker(index)).as_ref()
+    })
 }
 
 /// Queue `command` on the worker that owns `key` and hand back that worker's
@@ -144,6 +179,24 @@ pub(super) fn submit(
         return Err(mpsc::SendError(command));
     };
     worker.commands.send(command).map(|()| worker.commands.clone())
+}
+
+/// Wait until the derived files of every commit answered so far are written.
+///
+/// A reader in this process that lists sessions right after a commit calls it
+/// first, so that it reads the files instead of every log behind them.
+pub(super) fn settle() {
+    if on_worker_thread() {
+        return;
+    }
+    let (done, settled) = mpsc::channel();
+    // A worker that has not started holds no job either.
+    for worker in POOL.iter().filter_map(|worker| worker.get()?.as_ref()) {
+        // A worker that is gone holds no job, and its sender is dropped here.
+        let _gone = worker.commands.send(Command::Settle { done: done.clone() });
+    }
+    drop(done);
+    settled.iter().for_each(drop);
 }
 
 /// True on a pool worker. Blocking there would wait on the very thread that is
@@ -165,11 +218,105 @@ struct SessionWriter {
     _lease: WriterSlotLease,
 }
 
+type Sessions = HashMap<u64, SessionWriter>;
+
+/// Run `job` on its session's writer, closing only that session if it panics.
+fn run_job(sessions: &mut Sessions, session: u64, job: Job) {
+    // A closed or panicked session has no entry. Dropping the job drops its
+    // reply sender, so the waiting caller fails with a lost reply rather than
+    // hanging.
+    let Some(entry) = sessions.get_mut(&session) else {
+        crate::logging::warn("Session writer is gone; queued commit failed");
+        return;
+    };
+    if catch_unwind(AssertUnwindSafe(move || job(&mut entry.writer))).is_err() {
+        // Drop this one entry: the BlockingWriter releases its file lock before
+        // the lease notifies the slot.
+        sessions.remove(&session);
+        crate::logging::error(&format!("Session writer job panicked; closed only session {session}"));
+    }
+}
+
+/// One deferred job and when it runs.
+struct Waiting {
+    deferred: Deferred,
+    /// When it runs if no command is waiting.
+    at: Instant,
+    /// When it runs even though commands are waiting.
+    latest: Instant,
+}
+
+/// The deferred jobs of one worker, at most two per session.
+#[derive(Default)]
+struct DeferredJobs(Vec<Waiting>);
+
+impl DeferredJobs {
+    /// Hold `deferred`, in place of the older job for the same files.
+    fn hold(&mut self, deferred: Deferred) {
+        let at = Instant::now() + deferred.delay;
+        let (session, files) = (deferred.session, deferred.files);
+        let older = self
+            .0
+            .iter_mut()
+            .find(|waiting| waiting.deferred.session == session && waiting.deferred.files == files);
+        if let Some(waiting) = older {
+            // `latest` stays, so newer jobs cannot postpone the files forever.
+            waiting.at = at.min(waiting.latest);
+            waiting.deferred = deferred;
+            return;
+        }
+        let latest = at + DEFERRED_LIMIT;
+        self.0.push(Waiting { deferred, at, latest });
+    }
+
+    /// When the next job runs if nothing else arrives.
+    fn next(&self) -> Option<Instant> {
+        self.0.iter().map(|waiting| waiting.at).min()
+    }
+
+    fn take(&mut self, ready: impl Fn(&Waiting) -> bool) -> Option<Deferred> {
+        let index = self.0.iter().position(ready)?;
+        Some(self.0.remove(index).deferred)
+    }
+}
+
+/// Run a deferred job, unless its session is gone and left nothing to publish from.
+fn run_deferred(sessions: &mut Sessions, deferred: Deferred) {
+    if sessions.contains_key(&deferred.session) {
+        run_job(sessions, deferred.session, deferred.job);
+    }
+}
+
 fn serve(commands: mpsc::Receiver<Command>) {
-    let mut sessions: HashMap<u64, SessionWriter> = HashMap::new();
+    let mut sessions = Sessions::new();
+    let mut waiting = DeferredJobs::default();
     // The channel is owned by the process-wide pool and never closes, so this
     // loop runs for the life of the process.
-    for command in commands {
+    loop {
+        let now = Instant::now();
+        if let Some(late) = waiting.take(|job| job.latest <= now) {
+            run_deferred(&mut sessions, late);
+            continue;
+        }
+        let command = match waiting.next() {
+            None => match commands.recv() {
+                Ok(command) => command,
+                Err(mpsc::RecvError) => return,
+            },
+            // A command that is already queued is returned even when the wait is
+            // zero, so commits go first.
+            Some(at) => match commands.recv_timeout(at.saturating_duration_since(now)) {
+                Ok(command) => command,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let now = Instant::now();
+                    if let Some(due) = waiting.take(|job| job.at <= now) {
+                        run_deferred(&mut sessions, due);
+                    }
+                    continue;
+                }
+            },
+        };
         match command {
             Command::Open {
                 session,
@@ -209,22 +356,23 @@ fn serve(commands: mpsc::Receiver<Command>) {
                     }
                 }
             },
-            Command::Run { session, job } => {
-                // A closed or panicked session has no entry. Dropping the job
-                // drops its reply sender, so the waiting caller fails with a
-                // lost reply rather than hanging.
-                let Some(entry) = sessions.get_mut(&session) else {
-                    crate::logging::warn("Session writer is gone; queued commit failed");
-                    continue;
-                };
-                if catch_unwind(AssertUnwindSafe(move || job(&mut entry.writer))).is_err() {
-                    // Drop this one entry: the BlockingWriter releases its file
-                    // lock before the lease notifies the slot.
-                    sessions.remove(&session);
-                    crate::logging::error(&format!("Session writer job panicked; closed only session {session}"));
+            Command::Run { session, job } => run_job(&mut sessions, session, job),
+            Command::Defer(deferred) => waiting.hold(deferred),
+            Command::Settle { done } => {
+                while let Some(due) = waiting.take(|_| true) {
+                    run_deferred(&mut sessions, due);
                 }
+                // The asker may have stopped waiting; its files are written.
+                let _asker = done.send(());
             }
             Command::Close { session, done } => {
+                while let Some(due) = waiting.take(|job| job.deferred.session == session) {
+                    // A job that was to wait belongs to a short run that ends
+                    // here: the next reader rebuilds what it would have written.
+                    if due.delay.is_zero() {
+                        run_deferred(&mut sessions, due);
+                    }
+                }
                 sessions.remove(&session);
                 if let Err(error) = done.send(()) {
                     crate::logging::warn(&format!("Session writer close reply was dropped: {error}"));

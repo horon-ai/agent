@@ -2,9 +2,10 @@ use super::{Tool, ToolContext, ToolOutput};
 use crate::bus::{Bus, BusEvent, FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
+use horon_agent_edit_safety::FileContent;
+use horon_agent_harness_api::SessionEditStats;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use similar::{ChangeTag, TextDiff};
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -22,6 +23,9 @@ static HASHLINE_PREFIX_RE: LazyLock<Regex> =
 
 const FILE_TOUCH_PREVIEW_MAX_LINES: usize = 6;
 const FILE_TOUCH_PREVIEW_MAX_BYTES: usize = 240;
+
+/// Changed lines the result's short diff shows.
+const SUMMARY_MAX_LINES: usize = 20;
 
 #[path = "write_shebang.rs"]
 mod write_shebang;
@@ -86,16 +90,25 @@ impl Tool for WriteTool {
 
         let _lock = super::file_lock::lock(&path).await;
         // The editor's unsaved buffer is the text this write replaces, so the
-        // diff and stats describe what the user sees, not a stale disk copy.
-        let snapshot = super::client_fs::text_snapshot(&path, &ctx).await;
-        let existed = snapshot
-            .as_ref()
-            .map(|(exists, _)| *exists)
-            .unwrap_or_else(|| path.exists());
-        let old_content = match snapshot {
-            Some((exists, text)) => exists.then_some(text),
-            None if path.exists() => tokio::fs::read_to_string(&path).await.ok(),
-            None => None,
+        // diff and stats describe what the user sees, not a stale disk copy. A
+        // client that fails costs the diff its fidelity, never the write.
+        let mut on_disk = None;
+        let (existed, old_content) = match super::client_fs::read_text(&path, &ctx).await {
+            Ok(super::client_fs::TextRead::Client(text)) => (true, Some(text)),
+            Ok(super::client_fs::TextRead::NotFound) => (false, None),
+            Ok(super::client_fs::TextRead::Local) | Err(_) => {
+                let before = super::undo::capture(&path).await;
+                let seen = match &before {
+                    FileContent::Absent => (false, None),
+                    FileContent::Bytes(bytes) => match std::str::from_utf8(bytes) {
+                        Ok(text) => (true, Some(text.to_string())),
+                        Err(_) => (true, None),
+                    },
+                    FileContent::Unreadable { .. } => (path.exists(), None),
+                };
+                on_disk = Some(before);
+                seen
+            }
         };
 
         if existed && let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
@@ -107,39 +120,22 @@ impl Tool for WriteTool {
         // keeps the mode the file already had.
         let mut made_executable = false;
         if !wrote_to_client {
-            // Create parent directories if needed
-            if let Some(parent) = path.parent()
-                && !parent.exists()
-            {
-                tokio::fs::create_dir_all(parent).await?;
-            }
-
-            let before = super::undo::capture(&path).await;
-            tokio::fs::write(&path, content).await?;
-            super::undo::record(
-                &ctx,
-                vec![super::undo::PendingFile {
-                    path: path.clone(),
-                    before,
-                    after: super::undo::bytes(content.as_bytes()),
-                }],
-            );
+            let change = super::file_write::replace(&path, content.as_bytes(), on_disk).await?;
+            super::undo::record(&ctx, vec![change]);
             made_executable = !existed && write_shebang::make_executable(&path, content).await?;
         }
-        super::edit_stats::record(
-            &ctx,
-            old_content.as_deref().unwrap_or(""),
-            content,
-            existed && old_content.is_none(),
-        )
-        .await;
 
         let line_count = content.lines().count();
-        let diff = if let Some(old) = old_content.as_deref() {
-            generate_diff_summary(old, content)
-        } else {
-            generate_diff_summary("", content)
-        };
+        let old_text = old_content.as_deref().unwrap_or("");
+        let compared = (old_text != content).then(|| super::file_diff::line_diff(old_text, content));
+        let mut stats = compared
+            .as_ref()
+            .map_or_else(SessionEditStats::default, super::file_diff::count_lines);
+        stats.approximate = existed && old_content.is_none();
+        super::edit_stats::record_counts(&ctx, stats).await;
+        let diff = compared
+            .as_ref()
+            .map_or_else(String::new, |diff| super::file_diff::summary(diff, SUMMARY_MAX_LINES));
         let detail = build_file_touch_preview(&diff);
 
         // Publish file touch event for swarm coordination
@@ -165,8 +161,6 @@ impl Tool for WriteTool {
                 diff
             )
         } else {
-            // For new files, show all lines as additions
-            let diff = generate_diff_summary("", content);
             format!("Created {} ({} lines):\n{}", params.file_path, line_count, diff)
         };
         if stripped_prefix_lines > 0 {
@@ -199,15 +193,15 @@ impl Tool for WriteTool {
         let output = ToolOutput::new(body).with_title(params.file_path.clone());
         // Do not claim an authoritative diff when the old file was unreadable.
         Ok(if !existed || old_content.is_some() {
-            let unified = super::file_diff::unified(
+            let unified = super::file_diff::render_unified(
                 if existed { &params.file_path } else { "/dev/null" },
                 &params.file_path,
-                old_content.as_deref().unwrap_or(""),
-                content,
+                compared.as_ref(),
             );
+            drop(compared);
             super::file_diff::attach_file_diffs(
                 super::file_diff::attach(output, unified),
-                vec![(path.clone(), old_content.clone(), content.to_string())],
+                vec![(path, old_content, content.to_string())],
             )
         } else {
             output
@@ -226,6 +220,20 @@ impl Tool for WriteTool {
 ///
 /// Returns the content to write and how many lines were stripped.
 pub(crate) fn strip_hashline_prefixes(content: &str) -> (Cow<'_, str>, usize) {
+    // Every listing shows itself in its first line, so ordinary content is
+    // recognized without looking at the rest.
+    let listed = |line: &str| {
+        line.trim_start().starts_with(|c: char| c == '[' || c.is_numeric())
+            && (HASHLINE_HEADER_RE.is_match(line) || HASHLINE_PREFIX_RE.is_match(line))
+    };
+    if !content
+        .split('\n')
+        .find(|line| !line.trim().is_empty())
+        .is_some_and(listed)
+    {
+        return (Cow::Borrowed(content), 0);
+    }
+
     let lines: Vec<&str> = content.split('\n').collect();
     let header = lines
         .iter()
@@ -260,55 +268,6 @@ pub(crate) fn strip_hashline_prefixes(content: &str) -> (Cow<'_, str>, usize) {
         }
     }
     (Cow::Owned(out), stripped)
-}
-
-/// Generate a compact diff: "42- old" / "42+ new" (max 20 lines)
-fn generate_diff_summary(old: &str, new: &str) -> String {
-    let diff = TextDiff::from_lines(old, new);
-    let mut output = String::new();
-    let mut lines_shown = 0;
-    const MAX_LINES: usize = 20;
-
-    let mut old_line = 1usize;
-    let mut new_line = 1usize;
-
-    for change in diff.iter_all_changes() {
-        match change.tag() {
-            ChangeTag::Equal => {
-                old_line += 1;
-                new_line += 1;
-                continue;
-            }
-            ChangeTag::Delete => {
-                let content = change.value().trim();
-                old_line += 1;
-                if content.is_empty() {
-                    continue;
-                }
-                if lines_shown >= MAX_LINES {
-                    output.push_str("...\n");
-                    break;
-                }
-                output.push_str(&format!("{}- {}\n", old_line - 1, content));
-                lines_shown += 1;
-            }
-            ChangeTag::Insert => {
-                let content = change.value().trim();
-                new_line += 1;
-                if content.is_empty() {
-                    continue;
-                }
-                if lines_shown >= MAX_LINES {
-                    output.push_str("...\n");
-                    break;
-                }
-                output.push_str(&format!("{}+ {}\n", new_line - 1, content));
-                lines_shown += 1;
-            }
-        }
-    }
-
-    output.trim_end().to_string()
 }
 
 fn build_file_touch_preview(diff: &str) -> Option<String> {

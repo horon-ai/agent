@@ -46,6 +46,8 @@ pub fn recent(limit: usize) -> Result<Vec<RecentSessionMetadata>> {
     if !paths.root().try_exists()? {
         return Ok(Vec::new());
     }
+    // A session this process just committed is listed, not reported busy.
+    crate::session::settle_derived_files();
     let probe = store::ReadProbe::default();
     let rows = match store::catalog::list_with_skipped(&paths, probe.clone()) {
         Ok(listing) => {

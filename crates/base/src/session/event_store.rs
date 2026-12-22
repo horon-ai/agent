@@ -94,12 +94,26 @@ pub struct IdleWriter {
     writer: Arc<Writer>,
 }
 
+/// The event log as this facade last digested it.
+#[derive(Debug, Clone)]
+pub(super) struct LogView {
+    pub digest: store::RunningDigest,
+    /// The file's identity at that moment; empty when it changed meanwhile, so
+    /// the view never matches a later file.
+    pub stamp: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct EventState {
     pub paths: Option<store::SessionPaths>,
     pub bound_id: Option<String>,
     pub head: Option<store::EventId>,
     pub source_hash: Option<String>,
+    /// What `source_hash` was computed from, so an unchanged log is not read
+    /// again and an appended one costs only its new bytes.
+    pub log: Option<LogView>,
+    /// This store's origin identity, which never changes once it exists.
+    pub origin: Option<store::OriginId>,
     pub active_start: usize,
     pub pending: Vec<store::SealedEvent>,
     pub pending_base_len: usize,
@@ -127,12 +141,9 @@ pub(super) struct EventState {
     pub blocked: Option<store::StoreError>,
     pub reset_requested: bool,
     pub generation: u64,
-    /// Whether a caller that ends a turn may leave the derived cache of that
-    /// last commit to the next reader. Only a one-shot run enables this.
-    pub defer_final_cache: bool,
-    /// Set just before the commit that closes a turn. The commit consumes it
-    /// even when it fails, so the commit after that rebuilds normally.
-    pub skip_cache_once: bool,
+    /// Whether this process is expected to end soon after its last commit, so
+    /// derived files wait for a pause. Only a one-shot run enables this.
+    pub short_run: bool,
     /// A memory-only session never writes its event log, checkpoint, catalog
     /// row or writer lock. Only `horon-agent run --no-session` enables this.
     pub memory_only: bool,
@@ -199,16 +210,61 @@ pub(super) fn graph_from_scan(
 /// allocation changed: the log is no longer held in memory. The read volume is
 /// unchanged - every byte is still hashed, and still counted.
 pub(super) fn source_hash(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<String>> {
-    let mut log = match std::fs::File::open(paths.events_log(id)?) {
+    Ok(read_log(paths, id)?.map(|log| log.digest.hex()))
+}
+
+/// Digest the whole event log and remember which file it was.
+pub(super) fn read_log(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<LogView>> {
+    read_log_to(paths, id, u64::MAX)
+}
+
+/// Digest the first `end` bytes of the event log, which its owner may be extending.
+///
+/// The view matches the file only while the file holds nothing else, so a
+/// session read this way cannot be saved over records it never saw.
+pub(super) fn read_log_to(paths: &store::SessionPaths, id: &store::SessionId, end: u64) -> Result<Option<LogView>> {
+    let before = super::event_cache::log_identity(paths, id)?;
+    let log = match std::fs::File::open(paths.events_log(id)?) {
         Ok(log) => log,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let digest = store::sha256_hex_stream(&mut log)?;
-    horon_agent_perf_counters::record_hash_bytes_read(digest.bytes);
-    horon_agent_perf_counters::record_store_bytes_read(digest.bytes);
-    horon_agent_perf_counters::record_full_source_hash(digest.bytes);
-    Ok(Some(digest.hex))
+    let digest = store::RunningDigest::read(&mut std::io::Read::take(log, end))?;
+    horon_agent_perf_counters::record_hash_bytes_read(digest.bytes());
+    horon_agent_perf_counters::record_store_bytes_read(digest.bytes());
+    horon_agent_perf_counters::record_full_source_hash(digest.bytes());
+    let stamp = match (before, super::event_cache::log_identity(paths, id)?) {
+        (Some(before), Some(after)) if before == after && after.1 == digest.bytes() => after.0,
+        _ => String::new(),
+    };
+    Ok(Some(LogView { digest, stamp }))
+}
+
+impl LogView {
+    /// The view of a log this process just extended to exactly `digest`.
+    ///
+    /// `None` when the file cannot be inspected or is not as long as the digest
+    /// says, which means someone else touched it: the facade then reads the file
+    /// instead of trusting its own arithmetic.
+    pub(super) fn of_digested(
+        digest: store::RunningDigest,
+        paths: &store::SessionPaths,
+        id: &store::SessionId,
+    ) -> Option<Self> {
+        match super::event_cache::log_identity(paths, id) {
+            Ok(Some((stamp, length))) if length == digest.bytes() => Some(Self { digest, stamp }),
+            Ok(_) => None,
+            Err(error) => {
+                crate::logging::warn(&format!("Session log could not be inspected after its commit: {error}"));
+                None
+            }
+        }
+    }
+
+    /// Whether the log is still the file this view digested.
+    pub(super) fn is_current(&self, paths: &store::SessionPaths, id: &store::SessionId) -> Result<bool> {
+        Ok(!self.stamp.is_empty() && super::event_cache::log_stamp(paths, id)?.as_ref() == Some(&self.stamp))
+    }
 }
 
 /// Adopt a metadata-only tail another writer appended after `head`.
@@ -325,15 +381,55 @@ fn absent(path: &Path) -> Result<bool> {
     }
 }
 
+/// How long a one-shot run's derived files wait for the next commit.
+///
+/// Longer than the pause between the steps of a quick turn and shorter than a
+/// person would notice a long run missing from a listing.
+const SHORT_RUN_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Wait until every commit this process answered has its derived files on disk.
+///
+/// A commit is answered once its originals are durable; the listing row and the
+/// caches follow on the writer's own thread. A reader in the same process that
+/// lists or summarizes sessions calls this first.
+pub fn settle_derived_files() {
+    super::event_pool::settle();
+}
+
 impl Session {
-    /// Allow a caller that ends a turn to leave the derived cache of that last
-    /// commit to the next reader.
+    /// Say that this process ends soon after the session's last commit.
     ///
-    /// Only a one-shot run sets this. Every other caller, and every reader,
-    /// keeps the ordinary behavior: the commit that publishes originals also
-    /// publishes the derived checkpoint and catalog row.
-    pub fn set_defer_final_cache(&mut self, on: bool) {
-        self.event_state.defer_final_cache = on;
+    /// Only a one-shot run sets this. Its derived files wait for a pause
+    /// between commits, and a run that ends before one leaves them to the next
+    /// reader, which rebuilds them from the originals as it would after a crash.
+    pub fn set_short_run(&mut self, on: bool) {
+        self.event_state.short_run = on;
+    }
+
+    /// How long this session's derived files wait for a newer commit.
+    pub(super) fn derived_delay(&self) -> std::time::Duration {
+        if self.event_state.short_run {
+            SHORT_RUN_PAUSE
+        } else {
+            std::time::Duration::ZERO
+        }
+    }
+
+    /// Digest the log as it is now, reading it only when it is not the file
+    /// this facade digested last.
+    pub(super) fn current_source(
+        &mut self,
+        paths: &store::SessionPaths,
+        id: &store::SessionId,
+    ) -> Result<Option<String>> {
+        let known = match &self.event_state.log {
+            Some(log) => log.is_current(paths, id)?,
+            None => false,
+        };
+        if !known {
+            self.event_state.log = read_log(paths, id)?;
+        }
+        Ok(self.event_state.log.as_ref().map(|log| log.digest.hex()))
     }
 
     /// Keep this session in memory only: every save becomes a no-op.
@@ -344,15 +440,6 @@ impl Session {
     /// Whether saves are suppressed for this session.
     pub fn is_memory_only(&self) -> bool {
         self.event_state.memory_only
-    }
-
-    /// Mark the commit that closes a turn as the last one whose derived cache
-    /// may be left to the next reader.
-    ///
-    /// The mark is consumed by the next commit whatever its outcome; when the
-    /// flag above is off, the mark changes nothing.
-    pub fn mark_final_commit(&mut self) {
-        self.event_state.skip_cache_once = true;
     }
 
     /// Opaque handle to a detached idle session writer for blocking drop off runtime workers.
@@ -426,8 +513,12 @@ impl Session {
         }
         if let Some(paths) = &self.event_state.paths {
             let id = store::SessionId::parse(&self.id)?;
+            let unchanged = match &self.event_state.log {
+                Some(log) if log.is_current(paths, &id)? => Some(log.digest.hex()) == self.event_state.source_hash,
+                _ => source_hash(paths, &id)? == self.event_state.source_hash,
+            };
             anyhow::ensure!(
-                source_hash(paths, &id)? == self.event_state.source_hash,
+                unchanged,
                 store::StoreError::invalid_request(
                     store::StoreErrorCode::SourceConflict,
                     "session originals changed; reload"

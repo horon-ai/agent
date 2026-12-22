@@ -15,6 +15,7 @@ pub mod transport;
 
 mod session_uuid;
 mod stream_timeout;
+mod wire_tools;
 
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -26,6 +27,7 @@ use crate::chat::transport::{
     ChatAuth, INITIAL_RESPONSE_TIMEOUT, apply_auth, http_response_error_labeled, redact_secret,
     transport_error_message_labeled,
 };
+use crate::chat::wire_tools::{ToolsField, WireTools, WireToolsCache};
 use crate::wire::WireProtocol;
 use crate::wire::anthropic::{
     AnthropicCachePolicy, AnthropicCacheRetention, AnthropicParser, EXTENDED_CACHE_TTL_BETA, apply_cache_breakpoints,
@@ -38,15 +40,14 @@ use crate::wire::turns;
 use anyhow::Result;
 use async_trait::async_trait;
 use futures::StreamExt;
-use horon_agent_message_types::degradation::DegradationReceipt;
 use horon_agent_message_types::{Message, ToolDefinition, messages_with_dynamic_system_context};
 use horon_agent_provider_core::{
-    EventStream, ModelCatalogRefreshSummary, ModelRoute, Provider, ProviderRequestContext, shared_http_client,
-    summarize_model_catalog_refresh, transport::send_with_initial_response_timeout,
+    EventStream, ModelCatalogRefreshSummary, ModelRoute, Provider, ProviderRequestContext, http_tls,
+    shared_http_client, summarize_model_catalog_refresh, transport::send_with_initial_response_timeout,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -125,12 +126,9 @@ pub struct OpenAiCompatibleProvider {
 
     profile_id: Option<String>,
     display_name: String,
-    /// Memoized normalized wire tool catalog and degradation receipts for the
-    /// active wire and dialect quirk state.
-    wire_tools_memo: Mutex<Option<WireToolsMemo>>,
-    /// Bumped whenever schema recovery learns a construct so in-flight or cached
-    /// wire tool schemas are never reused across a recovery retry.
-    schema_recovery_epoch: AtomicU64,
+    /// The converted tool catalogs, shared with forks: sessions that send the
+    /// same tools hold one copy between them.
+    wire_tools: Arc<WireToolsCache>,
     model: Mutex<String>,
     models: Vec<String>,
     /// The models the endpoint's own `/models` list named on the last explicit
@@ -175,6 +173,7 @@ impl OpenAiCompatibleProvider {
         if !lower.starts_with("http://") && !lower.starts_with("https://") {
             anyhow::bail!("the openai-compatible base_url must be an absolute http:// or https:// URL");
         }
+        http_tls::prepare_for(&base_url);
         let default_model = default_model.into();
         let default_model = default_model.trim().to_string();
         let models = normalize_models(models);
@@ -196,8 +195,7 @@ impl OpenAiCompatibleProvider {
 
             profile_id: None,
             display_name,
-            wire_tools_memo: Mutex::new(None),
-            schema_recovery_epoch: AtomicU64::new(0),
+            wire_tools: Arc::default(),
             model: Mutex::new(default_model),
             models,
             discovered: Arc::default(),
@@ -373,72 +371,33 @@ impl OpenAiCompatibleProvider {
         self.profile_id.as_deref()
     }
 
-    /// Normalize the tool catalog for `self.wire`, reusing the memoized wire
-    /// representation and degradation receipts while the inputs, recovery epoch
-    /// and learned dialect quirks are unchanged.
-    fn resolve_wire_tools(&self, tools: &[ToolDefinition], model: &str) -> (Option<Value>, Vec<DegradationReceipt>) {
+    /// The tool catalog as this wire carries it, with the receipts of what the
+    /// wire could not carry.
+    fn wire_tools(&self, tools: &[ToolDefinition], model: &str) -> Option<Arc<WireTools>> {
         if tools.is_empty() {
-            return (None, Vec::new());
+            return None;
         }
-        let recovery_epoch = self.schema_recovery_epoch.load(Ordering::Acquire);
-        let learned = horon_agent_schema_dialect::quirks::learned_for(self.wire.dialect().id);
-        {
-            let guard = self
-                .wire_tools_memo
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(memo) = guard.as_ref()
-                && memo.wire == self.wire
-                && memo.recovery_epoch == recovery_epoch
-                && memo.rejected_keywords == learned.rejected_keywords
-                && memo.rejected_formats == learned.rejected_formats
-                && tool_defs_equal(&memo.inputs, tools)
-            {
-                return (memo.tools_field.clone(), memo.receipts.clone());
-            }
-        }
-
-        let mut receipts = Vec::new();
-        let tools_field = match self.wire {
-            WireProtocol::ChatCompletions => {
-                let built = crate::chat::request::build_chat_tools_reporting(tools, Some(&mut receipts));
-                (!built.is_empty()).then_some(Value::Array(built))
-            }
-            WireProtocol::Responses => {
-                let mut stub = build_responses_request(model, &[], tools, "", None, Some(&mut receipts));
-                stub.as_object_mut().and_then(|map| map.remove("tools"))
-            }
-            WireProtocol::AnthropicMessages => {
-                let mut stub = build_messages_request(model, &[], tools, "", None, "", Some(&mut receipts));
-                stub.as_object_mut().and_then(|map| map.remove("tools"))
-            }
-            WireProtocol::GeminiGenerateContent => {
-                let mut stub = build_generate_content_request(model, &[], tools, "", None, Some(&mut receipts));
-                stub.as_object_mut().and_then(|map| map.remove("tools"))
-            }
-        };
-
-        let learned_after = horon_agent_schema_dialect::quirks::learned_for(self.wire.dialect().id);
-        if self.schema_recovery_epoch.load(Ordering::Acquire) == recovery_epoch
-            && learned_after.rejected_keywords == learned.rejected_keywords
-            && learned_after.rejected_formats == learned.rejected_formats
-        {
-            let mut guard = self
-                .wire_tools_memo
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *guard = Some(WireToolsMemo {
-                wire: self.wire,
-                recovery_epoch,
-                rejected_keywords: learned.rejected_keywords,
-                rejected_formats: learned.rejected_formats,
-                inputs: tools.to_vec(),
-                tools_field: tools_field.clone(),
-                receipts: receipts.clone(),
-            });
-        }
-
-        (tools_field, receipts)
+        let learned = || horon_agent_schema_dialect::quirks::learned_for(self.wire.dialect().id);
+        Some(self.wire_tools.get(tools, learned, |receipts| {
+            let mut stub = match self.wire {
+                WireProtocol::ChatCompletions => {
+                    let built = crate::chat::request::build_chat_tools_reporting(tools, Some(receipts));
+                    return (!built.is_empty()).then(|| ToolsField::text(Value::Array(built)));
+                }
+                WireProtocol::Responses => build_responses_request(model, &[], tools, "", None, Some(receipts)),
+                WireProtocol::AnthropicMessages => {
+                    build_messages_request(model, &[], tools, "", None, "", Some(receipts))
+                }
+                WireProtocol::GeminiGenerateContent => {
+                    build_generate_content_request(model, &[], tools, "", None, Some(receipts))
+                }
+            };
+            let built = stub.as_object_mut()?.remove("tools")?;
+            Some(match self.wire {
+                WireProtocol::AnthropicMessages => ToolsField::Tree(built),
+                _ => ToolsField::text(built),
+            })
+        }))
     }
 
     fn build_body(
@@ -464,7 +423,8 @@ impl OpenAiCompatibleProvider {
         // exactly the bytes it sent before receipts existed.
         let session_id = context.and_then(|c| c.session_id.as_deref());
         let model = self.model();
-        let (wire_tools, receipts) = self.resolve_wire_tools(tools, &model);
+        let wire_tools = self.wire_tools(tools, &model);
+        let mut tools_text: Option<&serde_json::value::RawValue> = None;
         let mut body = match self.wire {
             WireProtocol::ChatCompletions => {
                 build_chat_completions_request_reporting(&model, messages, &[], system, reasoning.as_deref(), None)
@@ -493,16 +453,25 @@ impl OpenAiCompatibleProvider {
                 None,
             ),
         };
-        if let Some(tools_value) = wire_tools
+        if let Some(field) = wire_tools.as_ref().and_then(|tools| tools.field.as_ref())
             && let Some(object) = body.as_object_mut()
         {
-            object.insert("tools".to_string(), tools_value);
+            // Finished text is written in place of this null when the body is
+            // serialized, unless the profile's own body fields replace it.
+            let value = match field {
+                ToolsField::Text(text) => {
+                    tools_text = Some(text.as_ref());
+                    Value::Null
+                }
+                ToolsField::Tree(tools) => tools.clone(),
+            };
+            object.insert("tools".to_string(), value);
             if matches!(self.wire, WireProtocol::ChatCompletions | WireProtocol::Responses) {
                 object.insert("tool_choice".to_string(), serde_json::json!("auto"));
             }
         }
-        if let Some(session_id) = session_id {
-            horon_agent_provider_core::degradation::record(session_id, &receipts);
+        if let (Some(session_id), Some(tools)) = (session_id, &wire_tools) {
+            horon_agent_provider_core::degradation::record(session_id, &tools.receipts);
         }
         let mut policy = AnthropicCachePolicy::default();
         if self.wire == WireProtocol::AnthropicMessages {
@@ -544,7 +513,7 @@ impl OpenAiCompatibleProvider {
             *field = Value::from(field.as_u64().unwrap_or(u64::MAX).min(limit as u64));
         }
         (
-            serde_json::to_vec(&body)
+            wire_tools::body_bytes(&body, tools_text)
                 .expect("a JSON object always serializes")
                 .into(),
             policy,
@@ -661,11 +630,7 @@ impl OpenAiCompatibleProvider {
                     if attempts < schema_recovery::MAX_SCHEMA_RECOVERY_ATTEMPTS =>
                 {
                     attempts += 1;
-                    self.schema_recovery_epoch.fetch_add(1, Ordering::AcqRel);
-                    *self
-                        .wire_tools_memo
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+                    self.wire_tools.invalidate();
                     horon_agent_logging::warn(&self.sanitize(format!(
                         "{label} provider at {endpoint} rejected a tool schema: {description}"
                     )));
@@ -763,26 +728,6 @@ impl OpenAiCompatibleProvider {
                 )))
             })
     }
-}
-
-struct WireToolsMemo {
-    wire: WireProtocol,
-    recovery_epoch: u64,
-    rejected_keywords: Vec<String>,
-    rejected_formats: Vec<String>,
-    inputs: Vec<ToolDefinition>,
-    tools_field: Option<Value>,
-    receipts: Vec<DegradationReceipt>,
-}
-
-fn tool_defs_equal(left: &[ToolDefinition], right: &[ToolDefinition]) -> bool {
-    left.len() == right.len()
-        && left.iter().zip(right).all(|(a, b)| {
-            a.defer_loading == b.defer_loading
-                && a.name == b.name
-                && a.description == b.description
-                && a.input_schema == b.input_schema
-        })
 }
 
 fn normalize_models(models: Vec<String>) -> Vec<String> {
@@ -1092,8 +1037,7 @@ impl OpenAiCompatibleProvider {
 
             profile_id: self.profile_id.clone(),
             display_name: self.display_name.clone(),
-            wire_tools_memo: Mutex::new(None),
-            schema_recovery_epoch: AtomicU64::new(0),
+            wire_tools: Arc::clone(&self.wire_tools),
             model: Mutex::new(self.model()),
             models: self.models.clone(),
             discovered: Arc::clone(&self.discovered),

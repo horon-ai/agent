@@ -161,7 +161,7 @@
       "reason": "the memory wiki's file-safety tests: page files and directories are chmod 0600/0700, and a symlinked page file must not be followed. A hosted Windows runner has neither POSIX modes nor the privilege to create a file symlink, so both cases are Unix-only and the rest of the file runs everywhere."
     },
     "crates/base/src/process_memory.rs": {
-      "count": 12,
+      "count": 8,
       "reason": "glibc mallinfo2/malloc_trim statistics and the glibc/musl tests exist only where the system allocator is glibc/musl, and the PSS/RssAnon/RssFile breakdown only exists in Linux /proc; the cross-platform facts moved to platform::process::process_memory_facts."
     },
     "crates/base/src/registry_tests.rs": {

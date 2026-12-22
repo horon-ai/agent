@@ -10,9 +10,10 @@ use std::io;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, Once, OnceLock};
 use std::time::Duration;
 
+use horon_agent_platform_api::tls::{self, DeferredVerifier};
 use rustls::ClientConfig;
 
 pub use horon_agent_platform_api::resources::PlatformResources;
@@ -41,6 +42,15 @@ pub fn sync_file(file: &File, mode: SyncMode) -> io::Result<()> {
     Current::sync_file(file, mode)
 }
 
+/// Flush bytes appended to a file whose creation a [`sync_file`] already
+/// confirmed. As durable as `sync_file`, and cheaper on Windows.
+///
+/// Use `sync_file` for the first flush of a file this process created, renamed
+/// or found: only that call confirms the file's name there.
+pub fn sync_appended(file: &File, mode: SyncMode) -> io::Result<()> {
+    Current::sync_appended(file, mode)
+}
+
 /// Flush a directory entry so a file created or renamed inside it survives a
 /// crash.
 ///
@@ -65,10 +75,16 @@ pub fn directory_sync_is_effective() -> bool {
 }
 
 static TLS_CONFIG_BUILDS: AtomicU64 = AtomicU64::new(0);
+static TLS_VERIFIER: LazyLock<Arc<DeferredVerifier>> = LazyLock::new(|| {
+    Arc::new(DeferredVerifier::new(tls::provider(), |provider| {
+        Current::server_verifier(Vec::new(), provider)
+    }))
+});
 static TLS_CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
     TLS_CONFIG_BUILDS.fetch_add(1, Ordering::Relaxed);
-    Current::tls_client_config()
+    Arc::new(tls::client_config(TLS_VERIFIER.clone(), tls::provider()))
 });
+static TLS_ROOTS_REQUESTED: Once = Once::new();
 
 static SYSTEM_LOCALE: OnceLock<Option<String>> = OnceLock::new();
 
@@ -89,10 +105,27 @@ pub fn system_timezone() -> Option<String> {
 /// The trust set is the bundled webpki roots plus the roots the operating
 /// system trusts, the client offers ALPN `h2` then `http/1.1`, and the
 /// aws-lc-rs provider is named explicitly. The configuration is built on the
-/// first call and every later call returns the same allocation, so a process
-/// pays the system-verifier setup once.
+/// first call and every later call returns the same allocation. The trusted
+/// roots are loaded once per process, when the first server certificate has to
+/// be checked or when [`prepare_tls_roots`] asked for them earlier.
 pub fn tls_client_config() -> Arc<ClientConfig> {
     Arc::clone(&TLS_CONFIG)
+}
+
+/// Load the trusted roots on a helper thread, for a process that knows it will
+/// open an HTTPS connection soon.
+///
+/// Loading takes milliseconds, which then pass beside the rest of the startup
+/// instead of inside the first handshake. Only the first call starts a thread,
+/// and a thread that cannot be started leaves the load to that handshake.
+pub fn prepare_tls_roots() {
+    TLS_ROOTS_REQUESTED.call_once(|| {
+        let verifier = TLS_VERIFIER.clone();
+        let started = std::thread::Builder::new()
+            .name("horon-agent-tls-roots".to_string())
+            .spawn(move || drop(verifier.load().map(|_| ())));
+        drop(started);
+    });
 }
 
 /// How many configurations this process has built.
@@ -114,7 +147,8 @@ pub fn tls_config_builds() -> u64 {
 pub fn tls_client_config_with_extra_roots(
     extra_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
 ) -> Result<Arc<ClientConfig>, rustls::Error> {
-    Current::client_config_with_extra_roots(extra_roots).map(Arc::new)
+    let verifier = Current::server_verifier(extra_roots, tls::provider())?;
+    Ok(Arc::new(tls::client_config(verifier, tls::provider())))
 }
 
 /// This host's memory, swap, load, battery and disk facts.

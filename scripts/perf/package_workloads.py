@@ -54,6 +54,7 @@ from pathlib import Path
 
 import bench_common as bc
 import bench_compare as bcmp
+import bench_peak
 import mock_llm_server as mm
 
 SCENARIO_EMPTY = "empty"
@@ -249,7 +250,7 @@ def run_turn(binary: str, env: dict, cwd: str, prompt: str, tools: str, mock, ti
         text=True,
         **bc.new_group_kwargs(),
     )
-    sampler = bc.MemorySampler(proc.pid, interval=0.03).start()
+    sampler = bench_peak.PeakSampler(proc.pid).start()
     timed_out = False
     try:
         stdout, stderr = proc.communicate(timeout=timeout)

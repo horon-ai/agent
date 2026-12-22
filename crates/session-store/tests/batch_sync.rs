@@ -141,6 +141,37 @@ fn occurrences(path: &Path, event: &SealedEvent) -> usize {
 }
 
 #[test]
+fn a_batch_append_that_fails_halfway_leaves_no_torn_record_behind() {
+    // Given a batch whose last record fails after its body and before the
+    // newline that completes it.
+    for (point, torn) in [(IoPoint::LogBodyWritten, true), (IoPoint::LogWrite, false)] {
+        let mut fixture = fixture(Some(point));
+        let first = fixture.message(&fixture.root.clone(), "first");
+        let second = fixture.message(&first, "second");
+        let log = fixture.log();
+        let armed = Arc::clone(&fixture.armed);
+        let attempt = fixture.writer.batched(|writer| {
+            writer.append(&first)?;
+            armed.store(true, Ordering::SeqCst);
+            writer.append(&second)
+        });
+        assert!(attempt.is_err(), "{point:?} must not be acknowledged");
+        assert_eq!(fs::read(&log).unwrap().ends_with(b"\n"), !torn, "{point:?}");
+
+        // When the same batch is committed again.
+        commit(&mut fixture, &[first.clone(), second.clone()]).unwrap();
+        // Then every line parses and each event is there exactly once.
+        assert_eq!(log_lines(&log).len(), 3, "{point:?}");
+        for event in [&first, &second] {
+            assert_eq!(occurrences(&log, event), 1, "{point:?}");
+        }
+        assert_eq!(full_scan(&fixture.paths, &fixture.id).unwrap().events.len(), 3);
+        drop(fixture.writer);
+        fs::remove_dir_all(fixture.paths.root()).unwrap();
+    }
+}
+
+#[test]
 fn a_failed_deferred_flush_returns_err_and_publishes_no_head() {
     // Given a batch of three events and a log flush that fails once.
     let mut fixture = fixture(Some(IoPoint::LogFileSync));

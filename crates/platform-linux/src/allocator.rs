@@ -27,6 +27,23 @@ fn tune_system_allocator(use_system_allocator: bool) {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn tune_system_allocator(_use_system_allocator: bool) {}
 
+/// Give the free pages of every glibc arena back to the kernel.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) fn release() -> bool {
+    unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> i32;
+    }
+    // Safety: it reads one scalar and takes the arenas' own locks.
+    unsafe { malloc_trim(0) };
+    true
+}
+
+/// musl returns large blocks when they are freed and offers no call for the rest.
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub(crate) fn release() -> bool {
+    false
+}
+
 /// Set glibc's arena count and mmap threshold from the environment.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn tune_glibc() {

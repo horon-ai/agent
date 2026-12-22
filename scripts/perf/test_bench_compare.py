@@ -112,9 +112,9 @@ class SessionAggregateTests(unittest.TestCase):
         self.assertEqual(summary["skipped"], [])
 
     def test_session_counters_stay_null_with_a_skip_reason(self) -> None:
-        # A tool without `server:memory` must still report the RSS slopes; the
-        # thread and fd slopes are None with the reason beside them.
-        reason = "server:memory unavailable: unknown command"
+        # A tree the system does not answer for must still report the RSS slopes;
+        # the thread and fd slopes are None with the reason beside them.
+        reason = "the system did not report threads and open files"
         points = [
             {"sessions": 1, "idle_rss_bytes": 40e6, "counter_error": reason},
             {"sessions": 2, "idle_rss_bytes": 50e6, "counter_error": reason},
@@ -125,17 +125,6 @@ class SessionAggregateTests(unittest.TestCase):
         self.assertIsNone(summary["first_session_threads"])
         self.assertEqual(summary["skipped"], [reason])
         self.assertIsNotNone(summary["each_additional_idle_rss_bytes"])
-
-    def test_process_counters_come_from_the_server_memory_payload(self) -> None:
-        payload = {"process": {"thread_count": 17, "fd_count": 42, "rss_bytes": 1}}
-        counters, reason = bench.read_process_counters(lambda: payload)
-        self.assertEqual(counters, {"thread_count": 17, "fd_count": 42})
-        self.assertIsNone(reason)
-
-    def test_process_counters_name_the_missing_field(self) -> None:
-        counters, reason = bench.read_process_counters(lambda: {"process": {"rss_bytes": 1}})
-        self.assertEqual(counters, {})
-        self.assertIn("thread_count", reason or "")
 
     def test_live_process_counts_get_a_first_session_value_and_a_slope(self) -> None:
         # A process per session grows by one per session; a daemon that keeps its
@@ -1025,7 +1014,7 @@ class ScenarioSummarizeTests(unittest.TestCase):
 
 class ScenarioSelectionTests(unittest.TestCase):
     def test_default_is_every_scenario(self) -> None:
-        every = ["oneshot", "oneshot_core", "sessions", "skill", "mcp"]
+        every = ["oneshot", "oneshot_core", "oneshot_unsaved", "sessions", "skill", "mcp", "tool_rounds", "resume"]
         args = bench.parse_args([])
         self.assertEqual(args.scenarios, every)
         self.assertEqual(bench.parse_scenarios(args.scenarios), every)

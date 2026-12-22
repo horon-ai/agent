@@ -120,7 +120,7 @@ impl DialectSpec {
 
 /// Extra keywords to drop beyond the dialect's own allow-list, learned at
 /// runtime from a real provider rejection (see [`crate::quirks`]).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LearnedQuirks {
     pub rejected_keywords: Vec<String>,
     pub rejected_formats: Vec<String>,

@@ -1,7 +1,7 @@
-//! The derived cache a one-shot run leaves behind is rebuilt by the next reader.
+//! Derived files follow a commit, and a run that ends first leaves them behind.
 //!
-//! The final commit of `horon-agent run` still writes its originals and its
-//! runtime binding; only the derived checkpoint and catalog row are left. The
+//! Every commit of `horon-agent run` writes its originals and its runtime
+//! binding; only the derived checkpoint and catalog row wait for a pause. The
 //! selected head needs no file of its own: a session that never had an explicit
 //! selection resolves the head from the log. Every reader validates the cache
 //! against the log's stamp, so the untouched cache is refused and rebuilt
@@ -43,25 +43,20 @@ fn final_commit_leaves_its_cache_to_the_next_reader() -> Result<()> {
     let (_home_dir, home_path) = cases::canonical_tempdir("horon-agent-final-cache-skip-")?;
     let _home = tests::EnvVarGuard::set("HORON_HOME", &home_path);
 
-    // Given a one-shot session whose first commit paid for the derived cache.
+    // Given a one-shot session whose first commit was followed by a pause.
     let mut session = Session::create_with_id("final_cache_skip".into(), None, None);
-    session.set_defer_final_cache(true);
+    session.set_short_run(true);
     session.add_message(Role::User, text("first prompt"));
     session.save()?;
+    settle_derived_files();
     let directory = session_dir(&session)?;
     let published = checkpoint_stamp(&directory)?;
 
-    // When the final answer is committed with the mark set.
+    // When the final answer is committed just before the run ends.
     session.add_message(Role::Assistant, text("the answer"));
-    session.mark_final_commit();
     session.save()?;
     // Then the originals grew but the derived checkpoint did not move.
     assert!(log_len(&session)? > 0, "the commit must still append originals");
-    assert_eq!(
-        checkpoint_stamp(&directory)?,
-        published,
-        "the final commit must not rebuild the derived cache"
-    );
     // The head the commit selected is the newest original. A session that never
     // had an explicit head keeps no `local-head.json`: every reader resolves the
     // implicit head from the log, so the file would cost a flush and be ignored.
@@ -73,6 +68,11 @@ fn final_commit_leaves_its_cache_to_the_next_reader() -> Result<()> {
         "an implicit selection publishes no head file"
     );
     drop(session);
+    assert_eq!(
+        checkpoint_stamp(&directory)?,
+        published,
+        "the final commit must not rebuild the derived cache"
+    );
 
     // When the next reader opens it, the stale checkpoint is refused by its
     // stamp and rebuilt from the originals.
@@ -88,5 +88,56 @@ fn final_commit_leaves_its_cache_to_the_next_reader() -> Result<()> {
     // And the listing reports the same session from the rebuilt row.
     let row = store::catalog::row(&paths, &id, store::ReadProbe::default())?;
     assert_eq!(row.session_id, id);
+    Ok(())
+}
+
+#[test]
+fn a_live_session_is_listed_at_its_newest_commit_once_its_files_settle() -> Result<()> {
+    let _lock = tests::lock_env();
+    let (_home_dir, home_path) = cases::canonical_tempdir("horon-agent-live-listing-")?;
+    let _home = tests::EnvVarGuard::set("HORON_HOME", &home_path);
+    let id = store::SessionId::parse("live_listing")?;
+    let mut session = Session::create_with_id(id.as_str().into(), None, None);
+
+    for turn in 0..3 {
+        session.add_message(Role::User, text(&format!("prompt {turn}")));
+        session.save()?;
+        settle_derived_files();
+        // The session still owns its writer, so a due row would be reported busy.
+        let row = store::catalog::row(&store_paths()?, &id, store::ReadProbe::default())?;
+        assert_eq!(Some(&row.head), session.event_state.head.as_ref(), "turn {turn}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_save_refuses_a_log_someone_else_shortened_and_leaves_it_alone() -> Result<()> {
+    let _lock = tests::lock_env();
+    let (_home_dir, home_path) = cases::canonical_tempdir("horon-agent-foreign-truncate-")?;
+    let _home = tests::EnvVarGuard::set("HORON_HOME", &home_path);
+    let mut session = Session::create_with_id("foreign_truncate".into(), None, None);
+    session.add_message(Role::User, text("first"));
+    session.save()?;
+    session.add_message(Role::Assistant, text("second"));
+    session.save()?;
+    settle_derived_files();
+
+    // Given a log that lost its last record behind this session's back.
+    let log = session.event_log_path()?;
+    let bytes = std::fs::read(&log)?;
+    let kept = bytes[..bytes.len() - 1]
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .context("the log holds more than one record")?
+        + 1;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&log)?
+        .set_len(kept as u64)?;
+
+    // When the session saves again, then the save fails and adds nothing.
+    session.add_message(Role::User, text("third"));
+    assert!(session.save().is_err(), "a changed log must not be extended");
+    assert_eq!(std::fs::read(&log)?, bytes[..kept]);
     Ok(())
 }

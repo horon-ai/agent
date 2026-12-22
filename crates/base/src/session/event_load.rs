@@ -1,8 +1,8 @@
 //! Cold reconstruction releases the temporary full-history projection before returning.
 use super::Session;
 use super::event_actor::Writer;
-use super::event_store::{EventState, graph, selected, source_hash};
-use anyhow::{Context, Result};
+use super::event_store::{EventState, graph_from_scan, selected};
+use anyhow::{Context, Result, ensure};
 use horon_agent_session_store as store;
 
 impl Session {
@@ -28,18 +28,31 @@ impl Session {
         }
         let head = selected(&paths, &id)?;
         let cache = store::checkpoint::SessionCache::new(paths.clone(), store::ReadProbe::default());
+        // Another process that owns the session writes its caches a moment after
+        // each commit. What follows reads the originals, so it does not need them.
+        let mut owned_elsewhere = false;
         match cache.coverage(&id, head.as_ref()) {
             Ok(_) => {}
-            Err(error) if error.code == store::StoreErrorCode::Busy => {
-                let writer = Writer::open(paths.clone(), id.clone())?;
-                let selected = head.clone();
-                writer.call(move |writer| {
-                    Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)
-                })?;
-            }
+            Err(error) if error.code == store::StoreErrorCode::Busy => match Writer::registered(&paths, &id)? {
+                Some(writer) => {
+                    let selected = head.clone();
+                    writer.call(move |writer| {
+                        Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)
+                    })?;
+                }
+                None => owned_elsewhere = true,
+            },
             Err(error) => return Err(error.into()),
         }
-        let event_graph = graph(&paths, &id)?;
+        let report = store::full_scan(&paths, &id)?;
+        // An incomplete last line is the owner's next record; without an owner it
+        // is what a crash left.
+        ensure!(
+            owned_elsewhere || report.torn_tail.is_empty() || report.damage.is_some(),
+            "incomplete original tail requires writer recovery"
+        );
+        let scanned = report.complete_offset;
+        let event_graph = graph_from_scan(&paths, &id, report)?;
         let projection = event_graph.replay(head.as_ref())?;
         let mut tools = super::event_tools::ToolChain::default();
         for message in projection.messages() {
@@ -125,6 +138,7 @@ impl Session {
             );
         }
         let binding = session.restore_local_runtime(&paths, &id)?;
+        let log = super::event_store::read_log_to(&paths, &id, scanned)?;
         session.event_state = EventState {
             source_metadata: Some(projection.metadata().clone()),
             local_binding: Some(super::event_wire::LocalRuntime::capture(&session)),
@@ -133,7 +147,8 @@ impl Session {
             paths: Some(paths.clone()),
             bound_id: Some(id.as_str().to_owned()),
             head: Some(projection.head().clone()),
-            source_hash: source_hash(&paths, &id)?,
+            source_hash: log.as_ref().map(|log| log.digest.hex()),
+            log,
             active_start: projection.messages().len() - projection.active_messages().len(),
             auxiliary: serde_json::json!({"compaction": session.compaction}),
             tools,
@@ -168,7 +183,13 @@ impl Session {
         session.event_state.auxiliary_digest = Some(store::sha256_hex(
             store::canonical_json(&session.auxiliary_value())?.as_bytes(),
         ));
-        if let Err(error) = super::event_cache::publish(&session) {
+        // The owner writes this record itself, and one made here for a log that
+        // grew meanwhile would pass off the older head as the newest.
+        let as_read = match &session.event_state.log {
+            Some(log) => !owned_elsewhere && log.is_current(&paths, &id)?,
+            None => false,
+        };
+        if as_read && let Err(error) = super::event_cache::publish(&session) {
             crate::logging::warn(&format!("Session auxiliary cache not published: {error}"));
         }
         Ok(session)

@@ -261,6 +261,16 @@ hibernation의 몫은 도구 인덱스 + 다시 만들어진 projection이며, `
 `session_provider_cache_*`가 이미 0인 세션에서는 도구 인덱스 항목 수만 관찰된다. 두 값 모두 위 로그
 한 줄과 `server:memory`로 확인한다.
 
+## 턴이 끝난 뒤의 해제된 힙
+
+턴은 할당한 메모리를 대부분 해제하지만 할당자가 그 페이지를 붙들고 있으므로, 그대로 두면 서버의 상주 메모리는 최고치에 머문다. 턴이 끝나면
+서버는 힙 반환을 한 번 예약한다(`crates/app-core/src/server/heap_release.rs`). 150 ms 동안 실행 중인 턴이 없으면 블로킹 스레드에서 실행하고, 그
+사이에 끝난 세션을 모두 한 번에 처리한다. 쉬는 때가 없는 서버는 30초마다 반환한다.
+
+`release_retained_heap`은 `platform::process::release_free_heap`으로 시스템 할당자에 요청한다. glibc는 `malloc_trim`, macOS는
+`malloc_zone_pressure_relief`, Windows는 `HeapSetInformation(HeapOptimizeResources)`에 이어 `HeapCompact`를 부른다. musl에는 이런 호출이 없다.
+macOS에서는 페이지가 곧바로 시스템으로 돌아가 프로세스의 실사용 메모리(활성 상태 보기의 "메모리")가 줄지만, 상주 메모리는 다른 곳에서 그 페이지를 쓸 때까지 계속 센다. 그래서 macOS 벤치마크의 RSS 칸에는 반환이 보이지 않는다.
+
 ## 할당자 A/B: Linux 기본값은 glibc 유지
 
 2026-11-10 GitHub Actions의 `compare` 스위트로 측정했다(run 42748612662, Linux x86_64, CPU 4개, 칸당 표본 5개). `horon`은 `--features jemalloc`로, `horon-base`는 같은 커밋을 기본 glibc 할당자로 같은 잡에서 빌드했다(`packages/docs-site/ko/reference/performance/benchmark.mdx`의 "할당자 A/B").

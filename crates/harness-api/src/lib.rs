@@ -24,7 +24,8 @@ mod message_modes;
 #[doc(hidden)]
 pub use edit_stats::estimate_session_edit_stats;
 pub use edit_stats::{
-    SessionEditStats, enrich_sessions_from_edit_stats, enrich_sessions_from_local_edit_stats, record_session_edit,
+    SessionEditStats, enrich_sessions_from_edit_stats, enrich_sessions_from_local_edit_stats, has_session_edit_stats,
+    record_session_edit,
 };
 pub use handoff::*;
 pub mod replication;

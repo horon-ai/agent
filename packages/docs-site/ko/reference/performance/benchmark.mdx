@@ -28,8 +28,8 @@ OS마다 `.github/workflows/benchmark-os.yml`을 한 번씩 부르고, 그 안�
 
 | 작업 | 수 | 하는 일 |
 | --- | --- | --- |
-| `build` | OS마다 1개 | 고른 단위가 쓰는 바이너리를 모두 만들어 `bench-bin-<os>-<run_id>` 아티팩트(tar, 1일 보관)로 올린다. `horon-agent`, `loading` 단위의 `loading_probe`·`resume_stage_probe` 예제, `tui` 단위의 `horon-tui`와 `render_bench`·`scroll_bench` 예제가 들어간다. `packages` 단위에는 예제 패키지 실행 파일 `horon-package-example`이 들어간다. `baseline_ref`가 있고 `compare`·`packages`·`tools`를 고르면 그 커밋의 `horon-agent`를 `baseline/`에 넣고, `tui`를 고르면 후보의 `scroll_bench` 소스를 기준 리비전 렌더러로 빌드해 `baseline/examples/`에 넣는다. 그래서 두 리비전이 같은 측정 코드로 돈다. 두 빌드 모두 `release.yml`이 배포 바이너리를 만드는 값(`CARGO_PROFILE_RELEASE_OPT_LEVEL=3`, `CARGO_PROFILE_RELEASE_DEBUG=0`, `CARGO_INCREMENTAL=0`)으로 빌드한다. 저장소의 `[profile.release]`는 로컬 재빌드용(`opt-level = 1`, incremental)이고, 경쟁 도구는 각자 배포한 릴리스 빌드로 재기 때문이다. |
-| `measure` | OS × 측정 단위마다 1개 | 바이너리를 내려받아 측정 단위 하나만 잰다. 단위는 `compare`, `packages`, `startup`, `loading-cold`, `loading-warm`, `tools`, `reload`, `tui`다. 기준 빌드가 있으면 `compare`는 `horon-base` 줄로 같은 작업 안에서 번갈아 재고, `tools`는 두 번째 데몬으로 띄워 두 데몬의 CPU 구간을 사례마다 번갈아 잰다. |
+| `build` | OS마다 1개 | 고른 단위가 쓰는 바이너리를 모두 만들어 `bench-bin-<os>-<run_id>` 아티팩트(tar, 1일 보관)로 올린다. `horon-agent`, `loading` 단위의 `loading_probe`·`resume_stage_probe` 예제, `terminal`·`tui` 단위의 `horon-tui`, `tui` 단위의 `render_bench`·`scroll_bench` 예제가 들어간다. `packages` 단위에는 예제 패키지 실행 파일 `horon-package-example`이 들어간다. `baseline_ref`가 있고 `compare`·`packages`·`tools`를 고르면 그 커밋의 `horon-agent`를 `baseline/`에 넣고, `tui`를 고르면 후보의 `scroll_bench` 소스를 기준 리비전 렌더러로 빌드해 `baseline/examples/`에 넣는다. 그래서 두 리비전이 같은 측정 코드로 돈다. 두 빌드 모두 `release.yml`이 배포 바이너리를 만드는 값(`CARGO_PROFILE_RELEASE_OPT_LEVEL=3`, `CARGO_PROFILE_RELEASE_DEBUG=0`, `CARGO_INCREMENTAL=0`)으로 빌드한다. 저장소의 `[profile.release]`는 로컬 재빌드용(`opt-level = 1`, incremental)이고, 경쟁 도구는 각자 배포한 릴리스 빌드로 재기 때문이다. |
+| `measure` | OS × 측정 단위마다 1개 | 바이너리를 내려받아 측정 단위 하나만 잰다. 단위는 `compare`, `terminal`, `packages`, `startup`, `loading-cold`, `loading-warm`, `tools`, `reload`, `tui`다. 기준 빌드가 있으면 `compare`는 `horon-base` 줄로 같은 작업 안에서 번갈아 재고, `tools`는 두 번째 데몬으로 띄워 두 데몬의 CPU 구간을 사례마다 번갈아 잰다. |
 | `compile` | OS마다 1개 | 소스를 직접 다시 빌드하므로 다른 측정과 기계를 나누지 않게 따로 돈다. |
 | `merge` | OS마다 1개 | 단위별 결과 `bench-part-<os>-<unit>-<run_id>`를 모아 예전과 같은 `benchmark-<os>-<run_id>` 아티팩트로 합친다(`scripts/perf/bench_merge.py`). |
 
@@ -43,6 +43,7 @@ gh workflow run benchmark.yml --ref dev -f ref=<branch> -f os=windows   # 지정
 gh workflow run benchmark.yml --ref dev -f os=linux,macos -f suites=compare,tools
 gh workflow run benchmark.yml --ref dev -f competitors=claude_code,codex
 gh workflow run benchmark.yml --ref dev -f suites=compare -f competitors=omp,omo
+gh workflow run benchmark.yml --ref <branch> -f ref=<branch> -f suites=compare -f baseline_ref=dev         # 브랜치를 dev와 모든 경쟁 도구에 비교, 세 OS
 gh workflow run benchmark.yml --ref <branch> -f ref=<branch> -f os=linux -f suites=tools -f baseline_ref=dev   # 도구 호출당 데몬 CPU, 브랜치와 dev 비교
 gh workflow run benchmark.yml --ref dev -f os=all -f suites=install -f oneshot_runs=5                       # OS·아키텍처별 설치 시간(별도 선택)
 ```
@@ -50,13 +51,13 @@ gh workflow run benchmark.yml --ref dev -f os=all -f suites=install -f oneshot_r
 | 입력 | 기본값 | 뜻 |
 | --- | --- | --- |
 | `os` | `all` | `linux`, `macos`, `windows` 중 쉼표로 고른다. 고른 OS마다 위 작업이 뜬다. 설치 묶음은 `freebsd`도 받고 묶음마다 아키텍처 수만큼 작업을 띄운다. 일반 묶음은 이 자리에서 세 호스트 OS에서만 돈다. |
-| `suites` | `all` | `compare`, `packages`, `startup`, `loading`, `tools`, `reload`, `tui`, `compile`, `install` 중 쉼표로 고른다. `compare`는 `packages`도 함께 잰다. `all`은 일반 묶음 전부를 뜻하고 `install`은 넣지 않는다. 설치 묶음은 이름을 적어야만 도는 별도 선택이다 |
+| `suites` | `all` | `compare`, `terminal`, `packages`, `startup`, `loading`, `tools`, `reload`, `tui`, `compile`, `install` 중 쉼표로 고른다. `compare`는 `terminal`과 `packages`도 함께 잰다. 그래서 비교는 언제나 도구를 쓰는 두 방식을 모두 다루고, 패키지 비용도 함께 남는다. `all`은 일반 묶음 전부를 뜻하고 `install`은 넣지 않는다. 설치 묶음은 이름을 적어야만 도는 별도 선택이다 |
 | `competitors` | `jcode,claude_code,codex,opencode,pi,omp,omo` | horon과 비교할 도구. `omp`(oh-my-pi)와 `omo`(oh-my-openagent)가 들어 있다. 별도 고정이 없으면 회차 시작 때 `competitor_versions.py`가 각 npm 경쟁 도구의 최신 안정 `npm dist-tag latest`(프리릴리스 제외)를 한 번 해석하고 무결성·커밋 출처를 `competitor-provenance.json`에 남긴다. 설치에 실패했거나 실행 런타임이 없는 도구는 `skipped`로 남는다. |
 | `jcode_version` | 비어 있음 | 고정할 jcode 공개 태그(`vX.Y.Z`). 비우면 비교·설치 행렬 전에 `jcode_release.py resolve --per-platform`이 `/releases/latest`와 `/releases?per_page=30`을 조회해 요청한 각 OS마다 `SHA256SUMS`를 갖춘 최신 안정 `vX.Y.Z` 릴리스를 독립적으로 고른다(예: 업스트림 새 태그에 한 OS 자산이 빠져도 Linux는 `v1.1.2`, macOS·Windows는 `v1.0.3` 유지). 각 OS 작업은 배정받은 태그·푼 커밋·`latest` 선택을 `jcode-release.json`에 남긴다. 해석·고정 태그의 자산 누락·체크섬·`--version` 가운데 하나라도 실패하면 jcode를 건너뛰지 않고 실행을 실패로 끝낸다. |
 | `sessions` | `1 5 10` | 세션 메모리 비교의 동시 세션 수 |
 | `turns` | `3` | 세션마다 보내는 턴 수 |
 | `oneshot_runs` | `5` | one-shot·스킬·MCP 칸을 빌드마다 몇 번 잴지. `compare.md`의 Host 줄에 이 횟수가 적힌다. 중앙값의 최소 기준이 5이고, 가까운 두 빌드의 중앙값을 가려야 하면 20 정도로 올린다. 설치 묶음은 이 값을 표본 수로 써서 도구마다 콜드 설치와 웜 설치를 그만큼씩 잰다 |
-| `ref` | `main` | 일반 묶음에서 빌드·측정할 horon 대상 브랜치·태그·커밋(`v0.1.0-dev` 대신 태그 기반 semver 각인)이자 `install`의 후보 설치기 ref. 측정 스크립트와 워크플로는 실행을 요청한 ref에서 읽는다. |
+| `ref` | `main` | 일반 묶음에서 빌드·측정할 horon 대상 브랜치·태그·커밋(`v0.1.0-dev` 대신 태그 기반 semver 각인)이자 `install`의 후보 설치기 ref. 측정 스크립트와 워크플로는 실행을 요청한 ref에서 읽는다. 따라서 `--ref <branch>`만 주면 여전히 `main`을 잰다. 실행 제목에 무엇을 재는지 적힌다. |
 | `baseline_ref` | 빈 값 | 지정하면 그 커밋을 같은 작업 안에서 따로 빌드해 번갈아 잰다. `compare`에서는 `horon-base` 줄이 되고 `tools`에서는 두 번째 데몬이 된다. 설치 묶음은 같은 ref를 작업 안에 따로 체크아웃해 같은 릴리스 자산으로 설치 경로만 번갈아 잰다. 같은 러너의 전후 비교가 된다 |
 | `features` | 빈 값 | **후보** release 빌드에만 붙는 cargo feature(`--features <값>`). `horon-base` 빌드에는 붙지 않으므로 두 줄을 계속 비교할 수 있다. 비우면 빌드 명령이 이 입력이 없던 때와 바이트까지 같고, 아티팩트의 `features.txt`에는 빈 줄이 남는다. 값은 `^[a-z0-9_,-]*$`를 만족해야 한다. `build` 작업의 rust-cache 항목이 이 값으로 갈리므로 feature 빌드가 기본 아티팩트를 재사용하지 않는다 |
 
@@ -79,7 +80,8 @@ gh workflow run benchmark.yml --ref <branch> -f os=linux -f suites=compare \
 
 | 묶음 | 스크립트 | 재는 것 |
 | --- | --- | --- |
-| `compare` | `bench_compare.py`, `install_competitors.sh` | horon과 경쟁 도구(`jcode`, `claude_code`, `codex`, `opencode`, `pi`, `omp`, `omo`)의 `--version` 시간, 질문 1건 처리 시간과 최대 메모리(기록된 결과와 같은 도구 허용 목록으로 한 번, horon은 기본 core 도구 표면으로 `oneshot_core`를 한 번 더), 모델 요청마다의 바이트 수(`request_bytes`), 동시 세션 수에 따른 메모리, 설치 크기, 스킬 호출 시간, MCP 도구 호출 시간과 도구 왕복. Linux는 `fsync` 호출 수와 그 호출이 flush한 파일(`fsync_paths`)도 잰다. |
+| `compare` | `bench_compare.py`, `install_competitors.sh` | horon과 경쟁 도구(`jcode`, `claude_code`, `codex`, `opencode`, `pi`, `omp`, `omo`)의 `--version` 시간, 질문 1건 처리 시간과 최대 메모리(기록된 결과와 같은 도구 허용 목록으로 한 번, horon은 기본 core 도구 표면으로 `oneshot_core`를 한 번 더), 모델 요청마다의 바이트 수(`request_bytes`), 동시 세션 수에 따른 메모리, 설치 크기, 스킬 호출 시간, MCP 도구 호출 시간과 도구 왕복, 자주 쓰는 도구 네 가지의 속도, 저장된 대화 이어 가기. Linux는 `fsync` 호출 수와 그 호출이 flush한 파일(`fsync_paths`)도 잰다. 보고서는 순위표로 시작한다. 칸마다 가장 좋은 값을 굵게 적고 horon의 순위를 붙인다. |
+| `terminal` | `bench_terminal.py`, `install_competitors.sh` | 모든 도구의 대화형 클라이언트를 pty에서 잰다. 입력할 수 있을 때까지의 시간, 키를 누른 뒤 화면에 나올 때까지의 시간, 질문 1건의 답변 시간, 아무도 입력하지 않을 때의 CPU, 메모리([대화형 클라이언트](#대화형-클라이언트terminal) 참고) |
 | `packages` | `package_workloads.py` | 사용자가 설치한 패키지의 비용을 세 상황에서 잰다. 설치 안 함, 설치했으나 호출 안 함, 실제 `ext__hello__greet` 호출 왕복 한 번. 표본마다 모의 모델을 상대로 `horon run` 턴을 한 번 돌려 첫 모델 요청까지와 종료까지의 시간, 프로세스 트리 최대 RSS를 잰다. 설치 영역의 바이트와 파일 수, 설치된 패키지 바이너리와 에이전트 바이너리의 바이트는 빌드마다 한 번 기록한다. `compare`도 이 묶음을 함께 고른다. 전후 비교를 지시하는 그 실행이 이 값을 남겨야 하기 때문이다. |
 | `startup` | `bench_startup.py` | `--help`·`--version` 로드, `serve` 소켓 준비, `HORON_AGENT_STARTUP_PROFILE=1`로 한 번 더 돌린 실행의 `serve` 기동 단계 표, 하네스 브리지 단계별 준비 시간 |
 | `loading` | `bench_loading.py` | 고정 시드 픽스처의 세션 로딩, COLD와 WARM, 그리고 콜드 픽스처에서 `resume_stage_probe`가 재는 단계별 귀속 |
@@ -234,11 +236,35 @@ jcode 릴리스는 벤치마크 회차마다 한 번 해석한다. `scripts/perf
 | `live_heap_bytes` | 데몬 세션 측정에서 idle과 턴 직후에 잰, malloc 영역이 실제로 쥐고 있는 바이트(macOS `heap(1)`의 "All zones" 합계). RSS 기울기와 나란히 보면 세션당 증가가 살아 있는 데이터인지 할당자가 붙든 메모리인지 갈린다. 턴 직후 값은 RSS를 잰 뒤에 재고, 다른 OS는 `null` |
 | `post_turn_rss_anon_bytes`, `post_turn_rss_file_bytes` | 턴 직후 데몬 트리 RSS를 익명 메모리(힙·스택)와 파일 매핑(실행 파일·라이브러리)으로 나눈 값(Linux `/proc/<pid>/status`의 `RssAnon`, `RssFile`). 세션당 증가가 어느 쪽에서 오는지 본다. 다른 OS는 `null` |
 | `post_turn_allocator_live_bytes`, `post_purge_rss_bytes` | horon 데몬에서만 잰다. 앞은 할당자가 살아 있다고 보고하는 바이트(glibc `mallinfo2`), 뒤는 `allocator:purge`로 해제된 페이지를 돌려준 뒤의 트리 RSS다. RSS에서 반환 후 RSS를 빼면 할당자가 해제 뒤에도 쥐고 있던 몫이고, 반환 후 RSS에서 살아 있는 바이트를 빼면 둘 다 설명하지 못하는 몫(스택, 매핑, 단편화)이다. 반환이 프로세스를 바꾸므로 다른 표본을 모두 잰 뒤 마지막에 잰다. 반환 수단이 없는 OS(macOS, Windows의 시스템 할당자)는 `diagnostic_error`에 이유가 남는다 |
-| `log_tail`, `exit_local_time` | horon 실행 기록마다 남는, 이번 실행이 쓴 로그 줄(턴 완료 줄부터 최대 40줄)과 프로세스가 끝난 현지 시각. 마지막 모델 요청부터 종료까지의 시간이 어느 단계에 쓰이는지 OS마다 본다. 다른 도구는 빈 목록 |
+| `peak_rss_bytes` | 실행하는 동안 그 순간 살아 있는 프로세스들의 상주 메모리 최고 기록을 더한 값 중 가장 큰 값. 약 1ms마다 읽는다(`bench_peak.py`). Linux는 `VmHWM`, Windows는 `PeakWorkingSetSize`, macOS는 프로세스별로 관측한 가장 큰 상주 크기다. 자식 프로세스는 두 번째로 관측될 때부터 센다. `fork`와 `exec` 사이에는 부모의 페이지를 자기 것으로 보고하기 때문이다. 규칙은 모든 도구에 같다. 2026년 12월 22일 이전 실행은 현재 상주 크기를 30ms마다 표본으로 읽어, 그만큼 짧은 실행의 최고점을 놓칠 수 있었다 |
+| `oneshot_unsaved` | 모든 도구에 세션을 남기지 말라고 지정한 one-shot 질문. horon, pi, omp, omo는 `--no-session`, Codex는 `--ephemeral`, Claude Code는 `--no-session-persistence`를 쓴다. pi, omp, omo는 `oneshot_ms`에서도 이미 이렇게 실행되므로, flush 횟수를 같은 조건으로 비교하는 곳은 이 행이다. 그런 스위치를 문서로 밝히지 않은 도구는 `skipped`를 남긴다. JSON `oneshot_unsaved.{ms,peak_rss_bytes,fsync_calls,status,runs}` |
+| `tool_rounds` | 자주 쓰는 도구 네 가지의 속도. 셸 명령, 파일 읽기, 파일 쓰기, 파일 300개 검색이다. 모의 모델이 한 대화에서 차례로 여섯 바퀴를 부르고, 도구마다 대화를 세 번 돌리며, 인자는 매번 다르다. 호출 하나의 시간은 모델의 도구 호출이 끝난 순간부터 다음 요청이 도착할 때까지다. 그래서 호출 전달, 도구 실행, 결과 저장, 다음 요청 만들기가 모두 들어가고, 에이전트 안에 따로 심는 것이 없다. 호출은 에이전트 자신의 도구로 가고 에이전트가 보낸 스키마로 채운다(`mock_tool_rounds.py`). 그런 도구가 없는 에이전트는 셸로 일을 하고 칸에 `(shell)`이 붙는다. 첫 바퀴는 준비 운동이라 뺀다. 결과나 쓴 파일이 일이 됐음을 증명할 때만 세고, 한 번이라도 실패한 도구는 시간이 없다. JSON `tool_rounds.operations.<shell\|read\|write\|search>.{ms,summary,via,tool,failure}` |
+| `resume` | 새 프로세스가 도구 호출 24번이 저장된 그 대화를, 모델이 바로 답하는 질문 하나로 이어 간다. 시작부터 종료까지의 시간, 첫 모델 요청까지의 시간, 최대 메모리를 잰다. 요청에 이전 대화가 실려 있지 않으면 칸에 시간이 없다. JSON `resume.{ms,first_request_ms,peak_rss_bytes,failure,runs}` |
+| `thread_count`, `fd_count` | 마지막 턴 뒤 세션 프로세스의 스레드와 열린 파일(Windows는 핸들) 수. 모든 도구를 운영체제에서 같은 방법으로 센다(`bench_counters.py`). Linux는 `/proc`, macOS는 `proc_pidinfo`, Windows는 Toolhelp 스냅샷과 `GetProcessHandleCount`를 쓴다 |
+| `log_tail`, `start_local_time`, `exit_local_time` | horon 실행 기록마다 남는, 이번 실행이 쓴 로그 줄(턴 완료 줄부터 최대 40줄)과 프로세스가 시작하고 끝난 현지 시각. 마지막 모델 요청부터 종료까지의 시간이 어느 단계에 쓰이는지 OS마다 본다. 다른 도구는 빈 목록 |
+| `log` | horon 셀마다 마지막 실행이 쓴 모든 로그 줄(최대 400줄)과 프로세스의 현지 시각. `start_local_time`과 `exit_local_time` 사이에서 한 실행을 단계로 나눠 본다. 모든 OS에서 남는다 |
 
 배수는 horon을 1.0×로 둔다. 도구마다 가짜 모델에 붙는 방법이 다르다. horon과 jcode는 임시 HOME의 `[providers.mock]`과 데몬 하나의 debug 소켓 세션, Claude Code는 `ANTHROPIC_BASE_URL`과 상주 `stream-json` 프로세스, Codex는 `model_providers`와 `app-server`, OpenCode는 `opencode.json`의 `baseURL`과 `serve`, pi와 omp와 omo는 임시 HOME 아래 `models.json`(`providers.mock`, `openai-completions`)을 쓰고 세션은 `--mode rpc`로 맡긴다.
 
 세션 구현이 도구마다 다르므로(데몬 안의 세션과 세션마다 뜨는 프로세스) 절대값보다 세션당 증가분을 비교한다. 살아 있는 프로세스 수는 그 행이 실제로 쓰는 모델을 말해 준다. 데몬이나 공유 서버는 세션 수와 무관하게 프로세스 하나를 유지하고(세션당 `0.00`), 세션마다 프로세스가 뜨는 도구는 세션당 하나씩 는다(`1.00`). `strace`는 시스템 호출마다 도구를 멈추므로 씌운 실행의 시간은 호출 수에 비례해 늘어난다. 그래서 `oneshot_ms`는 `strace` 없이 잰 실행에서만 내고, `strace`를 씌운 실행은 `fsync_calls`를 세고 `fsync_paths`를 얻는 데만 쓴다.
+
+### 대화형 클라이언트(`terminal`)
+
+`bench_terminal.py`는 모든 도구의 클라이언트를 120×40 pty에서 다섯 번씩, 서로 번갈아 띄운다. 특정 도구의 문구는 읽지 않는다. 어떤 도구도 스스로 출력하지 않는 글자를 입력하고 그 글자가 나오는지 본다.
+
+| 지표 | 뜻 |
+| --- | --- |
+| `ready_ms` | 명령을 시작한 뒤 입력한 글자가 화면에 나올 때까지. 클라이언트가 키보드를 넘겨받는 즉시 글자를 보낸다 |
+| `first_paint_ms` | 명령을 시작한 뒤 아무 글자나 그릴 때까지. 입력하려는 사람에게 로고는 쓸모가 없으므로 순위에는 넣지 않는다 |
+| `key_ms`, `key_p95_ms` | 키를 누른 뒤 그 글자가 화면에 나올 때까지. 실행마다 키 20개 |
+| `turn_ms` | Enter를 누른 뒤 답이 화면에 나올 때까지. 그사이 `ls` 도구 호출이 한 번 있다 |
+| `idle_cpu` | 아무도 입력하지 않는 5초 동안 쓴 CPU 하나의 비율 |
+| `idle_rss_bytes`, `post_turn_rss_bytes` | 명령이 띄운 모든 것의 메모리. 떨어져 나간 서버도 포함하고, 턴 전과 뒤에 잰다 |
+
+- 터미널은 클라이언트가 묻는 것(커서 위치, 색, 장치 속성)에 흔한 터미널처럼 답한다. 답이 없으면 클라이언트가 자기 제한 시간까지 기다린다.
+- 모든 도구는 다시 찾은 사용자의 상태로 시작한다. 환영 안내는 끝났고 폴더는 신뢰된 상태다. 나머지는 기본값이고, horon은 맨 명령으로 띄운다.
+- 끝까지 가지 못한 실행은 중앙값에서 빼고, 보고서가 그 화면의 끝부분을 옮겨 적는다.
+- Windows에는 pty가 없으므로 그 사실을 기록하고 거기서는 재지 않는다.
 
 ### omp와 omo
 
@@ -259,7 +285,7 @@ jcode 릴리스는 벤치마크 회차마다 한 번 해석한다. `scripts/perf
 
 ### 스킬 호출과 MCP 도구 호출
 
-`compare` 묶음은 `--scenarios`로 시나리오를 고른다. 기본값은 `oneshot,oneshot_core,sessions,skill,mcp`이고, 부분집합을 주면 빠진 시나리오는 실제로 돌지 않으며 보고서에도 표가 나오지 않는다. 모르는 이름은 실행을 바로 실패시킨다.
+`compare` 묶음은 `--scenarios`로 시나리오를 고른다. 기본값은 `oneshot,oneshot_core,oneshot_unsaved,sessions,skill,mcp`이고, 부분집합을 주면 빠진 시나리오는 실제로 돌지 않으며 보고서에도 표가 나오지 않는다. 모르는 이름은 실행을 바로 실패시킨다.
 
 - `oneshot_core`: one-shot 질문에서 `--tools` 허용 목록을 뺀 것이라 턴이 기본 `core` 도구 프로필로 돈다. 바이너리에 새 기능이 필요 없으므로 `--bin horon-base=<path>`로 준 기준선 빌드도 같은 방법으로 재고, 그 쌍의 `request_bytes`에서 프롬프트나 도구 설명 변경이 옮긴 바이트가 보인다.
 - `skill`: 프롬프트가 `[bench:skill]`로 시작한다. 가짜 모델은 그 마커를 보고 스킬 전용 도구(`Skill`, `skill`, `skills.read`, `manage_skill`, `skill_manage`)가 있으면 그것을 부르고, 없으면 설명에 `skill://`가 있는 읽기 도구에 `skill://bench-skill`을 넘기고, 그것도 없으면 읽기 도구나 셸 도구로 프롬프트가 준 `SKILL.md` 절대 경로를 연다. 어느 경로였는지는 요청 기록의 `via`와 보고서의 `Via` 열에 남는다.

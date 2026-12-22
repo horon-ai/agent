@@ -8,48 +8,60 @@
 //! only flag the client pushes: it changes nothing about unmodified keys, and
 //! it asks for no release events.
 //!
-//! The terminal is asked first whether it speaks the protocol, and only then
-//! is the flag pushed. A terminal that does not answer keeps its default reports,
-//! where `alt+enter` and `ctrl+j` remain the newline keys. Like bracketed
-//! paste, the pushed flag outlives the process, so it is popped on the normal
-//! exit, on the error path, from the panic hook and from the signal path.
+//! The flag is pushed without asking first whether the terminal speaks the
+//! protocol. The question has to be read back from the keyboard, so a terminal
+//! that never answers held the first frame for two seconds, and one behind a
+//! slow link held it for a round trip. A terminal that does not know the
+//! sequence ignores it, as it ignores any private control sequence, and keeps
+//! its default reports, where `alt+enter` and `ctrl+j` remain the newline keys.
+//! The terminals known to print such a sequence instead are never sent it (see
+//! [`accepts`]). Like bracketed paste, the pushed flag outlives the process, so
+//! it is popped on the normal exit, on the error path, from the panic hook and
+//! from the signal path.
 
 use std::io::Write;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::event::{KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
 use crossterm::execute;
 
-/// The terminal's answer to the support query, asked once per process on the
-/// first [`enable`]: the terminal does not change under the client, and asking
-/// again after the external editor returns would cost another round trip. A
-/// terminal that cannot answer is treated as one that does not speak the
-/// protocol, which leaves it in the mode it was in.
-static SUPPORTED: LazyLock<bool> =
-    LazyLock::new(|| crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false));
+/// Whether a terminal of this `TERM` may be sent the request.
+///
+/// A dumb terminal shows control sequences as text, and the Linux console of
+/// older kernels ends `CSI >` at the `>` and prints the rest. Neither can report
+/// a modified Enter, so leaving them alone costs nothing. A terminal without a
+/// name is treated the same way.
+fn accepts(term: Option<&std::ffi::OsStr>) -> bool {
+    term.is_some_and(|term| !term.is_empty() && term != "dumb" && term != "linux")
+}
 
 /// Whether the client pushed a flag set the terminal still holds.
 static PUSHED: AtomicBool = AtomicBool::new(false);
 
-/// Ask a terminal that speaks the kitty keyboard protocol to report modified
-/// keys unambiguously.
+/// Ask the terminal to report modified keys unambiguously.
 ///
-/// Runs on the loop's own thread in raw mode while nothing else reads the
-/// input, because the first call's support query reads the terminal's answer
-/// from that same input.
+/// Writes the request and returns: nothing is read back, so the first frame
+/// never waits for the terminal.
 pub fn enable() -> std::io::Result<()> {
-    if PUSHED.load(Ordering::Acquire) || !*SUPPORTED {
+    if PUSHED.load(Ordering::Acquire) || !accepts(std::env::var_os("TERM").as_deref()) {
         return Ok(());
     }
     let mut output = std::io::stdout();
-    execute!(
+    match execute!(
         output,
         PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
     )
-    .and_then(|()| output.flush())?;
-    PUSHED.store(true, Ordering::Release);
-    Ok(())
+    .and_then(|()| output.flush())
+    {
+        Ok(()) => {
+            PUSHED.store(true, Ordering::Release);
+            Ok(())
+        }
+        // The Windows console API has no such mode. That is a terminal without
+        // the protocol, not a failure to report.
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Pop the flag set [`enable`] pushed, and say whether the terminal took the
