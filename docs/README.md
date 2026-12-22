@@ -40,5 +40,6 @@ The developer reference (internal design, CI, benchmarks, crate layout) lives on
 | [editors.md](editors.md) | Using Horon from an editor over ACP |
 | [rpc.md](rpc.md) | Driving Horon from a host program over stdio JSONL |
 | [harness-api.md](harness-api.md) | Connect SDKs to `api-bridge`, authenticate TCP clients, change one session’s settings |
+| [github-action.md](github-action.md) | Running Horon as a step of a GitHub Actions workflow |
 | [hosting.md](hosting.md) | Running one Horon per customer in a container |
 | [troubleshooting.md](troubleshooting.md) | An error message or a stuck session |
