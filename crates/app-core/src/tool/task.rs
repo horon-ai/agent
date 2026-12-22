@@ -87,6 +87,7 @@ const CHILD_TOOLS: &[&str] = &[
     "apply_patch",
     "ast_edit",
     "bash",
+    "debug",
     "undo",
     "redo",
     "context_notes",

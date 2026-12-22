@@ -22,6 +22,7 @@ const KEEP: &[&str] = &[
     "codemode",
     "context_notes",
     "conversation_search",
+    "debug",
     "edit",
     "eval",
     "generate_image",

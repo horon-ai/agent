@@ -27,6 +27,7 @@ pub(crate) mod own_swarm_summary;
 pub(crate) use consult::{mark_session_consult_policy, session_is_consult};
 mod context_notes;
 mod conversation_search;
+pub(crate) mod debug;
 pub mod diagnostics_list;
 mod edit;
 mod edit_form;
@@ -150,6 +151,7 @@ pub(crate) fn forget_session_caches(session_id: &str) {
     ask_bridge::forget_session(session_id);
     read_state::forget_session(session_id);
     checkpoint::forget_session(session_id);
+    debug::forget_session(session_id);
     eval::forget_session(session_id);
     hashline_edit::forget_session(session_id);
     toolbox::forget_session(session_id);
@@ -903,8 +905,7 @@ impl Registry {
             "conversation_search",
             conversation_search::ConversationSearchTool::new(compaction),
         );
-        // Codemode is opt-in (`[tools] codemode = true`). When off, the tool
-        // is never registered, so it costs nothing and never reaches a model.
+        // Each of these has a switch in `[tools]`, and a tool that is off is never built.
         if codemode::enabled() {
             Self::insert_tool(
                 &mut tools_map,
@@ -928,19 +929,18 @@ impl Registry {
             Self::insert_tool(&mut tools_map, "ast_grep", ast_tools::AstGrepTool::new());
             Self::insert_tool(&mut tools_map, "ast_edit", ast_tools::AstEditTool::new());
         }
-        // `lsp` is opt-in (`[tools] lsp = true`): it starts a language server
-        // process, so it stays out of every default profile until asked for.
         if lsp::enabled() {
             Self::insert_tool(&mut tools_map, "lsp", lsp::LspTool::new());
         }
-        // The checkpoint pair is opt-in (`[tools] checkpoint = true`) and useless apart.
+        if debug::enabled() {
+            Self::insert_tool(&mut tools_map, "debug", debug::DebugTool);
+        }
+        // One half of the checkpoint pair is useless without the other.
         if checkpoint::enabled() {
             Self::insert_tool(&mut tools_map, "checkpoint", checkpoint::CheckpointTool::new());
             Self::insert_tool(&mut tools_map, "rewind", checkpoint::RewindTool::new());
         }
-        // Context notes are opt-in (`[tools] context_notes = true`): the notes
-        // are injected into every request, so the switch also gates the prompt
-        // section, not just this tool.
+        // Every request carries the notes, so this switch gates their prompt section too.
         if context_notes::enabled() {
             Self::insert_tool(&mut tools_map, "context_notes", context_notes::ContextNotesTool::new());
             // The rollover keeps the notes and the latest user message, so it
