@@ -197,6 +197,10 @@ pub(super) fn publish(session: &Session) -> Result<()> {
     write_beside(session, move || event_store::publish_local_derived(&file, &encoded))
 }
 
+/// The session as its record and checkpoint hold it.
+///
+/// `None` when they do not describe the log as it is now, or when another
+/// process owns the session and has not written them yet.
 pub(super) fn restore(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<Session>> {
     restore_inner(paths, id, true)
 }
@@ -243,7 +247,9 @@ fn restore_inner(
         let recent = match cache.recent(id, selected) {
             Ok(recent) => recent,
             Err(error) if error.code == store::StoreErrorCode::Busy => {
-                let writer = Writer::open(paths.clone(), id.clone())?;
+                let Some(writer) = Writer::registered(paths, id)? else {
+                    return Ok(None);
+                };
                 let selected = selected.cloned();
                 writer.call(move |writer| Ok(writer.refresh_cache(selected.as_ref(), store::ReadProbe::default())?))?
             }
@@ -261,7 +267,9 @@ fn restore_inner(
         let stub = match cache.stub_context(id, selected) {
             Ok(stub) => stub,
             Err(error) if error.code == store::StoreErrorCode::Busy => {
-                let writer = Writer::open(paths.clone(), id.clone())?;
+                let Some(writer) = Writer::registered(paths, id)? else {
+                    return Ok(None);
+                };
                 let selected = selected.cloned();
                 writer.call(move |writer| {
                     Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)
