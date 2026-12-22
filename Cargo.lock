@@ -2192,6 +2192,7 @@ dependencies = [
  "horon-agent-platform-linux",
  "horon-agent-platform-macos",
  "horon-agent-platform-windows",
+ "libc",
  "rcgen",
  "reqwest",
  "rustls",

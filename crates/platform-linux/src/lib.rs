@@ -356,7 +356,7 @@ impl PlatformAdapter for Adapter {
         allocator::configure(use_system_allocator);
     }
 
-    fn release_free_heap() -> Option<bool> {
+    fn release_free_heap() -> bool {
         allocator::release()
     }
 
