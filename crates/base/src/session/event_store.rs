@@ -224,7 +224,7 @@ pub(super) fn read_log(paths: &store::SessionPaths, id: &store::SessionId) -> Re
 /// The view matches the file only while the file holds nothing else, so a
 /// session read this way cannot be saved over records it never saw.
 pub(super) fn read_log_to(paths: &store::SessionPaths, id: &store::SessionId, end: u64) -> Result<Option<LogView>> {
-    let before = super::event_cache::log_identity(paths, id)?;
+    let before = store::LogIdentity::read(paths, id)?;
     let log = match std::fs::File::open(paths.events_log(id)?) {
         Ok(log) => log,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -234,37 +234,30 @@ pub(super) fn read_log_to(paths: &store::SessionPaths, id: &store::SessionId, en
     horon_agent_perf_counters::record_hash_bytes_read(digest.bytes());
     horon_agent_perf_counters::record_store_bytes_read(digest.bytes());
     horon_agent_perf_counters::record_full_source_hash(digest.bytes());
-    let stamp = match (before, super::event_cache::log_identity(paths, id)?) {
-        (Some(before), Some(after)) if before == after && after.1 == digest.bytes() => after.0,
+    let stamp = match (before, store::LogIdentity::read(paths, id)?) {
+        (Some(before), Some(after)) if before == after && after.length == digest.bytes() => after.stamp,
         _ => String::new(),
     };
     Ok(Some(LogView { digest, stamp }))
 }
 
 impl LogView {
-    /// The view of a log this process just extended to exactly `digest`.
+    /// The view of a log this process just extended to exactly `digest`, which
+    /// its writer left as `file`.
     ///
-    /// `None` when the file cannot be inspected or is not as long as the digest
+    /// `None` when the writer cannot say or the file is not as long as the digest
     /// says, which means someone else touched it: the facade then reads the file
     /// instead of trusting its own arithmetic.
-    pub(super) fn of_digested(
-        digest: store::RunningDigest,
-        paths: &store::SessionPaths,
-        id: &store::SessionId,
-    ) -> Option<Self> {
-        match super::event_cache::log_identity(paths, id) {
-            Ok(Some((stamp, length))) if length == digest.bytes() => Some(Self { digest, stamp }),
-            Ok(_) => None,
-            Err(error) => {
-                crate::logging::warn(&format!("Session log could not be inspected after its commit: {error}"));
-                None
-            }
-        }
+    pub(super) fn of_digested(digest: store::RunningDigest, file: store::LogIdentity) -> Option<Self> {
+        (file.length == digest.bytes()).then_some(Self {
+            digest,
+            stamp: file.stamp,
+        })
     }
 
     /// Whether the log is still the file this view digested.
     pub(super) fn is_current(&self, paths: &store::SessionPaths, id: &store::SessionId) -> Result<bool> {
-        Ok(!self.stamp.is_empty() && super::event_cache::log_stamp(paths, id)?.as_ref() == Some(&self.stamp))
+        Ok(!self.stamp.is_empty() && store::LogIdentity::read(paths, id)?.is_some_and(|log| log.stamp == self.stamp))
     }
 }
 
@@ -438,6 +431,14 @@ impl Session {
             self.event_state.log = read_log(paths, id)?;
         }
         Ok(self.event_state.log.as_ref().map(|log| log.digest.hex()))
+    }
+
+    /// The length of the log [`Self::current_source`] just looked at.
+    pub(super) fn current_length(&self) -> Result<usize> {
+        Ok(match &self.event_state.log {
+            Some(log) => usize::try_from(log.digest.bytes())?,
+            None => 0,
+        })
     }
 
     /// Keep this session in memory only: every save becomes a no-op.

@@ -286,11 +286,7 @@ impl Session {
                 }
             }
         }
-        self.event_state.pending_base_len = if paths.events_log(&id)?.exists() {
-            usize::try_from(std::fs::metadata(paths.events_log(&id)?)?.len())?
-        } else {
-            0
-        };
+        self.event_state.pending_base_len = self.current_length()?;
         self.event_state.pending = prepared;
         self.flush_events(&paths, &id, pace)?;
         self.event_state.paths = Some(paths.clone());

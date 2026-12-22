@@ -128,14 +128,15 @@ impl Session {
                 Ok(())
             }
         };
-        let digest = if ahead {
+        let committed = if ahead {
             writer.commit_ahead(append, Box::new(confirm), SHARED_CONFIRMATION)?
         } else {
             writer.commit(append, Box::new(confirm))?
         };
-        // Stamped after the batch closed the log, so the times are final. This
-        // session is the only one that appends, and it waited for the answer.
-        let log = digest.and_then(|digest| event_store::LogView::of_digested(digest, paths, id));
+        let log = committed
+            .value
+            .zip(committed.log)
+            .and_then(|(digest, file)| event_store::LogView::of_digested(digest, file));
         self.event_state.unconfirmed = ahead;
         // The originals are in the log and the head is selected. The checkpoint and
         // the shared catalog are written once, when no commit is waiting, and
@@ -160,8 +161,12 @@ impl Session {
             ));
         }
         self.event_state.head = self.event_state.pending.last().map(|e| e.envelope().event_id.clone());
+        let known = log.as_ref().map(|log| log.digest.hex());
         self.event_state.log = log;
-        self.event_state.source_hash = self.current_source(paths, id)?;
+        self.event_state.source_hash = match known {
+            Some(hash) => Some(hash),
+            None => self.current_source(paths, id)?,
+        };
         self.event_state.pending.clear();
         Ok(())
     }

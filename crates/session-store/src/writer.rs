@@ -209,14 +209,11 @@ impl BlockingWriter {
     pub(crate) fn dirty(&mut self) -> Result<(), StoreError> {
         let directory = self.paths.root().join(".catalog.dirty");
         let path = directory.join(self.id.as_str());
-        // One unchanged marker covers every original in this
-        // batch. Recheck its identity and safety: publication may have removed it
-        // or a path change may have replaced it since the previous append. This
-        // check runs before the marker directory is touched, so a batch pays the
-        // directory work once instead of once per append.
-        if self.state.batch
-            && let Some(durable) = &self.state.batch_dirty
-            && crate::cache_io::Stamp::holds(Some(durable), &path)?
+        // An unchanged marker covers every original until publication removes it.
+        // One look tells whether it is still there and still the same file, and
+        // comes before any work on its directory.
+        if let Some(marker) = &self.state.marker
+            && crate::cache_io::Stamp::holds(Some(marker), &path)?
         {
             return Ok(());
         }
@@ -231,9 +228,7 @@ impl BlockingWriter {
         // entry costs one rebuild, never a stale cache. See
         // packages/docs-site/reference/protocol/session-store.mdx.
         self.disk.hit(IoPoint::DirtyCreated)?;
-        if self.state.batch {
-            self.state.batch_dirty = Some(crate::cache_io::Stamp::of(&marker.metadata()?));
-        }
+        self.state.marker = Some(crate::cache_io::Stamp::of(&marker.metadata()?));
         Ok(())
     }
 
@@ -372,10 +367,18 @@ impl BlockingWriter {
                 }
             }
         }
-        let log_path = self.paths.events_log(&self.id)?;
-        let (mut file, created) = match self.state.batch_log.take() {
-            Some(file) => (file, false),
-            None => log_file(&log_path)?,
+        let (mut file, created, log_path) = match self.state.batch_log.take() {
+            // Its directory was checked when this batch opened it.
+            Some(file) => (
+                file,
+                false,
+                self.paths.root().join(self.id.as_str()).join("events.jsonl"),
+            ),
+            None => {
+                let path = self.paths.events_log(&self.id)?;
+                let (file, created) = log_file(&path)?;
+                (file, created, path)
+            }
         };
         if created {
             self.state.log_file_durable = false;
