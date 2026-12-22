@@ -114,8 +114,7 @@ async fn requests(streaming: bool) -> Vec<String> {
     } else {
         agent.run_turn(false).await.expect("the turn");
     }
-    let requests = provider.0.lock().expect("requests").clone();
-    requests
+    provider.0.lock().expect("requests").clone()
 }
 
 #[tokio::test]
