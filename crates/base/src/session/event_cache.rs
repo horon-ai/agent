@@ -5,6 +5,7 @@ use horon_agent_session_store as store;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The largest canonical record the facade keeps. A larger record is rebuilt from the event
 /// log instead, so the auxiliary original is never truncated to fit a cache.
@@ -293,7 +294,7 @@ fn restore_inner(
         session.restore_event_compaction(payload, (record.active_start, record.active_start + active_count));
     }
     session.event_state = event_store::EventState {
-        source_metadata: Some(source_metadata),
+        source_metadata: Some(Arc::new(source_metadata)),
         paths: Some(paths.clone()),
         bound_id: Some(id.as_str().into()),
         head: Some(record.head),
@@ -309,10 +310,11 @@ fn restore_inner(
     };
     session.event_state.identity = Some(session.route_identity());
     let binding = session.restore_local_runtime(paths, id)?;
-    session.event_state.confirmed_binding = binding.journal().cloned();
+    session.event_state.confirmed_binding = binding.journal().cloned().map(Box::new);
     session.event_state.local_binding = Some(super::event_wire::LocalRuntime::capture(&session));
     session.refresh_agent_model_overrides()?;
-    session.event_state.metadata = Some(session.event_metadata()?);
+    let metadata = session.event_metadata()?;
+    session.event_state.set_metadata(metadata);
     session.reset_persist_state(true);
     session.reset_provider_messages_cache();
     session.mark_memory_profile_dirty();
