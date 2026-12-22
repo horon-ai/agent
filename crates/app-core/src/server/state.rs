@@ -1,3 +1,4 @@
+use super::attached_clients::{mark_client_attached, mark_client_detached};
 use crate::bus::FileOp;
 use crate::plan::VersionedPlan;
 use crate::protocol::ServerEvent;
@@ -79,15 +80,6 @@ pub(super) fn remove_background_tool_signal(session_id: &str) {
 /// are short and never await.
 static SESSION_EVENT_SINKS: LazyLock<StdRwLock<HashMap<String, mpsc::UnboundedSender<ServerEvent>>>> =
     LazyLock::new(|| StdRwLock::new(HashMap::new()));
-
-/// Sessions with at least one live client attachment, mapped to the
-/// connection ids attached to them.
-///
-/// A per-session set rather than a bare set of session ids: detaching one of two
-/// windows must not report the session as clientless while the other is still
-/// attached.
-static ATTACHED_CLIENTS: LazyLock<StdMutex<HashMap<String, HashSet<String>>>> =
-    LazyLock::new(|| StdMutex::new(HashMap::new()));
 
 /// What happened to an event handed to a session sink.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -478,48 +470,10 @@ fn deliver_session_event(session_id: &str, event: ServerEvent) -> EmitOutcome {
     EmitOutcome::Closed
 }
 
-/// Whether a live client is attached to `session_id` right now.
-///
-/// `false` is exactly what permits an unattended switch, so it must not be read
-/// as "no client will ever connect": one may attach later and then needs the
-/// event emitted meanwhile.
-pub(crate) fn session_has_attached_client(session_id: &str) -> bool {
-    match ATTACHED_CLIENTS.lock() {
-        Ok(map) => map.get(session_id).is_some_and(|connections| !connections.is_empty()),
-        Err(poisoned) => poisoned
-            .into_inner()
-            .get(session_id)
-            .is_some_and(|connections| !connections.is_empty()),
-    }
-}
-
 pub(super) fn session_event_sink(session_id: &str) -> Option<mpsc::UnboundedSender<ServerEvent>> {
     match SESSION_EVENT_SINKS.read() {
         Ok(sinks) => sinks.get(session_id).cloned(),
         Err(poisoned) => poisoned.into_inner().get(session_id).cloned(),
-    }
-}
-
-fn mark_client_attached(session_id: &str, connection_id: &str) {
-    let mut map = match ATTACHED_CLIENTS.lock() {
-        Ok(map) => map,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    map.entry(session_id.to_string())
-        .or_default()
-        .insert(connection_id.to_string());
-}
-
-fn mark_client_detached(session_id: &str, connection_id: &str) {
-    let mut map = match ATTACHED_CLIENTS.lock() {
-        Ok(map) => map,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    if let Some(connections) = map.get_mut(session_id) {
-        connections.remove(connection_id);
-        if connections.is_empty() {
-            map.remove(session_id);
-        }
     }
 }
 
