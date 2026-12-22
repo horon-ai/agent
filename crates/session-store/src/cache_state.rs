@@ -2,6 +2,7 @@
 use crate::cache_io::Stamp;
 use crate::index::Index;
 use crate::*;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(crate) struct WriterState {
@@ -73,7 +74,7 @@ impl BlockingWriter {
         selected: Option<&EventId>,
         probe: ReadProbe,
     ) -> Result<crate::checkpoint::RecentContext, StoreError> {
-        let (context, _catalog) = self.repair_cache(selected, probe.clone())?;
+        let (context, _catalog) = self.repair_cache(selected, probe.clone(), None)?;
         context.materialize((&self.paths, &probe), Some(&self.state.index))
     }
 
@@ -86,7 +87,7 @@ impl BlockingWriter {
         selected: Option<&EventId>,
         probe: ReadProbe,
     ) -> Result<crate::checkpoint::StubContext, StoreError> {
-        let (context, _catalog) = self.repair_cache(selected, probe.clone())?;
+        let (context, _catalog) = self.repair_cache(selected, probe.clone(), None)?;
         context.materialize_stub((&self.paths, &probe))
     }
 
@@ -234,7 +235,7 @@ impl BlockingWriter {
         let published = match self.context_is_current(selected) {
             Ok(true) => self.dirty().and_then(|()| self.publish_context(selected)),
             Ok(false) => self
-                .repair_cache(selected, self.state.probe.clone())
+                .repair_cache(selected, self.state.probe.clone(), None)
                 .map(|(_context, catalog)| catalog),
             Err(error) => Err(error),
         };
@@ -254,14 +255,18 @@ impl BlockingWriter {
         }
     }
 
+    /// Rebuild and publish the derived files, from the log this writer `scanned`
+    /// when it opened if that is still the log.
     pub(crate) fn repair_cache(
         &mut self,
         selected: Option<&EventId>,
         probe: ReadProbe,
+        scanned: Option<Arc<ScanReport>>,
     ) -> Result<(crate::context_cache::CachedContext, crate::catalog::RowWrite), StoreError> {
         self.dirty()?;
         let cache = crate::checkpoint::SessionCache::new(self.paths.clone(), probe);
-        let rebuilt = cache.rebuild((&self.id, selected), &mut self.disk)?;
+        let scanned = self.state.source.clone().zip(scanned);
+        let rebuilt = cache.rebuild((&self.id, selected), scanned, &mut self.disk)?;
         self.state.index = rebuilt.index;
         self.state.tools = rebuilt.tools;
         self.state.context = Some(rebuilt.context.clone());
@@ -385,7 +390,7 @@ impl BlockingWriter {
             return self.publish_context(None);
         }
         let cache = crate::checkpoint::SessionCache::new(self.paths.clone(), self.state.probe.clone());
-        let rebuilt = cache.rebuild((&self.id, None), &mut self.disk)?;
+        let rebuilt = cache.rebuild((&self.id, None), None, &mut self.disk)?;
         self.state.context = Some(rebuilt.context);
         self.state.context_selected = false;
         self.state.index = rebuilt.index;

@@ -182,6 +182,7 @@ The model that produces a structured summary can be changed with `summary_model`
 - A commit is answered before its derived files are written. They follow on the session's writer thread once no commit has arrived for 50 ms, so a turn never waits for them and a burst of commits writes them once (`event_pool.rs`). A reader in the same process that lists sessions right after a commit calls `settle_derived_files` first.
 - Messages, metadata and auxiliary records extend the cached context in memory, so publishing them does not read the log back (`cache_state.rs::advance`). A revision, a compaction, another branch or a route change under a compaction replays the log instead. Both paths tell a reader the same.
 - `horon run` ends soon after its last commit, so its derived files wait for a 500 ms pause between commits. A run that ends before one leaves them to the next reader. It finds a checkpoint whose stamp no longer matches the log and rebuilds it under the writer lock, exactly as it would after a crash. A long-lived session writes what is due when it closes.
+- `horon run --continue` finds a session, loads it, appends to it and ends, and each of those steps validates the original log. It reads and validates the log once and hands that report on while the log's stamp is unchanged; a log that changed is read again (`resume_once.rs`). It also publishes no derived file for the session it is about to extend, because its own commit would make that file stale. Other sessions a listing finds due are repaired as usual.
 
 ### Moving a session's working root
 

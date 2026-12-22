@@ -181,7 +181,7 @@ fn write_then_verify(path: &Path) -> ExitCode {
     let mut blob_names: Vec<String> = Vec::new();
 
     for draft in drafts {
-        let payload = canonicalize_value(&draft.payload);
+        let payload = draft.payload.clone();
         let sealed = match draft.seal() {
             Ok(sealed) => sealed,
             Err(err) => {

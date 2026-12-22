@@ -270,6 +270,21 @@ pub fn row(paths: &SessionPaths, id: &SessionId, probe: ReadProbe) -> Result<Sum
 /// # Errors
 /// Returns original damage, and Busy when the catalog stays locked for seconds.
 pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<SessionListing, StoreError> {
+    listing(paths, probe, false)
+}
+
+/// Lists for a process that resumes one of the sessions and ends.
+///
+/// The session written last is the one such a process most likely resumes. Its
+/// row is read from its log, nothing is published for it, and what was read is
+/// kept for the load that follows ([`crate::resume_once`]).
+/// # Errors
+/// Returns the same errors as [`list_with_skipped`].
+pub fn list_to_resume(paths: &SessionPaths, probe: ReadProbe) -> Result<Vec<Summary>, StoreError> {
+    Ok(listing(paths, probe, true)?.rows)
+}
+
+fn listing(paths: &SessionPaths, probe: ReadProbe, to_resume: bool) -> Result<SessionListing, StoreError> {
     crate::legacy_completion::check(paths, &probe)
         .map_err(|error| catalog_error("check for a legacy session index", error))?;
     let snapshot = {
@@ -285,12 +300,21 @@ pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<Sessi
     let ids = scan.ids;
     let mut live: std::collections::HashSet<SessionId> = ids.iter().cloned().collect();
     snapshot.retain(|id, _| live.contains(id));
-    for id in &ids {
+    let mut sources = Vec::with_capacity(ids.len());
+    for id in ids {
         let source = paths
-            .events_log(id)
+            .events_log(&id)
             .and_then(|path| Stamp::read(&path))
             .map_err(|error| catalog_error("read the session event stamp", error))?;
-        let valid = snapshot.get(id).is_some_and(|s| s.source == source);
+        sources.push((id, source));
+    }
+    let resumable = sources
+        .iter()
+        .max_by_key(|(_, source)| source.written())
+        .filter(|_| to_resume)
+        .map(|(id, _)| id.clone());
+    for (id, source) in &sources {
+        let valid = snapshot.get(id).is_some_and(|s| s.source == *source);
         let summary = paths
             .session_dir(id)
             .map_err(|error| catalog_error("locate the session summary", error))?
@@ -298,15 +322,21 @@ pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<Sessi
         let summary_valid = probe
             .bounded(&summary)
             .and_then(|b| decode::<CatalogEntry>(&b))
-            .is_ok_and(|s| s.session_id == *id && s.source == source);
+            .is_ok_and(|s| s.session_id == *id && s.source == *source);
         let dirty = || {
             crate::cache_io::dirty_present(paths, Some(id))
                 .map_err(|error| catalog_error("check the session dirty marker", error))
         };
         if !valid || !summary_valid || dirty()? {
-            match cache.catalog_entry(id) {
+            let to_resume = resumable.as_ref() == Some(id);
+            let row = if to_resume {
+                cache.resumable_entry(id)
+            } else {
+                cache.catalog_entry(id)
+            };
+            match row {
                 Ok(row) => {
-                    repair_catalog |= !valid;
+                    repair_catalog |= !valid && !to_resume;
                     snapshot.insert(id.clone(), row);
                 }
                 // The log exists but its first record was never completed, so

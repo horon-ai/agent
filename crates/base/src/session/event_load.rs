@@ -14,6 +14,31 @@ impl Session {
         Self::load_events_mode(paths, id, false)
     }
 
+    /// Bring the derived files of a stored session up to date. `false` when
+    /// another process owns the session: it writes them itself, a moment after
+    /// each commit, and a load that reads the originals does not need them.
+    fn repair_caches(
+        paths: &store::SessionPaths,
+        id: &store::SessionId,
+        head: Option<&store::EventId>,
+    ) -> Result<bool> {
+        let cache = store::checkpoint::SessionCache::new(paths.clone(), store::ReadProbe::default());
+        match cache.coverage(id, head) {
+            Ok(_) => Ok(true),
+            Err(error) if error.code == store::StoreErrorCode::Busy => match Writer::registered(paths, id)? {
+                Some(writer) => {
+                    let selected = head.cloned();
+                    writer.call(move |writer| {
+                        Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)
+                    })?;
+                    Ok(true)
+                }
+                None => Ok(false),
+            },
+            Err(error) => Err(error.into()),
+        }
+    }
+
     fn load_events_mode(paths: store::SessionPaths, id: store::SessionId, include_transcript: bool) -> Result<Self> {
         super::event_origin::validate_legacy_source(&paths, &id)?;
         let external_source = super::event_store::external_source(&paths, &id)?;
@@ -27,24 +52,17 @@ impl Session {
             return Ok(session);
         }
         let head = selected(&paths, &id)?;
-        let cache = store::checkpoint::SessionCache::new(paths.clone(), store::ReadProbe::default());
-        // Another process that owns the session writes its caches a moment after
-        // each commit. What follows reads the originals, so it does not need them.
-        let mut owned_elsewhere = false;
-        match cache.coverage(&id, head.as_ref()) {
-            Ok(_) => {}
-            Err(error) if error.code == store::StoreErrorCode::Busy => match Writer::registered(&paths, &id)? {
-                Some(writer) => {
-                    let selected = head.clone();
-                    writer.call(move |writer| {
-                        Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)
-                    })?;
-                }
-                None => owned_elsewhere = true,
-            },
-            Err(error) => return Err(error.into()),
-        }
-        let report = store::full_scan(&paths, &id)?;
+        // A process that resumes this session once has read its log already, and
+        // the caches it would repair here go stale with its first commit.
+        let resumed = store::resume_once::scan(&paths, &id)?;
+        let resumes_once = resumed.is_some();
+        let (report, owned_elsewhere) = match resumed {
+            Some(report) => (report, false),
+            None => {
+                let owned_elsewhere = !Self::repair_caches(&paths, &id, head.as_ref())?;
+                (std::sync::Arc::new(store::full_scan(&paths, &id)?), owned_elsewhere)
+            }
+        };
         // An incomplete last line is the owner's next record; without an owner it
         // is what a crash left.
         ensure!(
@@ -52,7 +70,8 @@ impl Session {
             "incomplete original tail requires writer recovery"
         );
         let scanned = report.complete_offset;
-        let event_graph = graph_from_scan(&paths, &id, report)?;
+        let event_graph = graph_from_scan(&paths, &id, &report)?;
+        drop(report);
         let projection = event_graph.replay(head.as_ref())?;
         let mut tools = super::event_tools::ToolChain::default();
         for message in projection.messages() {
@@ -186,7 +205,7 @@ impl Session {
         // The owner writes this record itself, and one made here for a log that
         // grew meanwhile would pass off the older head as the newest.
         let as_read = match &session.event_state.log {
-            Some(log) => !owned_elsewhere && log.is_current(&paths, &id)?,
+            Some(log) => !owned_elsewhere && !resumes_once && log.is_current(&paths, &id)?,
             None => false,
         };
         if as_read && let Err(error) = super::event_cache::publish(&session) {

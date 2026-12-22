@@ -47,10 +47,12 @@ impl Agent {
 
     /// Restore a stored session for a one-shot run, keeping the cache deferral.
     ///
-    /// A restore swaps in a freshly loaded session, so the flag set by
-    /// [`Agent::for_one_shot_run`] is applied to the session that runs the turn.
+    /// The run's message follows at once, so the restored state is saved with it:
+    /// the first save after a restore is the resume commit. A restore swaps in a
+    /// freshly loaded session, so the flag set by [`Agent::for_one_shot_run`] is
+    /// applied to the session that runs the turn.
     pub fn restore_session_for_one_shot_run(&mut self, id: &str) -> Result<()> {
-        self.restore_session(id)?;
+        self.prepare_restored_session(id, None)?;
         self.session.set_short_run(true);
         Ok(())
     }

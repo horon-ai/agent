@@ -35,6 +35,7 @@ pub mod cache_reclaim;
 mod cache_state;
 mod cache_tools;
 mod cache_values;
+mod canonical;
 pub mod catalog;
 mod catalog_row;
 pub mod checkpoint;
@@ -71,6 +72,7 @@ mod replication_cursor;
 mod replication_export;
 mod replication_graph;
 mod replication_import;
+pub mod resume_once;
 pub mod schema;
 pub mod writer;
 

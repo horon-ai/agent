@@ -4,7 +4,7 @@
 //! the envelope fields plus the event body. The canonical form is a recursive key
 //! sort by UTF-8 byte order over a serde_json::Value, never struct declaration
 //! order, and never a RawValue pass-through: every stored byte is produced by
-//! canonicalize_value. Numbers keep serde_json's own representation (1 stays 1,
+//! write_canonical. Numbers keep serde_json's own representation (1 stays 1,
 //! 1.0 stays 1.0, a full-range u64 keeps all its digits).
 //!
 //! Finalize before hashing: blob externalization is decided before any hash
@@ -26,7 +26,10 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+pub use crate::canonical::{canonical_digest_of_values, canonical_json};
+use crate::canonical::{text, write_canonical, write_json};
 use crate::error::{StoreError, StoreErrorCode};
+use crate::projection_payload::check_metadata;
 
 mod provenance;
 pub use provenance::ResetProvenance;
@@ -36,6 +39,11 @@ pub const EVENT_SCHEMA_VERSION: u32 = 1;
 
 /// Per-record byte limit. A larger payload is externalized to a blob.
 pub const MAX_RECORD_BYTES: usize = 8 * 1024 * 1024;
+
+/// How every stored line begins: `content_hash` sorts before the other fields.
+const CONTENT_HASH_KEY: &[u8] = b"{\"content_hash\":";
+/// Bytes of `"content_hash":"<64 hex digits>",`.
+const CONTENT_HASH_FIELD_BYTES: usize = CONTENT_HASH_KEY.len() - 1 + 66 + 1;
 
 /// Maximum session id length, excluding the leading character.
 pub const MAX_SESSION_ID_LEN: usize = 160;
@@ -304,7 +312,7 @@ impl EventDraft {
     }
 
     /// Finalize, externalizing the payload when the inline record would exceed limit.
-    pub fn seal_with_limit(self, limit: usize) -> Result<SealedEvent, StoreError> {
+    pub fn seal_with_limit(mut self, limit: usize) -> Result<SealedEvent, StoreError> {
         if self.schema_version != EVENT_SCHEMA_VERSION {
             return Err(StoreError::invalid_request(
                 StoreErrorCode::UnsupportedVersion,
@@ -314,29 +322,26 @@ impl EventDraft {
                 ),
             ));
         }
-        let payload = canonicalize_value(&self.payload);
-        let inline = build_envelope(&self, Some(payload.clone()), None)?;
+        let mut payload = std::mem::take(&mut self.payload);
+        payload.sort_all_objects();
+        let (inline, inline_len) = build_envelope(&self, Some(payload), None)?;
         inline.validate()?;
-        let inline_line = canonical_line(&inline)?;
-        if inline_line.len() <= limit {
+        if inline_len <= limit {
             return Ok(SealedEvent::Inline(inline));
         }
-        let blob = canonical_json(&payload)?.into_bytes();
+        let mut blob = Vec::new();
+        write_canonical(&mut blob, inline.payload_value()?)?;
         let payload_ref = PayloadRef {
             sha256: sha256_hex(&blob),
             size: blob.len() as u64,
             encoding: PayloadEncoding::CanonicalJson,
         };
-        let external = build_envelope(&self, None, Some(payload_ref.clone()))?;
+        let (external, external_len) = build_envelope(&self, None, Some(payload_ref.clone()))?;
         external.validate()?;
-        let external_line = canonical_line(&external)?;
-        if external_line.len() > limit {
+        if external_len > limit {
             return Err(StoreError::invalid_request(
                 StoreErrorCode::RecordTooLarge,
-                format!(
-                    "record needs {} bytes with an externalized payload, limit is {limit}",
-                    external_line.len()
-                ),
+                format!("record needs {external_len} bytes with an externalized payload, limit is {limit}"),
             ));
         }
         Ok(SealedEvent::Blob {
@@ -464,12 +469,18 @@ impl EventEnvelope {
 
     /// Recompute the canonical hash over every field except content_hash.
     pub fn content_hash_of(&self) -> Result<String, StoreError> {
-        Ok(sha256_hex(canonical_json(&self.hashable_value()?)?.as_bytes()))
+        Ok(sha256_hex(&self.hashed_bytes()?))
     }
 
     /// Fail when the stored hash does not match the record's content.
     pub fn verify_hash(&self) -> Result<(), StoreError> {
-        let computed = self.content_hash_of()?;
+        self.verified_bytes().map(drop)
+    }
+
+    /// The bytes [`Self::verify_hash`] hashed, for a caller that needs them too.
+    fn verified_bytes(&self) -> Result<Vec<u8>, StoreError> {
+        let hashed = self.hashed_bytes()?;
+        let computed = sha256_hex(&hashed);
         if computed != self.content_hash {
             return Err(StoreError::hash_conflict(
                 format!(
@@ -481,67 +492,75 @@ impl EventEnvelope {
                 Vec::new(),
             ));
         }
-        Ok(())
+        Ok(hashed)
     }
 
-    /// The stored canonical value: every declared field, identity and time
-    /// normalized to their canonical spellings, including content_hash.
-    pub fn canonical_value(&self) -> Result<Value, StoreError> {
-        let mut map = serde_json::Map::new();
-        map.insert("schema_version".to_string(), Value::from(self.schema_version));
-        map.insert(
-            "session_id".to_string(),
-            Value::String(self.session_id.as_str().to_string()),
-        );
-        map.insert(
-            "event_id".to_string(),
-            Value::String(normalize_uuid_str(self.event_id.as_str())?),
-        );
+    /// The hashed content: every declared field except content_hash as canonical
+    /// JSON, with identity and time normalized to their canonical spellings.
+    ///
+    /// The fields are written in key order. `content_hash` sorts before all of
+    /// them, so the stored line is this text with that field put in front and
+    /// one encoding serves both the hash and the line.
+    fn hashed_bytes(&self) -> Result<Vec<u8>, StoreError> {
+        let mut out = Vec::with_capacity(512);
+        out.extend_from_slice(b"{\"event_id\":");
+        write_json(&mut out, &normalize_uuid_str(self.event_id.as_str())?)?;
+        out.extend_from_slice(b",\"kind\":");
+        write_json(&mut out, self.kind.as_str())?;
+        out.extend_from_slice(b",\"origin_id\":");
+        write_json(&mut out, &normalize_uuid_str(self.origin_id.as_str())?)?;
         if let Some(parent) = &self.parent_event_id {
-            map.insert(
-                "parent_event_id".to_string(),
-                Value::String(normalize_uuid_str(parent.as_str())?),
-            );
+            out.extend_from_slice(b",\"parent_event_id\":");
+            write_json(&mut out, &normalize_uuid_str(parent.as_str())?)?;
         }
-        map.insert(
-            "origin_id".to_string(),
-            Value::String(normalize_uuid_str(self.origin_id.as_str())?),
-        );
-        map.insert(
-            "timestamp".to_string(),
-            Value::String(canonical_timestamp(&self.timestamp)),
-        );
-        map.insert("kind".to_string(), Value::String(self.kind.as_str().to_string()));
         if let Some(payload) = &self.payload {
-            map.insert("payload".to_string(), canonicalize_value(payload));
+            out.extend_from_slice(b",\"payload\":");
+            write_canonical(&mut out, payload)?;
         }
         if let Some(reference) = &self.payload_ref {
-            map.insert(
-                "payload_ref".to_string(),
-                serde_json::to_value(reference).map_err(|err| {
-                    StoreError::internal(
-                        StoreErrorCode::Internal,
-                        format!("payload_ref is not serializable: {err}"),
-                    )
-                })?,
-            );
+            let value = serde_json::to_value(reference).map_err(|err| {
+                StoreError::internal(
+                    StoreErrorCode::Internal,
+                    format!("payload_ref is not serializable: {err}"),
+                )
+            })?;
+            out.extend_from_slice(b",\"payload_ref\":");
+            write_canonical(&mut out, &value)?;
         }
-        map.insert("content_hash".to_string(), Value::String(self.content_hash.clone()));
-        Ok(Value::Object(map))
-    }
-
-    /// The hashed projection: the stored canonical value without content_hash.
-    pub fn hashable_value(&self) -> Result<Value, StoreError> {
-        let mut value = self.canonical_value()?;
-        if let Value::Object(map) = &mut value {
-            map.remove("content_hash");
-        }
-        Ok(value)
+        out.extend_from_slice(b",\"schema_version\":");
+        write_json(&mut out, &self.schema_version)?;
+        out.extend_from_slice(b",\"session_id\":");
+        write_json(&mut out, self.session_id.as_str())?;
+        out.extend_from_slice(b",\"timestamp\":");
+        write_json(&mut out, &canonical_timestamp(&self.timestamp))?;
+        out.push(b'}');
+        Ok(out)
     }
 
     /// The canonical single-line JSON for this record, without a newline.
     pub fn canonical_json(&self) -> Result<String, StoreError> {
-        canonical_json(&self.canonical_value()?)
+        text(self.canonical_bytes(&self.hashed_bytes()?)?)
+    }
+
+    /// `hashed` with this record's content_hash put in front.
+    fn canonical_bytes(&self, hashed: &[u8]) -> Result<Vec<u8>, StoreError> {
+        let mut out = Vec::with_capacity(hashed.len() + CONTENT_HASH_FIELD_BYTES + 1);
+        out.extend_from_slice(CONTENT_HASH_KEY);
+        write_json(&mut out, &self.content_hash)?;
+        out.push(b',');
+        out.extend_from_slice(hashed.strip_prefix(b"{").unwrap_or(hashed));
+        Ok(out)
+    }
+
+    /// Whether `line` is this record's canonical line, given the bytes it hashes.
+    fn is_canonical_line(&self, line: &[u8], hashed: &[u8]) -> bool {
+        // A validated content_hash is plain hex, so its JSON spelling is itself.
+        line.strip_prefix(CONTENT_HASH_KEY)
+            .and_then(|rest| rest.strip_prefix(b"\""))
+            .and_then(|rest| rest.strip_prefix(self.content_hash.as_bytes()))
+            .and_then(|rest| rest.strip_prefix(b"\","))
+            .and_then(|rest| rest.strip_suffix(b"\n"))
+            .is_some_and(|rest| hashed.strip_prefix(b"{") == Some(rest))
     }
 
     /// The complete canonical event as an opaque transport record.
@@ -600,17 +619,17 @@ impl EventEnvelope {
             )
         })?;
         hydrate_payload(reference, blob_bytes)?;
-        let payload: Value = serde_json::from_slice(blob_bytes).map_err(|err| {
+        let mut payload: Value = serde_json::from_slice(blob_bytes).map_err(|err| {
             StoreError::invalid_request(
                 StoreErrorCode::InvalidRecord,
                 format!("blob is not canonical JSON: {err}"),
             )
         })?;
+        payload.sort_all_objects();
         Ok(HydratedEvent {
-            canonical_json: self.canonical_json()?,
             content_hash: self.content_hash.clone(),
             event_id: self.event_id.clone(),
-            payload: canonicalize_value(&payload),
+            payload,
         })
     }
 }
@@ -618,8 +637,6 @@ impl EventEnvelope {
 /// A hydrated view of a blob-backed event. The stored record is not modified.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HydratedEvent {
-    /// The stored canonical JSON, unchanged.
-    pub canonical_json: String,
     /// The stored content hash, unchanged.
     pub content_hash: String,
     /// The event this view belongs to.
@@ -924,29 +941,6 @@ pub enum AuxiliaryRecordedPayload {
     Legacy { schema_version: u32, value: Value },
 }
 
-/// Recursively sort object keys by UTF-8 byte order, keeping array order.
-pub fn canonicalize_value(value: &Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort_unstable();
-            let mut out = serde_json::Map::with_capacity(map.len());
-            for key in keys {
-                out.insert(key.clone(), canonicalize_value(&map[key]));
-            }
-            Value::Object(out)
-        }
-        Value::Array(items) => Value::Array(items.iter().map(canonicalize_value).collect()),
-        other => other.clone(),
-    }
-}
-
-/// Compact canonical JSON: no whitespace, object keys sorted recursively.
-pub fn canonical_json(value: &Value) -> Result<String, StoreError> {
-    serde_json::to_string(&canonicalize_value(value))
-        .map_err(|err| StoreError::internal(StoreErrorCode::Internal, format!("cannot encode canonical json: {err}")))
-}
-
 /// The canonical timestamp form used inside hashed content: UTC RFC3339 with
 /// fixed nanosecond precision, so equal instants never hash differently.
 pub fn canonical_timestamp(timestamp: &Timestamp) -> String {
@@ -960,12 +954,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex_encode(&hasher.finalize())
 }
 
-/// Canonical digest of a set of JSON parts, used for source and settings digests.
-pub fn canonical_digest_of_values(parts: &[Value]) -> Result<String, StoreError> {
-    let array = Value::Array(parts.iter().map(canonicalize_value).collect());
-    Ok(sha256_hex(canonical_json(&array)?.as_bytes()))
-}
-
 /// Encode one stored record as a canonical line with a trailing newline.
 pub fn encode_record_line(envelope: &EventEnvelope) -> Result<Vec<u8>, StoreError> {
     encode_record_line_with_limit(envelope, MAX_RECORD_BYTES)
@@ -974,19 +962,38 @@ pub fn encode_record_line(envelope: &EventEnvelope) -> Result<Vec<u8>, StoreErro
 /// Encode one stored record, refusing a line longer than limit.
 pub fn encode_record_line_with_limit(envelope: &EventEnvelope, limit: usize) -> Result<Vec<u8>, StoreError> {
     envelope.validate()?;
-    envelope.verify_hash()?;
-    let line = canonical_line(envelope)?;
+    let mut line = envelope.canonical_bytes(&envelope.verified_bytes()?)?;
+    line.push(b'\n');
+    check_line_length(&line, limit)?;
+    Ok(line)
+}
+
+fn check_line_length(line: &[u8], limit: usize) -> Result<(), StoreError> {
     if line.len() > limit {
         return Err(StoreError::invalid_request(
             StoreErrorCode::RecordTooLarge,
             format!("record is {} bytes, limit is {limit}", line.len()),
         ));
     }
-    Ok(line)
+    Ok(())
 }
 
 /// Decode one stored record line, verifying structure, version, and hash.
 pub fn decode_record_line(line: &[u8]) -> Result<EventEnvelope, StoreError> {
+    decode_verified(line).map(|(event, _hashed)| event)
+}
+
+/// Decode a line read back from an original, and say whether it is exactly the
+/// line [`encode_record_line`] writes for that record.
+pub(crate) fn decode_original_line(line: &[u8]) -> Result<(EventEnvelope, bool), StoreError> {
+    let (event, hashed) = decode_verified(line)?;
+    check_line_length(line, MAX_RECORD_BYTES)?;
+    let canonical = event.is_canonical_line(line, &hashed);
+    Ok((event, canonical))
+}
+
+/// The decoded record and the bytes its hash was verified over.
+fn decode_verified(line: &[u8]) -> Result<(EventEnvelope, Vec<u8>), StoreError> {
     let body = match line.strip_suffix(b"\n") {
         Some(body) => body,
         None => line,
@@ -1021,8 +1028,8 @@ pub fn decode_record_line(line: &[u8]) -> Result<EventEnvelope, StoreError> {
         ));
     }
     parsed.validate()?;
-    parsed.verify_hash()?;
-    Ok(parsed)
+    let hashed = parsed.verified_bytes()?;
+    Ok((parsed, hashed))
 }
 
 /// A fresh random (v4) event id for a live append.
@@ -1081,11 +1088,12 @@ pub fn pick_legacy_timestamp(event_time: Option<Timestamp>, session_created_at: 
     event_time.or(session_created_at).unwrap_or_else(legacy_epoch_timestamp)
 }
 
+/// The finalized envelope and the length of its stored line.
 fn build_envelope(
     draft: &EventDraft,
     payload: Option<Value>,
     payload_ref: Option<PayloadRef>,
-) -> Result<EventEnvelope, StoreError> {
+) -> Result<(EventEnvelope, usize), StoreError> {
     let mut envelope = EventEnvelope {
         schema_version: draft.schema_version,
         session_id: draft.session_id.clone(),
@@ -1098,14 +1106,10 @@ fn build_envelope(
         payload_ref,
         content_hash: String::new(),
     };
-    envelope.content_hash = envelope.content_hash_of()?;
-    Ok(envelope)
-}
-
-fn canonical_line(envelope: &EventEnvelope) -> Result<Vec<u8>, StoreError> {
-    let mut line = envelope.canonical_json()?.into_bytes();
-    line.push(b'\n');
-    Ok(line)
+    let hashed = envelope.hashed_bytes()?;
+    envelope.content_hash = sha256_hex(&hashed);
+    // The line is the hashed text with the hash field put in front, and a newline.
+    Ok((envelope, hashed.len() + CONTENT_HASH_FIELD_BYTES + 1))
 }
 
 fn validate_payload_ref(reference: &PayloadRef) -> Result<(), StoreError> {
@@ -1154,33 +1158,26 @@ fn typed_payload_ok(kind: KnownEventKind, payload: &Value) -> Result<(), StoreEr
     };
     match kind {
         KnownEventKind::SessionCreated => {
-            let created: SessionCreatedPayload = serde_json::from_value(payload.clone()).map_err(malformed)?;
+            let created = SessionCreatedPayload::deserialize(payload).map_err(malformed)?;
             if created.branch_root && created.reset_provenance.is_none() {
                 return Err(StoreError::invalid_request(
                     StoreErrorCode::InvalidRecord,
                     "a branch root must carry reset provenance",
                 ));
             }
-            for key in created.metadata.legacy_extensions.keys() {
-                if is_reserved_metadata_key(key) {
-                    return Err(StoreError::invalid_request(
-                        StoreErrorCode::InvalidRecord,
-                        format!("metadata key {key} belongs to another event kind"),
-                    ));
-                }
-            }
+            check_metadata(&created.metadata)?;
         }
         KnownEventKind::MessageAppended => {
-            serde_json::from_value::<MessageAppendedPayload>(payload.clone()).map_err(malformed)?;
+            MessageAppendedPayload::deserialize(payload).map_err(malformed)?;
         }
         KnownEventKind::MessageRevised => {
-            serde_json::from_value::<MessageRevisedPayload>(payload.clone()).map_err(malformed)?;
+            MessageRevisedPayload::deserialize(payload).map_err(malformed)?;
         }
         KnownEventKind::MetadataChanged => {
-            serde_json::from_value::<MetadataChangedPayload>(payload.clone()).map_err(malformed)?;
+            MetadataChangedPayload::deserialize(payload).map_err(malformed)?;
         }
         KnownEventKind::Compacted => {
-            let compacted: CompactedPayload = serde_json::from_value(payload.clone()).map_err(malformed)?;
+            let compacted = CompactedPayload::deserialize(payload).map_err(malformed)?;
             if let Some(restoration) = &compacted.restoration
                 && restoration.entries.len() > MAX_RESTORATION_ENTRIES
             {
@@ -1195,34 +1192,16 @@ fn typed_payload_ok(kind: KnownEventKind, payload: &Value) -> Result<(), StoreEr
             }
         }
         KnownEventKind::CompactionBlocked => {
-            serde_json::from_value::<CompactionBlockedPayload>(payload.clone()).map_err(malformed)?;
+            CompactionBlockedPayload::deserialize(payload).map_err(malformed)?;
         }
         KnownEventKind::ArchiveChanged => {
-            serde_json::from_value::<ArchiveChangedPayload>(payload.clone()).map_err(malformed)?;
+            ArchiveChangedPayload::deserialize(payload).map_err(malformed)?;
         }
         KnownEventKind::AuxiliaryRecorded => {
-            serde_json::from_value::<AuxiliaryRecordedPayload>(payload.clone()).map_err(malformed)?;
+            AuxiliaryRecordedPayload::deserialize(payload).map_err(malformed)?;
         }
     }
     Ok(())
-}
-
-fn is_reserved_metadata_key(key: &str) -> bool {
-    matches!(
-        key,
-        "messages"
-            | "compaction"
-            | "env_snapshots"
-            | "memory_injections"
-            | "replay_events"
-            | "provider_messages_cache"
-            | "provider_message_prefix_hashes_cache"
-            | "provider_messages_cache_len"
-            | "provider_messages_cache_mode"
-            | "memory_profile_cache"
-            | "memory_profile_dirty"
-            | "persist_state"
-    )
 }
 
 pub(crate) fn validate_session_id_text(raw: &str) -> Result<(), StoreError> {

@@ -3,6 +3,7 @@ use crate::blobs::{Disk, check_file, checked_file, io_error, log_file, new_file,
 use crate::recovery::{corrupt, quarantine};
 use crate::*;
 use std::fs::File;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,9 +103,18 @@ impl BlockingWriter {
         id: SessionId,
         observation: (IoHook, ReadProbe),
     ) -> Result<Self, StoreError> {
+        Ok(Self::open_scanned(paths, id, observation)?.0)
+    }
+
+    /// Open the writer and hand back the log it had to read for that.
+    pub(crate) fn open_scanned(
+        paths: SessionPaths,
+        id: SessionId,
+        observation: (IoHook, ReadProbe),
+    ) -> Result<(Self, Option<Arc<ScanReport>>), StoreError> {
         let mut writer = Self::lock_for_exchange(paths, id, observation)?;
-        writer.reconcile()?;
-        Ok(writer)
+        let scanned = writer.reconcile()?;
+        Ok((writer, scanned))
     }
 
     /// Acquire the exclusive guard without reading or recovering the original log.
@@ -164,12 +174,20 @@ impl BlockingWriter {
         Ok(writer)
     }
 
-    fn reconcile(&mut self) -> Result<(), StoreError> {
+    /// Take the log as it is now, returning what was read when it had changed.
+    fn reconcile(&mut self) -> Result<Option<Arc<ScanReport>>, StoreError> {
         self.check_lock()?;
         if self.state.unchanged(&self.paths, &self.id)? {
-            return Ok(());
+            return Ok(None);
         }
-        let report = crate::recovery::scan_observed(&self.paths, &self.id, &self.state.probe)?;
+        let report = match crate::resume_once::take(&self.paths, &self.id)? {
+            Some(report) => report,
+            None => Arc::new(crate::recovery::scan_observed(
+                &self.paths,
+                &self.id,
+                &self.state.probe,
+            )?),
+        };
         if let Some(error) = &report.damage {
             return Err(error.clone());
         }
@@ -180,7 +198,7 @@ impl BlockingWriter {
         self.state.replace(&report, (&self.paths, &self.id))?;
         self.state.source = crate::cache_io::Stamp::optional(&self.paths.events_log(&self.id)?)?;
         self.state.context = None;
-        Ok(())
+        Ok(Some(report))
     }
 
     pub(crate) fn pending_id(&self) -> Option<&EventId> {

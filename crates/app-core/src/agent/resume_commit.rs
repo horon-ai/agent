@@ -8,11 +8,15 @@
 //! agent lock see whether a session still owes one.
 
 use super::Agent;
+#[cfg(test)]
+use super::turn_execution::resume_probe;
 use crate::logging;
 use crate::message::ToolCall;
+use crate::session::Session;
 use anyhow::Result;
 use std::collections::HashSet;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 static OWED_RESUME_COMMITS: LazyLock<std::sync::Mutex<HashSet<String>>> =
     LazyLock::new(|| std::sync::Mutex::new(HashSet::new()));
@@ -81,6 +85,59 @@ impl Agent {
         self.pending_resume = None;
     }
 
+    /// Persist the state a restored session prepared, and announce it once durable.
+    ///
+    /// Resume folds the environment event and the restored state into one commit,
+    /// recording the event here (not while preparing) so its git probe runs after
+    /// the attachment has delivered History. `session_start` is that commit's
+    /// success signal: a failed save must not announce a session whose state did
+    /// not land. The barrier stays closed on failure, because work on a
+    /// non-durable restore is what this forbids.
+    pub(crate) fn finish_resume_persistence(&mut self) -> Result<()> {
+        self.commit_resume(Session::save)
+    }
+
+    /// [`Self::finish_resume_persistence`] through `save`.
+    fn commit_resume(&mut self, save: fn(&mut Session) -> Result<()>) -> Result<()> {
+        let Some(session_id) = self.pending_resume.as_ref().map(|pending| pending.session_id.clone()) else {
+            return Ok(());
+        };
+        let env_snapshot_start = Instant::now();
+        if let Some(pending) = self.pending_resume.as_mut()
+            && !pending.env_snapshot_recorded
+        {
+            // Mark first: a failed save keeps the recorded event in memory, and the
+            // retried commit must persist it once, not twice.
+            pending.env_snapshot_recorded = true;
+            self.prepare_env_snapshot("resume");
+        }
+        let env_snapshot_ms = env_snapshot_start.elapsed().as_millis();
+        let save_start = Instant::now();
+        let saved = save(&mut self.session);
+        let save_ms = save_start.elapsed().as_millis();
+        if let Err(err) = &saved {
+            logging::error(&format!(
+                "Failed to persist resumed session state for {}: {}",
+                session_id, err
+            ));
+        }
+        #[cfg(test)]
+        resume_probe::note_save(&self.session.id, saved.is_ok());
+        if let Err(error) = saved {
+            // Keep refusing external work: the state this session needs is absent.
+            return Err(error.context(ResumeCommitFailed { session_id }));
+        }
+        self.clear_pending_resume();
+        #[cfg(test)]
+        resume_probe::note_session_start(&self.session.id);
+        self.fire_session_lifecycle_hook("session_start", "resume");
+        logging::info(&format!(
+            "[TIMING] restore_persist: session={}, env_snapshot={}ms, save={}ms",
+            session_id, env_snapshot_ms, save_ms
+        ));
+        Ok(())
+    }
+
     /// Save this Agent's session. While a resume commit is owed, the save is
     /// that commit: it writes the whole session, including the mutation that
     /// asked for it, and fires `session_start` once.
@@ -101,7 +158,10 @@ impl Agent {
     /// with [`Self::confirm_conversation`].
     pub(crate) fn save_session_ahead(&mut self) -> Result<()> {
         if self.pending_resume.is_some() {
-            return self.finish_resume_persistence();
+            // A `session_start` hook acts outside the session on the strength of
+            // this commit, so with one configured the disk confirms it first.
+            let confirmed = crate::hooks::hook_configured("session_start");
+            return self.commit_resume(if confirmed { Session::save } else { Session::save_ahead });
         }
         self.session.save_ahead()
     }

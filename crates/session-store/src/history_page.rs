@@ -359,11 +359,8 @@ impl HistoryPages {
             scratch.reserve(expected - scratch.capacity());
         }
         (&mut *file).take(row.length).read_to_end(scratch)?;
-        let event = decode_record_line(scratch)?;
-        if event.session_id != self.id
-            || event.event_id.as_str() != row.event_string()
-            || encode_record_line(&event)? != *scratch
-        {
+        let (event, canonical) = crate::schema::decode_original_line(scratch)?;
+        if !canonical || event.session_id != self.id || event.event_id.as_str() != row.event_string() {
             return Err(crate::recovery::corrupt("indexed original mismatch"));
         }
         Ok(event)
@@ -411,13 +408,10 @@ impl HistoryPages {
         stamp: Stamp,
     ) -> Result<Self, StoreError> {
         let report = crate::recovery::scan_observed(paths, id, probe)?;
-        if let Some(error) = report.damage {
-            return Err(error);
-        }
         if !report.torn_tail.is_empty() {
             return Err(crate::recovery::corrupt("torn original"));
         }
-        let graph = EventGraph::with_blobs(id, &report.events, |event| {
+        let graph = EventGraph::from_scan(id, &report, |event| {
             let reference = event
                 .payload_ref
                 .as_ref()
