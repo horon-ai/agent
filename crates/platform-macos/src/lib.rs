@@ -380,13 +380,14 @@ impl PlatformAdapter for Adapter {
         // mmap knobs this tunes do not exist here.
     }
 
-    fn release_free_heap() -> Option<bool> {
+    fn release_free_heap() -> bool {
         unsafe extern "C" {
             fn malloc_zone_pressure_relief(zone: *mut libc::c_void, goal: libc::size_t) -> libc::size_t;
         }
         // Safety: a null zone means every zone and a zero goal means as much as
         // possible; the zones take their own locks.
-        Some(unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) } > 0)
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+        true
     }
 
     fn main_thread_stack_size() -> Option<usize> {
