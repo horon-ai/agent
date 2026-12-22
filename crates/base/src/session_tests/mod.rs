@@ -39,3 +39,6 @@ mod final_cache_skip;
 
 #[path = "compaction_boundary.rs"]
 mod compaction_boundary;
+
+#[path = "resume_once.rs"]
+mod resume_once;

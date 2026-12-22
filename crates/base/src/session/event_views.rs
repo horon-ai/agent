@@ -147,6 +147,17 @@ impl Session {
         Ok(history)
     }
 
+    /// How many messages [`Self::history_messages`] returns.
+    ///
+    /// Every turn asks, so only a session whose transcript was stripped from
+    /// memory reads the log for it.
+    pub fn history_message_count(&self) -> Result<usize> {
+        if self.persist_state.transcript_stripped {
+            return Ok(self.history_messages()?.len());
+        }
+        Ok(self.event_state.active_start + self.messages.len())
+    }
+
     /// A transient export/rendering object; it never owns a writer or writes over its source.
     pub fn history_snapshot(&self) -> Result<Self> {
         let history = self.history_messages()?;

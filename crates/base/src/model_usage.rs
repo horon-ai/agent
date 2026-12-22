@@ -17,7 +17,7 @@ use serde::Deserialize;
 use std::{
     collections::{HashMap, VecDeque},
     path::Path,
-    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -306,56 +306,82 @@ pub fn enrich_routes(routes: &mut [ModelRoute]) {
     }
 }
 
-/// Resolve a catalog row using live serving identity, including credential mode
-/// and explicit OpenRouter pins. Ambiguous identities remain unrecorded rather
-/// than crediting an unrelated route.
-pub fn serving_route(provider: &dyn Provider, selected_method: Option<&str>) -> Option<ModelRoute> {
-    let model = provider.model();
-    let display = provider.display_name();
-    let provider_name = horon_agent_provider_core::normalize_model_route_provider_label(provider.name());
-    let expected_method = match (provider_name.as_str(), provider.active_resolved_credential()) {
-        ("claude" | "anthropic", Some(ResolvedCredential::ApiKey)) => Some("anthropic-api-key"),
-        ("claude" | "anthropic", Some(ResolvedCredential::Oauth)) => Some("claude-oauth"),
-        ("openai", Some(ResolvedCredential::ApiKey)) => Some("openai-api-key"),
-        ("openai", Some(ResolvedCredential::Oauth)) => Some("openai-oauth"),
-        ("copilot", _) => Some("copilot"),
-        ("cursor", _) => Some("cursor"),
-        ("bedrock", _) => Some("bedrock"),
-        ("gemini", _) => Some("code-assist-oauth"),
-        ("antigravity", _) => Some("antigravity-https"),
-        _ => None,
-    };
-    let pin = provider.explicit_provider_pin_for_current_model();
-    let mut candidates: Vec<_> = provider
-        .model_routes()
-        .into_iter()
-        .filter(|route| {
-            let same_model = route.model == model
-                || (route.api_method_kind().is_openrouter()
-                    && crate::provider::openrouter_catalog_model_id(&model).as_deref() == Some(route.model.as_str()));
-            let same_provider = if let Some(pin) = pin.as_ref() {
-                route.api_method_kind().is_openrouter() && route.provider.eq_ignore_ascii_case(pin)
-            } else {
-                horon_agent_provider_core::model_route_provider_labels_match(&route.provider, &display)
-            };
-            same_model
-                && same_provider
-                && expected_method.is_none_or(|method| route.api_method_kind() == ModelRouteApiMethod::parse(method))
-        })
-        .collect();
-    if candidates.len() > 1
-        && let Some(method) = selected_method
-    {
-        candidates.retain(|route| route.api_method_kind() == ModelRouteApiMethod::parse(method));
+/// The live serving identity of one response, credential mode and explicit
+/// OpenRouter pin included, read when the response ends.
+struct Serving {
+    provider: Arc<dyn Provider>,
+    model: String,
+    display: String,
+    method: Option<ModelRouteApiMethod>,
+    pin: Option<String>,
+    selected_method: Option<ModelRouteApiMethod>,
+}
+
+impl Serving {
+    fn capture(provider: Arc<dyn Provider>, selected_method: Option<&str>) -> Self {
+        let provider_name = horon_agent_provider_core::normalize_model_route_provider_label(provider.name());
+        let method = match (provider_name.as_str(), provider.active_resolved_credential()) {
+            ("claude" | "anthropic", Some(ResolvedCredential::ApiKey)) => Some("anthropic-api-key"),
+            ("claude" | "anthropic", Some(ResolvedCredential::Oauth)) => Some("claude-oauth"),
+            ("openai", Some(ResolvedCredential::ApiKey)) => Some("openai-api-key"),
+            ("openai", Some(ResolvedCredential::Oauth)) => Some("openai-oauth"),
+            ("copilot", _) => Some("copilot"),
+            ("cursor", _) => Some("cursor"),
+            ("bedrock", _) => Some("bedrock"),
+            ("gemini", _) => Some("code-assist-oauth"),
+            ("antigravity", _) => Some("antigravity-https"),
+            _ => None,
+        };
+        Self {
+            model: provider.model(),
+            display: provider.display_name(),
+            method: method.map(ModelRouteApiMethod::parse),
+            pin: provider.explicit_provider_pin_for_current_model(),
+            selected_method: selected_method.map(ModelRouteApiMethod::parse),
+            provider,
+        }
     }
-    (candidates.len() == 1).then(|| candidates.remove(0))
+
+    /// The catalog row of this identity. Ambiguous identities remain unrecorded
+    /// rather than crediting an unrelated route.
+    fn route(&self) -> Option<ModelRoute> {
+        let mut candidates: Vec<_> = self
+            .provider
+            .model_routes()
+            .into_iter()
+            .filter(|route| {
+                let same_model = route.model == self.model
+                    || (route.api_method_kind().is_openrouter()
+                        && crate::provider::openrouter_catalog_model_id(&self.model).as_deref()
+                            == Some(route.model.as_str()));
+                let same_provider = if let Some(pin) = &self.pin {
+                    route.api_method_kind().is_openrouter() && route.provider.eq_ignore_ascii_case(pin)
+                } else {
+                    horon_agent_provider_core::model_route_provider_labels_match(&route.provider, &self.display)
+                };
+                let same_method = self
+                    .method
+                    .as_ref()
+                    .is_none_or(|method| route.api_method_kind() == *method);
+                same_model && same_provider && same_method
+            })
+            .collect();
+        if candidates.len() > 1
+            && let Some(method) = &self.selected_method
+        {
+            candidates.retain(|route| route.api_method_kind() == *method);
+        }
+        (candidates.len() == 1).then(|| candidates.remove(0))
+    }
 }
 
 /// One response waiting to be written, and what to do with the new totals.
 struct Record {
     path: std::path::PathBuf,
     turn_id: String,
-    route: ModelRoute,
+    serving: Serving,
+    /// Where a catalog refresh the route lookup starts can run.
+    runtime: Option<tokio::runtime::Handle>,
     timestamp: u64,
     recorded: Box<dyn FnOnce(ModelRoute) + Send>,
 }
@@ -383,13 +409,21 @@ fn pending() -> MutexGuard<'static, Pending> {
 /// Record one persisted response within an agent turn. Repeated continuations
 /// update recency but do not increment count. All interfaces use this same hook.
 ///
-/// Returns at once: a worker writes the row and then calls `recorded` with the
-/// route and its new totals. A row that cannot be written is logged.
-pub fn record_turn(turn_id: &str, route: ModelRoute, recorded: impl FnOnce(ModelRoute) + Send + 'static) -> Result<()> {
+/// Returns at once: a worker finds the route of `provider` that served the
+/// response, which lists every configured vendor's models, writes the row and
+/// then calls `recorded` with the route and its new totals. A row that cannot be
+/// written is logged.
+pub fn record_turn(
+    turn_id: &str,
+    provider: Arc<dyn Provider>,
+    selected_method: Option<&str>,
+    recorded: impl FnOnce(ModelRoute) + Send + 'static,
+) -> Result<()> {
     let record = Record {
         path: path()?,
         turn_id: turn_id.to_owned(),
-        route,
+        serving: Serving::capture(provider, selected_method),
+        runtime: tokio::runtime::Handle::try_current().ok(),
         timestamp: now(),
         recorded: Box::new(recorded),
     };
@@ -439,10 +473,15 @@ fn write_pending() {
         let Record {
             path,
             turn_id,
-            mut route,
+            serving,
+            runtime,
             timestamp,
             recorded,
         } = record;
+        let _runtime = runtime.as_ref().map(tokio::runtime::Handle::enter);
+        let Some(mut route) = serving.route() else {
+            continue;
+        };
         match write_record(&mut ledger, path, &turn_id, &route, timestamp) {
             Ok(usage) => {
                 route.usage = Some(usage);

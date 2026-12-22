@@ -10,6 +10,7 @@ use crate::*;
 use horon_agent_time::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// Complete active context, never a silently truncated provider view.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,7 +101,8 @@ impl SessionCache {
         }
     }
 
-    fn repair_writer(&self, id: &SessionId) -> Result<BlockingWriter, StoreError> {
+    /// A writer to repair the caches with, and the log it read when it opened.
+    fn repair_writer(&self, id: &SessionId) -> Result<(BlockingWriter, Option<Arc<ScanReport>>), StoreError> {
         #[cfg(test)]
         let hook = self
             .repair_hook
@@ -110,7 +112,7 @@ impl SessionCache {
             .unwrap_or_else(|| Box::new(|_| Ok(())));
         #[cfg(not(test))]
         let hook: crate::IoHook = Box::new(|_| Ok(()));
-        BlockingWriter::with_observation(self.paths.clone(), id.clone(), (hook, self.probe.clone()))
+        BlockingWriter::open_scanned(self.paths.clone(), id.clone(), (hook, self.probe.clone()))
     }
 
     /// Returns the exact cold projection's active context. Rebuild requires ownership.
@@ -171,8 +173,8 @@ impl SessionCache {
             {
                 return Ok(checkpoint);
             }
-            let mut writer = self.repair_writer(id)?;
-            writer.repair_cache(selected, self.probe.clone())?;
+            let (mut writer, scanned) = self.repair_writer(id)?;
+            writer.repair_cache(selected, self.probe.clone(), scanned)?;
             self.load(id, selected)?
                 .ok_or_else(|| StoreError::busy("cache changed during repair"))
         })
@@ -201,12 +203,12 @@ impl SessionCache {
             {
                 return Ok(CatalogEntry::new(&checkpoint.context, checkpoint.source));
             }
-            let mut writer = match self.repair_writer(id) {
-                Ok(writer) => writer,
+            let (mut writer, scanned) = match self.repair_writer(id) {
+                Ok(opened) => opened,
                 Err(error) if error.code == StoreErrorCode::Busy => return self.observed_entry(id),
                 Err(error) => return Err(error),
             };
-            match writer.repair_cache(None, self.probe.clone()) {
+            match writer.repair_cache(None, self.probe.clone(), scanned) {
                 Ok(_) => {
                     let checkpoint = self
                         .load(id, None)?
@@ -227,14 +229,28 @@ impl SessionCache {
     /// only makes the row newer than its stamp, and the next listing reads again.
     fn observed_entry(&self, id: &SessionId) -> Result<CatalogEntry, StoreError> {
         let source = Stamp::read(&self.paths.events_log(id)?)?;
-        // An incomplete last line is the owner's next record, not damage.
         let report = crate::recovery::scan_observed(&self.paths, id, &self.probe)?;
-        if let Some(error) = report.damage {
-            return Err(error);
+        self.entry_from(id, source, &report)
+    }
+
+    /// The listing row of a session this process may resume, from its log.
+    ///
+    /// Nothing is written for it, because resuming makes that stale, and what
+    /// was read is kept for the steps that follow.
+    pub(crate) fn resumable_entry(&self, id: &SessionId) -> Result<CatalogEntry, StoreError> {
+        let source = Stamp::read(&self.paths.events_log(id)?)?;
+        let report = crate::resume_once::read(&self.paths, id, &self.probe)?;
+        self.entry_from(id, source, &report)
+    }
+
+    fn entry_from(&self, id: &SessionId, source: Stamp, report: &ScanReport) -> Result<CatalogEntry, StoreError> {
+        // An incomplete last line is the owner's next record, not damage.
+        if let Some(error) = &report.damage {
+            return Err(error.clone());
         }
-        let graph = resolved_graph(&self.paths, id, &self.probe, &report)?;
+        let graph = resolved_graph(&self.paths, id, &self.probe, report)?;
         if graph.heads().len() > 1 {
-            return diverged_entry(&graph, &report, source);
+            return diverged_entry(&graph, report, source);
         }
         let projection = graph.replay(None)?;
         let mut index = Index::from_scanned(&report.events, &report.lengths)?;
@@ -293,16 +309,22 @@ impl SessionCache {
         Ok(Some(checkpoint))
     }
 
+    /// Rebuild from `scanned`, the log its owner read when it took the session
+    /// and the file that was, or from the log itself.
     pub(crate) fn rebuild(
         &self,
         request: (&SessionId, Option<&EventId>),
+        scanned: Option<(Stamp, Arc<ScanReport>)>,
         disk: &mut Disk,
     ) -> Result<Rebuilt, StoreError> {
         let (id, selected) = request;
         let source_before = Stamp::read(&self.paths.events_log(id)?)?;
-        let report = crate::recovery::scan_observed(&self.paths, id, &self.probe)?;
-        if let Some(error) = report.damage {
-            return Err(error);
+        let report = match scanned {
+            Some((source, report)) if source == source_before && report.torn_tail.is_empty() => report,
+            _ => Arc::new(crate::recovery::scan_observed(&self.paths, id, &self.probe)?),
+        };
+        if let Some(error) = &report.damage {
+            return Err(error.clone());
         }
         if !report.torn_tail.is_empty() {
             return Err(crate::recovery::corrupt("torn original"));
