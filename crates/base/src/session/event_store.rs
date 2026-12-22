@@ -505,7 +505,7 @@ impl Session {
             || self
                 .event_state
                 .metadata
-                .as_ref()
+                .as_deref()
                 .is_some_and(|metadata| &current != metadata))
     }
 
