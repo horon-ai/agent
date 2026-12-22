@@ -423,11 +423,11 @@ impl WriterState {
         Ok(existing.is_some())
     }
     pub fn unchanged(&self, paths: &SessionPaths, id: &SessionId) -> Result<bool, StoreError> {
-        if self.source != Stamp::optional(&paths.events_log(id)?)? {
+        if !Stamp::holds(self.source.as_ref(), &paths.events_log(id)?)? {
             return Ok(false);
         }
         for (hash, stamp) in &self.blobs {
-            if Stamp::optional(&paths.blob_file(id, hash)?)?.as_ref() != Some(stamp) {
+            if !Stamp::holds(Some(stamp), &paths.blob_file(id, hash)?)? {
                 return Ok(false);
             }
         }

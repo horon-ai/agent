@@ -380,4 +380,31 @@ fn session_paths_refuse_a_symlink_escape_and_accept_real_dirs() {
 
     let fresh = SessionId::parse("later").expect("id");
     assert_eq!(paths.session_dir(&fresh).expect("not yet created"), root.join("later"));
+
+    // The root itself may be reached through a link; what is below it may not.
+    let alias = scratch("paths-alias").join("root");
+    std::os::unix::fs::symlink(&root, &alias).expect("symlink");
+    let aliased = SessionPaths::new(alias.clone());
+    assert_eq!(
+        aliased.session_dir(&real).expect("a linked root"),
+        alias.join("real-session")
+    );
+    assert_eq!(
+        aliased.session_dir(&evil).expect_err("symlink escape").code,
+        StoreErrorCode::UnsafePath
+    );
+
+    // A folder others can read is refused, and so is everything in it.
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(root.join("real-session"), fs::Permissions::from_mode(0o755)).expect("chmod");
+    let shared = paths.session_dir(&real).expect_err("a readable session");
+    assert_eq!(shared.code, StoreErrorCode::UnsafePath);
+    assert!(shared.message.contains("(mode 0755)"), "{}", shared.message);
+    assert!(paths.blob_file(&real, &digest).is_err());
+
+    let absent = SessionPaths::new(root.join("absent"));
+    assert_eq!(
+        absent.session_dir(&real).expect_err("no root").code,
+        StoreErrorCode::UnsafePath
+    );
 }

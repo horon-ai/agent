@@ -3,6 +3,7 @@ use horon_agent_time::Timestamp;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -229,6 +230,42 @@ fn unsafe_file_paths_and_permissions_are_rejected() {
             & 0o777,
         0o700
     );
+}
+/// Makes the log's name unsafe and names the file its content is in then.
+type Damage = fn(&Path) -> PathBuf;
+
+#[test]
+fn a_log_made_unsafe_between_two_saves_is_refused() {
+    fn symlinked(log: &Path) -> PathBuf {
+        let copy = log.with_extension("copy");
+        fs::rename(log, &copy).unwrap();
+        symlink(&copy, log).unwrap();
+        copy
+    }
+    fn hard_linked(log: &Path) -> PathBuf {
+        let link = log.with_extension("link");
+        fs::hard_link(log, &link).unwrap();
+        link
+    }
+    fn readable(log: &Path) -> PathBuf {
+        fs::set_permissions(log, fs::Permissions::from_mode(0o644)).unwrap();
+        log.to_path_buf()
+    }
+    let damages: [Damage; 3] = [symlinked, hard_linked, readable];
+    for (case, damage) in damages.into_iter().enumerate() {
+        // Given a writer that has saved and still knows the file it wrote.
+        let (paths, id) = fixture();
+        let mut writer = BlockingWriter::open(paths.clone(), id.clone()).unwrap();
+        let first = event(None, 0);
+        writer.append(&first).unwrap();
+        // When the log's name leads somewhere unsafe before the next save.
+        let target = damage(&paths.events_log(&id).unwrap());
+        let before = fs::read(&target).unwrap();
+        // Then the save is refused and nothing is written through that name.
+        let next = event(Some(first.envelope().event_id.clone()), 8);
+        assert!(writer.append(&next).is_err(), "damage {case} was accepted");
+        assert_eq!(fs::read(&target).unwrap(), before, "damage {case} was written through");
+    }
 }
 #[test]
 fn process_entry() {
