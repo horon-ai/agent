@@ -283,7 +283,7 @@ impl BlockingWriter {
             .take()
             .ok_or_else(|| crate::recovery::corrupt("cached context absent"))?;
         let cache = crate::checkpoint::SessionCache::new(self.paths.clone(), self.state.probe.clone());
-        let written = cache.publish((&context, selected), &self.state.index, &mut self.disk)?;
+        let written = cache.publish((&context, selected), &mut self.state.index, &mut self.disk)?;
         self.state.context = Some(context);
         Ok(written)
     }

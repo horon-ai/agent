@@ -49,6 +49,9 @@ impl RuntimeSource {
     }
 }
 
+/// Per profile name, the runtime its sessions fork and what that was built from.
+type ProfileRuntimes = HashMap<String, (RuntimeSource, Arc<OpenAiCompatibleProvider>)>;
+
 /// The runtime every session of a configured profile is a fork of. Forks share
 /// what the endpoint taught them, its discovered models and the converted tool
 /// catalog, which one session would otherwise learn, ask for and hold alone.
@@ -59,8 +62,7 @@ fn profile_runtime(
     profile_name: &str,
     profile: &crate::config::NamedProviderConfig,
 ) -> anyhow::Result<Arc<OpenAiCompatibleProvider>> {
-    static RUNTIMES: LazyLock<Mutex<HashMap<String, (RuntimeSource, Arc<OpenAiCompatibleProvider>)>>> =
-        LazyLock::new(Mutex::default);
+    static RUNTIMES: LazyLock<Mutex<ProfileRuntimes>> = LazyLock::new(Mutex::default);
     let source = RuntimeSource::of(profile);
     // Held while building, so sessions that start together share one runtime.
     let mut runtimes = RUNTIMES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

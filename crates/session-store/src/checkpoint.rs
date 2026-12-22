@@ -10,6 +10,7 @@ use crate::*;
 use horon_agent_time::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::io::Read;
 use std::sync::Arc;
 
 /// Complete active context, never a silently truncated provider view.
@@ -122,7 +123,7 @@ impl SessionCache {
     /// Returns Busy for an owned dirty/missing cache; damage is never skipped.
     pub fn recent(&self, id: &SessionId, selected: Option<&EventId>) -> Result<RecentContext, StoreError> {
         let checkpoint = self.ensure(id, selected)?;
-        self.materialize(&checkpoint.context)
+        self.materialize(&checkpoint)
     }
 
     /// Resolves head, metadata, archive, compaction, and active message count without
@@ -150,7 +151,7 @@ impl SessionCache {
         let context = self.ensure(id, selected)?.context;
         Ok(CachedTailView {
             coverage: ContextCoverage::from(&context),
-            messages: context.tail,
+            messages: context.tail_messages()?,
         })
     }
 
@@ -261,24 +262,33 @@ impl SessionCache {
         ))
     }
 
-    pub(crate) fn materialize(&self, context: &CachedContext) -> Result<RecentContext, StoreError> {
+    fn materialize(&self, checkpoint: &Checkpoint) -> Result<RecentContext, StoreError> {
+        let context = &checkpoint.context;
         let index = if context.inline_from > 0 {
-            Some(Index::parse(&self.probe.read(
-                &self.paths.session_dir(&context.session_id)?.join("sparse-index.jsonl"),
-            )?)?)
+            Some(self.index_of(checkpoint)?)
         } else {
             None
         };
         context.materialize((&self.paths, &self.probe), index.as_ref())
     }
 
+    /// The index as `checkpoint` names it. The session's writer may have extended
+    /// the file since, so what comes after that length is not read.
+    fn index_of(&self, checkpoint: &Checkpoint) -> Result<Index, StoreError> {
+        let directory = self.paths.session_dir(&checkpoint.context.session_id)?;
+        let mut bytes = Vec::new();
+        self.probe
+            .file(&directory.join("sparse-index.jsonl"))?
+            .take(checkpoint.index.len)
+            .read_to_end(&mut bytes)?;
+        Index::parse(&bytes)
+    }
+
     /// Fetches an original event by its indexed byte range, not by full replay.
     /// # Errors
     /// Refuses stale indices, missing identities and damaged originals.
     pub fn event(&self, id: &SessionId, event: &EventId) -> Result<EventEnvelope, StoreError> {
-        self.ensure(id, None)?;
-        let directory = self.paths.session_dir(id)?;
-        let index = Index::parse(&self.probe.read(&directory.join("sparse-index.jsonl"))?)?;
+        let index = self.index_of(&self.ensure(id, None)?)?;
         let row = index
             .find(event)
             .ok_or_else(|| StoreError::invalid_request(StoreErrorCode::MissingDependency, "event absent"))?;
@@ -338,7 +348,7 @@ impl SessionCache {
         if source_before != Stamp::read(&self.paths.events_log(id)?)? {
             return Err(StoreError::busy("original changed during cache reconstruction"));
         }
-        let catalog = self.publish((&context, selected), &index, disk)?;
+        let catalog = self.publish((&context, selected), &mut index, disk)?;
         Ok(Rebuilt {
             context,
             index,
@@ -350,12 +360,12 @@ impl SessionCache {
     pub(crate) fn publish(
         &self,
         current: (&CachedContext, Option<&EventId>),
-        index: &Index,
+        index: &mut Index,
         disk: &mut Disk,
     ) -> Result<crate::catalog::RowWrite, StoreError> {
         let (context, selected) = current;
         let dir = self.paths.session_dir(&context.session_id)?;
-        publish_derived(disk, &dir.join("sparse-index.jsonl"), &index.bytes()?, &self.probe)?;
+        let index_file = index.publish(&dir.join("sparse-index.jsonl"), disk, &self.probe)?;
         let summary =
             crate::catalog_row::CatalogEntry::new(context, Stamp::read(&self.paths.events_log(&context.session_id)?)?);
         publish_derived(disk, &dir.join("summary.json"), &encode(&summary)?, &self.probe)?;
@@ -366,7 +376,7 @@ impl SessionCache {
         let checkpoint = Checkpoint {
             version: 2,
             source: Stamp::read(&self.paths.events_log(&context.session_id)?)?,
-            index: Stamp::read(&dir.join("sparse-index.jsonl"))?,
+            index: index_file,
             summary: Stamp::read(&dir.join("summary.json"))?,
             anchor_hash,
             selected: selected.cloned(),

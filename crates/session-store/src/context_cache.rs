@@ -189,9 +189,7 @@ impl CachedContext {
                 });
             }
         }
-        for message in &self.tail {
-            tail.push(message.projected()?);
-        }
+        tail.extend(self.tail_messages()?);
         if tail.len() != self.active_count {
             return Err(crate::recovery::corrupt("active context coverage mismatch"));
         }
@@ -215,6 +213,11 @@ impl CachedContext {
             tail,
             activity_at: self.activity_at,
         })
+    }
+
+    /// The newest messages, which this cache holds itself.
+    pub fn tail_messages(&self) -> Result<Vec<ProjectedMessage>, StoreError> {
+        self.tail.iter().map(InlineMessage::projected).collect()
     }
 
     pub fn materialize_stub(

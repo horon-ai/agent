@@ -31,7 +31,7 @@ fn revised_message() -> Index {
 
 #[test]
 fn the_file_spells_out_what_rows_hold_as_values() {
-    let bytes = revised_message().bytes().expect("the file");
+    let bytes = revised_message().bytes(0).expect("the file");
     let rows: Vec<String> = bytes
         .split_inclusive(|byte| *byte == b'\n')
         .map(|line| {
@@ -61,7 +61,7 @@ fn the_file_spells_out_what_rows_hold_as_values() {
     );
 
     let read = Index::parse(&bytes).expect("the file reads back");
-    assert_eq!(read.bytes().expect("the file again"), bytes);
+    assert_eq!(read.bytes(0).expect("the file again"), bytes);
     let active = read.active(1).expect("one active message");
     assert_eq!(active[0].row.event_id(), id(MESSAGE));
     assert_eq!(active[0].source.event_id(), id(REVISION));

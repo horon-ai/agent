@@ -3,12 +3,14 @@
 //! A session keeps its index for as long as it is open, so a row holds its
 //! identity and hash as values and names another row by position.
 //! `sparse-index.jsonl` spells all of them out, as [`Row`] does.
-use crate::cache_io::{ObservedFile, ReadProbe, decode, encode};
+use crate::blobs::Disk;
+use crate::cache_io::{ObservedFile, ReadProbe, Stamp, decode, encode, extend_derived, publish_derived};
 use crate::recovery::corrupt;
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use uuid::Uuid;
 
 /// An event identity: the bytes of a uuid in canonical spelling, which is how
@@ -151,6 +153,9 @@ pub(crate) struct Index {
     rows: Vec<Location>,
     /// The first row of each identity.
     by_id: HashMap<Key, u32>,
+    /// The file as this index last wrote it, and how many rows it carries. Those
+    /// rows have not changed since.
+    written: Option<(Stamp, usize)>,
 }
 impl Index {
     pub fn from_events(events: &[EventEnvelope]) -> Result<Self, StoreError> {
@@ -176,6 +181,7 @@ impl Index {
         Self {
             rows: Vec::with_capacity(rows),
             by_id: HashMap::with_capacity(rows),
+            written: None,
         }
     }
 
@@ -228,9 +234,30 @@ impl Index {
         })
     }
 
-    pub fn bytes(&self) -> Result<Vec<u8>, StoreError> {
+    /// Bring the index file up to date and report the file.
+    ///
+    /// A conversation only grows, so the file usually lacks nothing but the rows
+    /// of the last commits. It is written anew when it is not the file this index
+    /// wrote, or when an older row changed.
+    pub fn publish(&mut self, path: &Path, disk: &mut Disk, probe: &ReadProbe) -> Result<Stamp, StoreError> {
+        let written = self
+            .written
+            .take()
+            .filter(|(stamp, _)| Stamp::read(path).is_ok_and(|now| now == *stamp));
+        match written {
+            Some((_, rows)) if rows == self.rows.len() => {}
+            Some((stamp, rows)) => extend_derived(disk, path, (stamp.len, &self.bytes(rows)?), probe)?,
+            None => publish_derived(disk, path, &self.bytes(0)?, probe)?,
+        }
+        let stamp = Stamp::read(path)?;
+        self.written = Some((stamp.clone(), self.rows.len()));
+        Ok(stamp)
+    }
+
+    /// The rows from the one at `first` on, as the file spells them.
+    fn bytes(&self, first: usize) -> Result<Vec<u8>, StoreError> {
         let mut bytes = Vec::new();
-        for (ordinal, row) in self.rows.iter().enumerate() {
+        for (ordinal, row) in self.rows.iter().enumerate().skip(first) {
             let RecordRef {
                 id,
                 hash,
@@ -323,6 +350,7 @@ impl Index {
                 revisions.insert(payload.target_event_id.clone(), id);
             }
         }
+        self.written = None;
         for row in &mut self.rows {
             row.active = None;
         }
@@ -343,6 +371,9 @@ impl Index {
             source: position(self.position(source)?)?,
         };
         let row = self.position(id)?;
+        if self.written.as_ref().is_some_and(|(_, rows)| row < *rows) {
+            self.written = None;
+        }
         self.rows[row].active = Some(active);
         Ok(())
     }

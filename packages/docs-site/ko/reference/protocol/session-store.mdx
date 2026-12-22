@@ -91,7 +91,9 @@ sessions/
 
 원본은 `sync_file`과 `sync_dir`로 확정한다. `checkpoint.json`, `sparse-index.jsonl`, `summary.json`,
 `facade-cache.json`과 `.catalog.index.jsonl`은 파생물이다. 파생물은 임시 파일에 쓰고 rename만 하며
-flush하지 않으므로, 크래시는 재생성 비용만 낸다. 스탬프나 sha256 검사에 실패한 파생 파일은 writer
+flush하지 않으므로, 크래시는 재생성 비용만 낸다. 계속 늘어나는 두 파일 `sparse-index.jsonl`과
+`.catalog.index.jsonl`은 보통 끝에 새 행만 덧붙인다. 그래서 긴 세션이나 세션이 많은 홈의 커밋도 새 홈의
+커밋보다 많이 쓰지 않는다. 판독기는 색인을 체크포인트가 적어 둔 길이까지만 읽는다. 스탬프나 sha256 검사에 실패한 파생 파일은 writer
 락 아래에서 다시 만든다. 원본과 파생의 경계, 재생성 조건, `[storage] sync`는
 [`crates.mdx`](/ko/reference/architecture/crates)의 "저장 내구성은 core 정책이고 flush 호출만 OS에 맡긴다"에
 있다. `doctor`는 원본의 손상을 보고하며 고치지는 않는다.
@@ -520,7 +522,7 @@ HOME의 레거시 배치로 다시 쓴다. `recover-to`는 검증된 접두부�
 | 페이지 전송 바이트 | 16 MiB, 이스케이프 봉투 포함 | `replication.rs::MAX_WIRE_BYTES` |
 | blob 청크 | 1 MiB | `blob_exchange.rs::BLOB_CHUNK_BYTES` |
 | 이력 페이지 | 기본 50, 최대 200 | `GetHistoryPage` |
-| 카탈로그 인덱스 재작성 | 죽은 바이트가 살아 있는 바이트의 2배 초과, 또는 64 MiB 초과 | `catalog.rs::needs_compaction` |
+| 카탈로그 인덱스 재작성 | 죽은 바이트가 살아 있는 바이트의 2배 초과, 또는 64 MiB 초과. 파일이 제 크기의 1/8∼1/4만큼, 적어도 4 KiB 커졌을 때 센다 | `catalog.rs::needs_compaction`, `catalog.rs::counts_dead_bytes` |
 | 새 세션의 표식-로그 창 | 표식은 첫 로그 줄보다 먼저 내구화된다. 그 사이에 프로세스가 죽으면 표식만 남거나, 완성된 기록이 없는 로그가 남는다. 확인된 저장이 없으므로 목록 조회는 그 세션만 빼고 나머지를 보여 준다. 세션을 다시 열어 저장하면 표식이 지워진다. 로그를 먼저 내구하게 하려면 append마다 순서를 뒤집어야 하므로 이 창은 현재 구조의 한계로 남긴다 | `writer.rs::dirty`, `catalog.rs::list` |
 
 ## 영속 런타임 상태 저널
