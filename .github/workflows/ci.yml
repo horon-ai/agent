@@ -1492,8 +1492,8 @@ jobs:
             -- server::runtime_commands::tests::dirs_command_lists_canonical_roots_and_removes_only_the_list --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 1 \
-            -- server::runtime_commands::tests::a_review_names_the_pull_request_or_the_working_tree --nocapture
+            --timeout 600 --min-passed 2 \
+            -- server::runtime_commands::tests::a_review_names_ --nocapture
 
       - name: Run skill_manage cohort
         shell: bash
