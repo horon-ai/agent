@@ -106,7 +106,7 @@ jobs:
         with:
           key: structural-perf-${{ runner.os }}
           # Only `dev` saves; see ci.yml.
-          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
           cache-on-failure: "false"
 
       - name: Install mold linker (Linux)

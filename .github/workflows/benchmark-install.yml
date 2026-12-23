@@ -297,6 +297,7 @@ jobs:
         # beside the job's failing exit status.
         if: ${{ always() }}
         with:
+          overwrite: true
           name: install-${{ matrix.platform }}-${{ github.run_id }}
           path: install-results/
           retention-days: 30

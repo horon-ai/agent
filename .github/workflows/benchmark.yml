@@ -324,6 +324,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ needs.plan.outputs.jcode == 'true' }}
         with:
+          overwrite: true
           name: jcode-release-${{ github.run_id }}
           path: jcode-release.json
           retention-days: 30
@@ -354,6 +355,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ needs.plan.outputs.npm == 'true' }}
         with:
+          overwrite: true
           name: npm-competitors-${{ github.run_id }}
           path: npm-competitors.json
           retention-days: 30
