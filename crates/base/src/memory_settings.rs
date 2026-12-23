@@ -406,6 +406,7 @@ pub fn spec(key: &str) -> Option<&'static MemorySetting> {
 pub fn save(key: &str, raw: &str) -> Result<()> {
     let setting = spec(key).context("Unknown or non-editable memory setting")?;
     let value = setting.edit_value(raw)?;
+    crate::config::Managed::current().keep(key, true)?;
     let path = Config::path().context("No daemon config path")?;
     save_at(&path, setting, value)?;
     Config::invalidate_cache();
@@ -413,6 +414,7 @@ pub fn save(key: &str, raw: &str) -> Result<()> {
 }
 
 pub(crate) fn save_backend(kind: Option<crate::config::MemoryBackendKind>) -> Result<()> {
+    crate::config::Managed::current().keep("memory.backend", true)?;
     let path = Config::path().context("No daemon config path")?;
     update_at(&path, |original| {
         let mut doc = original

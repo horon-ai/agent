@@ -120,6 +120,8 @@ impl Config {
     /// Persist the timezone preference (`auto` or an explicit canonical IANA
     /// timezone) to `config.toml` and sync the process-active timezone.
     pub fn set_timezone_setting(setting: TimezoneSetting) -> anyhow::Result<()> {
+        let managed = super::Managed::current();
+        managed.keep("display.timezone", setting != managed.config.timezone_setting())?;
         let mut cfg = Self::load_for_update()?;
         cfg.display.timezone = setting;
         cfg.timezone = None;

@@ -205,6 +205,7 @@ pub fn set_gateway_enabled(enabled: bool) -> Result<ToggleOutcome> {
     if config.gateway.enabled == enabled {
         return Ok(ToggleOutcome::Unchanged { enabled });
     }
+    crate::config::Managed::current().keep("gateway.enabled", true)?;
     config.gateway.enabled = enabled;
     config.save()?;
     crate::logging::info(&format!(

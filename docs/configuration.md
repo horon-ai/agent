@@ -41,6 +41,7 @@ enabled = true
 ```
 
 - Its values win over `config.toml`, `--config` files, flags and environment variables. Tables merge key by key, so everything it does not name stays the user's; a list replaces the user's list.
+- A flag, slash command or client request that asks for another value of a fixed setting, such as `--advisor off`, `--provider-profile` or `/model`, is refused with the setting and the file. One that asks for the fixed value works.
 - `horon config show` names the file beside each value it fixes, and `horon config set` refuses to change one. When a value does not change although `config.toml` says otherwise, look there first.
 - An editor that switches a session's approval mode can ask more often than the file says, not less.
 - A mistake does not lift a policy: with a file that cannot be read or parsed, has an unknown key, or a value this version does not know, Horon does not start and says what is wrong. A running daemon keeps the values it had. `horon update`, `horon version` and `horon config` still work.

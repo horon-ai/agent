@@ -119,6 +119,8 @@ pub fn command_language(session_id: &str, args: &[String]) -> Result<(Value, Str
                 ));
             }
             let setting = LanguageSetting::parse_strict(value).map_err(anyhow::Error::new)?;
+            let configured = crate::config::config().language_setting();
+            crate::config::Managed::current().keep("display.language", setting != configured)?;
             set_session_language_override(session_id, Some(setting));
             let effective = setting.resolve(detected);
             let (key, source_key, source) = if setting.is_auto() {

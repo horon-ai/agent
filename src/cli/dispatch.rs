@@ -118,6 +118,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
     {
         crate::config::Config::set_run_overlays(&model_overrides.config_overlay)?;
     }
+    super::launch_overrides::refuse_managed(&args, &crate::config::Managed::current())?;
 
     if let Some(profile_name) = args
         .provider_profile

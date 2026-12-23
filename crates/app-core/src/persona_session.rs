@@ -246,6 +246,7 @@ pub fn command(session_id: &str, args: &[String]) -> Result<(Value, String)> {
                 persona::store::load(&selector, dir)?;
             }
             let selector = selector.to_string();
+            crate::config::Managed::current().persona(&selector)?;
             set_session_persona(session_id, Some(selector.clone()));
             let (data, text) = ops::status(Some(&selector), dir);
             Ok((data, format!("{text}\nApplies from the next turn.")))

@@ -262,6 +262,9 @@ fn named_profile_from_env() -> Option<String> {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
     })
+    // A variable left in the environment gives way to a provider the
+    // administrator fixed; a flag that names another one was refused already.
+    .filter(|name| crate::config::Managed::current().provider(name).is_ok())
 }
 
 /// Build the runtime for one named `[providers.<name>]` profile.

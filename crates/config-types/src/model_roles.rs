@@ -182,7 +182,8 @@ impl ModelRoles {
         }
     }
 
-    fn value_for(&self, role: ModelRole) -> Option<&str> {
+    /// The entry of `role` itself, without the resolution chain.
+    pub fn value_for(&self, role: ModelRole) -> Option<&str> {
         match role {
             ModelRole::Default => self.default.as_deref(),
             ModelRole::Plan => self.plan.as_deref(),

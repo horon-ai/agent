@@ -14,6 +14,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Set when the launch named its own model, which a default preset then keeps.
 static LAUNCH_MODEL_PINNED: AtomicBool = AtomicBool::new(false);
 
+/// Fail when applying `preset` would change what the administrator fixed.
+fn check_managed_preset(preset: &SessionModelPreset, keep_model: bool) -> Result<()> {
+    let managed = crate::config::Managed::current();
+    let profile = crate::judge::active_profile_name();
+    if let Some(model) = preset.model.as_deref().filter(|_| !keep_model) {
+        managed.model(model, profile.as_deref())?;
+    }
+    if let Some(effort) = preset.effort.as_deref() {
+        managed.effort(effort, profile.as_deref())?;
+    }
+    for (role, model) in &preset.roles {
+        managed.worker_model(role, model)?;
+    }
+    for (name, settings) in &preset.subagents {
+        managed.subagent(name, settings.model.as_deref(), settings.effort.as_deref())?;
+    }
+    Ok(())
+}
+
 impl Agent {
     /// Record whether this process was started with an explicit model.
     pub fn set_launch_model_pinned(pinned: bool) {
@@ -115,6 +134,7 @@ impl Agent {
         if !apply {
             return Ok(unknown);
         }
+        check_managed_preset(preset, keep_model)?;
         let previous = self.active_preset_roles();
         if let Some(model) = preset.model.as_deref().filter(|_| !keep_model) {
             self.set_model(model)?;
@@ -231,6 +251,7 @@ impl Agent {
         let before = (self.provider.model(), self.provider.reasoning_effort());
         let applied = match config.model_presets.get(name) {
             Some(preset) => self.check_model_preset(preset, keep_model).and_then(|_| {
+                check_managed_preset(preset, keep_model)?;
                 if let Some(model) = preset.model.as_deref().filter(|_| !keep_model) {
                     crate::provider::set_model_with_auth_refresh(self.provider.as_ref(), model)?;
                 }

@@ -11,10 +11,10 @@
 //! rewritten inside the active `[providers.<name>]` profile, which is where
 //! roles live.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
-use super::args::Args;
+use super::args::{Args, Command};
 
 /// Launch flags that override roles and prewalk for this process only.
 #[derive(clap::Args, Debug)]
@@ -62,7 +62,7 @@ pub(crate) struct LaunchOverrideArgs {
 use super::output;
 use super::provider_init::ProviderChoice;
 use crate::config::{
-    Config, ModelReference, ModelRole, ModelRoles, NamedProviderConfig, PrewalkConfig, parse_model_reference,
+    Config, Managed, ModelReference, ModelRole, ModelRoles, NamedProviderConfig, PrewalkConfig, parse_model_reference,
     resolve_role_model,
 };
 
@@ -89,6 +89,66 @@ struct PrewalkOverride {
     ignored: Option<String>,
     /// The model the effective `into` resolves to, for the report.
     target: Option<String>,
+}
+
+/// Fail when a flag would change a setting the administrator fixed.
+///
+/// Runs before any flag is applied, so `args` still holds what was typed.
+pub(crate) fn refuse_managed(args: &Args, managed: &Managed<'_>) -> Result<()> {
+    let config = managed.config;
+    let requested = nonempty(args.provider_profile.as_deref()).or_else(|| match &args.provider {
+        ProviderChoice::Auto => None,
+        ProviderChoice::OpenaiCompatible => Some("openai-compatible".to_string()),
+        ProviderChoice::Profile(name) => nonempty(Some(name)),
+    });
+    if let Some(name) = requested.as_deref() {
+        managed.provider(name).context("--provider-profile cannot change it")?;
+    }
+    let profile = requested.or_else(|| nonempty(config.provider.default_provider.as_deref()));
+    let profile = profile.as_deref();
+    if let Some(model) = args.model.as_deref() {
+        managed.model(model, profile).context("--model cannot change it")?;
+    }
+    for (role, model) in parse_role_overrides(&args.launch.role)? {
+        match (role, profile) {
+            (ModelRole::Default, _) => managed.model(&model, profile),
+            (_, Some(profile)) => managed.role(role, &model, profile),
+            (_, None) => Ok(()),
+        }
+        .context("--role cannot change it")?;
+    }
+    if args.launch.no_prewalk {
+        managed
+            .keep("prewalk.enabled", config.prewalk.enabled)
+            .context("--no-prewalk cannot change it")?;
+    } else if let Some(into) = args.launch.prewalk.as_deref() {
+        managed
+            .keep("prewalk.enabled", !config.prewalk.enabled)
+            .and_then(|()| {
+                let changes = config.prewalk.into.as_deref() != Some(into.trim());
+                managed.keep("prewalk.into", changes)
+            })
+            .context("--prewalk cannot change it")?;
+    }
+    let Some(Command::Run { model_overrides, .. }) = &args.command else {
+        return Ok(());
+    };
+    if let Some(effort) = model_overrides.thinking.as_deref() {
+        managed.effort(effort, profile).context("--thinking cannot change it")?;
+    }
+    if let Some(tier) = model_overrides.service_tier.as_deref() {
+        managed.service_tier(tier).context("--service-tier cannot change it")?;
+    }
+    if let Some(choice) = model_overrides.advisor.as_deref() {
+        let changes = (choice == "on") != config.advisor.enabled;
+        managed
+            .keep("advisor.enabled", changes)
+            .context("--advisor cannot change it")?;
+    }
+    if let Some(persona) = model_overrides.persona.as_deref() {
+        managed.persona(persona).context("--persona cannot change it")?;
+    }
+    Ok(())
 }
 
 /// Apply the launch overrides, or fail before anything reads a model.
