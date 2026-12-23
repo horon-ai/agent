@@ -234,6 +234,15 @@ JetBrains와 다른 ACP 클라이언트도 같은 두 값을 받는다. 표준 �
 | 무인 실행 | 턴 복구, 영속 대기 입력을 다루는 `horon runtime-state`, 사람을 기다리다 멈춘 실행에 사람의 판정을 기록하는 `horon approvals`가 사람이 자리에 없는 실행을 받친다([문서](https://agent.horon.ai/ko/reference/safety/safety)). |
 | 에이전트 간 메시지 | 기본으로 켜진 `irc` 메일박스 버스(`[tools] irc = false`로 끈다)로 한 데몬 안의 에이전트가 `send`, `wait`, `inbox`, `list`를 쓴다([문서](https://agent.horon.ai/ko/reference/runtime/irc)). |
 | 페르소나 | 검증된 TOML 파일로 에이전트에 다른 이름과 말투(어조, 길이, 한국어 높임 등급, 사용자 호칭)를 준다. `horon persona`, TUI의 `/persona`, `run --persona`로 다룬다. 페르소나는 산문만 바꾸고 도구, 권한, 안전 규칙은 바꾸지 않으며, 기본 `horon`은 프롬프트를 그대로 둔다([문서](https://agent.horon.ai/ko/reference/runtime/persona)). |
+| 브라우저 | `browser`가 설치된 Chromium 계열 브라우저를 전용 프로필로 다룬다. 페이지를 텍스트로 읽고, 클릭하고 입력하며, 페이지 오류를 알리고 화면을 찍는다. `bash`처럼 승인을 묻고 샌드박스에서는 꺼진다([문서](https://agent.horon.ai/ko/reference/runtime/tools)). |
+| 디버거 | `debug`가 lldb-dap, gdb, debugpy, Delve 아래에서 프로그램을 실행하거나 붙는다. 중단점, 단계 실행, 변수를 쓰며 명령과 같은 승인과 샌드박스를 거친다([문서](https://agent.horon.ai/ko/reference/runtime/tools)). |
+| 편집 뒤 오류 알림 | 실행 중인 언어 서버가 모델이 바꾼 파일을 검사한다. 변경을 늦추지 않고, 새 오류는 턴이 끝나기 전에 모델에게 전달된다([문서](https://agent.horon.ai/ko/reference/runtime/edit-diagnostics)). |
+| 풀 리퀘스트, 이슈, 노트북 | `read pr://<번호>`와 `issue://<번호>`는 사용자의 `gh` 로그인으로 한 페이지를 보여 준다. `.ipynb` 파일은 셀 단위로 읽고 고친다([문서](https://agent.horon.ai/ko/reference/runtime/tools)). |
+| 샌드박스 | `[sandbox] enabled = true`면 운영체제가 모델의 명령과 파일 도구를 작업 공간 안에 가둔다. 네트워크도 끊을 수 있다. 기본은 꺼짐([문서](https://agent.horon.ai/ko/reference/safety/security)). |
+| 루프와 리뷰 | `/loop 10m <프롬프트>`는 세션에서 프롬프트를 반복하고, `/review`는 편집하지 않는 두 번째 에이전트가 작업 트리, 범위, 커밋, 풀 리퀘스트를 검토한다([문서](docs/tui.md)). |
+| 기기 전체 설정 | 관리자의 `managed.toml`이 그 기기의 모든 사용자에게 설정값을 고정한다([문서](docs/configuration.md)). |
+| OpenTelemetry | `[features] otel = true`면 프롬프트, 답, 도구 본문 없이 추적, 지표, 이벤트를 보낸다([문서](docs/configuration.md#opentelemetry)). |
+| Vim 키 | `editor.vim = true`면 터미널 입력창에 Vim 모드가 생긴다([문서](docs/tui.md)). |
 | GitHub Action | `uses: horon-ai/agent@<태그>`가 리눅스, macOS, Windows 워크플로에서 프롬프트를 실행하고 답을 출력값으로 돌려준다([문서](docs/github-action.md)). |
 | 워크스페이스 신뢰 | 프로젝트 안의 MCP 설정은 다이제스트를 신뢰하기 전까지 건너뛰고, `--trust-workspace`가 그 결정을 기록한다([문서](https://agent.horon.ai/ko/reference/safety/security)). |
 | OpenSSL 없는 TLS | 내장 webpki 루트와 OS 신뢰 저장소를 합쳐 쓰는 rustls다. Linux 바이너리는 glibc, libm, libgcc_s만 있으면 뜬다([문서](https://agent.horon.ai/ko/reference/release/install)). |
