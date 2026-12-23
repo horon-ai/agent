@@ -80,6 +80,16 @@ fn a_session_lists_and_stops_only_its_own_loops() {
 }
 
 #[test]
+fn a_waiting_loop_keeps_the_daemon_until_it_is_stopped() {
+    let _home = home();
+    assert!(!keeps_daemon());
+    run("ses_keep", "10m check");
+    assert!(keeps_daemon());
+    run("ses_keep", "stop");
+    assert!(!keeps_daemon());
+}
+
+#[test]
 fn a_loop_comes_back_until_its_runs_are_used_up() {
     let _home = home();
     run("ses_runs", "10m x2 check");
