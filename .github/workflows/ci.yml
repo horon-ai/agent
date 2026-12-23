@@ -155,10 +155,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          # Only a first attempt on `dev` saves: `dev` and every pull request
-          # into it restore that copy. One copy is 4 GB of the 10 GB repository
-          # quota, so `main` keeps none, and its one run per release is cold.
-          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
+          # Only `dev` saves: `dev` and every pull request into it restore that
+          # copy. One copy is 4 GB of the 10 GB repository quota, so `main`
+          # keeps none, and its one run per release is cold. A later attempt
+          # saves too: a job no runner took runs first on one.
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
           cache-on-failure: "false"
           key: quality-${{ runner.os }}-1.99.1
           cache-all-crates: "true"
@@ -574,7 +575,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
           cache-on-failure: "false"
           # Suffix bumped to evict caches that held 1.83.0 / <unknown rustc>
           # artifacts produced before RUSTUP_TOOLCHAIN=stable pinned the job.
@@ -2765,7 +2766,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
           cache-on-failure: "false"
           key: windows-latest
           cache-all-crates: "true"
@@ -3336,7 +3337,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
           cache-on-failure: "false"
           key: windows-arm64-release-check
           cache-all-crates: "true"
@@ -3396,7 +3397,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
           cache-on-failure: "false"
           key: windows-cross-check
           cache-all-crates: "true"

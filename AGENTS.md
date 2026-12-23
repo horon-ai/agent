@@ -543,7 +543,7 @@ workflow (two-dot diff).
   not run on pull requests into `main` at all; their `dev` and `main` push runs
   cover the same files.
 - **One branch saves each Rust cache.** `ci.yml`, `structural-perf.yml` and the
-  two package workflows save on a first attempt on `dev`, whose copy `dev` and
+  two package workflows save on `dev`, whose copy `dev` and
   every pull request into it restore. One set is about 4 GB of the 10 GB quota,
   so `main` keeps none and its one run per release compiles everything. What is
   dispatched from any branch (benchmarks, loading A/B, Windows smoke) saves on

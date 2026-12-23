@@ -259,8 +259,11 @@ class WorkflowGuardTests(unittest.TestCase):
         # `main` for what is dispatched from any branch. Nothing restores what
         # a tag saved: five entries of a release took 3 GB of the 10 GB quota
         # and evicted every entry CI restores.
+        # On `dev` a later attempt saves too: a job no runner took runs first
+        # on one, and its cache was never written.
         def save_if(branch):
-            return f"save-if: ${{{{ github.ref == 'refs/heads/{branch}' && github.run_attempt == '1' }}}}"
+            first = '' if branch == 'dev' else " && github.run_attempt == '1'"
+            return f"save-if: ${{{{ github.ref == 'refs/heads/{branch}'{first} }}}}"
 
         on_dev = {'ci.yml', 'structural-perf.yml', 'package-compat.yml', 'package-windows.yml'}
         cached = set()

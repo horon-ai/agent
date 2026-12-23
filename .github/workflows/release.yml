@@ -910,6 +910,9 @@ jobs:
         with:
           release: "15.1"
           usesh: true
+          # Only this tag could restore the guest image it would cache, and the
+          # image is a tenth of the repository's cache quota.
+          disable-cache: "true"
           # Give the build VM enough room: aws-lc-sys + tract pull in heavy C/Rust.
           mem: 6144
           cpu: 4
