@@ -163,7 +163,7 @@ macOS를 포함한 모든 플랫폼에서 위 명령으로 측정을 시작한�
 
 1. **코드 변경 확인(push 자동 실행).** 직전 측정 커밋(`RESULTS.md`의 `<!-- bench-auto:start commit=... -->`) 이후 `src`, `crates`, `Cargo.toml`, `Cargo.lock`, `.cargo`, `rust-toolchain.toml`, `scripts/perf` 중 하나가 바뀌었는지 본다. 기록이 없거나 이력에 없는 커밋이면 부모 커밋과 비교한다. 바뀐 것이 없으면 끝낸다.
 2. **구조 게이트 대기.** 자동 push 실행은 같은 커밋의 `structural-perf.yml` push 실행이 성공할 때까지 최대 80분 기다린다.
-3. **벤치마크.** `benchmark.yml`을 `ref=main`, `os=all`, `suites=all`로 부른다(수동 `workflow_dispatch`에서는 전달한 `run_id`의 아티팩트를 내려받는다). 세 OS가 따로 돌고, `resolve`가 `horon`에 태그 기반 semver를 각인하는 한편 모든 경쟁 도구(`jcode --per-platform`과 npm `dist-tags.latest`)를 최신 안정 버전으로 해석한다.
+3. **벤치마크.** `benchmark.yml`을 `ref=main`, `os=all`, `suites=all`로 부른다. 제때 실행기를 받지 못한 작업(대부분 macOS arm64)은 `rerun-unassigned.yml`이 다시 실행한다. 세 OS가 따로 돌고, `resolve`가 `horon`에 태그 기반 semver를 각인하는 한편 모든 경쟁 도구(`jcode --per-platform`과 npm `dist-tags.latest`)를 최신 안정 버전으로 해석한다.
 4. **문서 갱신.** OS별 아티팩트를 모두 받아 `scripts/perf/bench_docs.py render`로 결과 페이지(`packages/docs-site/reference/performance/results.mdx`와 한국어 짝), `README.md`, `README.ko.md`의 생성 구간을 다시 쓰고, `packages/docs-site/images/reference/performance/charts`의 차트를 다시 그린다. 결과 페이지를 아직 `docs/performance/RESULTS.md`에 두는 브랜치(이전하기 전의 `main`)는 그곳에 쓰고 사이트로 복사한다. 그다음 `docs(perf): record benchmark for <sha> [skip ci]` 커밋 하나를 `main`과 `dev`에 push한다. 스크립트 단계는 측정한 커밋에 `scripts/perf/*.py`가 있으면 그 사본을 읽어 렌더링하고, 없으면 체크아웃한 커밋의 사본을 쓴다.
 
 문서 구간에는 OS 요약표(러너, 바이너리, 상태)와 OS별 절이 Linux, macOS, Windows 순서로 들어간다. 실패한 OS는 "일부 실패"로 표시하고 그때까지 잰 값을 남긴다. 결과가 없는 OS도 절을 지우지 않고 "결과 없음"으로 적는다. 구간 밖의 글은 바이트 단위로 그대로 둔다.

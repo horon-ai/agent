@@ -561,7 +561,8 @@ workflow (two-dot diff).
   part of this gating. `actionlint` must report nothing (`Workflow Lint`).
 - **A job that no runner took is run again.** GitHub cancels a job that waited 15
   minutes for a hosted runner, mostly macOS arm64 ones. `rerun-unassigned.yml`
-  runs it again until a runner takes it. It works from the copy on `main`; for
+  runs it again until a runner takes it, for CI, package, action and benchmark
+  runs. It works from the copy on `main`; for
   another run use `python3 scripts/ci/rerun_unassigned.py <run-id>`. Such a
   cancellation is not a failure of the change.
 - **Superseded runs are cancelled outside `main` and `dev`.** A newer run on

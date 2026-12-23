@@ -12,7 +12,7 @@ env:
 # the run it looks at.
 on:
   workflow_run:
-    workflows: [CI, Package compat, GitHub Action]
+    workflows: [CI, Package compat, GitHub Action, Benchmark, Benchmark docs]
     types: [completed]
 
 permissions:

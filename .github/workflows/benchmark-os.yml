@@ -402,6 +402,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
+          overwrite: true
           name: bench-bin-${{ inputs.os }}-${{ github.run_id }}
           path: bench-bin.tar
           retention-days: 1
@@ -416,6 +417,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ always() }}
         with:
+          overwrite: true
           name: bench-part-${{ inputs.os }}-build-${{ github.run_id }}
           path: bench-results/
           retention-days: 1
@@ -746,6 +748,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ always() }}
         with:
+          overwrite: true
           name: bench-part-${{ inputs.os }}-${{ matrix.unit }}-${{ github.run_id }}
           path: bench-results/
           retention-days: 1
@@ -828,6 +831,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ always() }}
         with:
+          overwrite: true
           name: bench-part-${{ inputs.os }}-compile-${{ github.run_id }}
           path: bench-results/
           retention-days: 1
@@ -891,6 +895,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
+          overwrite: true
           name: benchmark-${{ inputs.os }}-${{ github.run_id }}
           path: bench-results/
           retention-days: 30
