@@ -72,6 +72,19 @@ pub(super) fn try_idle<'a, T: Send + Sync>(
     Some((clients, sessions, members, ambient, jobs.try_idle_guard()?))
 }
 
+/// [`try_idle`] for a daemon that would exit. A waiting loop keeps it, because
+/// only the daemon delivers it; a reload keeps the loop and need not wait.
+pub(super) fn try_exit<'a, T: Send + Sync>(
+    clients: &'a RwLock<usize>,
+    sessions: &'a RwLock<HashMap<String, T>>,
+    members: &'a RwLock<HashMap<String, SwarmMember>>,
+    jobs: &'a BackgroundTaskManager,
+    ambient_work: &'a RwLock<()>,
+) -> Option<impl Send + 'a> {
+    try_idle(clients, sessions, members, jobs, ambient_work)
+        .filter(|_| !super::session_resources::loop_command::keeps_daemon())
+}
+
 /// No deadline. A busy daemon can keep serving the installed version for as
 /// long as needed. Hold no locks while sleeping or waiting for a request.
 pub(super) async fn wait_for_update<'a, T: Send + Sync>(

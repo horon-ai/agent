@@ -124,6 +124,9 @@ pub(super) async fn execute(
                 _ => "swarm",
             };
             let (explicit_model, label, requested) = role_args(args, role)?;
+            if let Some(model) = explicit_model.as_deref() {
+                crate::config::Managed::current().worker_model(role, model)?;
+            }
             let prompt = match command {
                 RuntimeCommand::Review => review_prompt(&requested),
                 RuntimeCommand::Judge => format!(
@@ -255,6 +258,7 @@ pub(super) async fn execute(
         RuntimeCommand::Advisor => {
             let configured = config.advisor.enabled;
             if let Some(enabled) = boolean_action(args, agent.advisor_enabled().unwrap_or(configured), false)? {
+                crate::config::Managed::current().keep("advisor.enabled", enabled != configured)?;
                 agent.set_advisor_enabled(enabled);
             }
             json!({"enabled": agent.advisor_enabled().unwrap_or(configured), "default_enabled": configured})
@@ -330,6 +334,9 @@ pub(super) async fn execute(
                 [] => {}
                 [arg] if matches!(arg.as_str(), "status" | "show") => {}
                 [transport] if matches!(transport.as_str(), "auto" | "https" | "websocket") => {
+                    let configured = config.provider.openai_transport.as_deref();
+                    crate::config::Managed::current()
+                        .keep("provider.openai_transport", configured != Some(transport.as_str()))?;
                     provider.set_transport(transport)?
                 }
                 _ => bail!("Usage: /transport [status|auto|https|websocket]"),
@@ -351,6 +358,7 @@ pub(super) async fn execute(
                 _ => bail!("Usage: /fast [on|off|priority|flex|auto|status]"),
             };
             if let Some(tier) = action {
+                crate::config::Managed::current().service_tier(tier)?;
                 provider.set_service_tier(tier)?;
             }
             json!({"service_tier": provider.service_tier(), "provider": provider.display_name()})

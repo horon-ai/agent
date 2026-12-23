@@ -362,6 +362,8 @@ async fn policy(session_id: &str, args: &[String]) -> Result<(Value, String)> {
     let Some(parsed) = IrcExternalPolicy::parse(raw) else {
         bail!("Unknown IRC policy \"{raw}\". Valid values: ask, allow, deny, confirm, default");
     };
+    let configured = crate::config::config().irc.external_policy;
+    crate::config::Managed::current().keep("irc.external_policy", parsed != configured)?;
     consent::registry().set_policy(&root, Some(parsed));
     Ok((
         json!({"action": "policy", "root_session_id": root, "policy": parsed.as_str(), "override": true}),

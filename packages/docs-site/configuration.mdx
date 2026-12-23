@@ -182,7 +182,7 @@ with fresh state. `0` disables the sweep; the daemon checks every ten seconds.
 
 ## Settings an administrator fixes
 
-One file holds settings for everyone on a machine, with the keys of `config.toml`: `/etc/horon/managed.toml` on Linux, `/Library/Application Support/Horon/managed.toml` on macOS and `C:\Program Files\Horon\managed.toml` on Windows. Its values win over the user's file, `--config` files, flags and environment variables.
+One file holds settings for everyone on a machine, with the keys of `config.toml`: `/etc/horon/managed.toml` on Linux, `/Library/Application Support/Horon/managed.toml` on macOS and `C:\Program Files\Horon\managed.toml` on Windows. Its values win over the user's file, `--config` files, flags and environment variables; a flag, command or request that asks for another value is refused and names the file.
 
 ```toml
 [tools]

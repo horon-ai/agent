@@ -190,6 +190,8 @@ pub fn execute_command(session_id: &str, args: &[String]) -> Result<(Value, Stri
                 return Ok((data, format!("Cleared session timezone override. {status}")));
             }
             let parsed = TimezoneSetting::parse_strict(value).map_err(anyhow::Error::new)?;
+            let configured = crate::config::config().timezone_setting();
+            crate::config::Managed::current().keep("display.timezone", parsed != configured)?;
             set_session_timezone_override(session_id, Some(parsed));
             let (data, status) = status_payload(session_id);
             Ok((data, format!("Updated session timezone. {status}")))

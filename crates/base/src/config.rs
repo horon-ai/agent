@@ -34,6 +34,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 mod artifact_output;
 pub use artifact_output::ArtifactOutputConfig;
+pub use config_file::managed::{Managed, worker_model_key};
 mod edit_mode;
 pub use edit_mode::{EditMode, FORMER_HASHLINE_EDIT_TOOL};
 mod tool_surface;
@@ -446,9 +447,8 @@ impl Config {
     /// Split from [`Config::storage_sync_mode`] so the fallback can be tested
     /// without depending on the process-wide "already warned" state.
     pub(crate) fn storage_sync_resolution(&self) -> (horon_agent_platform::SyncMode, Option<String>) {
-        let env = std::env::var_os("HORON_AGENT_STORAGE_SYNC");
-        let env = env.as_deref().and_then(|value| value.to_str());
-        let (mode, warning) = self.storage.resolve(env);
+        let env = config_file::managed::unfixed_env("HORON_AGENT_STORAGE_SYNC", "storage.sync");
+        let (mode, warning) = self.storage.resolve(env.as_deref());
         let mode = match mode {
             StorageSyncMode::Full => horon_agent_platform::SyncMode::Full,
             StorageSyncMode::Fast => horon_agent_platform::SyncMode::Fast,

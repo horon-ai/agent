@@ -111,13 +111,14 @@ gateway), not behind this gate.
 
 ## Managed settings
 
-`managed.toml` in the folder `platform::paths::managed_config_dir` names holds settings for everyone on a machine. `crates/base/src/config/managed.rs` puts them over the configuration at the end of `Config::apply_env_overrides`, which every load goes through, so no file, overlay, flag or variable comes after them.
+`managed.toml` in the folder `platform::paths::managed_config_dir` names holds settings for everyone on a machine. `crates/base/src/config/managed.rs` puts them over the configuration at the end of `Config::apply_env_overrides`, which every load goes through, so no file, overlay, flag or variable comes after them in the configuration.
 
 - **The folder** is one only an administrator can create or write, and no variable of the process moves it. On Windows it is under `Program Files` on the system drive, because any user may create a folder in `ProgramData`.
 - **Every value has to take effect.** Many settings read an unknown value as their default, which would drop a policy without a word. The file is therefore applied to the defaults once and compared: an unknown key, a value that comes back as another one, or a top-level `language` or `timezone` (which `[display]` outranks) is an error.
 - **An error stops the start** (`Config::check_managed` in `src/cli/startup.rs`), except for `update`, `install-release`, `version` and `config`. A process that is running logs it and keeps what the file said before. Removing the file lifts the policy.
+- **Changes at run time**: a flag (`--model`, `--provider-profile`, `--advisor`, `--thinking` and the like), a command or a client request that changes a value outside the configuration asks `Managed` first. Asking for another value is refused with the setting and the file; asking for the fixed one passes. `HORON_AGENT_PROVIDER_PROFILE_NAME` naming another provider than a fixed default is ignored, and a session's saved autoreview, autojudge and worker model choices from before the file are not read.
 - **Session overrides**: the approval mode an ACP connection chooses for its turns is raised to the managed one (`crates/app-core/src/tool/approval_override.rs`). A run's own floor could only raise it already.
-- **What it does not cover**: `mcp.json`, `tui.toml`, trust decisions and packages. It is no boundary against a user who can run other programs.
+- **What it does not cover**: `mcp.json`, `tui.toml`, trust decisions, packages, the model and effort a resumed session stored, and `HORON_AGENT_HOOKS_DISABLED`, which keeps a hook process from running hooks again. It is no boundary against a user who can run other programs.
 
 The file is read on each load of the configuration, and its change is noticed like that of `config.toml`.
 

@@ -93,6 +93,10 @@ fn sync_process_env_from_saved_api_key(profile: crate::provider_catalog::OpenAiC
 /// credential to the profile's env file, that value replaces a stale process
 /// env var first so the just-saved key actually wins (issue #453).
 pub(super) fn activate_auth_profile(provider_id: &str, saved_credentials_changed: bool) {
+    // Signing in must not move a provider the administrator fixed.
+    if crate::config::Managed::current().provider(provider_id).is_err() {
+        return;
+    }
     if crate::config::config().providers.contains_key(provider_id) {
         if crate::provider_catalog::apply_named_provider_profile_env(provider_id).is_err() {
             return;

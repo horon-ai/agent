@@ -73,6 +73,13 @@ impl Agent {
         let Some(target) = pick_effort_target(&ladder, keyword, current.as_deref()) else {
             return;
         };
+        let profile = crate::judge::active_profile_name();
+        if crate::config::Managed::current()
+            .effort(target, profile.as_deref())
+            .is_err()
+        {
+            return;
+        }
         self.turn_effort_override = Some(target.to_string());
     }
 }
