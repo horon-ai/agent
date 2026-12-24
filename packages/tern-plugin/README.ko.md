@@ -8,11 +8,11 @@ tern plugin install ./packages/tern-plugin
 
 설치 직후 또는 다음 실행 때 Tern이 플러그인을 불러옵니다. 설정에서 에이전트의 사용자 지정 목록에 **Horon Agent**가 추가됩니다. 기존 기본값은 유지됩니다. 새 에이전트 블록에서도 Horon을 쓰려면 기본 에이전트로 선택합니다. 명령 자동 연결은 **새 셸**부터 적용됩니다.
 
-macOS의 Tern 1.0과 zsh에서 확인했습니다. Python 3.8 이상이 있으면 채팅을 열기 전에 Horon이 모델 목록을 불러오도록 ACP 준비 상태를 확인합니다. Python이 없으면 `horon acp`를 바로 실행합니다. 이때 첫 채팅에서 현재 모델만 보이면 서버가 준비된 뒤 새 채팅을 엽니다.
+첫 화면에는 Horon Agent와 Tern 입력창이 보입니다. 첫 메시지를 보내면 마크다운, 코드, 도구 실행 카드와 파일 변경 내역이 표시됩니다. 설정 → 에이전트 → 채팅에서 작업 접기와 변경 내역 표시 방식을 조정합니다. Python 3.8 이상이 있으면 플러그인이 실시간 대화와 저장된 대화에서 Horon의 ACP 이벤트를 읽어 명령 설명과 종료 코드, 검색, 위임한 작업을 카드에 표시합니다. Python이 없으면 `horon acp`를 바로 실행하므로 첫 모델 목록과 일부 카드에서 세부 정보가 빠질 수 있습니다.
 
 | Tern 명령 팔레트 | 셸 명령 | 동작 |
 |---|---|---|
-| Horon: New chat | `horon` 또는 `tern acp horon` | 현재 폴더에서 Tern 채팅을 엽니다. |
+| Horon: New chat | `horon`, `horon-tui`, `horon-agent`, `hrn` 또는 `tern acp horon` | 현재 폴더에서 Tern 채팅을 엽니다. |
 | Horon: Ask in a new chat | `tern acp horon --prompt '프로젝트를 설명해 줘'` | 새 채팅에 첫 질문을 보냅니다. |
 | Horon: Browse sessions | `horon --resume` | 저장한 대화를 고릅니다. |
 | Horon: Continue last session | `horon --continue` | 현재 폴더의 최근 대화를 엽니다. |
@@ -24,7 +24,7 @@ macOS의 Tern 1.0과 zsh에서 확인했습니다. Python 3.8 이상이 있으�
 ## 문제 해결과 제거
 
 - `tern plugin list`와 Tern의 플러그인 설정을 확인합니다. 모델이 없으면 Horon에서 제공자를 설정합니다. 다른 명령이 이미 `horon`이라는 이름을 쓰면 사용자 지정 에이전트에서 이름을 바꿉니다. 기존에 직접 등록한 `horon acp`의 인수와 환경은 유지합니다.
-- 셸이 실행 경로를 덮어쓰면 명령 팔레트나 `tern acp horon`을 사용합니다. 파이프 입력과 터미널 다중화 프로그램, 다른 명령 옵션은 그대로 Horon에 전달합니다. 채팅을 열 수 없으면 `tern plain horon`으로 실행합니다. 실패한 질문은 자동으로 다시 보내지 않습니다.
+- Horon을 실행할 기기에 플러그인을 설치합니다. 새 Tern 창이나 탭에서는 플러그인이 `HORON_TERN_CHAT=1`을 설정하므로 이를 지원하는 `horon-tui`를 절대 경로로 실행해도 채팅을 엽니다. `--cwd`, `--session ID`, `--resume`, `--add-dir`도 지원합니다. 이전 버전은 셸 명령으로 실행합니다. 기존 셸에서는 `tern acp horon`을 사용합니다. 파이프 입력과 TUI 전용 옵션, screen, Zellij, `@tern-tsp`가 없는 tmux에서는 원래 명령을 실행합니다. Tern의 기본 화면 표시 기능을 껐다면 `tern plain horon`을 사용합니다. 실패한 질문은 자동으로 다시 보내지 않습니다.
 - omp 전용 링크와 자동 설치, Carly의 내부 모델, omp 전용 대화 내역 기능은 바뀌지 않습니다. Horon은 ACP에서 세션 분기를 제공하지 않습니다. Horon 전용 대화형 명령은 터미널 모드로 사용합니다.
 - `tern plugin remove horon` 실행 후 사용자 지정 에이전트에서 플러그인이 등록한 Horon Agent를 지우고 새 셸을 엽니다. 저장한 대화와 제공자 설정은 유지됩니다.
 

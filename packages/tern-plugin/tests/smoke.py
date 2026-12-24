@@ -34,7 +34,8 @@ class Provider(BaseHTTPRequestHandler):
         name = 'allowed.txt' if 'allow-test' in prompt else 'denied.txt'
         call = ('allow-test' in prompt or 'deny-test' in prompt) and messages[-1]['role'] != 'tool'
         if call:
-            args = {'command': 'printf verified > ' + name}
+            args = {'command': 'printf verified > ' + name + ' && printf card-output',
+                    'intent': 'Verify shell output'}
             delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_' + name,
                      'type': 'function', 'function': {'name': 'bash', 'arguments': json.dumps(args)}}]}
         else:
@@ -167,13 +168,28 @@ def smoke(root, env, server):
         send('horon run one-shot > result && echo run-complete')
         until(lambda: (root / 'result').exists() and 'verified-reply' in (root / 'result').read_text(), 'run')
         print('one-shot: verified-reply')
-        send('horon --model test-b')
+        # Exercise the built binary without going through the PATH launchers.
+        if binary := os.environ.get('HORON_TEST_TUI'):
+            send(shlex.quote(str(Path(binary).resolve(strict=True))) + ' --cwd ' + shlex.quote(str(root)))
+            expect('Horon Agent')
+            send('direct-test')
+            expect('verified-reply test-a')
+            run('tern', 'close', pane)
+            pane = run('tern', 'new', 'tab', '--cwd', str(root)).strip()
+            run('tern', 'focus', pane)
+            run('tern', 'wait', pane, '--until', 'prompt', '--timeout', '6')
+        send('horon-tui --model test-b')
         until(lambda: '"test-b"' in ctl('tree') and 'Horon Agent' in capture(), 'model')
+        print('welcome:', capture()[-350:], flush=True)
         send('allow-test')
         expect('allowed.txt')
         assert not (root / 'allowed.txt').exists()
         choose('Allow once')
         expect('allow-reply test-b')
+        until(lambda: 'Verify shell output' in ctl('tree'), 'shell card description')
+        until(lambda: 'card-output' in capture().splitlines(), 'shell command output')
+        print('card title: Verify shell output', flush=True)
+        print('tool:', capture()[-650:], flush=True)
         assert (root / 'allowed.txt').read_text() == 'verified'
         print('approved: verified')
         send('deny-test')
