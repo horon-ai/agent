@@ -39,6 +39,106 @@ class Cards(unittest.TestCase):
         printed = send('one', rawOutput={'output': 'example\n\nExit code: 1'}, status='completed')
         self.assertNotIn('exit_code', printed['rawOutput'])
 
+    def card(self, name, args, output):
+        calls = {}
+
+        def send(event, **fields):
+            update = {'sessionUpdate': event, 'toolCallId': 'card', **fields}
+            frame = {'method': 'session/update', 'params': {'sessionId': 'test', 'update': update}}
+            return json.loads(render_frame(json.dumps(frame).encode(), calls))['params']['update']
+
+        start = send('tool_call', name=name, rawInput=args)
+        end = send('tool_call_update', status='completed', rawOutput={'output': output},
+                   content=[{'type': 'content', 'content': {'type': 'text', 'text': output}}])
+        self.assertEqual(end['rawOutput']['output'], output)
+        return start, end, end['content'][0]['content']['text']
+
+    def test_read_and_directory_rows(self):
+        start, _, body = self.card('read', {'offset': 6, 'limit': 2}, '    7#123a:가\n    8#----:  b\n')
+        self.assertEqual((start['rawInput']['StartLine'], start['rawInput']['EndLine']), (7, 8))
+        self.assertEqual(body, '7\t가\n8\t  b\n')
+        _, _, body = self.card('ls', {}, '/root/\n  src/\n    a b.rs\n\n1 files, 1 directories')
+        self.assertEqual(body, '- /root/\n  - src/\n    - a b.rs')
+
+    def test_search_cards(self):
+        query = {'query': 'needle'}
+        header = 'query: needle\nmatches: 1 in 1 files\n\nsrc/lib.rs\n'
+        start, _, body = self.card('agentgrep', query, header + '  symbols: 1 total\n    - foo\n      - @ 4 needle')
+        self.assertEqual(start['rawInput']['output_mode'], 'content')
+        self.assertEqual(body, 'src/lib.rs:4:needle')
+        _, _, body = self.card('agentgrep', query, header + '    3 prev\n  @ 4 needle')
+        self.assertEqual(body, 'src/lib.rs-3-prev\nsrc/lib.rs:4:needle')
+        _, _, body = self.card('agentgrep', query, 'query: needle\nmatches: 0 in 0 files')
+        self.assertEqual(body, 'No matches found')
+        _, _, body = self.card('agentgrep', {'mode': 'find', 'glob': '*.rs'},
+                               'query: \ntop files: 1\n\n1. a b.rs\n   role: source\n   structure:')
+        self.assertEqual(body, 'a b.rs')
+        _, end, _ = self.card('agentgrep', {'mode': 'locate', 'path': '/project'},
+                              'locate: read\n1. lib.rs:21-27  score 0.68  matched: read\n')
+        self.assertEqual(end['locations'], [{'path': '/project/lib.rs', 'line': 21}])
+
+    def test_sources_and_unrecognized_results(self):
+        text = 'Search results for: project\n\n1. **Manual**\n   https://example.org/\n   Quick start\n\n'
+        _, end, body = self.card('web_search', {'query': 'project'}, text)
+        self.assertEqual(end['_meta']['claudeCode']['toolResponse']['results'][1]['content'],
+                         [{'title': 'Manual', 'url': 'https://example.org/'}])
+        self.assertIn('Quick start', body)
+        _, end, body = self.card('web_search', {}, 'provider unavailable')
+        self.assertEqual((end['name'], body), ('Horon web_search', 'provider unavailable'))
+
+    def test_answers_do_not_turn_recommendations_into_user_choices(self):
+        args = {'questions': [{'question': 'Pick', 'multi': True}]}
+        start, end, _ = self.card('ask', args, 'Answered 1 question(s) from the attached client.\n'
+                                 '- q1: Pick -> yes\nEvery choice above was selected by the person answering.')
+        self.assertTrue(start['rawInput']['questions'][0]['multiSelect'])
+        self.assertEqual(end['rawInput']['answers'], {'Pick': 'yes'})
+        _, end, body = self.card('ask', args, 'Resolved automatically\n- q1: Pick -> yes')
+        self.assertNotIn('rawInput', end)
+        self.assertIn('automatically', body)
+
+    def test_response_usage_keeps_agent_metadata_and_native_counts(self):
+        usage = {'totalTokens': 72, 'inputTokens': 60, 'outputTokens': 12}
+        result = {'stopReason': 'end_turn', '_meta': {'horon-agent': {'usage': usage}}}
+        frame = json.dumps({'id': 17, 'result': result}).encode()
+        self.assertEqual(json.loads(render_frame(frame, {}))['result'], {**result, 'usage': usage})
+        result['usage'] = {'totalTokens': 99}
+        native = json.dumps({'id': 18, 'result': result}).encode()
+        self.assertEqual(render_frame(native, {}), native)
+
+    def test_tasks_and_mcp_keep_their_identity(self):
+        task, _, _ = self.card('task', {'tasks': [{'name': 'review', 'agent': 'reviewer', 'task': 'Check edits'}]}, 'ok')
+        self.assertEqual(task['rawInput']['subagent_type'], 'reviewer')
+        self.assertEqual(task['rawInput']['prompt'], 'Check edits')
+        server, _, _ = self.card('mcp_call', {'server': 'docs', 'tool': 'list'}, '[]')
+        self.assertEqual(server['rawInput'], {'server': 'docs', 'tool': 'list', 'arguments': {}})
+
+    def test_diff_attachments_and_unknown_content_survive(self):
+        for item in [{'type': 'diff', 'path': '/a.rs', 'oldText': 'before', 'newText': 'after'},
+                     {'type': 'content', 'content': {'type': 'image', 'data': 'YWJj', 'mimeType': 'image/png'}},
+                     {'type': 'terminal', 'terminalId': 't0'}]:
+            update = {'sessionUpdate': 'tool_call_update', 'toolCallId': 'c1', 'content': [item],
+                      'rawOutput': {'output': 'file'}, '_meta': {'horon-agent': {'verdict': 'rejected'}}}
+            frame = {'method': 'session/update', 'params': {'sessionId': 's1', 'update': update}}
+            self.assertEqual(json.loads(render_frame(json.dumps(frame).encode(), {})), frame)
+
+    def test_plan_folds_only_into_an_unambiguous_pending_todo(self):
+        calls = {}
+
+        def send(session, **update):
+            frame = {'method': 'session/update', 'params': {'sessionId': session, 'update': update}}
+            return json.loads(render_frame(json.dumps(frame).encode(), calls))['params']['update']
+
+        plan = {'sessionUpdate': 'plan', 'entries': [{'content': 'verify', 'status': 'completed'}]}
+        send('s', sessionUpdate='tool_call', name='todo', toolCallId='first')
+        self.assertEqual(send('other', **plan), plan)
+        self.assertEqual(send('s', **plan), {'sessionUpdate': 'tool_call_update', 'toolCallId': 'first',
+                                            'rawInput': {'todos': plan['entries']}})
+        send('s', sessionUpdate='tool_call', name='todo', toolCallId='second')
+        self.assertEqual(send('s', **plan), plan)
+        for key in ('first', 'second'):
+            send('s', sessionUpdate='tool_call_update', toolCallId=key, rawOutput={'output': 'saved'})
+        self.assertEqual(send('s', **plan), plan)
+
     def test_permission_and_markdown_are_transparent(self):
         for method in ['session/request_permission', 'session/update']:
             frame = json.dumps({'method': method, 'params': {'update': {
