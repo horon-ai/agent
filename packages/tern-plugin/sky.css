@@ -1,0 +1,151 @@
+/* Horon's first screen only: a dotted dawn over a sea of clouds, drawn by sky.rs.
+   Each dot carries skylight, sunlight and air in red, green and blue. The colour
+   matrices below turn them into this theme's colours; the last row sets dot size. */
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) {
+    container: horon-sky / size;
+    isolation: isolate;
+    /* The horizon sits just under the composer. */
+    --hr-y: min(50% + 108px, 68%);
+}
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open)::before,
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open)::after,
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > :is(.tv-rows, .tv-pbars, .tv-blocks)::before,
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-rows::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: calc(-1 * var(--tv-py));
+    left: calc(-1 * var(--tv-px));
+    right: 0;
+    bottom: 0;
+    pointer-events: none;
+    font-size: var(--hr-dot, 4px);
+}
+/* Air: the smooth colour under the dots. */
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open)::before {
+    background:
+        radial-gradient(circle 84px at 85% var(--hr-y), light-dark(#fff6d0, #ffd98ac0) 30%, transparent),
+        radial-gradient(ellipse 380px 170px at 85% var(--hr-y), light-dark(#ffb070, #ff7a2ed0), transparent),
+        radial-gradient(ellipse 90% 130px at 85% var(--hr-y), light-dark(#ffc6a0, #f0704a90), transparent),
+        linear-gradient(light-dark(#8fbcf0, #030819), light-dark(#c2dcf9, #0a2358) 38%, light-dark(#e2ebfa, #245a9e) 54%, light-dark(#f9d3df, #b8707f) calc(var(--hr-y) - 14px), light-dark(#ffd9c2, #d98a78) var(--hr-y), light-dark(#a9bfe6, #39538c) var(--hr-y), light-dark(#c3d3f0, #050b1e));
+}
+/* The drawing twice: a soft wash of the clouds, then every dot. */
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > :is(.tv-rows, .tv-pbars)::before {
+    background-size: 320em 1em;
+    background-repeat: repeat-x;
+    animation: horon-drift 90s steps(360) infinite alternate;
+}
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-rows::before {
+    filter: color-matrix(.12 .74 .04 0 0  .26 .28 .10 0 .01  .54 .02 .20 0 .06  0 0 0 1 0) blur(3px);
+    mask-image: linear-gradient(transparent var(--hr-y), black calc(var(--hr-y) + 3px));
+}
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-pbars {
+    z-index: -1;
+    overflow: visible;
+    filter: color-matrix(.44 1.10 0 0 .04  .66 .56 .06 0 .13  .82 -.06 .14 0 .36  2.9 2.4 0 5.6 -5.6);
+}
+[data-theme='light'] .tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-rows::before {
+    filter: color-matrix(.52 .56 .06 0 .28  .46 .20 .08 0 .44  .22 -.18 .04 0 .78  0 0 0 1 0) blur(3px);
+}
+[data-theme='light'] .tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-pbars {
+    filter: color-matrix(.3 .3 0 0 .75  .2 -.18 0 0 .86  .05 -.46 0 0 1  2.9 2.4 0 5.6 -5.6);
+}
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-pbars::before {
+    bottom: calc(-1 * var(--tv-py));
+    /* The first mask cuts the dots, the second keeps the wordmark's place clear. */
+    mask-image:
+        radial-gradient(circle closest-corner, black, transparent),
+        radial-gradient(ellipse 250px 74px at 50% calc(50% - 176px), transparent 52%, black);
+    mask-size: 1em 1em, 100% 100%;
+    mask-position: calc(85% + .35em) var(--hr-y), 0 0;
+    mask-composite: intersect;
+}
+/* Stars hang around the wordmark's centre. */
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-rows::after,
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-blocks::before {
+    top: calc(50% - 186px);
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    width: .36em;
+    height: .36em;
+    border-radius: 50%;
+    animation: horon-twinkle 5s steps(20) infinite alternate;
+}
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-blocks::before { animation-delay: -5s; }
+/* Now and then a meteor crosses the night. */
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open)::after {
+    inset: 9% auto auto 34%;
+    width: 24em;
+    height: 1em;
+    font-size: 4px;
+    opacity: 0;
+    background: linear-gradient(90deg, #fff, #ffd9a8 18%, #7fb4ff00);
+    mask-image: radial-gradient(circle, black .32em, transparent .46em);
+    mask-size: 1em 1em;
+    transform: rotate(-24deg);
+    animation: horon-meteor 17s linear 3s infinite;
+}
+[data-theme='light'] .tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open)::after { display: none; }
+[data-theme='light'] .tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-rows::after,
+[data-theme='light'] .tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-blocks::before {
+    filter: brightness(1.7);
+}
+@keyframes horon-meteor {
+    0% { opacity: 0; transform: rotate(-24deg) translateX(0); }
+    1% { opacity: .95; }
+    4% { opacity: .8; }
+    6% { opacity: 0; transform: rotate(-24deg) translateX(-340px); }
+    to { opacity: 0; transform: rotate(-24deg) translateX(-340px); }
+}
+@keyframes horon-twinkle { from { opacity: 1; } to { opacity: .45; } }
+/* A pane nobody is looking at, or a still one, holds its frame. */
+.tv-grid:has(.sf-main.sf-fresh:is(.sf-paused, .sf-blurred, .sf-unfocused, .sf-still)[data-app='horon'])::after,
+.tv-grid:has(.sf-main.sf-fresh:is(.sf-paused, .sf-blurred, .sf-unfocused, .sf-still)[data-app='horon']) > :is(.tv-rows, .tv-pbars, .tv-blocks)::before,
+.tv-grid:has(.sf-main.sf-fresh:is(.sf-paused, .sf-blurred, .sf-unfocused, .sf-still)[data-app='horon']) > .tv-rows::after {
+    animation-play-state: paused;
+}
+/* Grey small print is too faint on a morning sky. */
+[data-theme='light'] .sf-main.sf-fresh[data-app='horon'] {
+    --t3: #3f4d66;
+    --sf-c-dim: #3f4d66;
+}
+/* Bigger panes get bigger dots, so the drawing always reaches both edges. */
+@container horon-sky (width > 1130px) { .tv-rows, .tv-pbars, .tv-blocks { --hr-dot: 5px; } }
+@container horon-sky (height > 920px) { .tv-rows, .tv-pbars, .tv-blocks { --hr-dot: 5px; } }
+@container horon-sky (width > 1410px) { .tv-rows, .tv-pbars, .tv-blocks { --hr-dot: 6px; } }
+@container horon-sky (height > 1100px) { .tv-rows, .tv-pbars, .tv-blocks { --hr-dot: 6px; } }
+@container horon-sky (width > 1690px) { .tv-rows, .tv-pbars, .tv-blocks { --hr-dot: 8px; } }
+@container horon-sky (height > 1280px) { .tv-rows, .tv-pbars, .tv-blocks { --hr-dot: 8px; } }
+@container horon-sky (width > 2260px) { .tv-rows, .tv-pbars, .tv-blocks { --hr-dot: 10px; } }
+@container horon-sky (width > 2820px) { .tv-rows, .tv-pbars, .tv-blocks { --hr-dot: 13px; } }
+/* A faint moving veil of Tern's native braille dots catches the first light.
+   Keep the horizon below the controls and leave the wordmark untouched. */
+.tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > .tv-blocks::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    inset: auto 0 calc(100% - var(--hr-y)) 0;
+    height: 150px;
+    opacity: light-dark(.3, .52);
+    background-image: omp-intro(braille band, #ffd9ad, #ffe9b9, #ff9764, #c2deff, #6198fc);
+    animation: horon-air 1800s steps(7200) infinite;
+}
+@keyframes horon-air { from { -stencil-time: 0s; } to { -stencil-time: 1800s; } }
+.tv-grid:has(.sf-main.sf-fresh:is(.sf-paused, .sf-blurred, .sf-unfocused, .sf-still)[data-app='horon']) > .tv-blocks::after {
+    animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+    .tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open)::after,
+    .tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > :is(.tv-rows, .tv-pbars, .tv-blocks)::before,
+    .tv-grid:has(.sf-main[data-app='horon'] .sf-slot.open) > :is(.tv-rows, .tv-blocks)::after {
+        animation: none;
+    }
+}
+/* Tern's own horizon line and intro sky would cross this one. */
+.sf-main.sf-fresh[data-app='horon'] .sf-slot.open::before,
+.sf-dock.sf-fresh[data-app='horon'] > .sf-col::before,
+.sf-dock.sf-fresh[data-app='horon'] > .sf-col::after {
+    content: none !important;
+}

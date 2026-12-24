@@ -286,6 +286,7 @@ pub(super) fn acp_subscribe_options(client_capabilities: &Value, additional_dirs
             terminal: flag("/terminal"),
         },
         permission_requests: true,
+        task_transcript: false,
         additional_dirs,
         protocol_version: None,
     }
@@ -385,7 +386,12 @@ impl AcpRuntime {
 
     fn subscribe_for_session(&self, id: u64, setup: &SessionSetup, target_session_id: Option<String>) -> Request {
         let capabilities = self.client_capabilities();
-        let acp = acp_subscribe_options(&capabilities, setup.additional_dirs.clone());
+        let mut acp = acp_subscribe_options(&capabilities, setup.additional_dirs.clone());
+        acp.task_transcript = self.profile.is_extended()
+            && capabilities
+                .pointer("/_meta/horon-agent/taskTranscript")
+                .and_then(Value::as_bool)
+                == Some(true);
         let mut request = subscribe_request(
             id,
             Some(&setup.cwd),
@@ -414,6 +420,7 @@ impl AcpRuntime {
                 terminal: false,
             },
             permission_requests: options.permission_requests,
+            task_transcript: options.task_transcript,
             additional_dirs: options.additional_dirs,
             protocol_version: Some(ACP_V2_PROTOCOL_VERSION as u32),
         }

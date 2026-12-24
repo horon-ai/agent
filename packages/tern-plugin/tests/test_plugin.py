@@ -152,11 +152,12 @@ class Plugin(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / 'test.luau'
             script.write_text('''
-local commands, hooks = {}, {}
+local commands, hooks, reload = {}, {}, nil
 local tern = {
     plugin = {dir = '/path with spaces'},
     command = function(def) commands[def.id] = def.run end,
     on = function(event, fn) hooks[event] = fn end,
+    timer = function(_, fn) reload = fn end,
 }
 ''' + source + '''
 local agent = {id = 'custom', command = '/my/cli'}
@@ -174,9 +175,17 @@ local cx = {
     toast = function(_, level) message = level end,
 }
 cx.prompt = function() return {next = function(_, f) f(input, nil, cx) end} end
+list[2] = {id = 'horon', name = 'Horon Agent', command = 'sh', args = {'/path with spaces/acp.sh'}}
+reload(cx)
+assert(list[2].name == 'Horon')
+list[2] = nil
 hooks.window_start(cx)
 hooks.window_start(cx)
 assert(#list == 2 and list[1] == agent)
+assert(list[2].name == 'Horon')
+list[2].name = 'My Agent'
+hooks.window_start(cx)
+assert(list[2].name == 'My Agent')
 assert(list[2].id == 'horon' and list[2].command == 'sh' and list[2].args[1] == '/path with spaces/acp.sh')
 commands.ask(cx)
 assert(submitted.prompt == input and submitted.command == 'tern acp horon')
@@ -250,5 +259,5 @@ assert(opened.command == 'tern plain horon' and opened.cwd == '/folder with spac
             env.update(TERN_CONFIG_DIR=tmp, TERN_DAEMON_SOCKET=tmp + '/test.sock')
             subprocess.run(['tern', 'plugin', 'install', ROOT], env=env, check=True, timeout=10)
             catalog = subprocess.check_output(['tern', 'plugin', 'list', '--json'], env=env, timeout=5)
-            self.assertIn('Horon Agent', json.dumps(json.loads(catalog)))
+            self.assertTrue(any(p['id'] == 'horon' and p['name'] == 'Horon' for p in json.loads(catalog)['plugins']))
             self.assertTrue(os.access(Path(tmp) / 'plugins/horon/bin/horon', os.X_OK))
