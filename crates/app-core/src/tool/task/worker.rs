@@ -433,8 +433,11 @@ impl Child {
     }
 
     fn observe(&self, event: ServerEvent, transcript: &mut Option<Transcript>) -> Result<()> {
-        if let Some(stream) = transcript {
-            stream.observe(self, &event);
+        if let Some(stream) = transcript
+            && !stream.forward(self, &event)
+        {
+            // Losing the editor ends only the live view, never the job.
+            *transcript = None;
         }
         match event {
             ServerEvent::ToolStart { name, .. } => self.report(format!("tool: {}", preview(&name))),
@@ -457,34 +460,35 @@ struct Transcript {
 }
 
 impl Transcript {
-    fn observe(&mut self, child: &Child, event: &ServerEvent) {
+    fn forward(&mut self, child: &Child, event: &ServerEvent) -> bool {
         let end = match event {
             ServerEvent::TextDelta { text } => {
                 self.pending.push_str(text);
-                let Some(last) = text.rfind('\n') else { return };
+                let Some(last) = text.rfind('\n') else { return true };
                 self.pending.len() - text.len() + last + 1
             }
             ServerEvent::TextDone | ServerEvent::ToolStart { .. } => self.pending.len(),
-            _ => return,
+            _ => return true,
         };
         if end == 0 {
-            return;
+            return true;
         }
-        if let (Some(sender), Some(job)) = (
-            crate::tool::acp_session::transcript_sender(&child.launch.parent, self.token),
-            &child.job,
-        ) {
-            let _ = sender.send(ServerEvent::Notification {
+        let Some(sender) = crate::tool::acp_session::transcript_sender(&child.launch.parent, self.token) else {
+            return false;
+        };
+        let message = redact_secrets(&self.pending[..end]);
+        self.pending.drain(..end);
+        sender
+            .send(ServerEvent::Notification {
                 from_session: "background_task".into(),
                 from_name: Some(child.plan.name.clone()),
                 notification_type: crate::protocol::NotificationType::Message {
                     scope: Some("task_transcript".into()),
-                    tldr: Some(job.clone()),
+                    tldr: child.job.clone(),
                 },
-                message: redact_secrets(&self.pending[..end]),
-            });
-        }
-        self.pending.drain(..end);
+                message,
+            })
+            .is_ok()
     }
 }
 
