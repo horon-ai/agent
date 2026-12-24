@@ -8,11 +8,11 @@ tern plugin install ./packages/tern-plugin
 
 Tern loads the plugin on install or the next launch. It adds **Horon Agent** under Settings → Agents → Custom agents and leaves your default agent alone. Select it as the default to use New agent block. Open a **new shell** for command interception. Existing shells keep their environment.
 
-Tern 1.0 on macOS with zsh is the tested setup. The chat launcher uses Python 3.8+ when available to run Horon's ACP readiness check before Tern requests its first session. This lets Horon load its model list. Without Python, it starts `horon acp` directly. If the first chat only lists the current model, open a second chat after the server is ready.
+The first screen shows Horon Agent and Tern's composer. After the first message, Tern displays Markdown, code, tool cards and file changes. Settings → Agents → Chat controls folding and edit layout. With Python 3.8+ the plugin reads Horon's ACP events, including saved turns, to show command intent, exit codes, searches and delegated tasks. Without Python it runs `horon acp` directly. The first model list may then contain only the current model and some cards show less detail.
 
 | In Tern | From a shell | Result |
 |---|---|---|
-| Horon: New chat | `horon` or `tern acp horon` | Start native chat in the working directory |
+| Horon: New chat | `horon`, `horon-tui`, `horon-agent`, `hrn` or `tern acp horon` | Start native chat in the working directory |
 | Horon: Ask in a new chat | `tern acp horon --prompt 'Explain this project'` | Send the first prompt |
 | Horon: Browse sessions | `horon --resume` | Choose a saved conversation |
 | Horon: Continue last session | `horon --continue` | Reopen the latest conversation in this directory |
@@ -24,7 +24,7 @@ Use `horon --resume ID`, `horon --model MODEL` and `horon --add-dir PATH` in a n
 ## Troubleshooting and removal
 
 - Check `tern plugin list` and Settings → Plugins. For a missing model configure a provider in Horon. If the ID `horon` already belongs to a different command, rename it under Custom agents first. A compatible existing entry keeps its arguments and environment.
-- Tern's shell integration supplies the launcher path on supported Unix shells. When a shell overrides it, use the palette or `tern acp horon` directly. Pipes, multiplexers and other CLI options go to Horon unchanged. If Tern cannot open a chat, use `tern plain horon`. Failed prompts are never retried automatically.
+- Install the plugin on the host running Horon. In new Tern panes the plugin sets `HORON_TERN_CHAT=1` so a matching `horon-tui` binary can also start chat by absolute path, with `--cwd`, `--session ID`, `--resume` or `--add-dir`. Older binaries need the shell launchers. Use `tern acp horon` in existing shells. Pipes, TUI-only options, screen, Zellij and tmux without `@tern-tsp` keep the original command. If native surfaces are disabled, use `tern plain horon`. Failed prompts are never retried automatically.
 - Tern's omp links, managed omp installation, Carly backend and omp-specific transcript features remain specific to omp. Horon does not advertise ACP session forking. Use terminal mode for Horon-specific interactive commands.
 - Remove the plugin's Horon Agent entry under Custom agents after `tern plugin remove horon` so it no longer points to the removed launcher. Open a fresh shell. This keeps saved Horon sessions and provider settings.
 

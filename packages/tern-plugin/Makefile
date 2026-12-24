@@ -8,7 +8,7 @@ build:
 	tern plugin types "$$tmp"; \
 	luau-lsp analyze --platform=standard --flag:LuauSolverV2=false --definitions="@tern=$$tmp/tern.d.luau" host.luau window.luau; \
 	luau-compile --null host.luau window.luau; \
-	shellcheck bin/horon acp.sh
+	shellcheck bin/* launch.sh acp.sh
 
 test:
 	python3 -B -m unittest discover -v -s tests
