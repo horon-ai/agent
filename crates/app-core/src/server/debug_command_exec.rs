@@ -575,6 +575,8 @@ pub(super) async fn execute_debug_command(
             return Err(anyhow::anyhow!("set_model: requires a model name"));
         }
         let mut agent = agent.lock().await;
+        let profile = crate::judge::active_profile_name();
+        crate::config::Managed::current().model(model, profile.as_deref())?;
         agent.set_model(model)?;
         let payload = serde_json::json!({
             "model": agent.provider_model(),
@@ -596,6 +598,8 @@ pub(super) async fn execute_debug_command(
             }
         };
         let mut agent = agent.lock().await;
+        let profile = crate::judge::active_profile_name();
+        crate::config::Managed::current().model(default_model, profile.as_deref())?;
         agent.set_model(default_model)?;
         let payload = serde_json::json!({
             "model": agent.provider_model(),

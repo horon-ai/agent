@@ -5,10 +5,145 @@ import os
 from pathlib import Path
 import pty
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from acp import render_frame
+
+
+class Cards(unittest.TestCase):
+    def test_parallel_calls_and_replay(self):
+        calls = {}
+
+        def send(session, **fields):
+            update = {'sessionUpdate': 'tool_call_update', 'toolCallId': 'shared', **fields}
+            request = {'jsonrpc': '2.0', 'method': 'session/update',
+                       'params': {'sessionId': session, 'update': update}}
+            return json.loads(render_frame(json.dumps(request).encode(), calls))['params']['update']
+
+        send('one', name='bash')
+        send('two', name='agentgrep')
+        command = send('one', rawInput={'command': 'false', 'intent': '실패 확인'})
+        self.assertEqual(command['rawInput']['description'], '실패 확인')
+        search = send('two', rawInput={'mode': 'find', 'query': '*.rs'})
+        self.assertEqual((search['name'], search['rawInput']['pattern']), ('glob', '*.rs'))
+        result = send('one', rawOutput={'output': 'failed\n\nExit code: 141'}, status='completed',
+                      _meta={'horon-agent': {'verdict': 'failed'}})
+        self.assertEqual((result['status'], result['rawOutput']['exit_code']), ('failed', 141))
+        replay = {'sessionUpdate': 'tool_call', 'name': 'bash', 'status': 'completed',
+                  'rawInput': {'command': 'echo', 'intent': 'print', 'description': 'saved'}}
+        self.assertEqual(send('one', **replay)['rawInput']['description'], 'saved')
+        printed = send('one', rawOutput={'output': 'example\n\nExit code: 1'}, status='completed')
+        self.assertNotIn('exit_code', printed['rawOutput'])
+
+    def card(self, name, args, output):
+        calls = {}
+
+        def send(event, **fields):
+            update = {'sessionUpdate': event, 'toolCallId': 'card', **fields}
+            frame = {'method': 'session/update', 'params': {'sessionId': 'test', 'update': update}}
+            return json.loads(render_frame(json.dumps(frame).encode(), calls))['params']['update']
+
+        start = send('tool_call', name=name, rawInput=args)
+        end = send('tool_call_update', status='completed', rawOutput={'output': output},
+                   content=[{'type': 'content', 'content': {'type': 'text', 'text': output}}])
+        self.assertEqual(end['rawOutput']['output'], output)
+        return start, end, end['content'][0]['content']['text']
+
+    def test_read_and_directory_rows(self):
+        start, _, body = self.card('read', {'offset': 6, 'limit': 2}, '    7#123a:가\n    8#----:  b\n')
+        self.assertEqual((start['rawInput']['StartLine'], start['rawInput']['EndLine']), (7, 8))
+        self.assertEqual(body, '7\t가\n8\t  b\n')
+        _, _, body = self.card('ls', {}, '/root/\n  src/\n    a b.rs\n\n1 files, 1 directories')
+        self.assertEqual(body, '- /root/\n  - src/\n    - a b.rs')
+
+    def test_search_cards(self):
+        query = {'query': 'needle'}
+        header = 'query: needle\nmatches: 1 in 1 files\n\nsrc/lib.rs\n'
+        start, _, body = self.card('agentgrep', query, header + '  symbols: 1 total\n    - foo\n      - @ 4 needle')
+        self.assertEqual(start['rawInput']['output_mode'], 'content')
+        self.assertEqual(body, 'src/lib.rs:4:needle')
+        _, _, body = self.card('agentgrep', query, header + '    3 prev\n  @ 4 needle')
+        self.assertEqual(body, 'src/lib.rs-3-prev\nsrc/lib.rs:4:needle')
+        _, _, body = self.card('agentgrep', query, 'query: needle\nmatches: 0 in 0 files')
+        self.assertEqual(body, 'No matches found')
+        _, _, body = self.card('agentgrep', {'mode': 'find', 'glob': '*.rs'},
+                               'query: \ntop files: 1\n\n1. a b.rs\n   role: source\n   structure:')
+        self.assertEqual(body, 'a b.rs')
+        _, end, _ = self.card('agentgrep', {'mode': 'locate', 'path': '/project'},
+                              'locate: read\n1. lib.rs:21-27  score 0.68  matched: read\n')
+        self.assertEqual(end['locations'], [{'path': '/project/lib.rs', 'line': 21}])
+
+    def test_sources_and_unrecognized_results(self):
+        text = 'Search results for: project\n\n1. **Manual**\n   https://example.org/\n   Quick start\n\n'
+        _, end, body = self.card('web_search', {'query': 'project'}, text)
+        self.assertEqual(end['_meta']['claudeCode']['toolResponse']['results'][1]['content'],
+                         [{'title': 'Manual', 'url': 'https://example.org/'}])
+        self.assertIn('Quick start', body)
+        _, end, body = self.card('web_search', {}, 'provider unavailable')
+        self.assertEqual((end['name'], body), ('Horon web_search', 'provider unavailable'))
+
+    def test_answers_do_not_turn_recommendations_into_user_choices(self):
+        args = {'questions': [{'question': 'Pick', 'multi': True}]}
+        start, end, _ = self.card('ask', args, 'Answered 1 question(s) from the attached client.\n'
+                                 '- q1: Pick -> yes\nEvery choice above was selected by the person answering.')
+        self.assertTrue(start['rawInput']['questions'][0]['multiSelect'])
+        self.assertEqual(end['rawInput']['answers'], {'Pick': 'yes'})
+        _, end, body = self.card('ask', args, 'Resolved automatically\n- q1: Pick -> yes')
+        self.assertNotIn('rawInput', end)
+        self.assertIn('automatically', body)
+
+    def test_response_usage_keeps_agent_metadata_and_native_counts(self):
+        usage = {'totalTokens': 72, 'inputTokens': 60, 'outputTokens': 12}
+        result = {'stopReason': 'end_turn', '_meta': {'horon-agent': {'usage': usage}}}
+        frame = json.dumps({'id': 17, 'result': result}).encode()
+        self.assertEqual(json.loads(render_frame(frame, {}))['result'], {**result, 'usage': usage})
+        result['usage'] = {'totalTokens': 99}
+        native = json.dumps({'id': 18, 'result': result}).encode()
+        self.assertEqual(render_frame(native, {}), native)
+
+    def test_tasks_and_mcp_keep_their_identity(self):
+        task, _, _ = self.card('task', {'tasks': [{'name': 'review', 'agent': 'reviewer', 'task': 'Check edits'}]}, 'ok')
+        self.assertEqual(task['rawInput']['subagent_type'], 'reviewer')
+        self.assertEqual(task['rawInput']['prompt'], 'Check edits')
+        server, _, _ = self.card('mcp_call', {'server': 'docs', 'tool': 'list'}, '[]')
+        self.assertEqual(server['rawInput'], {'server': 'docs', 'tool': 'list', 'arguments': {}})
+
+    def test_diff_attachments_and_unknown_content_survive(self):
+        for item in [{'type': 'diff', 'path': '/a.rs', 'oldText': 'before', 'newText': 'after'},
+                     {'type': 'content', 'content': {'type': 'image', 'data': 'YWJj', 'mimeType': 'image/png'}},
+                     {'type': 'terminal', 'terminalId': 't0'}]:
+            update = {'sessionUpdate': 'tool_call_update', 'toolCallId': 'c1', 'content': [item],
+                      'rawOutput': {'output': 'file'}, '_meta': {'horon-agent': {'verdict': 'rejected'}}}
+            frame = {'method': 'session/update', 'params': {'sessionId': 's1', 'update': update}}
+            self.assertEqual(json.loads(render_frame(json.dumps(frame).encode(), {})), frame)
+
+    def test_plan_folds_only_into_an_unambiguous_pending_todo(self):
+        calls = {}
+
+        def send(session, **update):
+            frame = {'method': 'session/update', 'params': {'sessionId': session, 'update': update}}
+            return json.loads(render_frame(json.dumps(frame).encode(), calls))['params']['update']
+
+        plan = {'sessionUpdate': 'plan', 'entries': [{'content': 'verify', 'status': 'completed'}]}
+        send('s', sessionUpdate='tool_call', name='todo', toolCallId='first')
+        self.assertEqual(send('other', **plan), plan)
+        self.assertEqual(send('s', **plan), {'sessionUpdate': 'tool_call_update', 'toolCallId': 'first',
+                                            'rawInput': {'todos': plan['entries']}})
+        send('s', sessionUpdate='tool_call', name='todo', toolCallId='second')
+        self.assertEqual(send('s', **plan), plan)
+        for key in ('first', 'second'):
+            send('s', sessionUpdate='tool_call_update', toolCallId=key, rawOutput={'output': 'saved'})
+        self.assertEqual(send('s', **plan), plan)
+
+    def test_permission_and_markdown_are_transparent(self):
+        for method in ['session/request_permission', 'session/update']:
+            frame = json.dumps({'method': method, 'params': {'update': {
+                'sessionUpdate': 'agent_message_chunk', 'content': {'text': 'tool_call'}}}}).encode()
+            self.assertEqual(render_frame(frame, {}), frame)
 
 
 class Plugin(unittest.TestCase):
@@ -17,11 +152,12 @@ class Plugin(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / 'test.luau'
             script.write_text('''
-local commands, hooks = {}, {}
+local commands, hooks, reload = {}, {}, nil
 local tern = {
     plugin = {dir = '/path with spaces'},
     command = function(def) commands[def.id] = def.run end,
     on = function(event, fn) hooks[event] = fn end,
+    timer = function(_, fn) reload = fn end,
 }
 ''' + source + '''
 local agent = {id = 'custom', command = '/my/cli'}
@@ -39,9 +175,17 @@ local cx = {
     toast = function(_, level) message = level end,
 }
 cx.prompt = function() return {next = function(_, f) f(input, nil, cx) end} end
+list[2] = {id = 'horon', name = 'Horon Agent', command = 'sh', args = {'/path with spaces/acp.sh'}}
+reload(cx)
+assert(list[2].name == 'Horon')
+list[2] = nil
 hooks.window_start(cx)
 hooks.window_start(cx)
 assert(#list == 2 and list[1] == agent)
+assert(list[2].name == 'Horon')
+list[2].name = 'My Agent'
+hooks.window_start(cx)
+assert(list[2].name == 'My Agent')
 assert(list[2].id == 'horon' and list[2].command == 'sh' and list[2].args[1] == '/path with spaces/acp.sh')
 commands.ask(cx)
 assert(submitted.prompt == input and submitted.command == 'tern acp horon')
@@ -57,7 +201,7 @@ assert(opened.command == 'tern plain horon' and opened.cwd == '/folder with spac
     def test_launcher(self):
         with tempfile.TemporaryDirectory(prefix='horon test ') as tmp:
             # External programs record the exact argv received after shell expansion.
-            for name in ['tern', 'horon']:
+            for name in ['tern', 'horon', 'horon-tui', 'hrn', 'horon-agent']:
                 target = Path(tmp) / name
                 target.write_text('#!/bin/sh\nprintf "%s\\0" "${0##*/}" "$@" > "$RESULT"\nexit 17\n')
                 target.chmod(0o755)
@@ -65,6 +209,21 @@ assert(opened.command == 'tern plain horon' and opened.cwd == '/folder with spac
             path = f"{ROOT}/bin:{tmp}:{ROOT}/bin"
             master, slave = pty.openpty()
             try:
+                for cli in ['horon-tui', 'hrn', 'horon-agent']:
+                    for args, extra, expected in [
+                        (['--cwd', tmp, '--session', 's 1', '--add-dir', 'a b'], {'TERN_PANE': '7'},
+                         ['tern', 'acp', 'horon', '--resume', 's 1', '--add-dir', 'a b']),
+                        (['--resume', '--model', 'b'], {'TERM_PROGRAM': 'tern'},
+                         ['tern', 'acp', 'horon', '--sessions', '--model', 'b']),
+                        (['--gallery'], {'TERM_PROGRAM': 'tern'}, [cli, '--gallery']),
+                        (['--session', 's'], {'TERM_PROGRAM': 'tern', 'TERN_TSP': '0'}, [cli, '--session', 's']),
+                    ]:
+                        with self.subTest(cli=cli, args=args):
+                            proc = subprocess.run([cli, *args], stdin=slave, stdout=slave, timeout=3,
+                                                  env=dict(PATH=path, RESULT=str(result)) | extra)
+                            self.assertEqual(proc.returncode, 17)
+                            self.assertEqual(result.read_bytes().split(b'\0'), [s.encode() for s in expected] + [b''])
+                            result.unlink()
                 for args, extra, tty, want in [
                     ([], {}, True, ['tern', 'acp', 'horon']),
                     (['--resume'], {}, True, ['tern', 'acp', 'horon', '--sessions']),
@@ -74,6 +233,8 @@ assert(opened.command == 'tern plain horon' and opened.cwd == '/folder with spac
                     (['acp'], {}, False, ['horon', 'acp']),
                     ([], {}, False, ['horon']),
                     ([], {'TERN_TSP': '0'}, True, ['horon']),
+                    ([], {'HORON_NO_TUI': ''}, True, ['horon']),
+                    (['--model', 'test', '--plan'], {}, True, ['horon', '--model', 'test', '--plan']),
                     ([], {'TMUX': 'active'}, True, ['horon']),
                     ([], {'TERM_PROGRAM': 'other'}, True, ['horon']),
                 ]:
@@ -98,5 +259,5 @@ assert(opened.command == 'tern plain horon' and opened.cwd == '/folder with spac
             env.update(TERN_CONFIG_DIR=tmp, TERN_DAEMON_SOCKET=tmp + '/test.sock')
             subprocess.run(['tern', 'plugin', 'install', ROOT], env=env, check=True, timeout=10)
             catalog = subprocess.check_output(['tern', 'plugin', 'list', '--json'], env=env, timeout=5)
-            self.assertIn('Horon Agent', json.dumps(json.loads(catalog)))
+            self.assertTrue(any(p['id'] == 'horon' and p['name'] == 'Horon' for p in json.loads(catalog)['plugins']))
             self.assertTrue(os.access(Path(tmp) / 'plugins/horon/bin/horon', os.X_OK))

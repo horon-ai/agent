@@ -450,10 +450,17 @@ impl Agent {
     }
 
     pub fn subagent_model(&self) -> Option<String> {
-        self.session.subagent_model.clone()
+        // A choice saved before the administrator fixed the model gives way.
+        self.session
+            .subagent_model
+            .clone()
+            .filter(|_| crate::config::Config::managed_file_for("agents.swarm_model").is_none())
     }
 
     pub fn set_subagent_model(&mut self, model: Option<String>) -> Result<()> {
+        if let Some(model) = model.as_deref() {
+            crate::config::Managed::current().worker_model("swarm", model)?;
+        }
         self.session.subagent_model = model;
         self.rebind_task_parent();
         self.log_env_snapshot("set_subagent_model");
@@ -523,10 +530,14 @@ impl Agent {
     }
 
     pub fn autoreview_enabled(&self) -> Option<bool> {
-        self.session.autoreview_enabled
+        self.session
+            .autoreview_enabled
+            .filter(|_| crate::config::Config::managed_file_for("autoreview.enabled").is_none())
     }
 
     pub fn set_autoreview_enabled(&mut self, enabled: bool) -> Result<()> {
+        let configured = crate::config::config().autoreview.enabled;
+        crate::config::Managed::current().keep("autoreview.enabled", enabled != configured)?;
         self.session.autoreview_enabled = Some(enabled);
         self.log_env_snapshot("set_autoreview_enabled");
         self.save_session()?;
@@ -534,10 +545,14 @@ impl Agent {
     }
 
     pub fn autojudge_enabled(&self) -> Option<bool> {
-        self.session.autojudge_enabled
+        self.session
+            .autojudge_enabled
+            .filter(|_| crate::config::Config::managed_file_for("autojudge.enabled").is_none())
     }
 
     pub fn set_autojudge_enabled(&mut self, enabled: bool) -> Result<()> {
+        let configured = crate::config::config().autojudge.enabled;
+        crate::config::Managed::current().keep("autojudge.enabled", enabled != configured)?;
         self.session.autojudge_enabled = Some(enabled);
         self.log_env_snapshot("set_autojudge_enabled");
         self.save_session()?;

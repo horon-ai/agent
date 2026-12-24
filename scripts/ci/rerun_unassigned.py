@@ -10,7 +10,7 @@ runner takes the job:
 
 It leaves alone what failed, what a person or a newer push cancelled, and a run
 that is not the newest of its branch: running that one again would cancel the
-newer one.
+newer one. A newer run whose jobs were all skipped replaces nothing.
 
 Needs the `gh` CLI with write access to Actions.
 """
@@ -45,9 +45,10 @@ class Run:
         return self.get(f"actions/runs/{self.id}")
 
     def is_newest(self, state: dict) -> bool:
-        query = f"branch={state['head_branch']}&event={state['event']}&per_page=1"
-        newest = self.get(f"actions/workflows/{state['workflow_id']}/runs?{query}")["workflow_runs"]
-        return bool(newest) and newest[0]["id"] == state["id"]
+        query = f"branch={state['head_branch']}&event={state['event']}&per_page=30"
+        runs = self.get(f"actions/workflows/{state['workflow_id']}/runs?{query}")["workflow_runs"]
+        newest = next((run for run in runs if run.get("conclusion") != "skipped"), None)
+        return newest is not None and newest["id"] == state["id"]
 
     def unassigned_job(self) -> dict | None:
         """The first job that ended because no runner took it."""

@@ -364,6 +364,12 @@ impl Child {
             }
         }
         child.0.set_appended_system_text(&instruction)?;
+        let mut transcript = crate::tool::acp_session::task_transcript(&launch.parent)
+            .filter(|_| !launch.memory_only && role.output_schema.is_none())
+            .map(|token| Transcript {
+                token,
+                pending: String::new(),
+            });
         let (tx, mut rx) = mpsc::unbounded_channel();
         {
             let turn = child
@@ -373,10 +379,10 @@ impl Child {
             loop {
                 tokio::select! {
                     biased;
-                    Some(event) = rx.recv() => self.observe(event)?,
+                    Some(event) = rx.recv() => self.observe(event, &mut transcript)?,
                     result = &mut turn => {
                         result?;
-                        while let Ok(event) = rx.try_recv() { self.observe(event)?; }
+                        while let Ok(event) = rx.try_recv() { self.observe(event, &mut transcript)?; }
                         break;
                     }
                 }
@@ -403,10 +409,10 @@ impl Child {
             loop {
                 tokio::select! {
                     biased;
-                    Some(event) = rx.recv() => self.observe(event)?,
+                    Some(event) = rx.recv() => self.observe(event, &mut transcript)?,
                     result = &mut turn => {
                         result?;
-                        while let Ok(event) = rx.try_recv() { self.observe(event)?; }
+                        while let Ok(event) = rx.try_recv() { self.observe(event, &mut transcript)?; }
                         break;
                     }
                 }
@@ -426,7 +432,13 @@ impl Child {
         Ok(text)
     }
 
-    fn observe(&self, event: ServerEvent) -> Result<()> {
+    fn observe(&self, event: ServerEvent, transcript: &mut Option<Transcript>) -> Result<()> {
+        if let Some(stream) = transcript
+            && !stream.forward(self, &event)
+        {
+            // Losing the editor ends only the live view, never the job.
+            *transcript = None;
+        }
         match event {
             ServerEvent::ToolStart { name, .. } => self.report(format!("tool: {}", preview(&name))),
             ServerEvent::ToolDone { name, error, .. } => {
@@ -437,6 +449,46 @@ impl Child {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// Only the opt-in parent editor sees public text. Hold incomplete lines so
+/// a provider splitting a credential across deltas cannot defeat redaction.
+struct Transcript {
+    token: u64,
+    pending: String,
+}
+
+impl Transcript {
+    fn forward(&mut self, child: &Child, event: &ServerEvent) -> bool {
+        let end = match event {
+            ServerEvent::TextDelta { text } => {
+                self.pending.push_str(text);
+                let Some(last) = text.rfind('\n') else { return true };
+                self.pending.len() - text.len() + last + 1
+            }
+            ServerEvent::TextDone | ServerEvent::ToolStart { .. } => self.pending.len(),
+            _ => return true,
+        };
+        if end == 0 {
+            return true;
+        }
+        let Some(sender) = crate::tool::acp_session::transcript_sender(&child.launch.parent, self.token) else {
+            return false;
+        };
+        let message = redact_secrets(&self.pending[..end]);
+        self.pending.drain(..end);
+        sender
+            .send(ServerEvent::Notification {
+                from_session: "background_task".into(),
+                from_name: Some(child.plan.name.clone()),
+                notification_type: crate::protocol::NotificationType::Message {
+                    scope: Some("task_transcript".into()),
+                    tldr: child.job.clone(),
+                },
+                message,
+            })
+            .is_ok()
     }
 }
 

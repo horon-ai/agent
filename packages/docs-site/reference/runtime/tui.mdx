@@ -7,6 +7,8 @@ description: "horon-tui is the TUI binary: TUI mode of horon agent, where a pers
 
 ## Running it
 
+In a new pane the Horon Tern plugin sets `HORON_TERN_CHAT=1`. Interactive `horon-tui` launches, including absolute paths, open `tern acp horon` before connecting to the SDK. `--cwd`, `--session`, `--resume` and `--add-dir` carry over. `tern plain horon`, `TERN_TSP=0` and terminal-specific flags keep the terminal UI.
+
 Bare `horon` (or `hrn`, or `horon-agent`) on a terminal first checks whether the interactive client can launch, starts the server when needed, and replaces itself with the `horon-tui` beside it. The replacement passes the working directory as `--cwd`, so a new session belongs to the directory the command was run from.
 
 The handoff has three conditions, all checked before the process is replaced (`src/cli/tui_handoff.rs`):

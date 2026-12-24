@@ -1736,7 +1736,7 @@ impl Server {
                 loop {
                     check_interval.tick().await;
 
-                    if let Some(_idle) = reload_when_idle::try_idle(
+                    if let Some(_idle) = reload_when_idle::try_exit(
                         &idle_client_count,
                         &idle_sessions,
                         &idle_swarm_state.members,

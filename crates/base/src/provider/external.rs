@@ -5,6 +5,7 @@
 //! `OpenAiCompatibleProfile`. There is no registry and no second runtime path.
 
 use super::Provider;
+use crate::provider_catalog::ResolvedOpenAiCompatibleProfile;
 use horon_agent_provider_openai::{
     AnthropicCacheRetention, ChatAuth, OpenAiCompatibleProvider, PromptCacheOptionsResolver, WireProtocol,
 };
@@ -28,21 +29,21 @@ fn request_slots(profile_name: &str, limit: Option<NonZeroU16>) -> Option<Arc<Se
     Some(slots)
 }
 
-/// What a profile's runtime was built from. Another value, such as an edited
-/// config or a new credential, asks for another runtime.
+/// What a shared runtime was built from. Another value, such as an edited
+/// config, a new endpoint or a new credential, asks for another runtime.
 #[derive(PartialEq)]
-struct RuntimeSource {
-    profile: crate::config::NamedProviderConfig,
+struct RuntimeSource<P> {
+    profile: P,
     api_key: Option<String>,
     prompt_cache_retention: Option<String>,
     anthropic_cache_retention: AnthropicCacheRetention,
 }
 
-impl RuntimeSource {
-    fn of(profile: &crate::config::NamedProviderConfig) -> Self {
+impl<P> RuntimeSource<P> {
+    fn new(profile: P, api_key: Option<String>) -> Self {
         Self {
-            profile: profile.clone(),
-            api_key: named_profile_api_key(profile),
+            profile,
+            api_key,
             prompt_cache_retention: super::openai::prompt_cache_retention_from_env(),
             anthropic_cache_retention: super::openai::anthropic_prompt_cache_retention_from_env(),
         }
@@ -50,30 +51,45 @@ impl RuntimeSource {
 }
 
 /// Per profile name, the runtime its sessions fork and what that was built from.
-type ProfileRuntimes = HashMap<String, (RuntimeSource, Arc<OpenAiCompatibleProvider>)>;
+type ProfileRuntimes<P> = LazyLock<Mutex<HashMap<String, (RuntimeSource<P>, Arc<OpenAiCompatibleProvider>)>>>;
 
-/// The runtime every session of a configured profile is a fork of. Forks share
-/// what the endpoint taught them, its discovered models and the converted tool
-/// catalog, which one session would otherwise learn, ask for and hold alone.
+/// `[providers.<name>]` and built-in catalog profiles are kept apart: a
+/// configured profile may carry the id of a built-in one.
+static NAMED_RUNTIMES: ProfileRuntimes<crate::config::NamedProviderConfig> = LazyLock::new(Mutex::default);
+static CATALOG_RUNTIMES: ProfileRuntimes<ResolvedOpenAiCompatibleProfile> = LazyLock::new(Mutex::default);
+
+/// The runtime every session of a profile is a fork of. Forks share what the
+/// endpoint taught them, its discovered models and the converted tool catalog,
+/// which one session would otherwise learn, ask for and hold alone.
 ///
 /// Nobody selects a model on the kept runtime, so a fork starts with the
 /// profile's own defaults.
-fn profile_runtime(
+fn shared_runtime<P: PartialEq>(
+    runtimes: &ProfileRuntimes<P>,
     profile_name: &str,
-    profile: &crate::config::NamedProviderConfig,
+    source: RuntimeSource<P>,
+    build: impl FnOnce(&RuntimeSource<P>) -> anyhow::Result<OpenAiCompatibleProvider>,
 ) -> anyhow::Result<Arc<OpenAiCompatibleProvider>> {
-    static RUNTIMES: LazyLock<Mutex<ProfileRuntimes>> = LazyLock::new(Mutex::default);
-    let source = RuntimeSource::of(profile);
     // Held while building, so sessions that start together share one runtime.
-    let mut runtimes = RUNTIMES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtimes = runtimes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((built_from, runtime)) = runtimes.get(profile_name)
         && *built_from == source
     {
         return Ok(Arc::clone(runtime));
     }
-    let runtime = Arc::new(build_named_runtime(profile_name, profile, &source)?);
+    let runtime = Arc::new(build(&source)?);
     runtimes.insert(profile_name.to_owned(), (source, Arc::clone(&runtime)));
     Ok(runtime)
+}
+
+fn named_runtime(
+    profile_name: &str,
+    profile: &crate::config::NamedProviderConfig,
+) -> anyhow::Result<Arc<OpenAiCompatibleProvider>> {
+    let source = RuntimeSource::new(profile.clone(), named_profile_api_key(profile));
+    shared_runtime(&NAMED_RUNTIMES, profile_name, source, |source| {
+        build_named_runtime(profile_name, source)
+    })
 }
 
 /// Everything one direct provider runtime needs, after profile resolution has
@@ -112,10 +128,6 @@ pub struct DirectOpenAiCompatibleSpec {
 }
 
 /// Build the direct provider runtime for a resolved profile.
-pub fn build_direct_openai_compatible_runtime(spec: DirectOpenAiCompatibleSpec) -> anyhow::Result<Arc<dyn Provider>> {
-    Ok(Arc::new(build_direct_runtime(spec)?))
-}
-
 fn build_direct_runtime(spec: DirectOpenAiCompatibleSpec) -> anyhow::Result<OpenAiCompatibleProvider> {
     let configured_retention = spec.prompt_cache_retention;
     let prompt_cache_options = spec.prompt_cache_options;
@@ -156,16 +168,31 @@ fn build_direct_runtime(spec: DirectOpenAiCompatibleSpec) -> anyhow::Result<Open
     Ok(provider)
 }
 
-/// Build the runtime for one built-in `OpenAiCompatibleProfile`.
+/// The runtime for one built-in `OpenAiCompatibleProfile`, a fork of the one
+/// its sessions share.
 ///
-/// The profile's credential env var and env file are resolved here. A profile
-/// that requires a key but finds none fails with an error naming the env var,
-/// never the credential value.
+/// The profile's credential env var and env file are resolved on each call. A
+/// profile that requires a key but finds none fails with an error naming the
+/// env var, never the credential value.
 pub fn build_openai_compatible_profile_runtime(
     profile: crate::provider_catalog::OpenAiCompatibleProfile,
 ) -> anyhow::Result<Arc<dyn Provider>> {
     let resolved = crate::provider_catalog::resolve_openai_compatible_profile(profile);
     let api_key = crate::provider_catalog::load_api_key_from_env_or_config(&resolved.api_key_env, &resolved.env_file);
+    let profile_id = resolved.id.clone();
+    let source = RuntimeSource::new(resolved, api_key);
+    let runtime = shared_runtime(&CATALOG_RUNTIMES, &profile_id, source, |source| {
+        build_catalog_runtime(profile, source)
+    })?;
+    Ok(runtime.fork())
+}
+
+fn build_catalog_runtime(
+    profile: crate::provider_catalog::OpenAiCompatibleProfile,
+    source: &RuntimeSource<ResolvedOpenAiCompatibleProfile>,
+) -> anyhow::Result<OpenAiCompatibleProvider> {
+    let resolved = &source.profile;
+    let api_key = source.api_key.clone();
 
     let mut headers = Vec::new();
     let auth = if !resolved.requires_api_key {
@@ -206,22 +233,22 @@ pub fn build_openai_compatible_profile_runtime(
         models.insert(0, default_model.clone());
     }
 
-    build_direct_openai_compatible_runtime(DirectOpenAiCompatibleSpec {
-        base_url: resolved.api_base,
+    build_direct_runtime(DirectOpenAiCompatibleSpec {
+        base_url: resolved.api_base.clone(),
         auth,
         wire: WireProtocol::ChatCompletions,
         api_key,
-        display_name: resolved.display_name,
-        profile_id: resolved.id,
+        display_name: resolved.display_name.clone(),
+        profile_id: resolved.id.clone(),
         default_model,
         models,
         headers,
         extra_body: None,
         prompt_cache_key: None,
         session_header: None,
-        prompt_cache_retention: super::openai::prompt_cache_retention_from_env(),
+        prompt_cache_retention: source.prompt_cache_retention.clone(),
         prompt_cache_options: Some(Arc::new(|model: &str| super::openai::prompt_cache_options_for(model))),
-        anthropic_cache_retention: super::openai::anthropic_prompt_cache_retention_from_env(),
+        anthropic_cache_retention: source.anthropic_cache_retention,
         // A built-in catalog profile names no per-model effort.
         model_reasoning_efforts: std::collections::BTreeMap::new(),
         stream_first_event_timeout: None,
@@ -242,7 +269,7 @@ pub fn build_named_openai_compatible_runtime(
     profile_name: &str,
     profile: &crate::config::NamedProviderConfig,
 ) -> anyhow::Result<Arc<dyn Provider>> {
-    Ok(profile_runtime(profile_name, profile)?.fork())
+    Ok(named_runtime(profile_name, profile)?.fork())
 }
 
 /// `None` indicates a wire that does not use the OpenAI model-list format.
@@ -256,16 +283,16 @@ pub async fn fetch_named_openai_models(
     ) {
         return Ok(None);
     }
-    let runtime = profile_runtime(profile_name, profile)
+    let runtime = named_runtime(profile_name, profile)
         .map_err(|error| anyhow::anyhow!("profile '{profile_name}' endpoint or authentication is invalid: {error}"))?;
     runtime.fetch_models().await.map(Some)
 }
 
 fn build_named_runtime(
     profile_name: &str,
-    profile: &crate::config::NamedProviderConfig,
-    source: &RuntimeSource,
+    source: &RuntimeSource<crate::config::NamedProviderConfig>,
 ) -> anyhow::Result<OpenAiCompatibleProvider> {
+    let profile = &source.profile;
     let Some(wire) = named_provider_wire(&profile.provider_type) else {
         anyhow::bail!(
             "Provider profile '{}' has type \"{}\", which is not supported. \

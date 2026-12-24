@@ -1,7 +1,8 @@
 schema = 1
 id = "horon"
-name = "Horon Agent"
-version = "0.1.0"
+name = "Horon"
+version = "0.2.0"
+styles = ["sky.css", "sky-dots.css", "wordmark.css"]
 description = "Open Horon in Tern chat or its terminal interface, and resume saved conversations."
 icon = "sparkle"
 host = "host.luau"

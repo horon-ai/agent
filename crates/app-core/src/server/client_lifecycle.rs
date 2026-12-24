@@ -2088,6 +2088,7 @@ pub(super) async fn handle_client(
                         &client_connection_id,
                         client_event_tx.clone(),
                         options.protocol_version,
+                        options.task_transcript,
                     );
                     acp_installation = Some((client_session_id.clone(), token));
                     if crate::tool::client_bridge::serves_client_methods(&options.client_capabilities) {
@@ -2599,6 +2600,8 @@ pub(super) async fn handle_client(
                     }
                     if parsed == horon_agent_harness_api::RuntimeCommand::Swarm {
                         if let Some(enabled) = super::runtime_commands::boolean_action(&args, swarm_enabled, false)? {
+                            crate::config::Managed::current()
+                                .keep("features.swarm", enabled != crate::config::config().features.swarm)?;
                             if reject_if_agent_busy_for_request(id, "runtime_command", &client_session_id, client_is_processing, &agent, &client_event_tx).await {
                                 return Ok((serde_json::Value::Null, String::new()));
                             }

@@ -55,10 +55,13 @@ impl Session {
         }
         self.refresh_agent_model_overrides()?;
         let mut overrides = self.agent_model_overrides.clone();
-        match model
+        let model = model
             .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-        {
+            .filter(|value| !value.is_empty());
+        if let Some(model) = model.as_deref() {
+            crate::config::Managed::current().worker_model(target, model)?;
+        }
+        match model {
             Some(model) => {
                 overrides.insert(target.to_string(), model);
             }
@@ -100,7 +103,10 @@ impl Session {
             .ok()
             .and_then(|path| read_saved(&path))
             .unwrap_or_else(|| self.agent_model_overrides.clone());
-        current.get(target).cloned().or(global)
+        // A choice saved before the administrator fixed the model gives way.
+        let fixed = crate::config::worker_model_key(target)
+            .is_some_and(|key| crate::config::Config::managed_file_for(key).is_some());
+        current.get(target).filter(|_| !fixed).cloned().or(global)
     }
 }
 

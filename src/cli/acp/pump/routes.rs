@@ -39,7 +39,12 @@ pub(super) fn is_side_event(event: &ServerEvent) -> bool {
             | ServerEvent::ModelChanged { .. }
             | ServerEvent::PlanUpdated { .. }
             | ServerEvent::ToolDiff { .. }
-    )
+    ) || is_background_notice(event)
+}
+
+pub(in crate::cli::acp) fn is_background_notice(event: &ServerEvent) -> bool {
+    matches!(event, ServerEvent::BackgroundWork(_))
+        || matches!(event, ServerEvent::Notification { from_session, .. } if from_session == "background_task")
 }
 
 /// The request id an event answers, if it answers one.

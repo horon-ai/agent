@@ -324,6 +324,7 @@ fn lowercase_first(text: &str) -> String {
 /// [`DefaultSideChannel`] handles it.
 #[derive(Clone)]
 pub(super) struct AcpSideChannel {
+    extended: bool,
     pub(super) peer: Arc<RpcPeer>,
     pub(super) daemon: DaemonRequester,
     pub(super) session_id: String,
@@ -384,6 +385,17 @@ impl SideChannel for AcpSideChannel {
                 error: None,
                 ..
             } => Box::pin(async move { this.model_changed(model, provider_name).await }),
+            // A detached job can finish while the editor has no prompt open.
+            // The v2 stream already owns these events whenever it is present.
+            notice if this.extended && is_background_notice(&notice) => Box::pin(async move {
+                let frame = json!({
+                    "jsonrpc": "2.0", "method": "_horon_agent/server_event",
+                    "params": { "sessionId": this.session_id, "event": notice }
+                });
+                if let Err(err) = this.peer.write_value(frame).await {
+                    crate::logging::warn(&format!("ACP: failed to write background notice: {err:#}"));
+                }
+            }),
             other => DefaultSideChannel.handle(link, other),
         }
     }
@@ -506,6 +518,7 @@ impl AcpSideChannel {
 impl AcpRuntime {
     pub(super) fn install_session_bridge(&self, session: &DaemonSession) {
         session.install_side_channel(Arc::new(AcpSideChannel {
+            extended: self.profile.is_extended(),
             peer: Arc::clone(&self.peer),
             daemon: session.requester(),
             session_id: session.session_id.clone(),

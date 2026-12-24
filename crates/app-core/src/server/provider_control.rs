@@ -530,7 +530,10 @@ fn apply_set_model(id: u64, model: String, agent: &mut Agent, client_event_tx: &
 
     let current = agent.provider_model();
     let result = {
-        let result = agent.set_model(&model);
+        let profile = crate::judge::active_profile_name();
+        let result = crate::config::Managed::current()
+            .model(&model, profile.as_deref())
+            .and_then(|()| agent.set_model(&model));
         if result.is_ok() {
             agent.reset_provider_session();
         }
@@ -694,13 +697,20 @@ pub(super) async fn handle_set_reasoning_effort(
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
 ) {
     let result = if let Ok(mut agent_guard) = agent.try_lock() {
-        agent_guard.set_reasoning_effort(&effort)
+        choose_reasoning_effort(&mut agent_guard, &effort)
     } else {
         spawn_deferred_reasoning_effort_change(id, effort, Arc::clone(agent), client_event_tx.clone());
         return;
     };
 
     send_reasoning_effort_result(id, result, client_event_tx);
+}
+
+/// A client's choice of effort, which the administrator may have fixed.
+fn choose_reasoning_effort(agent: &mut Agent, effort: &str) -> anyhow::Result<Option<String>> {
+    let profile = crate::judge::active_profile_name();
+    crate::config::Managed::current().effort(effort, profile.as_deref())?;
+    agent.set_reasoning_effort(effort)
 }
 
 fn send_reasoning_effort_result(
@@ -736,7 +746,7 @@ fn spawn_deferred_reasoning_effort_change(
     tokio::spawn(async move {
         let mut agent_guard = agent.lock().await;
         log_provider_control_lock_acquired("set_reasoning_effort", id, queued_at);
-        let result = agent_guard.set_reasoning_effort(&effort);
+        let result = choose_reasoning_effort(&mut agent_guard, &effort);
         crate::logging::info(&format!(
             "Deferred reasoning effort change completed request_id={} requested={} success={}",
             id,

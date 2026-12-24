@@ -543,7 +543,7 @@ workflow (two-dot diff).
   not run on pull requests into `main` at all; their `dev` and `main` push runs
   cover the same files.
 - **One branch saves each Rust cache.** `ci.yml`, `structural-perf.yml` and the
-  two package workflows save on a first attempt on `dev`, whose copy `dev` and
+  two package workflows save on `dev`, whose copy `dev` and
   every pull request into it restore. One set is about 4 GB of the 10 GB quota,
   so `main` keeps none and its one run per release compiles everything. What is
   dispatched from any branch (benchmarks, loading A/B, Windows smoke) saves on
@@ -561,7 +561,8 @@ workflow (two-dot diff).
   part of this gating. `actionlint` must report nothing (`Workflow Lint`).
 - **A job that no runner took is run again.** GitHub cancels a job that waited 15
   minutes for a hosted runner, mostly macOS arm64 ones. `rerun-unassigned.yml`
-  runs it again until a runner takes it. It works from the copy on `main`; for
+  runs it again until a runner takes it, for CI, package, action and benchmark
+  runs. It works from the copy on `main`; for
   another run use `python3 scripts/ci/rerun_unassigned.py <run-id>`. Such a
   cancellation is not a failure of the change.
 - **Superseded runs are cancelled outside `main` and `dev`.** A newer run on

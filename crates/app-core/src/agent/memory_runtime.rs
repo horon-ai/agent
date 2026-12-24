@@ -98,6 +98,16 @@ impl MemoryToolPolicyBaseline {
     }
 }
 
+/// Fail when turning this session's memory on or off would undo the administrator's setting.
+fn keep_managed_memory(on: bool) -> Result<()> {
+    let managed = crate::config::Managed::current();
+    managed.keep("features.memory", on != managed.config.features.memory)?;
+    managed.keep(
+        "memory.backend",
+        on != (managed.config.memory.backend != Some(MemoryBackendKind::Off)),
+    )
+}
+
 fn tool_is_callable(name: &str, allowed: &Option<HashSet<String>>, disabled: &HashSet<String>) -> bool {
     !disabled.contains(name) && allowed.as_ref().is_none_or(|set| set.contains(name))
 }
@@ -584,6 +594,7 @@ impl Agent {
                 return Ok((data, msg));
             }
             Some("on") | Some("enable") => {
+                keep_managed_memory(true)?;
                 let backend = self.enable_memory().await;
                 return Ok((
                     json!({
@@ -596,6 +607,7 @@ impl Agent {
                 ));
             }
             Some("off") | Some("disable") => {
+                keep_managed_memory(false)?;
                 self.set_memory_enabled(false);
                 self.sync_memory_backend_tools().await;
                 return Ok((
@@ -610,6 +622,7 @@ impl Agent {
             }
             Some("toggle") => {
                 let next = !self.memory_enabled();
+                keep_managed_memory(next)?;
                 let backend = if next {
                     self.enable_memory().await
                 } else {
@@ -712,6 +725,11 @@ impl Agent {
                         "Unknown memory backend '{target_raw}'. Expected: off, sharpshooter, mnemopi, local, hindsight, wiki"
                     )
                 })?;
+                {
+                    // Not held across the await below: the check is not `Send`.
+                    let managed = crate::config::Managed::current();
+                    managed.keep("memory.backend", managed.config.memory.backend != Some(kind))?;
+                }
                 if persist {
                     crate::config::Config::set_memory_backend(Some(kind))?;
                 }

@@ -628,6 +628,34 @@ async fn sessions_of_a_profile_share_what_its_endpoint_told_and_keep_their_own_c
 }
 
 #[test]
+fn sessions_of_a_built_in_profile_share_a_runtime_until_its_credential_changes() {
+    with_clean_provider_test_env(|| {
+        let tokio_runtime = enter_test_runtime();
+        let base_url = tokio_runtime.block_on(model_list_endpoint(r#"{"data":[{"id":"found"}]}"#));
+        crate::env::set_var("HORON_AGENT_OPENAI_COMPAT_API_BASE", &base_url);
+        crate::env::set_var("HORON_AGENT_OPENAI_COMPAT_DEFAULT_MODEL", "first");
+        crate::env::set_var("OPENAI_COMPAT_API_KEY", "key-before");
+        let open = || {
+            external::build_openai_compatible_profile_runtime(crate::provider_catalog::OPENAI_COMPAT_PROFILE)
+                .expect("build the built-in profile")
+        };
+
+        let one = open();
+        tokio_runtime
+            .block_on(one.refresh_model_catalog())
+            .expect("the endpoint lists its models");
+        one.set_model("found").expect("select a listed model");
+
+        let two = open();
+        assert_eq!(two.available_models_display(), ["first", "found"]);
+        assert_eq!(two.model(), "first");
+
+        crate::env::set_var("OPENAI_COMPAT_API_KEY", "key-after");
+        assert_eq!(open().available_models_display(), ["first"]);
+    });
+}
+
+#[test]
 fn a_replaced_credential_reaches_the_next_session_of_a_profile() {
     with_clean_provider_test_env(|| {
         let server = RecordingServer::start();

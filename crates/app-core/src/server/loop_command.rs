@@ -150,6 +150,18 @@ fn stop(session_id: &str, id: Option<&str>) -> Result<(Value, String)> {
     ))
 }
 
+/// Whether a loop waits for its next run. Only the daemon delivers it, so the
+/// daemon does not leave as idle while one does.
+pub(in crate::server) fn keeps_daemon() -> bool {
+    AmbientManager::new().is_ok_and(|manager| {
+        manager
+            .queue()
+            .items()
+            .iter()
+            .any(|item| item.repeat.is_some() && item.target.is_direct_delivery())
+    })
+}
+
 /// The loops of a session, the next one due first.
 fn of_session<'a>(manager: &'a AmbientManager, session_id: &str) -> Vec<&'a ScheduledItem> {
     let mut loops: Vec<_> = manager

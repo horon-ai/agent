@@ -258,7 +258,7 @@ async fn cancelling_one_member_of_a_parallel_group_leaves_its_sibling_alone() {
     // A v2 owner, so `tool_cancelled` — which only a v2 connection may see —
     // has somewhere to go.
     let (acp_tx, mut acp_rx) = mpsc::unbounded_channel();
-    let acp_token = crate::tool::acp_session::install_with_version(&session_id, "conn-acp", acp_tx, Some(2));
+    let acp_token = crate::tool::acp_session::install_with_version(&session_id, "conn-acp", acp_tx, Some(2), false);
 
     let (out, mut rx) = mpsc::unbounded_channel();
     let task = tokio::spawn(async move { agent.run_turn_streaming_mpsc(out).await.map(|_| agent) });

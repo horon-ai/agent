@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::protocol::TurnStopReason;
+pub(super) use routes::is_background_notice;
 use routes::*;
 use std::future::Future;
 use std::pin::Pin;

@@ -78,6 +78,9 @@ pub struct AcpSubscribeOptions {
     /// The connection can answer `tool_permission_requested` prompts.
     #[serde(default)]
     pub permission_requests: bool,
+    /// Forward redacted child answers to the ACP connection driving this turn.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub task_transcript: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_dirs: Vec<String>,
     /// ACP protocol version this connection negotiated. Absent means the

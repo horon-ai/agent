@@ -196,7 +196,7 @@ pub(super) fn initialize_result(profile: AcpProfile) -> Value {
         "agentInfo": {
             "name": "horon-agent",
             "title": "HoronAgent",
-            "version": horon_agent_build_meta::pkg_version(),
+            "version": horon_agent_build_meta::semver(),
         },
         "authMethods": auth_methods(),
     })

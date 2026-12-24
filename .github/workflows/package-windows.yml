@@ -106,7 +106,7 @@ jobs:
         with:
           key: package-windows-${{ matrix.arch }}
           # Only `dev` saves; see ci.yml.
-          save-if: ${{ github.ref == 'refs/heads/dev' && github.run_attempt == '1' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
           cache-on-failure: "false"
           cache-all-crates: "true"
 

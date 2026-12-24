@@ -17,10 +17,13 @@ SUPERSEDED = "Canceling since a higher priority waiting request for ci-CI-refs/p
 class GitHub:
     """One run whose attempts are scripted: the jobs of each, in order."""
 
-    def __init__(self, attempts: list[list[tuple[str, str, str]]], newest: int = 7) -> None:
+    def __init__(
+        self, attempts: list[list[tuple[str, str, str]]], newest: int = 7, skipped_after: int | None = None
+    ) -> None:
         self.attempts = attempts
         self.attempt = 1
         self.newest = newest
+        self.skipped_after = skipped_after
         self.reran: list[int] = []
 
     def api(self, *args: str) -> str:
@@ -42,7 +45,10 @@ class GitHub:
                 }
             )
         if path.startswith("actions/workflows/3/runs?branch=dev&event=push"):
-            return json.dumps({"workflow_runs": [{"id": self.newest}]})
+            runs = [{"id": self.newest, "conclusion": "cancelled"}]
+            if self.skipped_after is not None:
+                runs.insert(0, {"id": self.skipped_after, "conclusion": "skipped"})
+            return json.dumps({"workflow_runs": runs})
         if path.startswith("actions/runs/7/jobs"):
             return json.dumps(
                 {
@@ -78,6 +84,11 @@ class RerunUnassigned(unittest.TestCase):
         github = GitHub([[("cancelled", "", NO_RUNNER)]], newest=8)
         self.assertEqual(rerun(github), "a newer run replaced this one")
         self.assertEqual(github.reran, [])
+
+    def test_a_newer_run_that_skipped_everything_replaces_nothing(self):
+        github = GitHub([[("cancelled", "", NO_RUNNER)], [("success", "one", "")]], skipped_after=8)
+        self.assertEqual(rerun(github), "every job got a runner")
+        self.assertEqual(github.reran, [0])
 
     def test_it_gives_up_in_the_end(self):
         github = GitHub([[("cancelled", "", NO_RUNNER)]] * (subject.TRIES + 1))

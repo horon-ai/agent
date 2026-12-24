@@ -194,7 +194,7 @@ The server replies with `deferred` and `Done` without opening a session. It swit
 | Kill one client | The server and the other clients are unaffected |
 | `/reload` | The server execs into the new binary and clients reconnect |
 | `horon update` | Installs immediately and keeps sessions connected. The server switches once clients and work have finished. |
-| Close every client | The shared server exits after five minutes without live sessions or work unless debug control is on. |
+| Close every client | The shared server exits after five minutes without live sessions or work unless debug control is on. A loop that waits for its next run counts as work. |
 | Resume a session | `horon --resume fox` reconnects to the existing session |
 | `horon run` | The agent runs in-process and uses no server unless a tool needs one |
 | `horon run` + `swarm` | Prepares the shared daemon, or a temporary server owned by that run when `--socket` is user-supplied |

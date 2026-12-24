@@ -54,3 +54,37 @@ fn api_bridge_socket_flags_do_not_collide() {
         "`--socket` after api-bridge must bind the daemon socket, never the API socket"
     );
 }
+
+/// What an administrator fixed wins over the flags: one that asks for anything
+/// else stops the start and names the setting and the file.
+#[test]
+fn a_launch_flag_cannot_change_what_the_administrator_fixed() {
+    let mut config = crate::config::Config::default();
+    config.advisor.enabled = true;
+    config.provider.default_provider = Some("company".to_string());
+    let file = |key: &str| {
+        matches!(key, "advisor.enabled" | "provider.default_provider")
+            .then(|| std::path::PathBuf::from("/etc/horon/managed.toml"))
+    };
+    let launch = |flags: &[&str]| {
+        let args = Args::try_parse_from([&["horon-agent", "run"][..], flags, &["hi"]].concat()).expect("flags parse");
+        let managed = crate::config::Managed {
+            config: &config,
+            file: &file,
+        };
+        crate::cli::launch_overrides::refuse_managed(&args, &managed).map_err(|error| format!("{error:#}"))
+    };
+
+    for (flags, key) in [
+        (["--advisor", "off"], "advisor.enabled"),
+        (["--provider-profile", "other"], "provider.default_provider"),
+    ] {
+        let error = launch(&flags).expect_err("the administrator's value wins");
+        assert!(
+            error.contains(&format!("{key} is fixed for this machine in /etc/horon/managed.toml")),
+            "{error}"
+        );
+    }
+    launch(&["--advisor", "on", "--provider-profile", "company"]).expect("the fixed values themselves pass");
+    launch(&["--thinking", "high"]).expect("the file leaves the effort to the user");
+}

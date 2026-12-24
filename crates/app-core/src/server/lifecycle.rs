@@ -250,7 +250,7 @@ pub(crate) fn spawn_temporary_lifecycle_monitor(
                 shutdown_temporary_server(&server_name, &socket_path, &debug_socket_path).await;
             }
 
-            if let Some(_idle) = super::reload_when_idle::try_idle(
+            if let Some(_idle) = super::reload_when_idle::try_exit(
                 &client_count,
                 &sessions,
                 &swarm_state.members,

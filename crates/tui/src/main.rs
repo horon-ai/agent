@@ -1,6 +1,7 @@
-//! Entry point: the binary only forwards to [`horon_tui::run`] and exits with
-//! its code, so everything that can be tested lives in the library.
+//! Tern can take over an interactive launch before the terminal UI starts.
+#[path = "../../../packages/tern-plugin/mod.rs"]
+mod tern;
 
 fn main() {
-    std::process::exit(horon_tui::run(std::env::args_os()));
+    std::process::exit(tern::chat().unwrap_or_else(|| horon_tui::run(std::env::args_os())));
 }

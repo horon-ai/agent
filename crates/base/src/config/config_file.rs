@@ -205,6 +205,8 @@ impl Config {
 
     /// Persist the language preference (`auto` or an explicit canonical code) to `config.toml`.
     pub fn set_language_setting(setting: LanguageSetting) -> anyhow::Result<()> {
+        let managed = managed::Managed::current();
+        managed.keep("display.language", setting != managed.config.language_setting())?;
         let mut cfg = Self::load_for_update()?;
         cfg.display.language = setting;
         cfg.language = None;
@@ -224,6 +226,9 @@ impl Config {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
+        if let Some(model) = value.as_deref() {
+            managed::Managed::current().worker_model(target, model)?;
+        }
         let mut cfg = Self::load_for_update()?;
         match target {
             "swarm" => cfg.agents.swarm_model = value,
@@ -243,6 +248,7 @@ impl Config {
             model: clean_setting(model),
             effort: clean_setting(effort),
         };
+        managed::Managed::current().subagent(name, settings.model.as_deref(), settings.effort.as_deref())?;
         let mut cfg = Self::load_for_update()?;
         if settings.is_empty() {
             if cfg.subagents.remove(name).is_none() {
@@ -268,9 +274,11 @@ impl Config {
     /// Replace the defaults every `task` subagent falls back to
     /// (`[agents] task_model` and `task_effort`). `None` clears a value.
     pub fn set_task_defaults(model: Option<&str>, effort: Option<&str>) -> anyhow::Result<()> {
+        let (model, effort) = (clean_setting(model), clean_setting(effort));
+        managed::Managed::current().task_defaults(model.as_deref(), effort.as_deref())?;
         let mut cfg = Self::load_for_update()?;
-        cfg.agents.task_model = clean_setting(model);
-        cfg.agents.task_effort = clean_setting(effort);
+        cfg.agents.task_model = model;
+        cfg.agents.task_effort = effort;
         cfg.save()
     }
 
