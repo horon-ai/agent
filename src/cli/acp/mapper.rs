@@ -263,6 +263,12 @@ impl EventMapper {
             ServerEvent::TurnStopped { reason, message, .. } if self.options.notices => {
                 vec![notice(turn_stopped_severity(reason), &message, "The turn stopped")]
             }
+            // A child transcript is addressed to the extension subscriber,
+            // never to the main conversation's notice list.
+            ServerEvent::Notification {
+                notification_type: crate::protocol::NotificationType::Message { scope: Some(scope), .. },
+                ..
+            } if scope == "task_transcript" => Vec::new(),
             ServerEvent::Notification { message, .. } if self.options.notices => {
                 vec![notice("info", &message, "Notification")]
             }

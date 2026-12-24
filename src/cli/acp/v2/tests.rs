@@ -128,7 +128,7 @@ fn initialize_response_matches_schema() {
     assert_eq!(response["protocolVersion"], 2);
     assert_eq!(response["info"]["name"], "horon-agent");
     assert_eq!(response["info"]["title"], "HoronAgent");
-    assert!(!response["info"]["version"].as_str().unwrap().is_empty());
+    assert_eq!(response["info"]["version"], horon_agent_build_meta::semver());
     assert_eq!(
         response["capabilities"]["session"]["prompt"],
         json!({ "image": {}, "audio": {}, "embeddedContext": {} })

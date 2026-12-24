@@ -353,6 +353,12 @@ protocol_v2 = true     # false면 모든 클라이언트에 v1로만 답한다
 
 `standard`는 스펙에 맞는 메시지만 보낸다. `extended`와 `full`은 무시해도 되는 `_horon_agent/*` 확장 알림을 더 보낸다. 환경 변수 `HORON_AGENT_ACP_PROFILE`, `HORON_AGENT_ACP_TOOL_PROFILE`, `HORON_AGENT_ACP_PROTOCOL_V2`가 같은 값을 덮어쓴다.
 
+`extended`나 `full`을 선택한 v1 클라이언트는 응답이 끝난 뒤에도 연결을 유지하면 백그라운드 작업 알림과 `background_work`를 `_horon_agent/server_event`로 받는다. 각 알림에는 작업이 속한 `sessionId`가 들어 있다. 클라이언트는 새 대화를 시작하지 않고도 작업 카드를 갱신할 수 있다.
+
+`initialize` 응답은 실행 중인 빌드의 버전을 v1의 `agentInfo.version` 또는 v2의 `info.version`에 담는다. 사전 배포 버전이면 접미사도 포함한다.
+
+v1 편집기는 `extended`나 `full`에서 `clientCapabilities._meta["horon-agent"].taskTranscript = true`로 하위 작업의 응답을 요청할 수 있다. 부모 대화를 시작한 연결만 `notification` 이벤트를 받는다. `notification_type.scope = "task_transcript"`이고 `tldr`는 작업 식별자다. 데몬은 한 줄이 완성되면 민감한 값을 가리고 전송한다. 내부 추론과 메모리 전용 작업, 구조화된 결과를 요구하는 작업은 보내지 않는다.
+
 ## 알려진 한계
 
 - v1 연결은 `logout`을 지원하지 않는다. v2 연결의 `auth/logout`은 [연결 단위 `auth/logout`](#연결-단위-auth/logout)을 본다.

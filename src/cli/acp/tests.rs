@@ -481,6 +481,31 @@ pub(super) mod connection_core {
     }
 
     #[tokio::test]
+    async fn idle_background_result_reaches_only_the_extended_editor() {
+        for profile in [AcpProfile::Standard, AcpProfile::Extended] {
+            let mut client = start_client();
+            client.initialize().await;
+            client.runtime.profile = profile;
+            let (_session, mut daemon) = attach_bridged_session(&client, "s1").await;
+            let notice = json!({"type":"notification", "from_session":"background_task",
+                "notification_type":{"kind":"message","scope":"background_task"}, "message":"job finished"});
+            daemon.emit(notice).await;
+            // Model changes use the same ordered side channel, so seeing this
+            // frame also proves a standard client got no preceding extension.
+            daemon.emit(json!({"type":"model_changed","id":22,"model":"m2"})).await;
+            if profile == AcpProfile::Extended {
+                let delivered = client.recv().await;
+                assert_eq!(delivered["method"], "_horon_agent/server_event");
+                assert_eq!(delivered["params"]["sessionId"], "s1");
+                assert_eq!(delivered["params"]["event"]["message"], "job finished");
+            }
+            let model = client.recv().await;
+            assert_eq!(model["params"]["update"]["sessionUpdate"], "config_option_update");
+            client.close_stdin().await;
+        }
+    }
+
+    #[tokio::test]
     async fn negotiate_selects_per_request() {
         let mut v1 = start_client();
         v1.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
@@ -488,6 +513,10 @@ pub(super) mod connection_core {
             .await;
         let first = v1.recv().await;
         assert_eq!(first["result"]["protocolVersion"], 1, "{first}");
+        assert_eq!(
+            first["result"]["agentInfo"]["version"],
+            horon_agent_build_meta::semver()
+        );
         assert_eq!(first["result"]["agentCapabilities"]["loadSession"], true, "{first}");
         assert!(
             first["result"].get("info").is_none(),

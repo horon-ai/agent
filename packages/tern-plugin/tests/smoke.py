@@ -18,6 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path == '/v1/images/generations':
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps({'data': [{'b64_json': self.server.picture}]}).encode())
+            return
         messages = request['messages']
         prompt = next((str(m['content']) for m in reversed(messages) if m['role'] == 'user'
                        and '-test' in str(m['content'])), '')
@@ -34,6 +40,8 @@ class Provider(BaseHTTPRequestHandler):
         name = 'allowed.txt' if 'allow-test' in prompt else 'denied.txt'
         call = ('allow-test' in prompt or 'deny-test' in prompt) and messages[-1]['role'] != 'tool'
         cases = {
+            'child-test': [('task', {'blocking': True, 'tasks': [{'name': 'Reader', 'task': 'inspect sample.rs'}]})],
+            'image-test': [('generate_image', {'prompt': 'blue square'})],
             'cards-test': [('read', {'file_path': 'sample.rs', 'start_line': 2, 'end_line': 3}),
                            ('agentgrep', {'query': 'example_token', 'path': 'sample.rs'})],
             'edit-test': [('edit', {'file_path': 'sample.rs', 'old_string': 'fn example_token() {}',
@@ -54,7 +62,7 @@ class Provider(BaseHTTPRequestHandler):
             delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_' + name,
                      'type': 'function', 'function': {'name': 'bash', 'arguments': json.dumps(args)}}]}
         else:
-            label = next((key for key in ('allow', 'deny', 'after', 'terminal', 'ask', 'cards', 'edit', 'plan')
+            label = next((key for key in ('allow', 'deny', 'after', 'terminal', 'ask', 'cards', 'edit', 'plan', 'child', 'image')
                           if key + '-test' in prompt), 'verified')
             delta = {'role': 'assistant', 'content': label + '-reply ' + request['model']}
         self.send_response(200)
@@ -90,6 +98,18 @@ def isolated(root):
     for binary in ('horon-agent', 'horon-tui'):
         (active / binary).symlink_to((installed / binary).resolve(strict=True))
     with ThreadingHTTPServer(('127.0.0.1', 0), Provider) as server:
+        # A deterministic PNG served only by this loopback provider.
+        import base64
+        import struct
+        import zlib
+        def section(tag, body):
+            return struct.pack('>I', len(body)) + tag + body + struct.pack('>I', zlib.crc32(tag + body))
+        png = (b'\x89PNG\r\n\x1a\n' + section(b'IHDR', struct.pack('>IIBBBBB', 96, 96, 8, 2, 0, 0, 0))
+               + section(b'IDAT', zlib.compress((b'\0' + b'\x20\x80\xf0' * 96) * 96)) + section(b'IEND', b''))
+        server.picture = base64.b64encode(png).decode()
+        (root / '.horon/cache').mkdir()
+        (root / '.horon/cache/models_dev_pricing.json').write_text(json.dumps({'providers': {
+            'local-test': {'test-b': {'input_usd_per_mtok': 100, 'output_usd_per_mtok': 500}}}}))
         server.waiting = threading.Event()
         server.release = threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -100,6 +120,7 @@ type = "openai-compatible"
 base_url = "http://127.0.0.1:{server.server_port}/v1"
 auth = "none"
 default_model = "test-a"
+roles.image = "test-image"
 [[providers.local-test.models]]
 id = "test-a"
 [[providers.local-test.models]]
@@ -172,14 +193,13 @@ def smoke(root, env, server):
         settings_file = root / 'tern/settings.json'
         until(settings_file.exists, 'settings')
         settings = json.loads(settings_file.read_text())
-        assert any(a['id'] == 'horon' for a in settings['agents']['custom'])
+        assert any(a['id'] == 'horon' and a['name'] == 'Horon' for a in settings['agents']['custom'])
         assert settings.get('agent_command', 'omp') == 'omp'
         pane = run('tern', 'new', 'tab', '--cwd', str(root)).strip()
         run('tern', 'focus', pane)
         run('tern', 'wait', pane, '--until', 'prompt', '--timeout', '6')
         send('command -v horon > launch-path')
-        until((root / 'launch-path').exists, 'launcher')
-        path = (root / 'launch-path').read_text().strip()
+        path = until(lambda: (root / 'launch-path').exists() and (root / 'launch-path').read_text().strip(), 'launcher')
         print('new shell:', path)
         assert path.endswith('/plugins/horon/bin/horon')
         send('horon run one-shot > result && echo run-complete')
@@ -188,7 +208,7 @@ def smoke(root, env, server):
         # Exercise the built binary without going through the PATH launchers.
         if binary := os.environ.get('HORON_TEST_TUI'):
             send(shlex.quote(str(Path(binary).resolve(strict=True))) + ' --cwd ' + shlex.quote(str(root)))
-            expect('Horon Agent')
+            expect('Horon')
             send('direct-test')
             expect('verified-reply test-a')
             run('tern', 'close', pane)
@@ -196,7 +216,9 @@ def smoke(root, env, server):
             run('tern', 'focus', pane)
             run('tern', 'wait', pane, '--until', 'prompt', '--timeout', '6')
         send('horon-tui --model test-b')
-        until(lambda: '"test-b"' in ctl('tree') and 'Horon Agent' in capture(), 'model')
+        until(lambda: '"test-b"' in ctl('tree') and 'Horon' in capture().splitlines(), 'model')
+        version = run('horon', '--version').split()[1].lstrip('v')
+        until(lambda: version in capture().splitlines(), 'running Horon version')
         print('welcome:', capture()[-350:], flush=True)
         send('allow-test')
         expect('allowed.txt')
@@ -220,6 +242,7 @@ def smoke(root, env, server):
         expect('cards-reply test-b')
         until(lambda: capture().splitlines().count('fn example_token() {}') == 2, 'read and grep rows')
         until(lambda: '144' in capture().split('cards-reply test-b')[-1], 'reported token count')
+        until(lambda: '$0.02' in capture().split('cards-reply test-b')[-1], 'priced turn')
         print('file and search:', capture()[-350:], flush=True)
         send('edit-test')
         choose('Allow once', 'edit')
@@ -229,6 +252,21 @@ def smoke(root, env, server):
         expect('plan-reply test-b')
         until(lambda: 'Check native cards' in ctl('tree'), 'todo item')
         print('edited sample.rs and rendered checklist', flush=True)
+        send('child-test')
+        choose('Allow once', 'task')
+        expect('child-reply test-b')
+        until(lambda: 'sf-tray-card' in ctl('tree') and 'Reader' in ctl('tree'), 'child session')
+        send('/agents')
+        until(lambda: 'inspect sample.rs' in ctl('tree'), 'roster')
+        ctl('key', 'Enter')
+        until(lambda: 'inspect sample.rs' in capture() and 'verified-reply test-b' in capture(), 'child answer')
+        ctl('key', 'Escape')
+        expect('child-reply test-b')
+        send('image-test')
+        choose('Allow once', 'generate_image')
+        expect('image-reply test-b')
+        until(lambda: 'sf-image' in ctl('tree'), 'image preview')
+        print('child and image rendered', flush=True)
         send('wait-test')
         assert server.waiting.wait(8)
         run('tern', 'send', pane, 'keys', 'Escape')

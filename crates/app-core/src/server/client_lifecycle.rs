@@ -2088,6 +2088,7 @@ pub(super) async fn handle_client(
                         &client_connection_id,
                         client_event_tx.clone(),
                         options.protocol_version,
+                        options.task_transcript,
                     );
                     acp_installation = Some((client_session_id.clone(), token));
                     if crate::tool::client_bridge::serves_client_methods(&options.client_capabilities) {

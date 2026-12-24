@@ -1,4 +1,4 @@
-# Horon Agent for Tern
+# Horon for Tern
 
 Install [Horon](../../README.md#install) with its terminal client and configure a model provider first. Check that `horon --version` works in Tern. From this checkout run
 
@@ -6,9 +6,9 @@ Install [Horon](../../README.md#install) with its terminal client and configure 
 tern plugin install ./packages/tern-plugin
 ```
 
-Tern loads the plugin on install or the next launch. It adds **Horon Agent** under Settings → Agents → Custom agents and leaves your default agent alone. Select it as the default to use New agent block. Open a **new shell** for command interception. Existing shells keep their environment.
+Tern loads the plugin on install or the next launch. It adds **Horon** under Settings → Agents → Custom agents and leaves your default agent alone. Select it as the default to use New agent block. Open a **new shell** for command interception. Existing shells keep their environment.
 
-The first screen shows Horon Agent and Tern's composer. After the first message, Tern displays Markdown, code, tool cards and file changes. Settings → Agents → Chat controls folding and edit layout. With Python 3.8+ the plugin reads Horon's ACP events, including saved turns, to show command intent, exit codes, searches and delegated tasks. Without Python it runs `horon acp` directly. The first model list may then contain only the current model and some cards show less detail.
+A new chat shows the [Horon](https://horon.ai) wordmark and the running version. The dotted sky clears when you send the first message. Settings → Agents → Chat controls folding and edit layout. Use Tern 1.0.3+ and Python 3.11+ for all features. Without Python the launcher runs `horon acp` directly and skips the additional presentation features.
 
 | In Tern | From a shell | Result |
 |---|---|---|
@@ -34,17 +34,25 @@ The Python bridge interprets Horon's ACP events as they arrive. It adapts only t
 | Writes and edits | Tern builds diffs and counts from the supplied changes. Replay never guesses a missing original from disk. |
 | Tasks and questions | Tern shows plans, checklists, human selections and delegated work. Automatic selections keep their explanatory text. |
 | Web, external tools and batches | Search summaries include linked sources. MCP calls identify the server and tool. Batches and tools without a dedicated renderer use the generic card. |
-| Usage | Tern gets reported turn tokens and context usage. The bridge never estimates cost or subscription balance. |
+| Usage | Turn tokens, context usage and cost when reported or priced. |
+| Images | The bridge shows inline tool images and previews PNG, JPEG or WebP files up to 8 MiB saved by `generate_image` in Horon's `generated-images` directory. If a file is unavailable, its path stays in the tool result. |
 
-The running daemon and `[acp] tool_profile` determine available tools. The default `acp` list excludes web search and `task`. Horon's standard ACP stream does not include omp's live child transcripts, private widgets or billing data. When image generation sends only a path, the bridge shows it without reading local files.
+## Progress and usage
+
+- Click a child above the composer or select it from `/agents` to see its assignment, tool progress and answers. Esc returns to the parent. New daemons send completed lines after redaction. Older ones may only report progress and the final answer. Detached work shows the preview supplied by the daemon.
+- The bridge requests `extended` events. An explicit `[acp] profile` or environment setting takes priority. On Python 3.11+, unless `[acp] tool_profile` is set, the plugin asks a new daemon for the terminal tool profile. An existing daemon keeps its tools and explicit restrictions such as `minimal` still apply.
+- With a Magpie profile the bridge reads today's matching session records and provider quota windows. Choose **Edit widgets** in the palette to add Horon usage. Accounts remain separate. To show Magpie limits for another profile, set `HORON_TERN_QUOTA_PROVIDER` to the provider ID.
+- For other models, matching local Horon catalog rates provide an estimated USD cost for this connection. This can differ from the invoice. Missing usage or prices leave the cost blank.
 
 ## Troubleshooting and removal
 
 - Check `tern plugin list` and Settings → Plugins. For a missing model configure a provider in Horon. If the ID `horon` already belongs to a different command, rename it under Custom agents first. A compatible existing entry keeps its arguments and environment.
 - Install the plugin on the host running Horon. In new Tern panes the plugin sets `HORON_TERN_CHAT=1` so a matching `horon-tui` binary can also start chat by absolute path, with `--cwd`, `--session ID`, `--resume` or `--add-dir`. Older binaries need the shell launchers. Use `tern acp horon` in existing shells. Pipes, TUI-only options, screen, Zellij and tmux without `@tern-tsp` keep the original command. If native surfaces are disabled, use `tern plain horon`. Failed prompts are never retried automatically.
 - Tern's omp links, managed omp installation, Carly backend and omp-specific transcript features remain specific to omp. Horon does not advertise ACP session forking. Use terminal mode for Horon-specific interactive commands.
-- Remove the plugin's Horon Agent entry under Custom agents after `tern plugin remove horon` so it no longer points to the removed launcher. Open a fresh shell. This keeps saved Horon sessions and provider settings.
+- Remove the plugin's Horon entry under Custom agents after `tern plugin remove horon` so it no longer points to the removed launcher. Open a fresh shell. This keeps saved Horon sessions and provider settings.
 
 ## Development
+
+After changing the Rust sky generator, run `make sky` to rebuild `sky-dots.css`. Tern draws the dot field, stars and horizon for each pane. `wordmark.css` contains the six original vector paths from the site's hero heading. The theme sets the ink.
 
 Run `tern plugin link ./packages/tern-plugin` for live edits and `tern plugin unlink horon` to stop. Tern installs this directory directly. No compilation or service is required at runtime. In this directory `make check` runs Luau compilation, type checking against `tern plugin types`, ShellCheck, isolated installation and pseudo-terminal tests. It requires Tern, Luau, luau-lsp, ShellCheck, make and Python 3.10+ on Unix. `make smoke` also needs Horon and a desktop session. It opens an isolated Tern test window and uses a local test provider.

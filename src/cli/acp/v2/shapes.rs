@@ -30,7 +30,7 @@ pub(crate) fn initialize_response(profile: AcpProfile, mcp_http: bool) -> Value 
         "info": {
             "name": "horon-agent",
             "title": "HoronAgent",
-            "version": horon_agent_build_meta::pkg_version(),
+            "version": horon_agent_build_meta::semver(),
         },
         "capabilities": {
             "session": {

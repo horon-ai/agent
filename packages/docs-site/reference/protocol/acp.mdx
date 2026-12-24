@@ -353,6 +353,12 @@ protocol_v2 = true     # false answers every client with v1 only
 
 `standard` sends only messages that fit the spec. `extended` and `full` also send `_horon_agent/*` extension notifications that clients may ignore. The environment variables `HORON_AGENT_ACP_PROFILE`, `HORON_AGENT_ACP_TOOL_PROFILE` and `HORON_AGENT_ACP_PROTOCOL_V2` override the same values.
 
+With `extended` or `full`, a connected v1 client also receives `_horon_agent/server_event` for background task notifications and `background_work` between prompts. Each notification carries the owning `sessionId`. A client can update its job cards without starting another turn.
+
+The `initialize` response reports the running build's semantic version in `agentInfo.version` (v1) or `info.version` (v2), including any prerelease suffix.
+
+A v1 editor can request child responses with `clientCapabilities._meta["horon-agent"].taskTranscript = true` under `extended` or `full`. Only the attachment that started the parent turn receives these `notification` events, with `notification_type.scope = "task_transcript"` and `tldr` identifying the job. The daemon redacts completed lines before forwarding them. Internal reasoning, memory-only and structured-output tasks stay out of this channel.
+
 ## Known limitations
 
 - A v1 connection does not support `logout`. For `auth/logout` on a v2 connection see [Per-connection `auth/logout`](#per-connection-auth/logout).

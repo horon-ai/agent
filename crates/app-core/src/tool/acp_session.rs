@@ -46,6 +46,7 @@ struct Installed {
     turn: Option<ActiveTurn>,
     /// ACP protocol version the connection negotiated; `None` is v1.
     protocol_version: Option<u32>,
+    task_transcript: bool,
 }
 
 fn registry() -> &'static Mutex<HashMap<String, Installed>> {
@@ -72,7 +73,7 @@ fn lock_turns() -> MutexGuard<'static, HashMap<String, ActiveTurn>> {
 /// user is looking at. Returns the token a later [`clear`] must present.
 #[cfg(test)]
 pub(crate) fn install(session_id: &str, connection_id: &str, tx: mpsc::UnboundedSender<ServerEvent>) -> u64 {
-    install_with_version(session_id, connection_id, tx, None)
+    install_with_version(session_id, connection_id, tx, None, false)
 }
 
 /// [`install`] for a connection that negotiated `protocol_version`.
@@ -81,6 +82,7 @@ pub(crate) fn install_with_version(
     connection_id: &str,
     tx: mpsc::UnboundedSender<ServerEvent>,
     protocol_version: Option<u32>,
+    task_transcript: bool,
 ) -> u64 {
     static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
@@ -94,6 +96,7 @@ pub(crate) fn install_with_version(
             tx,
             turn: None,
             protocol_version,
+            task_transcript,
         },
     );
     turns.remove(session_id);
@@ -118,6 +121,22 @@ pub(crate) fn is_acp(session_id: &str) -> bool {
 /// The ACP connection's event sender for this session, if one is installed.
 pub(crate) fn sender_for(session_id: &str) -> Option<mpsc::UnboundedSender<ServerEvent>> {
     lock().get(session_id).map(|entry| entry.tx.clone())
+}
+
+/// Bind a child to the original attachment. Never redirect its messages to
+/// another editor that happens to subscribe while the child is running.
+pub(super) fn task_transcript(session_id: &str) -> Option<u64> {
+    let installed = lock();
+    let entry = installed.get(session_id)?;
+    let turn = entry.turn.as_ref()?;
+    (entry.task_transcript && turn.connection_id.as_ref() == Some(&entry.connection_id)).then_some(entry.token)
+}
+
+pub(super) fn transcript_sender(session_id: &str, token: u64) -> Option<mpsc::UnboundedSender<ServerEvent>> {
+    lock()
+        .get(session_id)
+        .filter(|entry| entry.token == token)
+        .map(|entry| entry.tx.clone())
 }
 
 /// Deliver an event that only the ACP connection may see.

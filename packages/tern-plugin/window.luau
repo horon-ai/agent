@@ -5,21 +5,34 @@ local function register(cx: WindowCx): boolean
     local agents = cx.settings:get("agents.custom")
     for _, agent in ipairs(agents) do
         if agent.id == "horon" then
-            if (agent.command == "sh" and agent.args[1] == adapter)
-                or (agent.command == "horon" and agent.args[1] == "acp") then
+            if agent.command == "sh" and agent.args[1] == adapter then
+                if agent.name == "Horon Agent" then
+                    agent.name = "Horon"
+                    cx.settings:set("agents.custom", agents)
+                end
                 return true
             end
-            cx:toast("error", "Horon Agent", "The custom agent ID 'horon' is in use. Rename it in Settings → Agents.")
+            if agent.command == "horon" and agent.args[1] == "acp" then
+                return true
+            end
+            cx:toast("error", "Horon", "The custom agent ID 'horon' is in use. Rename it in Settings → Agents.")
             return false
         end
     end
-    table.insert(agents, { id = "horon", name = "Horon Agent", command = "sh", args = { adapter } })
+    table.insert(agents, { id = "horon", name = "Horon", command = "sh", args = { adapter } })
     cx.settings:set("agents.custom", agents)
     return true
 end
 
+local registered = false
 tern.on("window_start", function(cx)
-    register(cx)
+    registered = register(cx)
+end)
+
+-- A hot reload keeps the window and skips window_start. The timer gets a
+-- fresh window context even if the user stays on the current tab.
+tern.timer(250, function(cx)
+    if cx and not registered then register(cx) end
 end)
 
 local function directory(cx: WindowCx): string?
@@ -56,7 +69,7 @@ tern.command({
             :next(function(text, err, nextCx)
                 if not nextCx then return end
                 if err then
-                    nextCx:toast("error", "Horon Agent", tostring(err))
+                    nextCx:toast("error", "Horon", tostring(err))
                 elseif text and text:match("%S") then
                     -- Never put the user's prompt on a shell command line.
                     nextCx.agents:start({ command = "tern acp horon", cwd = cwd, prompt = text })
