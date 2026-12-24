@@ -33,13 +33,28 @@ class Provider(BaseHTTPRequestHandler):
             return
         name = 'allowed.txt' if 'allow-test' in prompt else 'denied.txt'
         call = ('allow-test' in prompt or 'deny-test' in prompt) and messages[-1]['role'] != 'tool'
-        if call:
+        cases = {
+            'cards-test': [('read', {'file_path': 'sample.rs', 'start_line': 2, 'end_line': 3}),
+                           ('agentgrep', {'query': 'example_token', 'path': 'sample.rs'})],
+            'edit-test': [('edit', {'file_path': 'sample.rs', 'old_string': 'fn example_token() {}',
+                                    'new_string': 'fn renamed_token() {}'})],
+            'plan-test': [('todo', {'todos': [{'id': 'x', 'content': 'Check native cards', 'status': 'in_progress',
+                                              'priority': 'high', 'confidence': 'validated'}]})],
+        }
+        tools = next((items for key, items in cases.items() if key in prompt), None)
+        if tools and messages[-1]['role'] != 'tool':
+            call = True
+            delta = {'role': 'assistant', 'tool_calls': [
+                {'index': index, 'id': 'call_' + tool, 'type': 'function',
+                 'function': {'name': tool, 'arguments': json.dumps(args)}}
+                for index, (tool, args) in enumerate(tools)]}
+        elif call:
             args = {'command': 'printf verified > ' + name + ' && printf card-output',
                     'intent': 'Verify shell output'}
             delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_' + name,
                      'type': 'function', 'function': {'name': 'bash', 'arguments': json.dumps(args)}}]}
         else:
-            label = next((key for key in ('allow', 'deny', 'after', 'terminal', 'ask')
+            label = next((key for key in ('allow', 'deny', 'after', 'terminal', 'ask', 'cards', 'edit', 'plan')
                           if key + '-test' in prompt), 'verified')
             delta = {'role': 'assistant', 'content': label + '-reply ' + request['model']}
         self.send_response(200)
@@ -48,6 +63,8 @@ class Provider(BaseHTTPRequestHandler):
         for data, finish in [(delta, None), ({}, 'tool_calls' if call else 'stop')]:
             frame = {'id': 'chatcmpl-test', 'model': request['model'], 'object': 'chat.completion.chunk',
                      'choices': [{'index': 0, 'delta': data, 'finish_reason': finish}]}
+            if finish:
+                frame['usage'] = {'prompt_tokens': 60, 'completion_tokens': 12, 'total_tokens': 72}
             self.wfile.write(('data: ' + json.dumps(frame) + '\n\n').encode())
         self.wfile.write(b'data: [DONE]\n\n')
 
@@ -123,9 +140,9 @@ def smoke(root, env, server):
         until(lambda: text in capture(), text)
         print('visible:', text, flush=True)
 
-    def choose(text):
+    def choose(text, tool='bash'):
         # Tern numbers choices in display order. Guard the label before sending a key.
-        choices = ['Reject', 'Always reject bash', 'Always allow bash', 'Allow once']
+        choices = ['Reject', f'Always reject {tool}', f'Always allow {tool}', 'Allow once']
         def visible_choices():
             tree = ctl('tree')
             return tree if all(label in tree for label in choices) else None
@@ -198,6 +215,20 @@ def smoke(root, env, server):
         expect('deny-reply test-b')
         assert not (root / 'denied.txt').exists()
         print('denied: no file')
+        (root / 'sample.rs').write_text('// header\nfn example_token() {}\n// end\n')
+        send('cards-test')
+        expect('cards-reply test-b')
+        until(lambda: capture().splitlines().count('fn example_token() {}') == 2, 'read and grep rows')
+        until(lambda: '144' in capture().split('cards-reply test-b')[-1], 'reported token count')
+        print('file and search:', capture()[-350:], flush=True)
+        send('edit-test')
+        choose('Allow once', 'edit')
+        expect('edit-reply test-b')
+        assert 'fn renamed_token() {}' in (root / 'sample.rs').read_text()
+        send('plan-test')
+        expect('plan-reply test-b')
+        until(lambda: 'Check native cards' in ctl('tree'), 'todo item')
+        print('edited sample.rs and rendered checklist', flush=True)
         send('wait-test')
         assert server.waiting.wait(8)
         run('tern', 'send', pane, 'keys', 'Escape')
