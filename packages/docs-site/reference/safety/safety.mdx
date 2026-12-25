@@ -41,7 +41,7 @@ Review Queue (queue.json)
 Transcript Logger -> Session Reporter
 ```
 
-There is no review screen in this build. Nothing lists the queue, the `horon-agent permissions` subcommand is declared but exits with an error (`src/cli/dispatch.rs`), and there is no CLI subcommand such as `horon safety review`. The TUI review panel went away when the TUI crate was first removed. The TUI binary `horon-tui` that came back asks inline about the requests the session it is attached to is waiting on, one at a time: a second approval waits behind the one on screen, which adds a line counting the rest (`crates/tui/src/app/prompts.rs`, `crates/tui/src/prompts.rs`), and the daemon records that answer with `record_permission_via_file` (`crates/app-core/src/server/client_ask.rs`). Otherwise a notification tells the user that a request is waiting, and the decision is recorded by calling `SafetySystem::record_decision` (`crates/base/src/safety.rs:597`), which is also what `horon-agent approvals resolve` calls for an unattended run that stopped waiting on a person.
+There is no review screen in this build. Nothing lists the queue, the `horon-agent permissions` subcommand is declared but exits with an error (`src/cli/dispatch.rs`), and there is no CLI subcommand such as `horon safety review`. The TUI review panel went away when the TUI crate was first removed. The TUI binary `horon-tui` that came back asks inline about the requests the session it is attached to is waiting on, one at a time: a second approval waits behind the one on screen, which adds a line counting the rest (`crates/tui/src/app/prompts.rs`, `crates/tui/src/prompts.rs`), and the daemon records that answer with `record_permission_via_file` (`crates/app-core/src/server/client_ask.rs`). Otherwise a notification tells the user that a request is waiting, and the decision is recorded by calling `SafetySystem::record_decision` (`crates/base/src/safety.rs:609`), which is also what `horon-agent approvals resolve` calls for an unattended run that stopped waiting on a person.
 
 ---
 
@@ -49,7 +49,7 @@ There is no review screen in this build. Nothing lists the queue, the `horon-age
 
 Every action the agent wants to take is classified into one of two tiers. There is no "always denied" tier. Once the user approves, the agent may do the work. The safety system's job is to guarantee that the user is asked, not to block actions outright.
 
-Classification is name based. `classify` lowercases the action name and compares it with the auto-allowed list, and anything not on the list is treated as requiring permission (`crates/base/src/safety.rs:364-374`). The auto-allowed list holds eleven names: `read`, `glob`, `grep`, `ls`, `memory`, `todo`, `todowrite`, `todoread`, `conversation_search`, `session_search`, `codesearch` (`crates/base/src/safety.rs:306-317`).
+Classification is name based. `classify` lowercases the action name and compares it with the auto-allowed list, and anything not on the list is treated as requiring permission (`crates/base/src/safety.rs:376-386`). The auto-allowed list holds eleven names: `read`, `glob`, `grep`, `ls`, `memory`, `todo`, `todowrite`, `todoread`, `conversation_search`, `session_search`, `codesearch` (`crates/base/src/safety.rs:318-329`).
 
 #### Tier 1: auto-allowed (no permission needed)
 
@@ -113,7 +113,7 @@ desktop_notifications = true
 # approval_for_clientless_runs = false
 ```
 
-`approval_timeout_secs` defaults to 1800 seconds (`crates/config-types/src/lib.rs:1326`, `:1340-1342`). When it elapses, `approval_default_on_timeout` applies, and its default is `"deny"` (`:1331`, `:1344-1346`). A pending request that expires leaves a record, and a history that cannot be audited closes approvals toward denial (`crates/base/src/safety.rs:340-360`).
+`approval_timeout_secs` defaults to 1800 seconds (`crates/config-types/src/lib.rs:1326`, `:1340-1342`). When it elapses, `approval_default_on_timeout` applies, and its default is `"deny"` (`:1331`, `:1344-1346`). A pending request that expires leaves a record, and a history that cannot be audited closes approvals toward denial (`crates/base/src/safety.rs:352-372`).
 
 ---
 
@@ -259,11 +259,11 @@ The full record of every action performed, with its context.
 }
 ```
 
-The record types are `AmbientTranscript` and `ActionLog` (`crates/base/src/safety.rs:265-300`). `save_transcript` handles persistence (`:678`).
+The record types are `AmbientTranscript` and `ActionLog` (`crates/base/src/safety.rs:277-312`). `save_transcript` handles persistence (`:678`).
 
 #### Summary
 
-A human-readable summary sent to the configured notification channel. `generate_summary` builds the string (`crates/base/src/safety.rs:634`).
+A human-readable summary sent to the configured notification channel. `generate_summary` builds the string (`crates/base/src/safety.rs:646`).
 
 ```text
 Ambient cycle completed (4m 56s)
@@ -296,17 +296,17 @@ Next cycle: ~35 minutes
 └── history.json            # Past decisions
 ```
 
-`queue_path` and `history_path` decide the paths (`crates/base/src/safety.rs:698-704`).
+`queue_path` and `history_path` decide the paths (`crates/base/src/safety.rs:710-716`).
 
 #### Review interface
 
 **1. File-based decision recording**
 
-When an external tool records a decision, it uses `record_permission_via_file` (`crates/base/src/safety.rs:907`). Expiry cleanup is handled by `expire_stale_permissions_via_file` (`:944`).
+When an external tool records a decision, it uses `record_permission_via_file` (`crates/base/src/safety.rs:919`). Expiry cleanup is handled by `expire_stale_permissions_via_file` (`:944`).
 
 **2. Library call**
 
-`SafetySystem::record_decision` records a decision inside the process and wakes a waiting caller (`crates/base/src/safety.rs:597`).
+`SafetySystem::record_decision` records a decision inside the process and wakes a waiting caller (`crates/base/src/safety.rs:609`).
 
 This build has no review panel, in `horon-tui` or anywhere else, and no `horon safety review` CLI. Two narrower surfaces exist: `horon-tui` answers the requests its attached session is waiting on, one at a time, through path 1, and `horon-agent approvals resolve --request-id <id> [--tool-call-id <id>] --verdict retry|skip` records a per-call verdict for a stopped unattended run, through path 2 (`src/cli/dispatch.rs`). For a call that the approval mode held, the record names the call and carries the gate's decision key (`crates/app-core/src/tool/approval_record.rs`). The process that asked may be gone, so the gate looks the answer up by that key when the session asks for the same call again: a `retry` releases it once, a `skip` keeps refusing it, and a request that a sweep expired unanswered still takes the verdict. Nothing resumes by itself; `horon --resume <id> run` continues the session.
 
@@ -325,7 +325,7 @@ Past decisions are stored so they can be audited.
 }
 ```
 
-If the history is corrupt and cannot be read, approvals close as denial. The point is not to let an approval through in a state that cannot be audited (`crates/base/src/safety.rs:340-360`, `:504`).
+If the history is corrupt and cannot be read, approvals close as denial. The point is not to let an approval through in a state that cannot be audited (`crates/base/src/safety.rs:352-372`, `:504`).
 
 ---
 
@@ -450,10 +450,10 @@ Notifications are handled by separate functions. `dispatch_permission_notificati
 This section is the plan from design time. It splits what is in the tree now from what is not.
 
 #### Stage 1: foundation
-- [x] Action classifier (auto-allowed list and requires-permission tiers, `crates/base/src/safety.rs:306-374`)
-- [x] Review queue (persistent storage, `crates/base/src/safety.rs:698-708`)
+- [x] Action classifier (auto-allowed list and requires-permission tiers, `crates/base/src/safety.rs:318-386`)
+- [x] Review queue (persistent storage, `crates/base/src/safety.rs:710-720`)
 - [x] `request_permission` tool for the agent (`crates/app-core/src/tool/ambient.rs:548-702`)
-- [x] Transcript logger and session summary (`crates/base/src/safety.rs:627-690`)
+- [x] Transcript logger and session summary (`crates/base/src/safety.rs:639-702`)
 
 #### Stage 2: notification channels
 - [x] Desktop notifications (`crates/app-core/src/notifications.rs:1-7`)
@@ -473,7 +473,7 @@ This section is the plan from design time. It splits what is in the tree now fro
 - [ ] Per-project overrides
 
 #### Stage 5: intelligence
-- [x] Decision history tracking (`crates/base/src/safety.rs:702-704`)
+- [x] Decision history tracking (`crates/base/src/safety.rs:714-716`)
 - [ ] Pattern detection (suggest promotions automatically)
 - [ ] Inferring urgency from context
 

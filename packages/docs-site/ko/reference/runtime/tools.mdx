@@ -203,17 +203,17 @@ memory = "essential"
 
 `[tools] approval_mode`의 기본값은 `"yolo"`다 (`crates/base/src/config.rs`). 일반 호출을 자동 승인한다. 기존 설정에 `"off"`를 명시했다면 같은 정책이 적용되고, 정의되지 않은 이름은 `"all"`로 읽는다. 승인 요청을 켜려면 `$HORON_HOME/config.toml`의 `[tools]`에서 `approval_mode = "write"` 또는 `approval_mode = "all"`을 지정하고 데몬 설정을 다시 읽는다.
 
-판정은 `evaluate`가 한다 (`crates/app-core/src/approval.rs:232`). 순서가 중요하다.
+판정은 `evaluate`가 한다 (`crates/app-core/src/approval.rs:252`). 순서가 중요하다.
 
 1. `dual_confirm_classes`에 든 위험 등급이면 모드와 무관하게 승인을 요구한다. 이 목록에 등급을 넣는 이유가 바로 어떤 모드도 그것을 자동 승인하지 못하게 하는 것이다.
 2. `[tools] restricted_paths`에 걸리는 경로는 모든 모드에서 승인을 요구하고 bash 패턴 `allow`보다 우선한다. 범위 승인도 이 경로에는 적용되지 않는다.
 3. 다음으로 `[[tools.bash_patterns]]` 판정이 결정한다. `allow`는 자동 승인하고 `prompt`와 `deny`는 묻는다. 규칙은 호출이 시작하는 명령을 읽는다. `bash`, 명령 `monitor`, 명령을 직접 적은 `mcp` `connect`가 대상이다(`crates/app-core/src/approval.rs:184` `started_command`). 위의 이중 확인 등급과 제한 경로가 이미 앞서 있다.
 4. `yolo`와 `off`는 남은 호출을 자동 승인하고 일반 승인 감사 기록을 쓰지 않는다.
-5. 읽기만 하는 호출은 어떤 모드에서도 묻지 않는다 (`crates/app-core/src/approval.rs:45`).
+5. 읽기만 하는 호출은 어떤 모드에서도 묻지 않는다 (`crates/app-core/src/approval.rs:47`).
 6. `write` 모드는 프로세스를 실행하거나 네트워크에 닿거나, 이름을 댄 파일을 바꾸는 호출 앞에서 묻는다. 쓰기 효과가 있어도 경로를 대지 않는 도구(할 일 목록, `ask`, `undo`, 파일 `monitor`, `checkpoint`, 컨텍스트 노트)는 묻지 않고 실행된다. 사용자가 승인할 파일이 없기 때문이다. 명령 `monitor`, 모든 `monitor` `rearm`, `mcp`의 `connect`와 `reload`는 프로세스 효과를 선언하므로 `bash`처럼 묻는다.
 7. `all` 모드는 읽기 전용이 아닌 모든 호출 앞에서 묻는다.
 
-위험 등급은 새로 분류하지 않고 기존 명령 위험 분류기의 판정을 그대로 쓴다 (`crates/app-core/src/approval.rs:182`). 이름이 붙는 등급은 `destructive-shell` 하나다 (`crates/app-core/src/approval.rs:22`). 호출이 시작하는 명령만이 영향 범위를 따질 대상이기 때문이다.
+위험 등급은 새로 분류하지 않고 기존 명령 위험 분류기의 판정을 그대로 쓴다 (`crates/app-core/src/approval.rs:205`). 이름이 붙는 등급은 `destructive-shell` 하나다 (`crates/app-core/src/approval.rs:24`). 호출이 시작하는 명령만이 영향 범위를 따질 대상이기 때문이다.
 
 `dual_confirm_classes`의 기본값은 빈 배열이다 (`crates/base/src/config.rs:1033`, `crates/base/src/config/default_file.rs:349`). 비어 있으면 모든 판단이 모드에 맡겨진다.
 
@@ -243,7 +243,7 @@ ACP에서는 두 범위 옵션(`allow-path`, `allow-folder`)을 v2 세션에서�
 
 ### 감사 기록
 
-자동 승인에는 감사 기록이 붙는다. 새 파일이나 새 큐를 만들지 않고 기존 로그 이벤트 `TOOL_APPROVAL`을 쓴다 (`crates/app-core/src/approval.rs:335`). 필드는 도구 이름, 모드, 사유, 호출 ID 넷이다 (`crates/app-core/src/approval.rs:336-341`).
+자동 승인에는 감사 기록이 붙는다. 새 파일이나 새 큐를 만들지 않고 기존 로그 이벤트 `TOOL_APPROVAL`을 쓴다 (`crates/app-core/src/approval.rs:355`). 필드는 도구 이름, 모드, 사유, 호출 ID 넷이다 (`crates/app-core/src/approval.rs:356-361`).
 
 `off` 모드는 감사 줄을 쓰지 않는다. 승인 등급이 없던 시절과 로그가 같아야 하기 때문이다. 읽기 전용 호출도 감사 대상이 아니다. 그래서 `off`가 읽기 전용 분기보다 먼저 반환한다.
 

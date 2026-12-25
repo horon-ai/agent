@@ -203,17 +203,17 @@ The findings are structural: a plan that lists no files, a listed path that is a
 
 `[tools] approval_mode` defaults to `"yolo"` (`crates/base/src/config.rs`). It auto-approves ordinary calls. Explicit `"off"` keeps its equivalent policy, and a name nobody defined is read as `"all"`. To require prompts, set `approval_mode = "write"` or `approval_mode = "all"` under `[tools]` in `$HORON_HOME/config.toml` and reload the daemon configuration.
 
-`evaluate` decides (`crates/app-core/src/approval.rs:232`). Order matters.
+`evaluate` decides (`crates/app-core/src/approval.rs:252`). Order matters.
 
 1. A danger class in `dual_confirm_classes` requires approval regardless of mode. That is exactly why a class goes into this list: so no mode can auto-approve it.
 2. A path matching `[tools] restricted_paths` requires approval in every mode and takes precedence over a bash-pattern allow. A scoped grant cannot cover that path.
 3. A `[[tools.bash_patterns]]` verdict decides next: `allow` auto-approves, `prompt` and `deny` ask. The rules read the command a call starts: `bash`, a command `monitor`, and an `mcp` `connect` that names its command (`crates/app-core/src/approval.rs:184` `started_command`). A dual-confirm class and a restricted path above already outranked it.
 4. `yolo` and `off` auto-approve the remaining calls without writing ordinary approval audit records.
-5. A read-only call is never asked in any mode (`crates/app-core/src/approval.rs:45`).
+5. A read-only call is never asked in any mode (`crates/app-core/src/approval.rs:47`).
 6. `write` mode asks before a call that runs a process, reaches the network, or mutates a file it names. A tool with a write effect that names no path (the todo list, `ask`, `undo`, a file `monitor`, `checkpoint`, context notes) runs without asking, because there is no file for the user to approve. A command `monitor`, any `monitor` `rearm`, and `mcp` `connect` and `reload` declare the process effect, so they ask like `bash`.
 7. `all` mode asks before every call that is not read-only.
 
-Danger classes are not reclassified; the existing command risk classifier's verdict is used as is (`crates/app-core/src/approval.rs:182`). The only class with a name is `destructive-shell` (`crates/app-core/src/approval.rs:22`), because started commands are the only thing whose footprint needs weighing.
+Danger classes are not reclassified; the existing command risk classifier's verdict is used as is (`crates/app-core/src/approval.rs:205`). The only class with a name is `destructive-shell` (`crates/app-core/src/approval.rs:24`), because started commands are the only thing whose footprint needs weighing.
 
 `dual_confirm_classes` defaults to an empty array (`crates/base/src/config.rs:1033`, `crates/base/src/config/default_file.rs:349`). Empty leaves every decision to the mode.
 
@@ -243,7 +243,7 @@ In ACP, the two scoped options (`allow-path`, `allow-folder`) are offered only o
 
 ### Audit records
 
-Auto-approval writes an audit record. It creates no new file or queue and uses the existing log event `TOOL_APPROVAL` (`crates/app-core/src/approval.rs:335`). The fields are tool name, mode, reason, and call id (`crates/app-core/src/approval.rs:336-341`).
+Auto-approval writes an audit record. It creates no new file or queue and uses the existing log event `TOOL_APPROVAL` (`crates/app-core/src/approval.rs:355`). The fields are tool name, mode, reason, and call id (`crates/app-core/src/approval.rs:356-361`).
 
 `off` mode writes no audit line, because logs must match the era before approval tiers existed. Read-only calls are not audited either. That is why `off` returns before the read-only branch.
 
