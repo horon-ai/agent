@@ -225,11 +225,24 @@ fn match_from(node: ast_grep_core::NodeMatch<'_, StrDoc<Lang>>) -> Match {
     }
 }
 
+/// The metavariable names in `text`: `A` for `$A`, `$$A` and `$$$A`.
+///
+/// `$_` and `$_NAME` match without capturing, so they are not among them.
+fn metavariables(text: &str) -> impl Iterator<Item = &str> {
+    text.split('$').skip(1).filter_map(|after| {
+        let end = after.find(|c: char| !matches!(c, 'A'..='Z' | '0'..='9' | '_'));
+        let name = &after[..end.unwrap_or(after.len())];
+        name.starts_with(|c: char| c.is_ascii_uppercase()).then_some(name)
+    })
+}
+
 /// Pre-compiled structural pattern for reuse across many source files.
 #[derive(Clone)]
 pub struct CompiledPattern {
     lang: Lang,
     pattern: Pattern,
+    /// Names of the metavariables the pattern captures.
+    names: Vec<String>,
 }
 
 impl CompiledPattern {
@@ -237,6 +250,7 @@ impl CompiledPattern {
         Ok(Self {
             lang,
             pattern: compile(pattern, lang)?,
+            names: metavariables(pattern).map(str::to_string).collect(),
         })
     }
 
@@ -253,7 +267,15 @@ impl CompiledPattern {
     }
 
     /// Rewrites every match in `source` with `template`.
+    ///
+    /// A template metavariable the pattern does not capture is refused: it
+    /// would expand to nothing and delete code.
     pub fn rewrite(&self, source: &str, template: &str) -> Result<(String, usize)> {
+        if let Some(name) = metavariables(template).find(|name| !self.names.iter().any(|known| known == name)) {
+            return Err(anyhow!(
+                "The rewrite uses `${name}`, which the pattern does not capture. Nothing was rewritten."
+            ));
+        }
         let doc = doc_for(source, self.lang)?;
         let mut replacements: Vec<(usize, usize, String)> = Vec::new();
         for found in doc.root().find_all(&self.pattern) {

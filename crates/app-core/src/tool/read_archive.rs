@@ -56,6 +56,10 @@ impl ArchiveKind {
 }
 
 fn read_magic(path: &Path) -> Option<Vec<u8>> {
+    // Opening a named pipe would wait for a writer.
+    if !path.is_file() {
+        return None;
+    }
     let mut file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(_) => return None,
@@ -265,9 +269,9 @@ fn read_capped(reader: impl Read, path: &Path, member: &str) -> Result<Vec<u8>> 
         .map_err(|error| anyhow!("cannot read {member} from {}: {error}", path.display()))?;
     if bytes.len() as u64 > MAX_MEMBER_BYTES {
         bail!(
-            "{member} in {} is larger than the {} byte member budget; read it with a line selector or an extraction tool",
+            "{member} in {} is larger than {} MiB, the most `read` opens from an archive, with or without a line selector. Extract it with `bash` and read the part you need from the file.",
             path.display(),
-            MAX_MEMBER_BYTES
+            MAX_MEMBER_BYTES / (1024 * 1024)
         );
     }
     Ok(bytes)

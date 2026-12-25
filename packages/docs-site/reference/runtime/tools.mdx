@@ -322,7 +322,11 @@ The Codex envelope (`*** Begin Patch`) is preflighted the same way (`crates/app-
 
 - Every update is computed and every delete checked before the first write, against the content earlier hunks of the same patch leave behind, so a file updated twice sees its first update. One hunk that does not apply fails the whole patch with `✗ <path>`, `No files changed: the patch failed preflight.` and the `failed` verdict.
 - A file keeps its own line endings and its final newline or the lack of one: a uniformly CRLF file is matched and rewritten with CRLF, and in a file with mixed endings the lines the patch did not change keep their exact bytes while added lines use LF. An empty file gains a final newline with its first lines.
+- Context and removed lines must equal the file's lines, indentation and trailing spaces included; only the carriage return a patch line cannot carry is ignored (`seek_sequence`). A match with other whitespace would write the patch's context over lines it did not change. The `@@ <line>` anchor only says where the search starts and is never written, so its indentation may differ.
+- A patch line that belongs to no hunk is refused instead of being dropped with the hunks after it. In an `Add File` body every line starts with `+`, blank ones too. `Add File` on an existing path replaces the file, and the result says `replaced the existing file` and shows the difference.
 - A write that fails after the preflight passed (an I/O error) leaves the files listed before it written and carries the `failed` verdict.
+
+`read` leaves a UTF-8 byte order mark out of line 1 (except under `:raw`), so an anchor or a context line names visible text. `edit` and both patch forms match without the mark and put it back (`crates/app-core/src/tool/file_write.rs` `split_byte_order_mark`). A unified diff that carries the mark itself is matched with it, so a patch can still remove it.
 
 ### hashline anchors
 
@@ -722,8 +726,8 @@ database is opened read-only. Both readers sit in front of the plain-file path i
 - A member path that is absolute or contains `..` is refused before the member
   is looked up, and the refusal names the path. A member is read only when it is
   a regular file, so a directory entry or a symlink member is refused.
-- One member body is capped at 8 MiB. Past that the error says to use a line
-  selector or an extraction tool rather than returning nothing.
+- One member body is capped at 8 MiB, because the whole member is read before a
+  selector picks its lines. Past that the error says to extract it with `bash`.
 - Detection is by extension **and** magic bytes, so a text file named `notes.zip`
   still reads as a file. A plain file whose name contains `:` also wins when it
   exists, so `read a:b.txt` reads the file.
@@ -737,6 +741,10 @@ database is opened read-only. Both readers sit in front of the plain-file path i
 - `?limit=` and `?offset=` page the rows (`app.db:users?limit=20&offset=40`), and
   the result names the next page when more rows remain. `limit=0` and a
   non-numeric value fall back to the default page size of 50.
+- One line range (`app.db:users:5-6`, `app.db:users:-20`) or the `limit`, `offset`,
+  `start_line` and `end_line` parameters pick rows the same way. Naming the rows
+  in two ways, `:raw`, and several ranges are refused (`read_sqlite.rs`
+  `requested_rows`).
 - The database is opened with `SQLITE_OPEN_READ_ONLY`, so a read never writes to
   it and no journal or WAL is created. A locked or encrypted database fails with
   a message naming the file. The query helper lives in the base crate
@@ -953,7 +961,7 @@ Use `[tools.artifact_output]` to lower the shared budgets above. Unset keys keep
 
 Lowering the spill threshold keeps valid inline JSON intact when it fits the tool's original budget. These settings apply to the shared text condenser. Other artifact writers keep their existing storage limits.
 
-A call given `accept_large_output: true` and `read`'s text files are not condensed. A text `read` returns at most 64 KiB at once and points at the next `start_line` (or `offset`). The file is on disk, so nothing is stored separately. SDK tool results never pass through the registry and get only the history cap (512 KiB, by bytes).
+A call given `accept_large_output: true` and `read`'s text files are not condensed. A text `read` returns at most 256 KiB at once and points at the next `start_line` (or `offset`). The file is on disk, so nothing is stored separately. SDK tool results never pass through the registry and get only the history cap (512 KiB, by bytes).
 
 Set `[tools] read_default_limit = 300` to change the default page size for `read` without an explicit `limit` or end line. The default is 5,000 lines. Configured values are clamped to 1–5,000. Explicit `limit` values must be `1` or greater (`limit = 0` is refused). Explicit limits, line ranges, and path selectors keep their own behavior. A partial page reports where to continue.
 

@@ -68,6 +68,13 @@ impl Matcher {
             .dot_matches_new_line(input.multiline)
             .build()
             .with_context(|| format!("invalid regex: {}", input.pattern))?;
+        if input.regex
+            && let Some(name) = unknown_reference(&regex, &input.replacement)
+        {
+            anyhow::bail!(
+                "The replacement names capture group {name:?}, which the pattern does not define, so nothing was written. Write ${{1}} to end a group's name before more text, or $$ for a literal $."
+            );
+        }
         Ok(Self {
             regex,
             literal: !input.regex,
@@ -87,6 +94,39 @@ impl Matcher {
         };
         (replaced.into_owned(), count)
     }
+}
+
+/// The first group reference in `replacement` that `regex` does not define.
+///
+/// The regex crate expands one to nothing, so `$1xt` (the group named `1xt`)
+/// would delete every match without a word.
+fn unknown_reference<'a>(regex: &Regex, replacement: &'a str) -> Option<&'a str> {
+    let mut rest = replacement;
+    while let Some(at) = rest.find('$') {
+        rest = &rest[at + 1..];
+        if let Some(after) = rest.strip_prefix('$') {
+            rest = after;
+            continue;
+        }
+        let braced = rest.strip_prefix('{').and_then(|inner| inner.split_once('}'));
+        let (name, after) = braced.unwrap_or_else(|| {
+            let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+            rest.split_at(end.unwrap_or(rest.len()))
+        });
+        rest = after;
+        // A `$` no name follows is plain text.
+        if name.is_empty() && braced.is_none() {
+            continue;
+        }
+        let known = match name.parse::<usize>() {
+            Ok(index) => index < regex.captures_len(),
+            Err(_) => regex.capture_names().flatten().any(|defined| defined == name),
+        };
+        if !known {
+            return Some(name);
+        }
+    }
+    None
 }
 
 struct FileChange {

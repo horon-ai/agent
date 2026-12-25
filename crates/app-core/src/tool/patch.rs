@@ -638,10 +638,21 @@ fn push_lines(text: &mut String, lines: &[&str], separator: &str, mut written: u
 }
 
 /// Rebuild a file from its exact old text and the hunks that describe it.
+///
+/// `read` shows a file without its byte order mark, so a patch that does not
+/// carry the mark is matched without it and the file keeps it.
 fn apply_hunks(old: &str, hunks: &[Hunk<'_>], path: &str) -> Result<String> {
+    let has_mark = |line: &&str| !super::file_write::split_byte_order_mark(line).0.is_empty();
+    let patch_names_mark = hunks.iter().filter_map(|hunk| hunk.old_lines.first()).any(has_mark);
+    let (mark, old) = if patch_names_mark {
+        ("", old)
+    } else {
+        super::file_write::split_byte_order_mark(old)
+    };
     let (lines, old_ends_with_newline, ending) = split_lines(old);
     let separator = ending.separator();
-    let mut text = String::with_capacity(old.len());
+    let mut text = String::with_capacity(mark.len() + old.len());
+    text.push_str(mark);
     let mut produced = 0usize;
     let mut cursor = 0usize;
 
@@ -716,7 +727,10 @@ fn apply_hunks(old: &str, hunks: &[Hunk<'_>], path: &str) -> Result<String> {
         Some(last) if last.old_no_newline => true,
         _ => old_ends_with_newline || old.is_empty(),
     };
-    if trailing_newline && produced > 0 {
+    if produced == 0 {
+        return Ok(String::new());
+    }
+    if trailing_newline {
         text.push_str(separator);
     }
     Ok(text)
