@@ -38,7 +38,7 @@ memory = "essential"
 - `acp`, `minimal`/`lite`, `none`, 명시적 `[tools] enabled` 목록, `new_with_session`에 넘긴 허용 목록은 허용된 도구를 즉시 보내고 색인을 생략한다. SDK의 `enabled` 목록은 `core`의 목록 모드를 끄지만 `full`에서는 비핵심 도구의 지연 로딩을 유지한다(`crates/app-core/src/agent/turn_execution.rs`의 `apply_builtin_load_tiers`).
 - `mcp_search`와 `mcp_call`은 기본적으로 즉시 보낸다 (`config.rs:736` `ALWAYS_EAGER_TOOLS`). 이 둘이 MCP 스키마를 발견하는 통로라서 네이티브 지연 경로에서는 그대로 즉시 보낸다. 네이티브 지연 로딩이 없는 프로바이더에서는 목록 모드 `core` 세션이 첫 도구 목록을 확정할 때 활성 MCP 서버가 하나도 설정되어 있지 않으면, 두 도구는 즉시 보내지 않고 색인에 올라 `toolbox`로 부른다. 서버가 하나라도 있으면 지금처럼 즉시 보낸다. 이 판단도 세션 중에 바뀌지 않는다. 네이티브 프로바이더로 확정된 세션은 동결된 색인에 두 도구가 없으므로, 나중에 네이티브가 아닌 프로바이더로 바꿔도 두 도구는 즉시 실린 채로 남는다(색인에 없는 이름을 안내하지 않기 위해서다). `mcp list`와 연결 결과 문구, 새 MCP 도구 공지가 32개를 넘겨 나머지를 줄여 알리는 끝 문장은 두 도구가 색인에 오른 세션에서만 `toolbox`를 가리키고, 그 밖에는 직접 호출을 안내한다 (`turn_execution.rs:598` `freeze_mcp_surface`, `turn_execution.rs:631` `mcp_surface_listed`). `mcp_tools = "eager"`이면 서버별 정의가 실리므로 이 규칙은 적용되지 않는다.
 - `toolbox`는 언제나 `essential`이다. 명시적 `discoverable` 항목은 `essential`로 바뀌고, `off` 항목은 도구를 뺀다 (`config.rs:764` `ToolLoadTiers::tier`).
-- 프로필을 생략하면 일반 세션은 `core`의 목록 모드 조건을 적용한다. `horon acp`는 `[acp] tool_profile`을 따르며 기본값은 `acp`다.
+- 프로필을 생략하면 일반 세션은 `core`의 목록 모드 조건을 적용한다. `horon acp`는 `[acp] tool_profile`을 따르며 기본값은 `acp`다. `--tool-profile`은 정의되지 않은 이름을 거부하고, 설정이나 환경 변수에 있으면 로그를 남기고 그 기본값으로 바꾸므로 오타가 모든 도구를 열지 않는다.
 - 세션은 시작할 때 단계를 한 번 확정한다. 설정을 다시 읽어도 세션 중간에 도구가 즉시 집합과 지연 집합 사이를 옮기지 않는다.
 
 `irc`는 에이전트끼리 주고받는 메시지 통로다. 기본값인 `[tools] irc = true`이면 `core` 프로필의 목록에 들어가고, 허용 목록이 없는 `full` 세션에는 원래부터 보인다. `acp`, `minimal`, `none`, 명시 `enabled` 목록은 적힌 그대로 유지되므로 `irc`를 이름으로 적어야 닿는다. `[tools] irc = false`이면 `core` 목록에서 빠지고, `full`에 남은 등록은 실행을 거부한다. 메일박스 동작과 설정은 [`irc.mdx`](/ko/reference/runtime/irc)에 있다.
@@ -201,7 +201,7 @@ memory = "essential"
 
 ### 승인 등급
 
-`[tools] approval_mode`의 기본값은 `"yolo"`다 (`crates/base/src/config.rs:1021`). 일반 호출을 자동 승인한다. 기존 설정에 `"off"`를 명시했다면 같은 정책이 적용된다. 승인 요청을 켜려면 `$HORON_HOME/config.toml`의 `[tools]`에서 `approval_mode = "write"` 또는 `approval_mode = "all"`을 지정하고 데몬 설정을 다시 읽는다.
+`[tools] approval_mode`의 기본값은 `"yolo"`다 (`crates/base/src/config.rs`). 일반 호출을 자동 승인한다. 기존 설정에 `"off"`를 명시했다면 같은 정책이 적용되고, 정의되지 않은 이름은 `"all"`로 읽는다. 승인 요청을 켜려면 `$HORON_HOME/config.toml`의 `[tools]`에서 `approval_mode = "write"` 또는 `approval_mode = "all"`을 지정하고 데몬 설정을 다시 읽는다.
 
 판정은 `evaluate`가 한다 (`crates/app-core/src/approval.rs:232`). 순서가 중요하다.
 
@@ -646,7 +646,7 @@ config 하위 디렉터리 규칙 본문
 
 `{"action": "install", "name": "<추천 이름>"}`은 추천 목록 항목이 밝힌 고정 저장소에서 설치한다. 모델이 명령을 넘기지 않는다. `{"action": "install", "source": "<git URL 또는 경로>", "ref": "<브랜치, 태그, 커밋>"}`은 그 밖의 스킬을 설치하고, `source`와 함께 준 `name`은 스킬이 여럿 든 저장소에서 하나를 고른다. 복제는 얕게 하고 대상 옆 준비 디렉터리에 받은 뒤, `SKILL.md` 해석과 이름 검증을 마쳐야 이름 하나로 제자리에 옮긴다. 그래서 거절된 설치는 아무것도 쓰지 않는다. 이름과 설명은 frontmatter에서 읽고, 관리 디렉터리의 `install-lock.json`이 설치마다 이름, 출처, 요청한 ref, 확정된 커밋을 기록한다. 설치기는 `crates/base/src/skill_install.rs`에 있다.
 
-명령줄에서는 `horon skills list [--json]`이 스킬마다 경로를 보여 주고, 설치한 스킬은 설치 잠금에 기록된 출처와 커밋도 보여 준다. `horon skills install <출처> [--ref REF] [--name NAME] --approve`는 `manage_skill install`과 같은 설치기를 실행한다. `--approve`가 없으면 아무것도 쓰지 않는다. `[tools] managed_skills = true`도 필요하다.
+명령줄에서는 `horon skills list [--json]`이 스킬마다 경로를 보여 주고, 설치한 스킬은 설치 잠금에 기록된 출처와 커밋도 보여 준다. `horon skills install <출처> [--ref REF] [--name NAME] --approve`는 `manage_skill install`과 같은 설치기를 실행한다. git 저장소가 아닌 로컬 폴더는 복사하고 `local-copy`로 기록하며, `--ref`는 브랜치, 태그, 커밋을 받는다. `--approve`가 없으면 아무것도 쓰지 않는다. `[tools] managed_skills = true`도 필요하다.
 
 출처는 `https://`, `ssh://`, `file://` URL, `user@host:path` 원격, 이미 있는 로컬 폴더만 받는다. 앞이 `-`인 값, `ext::` 같은 `transport::address` 원격, 암호화하지 않은 `http://`와 `git://`은 폴더를 만들기 전에 거절하므로 거절된 출처는 일부만 설치된 스킬을 남기지 않는다. 복제는 임시 폴더에서 하고 이름 변경 한 번으로 완성된 스킬을 제자리에 둔다. 설치 스크립트는 실행하지 않고 기존 스킬을 덮어쓰지 않는다. 레지스트리 검색과 게시는 이 명령에 포함하지 않는다.
 
@@ -1069,7 +1069,7 @@ grep 모드에서 `before`와 `after`로 일치한 줄 앞뒤를 원래 줄 번�
 | `obfuscate` | 검출된 자격증명을 안정된 자리표시자로 바꾸고, 실제 값이 필요한 도구에는 원래 값을 돌려준다. |
 | `block` | 자격증명이 바깥으로 나갈 호출을 거절한다. |
 
-모드 이름은 케밥 표기로 읽고, 모르는 값은 기본값으로 떨어진다 (`crates/config-types/src/lib.rs:523`). 설정 파일의 다른 항목까지 못 읽게 되지 않도록 한 처리다. 설정 항목 이름은 `secrets_mode`이고 (`crates/base/src/config.rs:1032`), 기본 설정 파일에도 `secrets_mode = "off"`로 적혀 있다 (`crates/base/src/config/default_file.rs:343`).
+모드 이름은 케밥 표기로 읽고, 모르는 값은 `block`으로 읽는다 (`crates/config-types/src/lib.rs`). 설정 파일의 다른 항목까지 못 읽게 되지 않고, 잘못 적은 모드 때문에 자격증명이 가려지지 않은 채 나가지도 않게 한 처리다. `horon config check`가 그 값을 알려 준다. 설정 항목 이름은 `secrets_mode`이고 (`crates/base/src/config.rs`), 기본 설정 파일에도 `secrets_mode = "off"`로 적혀 있다 (`crates/base/src/config/default_file.rs`).
 
 검출 규칙은 새로 만들지 않고 기존 마스킹과 같은 표를 쓴다. 디스크 경로의 `redact_secrets`가 쓰는 패턴 목록이 그대로 와이어 경로의 목록이다 (`crates/base/src/message.rs:66-76`). 표가 하나이므로 디스크를 위해 추가한 패턴이 와이어에도 자동으로 적용된다. 이미 마스킹된 텍스트를 다시 마스킹하지 않는 것도 규칙이다. 자리표시자를 다른 패턴이 한 번 더 감싸면, 바깥것을 복원해도 안쪽 자리표시자만 돌아온다.
 

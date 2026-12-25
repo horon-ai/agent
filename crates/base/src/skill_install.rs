@@ -1,13 +1,13 @@
 //! Installing a whole skill directory into the managed skills directory.
 //!
 //! `manage_skill install` has two sources: an endorsed catalog entry's fixed
-//! repository and a git source the caller names. Both end the same way: one
-//! directory under `~/.horon/managed-skills/<name>/` that the registry already
-//! scans, plus one record in the install lock file that says where the
-//! directory came from and at which commit.
+//! repository and a git source or plain folder the caller names. Both end the
+//! same way: one directory under `~/.horon/managed-skills/<name>/` that the
+//! registry already scans, plus one record in the install lock file that says
+//! where the directory came from and at which commit.
 //!
 //! Nothing is written into the managed directory unless the whole install can
-//! finish: the clone lands in a staging directory beside the target, the
+//! finish: the clone or copy lands in a staging directory beside the target, the
 //! `SKILL.md` is parsed and its name validated, and only then does one rename
 //! move it into place. A failure removes the staging directory, so a refused
 //! install leaves the managed directory exactly as it was.
@@ -40,7 +40,7 @@ pub struct InstallRecord {
     /// wrote keeps its pinned ref instead of silently losing it.
     #[serde(default, rename = "ref", alias = "git_ref", skip_serializing_if = "Option::is_none")]
     pub git_ref: Option<String>,
-    /// The commit the clone resolved to.
+    /// The commit the clone resolved to, or `local-copy` for a plain folder.
     pub commit: String,
 }
 
@@ -81,7 +81,7 @@ struct LockFile {
 pub fn install(source: &str, git_ref: Option<&str>, name_hint: Option<&str>) -> Result<InstalledSkill> {
     let source = source.trim();
     if source.is_empty() {
-        bail!("An install needs a git source such as https://github.com/owner/repo.git.");
+        bail!("An install needs a source such as https://github.com/owner/repo.git or a local folder.");
     }
     check_source(source)?;
     let dir = managed_skills::dir()?;
@@ -89,7 +89,7 @@ pub fn install(source: &str, git_ref: Option<&str>, name_hint: Option<&str>) -> 
 
     let staging = dir.join(format!(".staging-{}-{}", std::process::id(), unique_suffix()));
     discard(&staging);
-    let installed = clone_into(source, git_ref, name_hint, &staging);
+    let installed = stage(source, git_ref, name_hint, &staging);
     match installed {
         Ok(installed) => {
             let moved = move_into_place(&installed, &dir);
@@ -219,30 +219,28 @@ fn unique_suffix() -> String {
     format!("{nanos:x}-{seq}")
 }
 
-fn clone_into(source: &str, git_ref: Option<&str>, name_hint: Option<&str>, staging: &Path) -> Result<InstalledSkill> {
-    let mut command = Command::new("git");
-    command.arg("clone").arg("--depth").arg("1").arg("--quiet");
-    if let Some(git_ref) = git_ref {
-        command.arg("--branch").arg(git_ref);
-    }
-    command
-        .arg("--")
-        .arg(source)
-        .arg(staging)
-        // A credential prompt would hang a headless daemon; a private source
-        // should fail with git's own error instead.
-        .env("GIT_TERMINAL_PROMPT", "0");
-    let output = command
-        .output()
-        .with_context(|| format!("cannot run git to install from {source}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("Cannot install from {source}: {}", stderr.trim());
-    }
+/// What the lock file records as the commit of a folder that is no repository.
+const LOCAL_COPY: &str = "local-copy";
 
-    let commit = git_output(staging, &["rev-parse", "HEAD"])
-        .with_context(|| format!("cannot read the commit of the clone from {source}"))?;
-    let (root, description) = locate_skill(staging, name_hint)?;
+fn stage(source: &str, git_ref: Option<&str>, name_hint: Option<&str>, staging: &Path) -> Result<InstalledSkill> {
+    let folder = Path::new(source);
+    let (root, description, commit) = if folder.is_dir() && !is_git_repository(folder) {
+        if let Some(git_ref) = git_ref {
+            bail!("{source} is a folder and not a git repository, so it has no ref '{git_ref}'.");
+        }
+        let folder = std::fs::canonicalize(folder).with_context(|| format!("cannot open {source}"))?;
+        let (root, description) = locate_skill(&folder, name_hint)?;
+        let name = root
+            .file_name()
+            .with_context(|| format!("{source} has no folder name"))?;
+        let copy = staging.join(name);
+        copy_folder(&root, &copy)?;
+        (copy, description, LOCAL_COPY.to_string())
+    } else {
+        let commit = clone(source, git_ref, staging)?;
+        let (root, description) = locate_skill(staging, name_hint)?;
+        (root, description, commit)
+    };
     let name = managed_skills::validate_name(&skill_name(&root)?)?;
     let target = managed_skills::skill_file(&name)?;
     if let Some(parent) = target.parent()
@@ -260,6 +258,71 @@ fn clone_into(source: &str, git_ref: Option<&str>, name_hint: Option<&str>, stag
         source: source.to_string(),
         commit,
     })
+}
+
+/// Whether git can clone `folder`: a checkout, or a bare repository.
+fn is_git_repository(folder: &Path) -> bool {
+    folder.join(".git").exists() || (folder.join("HEAD").is_file() && folder.join("objects").is_dir())
+}
+
+fn copy_folder(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to).with_context(|| format!("cannot create {}", to.display()))?;
+    for entry in std::fs::read_dir(from).with_context(|| format!("cannot list {}", from.display()))? {
+        let entry = entry?;
+        let (path, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_folder(&path, &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(&path, &target).with_context(|| format!("cannot copy {}", path.display()))?;
+        } else {
+            bail!(
+                "{} is a link or a special file, which a skill folder may not hold.",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Clone `source` into `staging` and return the commit that is checked out.
+fn clone(source: &str, git_ref: Option<&str>, staging: &Path) -> Result<String> {
+    let run = |options: &[&str]| -> Result<()> {
+        let output = Command::new("git")
+            .args(["clone", "--quiet"])
+            .args(options)
+            .arg("--")
+            .arg(source)
+            .arg(staging)
+            // A credential prompt would hang a headless daemon; a private source
+            // should fail with git's own error instead.
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .with_context(|| format!("cannot run git to install from {source}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            bail!("Cannot install from {source}: {}", stderr.trim());
+        }
+        Ok(())
+    };
+    match git_ref {
+        None => run(&["--depth", "1"])?,
+        Some(git_ref) => {
+            if let Err(error) = run(&["--depth", "1", "--branch", git_ref]) {
+                // `--branch` takes no commit, and a server need not serve one by
+                // its short name, so a commit is found in the whole history.
+                let is_commit = (7..=64).contains(&git_ref.len()) && git_ref.bytes().all(|b| b.is_ascii_hexdigit());
+                if !is_commit {
+                    return Err(error);
+                }
+                discard(staging);
+                run(&[])?;
+                git_output(staging, &["checkout", "--quiet", "--detach", git_ref])?;
+            }
+        }
+    }
+    git_output(staging, &["rev-parse", "HEAD"])
+        .with_context(|| format!("cannot read the commit of the clone from {source}"))
 }
 
 fn git_output(dir: &Path, args: &[&str]) -> Result<String> {
@@ -321,11 +384,20 @@ fn locate_skill(clone: &Path, name_hint: Option<&str>) -> Result<(PathBuf, Strin
             Ok((root, description))
         }
         0 => bail!("The source holds no SKILL.md, at its root or in a subdirectory, so there is no skill to install."),
-        _ => bail!(
-            "The source holds {} skills and none is named '{}'; name the skill with `name` to choose one.",
-            candidates.len(),
-            name_hint.unwrap_or("<none>")
-        ),
+        _ => {
+            let mut names: Vec<_> = candidates
+                .iter()
+                .filter_map(|path| path.file_name())
+                .map(|name| name.to_string_lossy())
+                .collect();
+            names.sort();
+            let missing = name_hint.map_or_else(String::new, |hint| format!(", none named '{hint}'"));
+            bail!(
+                "The source holds {} skills{missing}: {}. Choose one with `name` (`--name` on the command line).",
+                names.len(),
+                names.join(", ")
+            )
+        }
     }
 }
 
