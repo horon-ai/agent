@@ -1792,7 +1792,7 @@ def _happy_path(launch: Launch, case_root: str, base_url: str) -> str:
         terminal.read_until(SESSION_READY, STEP_TIMEOUT, "session ready before listing tools")
         terminal.send("/tools\r")
         terminal.read_until("Session tools", STEP_TIMEOUT, "tool picker")
-        terminal.read_until("tier unknown", STEP_TIMEOUT, "unreported loading tier")
+        terminal.read_until("agentgrep", STEP_TIMEOUT, "the session's tools listed")
         terminal.send("bash\r")
         if contains(terminal.transcript, APPROVAL_PROMPT) or os.path.exists(os.path.join(case_root, TOOL_FILE)):
             raise Failure(f"browsing tools started a call\n--- transcript ---\n{terminal.transcript}")

@@ -1,5 +1,5 @@
-use horon_agent_sdk::RuntimeCommand;
 use horon_agent_sdk::api::{ApiEvent, AskSelection};
+use horon_agent_sdk::{Error, RuntimeCommand};
 
 use super::{AttachedSession, SessionRow, SkillRow};
 use crate::context::ContextReport;
@@ -455,6 +455,16 @@ pub enum Incoming {
         /// knew it, and this is a new session in the same directory.
         replaced: bool,
     },
+}
+
+/// What a failure says to the reader: its sentence, without the code in front
+/// of it, which is there for a program to branch on.
+pub(super) fn reason(error: &Error) -> &str {
+    if error.message.trim().is_empty() {
+        error.code()
+    } else {
+        &error.message
+    }
 }
 
 /// How a command's failure is worded in the transcript.

@@ -16,7 +16,7 @@ An administrator can fix the mode and the sandbox for a whole machine ([configur
 
 ## Plan mode
 
-`alt+m` or `/plan on` makes the session read-only while it drafts a plan. Only read-only calls run; writes, shells and network effects are refused with `plan_mode`. Once the plan is approved, effects are allowed again.
+With `[tools] plan_mode = true` (off by default), `alt+m` or `/plan on` makes the session read-only while it drafts a plan. Only read-only calls run, web searches and fetches among them; writes and process launches are refused with `plan_mode`. Once the plan is approved, effects are allowed again.
 
 ## Guards that always apply
 

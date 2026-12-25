@@ -208,7 +208,7 @@ pub fn draw(
         };
         spans.push(Span::styled(label, base));
         spans.push(Span::styled(
-            if label_cells <= 20 {
+            if label_cells < 20 {
                 &SPACES_20[..20 - label_cells]
             } else {
                 " "

@@ -171,7 +171,10 @@ impl App {
                     self.warn("export: name the file to write, as /export <path>");
                     None
                 }
-                path => Some(Action::Export(path.to_string())),
+                path => {
+                    let path = crate::recording::expand_path(path);
+                    Some(Action::Export(path.to_string_lossy().into_owned()))
+                }
             },
             Local::Replay => {
                 self.run_replay(arguments);

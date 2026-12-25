@@ -54,7 +54,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | `alt+r` | Continue the last failed turn |
 | `shift+tab` | Next reasoning effort for this session (the status line changes at once) |
 | `alt+p` / `ctrl+p` | Pick a model / cycle the shortlist |
-| `alt+m` | Plan mode (read-only) |
+| `alt+m` | Plan mode (read-only); needs `[tools] plan_mode = true` in `config.toml` ([safety.md](safety.md#plan-mode)) |
 | `ctrl+t` | Show or hide reasoning |
 | `alt+t` | Hide or show finished tool calls |
 | `ctrl+o` | Expand or fold the selected tool result |
@@ -106,7 +106,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | Tokens | `/stats` |
 | Review by a second agent that does not edit | `/review [focus]` for the changes in the working tree, `/review #12 [focus]` or `/review pr://12` for a pull request, `/review main.. [focus]` for the commits since `main` (any `a..b` works), `/review 1a2b3c4` for one commit; findings come with a priority and a verdict |
 | Review and commit | `/diff [staged\|unstaged]`, `/commit <message>` |
-| Export | `/export <path>` (offline HTML) |
+| Export | `/export <path>` (offline HTML; `~/` is your home directory) |
 | Skills, tools, MCP | `/skills`, `/tools`, `/mcp` |
 | Literal slash or local shell | `//text` sends literal `/text`; `!command` runs a local shell command and keeps output in the transcript; `!!command` runs locally without keeping output and stops after 10 s (neither `!` form is sent to the model or daemon) |
 | Language | `/language ui en` changes only the TUI; `/language reply ko` changes only generated replies; `/language status` checks both. |

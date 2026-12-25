@@ -1,8 +1,9 @@
 //! Transcript rows and outcomes retained by local recordings.
 
 use super::{Item, ToolCall, ToolState, Transcript};
+use crate::tool_line;
 
-/// What a replayed failure says instead of the output it never kept.
+/// What a replayed call says instead of the output the recording never kept.
 ///
 /// A recording leaves tool bodies out, so the row cannot repeat the error text.
 /// Saying that the output was not recorded is true and reads as a boundary
@@ -28,14 +29,15 @@ impl Transcript {
     /// Append the line a recording kept for one tool call.
     ///
     /// Only the name and whether the call failed survived the recording, so the
-    /// line has neither arguments nor output. A failure says why it has no
-    /// error text rather than inventing one.
+    /// line has neither arguments nor output, and says so: the call may well
+    /// have written some.
     pub fn push_recorded_tool(&mut self, name: &str, failed: bool) {
         self.finish_stream();
         let mut call = ToolCall::new("", name);
         call.state = if failed {
             ToolState::Failed(OUTPUT_NOT_RECORDED.to_string())
         } else {
+            call.output = tool_line::cut_tool_output(name, "", OUTPUT_NOT_RECORDED, 1);
             ToolState::Done
         };
         self.push_item(Item::Tool(call), None);

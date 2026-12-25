@@ -295,7 +295,7 @@ A preset supplies every mark the screen draws, not only the tool glyphs. The `un
 | Progress and tokens | `━` and `─` for a progress bar, `↑` input, `↓` output, `Σ` total and `⚡` cache in the token counts |
 | Other | `◇` thinking, `◆` the brand mark on the start screen, `📷` image and `📄` file chips |
 
-The `nerd` preset swaps the state marks, checkboxes, thinking mark, image and file icons and the cache mark for Nerd Font glyphs and keeps the box-drawing rails and trees. The `ascii` preset draws ASCII only: `|` for rails, `|-` and `` `- `` for trees, `[x]` and `[ ]` for checkboxes, `[img]` and `[file]` for the chips, and `in:`, `out:`, `total ` and `cache:` in the token counts. It also spells the arrow keys in key hints as words (`up/down` for `↑↓`).
+The `nerd` preset swaps the state marks, checkboxes, thinking mark, image and file icons and the cache mark for Nerd Font glyphs and keeps the box-drawing rails and trees. The `ascii` preset draws ASCII only: `|` for rails, `|-` and `` `- `` for trees, `[x]` and `[ ]` for checkboxes, `[img]` and `[file]` for the chips, and `in:`, `out:`, `total ` and `cache:` in the token counts, and `git:` before the branch. It also spells the arrow keys in key hints as words (`up/down` for `↑↓`).
 
 Some Unicode marks, among them the rail `▌`, are East Asian ambiguous width: a terminal set to draw ambiguous characters wide, which is common in CJK locales, draws each as two cells and misaligns rails and boxes. The `ascii` preset avoids this (`symbols = "ascii"`).
 
@@ -694,7 +694,7 @@ Dictation needs a local `whisper-cli` executable and a `ggml-*.bin` model under 
 
 `/live` drives an opt-in external real-time voice session adapter configured in `tui.toml` (`voice.live_enabled`, `voice.live_endpoint`, `voice.live_adapter`, `voice.live_api_key_env`, `voice.live_model`, `voice.live_command`, `voice.live_fallback_to_text`). It ships disabled with no preconfigured third-party endpoint and requires `/live consent` per session. Use `/live talk` and `/live end` for explicit active capture, `/live stop` or `/live reconnect` to retire old captures before reconnecting, and `/live leave` to forget consent and return to text mode with your attached session and draft intact. `Alt+V` (`app.live_voice`) toggles live mode/capture while `Ctrl+L` stays bound to `app.repaint` (remappable in `keybindings.toml`).
 
-The table is the built-in command list (`Local` in `crates/tui/src/commands/mod.rs`): thirty-nine commands the client answers itself, in name order. `/tools` uses the daemon's effective tool list and labels the loading tier `unknown` when the daemon's tool definitions leave it out.
+The table is the built-in command list (`Local` in `crates/tui/src/commands/mod.rs`): thirty-nine commands the client answers itself, in name order. `/tools` lists the daemon's effective tools for the session, with the description of the selected one.
 
 In `/queue`, Enter moves the selected message into the composer, Delete removes it, and Alt+Up or Alt+Down moves it in the queue. A message already being sent, and a message steered into the running turn, are outside the list; outside the list `alt+up` takes the newest queued message back. The edited draft can be sent again when ready.
 
@@ -712,7 +712,7 @@ Enter `!command` to run a shell command in the TUI process's working directory. 
 
 `/record` starts a private local recording of submitted messages, completed replies and tool outcomes. `stop` ends the recording. The file omits unsent drafts, approval answers, reasoning and tool output, and has a 2 MiB limit. `/replay` opens a recording without submitting any recorded input: the playback is local only, so nothing it shows is sent to the harness. Space pauses, the arrow keys seek, `+` and `-` change speed and Esc returns to the live conversation.
 
-`/export <path>` writes the attached session's transcript as one HTML file that opens without a connection: the harness renders it from the same redacted projection `horon export` prints, every transcript character is escaped so stored markup stays text, the stylesheet is inline, and a Content-Security-Policy forbids any network load. The path is used as typed, so a relative one lands in the directory the client runs in, and a file that already exists is refused rather than replaced.
+`/export <path>` writes the attached session's transcript as one HTML file that opens without a connection: the harness renders it from the same redacted projection `horon export` prints, every transcript character is escaped so stored markup stays text, the stylesheet is inline, and a Content-Security-Policy forbids any network load. A leading `~/` is your home directory, a relative path lands in the directory the client runs in, and a file that already exists is refused rather than replaced.
 
 The harness commands run in the attached runtime and never reach the model as a prompt. `/help` draws one row per command with its description in one aligned column: the built-in commands first, then the harness names in name order, then the command files, then the skills the harness reported, then the keys. The transcript draws the whole listing as a single notice, so its first row carries the notice's bullet and every later row is padded by two cells; the excerpt below is the listing without that pad.
 
