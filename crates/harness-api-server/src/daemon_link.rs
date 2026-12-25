@@ -74,9 +74,10 @@ impl DaemonLink {
             frame,
         });
         match written {
-            // The daemon closed after its answer. The end of its stream, which
-            // is still to be read, dials again and sends this frame there.
-            Err(CloseOutcome::WriteFailed) if self.answered.is_some() => Ok(()),
+            // The daemon closed, usually after an answer that is still to be
+            // read. The end of its stream decides: it dials again and sends
+            // this frame there, or ends the client.
+            Err(CloseOutcome::WriteFailed) => Ok(()),
             written => written,
         }
     }
@@ -121,9 +122,12 @@ impl DaemonLink {
         self.writer = writer;
         self.sent.retain(|sent| sent.request > answered);
         for sent in &self.sent {
-            write_json_line_bounded(&mut self.writer, &sent.frame, self.write_deadline)
-                .await
-                .map_err(|outcome| std::io::Error::other(outcome.as_str()))?;
+            match write_json_line_bounded(&mut self.writer, &sent.frame, self.write_deadline).await {
+                Ok(()) => {}
+                // Answered and closed again before the rest was written.
+                Err(CloseOutcome::WriteFailed) => break,
+                Err(outcome) => return Err(std::io::Error::other(outcome.as_str())),
+            }
         }
         Ok(true)
     }
