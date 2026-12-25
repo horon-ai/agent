@@ -2150,7 +2150,9 @@ impl CompactionManager {
             return false;
         }
 
-        let history = (!all_messages.is_empty()).then_some(all_messages);
+        // The job captured the messages after the boundary in force, so only
+        // those are compared; the full history differs from the second one on.
+        let history = (!all_messages.is_empty()).then(|| self.active_messages(all_messages));
         if !recovery::result_is_applicable(
             &result.summary_text,
             result.openai_encrypted_content.as_deref(),
