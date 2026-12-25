@@ -541,7 +541,7 @@ The switch takes the same path as `/model`, so `session.model` stores the execut
 
 A goal keeps the run going: at the end of a turn the continuation hook reads the
 attached goal, and while its status is `active` it stores one synthetic message
-and asks for another turn, up to `GOAL_CONTINUATION_CAP`. A goal can also carry
+that names the goal and asks for another turn, up to `GOAL_CONTINUATION_CAP`. A goal can also carry
 `budget_tokens`, an optional ceiling on what the whole session may spend before
 that stops.
 
