@@ -678,7 +678,8 @@ swarm_stall_after_secs = 600
 #
 # Recall is explicit: the agent calls the `memory` tool with the query it wrote,
 # and that call ranks candidates through Jev typed Decisions, without embeddings
-# or a sidecar LLM. No background pass recalls on its own between turns.
+# or a sidecar LLM. Without a key for any provider below it matches keywords
+# locally. No background pass recalls on its own between turns.
 # Provider values: auto, openrouter, typesafe, aimlapi.
 # auto prefers TypeSafe, then OpenRouter, then AI/ML API credentials.
 # Env override: HORON_AGENT_MEMORY_JEV_PROVIDER

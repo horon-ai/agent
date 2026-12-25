@@ -193,7 +193,9 @@ scope (`crates/base/src/memory/backend.rs`).
 - **Embeddings are not stored.** They are derived data. The dense and hybrid
   helpers in `crates/base/src/memory/retrieval.rs` still score vectors a caller
   supplies in the same call, but no production path asks for one today: recall is
-  Jev's and local search is the substring match that `search` has always done.
+  Jev's when a key for it exists, and otherwise a local match of the query's words
+  (`crates/app-core/src/tool/memory.rs` `keyword_recall`); local search is the
+  substring match that `search` has always done.
   `backfill_embeddings` reports zero because there is nothing on disk to backfill.
   A memory stored by the JSON format keeps its vector only in the original JSON
   file, which migration never touches.
