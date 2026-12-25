@@ -59,7 +59,8 @@ Use `ask` only when the choice cannot be made from the repository, the conversat
 
 ## Secrets
 
-- Transcripts and exports redact recognizable credentials.
+- A session is stored as it was said: a credential in a message, a tool call or a command's output stays readable in `<home>/sessions/<id>/events.jsonl` (file mode `0600`). `secrets_mode = "obfuscate"` or `"block"` masks tool results before they are stored; `horon session delete <id> --yes` removes the session.
+- `horon export` (Markdown, `--html`, `--json`) redacts recognizable credentials. `horon session export` copies the original events unredacted, so treat its folder like the session itself.
 - `[tools] secrets_mode`: `off` (default) sends text unchanged; `obfuscate` replaces detected credentials with stable placeholders `«SECRET:<label>:<base>»` toward the provider and restores them for tools; `block`, or a name this version does not know, refuses calls that would send a credential outward.
 - Never write keys into memory or skills.
 
