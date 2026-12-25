@@ -150,7 +150,12 @@ if [ -z "$VERSION" ]; then
     VERSION="$GITHUB_VERSION"
   fi
 fi
-valid_release_tag "$VERSION" || err "Failed to determine latest version"
+if ! valid_release_tag "$VERSION"; then
+  if [ -n "${HORON_AGENT_VERSION:-}" ]; then
+    err "HORON_AGENT_VERSION='$HORON_AGENT_VERSION' is not a release tag; use one like v0.1.35"
+  fi
+  err "Failed to determine latest version"
+fi
 version="${VERSION#v}"
 
 GITHUB_RELEASE_BASE="https://github.com/$REPO/releases/download/$VERSION"
