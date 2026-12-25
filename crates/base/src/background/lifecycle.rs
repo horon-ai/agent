@@ -63,13 +63,22 @@ async fn read_prior_status(path: &std::path::Path) -> Option<TaskStatusFile> {
     }
 }
 
+/// Read a task's output file.
+///
+/// A detached command writes its bytes straight to the file, so the text may
+/// not be valid UTF-8; undecodable bytes become U+FFFD instead of losing it all.
+pub(super) async fn read_output_text(path: &std::path::Path) -> std::io::Result<String> {
+    let bytes = tokio::fs::read(path).await?;
+    Ok(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+}
+
 /// The shortened output preview published on completion.
 ///
 /// A task's output artifact is expected to exist, but completion reporting is
 /// best effort: an unreadable artifact is logged and reported as empty output
 /// rather than losing the completion event.
 async fn read_output_preview(path: &std::path::Path, task_id: &str) -> String {
-    let output = match tokio::fs::read_to_string(path).await {
+    let output = match read_output_text(path).await {
         Ok(output) => output,
         Err(err) => {
             crate::logging::warn(&format!(
@@ -88,7 +97,7 @@ async fn read_output_preview(path: &std::path::Path, task_id: &str) -> String {
 
 /// Read a finished task's output for detached and orphan reconciliation.
 async fn read_task_output(path: &std::path::Path, task_id: &str) -> String {
-    match fs::read_to_string(path).await {
+    match read_output_text(path).await {
         Ok(output) => output,
         Err(err) => {
             crate::logging::warn(&format!(
@@ -446,9 +455,13 @@ impl BackgroundTaskManager {
             command: command_owned.clone(),
             cwd: cwd_owned.clone(),
         };
-        if let Ok(json) = serde_json::to_string_pretty(&initial_status) {
-            write_status_json_blocking(&status_path, &json);
-        }
+        let json = serde_json::to_string_pretty(&initial_status)?;
+        write_status_json_blocking(&status_path, &json).map_err(|error| {
+            anyhow::anyhow!(
+                "The background task was not started: {} could not be written: {error}",
+                status_path.display()
+            )
+        })?;
         Self::publish_task_started_activity(&task_id, tool_name, display_name.as_deref(), session_id, notify);
 
         let output_path_clone = output_path.clone();
@@ -647,7 +660,9 @@ impl BackgroundTaskManager {
         // returning its ID. Adopted work buffers its output until completion,
         // when the wrapper below replaces this initially empty file. Create it
         // before spawning that wrapper so a fast completion cannot be truncated.
-        if let Err(err) = std::fs::write(&output_path, "") {
+        let created = prepare_task_dir(&self.output_dir)
+            .and_then(|()| std::fs::write(&output_path, "").map_err(anyhow::Error::from));
+        if let Err(err) = created {
             crate::logging::warn(&format!(
                 "background task {task_id} output artifact {} could not be created: {err}",
                 output_path.display()
@@ -678,8 +693,13 @@ impl BackgroundTaskManager {
             command: command_owned.clone(),
             cwd: cwd_owned.clone(),
         };
-        if let Ok(json) = serde_json::to_string_pretty(&initial_status) {
-            write_status_json_blocking(&status_path, &json);
+        if let Ok(json) = serde_json::to_string_pretty(&initial_status)
+            && let Err(err) = write_status_json_blocking(&status_path, &json)
+        {
+            crate::logging::warn(&format!(
+                "background task {task_id} status {} could not be written: {err}",
+                status_path.display()
+            ));
         }
         Self::publish_task_started_activity(&task_id, tool_name, display_name.as_deref(), session_id, notify);
 
@@ -901,7 +921,7 @@ impl BackgroundTaskManager {
     /// process image that no longer exists, so no future can ever finalize it.
     ///
     /// Rules, deliberately conservative because the task dir is shared by
-    /// every horon-agent process on the machine:
+    /// every horon-agent process of this user:
     /// - Terminal, detached, or pid-bearing files are never orphans here
     ///   (detached reconciliation is `finalize_detached_status_if_needed`).
     /// - Files owned by this exact process image are never orphans: the

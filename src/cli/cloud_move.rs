@@ -1371,7 +1371,7 @@ fn arrival_notice(manifest: &MoveManifest) -> String {
 
 fn describe_local_only_state(session_id: &str) -> Vec<String> {
     let mut items = Vec::new();
-    let dir = std::env::temp_dir().join("horon-agent-bg-tasks");
+    let dir = crate::background::task_dir();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();

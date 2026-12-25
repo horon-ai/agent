@@ -69,6 +69,24 @@ async fn test_stdin_forwarding_single_line() {
     );
 }
 
+/// A byte that is not UTF-8 neither ends the capture nor the command, and a
+/// shell that a signal killed is not reported as a success.
+#[tokio::test]
+async fn undecodable_output_is_kept_and_a_killed_shell_is_named() {
+    let input = json!({"command": "printf 'one\\307\\321\\n'; echo two; kill -9 $$", "timeout": 10000});
+    let result = BashTool::new()
+        .execute(input, make_ctx(None))
+        .await
+        .expect("the call returns");
+    for expected in ["one\u{FFFD}", "two", "Signal: SIGKILL"] {
+        assert!(
+            result.output.contains(expected),
+            "missing {expected}: {}",
+            result.output
+        );
+    }
+}
+
 /// The status a background task ends with. The deadline is far beyond what the
 /// commands here need: how soon an end is seen depends on the machine's load
 /// (#593), and a task that never ends still fails.
