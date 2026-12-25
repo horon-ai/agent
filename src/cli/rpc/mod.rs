@@ -42,13 +42,15 @@ pub(crate) async fn run_rpc_command(args: &crate::cli::args::Args, session_dir: 
         }
     };
     adapter::run(adapter::Start {
-        provider: &provider,
-        model: model.as_deref(),
-        provider_profile: provider_profile.as_deref(),
-        cwd: cwd.as_deref(),
+        launch: link::Launch {
+            provider,
+            model,
+            provider_profile,
+            cwd,
+            connector: None,
+        },
         resume: resume.as_deref(),
         plan_mode: args.plan,
-        connector: None,
         out: Box::new(tokio::io::stdout()),
         input: Box::new(tokio::io::BufReader::new(tokio::io::stdin())),
     })

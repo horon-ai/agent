@@ -77,7 +77,8 @@ pub(super) fn frame_error(error: &str, original_type: Option<&str>) -> Value {
     frame
 }
 
-pub(super) fn prompt_result(id: Option<&Value>, status: &str, agent_invoked: bool) -> Value {
+/// The one result of a prompt. `error` says why a failed prompt failed.
+pub(super) fn prompt_result(id: Option<&Value>, status: &str, agent_invoked: bool, error: Option<&str>) -> Value {
     let mut frame = json!({
         "type": "prompt_result",
         "agentInvoked": agent_invoked,
@@ -85,6 +86,9 @@ pub(super) fn prompt_result(id: Option<&Value>, status: &str, agent_invoked: boo
         "sessionSettled": true,
     });
     with_id(&mut frame, id);
+    if let Some(error) = error {
+        frame["error"] = Value::String(error.to_string());
+    }
     frame
 }
 

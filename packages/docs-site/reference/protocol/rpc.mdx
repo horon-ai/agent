@@ -13,13 +13,16 @@ This page states the contract this build implements and, row by row, which parts
 horon-agent rpc                      # subcommand form
 horon-agent --mode rpc               # flag form, same mode
 horon-agent rpc --resume <session>   # attach to an existing session
+horon-agent rpc -m <model> --provider-profile <name>   # choose the session's model
 ```
 
 Both forms reach the same adapter, and the subcommand wins when a host passes both. `--session-dir` is accepted and ignored: sessions live under the Horon home, and the adapter logs a warning rather than pretending to honour it.
 
 stdout carries frames only. Diagnostics go to stderr through the logging subsystem, so a host can parse stdout without filtering. Closing stdin ends the process; the adapter exits after the turn in flight, if any.
 
-The adapter starts the daemon when none is running, then subscribes and reads the session history, exactly as the ACP adapter does. Model calls go to the endpoint of the wire the active `[providers.<name>]` profile's `type` names, so that profile has to be ready before the host starts.
+The adapter starts the daemon when none is running, then subscribes and reads the session history, exactly as the ACP adapter does. Model calls go to the endpoint of the wire the active `[providers.<name>]` profile's `type` names, so that profile has to be ready before the host starts. `-p`, `-m` and `--provider-profile` choose the session's model whether the daemon was already running or not, and a model that the session cannot use ends the process before `ready`.
+
+When the daemon goes away, a running prompt ends with status `error`. The next command starts the daemon again and attaches the same session. If that fails, the command is answered with `code: "daemon_unavailable"` and the process exits with an error.
 
 ## What a turn looks like
 
@@ -31,12 +34,12 @@ A minimal exchange is two lines in and one line out for the acknowledgement, the
 {"id":"p1","type":"response","command":"prompt","success":true}
 ```
 
-A text turn begins with `agent_start`, the user's `message_start` and `message_end`, then `turn_start`. Start collecting the user message as soon as the agent starts. The assistant sends `message_start`, its `message_update` frames and `message_end`, followed by `turn_end`, `agent_end`, `prompt_result` and `session_settled`. A captured text turn had 19 frames from `ready` to `session_settled` and a turn with one tool call had 58. A host may also see an `extension_ui_request` before `agent_end`, which it should ignore.
+A text turn begins with `agent_start`, the user's `message_start` and `message_end`, then `turn_start`. Start collecting the user message as soon as the agent starts. The assistant sends `message_start`, its `message_update` frames and `message_end`, which carries the call's token `usage`, followed by `turn_end`, `agent_end`, `prompt_result` and `session_settled`. A captured text turn had 19 frames from `ready` to `session_settled`. A host may also see an `extension_ui_request` before `agent_end`, which it should ignore.
 
 Two rules hold for every prompt:
 
-- Exactly one `prompt_result` and exactly one `session_settled` end a prompt, whether the turn completed, was aborted, or failed. `prompt_result` carries `status` (`completed`, `aborted`, or `error`) beside `agentInvoked` and `sessionSettled`.
-- Tool executions arrive *after* the assistant `message_end`. The daemon streams a tool call's arguments before the response closes, but the host's step boundary puts the executions and their result messages after the message, so the adapter holds them back. That is the only reordering in this mode.
+- Exactly one `prompt_result` and exactly one `session_settled` end a prompt, whether the turn completed, was aborted, or failed. `prompt_result` carries `status` (`completed`, `aborted`, or `error`) beside `agentInvoked` and `sessionSettled`, and a failed prompt adds the reason as `error`. A turn that stops early also says why in a `notice`.
+- Tool executions arrive *after* the assistant `message_end`. The daemon streams a tool call's arguments before the response closes, but the host's step boundary puts the executions and their result messages after the message, so the adapter holds them back until the message has ended. Each call then has one `tool_execution_start`, any `tool_execution_update` frames while it runs, and one `tool_execution_end` with its output, and `turn_end` follows the last of them. A call that the turn's end cut off is reported as an error result.
 
 While a prompt runs the adapter keeps reading stdin, so `steer`, `follow_up`, `abort_and_prompt`, `abort`, `get_state`, `negotiate_protocol`, and `a2ui_event` (when `a2ui_v1` was negotiated) work mid-turn. Every other command is refused with `code: "busy"` instead of queued, because a queued `message` would interleave with the running turn.
 
@@ -48,27 +51,27 @@ Stdin is read by a dedicated task. A read cancelled by `select!` loses the bytes
 
 | Command | Horon | omp | Verdict |
 | --- | --- | --- | --- |
-| `negotiate_protocol` | `src/cli/rpc/adapter.rs:431` answers `{protocolVersion:1}` (plus `"capabilities":["a2ui_v1"]` when `a2ui_v1` is requested) | Transport versions, "negotiate_protocol" | partial — v1 only, no v2 chunking |
-| `a2ui_event` | `src/cli/rpc/adapter.rs:504` (idle), `src/cli/rpc/adapter.rs:673` (mid-turn) forwards a validated renderer event to the session | Not in omp (opt-in Horon `a2ui_v1` extension) | yes — requires `a2ui_v1` negotiation |
-| `prompt` | `src/cli/rpc/adapter.rs:218`, turn driven at `src/cli/rpc/adapter.rs:349` | Commands table, `prompt` | yes |
-| `steer` | `src/cli/rpc/adapter.rs:435` sends a soft interrupt with `urgent: false` | "Sending work while a turn is active" | yes |
+| `negotiate_protocol` | `src/cli/rpc/adapter.rs:518` answers `{protocolVersion:1}` (plus `"capabilities":["a2ui_v1"]` when `a2ui_v1` is requested) | Transport versions, "negotiate_protocol" | partial — v1 only, no v2 chunking |
+| `a2ui_event` | `src/cli/rpc/adapter.rs:591` (idle), `src/cli/rpc/adapter.rs:775` (mid-turn) forwards a validated renderer event to the session | Not in omp (opt-in Horon `a2ui_v1` extension) | yes — requires `a2ui_v1` negotiation |
+| `prompt` | `src/cli/rpc/adapter.rs:313`, turn driven at `src/cli/rpc/adapter.rs:646` | Commands table, `prompt` | yes |
+| `steer` | `src/cli/rpc/adapter.rs:747` sends a soft interrupt with `urgent: false` | "Sending work while a turn is active" | yes |
 | `follow_up` | Same arm, `urgent: true` | Same section | partial — steering and follow-up modes are fixed at `all`; `set_steering_mode` and `set_follow_up_mode` do not exist |
-| `abort` | `src/cli/rpc/adapter.rs:237` while idle, `src/cli/rpc/adapter.rs:426` mid-turn | "Cancel safely" | yes — the turn ends on the daemon's interrupt, not on this response |
-| `abort_and_prompt` | `src/cli/rpc/adapter.rs:395` | "Cancel safely" | yes — cancels the active turn, awaits settlement, then sends the replacement prompt |
-| `get_state` | `src/cli/rpc/state.rs:108` | Commands table, `get_state` | yes |
-| `set_model` | `src/cli/rpc/state.rs:238` | Commands table, `set_model` | yes — the response is the selected model; `provider` and `modelId` are read from one `modelId` field |
-| `get_available_models` | `src/cli/rpc/state.rs:135` | Commands table, `get_available_models` | yes — unavailable routes are dropped so a host cannot select one that fails |
-| `set_thinking_level` | `src/cli/rpc/state.rs:259` | Commands table, `set_thinking_level` | yes |
-| `get_available_commands` | `src/cli/rpc/adapter.rs:253` | Commands table, `get_available_commands` | partial — two entries, `compact` and `model` |
-| `set_todos` | `src/cli/rpc/state.rs:295` | Commands table, `set_todos` | yes — `blocked` and `blocker` are real statuses here, so they survive a round trip |
-| `compact` | `src/cli/rpc/state.rs:314` | Commands table, `compact` | partial — `CompactionResult` carries `summary` only; `customInstructions` is ignored |
-| `get_session_stats` | `src/cli/rpc/state.rs:333` | Commands table, `get_session_stats` | yes |
-| `get_messages` | `src/cli/rpc/state.rs:364` | Commands table, `get_messages` | yes |
-| `set_session_name` | `src/cli/rpc/state.rs:279` | Commands table, `set_session_name` | yes |
-| `bash` | `src/cli/rpc/state.rs:539` enforces tool allow-list/disabled-list, plan mode, approval, interceptor, git guard, and destructive-command gates before running `sh -c` | Commands table, `bash` | partial — runs to completion before its response, so it is serialized like every other command |
-| `abort_bash` | `src/cli/rpc/adapter.rs:323` | Commands table, `abort_bash` | partial — answered as unsupported because `bash` cannot be concurrent here |
-| `new_session` | `src/cli/rpc/adapter.rs:241` | Commands table, `new_session` | no — one session per process; start another process |
-| `switch_session`, `branch`, `get_branch_messages`, `handoff` | Not in `src/cli/rpc/command.rs:93` | Commands table, session rows | no |
+| `abort` | `src/cli/rpc/adapter.rs:330` while idle, `src/cli/rpc/adapter.rs:723` mid-turn | "Cancel safely" | yes — the turn ends on the daemon's interrupt, not on this response |
+| `abort_and_prompt` | `src/cli/rpc/adapter.rs:731` | "Cancel safely" | yes — cancels the active turn, awaits settlement, then sends the replacement prompt |
+| `get_state` | `src/cli/rpc/state.rs:115` | Commands table, `get_state` | yes — `todoPhases` includes the todos the model wrote; `contextUsage` counts from this process's last model call and is 0 before the first |
+| `set_model` | `src/cli/rpc/state.rs:249` | Commands table, `set_model` | yes — the response is the selected model; `provider` and `modelId` are read from one `modelId` field |
+| `get_available_models` | `src/cli/rpc/state.rs:147` | Commands table, `get_available_models` | yes — unavailable routes are dropped so a host cannot select one that fails |
+| `set_thinking_level` | `src/cli/rpc/state.rs:266` | Commands table, `set_thinking_level` | yes |
+| `get_available_commands` | `src/cli/rpc/adapter.rs:346` | Commands table, `get_available_commands` | partial — two entries, `compact` and `model` |
+| `set_todos` | `src/cli/rpc/state.rs:306` | Commands table, `set_todos` | yes — `blocked` and `blocker` are real statuses here, so they survive a round trip; a command without a `phases` array is refused with `code: "invalid_request"` and changes nothing |
+| `compact` | `src/cli/rpc/state.rs:323` | Commands table, `compact` | partial — `CompactionResult` carries `summary` only; `customInstructions` is ignored |
+| `get_session_stats` | `src/cli/rpc/state.rs:342` | Commands table, `get_session_stats` | yes — token counts cover the whole session; `cost`, `reasoning` and `premiumRequests` are always 0 |
+| `get_messages` | `src/cli/rpc/state.rs:377` | Commands table, `get_messages` | yes |
+| `set_session_name` | `src/cli/rpc/state.rs:286` | Commands table, `set_session_name` | yes |
+| `bash` | `src/cli/rpc/state.rs:512` enforces tool allow-list/disabled-list, plan mode, approval, interceptor, git guard, and destructive-command gates before running `sh -c` | Commands table, `bash` | partial — runs to completion before its response, so it is serialized like every other command |
+| `abort_bash` | `src/cli/rpc/adapter.rs:420` | Commands table, `abort_bash` | partial — answered as unsupported because `bash` cannot be concurrent here |
+| `new_session` | `src/cli/rpc/adapter.rs:334` | Commands table, `new_session` | no — one session per process; start another process |
+| `switch_session`, `branch`, `get_branch_messages`, `handoff` | Not in `src/cli/rpc/command.rs:122` | Commands table, session rows | no |
 | `get_last_assistant_text` | Absent | Commands table | no — `get_messages` returns the transcript |
 | `get_messages_page` | Absent | Commands table, `get_messages_page` | no — no cursor paging; `get_messages` returns everything |
 | `export_html` | Absent | Commands table | no |
@@ -88,25 +91,25 @@ A line that is not a JSON object, or that names no `type`, is ignored: a host ma
 
 | Frame | Horon | omp | Verdict |
 | --- | --- | --- | --- |
-| `ready` | `src/cli/rpc/frame.rs:32` | Other stdout frames, `ready` | partial — `supportedProtocolVersions` is `[1]`, not `[1,2]` |
-| `response` | `src/cli/rpc/frame.rs:43`, `src/cli/rpc/frame.rs:53` | Response envelope | yes |
-| `prompt_result` | `src/cli/rpc/frame.rs:82` | Other stdout frames | yes — always emitted, with `status` added |
-| `session_settled` | `src/cli/rpc/frame.rs:92` | Not documented as a separate frame | yes |
-| `agent_start`, `agent_end` | `src/cli/rpc/mapper.rs:82`, `src/cli/rpc/mapper.rs:169` | Agent lifecycle events | yes |
-| `turn_start`, `turn_end` | `src/cli/rpc/mapper.rs:90`, `src/cli/rpc/mapper.rs:555` | Agent lifecycle events | yes |
-| `message_start`, `message_end` | `src/cli/rpc/frame.rs:100`, `src/cli/rpc/frame.rs:104` | Agent lifecycle events | yes — `messageId` is added beside `message` |
-| `message_update` | `src/cli/rpc/frame.rs:109` | Agent lifecycle events | yes — `text_*`, `thinking_*`, and `toolcall_*` events only; no `image_end` and no `done` or `error` event |
-| `tool_execution_start`, `tool_execution_update`, `tool_execution_end` | `src/cli/rpc/mapper.rs:520`, `src/cli/rpc/mapper.rs:527`, `src/cli/rpc/mapper.rs:539` | Agent lifecycle events | yes — emitted after the assistant `message_end` |
-| `available_commands_update` | `src/cli/rpc/adapter.rs:173` | Other stdout frames | partial — written once at startup, never updated |
-| `session_info_update` | `src/cli/rpc/mapper.rs:141` | Other stdout frames | yes |
-| `model_changed`, `thinking_level_changed` | `src/cli/rpc/mapper.rs:147`, `src/cli/rpc/mapper.rs:150` | Session events | yes |
-| `notice` | `src/cli/rpc/frame.rs:96` | Session events, `notice` | partial — used for guardrail stops and compaction; `source` is absent |
-| `rpc_frame_error` | `src/cli/rpc/frame.rs:73` | Other stdout frames | yes — a frame over one mebibyte is replaced, never truncated |
-| `a2ui_update` | `src/cli/rpc/frame.rs:142` streams one validated `agent_to_renderer` envelope (`toolCallId`, `sequence`, `envelope`, optional `fallbackText`) | Not in omp (opt-in Horon `a2ui_v1` extension) | yes — requires `a2ui_v1` negotiation |
+| `ready` | `src/cli/rpc/frame.rs:30` | Other stdout frames, `ready` | partial — `supportedProtocolVersions` is `[1]`, not `[1,2]` |
+| `response` | `src/cli/rpc/frame.rs:42`, `src/cli/rpc/frame.rs:51` | Response envelope | yes |
+| `prompt_result` | `src/cli/rpc/frame.rs:81` | Other stdout frames | yes — always emitted, with `status` added and `error` on a failed prompt |
+| `session_settled` | `src/cli/rpc/frame.rs:95` | Not documented as a separate frame | yes |
+| `agent_start`, `agent_end` | `src/cli/rpc/mapper.rs:143`, `src/cli/rpc/mapper.rs:276` | Agent lifecycle events | yes |
+| `turn_start`, `turn_end` | `src/cli/rpc/mapper.rs:151`, `src/cli/rpc/mapper.rs:728` | Agent lifecycle events | yes |
+| `message_start`, `message_end` | `src/cli/rpc/frame.rs:103`, `src/cli/rpc/frame.rs:107` | Agent lifecycle events | yes — `messageId` is added beside `message` |
+| `message_update` | `src/cli/rpc/frame.rs:111` | Agent lifecycle events | yes — `text_*`, `thinking_*`, and `toolcall_*` events only; no `image_end` and no `done` or `error` event |
+| `tool_execution_start`, `tool_execution_update`, `tool_execution_end` | `src/cli/rpc/mapper.rs:689`, `src/cli/rpc/mapper.rs:817`, `src/cli/rpc/mapper.rs:707` | Agent lifecycle events | yes — emitted after the assistant `message_end` |
+| `available_commands_update` | `src/cli/rpc/adapter.rs:211` | Other stdout frames | partial — written once at startup, never updated |
+| `session_info_update` | `src/cli/rpc/mapper.rs:224` | Other stdout frames | yes |
+| `model_changed`, `thinking_level_changed` | `src/cli/rpc/mapper.rs:238`, `src/cli/rpc/mapper.rs:241` | Session events | yes |
+| `notice` | `src/cli/rpc/frame.rs:99` | Session events, `notice` | partial — used for stopped or failed turns and compaction; `source` is absent |
+| `rpc_frame_error` | `src/cli/rpc/frame.rs:72` | Other stdout frames | yes — a frame over one mebibyte is replaced, never truncated |
+| `a2ui_update` | `src/cli/rpc/frame.rs:146` streams one validated `agent_to_renderer` envelope (`toolCallId`, `sequence`, `envelope`, optional `fallbackText`) | Not in omp (opt-in Horon `a2ui_v1` extension) | yes — requires `a2ui_v1` negotiation |
 | `rpc_chunk` | Absent by design: `src/cli/rpc/frame.rs:18` pins `PROTOCOL_VERSION` to 1 | "Transport versions and large frames" | no — reassembling a chunked frame is v2 only |
 | `command_output` | Absent | Other stdout frames | no — no locally handled slash command produces text |
 | `config_update` | Absent | Other stdout frames | no — `model_changed` and `thinking_level_changed` carry the change instead |
-| `extension_ui_request` | `src/cli/rpc/adapter.rs:164` sends one empty `setWidget` | "Extension UI sub-protocol" | partial — a single acknowledgement so a host that waits for it does not stall; no dialog, no `cancel`, no value responses |
+| `extension_ui_request` | `src/cli/rpc/adapter.rs:202` sends one empty `setWidget` | "Extension UI sub-protocol" | partial — a single acknowledgement so a host that waits for it does not stall; no dialog, no `cancel`, no value responses |
 | `extension_error` | Absent | Other stdout frames | no |
 | `host_tool_call`, `host_tool_cancel`, `host_uri_request`, `host_uri_cancel` | Absent | "Host tools and host URIs" | no |
 | `subagent_lifecycle`, `subagent_progress`, `subagent_event` | Absent | "Subagent frames" | no |

@@ -105,35 +105,35 @@ impl Daemon {
 pub(super) type Connector = Arc<dyn Fn() -> Connect + Send + Sync>;
 pub(super) type Connect = Pin<Box<dyn Future<Output = Result<(ReadHalf, WriteHalf)>> + Send>>;
 
+/// What this process was started with. A reconnect attaches with the same
+/// values.
+pub(super) struct Launch {
+    pub(super) provider: ProviderChoice,
+    pub(super) model: Option<String>,
+    pub(super) provider_profile: Option<String>,
+    pub(super) cwd: Option<std::path::PathBuf>,
+    pub(super) connector: Option<Connector>,
+}
+
 /// Open the connection, subscribe, and read the session's history.
 ///
 /// `resume` names a session to attach to; when it is absent the daemon creates a
 /// new one for this connection.
 pub(super) async fn connect(
-    provider_choice: &ProviderChoice,
-    model: Option<&str>,
-    provider_profile: Option<&str>,
-    cwd: Option<&std::path::Path>,
+    launch: &Launch,
     resume: Option<&str>,
-    connector: Option<Connector>,
-) -> Result<(Daemon, Box<SessionHistory>, mpsc::UnboundedReceiver<ServerEvent>)> {
-    connect_with_a2ui(provider_choice, model, provider_profile, cwd, resume, connector, None).await
-}
-
-pub(super) async fn connect_with_a2ui(
-    provider_choice: &ProviderChoice,
-    model: Option<&str>,
-    provider_profile: Option<&str>,
-    cwd: Option<&std::path::Path>,
-    resume: Option<&str>,
-    connector: Option<Connector>,
     a2ui: Option<&super::command::A2uiCapabilities>,
 ) -> Result<(Daemon, Box<SessionHistory>, mpsc::UnboundedReceiver<ServerEvent>)> {
-    let (reader, writer) = match connector {
+    let (reader, writer) = match &launch.connector {
         Some(connector) => connector().await?,
         None => {
             if !dispatch::server_is_running().await {
-                dispatch::spawn_server(provider_choice, model, provider_profile).await?;
+                dispatch::spawn_server(
+                    &launch.provider,
+                    launch.model.as_deref(),
+                    launch.provider_profile.as_deref(),
+                )
+                .await?;
             }
             crate::server::connect_socket(&crate::server::socket_path())
                 .await?
@@ -152,7 +152,7 @@ pub(super) async fn connect_with_a2ui(
         pump,
     };
 
-    let subscribe = subscribe_request_with_a2ui(daemon.next_id(), cwd, resume, a2ui)?;
+    let subscribe = subscribe_request_with_a2ui(daemon.next_id(), launch.cwd.as_deref(), resume, a2ui)?;
     daemon.request(&subscribe).await?;
 
     let history_request = Request::GetHistory { id: daemon.next_id() };

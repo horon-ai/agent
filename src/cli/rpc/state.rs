@@ -18,64 +18,90 @@ use super::frame;
 /// The session projection the host reads through `get_state`.
 pub(super) struct SessionState {
     pub(super) session_id: String,
+    pub(super) session_name: Option<String>,
     pub(super) provider: String,
     pub(super) model: String,
     pub(super) thinking_level: Option<String>,
     pub(super) plan_mode: bool,
-    pub(super) todo_phases: Value,
     pub(super) context_window: u64,
+    /// What the last model call of this process left in the context.
+    pub(super) context_tokens: u64,
     pub(super) message_count: usize,
-    pub(super) input_tokens: u64,
-    pub(super) output_tokens: u64,
-    pub(super) cache_read: u64,
-    pub(super) cache_write: u64,
-    pub(super) tool_calls: u64,
-    pub(super) user_messages: u64,
-    pub(super) assistant_messages: u64,
 }
 
 impl SessionState {
-    pub(super) fn from_history(history: &SessionHistory, model_override: Option<&str>) -> Self {
+    pub(super) fn from_history(history: &SessionHistory) -> Self {
         let SessionHistory {
             session_id,
             messages,
             provider_name,
             provider_model,
             reasoning_effort,
-            token_usage_totals,
             ..
         } = history;
-        let (input_tokens, output_tokens, cache_read, cache_write) = match token_usage_totals {
-            Some(totals) => (
-                totals.input_tokens,
-                totals.output_tokens,
-                totals.cache_read_input_tokens,
-                totals.cache_creation_input_tokens,
-            ),
-            None => (0, 0, 0, 0),
-        };
         Self {
             session_id: session_id.clone(),
+            session_name: None,
             provider: provider_name.clone().unwrap_or_else(|| "horon".to_string()),
-            model: model_override
-                .map(str::to_string)
-                .unwrap_or_else(|| provider_model.clone().unwrap_or_else(|| "unknown".to_string())),
+            model: provider_model.clone().unwrap_or_else(|| "unknown".to_string()),
             thinking_level: reasoning_effort.clone(),
             plan_mode: false,
-            todo_phases: json!([]),
             context_window: default_context_window(),
+            context_tokens: 0,
             message_count: messages.len(),
-            input_tokens,
-            output_tokens,
-            cache_read,
-            cache_write,
-            tool_calls: messages
-                .iter()
-                .filter(|message| message.tool_calls.as_ref().is_some_and(|calls| !calls.is_empty()))
-                .count() as u64,
-            user_messages: messages.iter().filter(|message| message.role == "user").count() as u64,
-            assistant_messages: messages.iter().filter(|message| message.role == "assistant").count() as u64,
         }
+    }
+
+    /// Follow what the daemon reports about the session.
+    pub(super) fn observe(&mut self, event: &ServerEvent) {
+        match event {
+            ServerEvent::ModelChanged {
+                model,
+                provider_name,
+                context_window,
+                error: None,
+                reasoning_effort,
+                ..
+            } => {
+                self.model.clone_from(model);
+                if let Some(provider) = provider_name {
+                    self.provider.clone_from(provider);
+                }
+                if let Some(window) = context_window {
+                    self.context_window = *window;
+                }
+                self.thinking_level.clone_from(reasoning_effort);
+            }
+            ServerEvent::ReasoningEffortChanged {
+                effort, error: None, ..
+            } => self.thinking_level.clone_from(effort),
+            ServerEvent::SessionRenamed { session_id, title, .. } if *session_id == self.session_id => {
+                self.session_name.clone_from(title);
+            }
+            ServerEvent::TokenUsage {
+                input,
+                output,
+                cache_read_input,
+                cache_creation_input,
+            } => {
+                self.context_tokens = crate::compaction::effective_context_tokens_from_usage(
+                    &self.provider,
+                    *input,
+                    *cache_read_input,
+                    *cache_creation_input,
+                )
+                .saturating_add(*output);
+            }
+            _ => {}
+        }
+    }
+
+    fn context_usage(&self) -> Value {
+        json!({
+            "tokens": self.context_tokens,
+            "contextWindow": self.context_window,
+            "percent": context_percent(self.context_tokens, self.context_window),
+        })
     }
 }
 
@@ -96,20 +122,25 @@ impl Adapter {
             "followUpMode": "all",
             "interruptMode": "immediate",
             "sessionId": self.state.session_id,
-            "sessionName": Value::Null,
+            "sessionName": self.state.session_name,
             "autoCompactionEnabled": true,
             "fastModeEnabled": false,
             "fastModeActive": false,
             "tokensPerSecond": Value::Null,
             "messageCount": self.state.message_count,
             "queuedMessageCount": 0,
-            "todoPhases": self.state.todo_phases,
-            "contextUsage": {
-                "tokens": self.state.input_tokens + self.state.output_tokens,
-                "contextWindow": self.state.context_window,
-                "percent": context_percent(self.state.input_tokens + self.state.output_tokens, self.state.context_window),
-            },
+            "todoPhases": self.todo_phases(),
+            "contextUsage": self.state.context_usage(),
         })
+    }
+
+    /// The session's stored todos, which the model's own tool changes too.
+    fn todo_phases(&self) -> Value {
+        let todos = crate::todo::load_todos(&self.state.session_id).unwrap_or_else(|error| {
+            crate::logging::warn(&format!("rpc: stored todos unavailable: {error}"));
+            Vec::new()
+        });
+        todos_to_phases(&todos)
     }
 
     /// Ask the daemon for the catalog and project it into the host's model shape.
@@ -220,20 +251,16 @@ impl Adapter {
             id: self.daemon.next_id(),
             model: model.to_string(),
         };
-        match self.daemon.request_settled(&request).await {
-            Ok(ServerEvent::ModelChanged {
-                model: active, error, ..
-            }) => {
-                if let Some(error) = error {
-                    anyhow::bail!("{error}");
-                }
-                self.state.model = active.clone();
-                Ok(json!({"provider": self.state.provider, "id": active}))
+        let reply = self.daemon.request_settled(&request).await?;
+        match &reply {
+            ServerEvent::ModelChanged { error: None, .. } => self.state.observe(&reply),
+            ServerEvent::ModelChanged {
+                error: Some(message), ..
             }
-            Ok(ServerEvent::Error { message, .. }) => Err(anyhow::anyhow!(message)),
-            Ok(other) => Err(anyhow::anyhow!("unexpected reply to set_model: {other:?}")),
-            Err(error) => Err(error),
+            | ServerEvent::Error { message, .. } => anyhow::bail!("{message}"),
+            other => anyhow::bail!("unexpected reply to set_model: {other:?}"),
         }
+        Ok(json!({"provider": self.state.provider, "id": self.state.model}))
     }
 
     pub(super) async fn set_thinking_level(&mut self, level: &str) -> Result<()> {
@@ -263,7 +290,11 @@ impl Adapter {
         };
         match self.daemon.request_settled(&request).await {
             Ok(ServerEvent::Error { message, .. }) => Err(anyhow::anyhow!(message)),
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                let name = name.trim();
+                self.state.session_name = (!name.is_empty()).then(|| name.to_string());
+                Ok(())
+            }
             Err(error) => Err(error),
         }
     }
@@ -286,9 +317,7 @@ impl Adapter {
         });
         crate::todo::save_todos(&self.state.session_id, &todos)?;
         crate::todo::update_todo_review_cycle(&self.state.session_id, &previous, &todos)?;
-        let todo_phases = todos_to_phases(&todos);
-        self.state.todo_phases = todo_phases.clone();
-        Ok(json!({"todoPhases": todo_phases}))
+        Ok(json!({"todoPhases": todos_to_phases(&todos)}))
     }
 
     pub(super) async fn compact(&mut self) -> Result<Value> {
@@ -311,53 +340,61 @@ impl Adapter {
     }
 
     pub(super) async fn session_stats(&mut self) -> Result<Value> {
-        let messages = self.history_messages().await?;
-        let total = messages.len() as u64;
+        let history = self.history().await?;
+        let tokens = history
+            .token_usage_totals
+            .unwrap_or_else(crate::protocol::TokenUsageTotals::default);
+        let messages = self.project_history(history.messages);
+        let count = |role: &str| {
+            messages
+                .iter()
+                .filter(|message| message.get("role").and_then(Value::as_str) == Some(role))
+                .count()
+        };
+        // The daemon renders one tool row per call that has a result.
+        let tool_results = count("toolResult");
         Ok(json!({
             "sessionId": self.state.session_id,
-            "userMessages": self.state.user_messages,
-            "assistantMessages": self.state.assistant_messages,
-            "toolCalls": self.state.tool_calls,
-            "toolResults": self.state.tool_calls,
-            "totalMessages": total,
+            "userMessages": count("user"),
+            "assistantMessages": count("assistant"),
+            "toolCalls": tool_results,
+            "toolResults": tool_results,
+            "totalMessages": messages.len(),
             "tokens": {
-                "input": self.state.input_tokens,
-                "output": self.state.output_tokens,
+                "input": tokens.input_tokens,
+                "output": tokens.output_tokens,
                 "reasoning": 0,
-                "cacheRead": self.state.cache_read,
-                "cacheWrite": self.state.cache_write,
-                "total": self.state.input_tokens + self.state.output_tokens,
+                "cacheRead": tokens.cache_read_input_tokens,
+                "cacheWrite": tokens.cache_creation_input_tokens,
+                "total": tokens.input_tokens + tokens.output_tokens,
             },
             "premiumRequests": 0,
             "cost": 0,
-            "contextUsage": {
-                "tokens": self.state.input_tokens + self.state.output_tokens,
-                "contextWindow": self.state.context_window,
-                "percent": context_percent(
-                    self.state.input_tokens + self.state.output_tokens,
-                    self.state.context_window,
-                ),
-            },
+            "contextUsage": self.state.context_usage(),
         }))
     }
 
     pub(super) async fn messages_frame(&mut self) -> Result<Value> {
-        let messages = self.history_messages().await?;
+        let history = self.history().await?;
+        let messages = self.project_history(history.messages);
         Ok(json!({"messages": messages, "totalMessages": messages.len()}))
     }
 
-    /// The session's stored messages, in the host's `AgentMessage` shapes.
-    async fn history_messages(&mut self) -> Result<Vec<Value>> {
+    async fn history(&mut self) -> Result<Box<SessionHistory>> {
         let request = Request::GetHistory {
             id: self.daemon.next_id(),
         };
-        let reply = self.daemon.request_settled(&request).await?;
-        let ServerEvent::History(history) = reply else {
-            anyhow::bail!("unexpected reply to get_history");
-        };
-        let messages = history.messages;
+        match self.daemon.request_settled(&request).await? {
+            ServerEvent::History(history) => Ok(history),
+            ServerEvent::Error { message, .. } => anyhow::bail!("{message}"),
+            _ => anyhow::bail!("unexpected reply to get_history"),
+        }
+    }
+
+    /// The session's stored messages, in the host's `AgentMessage` shapes.
+    fn project_history(&self, messages: Vec<crate::protocol::HistoryMessage>) -> Vec<Value> {
         if self.a2ui_negotiated && messages.is_empty() && !self.recorded_turn_messages.is_empty() {
-            return Ok(self.recorded_turn_messages.clone());
+            return self.recorded_turn_messages.clone();
         }
 
         let mut projected: Vec<Value> = messages
@@ -375,7 +412,7 @@ impl Adapter {
             attach_assistant_a2ui_blocks(&mut projected, &a2ui_by_assistant);
         }
 
-        Ok(projected)
+        projected
     }
 
     fn project_history_message(&self, message: crate::protocol::HistoryMessage) -> Value {
@@ -599,7 +636,10 @@ fn todos_to_phases(todos: &[crate::todo::TodoItem]) -> Value {
     let mut phases: Vec<(String, Vec<Value>)> = Vec::new();
     for todo in todos {
         let name = todo.group.clone().unwrap_or_else(|| "Tasks".to_string());
-        let task = json!({"content": todo.content, "status": todo.status});
+        let mut task = json!({"content": todo.content, "status": todo.status});
+        if let Some(blocker) = &todo.blocker {
+            task["blocker"] = json!(blocker);
+        }
         match phases.iter_mut().find(|(phase, _)| *phase == name) {
             Some((_, tasks)) => tasks.push(task),
             None => phases.push((name, vec![task])),
