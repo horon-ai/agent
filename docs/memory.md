@@ -46,7 +46,7 @@ regardless of `[memory] backend`. It does not inspect other backend stores,
 including remote Hindsight banks. Use `/memory stats` or `/memory diagnose`
 inside a session to inspect the active backend.
 
-`horon volume export|import` backs up memory together with the rest of the user's data ([hosting.md](hosting.md)).
+`horon volume export|import` backs up the memory wiki alone; sessions, configuration and credentials are not in the file ([hosting.md](hosting.md)).
 
 ## Pluggable memory backends
 
