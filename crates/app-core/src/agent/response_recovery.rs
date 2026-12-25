@@ -1,7 +1,8 @@
 use super::tool_markup_recovery::{text_tool_attempt, unparsed_markup_notice, unparsed_markup_reminder};
 use super::*;
 
-/// A tool call that failed schema validation, kept so the correction and
+/// A tool call that never reached a tool: its arguments failed schema
+/// validation, or the session refused its name. Kept so the correction and
 /// terminal error can repeat exactly what the model did wrong.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MalformedToolCallInfo {
@@ -9,9 +10,41 @@ pub(crate) struct MalformedToolCallInfo {
     pub(crate) name: String,
     /// The validation error that was returned to the model as the tool result.
     pub(crate) error: String,
+    /// The arguments were well formed; the session does not allow this tool
+    /// right now (unknown, disallowed or disabled name, or plan mode). The
+    /// error result already says so, so no schema correction follows it.
+    pub(crate) refused: bool,
+}
+
+impl MalformedToolCallInfo {
+    pub(crate) fn malformed(name: &str, error: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            error: error.to_string(),
+            refused: false,
+        }
+    }
+
+    pub(crate) fn refused(name: &str, error: &str) -> Self {
+        Self {
+            refused: true,
+            ..Self::malformed(name, error)
+        }
+    }
 }
 
 impl Agent {
+    /// The error result of a call this session does not allow, or `None` when
+    /// the call may run. An unknown, disallowed or plan-mode-refused name costs
+    /// the model one result, so it can pick another tool instead of losing the
+    /// turn; [`Self::handle_malformed_tool_round`] bounds repeats.
+    pub(crate) fn refuse_tool_call(&mut self, name: &str) -> Option<String> {
+        let message = format!("Error: {}", self.validate_tool_allowed(name).err()?);
+        logging::warn(&message);
+        self.note_a2ui_round_failure();
+        Some(message)
+    }
+
     /// Cap on native-call retries after a tool attempt arrived as text.
     pub(crate) const MAX_UNPARSED_TOOL_MARKUP_NUDGES: u32 = 2;
 
@@ -398,9 +431,9 @@ impl Agent {
     /// `Agent::MALFORMED_TOOL_CALL_ERROR_PREFIX` instead of hardcoding it.
     pub const MALFORMED_TOOL_CALL_ERROR_PREFIX: &str = "Invalid tool calls:";
 
-    /// Bounded recovery for tool rounds in which every call failed schema
-    /// validation. Shared by the blocking and streaming mpsc turn loops so
-    /// the behavior cannot drift.
+    /// Bounded recovery for tool rounds in which no call reached a tool: each
+    /// one failed schema validation or was refused by name. Shared by the
+    /// blocking and streaming mpsc turn loops so the behavior cannot drift.
     ///
     /// Semantics:
     /// - A round with at least one valid (executable) tool call resets the
@@ -456,6 +489,13 @@ impl Agent {
             ));
         }
 
+        // A refused call was well formed and its result carries the reason, so
+        // only the calls with broken arguments need the schema reminder.
+        let malformed: Vec<MalformedToolCallInfo> = invalid.iter().filter(|call| !call.refused).cloned().collect();
+        if malformed.is_empty() {
+            return Ok(());
+        }
+
         // The first correction did not help; reset provider session state
         // once per streak so the next request resends full context.
         if consecutive_rounds == 2 && self.provider_session_id.is_some() {
@@ -465,7 +505,7 @@ impl Agent {
 
         logging::warn(&format!(
             "Tool round had {} malformed call(s) (validation-only round {}/{}); injecting schema-guided correction",
-            invalid.len(),
+            malformed.len(),
             consecutive_rounds,
             Self::MAX_MALFORMED_TOOL_CALL_ROUNDS
         ));
@@ -475,7 +515,7 @@ impl Agent {
                 // User-role system reminder so transcript renderers hide the
                 // synthetic recovery instruction, matching the empty-response
                 // recovery message style.
-                text: Self::malformed_tool_call_correction(invalid, tools),
+                text: Self::malformed_tool_call_correction(&malformed, tools),
                 cache_control: None,
             }],
         );
@@ -525,7 +565,7 @@ impl Agent {
         last_error: &str,
     ) -> String {
         format!(
-            "{prefix} model '{model}' repeatedly emitted malformed tool calls (null or non-object arguments) for {rounds} consecutive rounds (last error: {last_error}). Nothing was executed in those rounds and the turn was stopped to avoid endless retries. Re-send your message to try again, or switch models with /model.",
+            "{prefix} model '{model}' repeatedly emitted tool calls that could not run (null or non-object arguments, or a tool this session does not allow) for {rounds} consecutive rounds (last error: {last_error}). Nothing was executed in those rounds and the turn was stopped to avoid endless retries. Re-send your message to try again, or switch models with /model.",
             prefix = Self::MALFORMED_TOOL_CALL_ERROR_PREFIX,
             model = model,
             rounds = consecutive_rounds,

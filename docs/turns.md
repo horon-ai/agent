@@ -13,8 +13,9 @@ A turn starts with a message and ends when the model answers without calling mor
 | Situation | What Horon does |
 | --- | --- |
 | Rate limit, context limit, incomplete or empty response | Retries or continues within caps (`[features] turn_recovery = conservative`; `aggressive` or `off` change it) |
+| The model calls a tool the session does not have, does not allow, or that plan mode refuses | The call gets an error result and the turn goes on. Three rounds in a row with nothing but such or malformed calls end it with `Invalid tool calls:` |
 | The configured model fails and a fallback is set | Moves to the fallback for this turn and restores the session model later |
-| `horon run` stops on a guardrail, `length`, or an empty turn | Exits `1` |
+| `horon run` stops on a guardrail, the loop guard, `length`, or an empty turn | Exits `1` |
 | You want to steer a running turn | Send a message: it joins the turn at the next boundary (after the running tool calls, or when the model stops) without cancelling it. In the TUI, `ctrl+q` or a `=>` prefix waits for the turn to end instead, an empty `enter` stops the turn and delivers the queue now, and `esc` stops it and returns queued messages to the editor |
 | You want to stop it | `ctrl+c` (hard cancel) |
 | A failed turn should continue | `/retry` or `alt+r` |
@@ -27,6 +28,7 @@ A turn starts with a message and ends when the model answers without calling mor
 | 4th time and later | Refused, not run |
 | Refused twice for the same signature | The turn ends |
 | A repeating cycle of calls | Warned, then refused, then the turn ends |
+| `undo`, `redo` and status reads such as `wait` | Never refused, because each identical call can answer differently; the turn ends after 24 in a row |
 
 Change the arguments (another file, another query) or the approach instead of retrying. For `toolbox run` without `args`, see [tools.md](tools.md).
 

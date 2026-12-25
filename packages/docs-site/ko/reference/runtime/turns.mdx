@@ -22,7 +22,7 @@ description: "턴 상태와 복구, 실행 중 메시지 삽입, 구조화된 �
 | `fable_guardrail_reconsiderations` | 가드레일 재고 횟수 |
 | `sequential_single_tool_rounds` | 도구를 하나씩만 부른 라운드 수 |
 | `batch_nudge_pending` | 배치 넛지를 기다리는 상태인지 |
-| `consecutive_malformed_tool_rounds` | 연속으로 깨진 도구 라운드 수 |
+| `consecutive_malformed_tool_rounds` | 모든 호출이 깨졌거나 세션의 도구 정책이 거부한(없는 도구, 허용되지 않은 도구, 꺼진 도구, 계획 모드) 도구 라운드의 연속 횟수. 세 번째에서 턴을 끝낸다 |
 | `unparsed_tool_markup_nudges` | 파싱되지 않은 도구 마크업을 알린 횟수 |
 | `auto_continuations` | 자동 계속을 쓴 횟수 |
 | `final_text` | 턴의 최종 텍스트 |

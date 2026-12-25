@@ -426,6 +426,8 @@ impl Agent {
         // The loop guard ends the turn through the ordinary stop path, so the
         // outcome alone cannot name it. This is the one place that observes it.
         self.observe_stop_cause(StopProvenance::LoopGuard);
+        // `horon run` reads this to report an unfinished turn and exit 1.
+        self.last_guardrail_notice = Some(notice.to_string());
         self.add_message_with_display_role(
             Role::Assistant,
             vec![ContentBlock::Text {
@@ -1597,7 +1599,6 @@ impl Agent {
                 // one terminal event at its own index, so they are decided here
                 // and applied below in the same index order.
                 let mut members: Vec<RoundMember> = Vec::with_capacity(group.len());
-                let mut validation_error: Option<anyhow::Error> = None;
                 for index in group.range() {
                     let tc = &tool_calls[index];
 
@@ -1606,16 +1607,15 @@ impl Agent {
                         continue;
                     }
 
+                    if let Some(message) = self.refuse_tool_call(&tc.name) {
+                        members.push(RoundMember::Refused { message });
+                        continue;
+                    }
+
                     // A call that passed validation is genuinely valid even if
                     // the tool itself later fails: it resets the malformed-round
                     // bound in handle_malformed_tool_round below.
                     executed_valid_call = true;
-                    if let Err(error) = self.validate_tool_allowed(&tc.name) {
-                        // A sequential round stopped here too. The members
-                        // resolved before this one still run and land first.
-                        validation_error = Some(error);
-                        break;
-                    }
 
                     // Check if SDK already executed this tool
                     if let Some((sdk_content, sdk_verdict)) = sdk_tool_results.remove(&tc.id) {
@@ -1786,10 +1786,7 @@ impl Agent {
                     let tc = &tool_calls[index];
                     match member {
                         RoundMember::Malformed { error } => {
-                            malformed_calls.push(MalformedToolCallInfo {
-                                name: tc.name.clone(),
-                                error: error.clone(),
-                            });
+                            malformed_calls.push(MalformedToolCallInfo::malformed(&tc.name, error));
                             logging::warn(error);
                             Bus::global().publish(BusEvent::ToolUpdated(ToolEvent {
                                 session_id: self.session.id.clone(),
@@ -1859,11 +1856,14 @@ impl Agent {
                             );
                             tool_results_dirty = true;
                         }
-                        RoundMember::RuleBlocked { message } => {
-                            // A tool-scoped stream rule refused this call. It
-                            // owes one terminal event and one tool result like
-                            // any refused call, but it is not a malformed call:
-                            // the round's malformed bound must not move.
+                        RoundMember::RuleBlocked { message } | RoundMember::Refused { message } => {
+                            // A tool-scoped stream rule or the session's tool
+                            // policy refused this call. It owes one terminal
+                            // event and one tool result like any refused call.
+                            // Only a policy refusal moves the malformed bound.
+                            if matches!(member, RoundMember::Refused { .. }) {
+                                malformed_calls.push(MalformedToolCallInfo::refused(&tc.name, message));
+                            }
                             Bus::global().publish(BusEvent::ToolUpdated(ToolEvent {
                                 session_id: self.session.id.clone(),
                                 message_id: message_id.clone(),
@@ -2030,15 +2030,8 @@ impl Agent {
                     }
                 }
 
-                // A takeover outranks a later member's validation error: the
-                // sequential loop stopped at the handing-over call and never
-                // evaluated the calls after it.
                 if superseded_stop {
                     break;
-                }
-
-                if let Some(error) = validation_error {
-                    return Err(error);
                 }
 
                 if loop_guard_stop.is_some() {
@@ -2177,6 +2170,11 @@ enum RoundMember {
     /// result as `Blocked`, but it is not a loop-guard decision and must not
     /// count as a malformed call.
     RuleBlocked {
+        message: String,
+    },
+    /// The session does not allow this tool: an unknown, disallowed or disabled
+    /// name, or a write in plan mode. The message is the error result.
+    Refused {
         message: String,
     },
 }

@@ -1618,10 +1618,7 @@ impl Agent {
                 let message_id = assistant_message_id.clone().unwrap_or_else(|| self.session.id.clone());
 
                 if let Some(error_msg) = tc.validation_error() {
-                    malformed_calls.push(MalformedToolCallInfo {
-                        name: tc.name.clone(),
-                        error: error_msg.clone(),
-                    });
+                    malformed_calls.push(MalformedToolCallInfo::malformed(&tc.name, &error_msg));
                     logging::warn(&error_msg);
                     let _ = event_tx.send(ServerEvent::ToolDone {
                         id: tc.id.clone(),
@@ -1643,11 +1640,17 @@ impl Agent {
                     continue;
                 }
 
+                if let Some(message) = self.refuse_tool_call(&tc.name) {
+                    self.write_loop_guard_result(tc, &message, &event_tx);
+                    malformed_calls.push(MalformedToolCallInfo::refused(&tc.name, &message));
+                    tool_results_dirty = true;
+                    continue;
+                }
+
                 // A call that passed validation is genuinely valid even if
                 // the tool itself later fails: it resets the malformed-round
                 // bound in handle_malformed_tool_round below.
                 executed_valid_call = true;
-                self.validate_tool_allowed(&tc.name)?;
 
                 let is_native_tool = HORON_AGENT_NATIVE_TOOLS.contains(&tc.name.as_str());
 
@@ -2142,6 +2145,10 @@ enum StreamedGroupMember {
     RuleBlocked {
         message: String,
     },
+    /// The session does not allow this tool; the message is the error result.
+    Refused {
+        message: String,
+    },
     /// A loop-guard stop earlier in the same group ended the turn before this
     /// call was dispatched.
     Skipped,
@@ -2161,8 +2168,8 @@ enum StreamedGroupOutcome {
 }
 
 impl Agent {
-    /// Emit the terminal event and the stored result of a call the loop guard
-    /// kept from running, at that call's own index.
+    /// Emit the terminal event and the stored result of a call the loop guard,
+    /// a stream rule or the tool policy kept from running, at its own index.
     fn write_loop_guard_result(&mut self, tc: &ToolCall, message: &str, event_tx: &mpsc::UnboundedSender<ServerEvent>) {
         let _ = event_tx.send(ServerEvent::ToolDone {
             id: tc.id.clone(),
@@ -2305,7 +2312,6 @@ impl Agent {
         // call and an SDK-provided result never reach a tool, but each still
         // owes one tool result and one terminal event at its own index.
         let mut members: Vec<StreamedGroupMember> = Vec::with_capacity(group.len());
-        let mut validation_error: Option<anyhow::Error> = None;
         for index in group.range() {
             let tc = &tool_calls[index];
 
@@ -2314,17 +2320,15 @@ impl Agent {
                 continue;
             }
 
+            if let Some(message) = self.refuse_tool_call(&tc.name) {
+                members.push(StreamedGroupMember::Refused { message });
+                continue;
+            }
+
             // A call that passed validation is genuinely valid even if the tool
             // itself later fails: it resets the malformed-round bound in
             // handle_malformed_tool_round below.
             *executed_valid_call = true;
-            if let Err(error) = self.validate_tool_allowed(&tc.name) {
-                // The members resolved before this one still run and land
-                // first, exactly as they did when the round was one call at a
-                // time.
-                validation_error = Some(error);
-                break;
-            }
 
             let is_native_tool = HORON_AGENT_NATIVE_TOOLS.contains(&tc.name.as_str());
             if let Some((sdk_content, sdk_verdict)) = sdk_tool_results.remove(&tc.id)
@@ -2484,10 +2488,7 @@ impl Agent {
             let tc = &tool_calls[index];
             match member {
                 StreamedGroupMember::Malformed { error } => {
-                    malformed_calls.push(MalformedToolCallInfo {
-                        name: tc.name.clone(),
-                        error: error.clone(),
-                    });
+                    malformed_calls.push(MalformedToolCallInfo::malformed(&tc.name, error));
                     logging::warn(error);
                     let _ = event_tx.send(ServerEvent::ToolDone {
                         id: tc.id.clone(),
@@ -2531,6 +2532,11 @@ impl Agent {
                 StreamedGroupMember::RuleBlocked { message } => {
                     // A tool-scoped stream rule refused this call; it owes the
                     // same error result without touching the malformed bound.
+                    self.write_loop_guard_result(tc, message, event_tx);
+                    *tool_results_dirty = true;
+                }
+                StreamedGroupMember::Refused { message } => {
+                    malformed_calls.push(MalformedToolCallInfo::refused(&tc.name, message));
                     self.write_loop_guard_result(tc, message, event_tx);
                     *tool_results_dirty = true;
                 }
@@ -2673,9 +2679,6 @@ impl Agent {
             self.publish_inline_tail();
         }
 
-        if let Some(error) = validation_error {
-            return Err(error);
-        }
         // A loop-guard stop wins over a simultaneous interrupt: it ends the
         // turn, and the queued interrupt is injected at the next safe point
         // instead of being claimed here.

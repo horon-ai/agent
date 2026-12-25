@@ -297,6 +297,10 @@ async fn end_to_end_loop_guard_stops_the_turn() {
         stored_loop_guard_notice(&agent).is_some(),
         "the stop must leave a stored notice"
     );
+    assert!(
+        agent.one_shot_incomplete_failure().is_some(),
+        "a one-shot run must report the guarded turn as unfinished"
+    );
     {
         let prompts = prompts.lock().unwrap();
         assert_eq!(prompts.len(), 2, "the turn stops before a third request: {prompts:?}");

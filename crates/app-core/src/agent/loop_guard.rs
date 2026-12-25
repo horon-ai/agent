@@ -54,6 +54,8 @@
 //! and keeps the full ladder. Neither is a `wait` watch, delivery, or subscribe:
 //! each of those rewrites the task's delivery settings (and may re-arm the
 //! stall watchdog) on every call, so repeating one is a write loop, not a wait.
+//! `undo` and `redo` share the exemption: each identical call steps to the next
+//! entry of the session's history, so a run of them is progress.
 //!
 //! The ladder's silence is not the whole policy, because it is silent on
 //! purpose: with no second bound a model that polls a resource which never
@@ -613,10 +615,12 @@ fn first_string_field(input: &Value, names: &[&str]) -> Option<String> {
 /// constant input looks identical to a call the model keeps repeating by
 /// mistake. These are the calls that read a resource which moves on its own:
 /// a background task's status, wait, or accumulated output, and a status-style
-/// remote tool. They stop at the warning rung instead of being refused.
+/// remote tool. `undo` and `redo` join them because the history they step
+/// through moves with every call. They stop at the warning rung instead of
+/// being refused.
 fn polling_call(tool_name: &str, input: &Value) -> bool {
     match tool_name {
-        "bash_output" | "task_output" => true,
+        "bash_output" | "task_output" | "undo" | "redo" => true,
         // `bg` is `wait`'s former name, still carried by resumed sessions.
         "wait" | "bg" => bg_action_is_polling(input),
         "mcp_call" => input.get("tool").and_then(Value::as_str).is_some_and(names_a_poll),
@@ -676,7 +680,7 @@ fn poll_verdict(tool_name: &str, repeats: usize) -> LoopGuardVerdict {
 /// it and the client or daemon that owns the session must start the next turn.
 fn poll_cap_stop_text(tool_name: &str, polls: usize) -> String {
     format!(
-        "Loop guard ended the turn: \"{tool_name}\" has been called {polls} times in a row to read a resource that can change between calls. Waiting is bounded: the cap is {POLLING_CALL_CAP} consecutive polls in one turn, and the cap never refused a call. Nothing resumes this turn automatically; the client or daemon that owns this session must start the next turn to keep waiting. If the answer is not changing, take a different step instead of asking again."
+        "Loop guard ended the turn: \"{tool_name}\" has been called {polls} times in a row, a call whose answer can change every time. Waiting is bounded: the cap is {POLLING_CALL_CAP} consecutive polls in one turn, and the cap never refused a call. Nothing resumes this turn automatically; the client or daemon that owns this session must start the next turn to keep waiting. If the answer is not changing, take a different step instead of asking again."
     )
 }
 
@@ -688,7 +692,7 @@ fn identical_warning_text(tool_name: &str, repeats: usize) -> String {
 
 fn polling_warning_text(tool_name: &str, repeats: usize) -> String {
     format!(
-        "<system-reminder>Loop guard: \"{tool_name}\" has now been called {repeats} times in a row with identical input. This call reads a resource that can change between calls, so the guard will not refuse it; if the answer is not changing, wait for it or take a different step instead of asking again.</system-reminder>"
+        "<system-reminder>Loop guard: \"{tool_name}\" has now been called {repeats} times in a row with identical input. Its answer can change between calls, so the guard will not refuse it; if the answer is not changing, wait for it or take a different step instead of asking again.</system-reminder>"
     )
 }
 

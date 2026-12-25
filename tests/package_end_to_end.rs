@@ -26,7 +26,7 @@
 //! | `resource_call` | plugin | the bundled executable command answers from a real child; the skill, rule, prompt, command and MCP server the plugin declares are loaded for the same generation, and its rule and skill reach the model |
 //! | `cancel` | both | a `wait` call that never answers ends the run at its own `--max-time` deadline (below the host's 30 s reply deadline; status 124 on Unix, any non-zero on Windows, plus the literal) and leaves no child |
 //! | `replace` | both | a second pending `wait` call stays pending across a `--replace` install of 0.2.0 (a turn keeps the generation it started with), ends at its own deadline, leaves no old child, and the next turn reaches the new copy |
-//! | `remove_blocks_new_calls` | both | after `horon package remove` the tool is off the session's allow-list, so the run fails naming `ext__hello__greet` as not allowed, no child answers, and nothing is left running |
+//! | `remove_blocks_new_calls` | both | after `horon package remove` the tool is off the session's allow-list, so the model gets an error result naming `ext__hello__greet` as not allowed, no child answers, and nothing is left running |
 //! | `descendants_reaped` | both | after the runs, no process whose command line names this home's installed copies is left |
 //! | `bad_target_refused` | both | an install whose declaration names no executable for this host is refused |
 //! | `integrity_refused` | both | a declaration changed after install is reported by `verify`, and the same allow-list refusal keeps every turn away from the changed copy |
@@ -453,36 +453,26 @@ fn run_turn(cli: &Cli, marker: &str) -> Result<(), String> {
 ///
 /// `horon-agent run` captures the turn's packages and adds only the names it
 /// exposed to the session's allow-list, so a package that is removed or whose
-/// declaration no longer matches leaves the tool off that list: the call is
-/// refused by the session, the run fails, and no model round or child follows.
+/// declaration no longer matches leaves the tool off that list: the session
+/// refuses the call, the model reads the refusal as an error result and the
+/// turn closes normally, and no child follows.
 fn expect_refused_turn(cli: &Cli, model: &model::Model, marker: &str, fragment: &str) -> Result<(), String> {
     // The mock keeps every request of this kind, including the earlier turns
     // that legitimately carried the child's answer, so only the requests this
     // run makes can show whether a child answered it.
     let before = model.bodies().len();
-    let message = format!("{marker} run the package turn");
-    let finished = cli
-        .spawn(&["run", message.as_str(), "--no-session", "--no-update"])
-        .finish(RUN_DEADLINE);
-    if finished.status.success() {
-        return Err(format!(
-            "the run accepted a call the session should refuse: {}",
-            finished.stdout.trim()
-        ));
-    }
+    run_turn(cli, marker)?;
+    let refusal = tool_result(model, marker)?;
     require(
-        &finished.stderr,
+        &refusal,
         "ext__hello__greet",
         "the refusal does not name the package tool",
     )?;
     // The core profile keeps the name off the session's allow-list, and a name
     // the registry lost answers as unknown; both are refusals before any child,
     // and `crates/app-core/tests/package_tools.rs` accepts the same pair.
-    if !finished.stderr.contains("is not allowed") && !finished.stderr.contains("Unknown tool") {
-        return Err(format!(
-            "the run failed without refusing the tool by name: {}",
-            finished.stderr.trim()
-        ));
+    if !refusal.contains("is not allowed") && !refusal.contains("Unknown tool") {
+        return Err(format!("the turn went on without refusing the tool by name: {refusal}"));
     }
     if let Some(answered) = model
         .bodies()

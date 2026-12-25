@@ -230,7 +230,8 @@ API 요청을 쓰기 때문이다.
 한 부류의 호출은 입력이 정당하게 일정하다. 스스로 변하는 자원을 읽는
 경우다. `wait`의 상태, 대기, 출력, 꼬리, 목록 동작과 `bash_output`,
 `task_output` 리더, 그리고 `mcp_call`(또는 네이티브 `mcp__<server>__<tool>` 호출)로
-닿는 상태형 원격 도구는 매번 같은 방식으로 묻고 답이 변한다. 그런 호출은
+닿는 상태형 원격 도구는 매번 같은 방식으로 묻고 답이 변한다. `undo`와 `redo`도
+같은 부류다. 똑같은 호출이 매번 세션 기록의 다음 항목으로 넘어간다. 그런 호출은
 기록마다 한 번 분류하고(`loop_guard.rs:617` `polling_call`), 같은 실행 사다리는
 그중 하나도 거부하지 않는다. 같은 폴링의 실행은 경고 단계에서 알림을 정확히
 하나 남기고(`loop_guard.rs:688` `polling_warning_text`, `loop_guard.rs:663` `poll_verdict`),
@@ -260,7 +261,7 @@ API 요청을 쓰기 때문이다.
 스트리밍 데몬 경로에서는 정지를 `TurnStopReason::LimitReached`로 알린다
 (`turn_streaming_mpsc.rs:2298` `TurnStopReason::LimitReached`). 와이어 프로토콜이
 "어떤 한도가 이 턴을 끝냈다"는 뜻으로 이미 나르는 사유다(비스트리밍 경로는
-같은 안내를 기록하고 정지 사유 없이 돌아온다). 하네스 안의 어느 것도 그 턴을
+같은 안내를 기록하고 정지 사유 없이 돌아오며, `horon run`은 그것을 알리고 `1`로 종료한다). 하네스 안의 어느 것도 그 턴을
 다시 시작하지 않는다. 정지는 턴을 끝내고 다음 수를 세션 소유자에게 남긴다.
 SDK의 재시도 정책은 그 사유에서 포기하고
 (`crates/agent-sdk/src/turn_retry.rs:407` `TurnStopReason::LimitReached`), 재시도는 오류 이벤트에서만 예약되는데 루프 가드 정지는 그런 이벤트를 내지

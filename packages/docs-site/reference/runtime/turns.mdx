@@ -22,7 +22,7 @@ This document explains what the agent does when a turn ends unexpectedly and who
 | `fable_guardrail_reconsiderations` | Guardrail reconsiderations |
 | `sequential_single_tool_rounds` | Rounds that called tools one at a time |
 | `batch_nudge_pending` | Whether a batch nudge is pending |
-| `consecutive_malformed_tool_rounds` | Consecutive malformed tool rounds |
+| `consecutive_malformed_tool_rounds` | Consecutive tool rounds in which every call was malformed or refused by the session's tool policy (unknown, disallowed, disabled, or plan mode); the third ends the turn |
 | `unparsed_tool_markup_nudges` | Nudges about unparsed tool markup |
 | `auto_continuations` | Auto continuations used |
 | `final_text` | The turn's final text |

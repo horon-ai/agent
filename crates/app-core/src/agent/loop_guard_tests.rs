@@ -319,10 +319,11 @@ fn every_polling_bg_action_keeps_running() {
     }
 }
 
-/// The two output readers of a background task, which grow between calls.
+/// The two output readers of a background task, which grow between calls, and
+/// the two history steps, which act on another entry each time.
 #[test]
 fn identical_output_readers_keep_running() {
-    for tool in ["bash_output", "task_output"] {
+    for tool in ["bash_output", "task_output", "undo", "redo"] {
         let mut guard = LoopGuard::new();
         let input = json!({ "task_id": "task-7" });
         let verdicts = verdicts_of(&mut guard, tool, &input, 6);

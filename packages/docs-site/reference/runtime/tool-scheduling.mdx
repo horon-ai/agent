@@ -249,7 +249,8 @@ One class of call legitimately has constant input: reading a resource that chang
 its own. `wait`'s status, wait, output, tail, and list actions, the `bash_output` and
 `task_output` readers, and stateful remote tools reached through `mcp_call` (or a
 native `mcp__<server>__<tool>` call) ask the same way every time while the answer
-changes. Such a call is classified once per record (`loop_guard.rs:617` `polling_call`),
+changes. `undo` and `redo` belong to the same class, because each identical call steps
+to the next entry of the session's history. Such a call is classified once per record (`loop_guard.rs:617` `polling_call`),
 and the identical-run ladder never refuses any of them. A run of the same poll leaves
 exactly one notification at the warning rung (`loop_guard.rs:688`
 `polling_warning_text`, `loop_guard.rs:663` `poll_verdict`), and later calls of that
@@ -282,7 +283,7 @@ On the streaming daemon path the stop is reported as
 `TurnStopReason::LimitReached` (`turn_streaming_mpsc.rs:2298`
 `TurnStopReason::LimitReached`). That is the reason the wire protocol already carries
 for "some limit ended this turn" (the non-streaming path records the same notice and
-returns without a stop reason). Nothing in the harness restarts that turn. The stop
+returns without a stop reason, and `horon run` reports it and exits `1`). Nothing in the harness restarts that turn. The stop
 ends the turn and leaves the next move to the session owner. The SDK's retry policy
 gives up on that reason (`crates/agent-sdk/src/turn_retry.rs:407`
 `TurnStopReason::LimitReached`), and retries are scheduled only from error events,
