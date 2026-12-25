@@ -3874,8 +3874,8 @@ async fn start_processing_message(
                     .continue_run(expected_run_id, event_tx, Some(report), decision)
                     .await
                 {
-                    crate::agent::run_journal::ContinuationOutcome::Continued => TurnBegin::Ran {
-                        result: Ok(()),
+                    crate::agent::run_journal::ContinuationOutcome::Continued(result) => TurnBegin::Ran {
+                        result,
                         start_message_index,
                         pending_queue,
                     },

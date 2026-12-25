@@ -190,10 +190,11 @@ impl ContinuationDecision {
 }
 
 /// What one continuation request did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum ContinuationOutcome {
-    /// The run was continued; its turn ran to its own end.
-    Continued,
+    /// The run was continued; its turn ran to its own end, and this is how it
+    /// ended.
+    Continued(Result<()>),
     /// Nothing ran, and this is the sentence a client shows.
     Refused(String),
 }
@@ -256,15 +257,16 @@ impl Agent {
                 report,
             )
             .await;
-        if let Err(error) = result {
+        if let Err(error) = &result {
             // The turn ran and failed again: that is the turn's own outcome,
-            // reported through its events, not a refusal of the continuation.
+            // which the caller reports like any other turn's, not a refusal of
+            // the continuation.
             crate::logging::warn(&format!(
                 "continuation of run {expected_run_id} in session {} failed: {error}",
                 self.session.id
             ));
         }
-        ContinuationOutcome::Continued
+        ContinuationOutcome::Continued(result)
     }
 }
 

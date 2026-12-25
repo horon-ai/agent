@@ -1319,6 +1319,11 @@ def retry_turn_smoke(terminal: Terminal, home: str, base_url: str) -> None:
     terminal.read_until("TUI retry fixture provider failure", STEP_TIMEOUT, "provider refused the first attempt",
                         since=start)
     time.sleep(0.15)
+    start = len(terminal.transcript)
+    terminal.send("/retry\r")
+    terminal.read_until("TUI retry fixture provider failure", STEP_TIMEOUT, "a retry that fails again says why",
+                        since=start)
+    time.sleep(0.15)
     set_fixture(True)
     start = len(terminal.transcript)
     terminal.send("/retry\r")
