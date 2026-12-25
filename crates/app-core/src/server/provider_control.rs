@@ -188,9 +188,12 @@ fn spawn_deferred_agent_mutation<F>(
     });
 }
 
+/// The provider and agent of the session a client is attached to.
+type AttachedSession<'a> = (&'a Arc<dyn Provider>, &'a Arc<Mutex<Agent>>);
+
 async fn auth_refresh_targets(
     provider_template: &Arc<dyn Provider>,
-    current: Option<(&Arc<dyn Provider>, &Arc<Mutex<Agent>>)>,
+    current: Option<AttachedSession<'_>>,
     sessions: &SessionAgents,
 ) -> AuthRefreshTargets {
     fn push_unique(handles: &mut Vec<Arc<dyn Provider>>, provider: Arc<dyn Provider>) {
