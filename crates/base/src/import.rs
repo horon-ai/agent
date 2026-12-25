@@ -771,7 +771,6 @@ fn import_claude_entries(ordered_entries: &[&ClaudeCodeEntry], session_id: &str,
         });
 
     let mut session = Session::create_with_id(target_id, None, title);
-    session.provider_session_id = Some(session_id.to_string());
     session.provider_key = Some("claude-code".to_string());
     session.working_dir = working_dir;
     session.model = model;
@@ -901,7 +900,6 @@ pub fn import_codex_session_from_path(path: &Path, session_id_hint: Option<&str>
     let mut working_dir = meta.get("cwd").and_then(|v| v.as_str()).map(|s| s.to_string());
     let mut model: Option<String> = None;
     let mut session = Session::create_with_id(imported_codex_session_id(session_id), None, None);
-    session.provider_session_id = Some(session_id.to_string());
     session.provider_key = Some("openai-codex".to_string());
 
     for line in lines {
@@ -997,22 +995,12 @@ pub fn import_pi_session(session_path: &str) -> Result<Session> {
         anyhow::bail!("Invalid Pi session header in {}", path.display())
     }
 
-    let provider_session_id = header
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
     let created_at = parse_rfc3339_json(header.get("timestamp")).unwrap_or_else(Timestamp::now);
     let mut updated_at = Some(created_at);
     let mut title: Option<String> = None;
     let mut model: Option<String> = None;
     let mut provider_key: Option<String> = Some("pi".to_string());
     let mut session = Session::create_with_id(imported_pi_session_id(session_path), None, None);
-    session.provider_session_id = if provider_session_id.is_empty() {
-        None
-    } else {
-        Some(provider_session_id)
-    };
     session.working_dir = header.get("cwd").and_then(|v| v.as_str()).map(|s| s.to_string());
 
     for line in lines {
@@ -1112,7 +1100,6 @@ pub fn import_opencode_session_from_path(session_path: &Path, session_id_hint: O
         .and_then(Timestamp::from_timestamp_millis)
         .or(Some(created_at));
     let mut session = Session::create_with_id(imported_opencode_session_id(session_id), None, None);
-    session.provider_session_id = Some(session_id.to_string());
     session.provider_key = Some("opencode".to_string());
     session.working_dir = value.get("directory").and_then(|v| v.as_str()).map(|s| s.to_string());
     session.title = value.get("title").and_then(|v| v.as_str()).map(truncate_title);
@@ -1218,7 +1205,6 @@ pub fn import_cursor_session_from_path(session_path: &Path, session_id_hint: Opt
     let created_at = horon_agent_import_core::file_modified_datetime(session_path).unwrap_or_else(Timestamp::now);
 
     let mut session = Session::create_with_id(imported_cursor_session_id(&session_id), None, None);
-    session.provider_session_id = Some(session_id.clone());
     session.provider_key = Some("cursor".to_string());
     session.working_dir = cursor_cwd_from_transcript_path(session_path);
 

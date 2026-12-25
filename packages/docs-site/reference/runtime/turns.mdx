@@ -831,7 +831,7 @@ command parsing.
 | `awaiting_reply` | The last message is the user's or a tool result, so the turn stopped before the model answered | Yes |
 | `unresolved_tool_calls` | An assistant tool call has no result; whether it ran is unknown and it may have side effects | No, parked until a human decides |
 
-The report names each parked tool call, counts eligible and parked sessions, and prints the existing resume command (`horon-agent --resume <id>`). Resuming itself is unchanged. Looking for children reads at most 5000 stored sessions and says so when it stops; a session it cannot read is listed under `unreadable_sessions`.
+The preview reads the branch this machine selected. A log that ends in a half-written record, the state a crash leaves, is read up to that record; the report gives its size as `torn_tail_bytes`, and resuming removes it. The report names each parked tool call, counts eligible and parked sessions, and prints the existing resume command (`horon-agent --resume <id>`). Resuming itself is unchanged. Looking for children reads at most 5000 stored sessions and says so when it stops; a session it cannot read is listed under `unreadable_sessions`.
 
 ### Saved sessions
 

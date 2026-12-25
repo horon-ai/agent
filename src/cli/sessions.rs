@@ -214,31 +214,32 @@ fn layout_name(layout: store::reader::SourceLayout) -> &'static str {
     }
 }
 
+/// Every session that can be summarized. One that cannot is named on stderr and
+/// left out, so it does not hide the others.
+pub(crate) fn saved_sessions(paths: &store::SessionPaths, resumes_here: bool) -> Result<Vec<store::catalog::Summary>> {
+    let probe = store::ReadProbe::default();
+    let list = if resumes_here {
+        store::catalog::list_to_resume
+    } else {
+        store::catalog::list_with_skipped
+    };
+    let listing = match list(paths, probe.clone()) {
+        Err(error) if error.code == store::StoreErrorCode::Busy => store::catalog::list_unindexed(paths, probe)?,
+        listing => listing?,
+    };
+    for skipped in &listing.skipped {
+        eprintln!("{}; check it with `horon session doctor`", skipped.warning());
+    }
+    Ok(listing.rows)
+}
+
 pub(crate) fn list_sessions_for_resume() -> Result<()> {
     let paths = store_paths(&home()?);
     if !paths.root().try_exists()? {
         println!("No saved sessions.");
         return Ok(());
     }
-    let probe = store::ReadProbe::default();
-    let mut rows = match store::catalog::list(&paths, probe.clone()) {
-        Ok(rows) => rows,
-        Err(error) if error.code == store::StoreErrorCode::Busy => {
-            let mut rows = Vec::new();
-            for source in store::reader::sources(&paths)? {
-                if source.layout != store::reader::SourceLayout::Canonical {
-                    continue;
-                }
-                match store::catalog::row(&paths, &source.session_id, probe.clone()) {
-                    Ok(row) => rows.push(row),
-                    Err(error) if error.code == store::StoreErrorCode::Busy => continue,
-                    Err(error) => return Err(error.into()),
-                }
-            }
-            rows
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let mut rows = saved_sessions(&paths, false)?;
     rows.retain(|row| !row.archived);
     rows.sort_by(|a, b| {
         b.last_active_at_ms
@@ -358,13 +359,7 @@ fn inspect(home: &Path, session: &str, json_output: bool) -> Result<()> {
                 let graph = store::EventGraph::open(&paths, &id)?;
                 let heads: Vec<String> = graph.heads().iter().map(|head| head.as_str().to_owned()).collect();
                 report["heads"] = json!(heads);
-                let view = match graph.replay(None) {
-                    Ok(view) => view,
-                    Err(error) if error.code == store::StoreErrorCode::ConflictHeads => {
-                        graph.replay(Some(&graph.shared_head()?))?
-                    }
-                    Err(error) => return Err(error.into()),
-                };
+                let view = store::selection::replay(&paths, &id, &graph)?;
                 report["selected_head"] = json!(view.head().as_str());
                 report["messages"] = json!(view.messages().len());
                 report["title"] = json!(view.metadata().title);
@@ -784,12 +779,16 @@ fn export(home: &Path, session: &str, output: &str, json_output: bool) -> Result
         let bytes = store::record_exchange::read_record_blob(&paths, &id, reference)?;
         write_file(&records_dir.join(format!("{sha256}.json")), &bytes)?;
     }
+    let graph = store::EventGraph::open(&paths, &id)?;
+    // Which branch this machine works on is not an event, so the pages lack it.
+    let selected_head = store::selection::selected(&paths, &id)?.filter(|head| graph.event(head).is_some());
     let manifest = json!({
         "kind": BUNDLE_KIND,
         "version": BUNDLE_VERSION,
         "session_id": id.as_str(),
         "protocol_version": store::replication::REPLICATION_PROTOCOL_VERSION,
         "heads": heads.iter().map(|head| head.as_str()).collect::<Vec<_>>(),
+        "selected_head": selected_head,
         "pages": pages.len(),
         "blobs": blobs.values().collect::<Vec<_>>(),
         "records": records.values().collect::<Vec<_>>(),
@@ -873,6 +872,8 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
     // for large bundles. The store still owns graph, digest and write checks.
     let declared_heads: std::collections::BTreeSet<store::EventId> =
         serde_json::from_value(manifest["heads"].clone()).context("invalid bundle manifest heads")?;
+    let selected_head: Option<store::EventId> =
+        serde_json::from_value(manifest["selected_head"].clone()).context("invalid bundle manifest selected_head")?;
     let mut missing_heads = declared_heads.clone();
     let mut early_end = None;
     for index in 0..page_count {
@@ -939,7 +940,13 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
         }
         pages += 1;
     }
-    if let Some(mut error) = final_conflict {
+    let adopted = selected_head.as_ref().map_or(Ok(false), |head| {
+        store::selection::adopt(&paths, &id, &declared_heads, head)
+    })?;
+    if adopted {
+        heads = declared_heads.into_iter().collect();
+    }
+    if let Some(mut error) = final_conflict.filter(|_| !adopted) {
         error.message = format!(
             "{} after importing {} pages ({} events accepted); heads: {}",
             error.message,
@@ -956,6 +963,7 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
         "pages": pages,
         "accepted": accepted.len(),
         "heads": heads.iter().map(|head| head.as_str()).collect::<Vec<_>>(),
+        "selected_head": selected_head.filter(|_| adopted),
         "conflict_heads": conflicts.iter().map(|head| head.as_str()).collect::<Vec<_>>(),
         "blobs": blobs.len(),
         "records": records.len(),

@@ -95,8 +95,13 @@ pub(super) fn catalog_rows() -> Result<Vec<ListRow>> {
         return Ok(Vec::new());
     }
     let probe = store::ReadProbe::default();
-    let summaries = match store::catalog::list(&paths, probe.clone()) {
-        Ok(summaries) => summaries,
+    let summaries = match store::catalog::list_with_skipped(&paths, probe.clone()) {
+        Ok(listing) => {
+            for skipped in &listing.skipped {
+                crate::logging::warn(&skipped.warning());
+            }
+            listing.rows
+        }
         Err(error) => {
             crate::logging::warn(&format!(
                 "ACP: session/list degraded; skipping unreadable sessions: {error}"
@@ -122,7 +127,7 @@ pub(crate) struct CatalogInfo {
 
 /// The catalog row of `session_id`, `None` when the store has none or cannot
 /// read it while its writer is owned.
-pub(super) fn catalog_info(session_id: &str) -> Result<Option<CatalogInfo>> {
+pub(crate) fn catalog_info(session_id: &str) -> Result<Option<CatalogInfo>> {
     let Ok(id) = store::SessionId::parse(session_id) else {
         return Ok(None);
     };

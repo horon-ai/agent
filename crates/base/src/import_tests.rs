@@ -130,7 +130,9 @@ fn explicit_takeover_preserves_history_and_stops_only_matching_process() {
     assert!(!registry.exists());
 
     let imported = Session::load(&session_id).unwrap();
-    assert_eq!(imported.provider_session_id.as_deref(), Some("takeover-live"));
+    // The other agent's session id is no provider handle: every wire here
+    // refuses to resume one, so storing it would make the import unusable.
+    assert_eq!(imported.provider_session_id, None);
     let visible = imported
         .active_context()
         .iter()

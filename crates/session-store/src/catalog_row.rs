@@ -29,10 +29,11 @@ pub struct Summary {
 /// One entry under the store root that a listing refused.
 ///
 /// The reason is the store's own refusal, so it names the path and, where the
-/// platform reports one, the mode. A listing keeps going without the entry and
-/// hands this to its caller, which logs [`SkippedEntry::warning`] so an operator
-/// can find the directory to repair. The store never repairs it: a permissive
-/// directory may have been tampered with, so the decision is the operator's.
+/// platform reports one, the mode, or the session whose originals are damaged. A
+/// listing keeps going without the entry and hands this to its caller, which logs
+/// [`SkippedEntry::warning`] so an operator can find the directory to repair. The
+/// store never repairs it: a permissive directory may have been tampered with, so
+/// the decision is the operator's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkippedEntry {
     /// The entry under the store root that was not listed.

@@ -54,7 +54,7 @@ fn a_run_that_resumes_the_newest_session_leaves_its_caches_to_others() -> Result
     let (paths, id, log) = stored("resume_once_newest", &["first", "second"])?;
     let checkpoint = log.with_file_name("checkpoint.json");
 
-    let rows = store::catalog::list_to_resume(&paths, store::ReadProbe::default())?;
+    let rows = store::catalog::list_to_resume(&paths, store::ReadProbe::default())?.rows;
     let listed = |id: &store::SessionId| rows.iter().any(|row| row.session_id == *id);
     assert!(listed(&id) && listed(&older));
     assert!(older_log.with_file_name("checkpoint.json").exists());

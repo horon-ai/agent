@@ -18,8 +18,15 @@ A session is the conversation, its todos, goal, artifacts and runtime journal. I
 | A readable transcript | `horon export <id>` (Markdown) or `--html` (offline HTML); secrets redacted, tool results over 4 KiB cut |
 | Move a session to another machine | `horon session export <id> --output <dir>` then `horon session import <dir>` (original events and blobs) |
 | Check for damage | `horon session inspect <id> [--json]` (read-only), `horon session doctor` |
+| Bring in a Claude Code or Codex transcript | `horon session import-transcript <file> --apply`, then `horon --resume <id>` with the id it prints |
 
 Before writing an offline session bundle, import checks that every declared event page is readable, uses the supported protocol and belongs to the manifest's session, and verifies that the declared history reaches the expected heads. If source and destination histories diverge, import retains both full histories and reports a conflict after the last valid page. The write phase is not an all-or-nothing transaction; keep the source bundle until verification and do not modify it during import.
+
+A repaired or rewound session keeps the branch it left. The bundle names the branch the exporting machine worked on, and a machine without work of its own in that session continues there. A bundle written by an older version does not name it; export the session again with this version.
+
+A session whose stored records are damaged is left out of `horon --resume` and `horon --continue`, and named on stderr. The others stay available.
+
+An imported transcript is text only. It runs on your provider: the other agent's model is kept only when the active profile lists it, and `-m` or `/model` picks another.
 
 ## Deleting
 

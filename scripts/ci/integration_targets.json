@@ -452,7 +452,7 @@
     {
       "package": "horon-agent-session-store",
       "target": "replication",
-      "min_passed": 2
+      "min_passed": 3
     },
     {
       "package": "horon-agent-session-store",

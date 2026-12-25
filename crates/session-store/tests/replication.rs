@@ -119,3 +119,38 @@ fn canonical_bytes_converge_when_reordered_and_retransmitted() {
     );
     println!("ORIGINAL_SHA256 {}", sha256_hex(&original));
 }
+
+/// The branch a person works on is host-local, so an import has to be told it.
+#[test]
+fn an_import_continues_the_branch_the_exporter_selected() {
+    let archived = |n: u128| {
+        seal(
+            n,
+            Some(1),
+            "archive_changed",
+            json!({"archived": n == 3, "reason": "test"}),
+        )
+    };
+    let a = Home::new();
+    seed(&a, &[root(), archived(2), archived(3)]);
+    let wire = export_events(&a.paths(), &request(&[])).unwrap();
+    let exported = wire.heads.iter().cloned().collect();
+
+    let b = Home::new();
+    assert_eq!(
+        import_events(&b.paths(), &wire).unwrap_err().code,
+        StoreErrorCode::ConflictHeads
+    );
+    assert!(selection::adopt(&b.paths(), &sid(), &exported, &eid(3)).unwrap());
+    let graph = EventGraph::open(&b.paths(), &sid()).unwrap();
+    let view = selection::replay(&b.paths(), &sid(), &graph).unwrap();
+    assert_eq!(view.head(), &eid(3));
+    assert!(view.archive().unwrap().archived);
+
+    // A home with work of its own keeps it, and the conflict stays reported.
+    let c = Home::new();
+    seed(&c, &[root(), archived(4)]);
+    assert!(import_events(&c.paths(), &wire).is_err());
+    assert!(!selection::adopt(&c.paths(), &sid(), &exported, &eid(3)).unwrap());
+    assert_eq!(selection::selected(&c.paths(), &sid()).unwrap(), None);
+}
