@@ -1974,14 +1974,8 @@ impl Registry {
             // so they are consulted before the mode. A deny refuses the call here;
             // a prompt or allow travels into the evaluation, where a dual-confirm
             // class still outranks it.
-            let bash_pattern = if resolved_name == "bash" {
-                input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .and_then(crate::approval::bash_pattern_verdict)
-            } else {
-                None
-            };
+            let bash_pattern = crate::approval::started_command(resolved_name, &input)
+                .and_then(|command| crate::approval::bash_pattern_verdict(&command));
             if let Some(verdict) = bash_pattern.as_ref()
                 && verdict.approval == crate::config::BashPatternApproval::Deny
             {

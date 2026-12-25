@@ -38,6 +38,12 @@ struct BashCommandPolicy {
 
 impl CommandPolicy for BashCommandPolicy {
     fn check(&self, command: &str, cwd: Option<&Path>, _session_id: &str) -> Result<(), String> {
+        // A `rearm` names only an id, so the dispatcher never saw its command.
+        if let Some(verdict) = crate::approval::bash_pattern_verdict(command)
+            && verdict.approval == crate::config::BashPatternApproval::Deny
+        {
+            return Err(format!("Blocked by bash pattern '{}' (deny).", verdict.pattern));
+        }
         let start = cwd.map(Path::to_path_buf).or_else(|| self.working_dir.clone());
         match super::bash::monitored_command_refusal(command, start) {
             Some(refusal) => Err(refusal),
@@ -184,6 +190,22 @@ impl Tool for MonitorTool {
 
     fn effects(&self) -> super::ToolEffects {
         super::ToolEffects::write()
+    }
+
+    /// A command monitor starts a process, so approvals treat it like `bash`.
+    /// `rearm` names only an id, which may be a command's, so it counts too.
+    fn effects_for_input(&self, input: &Value) -> super::ToolEffects {
+        let field = |name: &str| input.get(name).and_then(Value::as_str);
+        let starts_process = match field("action") {
+            Some("create") => field("kind") != Some("file"),
+            Some("list" | "inspect" | "cancel") => false,
+            _ => true,
+        };
+        if starts_process {
+            self.effects().union(super::ToolEffects::process())
+        } else {
+            self.effects()
+        }
     }
 
     fn parameters_schema(&self) -> Value {

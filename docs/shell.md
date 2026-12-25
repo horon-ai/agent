@@ -45,7 +45,7 @@ When the artifact budget is full, `HORON_AGENT_JOBS_ARTIFACT_RETENTION=rotate` (
 
 ## `monitor`
 
-`action: create` with `kind: file` (absolute `path`) or `kind: command` (`command`, `cwd`); `list`, `inspect`, `cancel`, `rearm`. A restored session marks monitors `needs_rearm` instead of restarting processes.
+`action: create` with `kind: file` (absolute `path`) or `kind: command` (`command`, `cwd`); `list`, `inspect`, `cancel`, `rearm`. A command monitor needs the same approval as `bash`, and so does `rearm`. A restored session marks monitors `needs_rearm` instead of restarting processes.
 
 ## `eval`
 
