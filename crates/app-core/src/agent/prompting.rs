@@ -105,6 +105,10 @@ impl Agent {
     /// text, each tool by its name, description and schema, and each visible message
     /// by its content blocks plus one token of framing.
     ///
+    /// A deferred tool costs nothing until the model loads it: a provider with
+    /// native deferred loading keeps its schema out of the prompt, and the others
+    /// never receive it. Its size is reported beside the total, not in it.
+    ///
     /// These are estimates, not provider-reported usage: only a completed request
     /// reports that, and it covers a request that already carried the conversation.
     fn context_token_estimate(
@@ -147,7 +151,7 @@ impl Agent {
             "tools": {
                 "eager": eager,
                 "deferred": deferred,
-                "total": eager + deferred,
+                "total": eager,
                 "count": count,
                 "deferred_count": deferred_count,
             },
@@ -156,11 +160,9 @@ impl Agent {
         })
     }
 
-    pub(super) fn log_prompt_prefix_accounting(
-        &self,
-        split: &crate::prompt::SplitSystemPrompt,
-        tools: &[ToolDefinition],
-    ) {
+    /// Log what the request spends before its messages and hand the number to the
+    /// compaction estimate.
+    pub(super) fn account_prompt_prefix(&self, split: &crate::prompt::SplitSystemPrompt, tools: &[ToolDefinition]) {
         let system_tokens = self.system_prompt_token_estimate(split);
         let tool_tokens = ToolDefinition::aggregate_prompt_token_estimate(tools);
         let prefix_tokens = system_tokens + tool_tokens;
@@ -168,6 +170,11 @@ impl Agent {
             "Prompt prefix estimate: total={} tokens (system={} tools={})",
             prefix_tokens, system_tokens, tool_tokens
         ));
+        // A busy manager keeps the previous request's number.
+        let compaction = self.registry.compaction();
+        if let Ok(mut manager) = compaction.try_write() {
+            manager.set_prompt_overhead_tokens(prefix_tokens);
+        }
     }
 
     pub(super) fn build_memory_prompt_nonblocking_shared(

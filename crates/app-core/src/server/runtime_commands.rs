@@ -682,6 +682,7 @@ mod tests {
                 assert!(tokens["system"]["total"].as_u64().unwrap_or(0) > 0, "{tokens}");
                 assert!(tokens["tools"]["count"].as_u64().unwrap_or(0) > 0, "{tokens}");
                 assert!(tokens["tools"]["total"].as_u64().unwrap_or(0) > 0, "{tokens}");
+                assert_eq!(tokens["tools"]["total"], tokens["tools"]["eager"], "{tokens}");
                 assert_eq!(tokens["messages"]["count"].as_u64(), Some(0), "{tokens}");
                 assert_eq!(tokens["messages"]["total"].as_u64(), Some(0), "{tokens}");
                 assert_eq!(tokens["context_window"], data["context_window"], "{tokens}");

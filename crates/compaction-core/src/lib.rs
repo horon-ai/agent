@@ -75,7 +75,8 @@ pub const CHARS_PER_TOKEN_UPPER_BOUND: usize = 4;
 /// We charge a flat, slightly conservative per-image token budget instead.
 pub const IMAGE_TOKEN_COST: usize = 1_600;
 
-/// Fixed token overhead for system prompt + tool definitions.
+/// Token overhead for system prompt + tool definitions, assumed until a request
+/// was measured.
 /// These are not counted in message content but do count toward the context limit.
 /// Estimated conservatively: ~8k tokens for system prompt + ~10k for 50+ tools.
 pub const SYSTEM_OVERHEAD_TOKENS: usize = 18_000;

@@ -28,11 +28,11 @@ const MIN_BAR: usize = 4;
 pub struct ContextReport {
     /// Estimated tokens of the system prompt.
     pub system: u64,
-    /// Estimated tokens of the tool catalog the request carries.
+    /// Estimated tokens of the tool schemas the request puts in the prompt.
     pub tools: u64,
     /// Tools in that catalog.
     pub tool_count: usize,
-    /// Tools deferred out of the cached prefix, which still cost tokens.
+    /// Tools deferred out of the prompt, which cost nothing until one is loaded.
     pub deferred_count: usize,
     /// Estimated tokens of the visible conversation.
     pub messages: u64,

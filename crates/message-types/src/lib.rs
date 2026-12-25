@@ -110,8 +110,13 @@ impl ToolDefinition {
         defs.iter().map(Self::prompt_chars).sum()
     }
 
+    /// Tokens the definitions put in the prompt. A deferred one adds nothing: its
+    /// schema enters the context only once the model loads it.
     pub fn aggregate_prompt_token_estimate(defs: &[ToolDefinition]) -> usize {
-        defs.iter().map(Self::prompt_token_estimate).sum()
+        defs.iter()
+            .filter(|def| !def.defer_loading)
+            .map(Self::prompt_token_estimate)
+            .sum()
     }
 }
 

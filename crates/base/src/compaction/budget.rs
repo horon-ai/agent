@@ -1,9 +1,11 @@
 use super::{
-    CompactionManager, ContextBudget, ContextBudgetError, ContextBudgetSettings, MIN_TURNS_TO_KEEP, Message,
+    CompactionManager, ContextBudget, ContextBudgetError, ContextBudgetSettings, MIN_TURNS_TO_KEEP, Message, Summary,
     SummaryLimits, compute_context_budget, estimate_compaction_tokens_from_text, recent_cutoff_for_token_budget,
     resolve_budget_reserve_tokens,
 };
-use horon_agent_compaction_core::{align_cutoff_to_turn_start, is_user_intent, tail_budget_tokens};
+use horon_agent_compaction_core::{
+    align_cutoff_to_turn_start, estimate_compaction_tokens_from_parts, is_user_intent, tail_budget_tokens,
+};
 
 impl CompactionManager {
     pub(super) fn refresh_context_cap(&mut self) {
@@ -71,6 +73,24 @@ impl CompactionManager {
         self.context_budget.map(|budget| budget.threshold_tokens).unwrap_or(0)
     }
 
+    /// Record what the system prompt and the tool schemas of a request cost, so
+    /// the estimate stops assuming a full tool catalog the session does not send.
+    pub fn set_prompt_overhead_tokens(&mut self, tokens: usize) {
+        self.prompt_overhead_tokens = Some(tokens);
+    }
+
+    /// Local size of a request with `summary` and `messages`: the measured
+    /// overhead replaces the fixed allowance once a request was prepared.
+    pub(super) fn context_estimate(&self, summary: Option<&Summary>, messages: &[Message]) -> usize {
+        let estimate = estimate_compaction_tokens_from_text(summary, messages, self.token_budget);
+        let assumed = estimate_compaction_tokens_from_parts(0, 0, self.token_budget);
+        match self.prompt_overhead_tokens {
+            // A budget too small for the allowance never counts the overhead.
+            Some(measured) if assumed > 0 => estimate - assumed + measured,
+            _ => estimate,
+        }
+    }
+
     /// Token allowance for the verbatim recent tail.
     pub(super) fn recent_token_allowance(&self, active: &[Message]) -> usize {
         let base = self
@@ -89,7 +109,7 @@ impl CompactionManager {
         let Some(observed) = self.observed_input_tokens else {
             return base;
         };
-        let estimate = estimate_compaction_tokens_from_text(self.active_summary.as_ref(), active, self.token_budget);
+        let estimate = self.context_estimate(self.active_summary.as_ref(), active);
         if estimate == 0 {
             return base;
         }

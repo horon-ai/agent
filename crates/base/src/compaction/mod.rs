@@ -228,6 +228,9 @@ pub struct CompactionManager {
     /// provider usage report to produce one calibration sample.
     request_estimate_tokens: Option<u64>,
 
+    /// Measured system prompt and tool schemas of this session's requests.
+    prompt_overhead_tokens: Option<usize>,
+
     /// Smoothed `observed / estimated` ratio for the current route. Corrects the
     /// script-aware estimator for the active tokenizer and request overhead;
     /// reset when the provider route changes.
@@ -341,6 +344,7 @@ impl CompactionManager {
             observed_input_tokens: None,
             observed_estimate_tokens: None,
             request_estimate_tokens: None,
+            prompt_overhead_tokens: None,
             calibration_ratio: None,
             projection_truncated: false,
             last_compaction: None,
@@ -1467,16 +1471,12 @@ impl CompactionManager {
 
     /// Get current token estimate using the caller's message list
     pub fn token_estimate_with(&self, all_messages: &[Message]) -> usize {
-        estimate_compaction_tokens_from_text(
-            self.active_summary.as_ref(),
-            self.active_messages(all_messages),
-            self.token_budget,
-        )
+        self.context_estimate(self.active_summary.as_ref(), self.active_messages(all_messages))
     }
 
     /// Get current token estimate (backward compat — uses 0 messages, only summary + observed)
     pub fn token_estimate(&self) -> usize {
-        estimate_compaction_tokens_from_text(self.active_summary.as_ref(), &[], self.token_budget)
+        self.context_estimate(self.active_summary.as_ref(), &[])
     }
 
     /// Store provider-reported input token usage for compaction decisions.
@@ -2199,7 +2199,7 @@ impl CompactionManager {
             original_turn_count: applied_cutoff,
         };
         let tail = &active[applied_cutoff.min(active.len())..];
-        let post_tokens = estimate_compaction_tokens_from_text(Some(&summary), tail, self.token_budget);
+        let post_tokens = self.context_estimate(Some(&summary), tail);
         if post_tokens > self.token_budget {
             self.discard_job(job, jobs::DiscardReason::TailBudgetExceeded, now);
             return false;
@@ -2359,7 +2359,7 @@ impl CompactionManager {
 
         // Reducing an oversized projection happens on this owned copy only. The
         // caller's messages are the stored originals and keep their exact bytes.
-        if estimate_compaction_tokens_from_text(None, &result, self.token_budget) > self.token_budget {
+        if self.context_estimate(None, &result) > self.token_budget {
             let truncated = emergency_truncate_large_payloads(
                 &mut result,
                 EMERGENCY_TOOL_RESULT_MAX_CHARS,

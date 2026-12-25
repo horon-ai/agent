@@ -452,6 +452,7 @@ All seven samples land within ±10.3% for both families. The table was measured 
 
 Estimator error is calibrated separately per path by the compaction manager (`crates/base/src/compaction/mod.rs`). When a request is sent its estimate is recorded (`note_request_estimate`), and when the provider reports input token usage (`update_observed_input_tokens`) one `measured / estimated` sample is produced.
 
+- The estimate adds the system prompt and the tool schemas the session sends, as measured for its latest request (`set_prompt_overhead_tokens`). Deferred schemas are not counted. Before the first request it assumes 18,000 tokens, and a budget under 100,000 tokens adds nothing.
 - A request whose estimate is under 4,096 tokens is not used as a sample, because fixed overhead dominates the ratio.
 - Each sample is clamped to 0.6–1.8 and mixed with the existing ratio as `0.7 × existing + 0.3 × sample`.
 - `effective_token_count_with` counts the last provider measurement plus the positive increase since that request. Neither that observation nor calibration can lower the estimate below the stored conversation.
