@@ -1494,6 +1494,7 @@ def voice_fixture(case_root: str, home: str, env: dict[str, str]) -> None:
         "whisper-cli": 'while [ "$1" != -of ]; do shift; done\nprintf "hello from voice\\n" > "$2.txt"',
         "say": 'cat "$2" > "$(dirname "$0")/played"',
         "espeak-ng": 'cat "$2" > "$(dirname "$0")/played"',
+        "draft-editor": 'printf " from the editor" >> "$1"',
     }
     for name, script in scripts.items():
         path = os.path.join(tool_dir, name)
@@ -1505,6 +1506,15 @@ def voice_fixture(case_root: str, home: str, env: dict[str, str]) -> None:
     with open(os.path.join(models, "ggml-tiny.en.bin"), "wb") as handle:
         handle.truncate(1024 * 1024 + 1)
     env["PATH"] = tool_dir + os.pathsep + env.get("PATH", os.defpath)
+    env["VISUAL"] = "draft-editor"
+
+
+def external_editor_smoke(terminal: Terminal) -> None:
+    """`ctrl+g` hands the draft to the editor and the screen comes back with the edit."""
+    start = len(terminal.transcript)
+    terminal.send("a draft\x07")
+    terminal.read_until_live("a draft from the editor", STEP_TIMEOUT, "the edited draft is back", since=start)
+    terminal.send("\x15")
 
 
 def voice_input_smoke(terminal: Terminal, case_root: str, base_url: str) -> None:
@@ -1787,6 +1797,7 @@ def _happy_path(launch: Launch, case_root: str, base_url: str) -> str:
             terminal.send("/diff\r")
             terminal.read_until("workspace is not this machine's", STEP_TIMEOUT, "explicit socket refused local Git")
         if POSIX:
+            external_editor_smoke(terminal)
             voice_input_smoke(terminal, case_root, base_url)
             live_voice_smoke(terminal)
 

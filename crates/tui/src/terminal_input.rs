@@ -62,8 +62,10 @@ impl TerminalInput {
         self.next.take()
     }
 
-    /// Stop reading, so another program gets the keys and crossterm can ask the
-    /// terminal a question. The next [`waiting`](Self::waiting) reads again.
+    /// Stop reading, so another program gets the keys. The next
+    /// [`waiting`](Self::waiting) reads again; until it has, crossterm cannot ask
+    /// the terminal a question, because the wake-up that ends the reader here
+    /// ends the wait for the answer too.
     pub(crate) fn release(&mut self) {
         self.reader = None;
     }
