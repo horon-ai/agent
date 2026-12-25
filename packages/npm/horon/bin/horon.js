@@ -8,7 +8,7 @@
 "use strict";
 
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
 
 // Platform key -> npm package that carries that platform's binaries.
 const PACKAGES = {
@@ -49,7 +49,8 @@ function fail(message) {
   return 1;
 }
 
-function main(argv = process.argv.slice(2), platform = process.platform, arch = process.arch) {
+// Resolves to the exit code once the child has ended.
+async function main(argv = process.argv.slice(2), platform = process.platform, arch = process.arch) {
   const key = platformKey(platform, arch);
   const name = PACKAGES[key];
   if (name === undefined) {
@@ -72,14 +73,25 @@ function main(argv = process.argv.slice(2), platform = process.platform, arch = 
   // the binary's own updater would replace both with a different release.
   const env = { ...process.env, HORON_AGENT_NO_AUTO_UPDATE: "1" };
 
-  // The child owns the terminal while it runs. Ignoring the signals here keeps
-  // an interrupt from killing the wrapper before the CLI can handle it.
-  const ignore = () => {};
-  process.on("SIGINT", ignore);
-  process.on("SIGTERM", ignore);
-  const result = spawnSync(entry, argv, { stdio: "inherit", env });
-  process.removeListener("SIGINT", ignore);
-  process.removeListener("SIGTERM", ignore);
+  const child = spawn(entry, argv, { stdio: "inherit", env });
+  // The child owns the terminal while it runs, so an interrupt typed there
+  // reaches it without help; the wrapper only has to outlive it. The other
+  // signals are sent to one process, so the wrapper passes them on.
+  const handlers = {
+    SIGINT: () => {},
+    SIGTERM: () => child.kill("SIGTERM"),
+    SIGHUP: () => child.kill("SIGHUP"),
+  };
+  for (const [signal, handler] of Object.entries(handlers)) {
+    process.on(signal, handler);
+  }
+  const result = await new Promise((resolve) => {
+    child.once("error", (error) => resolve({ error }));
+    child.once("exit", (status, signal) => resolve({ status, signal }));
+  });
+  for (const [signal, handler] of Object.entries(handlers)) {
+    process.removeListener(signal, handler);
+  }
 
   if (result.error) {
     return fail(`could not start ${entry} from ${name}: ${result.error.message}`);
@@ -94,5 +106,7 @@ function main(argv = process.argv.slice(2), platform = process.platform, arch = 
 module.exports = { PACKAGES, INSTALL_HINT, platformKey, entryName, resolveEntry, main };
 
 if (require.main === module) {
-  process.exitCode = main();
+  main().then((code) => {
+    process.exitCode = code;
+  });
 }
