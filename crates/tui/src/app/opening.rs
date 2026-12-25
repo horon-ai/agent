@@ -124,7 +124,7 @@ impl App {
 }
 
 /// Whether a key only changes the draft.
-fn edits_draft(key: &KeyEvent) -> bool {
+pub(super) fn edits_draft(key: &KeyEvent) -> bool {
     key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
         && matches!(
             key.code,

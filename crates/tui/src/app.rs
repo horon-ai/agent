@@ -104,6 +104,8 @@ pub struct App {
     pub history: History,
     /// The prompt blocking the turn, if any.
     pub prompt: Option<Prompt>,
+    /// When a key last changed the draft (`app::prompts`).
+    pub(crate) typed_at: Option<std::time::Instant>,
     /// The last frame could not show the draft or the full approval.
     pub(crate) input_blocked: bool,
     /// Prompts that arrived while one was open, oldest first.
@@ -472,6 +474,7 @@ impl App {
             input: Input::new(),
             history: History::new(),
             prompt: None,
+            typed_at: None,
             waiting_prompts: VecDeque::new(),
             banner: None,
             reconnecting: false,
@@ -918,11 +921,15 @@ impl App {
                 }
             }
             ApiEvent::ApprovalPending { request_id, action, .. } => {
-                // The event names the tool only. The prompt pairs with a line
-                // when it is drawn, using the request id the refusal wrote into
-                // that line, so a decision can never be shown another call's
-                // arguments.
-                self.show_prompt(Prompt::approval(request_id.clone(), action.clone()));
+                // The event names the tool only. The prompt pairs with the line
+                // whose refusal names the request, or with the one running call
+                // it can be holding, so a decision is never shown another
+                // call's arguments.
+                let mut prompt = Prompt::approval(request_id.clone(), action.clone());
+                if let Prompt::Approval(approval) = &mut prompt {
+                    approval.call_id = self.transcript.call_held_for(action);
+                }
+                self.show_prompt(prompt);
                 // The call the request names is drawn as waiting from here on:
                 // it was refused because the mode asks first, and the failure
                 // wording is for a call that broke.

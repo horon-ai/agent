@@ -7,7 +7,13 @@
 //! so the renderer can say "cancelled" for the reader's own stop and a neutral
 //! "ended" for everything else without a new state in [`ToolState`].
 
-use super::{Item, ToolState, Transcript};
+use super::{Item, ToolCall, ToolState, Transcript};
+use crate::prompts::Approval;
+use crate::tool_line;
+
+/// Calls that run other tools: what such a tool asks for is its own request,
+/// under its own name, while the list holds only the call around it.
+const DISPATCHERS: [&str; 2] = ["toolbox", "codemode"];
 
 /// What a tool line says when its turn ended before its result arrived, for
 /// any reason but the reader stopping it.
@@ -36,6 +42,38 @@ impl Transcript {
             call.executing = true;
             self.mark_changed(index);
         }
+    }
+
+    /// The call a request for the tool `action` holds, when only one can be.
+    ///
+    /// A daemon that waits for the answer inside the call writes no refusal, so
+    /// no line names the request. The request arrives while the call it holds
+    /// runs, so a tool with one running call asks about that one. With a second
+    /// one, or beside a call that runs other tools, nothing is certain.
+    pub(crate) fn call_held_for(&self, action: &str) -> Option<String> {
+        let running = || {
+            self.items.iter().filter_map(|item| match item {
+                Item::Tool(call) if call.state == ToolState::Running => Some(call),
+                _ => None,
+            })
+        };
+        if running().any(|call| DISPATCHERS.contains(&call.name.as_str())) {
+            return None;
+        }
+        let mut named = running().filter(|call| call.name == action && !call.call_id.is_empty());
+        let held: &ToolCall = named.next()?;
+        named.next().is_none().then(|| held.call_id.clone())
+    }
+
+    /// The arguments of the call `approval` is about, when that is certain.
+    pub(crate) fn approval_target(&self, approval: &Approval) -> Option<String> {
+        self.argument_summary_for_request(&approval.request_id).or_else(|| {
+            let held = approval.call_id.as_deref()?;
+            self.items.iter().find_map(|item| match item {
+                Item::Tool(call) if call.is_call(held) => tool_line::summarize(&call.input),
+                _ => None,
+            })
+        })
     }
 
     /// Move the start mark of the call `call_id` back by `ago`, so the call

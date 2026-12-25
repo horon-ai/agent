@@ -67,7 +67,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | `alt+left`/`alt+b`, `alt+right`/`alt+f` | Move by word |
 | `ctrl+r` / `ctrl+g` / `ctrl+v` | Search sent drafts / edit in `$EDITOR` / attach clipboard image at the caret |
 | `tab` | Take the slash-menu selection or complete a path |
-| `y` / `a` / `n` | Approve once / always / deny a parked tool call |
+| `y` / `a` / `n` | Approve once / always / deny a parked tool call. A prompt that comes up while you type takes the keys once the typing pauses |
 
 `/keys` lists the keys in force.
 

@@ -1,12 +1,38 @@
 //! Prompts, approvals and questions: what is on screen, what waits behind
 //! it, and the words the status line uses for a pending decision.
 
+use std::time::{Duration, Instant};
+
+use crossterm::event::KeyEvent;
+
 use crate::transcript::Decision;
 
 use super::App;
 use crate::prompts::Prompt;
 
+/// How long the draft must rest before a prompt that came up over it takes the
+/// keys. A `y` meant for a word must not run a command.
+const TYPING_PAUSE: Duration = Duration::from_millis(600);
+
 impl App {
+    /// Whether `key` goes on with the draft instead of answering the prompt.
+    ///
+    /// A prompt can come up in the middle of a word. Until the typing pauses,
+    /// the keys that write the draft stay with it; any other key ends the
+    /// typing and is the prompt's at once.
+    pub(crate) fn still_typing(&mut self, key: &KeyEvent) -> bool {
+        if !super::opening::edits_draft(key) {
+            self.typed_at = None;
+            return false;
+        }
+        let now = Instant::now();
+        let typing = self.prompt.is_none() || self.typed_at.is_some_and(|at| now.duration_since(at) < TYPING_PAUSE);
+        if typing {
+            self.typed_at = Some(now);
+        }
+        typing
+    }
+
     /// Drop the questions a turn was parked on.
     ///
     /// The `ask` tool waits on the connection for as long as its turn runs, so a
@@ -45,12 +71,12 @@ impl App {
             return Vec::new();
         };
         let mut lines = prompt.lines_with_lang(&self.bindings, self.language);
-        // The arguments come from the one line whose failure names this request,
+        // The arguments come from the one line this request is certainly about,
         // so a prompt can only ever show the call it is asking about. No match
         // means the name alone: a guess here already put one call's command on
         // another call's decision.
         if let Prompt::Approval(approval) = prompt
-            && let Some(target) = self.transcript.argument_summary_for_request(&approval.request_id)
+            && let Some(target) = self.transcript.approval_target(approval)
         {
             let action = format!("{}: {target}", approval.action);
             lines[0] =

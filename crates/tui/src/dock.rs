@@ -20,8 +20,8 @@ use crate::theme::{Symbols, Theme};
 
 /// The rows of the prompt on screen, wrapped to `width` before the frame
 /// reserves them, so even a long approval action is fully visible.
-pub(crate) fn prompt_rows(app: &App, width: u16) -> Vec<Line<'static>> {
-    cards::rows(app, width)
+pub(crate) fn prompt_rows(app: &App, width: u16, height: u16) -> Vec<Line<'static>> {
+    cards::rows(app, width, height)
 }
 
 /// The most queued messages drawn; the rest are counted on the last row.
