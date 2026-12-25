@@ -137,15 +137,15 @@ horon run "summarize this repo"
 | `horon session cache [--apply] [--json]` | 실행 중인 에이전트가 소유하지 않은 세션의 재생성 가능한 캐시 파일과 크기를 나열한다. `--apply` 전에는 아무것도 쓰지 않으며 원본 로그, 블롭, 런타임 저널은 건드리지 않는다. |
 | `horon agents` | 세션을 시작하지 않고 하위 에이전트 역할의 출처, 실제로 적용될 모델과 추론 강도, 도구를 나열한다. `create`, `edit`, `rename`, `delete`, `reset`, `set`으로 역할을 관리한다. |
 | `horon provider status [--json]` | 설정된 프로파일마다 자격 증명 출처와 로컬 상태(`authenticated`, `unauthenticated`, `unknown`)를 표시한다. 자격 증명 값은 출력하지 않고 제공자에도 접속하지 않는다. |
-| `horon skills list [--json]`, `horon skills install <출처> --approve` | 스킬을 설치한 출처와 커밋과 함께 나열하거나, 관리 스킬 설치기로 https, ssh, file 출처나 로컬 폴더에서 설치한다. `[tools] managed_skills = true`가 필요하다. |
-| `horon provider failover [--json]` | 설정이 만드는 페일오버 순서와 단계를 제외한 설정을 보여 준다. 읽기 전용이며 모델 요청, 계정·쿼터 변경, 자격 증명 출력이 없다. |
+| `horon skills list [--json]`, `horon skills install <출처> --approve` | 스킬을 설치한 출처와 커밋과 함께 나열하거나, 관리 스킬 설치기로 https, ssh, file 출처나 로컬 폴더에서 설치한다. 로컬 폴더는 git 저장소가 아니어도 된다. `[tools] managed_skills = true`가 필요하다. |
+| `horon provider failover [--json]` | 재시도 예산과 페일오버 단계를 보여 주고, 이 버전은 계정이나 제공자를 스스로 전환하지 않는다고 알린다. 읽기 전용이며 모델 요청, 계정·쿼터 변경, 자격 증명 출력이 없다. |
 | `horon compact-text <FILE\|->` | UTF-8 텍스트 파일(또는 표준 입력, 48 KiB 이하)을 요약해 표준 출력에 내고 생략한 항목을 표준 오류에 나열한다. 원본은 고치지 않는다. `--max-tokens`로 요약 길이를 제한한다. |
 | `horon cloud doctor [--host <별칭>]` | 세션을 옮기기 전에 SSH 호스트에 접속할 수 있고 `cloud move`를 지원하는 horon-agent가 있는지 확인한다. 다음 조치와 함께 `ready`, `unreachable`, `incompatible` 중 한 줄을 표시하고 세션 데이터는 보내지 않으며 준비되지 않았으면 0이 아닌 코드로 종료한다. |
 | `horon changelog [VERSION] [--json]` | VERSION(기본값은 실행 중인 릴리스)의 공개된 릴리스 노트를 업데이트나 설치 없이 표시한다. 노트를 읽지 못하면 버전과 릴리스 페이지를 대신 표시한다. 노트의 제어 문자는 제거한다. |
 | `horon package install\|list\|verify\|disable\|remove` | 별도 자식 프로세스로 도는 사용자 설치 확장과 플러그인을 설치·나열·해시 검증·비활성화·제거한다([문서](https://agent.horon.ai/ko/reference/runtime/packages)). |
 | `horon memory migrate [--dry-run]` | 위키 이전 `memory/*.json` 파일을 사용자별 마크다운 위키로 가져오고, 기록한 페이지와 건너뛴 페이지를 보고한다. 멱등이며 JSON 원본은 수정하지 않는다([문서](https://agent.horon.ai/ko/reference/runtime/memory#json에서-마이그레이션)). |
 | `horon memory export <출력경로> [--scope ...]` | 저장된 기억 항목을 로컬 파일로 내보내고, 내보낸 필드의 자격 증명을 마스킹하며 소유자 전용 권한(`0o600`, `O_NOFOLLOW`)으로 저장한다([문서](https://agent.horon.ai/ko/reference/runtime/memory#기억-항목-내보내기)). |
-| `horon volume export\|import\|quiesce\|resume\|key\|delete-user\|deletion-status` | 사용자 볼륨 하나를 백업하고, 복원하고, 스냅숏 전에 동결하고, 삭제한다. `export`는 기억 페이지와 메타데이터·manifest 파일을 tar로 쓰고, `import`는 새 빈 홈에 검증해 풀고 인덱스를 다시 만들며, `quiesce`는 스냅숏 전에 체크포인트하고 쓰기를 막고 `resume`은 그 펜스를 풀며, `delete-user`는 영속 삭제 단계를 돌려 모든 단계가 끝난 뒤에만 `deleted`를 보고한다([문서](https://agent.horon.ai/ko/reference/runtime/memory#볼륨-내보내기-가져오기-삭제)). |
+| `horon volume export\|import\|quiesce\|resume\|key\|delete-user\|deletion-status` | 사용자 볼륨 하나의 기억 페이지를 백업·복원하고, 볼륨을 스냅숏 전에 동결하거나 삭제한다. `export`는 기억 페이지와 메타데이터·manifest 파일을 tar로 쓰며 세션과 설정은 넣지 않고, `import`는 새 빈 홈에 검증해 풀고 인덱스를 다시 만들며, `quiesce`는 스냅숏 전에 체크포인트하고 쓰기를 막고 `resume`은 그 펜스를 풀며, `delete-user`는 영속 삭제 단계를 돌려 모든 단계가 끝난 뒤에만 `deleted`를 보고한다([문서](https://agent.horon.ai/ko/reference/runtime/memory#볼륨-내보내기-가져오기-삭제)). |
 | `horon images --session <id> [--json] [--copy <번호> <대상>]` | 세션이 생성한 이미지를 그 세션에 저장된 `generate_image` 결과에서 읽어 나열한다. `generated-images/` 바로 아래의 일반 파일만 나열하며, 그 밖의 경로, 심볼릭 링크, 없는 파일은 거부로 표시하고 복사할 수 없다. `--copy`는 이미지 하나를 새 로컬 파일로 쓰며 덮어쓰지 않는다. 업로드는 하지 않는다. |
 
 `horon run --wait-async "<메시지>"`는 그 실행이 시작한 작업을 기다리고 각 작업의 최종 상태를 한 번씩 표시한다. `--max-time`은 응답과 작업 대기를 합친 시간을 제한한다. 시간을 넘기면 확인한 작업 상태를 표시하고 0이 아닌 코드로 종료한다.

@@ -710,6 +710,15 @@ pub(super) async fn handle_set_reasoning_effort(
 fn choose_reasoning_effort(agent: &mut Agent, effort: &str) -> anyhow::Result<Option<String>> {
     let profile = crate::judge::active_profile_name();
     crate::config::Managed::current().effort(effort, profile.as_deref())?;
+    // An unknown name would go out with every request of the session. The ladder
+    // is the widest one, since a client offers its rungs on every wire.
+    let ladder = horon_agent_provider_core::OPENAI_SELECTABLE_EFFORTS;
+    let wanted = effort.trim();
+    anyhow::ensure!(
+        wanted.is_empty() || ladder.contains(&wanted),
+        "unknown reasoning effort {wanted:?}; use {}",
+        ladder.join(", ")
+    );
     agent.set_reasoning_effort(effort)
 }
 

@@ -9,7 +9,7 @@ horon provider add my-gw --type openai-compatible --base-url https://llm.example
 horon provider current --json     # "ready": true when local setup resolves
 ```
 
-Choose a profile name that is not a built-in provider ID or alias; the profile name and the `--type` value are separate. `provider current` checks whether the local configuration can initialize a provider. A successful report is not a connectivity, credential, or model-access test.
+The first profile also becomes `[provider] default_provider`; pass `--set-default` to make a later one the default. Choose a profile name that is not a built-in provider ID or alias; the profile name and the `--type` value are separate. `provider current` checks whether the local configuration can initialize a provider. A successful report is not a connectivity, credential, or model-access test.
 
 Or write it in `<home>/config.toml`:
 
@@ -93,7 +93,7 @@ effort = "xhigh"
 - A preset may also set the session targets: `roles = { swarm = "...", review = "..." }` (`swarm`, `review`, `judge`, `memory`, `ambient`).
 - A preset value wins over `[subagents.<name>]` and the rest of the [subagent order](swarm.md#subagent-model-and-effort); what it leaves out follows that order.
 - In `run` and `repl`, a model named for the launch (`--model`) wins over the preset for the main session, as does `run --thinking` for its effort. `horon --model-preset` applies the preset as `/modelpreset apply` does.
-- `save`, `delete` and `default` rewrite `config.toml` without its comments.
+- `save`, `delete` and `default` change only their own keys in `config.toml`.
 - Models must be in the active provider profile. An invalid preset changes nothing; a default preset that does not fit is skipped with a logged warning.
 
 ## Model roles

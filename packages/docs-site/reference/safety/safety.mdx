@@ -489,6 +489,9 @@ This section is the plan from design time. It splits what is in the tree now fro
 
 This document covers only two things that run on top of ambient mode: approval waits and automatic failover.
 
+> **Failover does not start in this version.** No provider client raises the typed refusal in step 1 of the failover
+> flow, so `autonomous_failover = true` changes nothing yet. `horon provider failover` reports the same.
+
 ### Approval flow
 
 1. **Request.** The model calls the `request_permission` tool. The implementation is

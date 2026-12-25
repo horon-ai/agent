@@ -14,7 +14,11 @@ struct ProfileStatus<'a> {
 }
 
 pub(super) fn run(json: bool) -> Result<()> {
-    report(&crate::config::config().providers, json, io::stdout().lock())
+    report(
+        &crate::config::Config::load_strict()?.providers,
+        json,
+        io::stdout().lock(),
+    )
 }
 
 fn report<'a>(
