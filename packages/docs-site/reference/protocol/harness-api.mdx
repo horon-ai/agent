@@ -23,7 +23,7 @@ The harness API is at **1.33** (`crates/harness-api/src/lib.rs`). Send one JSON 
 This build has no interactive login flow. The SDK exposes two things about credentials.
 
 - `HoronAgentClient::set_api_key(provider, key)` (TypeScript `setApiKey`) writes the key into horon-agent's owner-only credential store (a `SetApiKey` request with a `credential_updated` response) and re-reads the provider credentials. The key never appears in a response or a log.
-- `notify_auth_changed(provider)` (TypeScript `notifyAuthChanged`) is the notice to re-read the credential files after the user logged in to OAuth with another tool. It sends no credentials itself, and the bridge advertises this through `auth_changed_notification`.
+- `notify_auth_changed(provider)` (TypeScript `notifyAuthChanged`) is the notice to re-read the credential files after the user logged in to OAuth with another tool. It sends no credentials itself, needs no attached session, and the bridge advertises this through `auth_changed_notification`. Live sessions keep their model.
 
 The SDK neither issues nor refreshes OAuth tokens. The launch option `inherit_logins` (on by default) links the user's existing CLI credential files into the instance, and model requests use those files as they are (`crates/agent-sdk/src/launch.rs`). Model calls go directly to the configured `[providers.<name>]` endpoint over the wire its `type` selects (`openai-compatible`, `openai-responses`, `anthropic-compatible`, or `gemini-compatible`), so this build has no model runtime that authenticates with OAuth. The `openai-oauth:` prefix still exists, but with that runtime gone it fails before the call (`packages/docs-site/reference/provider/model.mdx`).
 
@@ -321,6 +321,10 @@ the conversation where it was:
 | Nothing to discard | Rewound, nothing appended |
 | Completion failed | Rewound, nothing appended; the reason appears in `status_detail` on the `history` reply and in the daemon log |
 | Completion cancelled | Rewound, nothing appended |
+
+`clear`, `rewind` and `rewind_undo` answer once the daemon has done the edit or
+refused it, for example with an `error` while a turn is running. With `summarize`
+the answer therefore waits for the report, so allow for it in the request timeout.
 
 The appended report is not a visible transcript message and not a rewind target,
 so a later `/rewind N` counts the same entries it counted before. `rewind_undo`
@@ -996,6 +1000,13 @@ A bridge serves an API connection for as long as the client's socket is open, an
 it holds one daemon connection for that client. When the client goes away the
 bridge closes its daemon leg and keeps listening on the socket; only a bridge
 that fails to bind or loses its listener exits.
+
+Before a session is attached, the daemon serves one request per connection and
+closes it. The bridge dials the daemon again behind the same API connection, so a
+client can send `delete_session`, `notify_auth_changed` or a refused
+`attach_session` one after another. A daemon that has stopped ends the API
+connection with `daemon connection closed`, and a later `hello` is refused until
+`horon server start` or a new `horon api-bridge` starts the daemon.
 
 The client half of that rule is easy to get wrong in a test harness: splitting a
 socket into read and write halves does not make each half an independent

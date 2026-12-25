@@ -228,7 +228,7 @@ fn baseline(label: &str) -> Vec<horon_agent_harness_api::HistoryMessage> {
             response_stats: None,
             answer: crate::message_content::answer_without_reasoning(&message["content"]),
             role: message["role"].as_str().unwrap_or_default().to_owned(),
-            content: crate::translate::flatten_content(&message["content"]),
+            content: crate::message_content::flatten_content(&message["content"]),
             message_id: message["id"].as_str().map(str::to_string),
             tool: None,
         })

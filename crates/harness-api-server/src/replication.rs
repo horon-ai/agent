@@ -19,6 +19,9 @@ use serde_json::Value;
 use crate::message_content::{answer_without_reasoning_blocks, flatten_stored_blocks};
 use std::path::{Path, PathBuf};
 
+/// Projected messages `tail` reads at a time while it looks for ones with text.
+const TAIL_WINDOW: usize = 64;
+
 fn encoded_json_len<T: Serialize>(value: &T) -> Option<usize> {
     struct ByteCounter(usize);
     impl std::io::Write for ByteCounter {
@@ -436,21 +439,7 @@ fn history_page(
     };
     let mut messages = Vec::with_capacity(end - start);
     for message in pages.page(start, end)? {
-        let stored = message.message;
-        let role = match stored.role {
-            horon_agent_base::message::Role::User => "user",
-            horon_agent_base::message::Role::Assistant => "assistant",
-        };
-        let content = flatten_stored_blocks(&stored.content);
-        let answer = answer_without_reasoning_blocks(&stored.content);
-        messages.push(HistoryMessage {
-            response_stats: None,
-            role: role.to_owned(),
-            content,
-            answer,
-            message_id: Some(stored.id),
-            tool: None,
-        });
+        messages.push(api_message(message));
     }
     let event = ApiEvent::SessionHistoryPage {
         session_id: id.as_str().to_owned(),
@@ -461,6 +450,41 @@ fn history_page(
     let wire = encoded_json_len(&event).unwrap_or(0) as u64;
     horon_agent_perf_counters::record_history_page(0, (end - start) as u64, wire);
     Ok(event)
+}
+
+/// The last `limit` messages with text on the selected head, oldest first.
+pub(crate) fn tail(session_id: &str, limit: usize) -> Result<Vec<HistoryMessage>, store::StoreError> {
+    let (paths, id) = existing_session(&home_paths()?, session_id)?;
+    let pages = store::HistoryPages::open(&paths, &id, None, &store::ReadProbe::default())?;
+    let mut newest_first = Vec::new();
+    let mut end = pages.len();
+    while end > 0 && newest_first.len() < limit {
+        let start = end.saturating_sub(TAIL_WINDOW);
+        let window = pages.page(start, end)?.into_iter().rev().map(api_message);
+        // A tool result carries no text, and a preview of tool traffic would
+        // not tell a reader which conversation this is.
+        newest_first.extend(window.filter(|message| !message.content.trim().is_empty()));
+        end = start;
+    }
+    newest_first.truncate(limit);
+    newest_first.reverse();
+    Ok(newest_first)
+}
+
+fn api_message(message: store::ProjectedMessage) -> HistoryMessage {
+    let stored = message.message;
+    let role = match stored.role {
+        horon_agent_base::message::Role::User => "user",
+        horon_agent_base::message::Role::Assistant => "assistant",
+    };
+    HistoryMessage {
+        response_stats: None,
+        role: role.to_owned(),
+        content: flatten_stored_blocks(&stored.content),
+        answer: answer_without_reasoning_blocks(&stored.content),
+        message_id: Some(stored.id),
+        tool: None,
+    }
 }
 
 fn export_events(

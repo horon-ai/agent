@@ -691,6 +691,8 @@ impl Request {
                 // Usage invalidation only touches process-wide caches, so a
                 // one-shot client can send it without subscribing to a session.
                 | Request::InvalidateOpenAiUsage { .. }
+                // A changed credential concerns every session, not one.
+                | Request::NotifyAuthChanged { .. }
                 // Deleting purges the store, which needs no attached session.
                 | Request::DeleteSession { .. }
                 | Request::NotifySession { .. }

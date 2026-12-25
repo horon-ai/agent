@@ -21,6 +21,7 @@ pub mod allocator;
 pub mod background_progress;
 mod bridge;
 pub mod credentials;
+mod daemon_link;
 mod degradation_receipts;
 mod irc_notice;
 mod message_content;
@@ -365,7 +366,7 @@ where
                 ApiEvent::Error {
                     code: ErrorCode::Internal,
                     message: format!(
-                        "the harness API bridge cannot reach the horon-agent daemon at {}: {error}",
+                        "the harness API bridge cannot reach the horon-agent daemon at {}: {error}; `horon server start` starts it",
                         legacy_socket.display()
                     ),
                     details: None,
@@ -439,8 +440,7 @@ where
     write_json_line(&mut write_half, &hello_ok).await?;
 
     // 2. Dial the legacy daemon for this client.
-    let (legacy_read, mut legacy_write) = legacy.into_split();
-    let mut legacy_reader = BufReader::new(legacy_read);
+    let mut daemon = daemon_link::DaemonLink::new(legacy, legacy_socket.clone(), write_deadline);
 
     let mut state = translate::BridgeState::with_crash_on_disconnect(client_name.starts_with("horon-agent-desktop-"));
     state.session_tools_supported = session_tools_supported;
@@ -691,19 +691,11 @@ where
                         state.request_envelope_bytes = None;
                         let heavy = allocator::request_is_heavy(&request);
                         drop(request);
+                        daemon.begin_request();
                         for out in outbound {
                             match out {
                                 translate::Outbound::Legacy(value) => {
-                                    // The daemon is a local peer that always reads,
-                                    // but an open socket with a wedged process
-                                    // behind it must not park this loop either: the
-                                    // same deadline bounds a daemon write, and its
-                                    // expiry ends the connection with a named
-                                    // outcome.
-                                    if let Err(outcome) =
-                                        write_json_line_bounded(&mut legacy_write, &value, write_deadline)
-                                            .await
-                                    {
+                                    if let Err(outcome) = daemon.send(value, state.session_id.is_some()).await {
                                         break 'translate Ok(outcome);
                                     }
                                 }
@@ -723,16 +715,34 @@ where
                     // Wakes the loop when the ordinary queue drains, so a daemon
                     // stream resumes without polling.
                     _ = queue.wait_for_data_room(), if !can_read_legacy => {}
-                    n = read_frame_bytes(&mut legacy_reader, &mut legacy_frame), if can_read_legacy => {
-                        if n? == 0 {
+                    n = read_frame_bytes(&mut daemon.reader, &mut legacy_frame), if can_read_legacy => {
+                        // A daemon that closes with a request unread resets the
+                        // connection instead of ending it.
+                        let ended = match &n {
+                            Ok(n) => *n == 0,
+                            Err(error) => error.kind() == std::io::ErrorKind::ConnectionReset,
+                        };
+                        if ended {
+                            let mut message = "daemon connection closed".to_string();
+                            if state.session_id.is_none() && !daemon.answered_ids().any(|id| state.awaits_reply(id)) {
+                                match daemon.redial().await {
+                                    Ok(true) => {
+                                        legacy_frame.clear();
+                                        continue;
+                                    }
+                                    Ok(false) => {}
+                                    Err(error) => message = format!("{message}: {error}"),
+                                }
+                            }
                             let frame = ServerFrame::event(ApiEvent::Error {
                                 code: ErrorCode::Internal,
-                                message: "daemon connection closed".into(),
+                                message,
                                 details: None,
                             });
                             send_terminal_frame!('translate, frame);
                             break 'translate Ok(writer::CloseOutcome::Complete);
                         }
+                        n?;
                         if legacy_frame.iter().all(u8::is_ascii_whitespace) {
                             legacy_frame.clear();
                             continue;
@@ -757,6 +767,7 @@ where
                         } else {
                             state.legacy_event_to_api(&event)
                         };
+                        daemon.observe(&event, state.session_id.is_some());
                         // The daemon stamps every event it writes with the
                         // observation owner's sequence. It travels with the
                         // frames this event produced, so a client can order

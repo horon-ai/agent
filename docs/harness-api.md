@@ -38,7 +38,7 @@ In `list_sessions`, `has_parent: true` marks a stored child session, including a
 
 ## Credentials for model calls
 
-There is no interactive login. `set_api_key(provider, key)` stores a key in the owner-only credential store; `notify_auth_changed(provider)` asks the daemon to re-read credential files after another tool logged in. The SDK never issues or refreshes OAuth tokens.
+There is no interactive login. `set_api_key(provider, key)` stores a key in the owner-only credential store; `notify_auth_changed(provider)` asks the daemon to re-read credential files after another tool logged in, with or without an attached session. The SDK never issues or refreshes OAuth tokens.
 
 ## What a client can do
 
@@ -48,6 +48,9 @@ Create, resume and delete sessions; send messages and soft interrupts; receive s
 | --- | --- |
 | Delete a session a client is attached to | Refused as open; delete it after detaching (a reconnect grace of about 30 s applies) |
 | A session id that stored nothing | `unknown session` |
+| Read a stored session without attaching | `peek_session` returns its last messages; `get_history_page` pages through all of them |
+| `clear` or `rewind` during a turn, or to an index that does not exist | An error, and nothing changes |
+| The daemon stopped behind a running bridge | `hello` is refused; `horon server start` starts it |
 | SDK tool selection | `session_search` and `swarm` require explicit opt-in. With an `enabled` list, `core` sends allowed tools eagerly and `full` keeps non-core tools deferred ([tools.md](tools.md)) |
 | `runtime_command` `resources` | The processes this session's tools started, each with its CPU and memory share of the machine; answered during a turn, an error from an older daemon |
 
