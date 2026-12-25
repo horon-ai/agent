@@ -176,6 +176,8 @@ When a built-in file tool returns a usable diff, its collapsed card shows paths,
 
 Set `transcript.work_notes = true` for up to four live work notes during each turn and a final count of tool calls, completed background jobs and omitted notes. These notes stay in the TUI.
 
+When a background job of the session ends, the transcript shows one line (`background job · <name> · completed · 8.0s · exit 0`) whatever this setting says, also while the session is idle. A `task` child reports in the `Subagents` panel instead.
+
 `motion.preset` controls the indicator beside `running`. `full` cycles its glyphs, `reduced` holds the first glyph and `static` hides the indicator. `motion.spinner_interval` sets the minimum time a glyph stays visible, from `40` to `2000` milliseconds. `motion.max_fps` caps automatic redraws due to incoming text or spinner ticks in all presets, from `1` to `240` frames per second. At `max_fps = 4`, automatic redraws are at least 250 milliseconds apart. Input, resize and other events that need immediate feedback can redraw sooner. Out-of-range values are rejected with a warning that names the default in use. Each frame reaches the terminal wrapped in synchronized output (mode 2026), so a terminal that supports it shows whole frames and never a half-drawn one; a terminal that does not support it ignores the wrapping.
 
 Set `terminal.progress = true` to report progress to terminals that support OSC 9;4. The indicator shows a percentage when available and an indeterminate state otherwise.

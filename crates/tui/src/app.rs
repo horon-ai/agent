@@ -749,6 +749,15 @@ impl App {
             } => {
                 if self.replay.is_none() {
                     self.subagents.observe(session_id, task_id, label, summary, *done);
+                    // The tool told the model the user sees when a job ends. A
+                    // task child has its own panel, so only other work is named.
+                    if *done
+                        && self.session_id.as_deref() == Some(session_id.as_str())
+                        && !crate::subagent::Subagents::is_task_label(label)
+                    {
+                        self.transcript
+                            .push_live_notice(format!("background job · {label} · {summary}"));
+                    }
                 }
             }
             ApiEvent::ToolDone {
