@@ -15,6 +15,7 @@ fn continue_selects_latest_unarchived_session_in_workspace() -> Result<()> {
         ("session_continue_older", cwd.as_path(), 1000, false),
         ("session_continue_archived", cwd.as_path(), 3000, true),
         ("session_continue_elsewhere", other.path(), 4000, false),
+        ("session_continue_damaged", cwd.as_path(), 5000, false),
     ] {
         let mut session = session::Session::create_with_id(id.to_owned(), None, None);
         session.working_dir = Some(path.display().to_string());
@@ -31,6 +32,10 @@ fn continue_selects_latest_unarchived_session_in_workspace() -> Result<()> {
             session.record_archive(true, "test")?;
         }
     }
+    // One damaged session must not hide the others.
+    session::settle_derived_files();
+    let log = home.join("sessions/session_continue_damaged/events.jsonl");
+    std::fs::write(&log, std::fs::read_to_string(&log)?.replacen("\n{", "\n#", 1))?;
     for resumes_here in [true, false] {
         assert_eq!(
             latest_workspace_session(&home, &cwd, resumes_here)?,
@@ -144,8 +149,8 @@ async fn a_human_skip_reaches_the_blocked_waiter_as_a_denial() {
     };
     tokio::task::yield_now().await;
 
-    resolve_blocked_approval(&store, &request_id, "call_qa_skip", ApprovalVerdictArg::Skip, None)
-        .expect("the verdict records");
+    let skip = ApprovalVerdictArg::Skip;
+    resolve_blocked_approval(&store, &request_id, Some("call_qa_skip"), skip, None).expect("the verdict records");
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
         .await

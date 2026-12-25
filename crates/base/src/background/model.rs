@@ -2,14 +2,38 @@ use crate::bus::{BackgroundTaskProgress, BackgroundTaskProgressEvent, Background
 use anyhow::Result;
 use horon_agent_time::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-/// Directory for background task output files
-pub(super) fn task_dir() -> PathBuf {
-    std::env::temp_dir().join("horon-agent-bg-tasks")
+/// Directory for background task output files.
+///
+/// One per user: the temporary directory is shared by every user of the
+/// machine, and a task's output and command line belong to its owner alone.
+pub fn task_dir() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "horon-agent-bg-tasks-{}",
+        horon_agent_platform::paths::user_discriminator()
+    ))
+}
+
+/// Make sure `dir` exists, belongs to this user and is closed to everyone else.
+///
+/// A task whose files cannot be written would run unseen or not at all, so
+/// nothing starts when this fails.
+pub(super) fn prepare_task_dir(dir: &Path) -> Result<()> {
+    horon_agent_platform::create_private_dir(dir, true)
+        .and_then(|()| std::fs::symlink_metadata(dir))
+        .and_then(|metadata| horon_agent_platform::fs::verify_private_dir_metadata(&metadata))
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "Background tasks need a private directory, and {} is not usable: {error}",
+                dir.display()
+            )
+        })?;
+    horon_agent_platform::fs::harden_dir_permissions(dir);
+    Ok(())
 }
 
 pub(super) const EXIT_MARKER_PREFIX: &str = "--- Command finished with exit code: ";

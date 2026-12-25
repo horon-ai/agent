@@ -106,7 +106,9 @@ async fn a_turn_loop_with_an_active_goal_keeps_asking_until_the_cap() {
         .iter()
         .filter(|message| {
             message.content.iter().any(|block| match block {
-                ContentBlock::Text { text, .. } => text.starts_with(GOAL_CONTINUATION_MESSAGE),
+                ContentBlock::Text { text, .. } => {
+                    text.starts_with(GOAL_CONTINUATION_MESSAGE) && text.ends_with("ship the release")
+                }
                 _ => false,
             })
         })

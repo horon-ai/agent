@@ -237,7 +237,7 @@ gh workflow run release.yml --ref dev -f tag=v0.2.0-alpha
 
 The draft is required because `prepare_source.py --check-public-state` refuses a dispatch that has no existing draft. The final step publishes with `--prerelease --latest=false`, leaving the release out of `Latest`, and the "close issues" step is skipped so no issue claims `horon-agent update` delivers the prerelease. The npm packages of a prerelease go out under their own dist-tag (`alpha` for `v0.2.0-alpha*`) and never move `latest`. Later alphas of the same series only need a new tag on a green commit and the same sequence.
 
-The update check only updates when the release version is higher than the current version. An installation built from 0.98.x therefore does not treat a 0.1.x release as newer. Such an installation is reinstalled once with `scripts/install/install.sh`.
+The update check only updates when the release version is higher than the current version, in semver order: `0.2.0-beta` moves to `0.2.0-beta.1` or `0.2.0`, and not back to `0.1.x`. An installation built from 0.98.x therefore does not treat a 0.1.x release as newer. Such an installation is reinstalled once with `scripts/install/install.sh`.
 
 ## Container image
 

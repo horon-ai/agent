@@ -222,7 +222,16 @@ impl Agent {
     /// session's route metadata is rewritten to match, so swarm workers and
     /// later resumes inherit the route this session actually runs on.
     pub(crate) fn restore_session_model_from_session(&mut self) {
-        let Some(model) = self.session.model.clone() else {
+        // Until a model is chosen here, an imported transcript names the other
+        // agent's model, which is kept only where this provider lists it.
+        let foreign = self.session.is_imported_transcript()
+            && !self
+                .session
+                .provider_key
+                .as_deref()
+                .is_some_and(|key| crate::config::config().providers.contains_key(key));
+        let usable = |model: &String| !foreign || self.provider.available_models_for_switching().contains(model);
+        let Some(model) = self.session.model.clone().filter(usable) else {
             if self.provider.unavailable_reason().is_none() {
                 self.session.model = Some(self.provider_model());
             }

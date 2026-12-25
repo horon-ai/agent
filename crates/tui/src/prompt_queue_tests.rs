@@ -205,13 +205,37 @@ fn an_unrelated_line_of_the_same_tool_is_never_paired_with_a_later_approval() {
         "the prompt showed a call that was already answered:\n{lines}"
     );
 
-    // The request that has no line of its own shows the name alone, even though
-    // an older `bash` line is right there.
-    let mut lone = app();
-    lone.apply_event(&tool_start("c1", "bash"));
-    lone.apply_event(&tool_input("c1", r#"{"command":"sleep 2; ls -la"}"#));
-    lone.apply_event(&approval_pending("r_missing", "bash"));
-    assert_eq!(lone.prompt_lines()[0], "! approval needed: bash");
+    // A request that no line names is about the call it holds, which is still
+    // running. With two running calls either could be it, so neither is shown.
+    let mut held = app();
+    held.apply_event(&tool_start("c1", "bash"));
+    held.apply_event(&tool_input("c1", r#"{"command":"sleep 2; ls -la"}"#));
+    held.apply_event(&approval_pending("r_held", "bash"));
+    assert_eq!(held.prompt_lines()[0], "! approval needed: bash: sleep 2; ls -la");
+
+    let mut either = app();
+    either.apply_event(&tool_start("c1", "bash"));
+    either.apply_event(&tool_start("c2", "bash"));
+    either.apply_event(&approval_pending("r_either", "bash"));
+    assert_eq!(either.prompt_lines()[0], "! approval needed: bash");
+}
+
+#[test]
+fn a_prompt_leaves_the_keys_to_a_draft_until_the_typing_pauses() {
+    let mut app = app();
+    app.pending_turn = true;
+    app.on_key(key(KeyCode::Char('m')));
+    app.apply_event(&approval_pending("r1", "bash"));
+    assert_eq!(app.on_key(key(KeyCode::Char('y'))), None);
+    assert_eq!(app.input.text(), "my");
+
+    // The draft rested: the same key answers now.
+    app.typed_at = None;
+    assert!(matches!(
+        app.on_key(key(KeyCode::Char('y'))),
+        Some(Action::Approval { approved: true, .. })
+    ));
+    assert_eq!(app.input.text(), "my");
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -12,6 +13,9 @@ use serde::Serialize;
 
 use crate::background::{BackgroundTaskManager, TaskStatusFile};
 use crate::bus::BackgroundTaskStatus;
+
+/// Longest a finished run waits for the summary of its older messages.
+const COMPACTION_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Serialize)]
 pub(super) struct JobReport {
@@ -117,6 +121,8 @@ pub(in crate::cli) async fn run_single_message_with_agent(
     emit_ndjson: bool,
     limits: RunLimits,
 ) -> Result<()> {
+    crate::tool::wake_note::mark_process_without_delivery();
+    let started = std::time::Instant::now();
     let elapsed = AtomicBool::new(false);
     let cancel = agent.graceful_shutdown_signal();
     let mut jobs = limits.wait_async.then(run_jobs::OwnedJobs::new);
@@ -155,18 +161,33 @@ pub(in crate::cli) async fn run_single_message_with_agent(
             if elapsed.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            // A closed reader is an error here, so the session below still closes.
+            writeln!(std::io::stdout(), "{}", serde_json::to_string_pretty(&report)?)?;
         } else if emit_ndjson {
             run_single_message_command_ndjson(agent, provider, message, &elapsed, jobs.as_mut()).await?;
         } else {
             let msg_start = agent.messages().len();
-            if agent.owes_structured_output() {
-                // Standard output carries the answer and nothing else.
-                run_single_message_command_capture_with_auto_poke(agent, message).await?;
-            } else {
-                run_single_message_command_plain_with_auto_poke(agent, message, limits.print_thoughts, &elapsed)
-                    .await?;
+            let session_id = agent.session_id().to_string();
+            let (ran, held) = crate::tool::run_approval::capture_receipts(session_id, async {
+                if agent.owes_structured_output() {
+                    // Standard output carries the answer and nothing else.
+                    run_single_message_command_capture_with_auto_poke(agent, message)
+                        .await
+                        .map(|_| ())
+                } else {
+                    run_single_message_command_plain_with_auto_poke(agent, message, limits.print_thoughts, &elapsed)
+                        .await
+                }
+            })
+            .await;
+            if !elapsed.load(Ordering::Relaxed) {
+                for (request_id, tool) in &held {
+                    eprintln!(
+                        "Tool '{tool}' waits for approval. Answer with: horon approvals resolve --request-id {request_id} --verdict retry|skip"
+                    );
+                }
             }
+            ran?;
             if !elapsed.load(Ordering::Relaxed)
                 && let Some(reason) = agent.one_shot_incomplete_failure()
             {
@@ -175,7 +196,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
             if !elapsed.load(Ordering::Relaxed)
                 && let Some(answer) = agent.take_structured_output()
             {
-                println!("{}", answer?);
+                writeln!(std::io::stdout(), "{}", answer?)?;
             }
             if !elapsed.load(Ordering::Relaxed) && limits.a2ui {
                 super::a2ui_run::print_a2ui_text_cards(&agent.messages()[msg_start..])?;
@@ -221,6 +242,19 @@ pub(in crate::cli) async fn run_single_message_with_agent(
             crate::logging::warn("Memory flush did not finish within the interrupted run's grace period");
         }
     } else {
+        if result.is_ok() && agent.compaction_in_flight().await {
+            let wait = limits.max_time.map_or(COMPACTION_WAIT, |limit| {
+                limit.saturating_sub(started.elapsed()).min(COMPACTION_WAIT)
+            });
+            eprintln!(
+                "Finishing the summary of older messages for the next run (up to {}s, Ctrl-C skips it).",
+                wait.as_secs()
+            );
+            tokio::select! {
+                () = agent.finish_background_compaction(wait) => {}
+                _signal = horon_agent_platform::signal::wait_for_termination(), if limits.watch_process_signals => {}
+            }
+        }
         agent.flush_memory_before_close().await;
     }
     agent.mark_closed();

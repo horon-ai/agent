@@ -4,6 +4,10 @@
 //! stored account, quota or provider selection, and prints no credential. Quota
 //! cooldowns and per-account state live in a running daemon's memory, so they
 //! are not part of this preview.
+//!
+//! This version reads the settings below but raises no switch from a failed
+//! request, so every step is inactive; the preview says so instead of promising
+//! a switch that never comes.
 use anyhow::Result;
 use serde::Serialize;
 
@@ -25,65 +29,51 @@ pub(super) struct Preview {
     pub(super) not_covered: &'static str,
 }
 
+const UNAVAILABLE: &str = "not available in this version, whatever the setting says";
+
 pub(super) fn build(provider: &ProviderConfig) -> Preview {
     let account = Step {
         order: 1,
         name: "same_provider_account",
-        active: provider.same_provider_account_failover,
+        active: false,
         reason: if provider.same_provider_account_failover {
-            "tries another saved account of the same provider before leaving it".to_owned()
+            format!("{UNAVAILABLE}: a failed request is not retried with another account")
         } else {
             "excluded: provider.same_provider_account_failover is false".to_owned()
         },
     };
-    let (cross_active, cross_reason) = match provider.cross_provider_failover {
-        CrossProviderFailoverMode::Manual => (
-            false,
-            "excluded: provider.cross_provider_failover is manual, so a prompt is never resent to another provider on its own"
-                .to_owned(),
-        ),
-        CrossProviderFailoverMode::Countdown => (
-            true,
-            "attended sessions show a cancelable countdown before resending the prompt to another provider".to_owned(),
-        ),
+    let cross_configured = provider.cross_provider_failover != CrossProviderFailoverMode::Manual;
+    let cross_reason = if cross_configured {
+        format!("{UNAVAILABLE}: the turn ends with the provider's error, so switch with --provider-profile or /model")
+    } else {
+        "excluded: provider.cross_provider_failover is manual, so a prompt is never resent to another provider on its own"
+            .to_owned()
     };
     let cross = Step {
         order: 2,
         name: "cross_provider",
-        active: cross_active,
+        active: false,
         reason: cross_reason,
     };
-    let unattended = if !cross_active {
-        (false, "excluded: cross-provider failover is off".to_owned())
+    let unattended_reason = if !cross_configured {
+        "excluded: cross-provider failover is off".to_owned()
     } else if !provider.autonomous_failover {
-        (
-            false,
-            "excluded: provider.autonomous_failover is false, so an unattended run stops with the error".to_owned(),
-        )
+        "excluded: provider.autonomous_failover is false, so an unattended run stops with the error".to_owned()
     } else if provider.autonomous_failover_max_attempts == 0 {
-        (
-            false,
-            "excluded: provider.autonomous_failover_max_attempts is 0".to_owned(),
-        )
+        "excluded: provider.autonomous_failover_max_attempts is 0".to_owned()
     } else {
-        (
-            true,
-            format!(
-                "unattended runs switch routes on their own, at most {} per chain",
-                provider.autonomous_failover_max_attempts
-            ),
-        )
+        format!("{UNAVAILABLE}: an unattended run stops with the provider's error")
     };
     let unattended = Step {
         order: 3,
         name: "unattended_switch",
-        active: unattended.0,
-        reason: unattended.1,
+        active: false,
+        reason: unattended_reason,
     };
     Preview {
         retry_attempts: provider.max_retries.max(1),
         steps: vec![account, cross, unattended],
-        not_covered: "Quota cooldowns and which saved accounts are currently available are held by a running daemon, so this preview does not show them.",
+        not_covered: "A profile's fallback_models are tried in order inside that profile and are not listed here. Quota cooldowns are held by a running daemon, so this preview does not show them.",
     }
 }
 
@@ -114,26 +104,23 @@ pub(crate) fn run_provider_failover_command(json: bool) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn states(provider: &ProviderConfig) -> Vec<(&'static str, bool)> {
-        build(provider)
-            .steps
-            .iter()
-            .map(|step| (step.name, step.active))
-            .collect()
-    }
-
     #[test]
-    fn the_defaults_switch_accounts_and_providers_for_attended_sessions_only() {
-        assert_eq!(
-            states(&ProviderConfig::default()),
-            [
-                ("same_provider_account", true),
-                ("cross_provider", true),
-                ("unattended_switch", false)
-            ]
-        );
-        let preview = build(&ProviderConfig::default());
+    fn no_setting_makes_the_preview_promise_a_switch() {
+        let preview = build(&ProviderConfig {
+            autonomous_failover: true,
+            ..ProviderConfig::default()
+        });
         assert_eq!(preview.retry_attempts, 8);
-        assert!(preview.steps[2].reason.contains("autonomous_failover is false"));
+        assert_eq!(preview.steps.len(), 3);
+        for step in &preview.steps {
+            assert!(!step.active, "{}", step.name);
+            assert!(
+                step.reason.starts_with("not available in this version"),
+                "{}",
+                step.reason
+            );
+        }
+        let off = build(&ProviderConfig::default());
+        assert!(off.steps[2].reason.contains("autonomous_failover is false"));
     }
 }

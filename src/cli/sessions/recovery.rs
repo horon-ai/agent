@@ -91,17 +91,15 @@ struct Read {
     parent_id: Option<String>,
     title: Option<String>,
     state: RecoveryState,
+    torn_tail_bytes: usize,
 }
 
 fn read_session(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Read> {
-    let graph = store::EventGraph::open(paths, id)?;
-    let view = match graph.replay(None) {
-        Ok(view) => view,
-        Err(error) if error.code == store::StoreErrorCode::ConflictHeads => {
-            graph.replay(Some(&graph.shared_head()?))?
-        }
-        Err(error) => return Err(error.into()),
-    };
+    // A crash can leave half a record at the end of the log. Resuming drops it,
+    // so the preview reads the complete records before it.
+    let scan = store::full_scan(paths, id)?;
+    let graph = store::EventGraph::from_log(paths, id, &scan)?;
+    let view = store::selection::replay(paths, id, &graph)?;
     let state = classify(
         view.messages()
             .iter()
@@ -112,6 +110,7 @@ fn read_session(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Re
         parent_id: metadata.parent_id.clone(),
         title: metadata.custom_title.clone().or_else(|| metadata.title.clone()),
         state,
+        torn_tail_bytes: scan.torn_tail.len(),
     })
 }
 
@@ -202,6 +201,7 @@ pub(super) fn build_report(paths: &store::SessionPaths, id: &store::SessionId) -
         .count();
     let eligible_children = count("eligible", true);
     let child_count = children.len();
+    report["torn_tail_bytes"] = json!(target.torn_tail_bytes);
     report["children"] = Value::Array(children);
     report["unreadable_sessions"] = json!(unreadable);
     report["child_scan_truncated"] = json!(truncated);
@@ -253,6 +253,12 @@ fn print_report(report: &Value) {
         }
     };
     parked(report);
+    if report["torn_tail_bytes"] != json!(0) {
+        println!(
+            "note: the log ends in an incomplete record of {} bytes, left by an interrupted write; resuming removes it",
+            report["torn_tail_bytes"]
+        );
+    }
     let children: &[Value] = report["children"].as_array().map_or(&[], Vec::as_slice);
     if children.is_empty() {
         println!("children: none");
@@ -386,14 +392,18 @@ mod tests {
         )?;
 
         let store_root = home._dir.path().canonicalize()?;
-        let before = snapshot(&store_root);
         let paths = super::super::store_paths(&store_root);
         let id = store::SessionId::parse(root).map_err(|error| anyhow::anyhow!("{}", error.message))?;
+        // A crash while the next record was written.
+        let log = paths.events_log(&id)?;
+        std::fs::write(&log, [std::fs::read(&log)?.as_slice(), b"{\"half"].concat())?;
+        let before = snapshot(&store_root);
         let report = build_report(&paths, &id)?;
         let after = snapshot(&store_root);
         assert_eq!(before, after, "the preview must not write anything");
 
         assert_eq!(report["state"], "complete");
+        assert_eq!(report["torn_tail_bytes"], 6);
         let children = report["children"].as_array().expect("children");
         let by_id = |id: &str| {
             children

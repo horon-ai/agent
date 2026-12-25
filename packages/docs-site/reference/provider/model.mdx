@@ -169,7 +169,7 @@ The session stores the preset's name. Subagent entries are read when a subagent 
 | `/modelpreset delete <name>` | Remove it, and the default that names it |
 | `/modelpreset default <name\|off>` | Set or clear the preset new sessions start with |
 
-`save`, `delete` and `default` rewrite `config.toml` without its comments.
+`save`, `delete` and `default` change only their own keys in `config.toml`.
 
 To start with a preset, set `[agents] model_preset = "focus"` (or `HORON_AGENT_MODEL_PRESET`) for every new top-level session, or pass `--model-preset focus` to `run`, `repl` or the interactive client. A resumed session keeps the preset it had unless `--model-preset` names another. A model named for the launch (`--model` or `--role default=`) wins over the default preset's model and over `--model-preset` in `run` and `repl`, and `run --thinking` wins over its effort. A default preset that does not fit the active profile is skipped with a warning in the log; `--model-preset` fails instead. No preset is built in, because model ids depend on the provider profile.
 
@@ -238,13 +238,15 @@ Every auxiliary workload resolves its model inside the profile the session runs 
 2. Same-provider account failover (`same_provider_account_failover`, default `true`).
 3. Cross-provider failover (`cross_provider_failover`, default `countdown`; unattended runs need `autonomous_failover`, default `false`).
 
+**In this version recovery stops after step 1.** A profile holds one credential, and no provider client raises the refusal that starts step 3, so steps 2 and 3 never run whatever their settings say. The error then ends the turn, and `--provider-profile` or `/model` moves the work to another provider.
+
 The switch lasts for the rest of the turn and the next turn starts again from the role's model. Non-retryable errors (401, invalid request, context overflow) never start the chain. Reason: the steps differ in what they cost to take. A model switch keeps the endpoint, the credential, and the cache host; an account switch changes the credential; a provider switch changes the endpoint. Cheapest first means a rate limit is absorbed without losing prompt-cache locality, and putting the list on the profile keeps it from naming a model on another endpoint, which the placement rule above forbids.
 
 ### Previewing the failover order
 
-`horon provider failover [--json]` prints the order the current configuration produces: the retry budget, then same-provider account failover, cross-provider failover and the unattended switch. A step that cannot run says which setting excludes it. The command reads configuration only. It sends no model request, changes no account, quota or provider selection, and prints no credential.
+`horon provider failover [--json]` prints the retry budget, then same-provider account failover, cross-provider failover and the unattended switch. The three switches are reported as not active, each with the reason, because this version performs none of them. The command reads configuration only. It sends no model request, changes no account, quota or provider selection, and prints no credential.
 
-This build assigns no accounts across a set of inputs, so there is no distribution to preview. The preview shows the real failover order instead. Quota cooldowns and which saved accounts are available at this moment are held in memory by a running daemon, so the preview does not show them. Per-profile `fallback_models` (`crates/config-types/src/model_roles.rs`) is an in-profile model step inspected via `get_runtime_info` rather than `provider failover`.
+This build assigns no accounts across a set of inputs, so there is no distribution to preview. The preview shows the failover steps instead. Quota cooldowns and which saved accounts are available at this moment are held in memory by a running daemon, so the preview does not show them. Per-profile `fallback_models` (`crates/config-types/src/model_roles.rs`) is an in-profile model step inspected via `get_runtime_info` rather than `provider failover`.
 
 ### Implementation
 
@@ -363,7 +365,7 @@ printf '%s' "$MY_GW_KEY" | horon provider add my-gw \
   --set-default
 ```
 
-`--type` takes `openai-compatible`, `openai-responses`, `anthropic-compatible`, or `gemini-compatible` and defaults to `openai-compatible`. Without `--auth` the command writes no `auth` line, so the type's default credential header applies. `--set-default` writes `[provider] default_provider = "my-gw"` and `[provider] default_model` together. To change an existing name, pass `--overwrite`. For a local endpoint that needs no key, use `--auth none`.
+`--type` takes `openai-compatible`, `openai-responses`, `anthropic-compatible`, or `gemini-compatible` and defaults to `openai-compatible`. Without `--auth` the command writes no `auth` line, so the type's default credential header applies. `--set-default` writes `[provider] default_provider = "my-gw"` and `[provider] default_model` together. The first profile gets both without the flag when no default is configured and no administrator fixed another, and the output then reads `default: yes`. To change an existing name, pass `--overwrite`. For a local endpoint that needs no key, use `--auth none`.
 
 Profiles are added through the CLI and the configuration file. Headless mode and TUI mode read the same profiles, and no provider settings screen exists in either.
 

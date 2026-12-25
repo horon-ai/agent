@@ -21,11 +21,25 @@ use crate::wrap::{self, Sides};
 /// Columns the rows of a card's body keep under its first column.
 const BODY_INDENT: usize = 2;
 
+/// Rows a question leaves to the conversation and the draft when it draws the
+/// notes of its options.
+const BESIDE_NOTES: usize = 8;
+
 /// The rows of the prompt on screen, empty when there is none.
-pub(super) fn rows(app: &App, width: u16) -> Vec<Line<'static>> {
+///
+/// The notes under a question's options are the first thing a screen of
+/// `height` rows gives up, so the options and the keys always fit before them.
+pub(super) fn rows(app: &App, width: u16, height: u16) -> Vec<Line<'static>> {
     match &app.prompt {
         Some(Prompt::Approval(approval)) => approval_rows(app, approval, width),
-        Some(Prompt::Ask(ask)) => ask_rows(app, ask, width),
+        Some(Prompt::Ask(ask)) => {
+            let noted = ask_rows(app, ask, width, true);
+            if noted.len() + BESIDE_NOTES <= usize::from(height) {
+                noted
+            } else {
+                ask_rows(app, ask, width, false)
+            }
+        }
         None => Vec::new(),
     }
 }
@@ -103,7 +117,7 @@ fn approval_rows(app: &App, approval: &Approval, width: u16) -> Vec<Line<'static
 
     // The command is the thing being approved, so it is drawn whole: it wraps
     // and never ends in an ellipsis.
-    if let Some(target) = app.transcript.argument_summary_for_request(&approval.request_id) {
+    if let Some(target) = app.transcript.approval_target(approval) {
         if approval.action == "bash" {
             let mut spans = vec![Span::styled("$ ", muted)];
             spans.extend(crate::shell_highlight::line(&target, true, theme).0);
@@ -146,7 +160,7 @@ fn chip_rows(chips: &[(String, &'static str)], width: usize, theme: &Theme) -> V
     rows
 }
 
-fn ask_rows(app: &App, ask: &Ask, width: u16) -> Vec<Line<'static>> {
+fn ask_rows(app: &App, ask: &Ask, width: u16, notes: bool) -> Vec<Line<'static>> {
     let theme = &app.theme;
     let symbols = &app.symbols;
     let lang = app.language;
@@ -201,7 +215,17 @@ fn ask_rows(app: &App, ask: &Ask, width: u16) -> Vec<Line<'static>> {
             picked,
             multi: question.multi,
         };
-        card.push(option_row(&row, theme, symbols, inner));
+        let (line, indent) = option_row(&row, theme, symbols, inner);
+        card.push((line, indent));
+        // What the model wrote about the option, under its label.
+        if let Some(note) = option.description.as_deref().map(str::trim)
+            && notes
+            && !note.is_empty()
+        {
+            let under = indent + 3;
+            let spans = vec![wrap::padding(under), Span::styled(note.to_string(), muted)];
+            card.push((Line::from(spans), under));
+        }
     }
     let hint = prompts::ask_hint(&app.bindings, question, lang);
     if !hint.is_empty() {

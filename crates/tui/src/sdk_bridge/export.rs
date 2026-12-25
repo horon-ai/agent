@@ -3,8 +3,9 @@
 //!
 //! The document comes from the harness (`export_session_html`), so the report
 //! is the redacted projection the Markdown export renders rather than the rows
-//! this client drew. The destination is the path the reader typed, kept as
-//! typed so a relative one resolves against the directory the client runs in.
+//! this client drew. The destination is the path the reader typed, with a leading
+//! `~/` already resolved; a relative one resolves against the directory the
+//! client runs in.
 //!
 //! A file that already exists is refused. A report is written once and the
 //! reader named the file by hand, so replacing one without being asked would

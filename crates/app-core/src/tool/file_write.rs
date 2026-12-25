@@ -12,6 +12,20 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Seek as _, Write as _};
 use std::path::Path;
 
+/// A UTF-8 byte order mark. `read` shows a file without it, so an edit matches
+/// the text after it and puts it back.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
+/// `text` as its byte order mark, empty when it has none, and the text after it.
+pub(super) fn split_byte_order_mark(text: &str) -> (&str, &str) {
+    let mark = if text.starts_with(BYTE_ORDER_MARK) {
+        BYTE_ORDER_MARK.len_utf8()
+    } else {
+        0
+    };
+    text.split_at(mark)
+}
+
 /// Replace the content of `path`, creating the file and its folders if needed.
 ///
 /// `before` is what the caller read from the disk under the file's lock; `None`

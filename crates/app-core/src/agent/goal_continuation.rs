@@ -65,10 +65,14 @@ impl Agent {
         };
         match decide_goal_continuation(&input) {
             GoalContinuation::Continue => {
+                let text = match goal.as_ref() {
+                    Some(goal) => format!("{GOAL_CONTINUATION_MESSAGE}\nGoal ({}): {}", goal.id, goal.title),
+                    None => GOAL_CONTINUATION_MESSAGE.to_string(),
+                };
                 self.add_message_with_display_role(
                     Role::User,
                     vec![ContentBlock::Text {
-                        text: GOAL_CONTINUATION_MESSAGE.to_string(),
+                        text,
                         cache_control: None,
                     }],
                     Some(crate::session::StoredDisplayRole::System),

@@ -3,11 +3,14 @@
 //! The host's order for one step is fixed: `turn_start`, the assistant
 //! `message_start`, its content updates, its `message_end`, the tool executions
 //! with their result messages, then `turn_end`. The daemon streams a tool call's
-//! arguments *before* the response ends, so the executions and their result
-//! messages are held back until the assistant message closes. That is the only
-//! reordering here, and it exists to keep the host's step boundary intact.
+//! arguments *before* the response ends, and its output usually after it, so
+//! executions are held back until the assistant message closes and the step stays
+//! open until every call has its result. The daemon also reports a response's
+//! token usage right after its end, so `message_end` waits for that usage. Those
+//! are the only reorderings here, and they exist to keep the host's step boundary
+//! intact.
 
-use crate::protocol::ServerEvent;
+use crate::protocol::{ServerEvent, TurnStopReason};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -29,14 +32,26 @@ enum Block {
     },
 }
 
-/// A tool call whose execution frames wait for the assistant `message_end`.
+/// Result text for a call the turn ended before the daemon reported it.
+const UNFINISHED_TOOL: &str = "The turn ended before this tool call finished.";
+
+/// A tool call whose end the host has not been told yet.
 #[derive(Debug)]
 struct Execution {
     tool_call_id: String,
     tool_name: String,
     args: Value,
+    /// Output produced before `tool_execution_start` could be written.
     updates: Vec<String>,
     result: Option<(String, bool)>,
+    started: bool,
+}
+
+/// A step whose assistant message is closed and whose tool calls still run.
+struct Step {
+    /// Where the step's assistant message is in [`Turn::messages`].
+    message_index: usize,
+    tool_results: Vec<Value>,
 }
 
 struct Assistant {
@@ -48,6 +63,17 @@ struct Assistant {
     cache_write: u64,
 }
 
+impl Assistant {
+    fn usage(&self) -> Value {
+        frame::usage(self.input_tokens, self.output_tokens, self.cache_read, self.cache_write)
+    }
+}
+
+/// The daemon's `MessageEnd`, held until the message is reported.
+struct EndedMessage {
+    stop_reason: Option<String>,
+}
+
 /// Per-turn state: the assistant message being built, the executions waiting to
 /// be reported, and the message ids the host sees.
 pub(super) struct Turn {
@@ -56,11 +82,22 @@ pub(super) struct Turn {
     message_seq: u64,
     a2ui_enabled: bool,
     assistant: Option<Assistant>,
+    /// The daemon ended the open message with this stop reason; `message_end`
+    /// waits for the usage that follows.
+    ended: Option<EndedMessage>,
     blocks: Vec<Block>,
     started_blocks: HashSet<usize>,
     executions: Vec<Execution>,
+    step: Option<Step>,
+    /// Calls whose result the host already has, so a repeated `tool_done` is
+    /// not reported as a second execution.
+    settled_calls: HashSet<String>,
     agent_started: bool,
     turn_open: bool,
+    /// A cancel stopped this turn.
+    interrupted: bool,
+    /// The host already has the reason this turn stopped early.
+    stop_reported: bool,
     messages: Vec<Value>,
 }
 
@@ -72,11 +109,16 @@ impl Turn {
             message_seq,
             a2ui_enabled,
             assistant: None,
+            ended: None,
             blocks: Vec::new(),
             started_blocks: HashSet::new(),
             executions: Vec::new(),
+            step: None,
+            settled_calls: HashSet::new(),
             agent_started: false,
             turn_open: false,
+            interrupted: false,
+            stop_reported: false,
             messages: Vec::new(),
         }
     }
@@ -153,9 +195,24 @@ impl Turn {
                     assistant.cache_read = cache_read_input.unwrap_or(0);
                     assistant.cache_write = cache_creation_input.unwrap_or(0);
                 }
+                self.flush_message()
+            }
+            ServerEvent::MessageEnd { stop_reason } => {
+                self.ended = self.assistant.is_some().then_some(EndedMessage { stop_reason });
                 Vec::new()
             }
-            ServerEvent::MessageEnd { stop_reason } => self.close(stop_reason.as_deref()),
+            // The daemon drops the partial response and streams it again from
+            // the start. The host has no frame that retracts output, so only
+            // the buffers that later frames carry are cleared.
+            ServerEvent::RetryRollback { .. } => {
+                self.ended = None;
+                if self.assistant.is_some() {
+                    self.blocks.clear();
+                    self.started_blocks.clear();
+                    self.executions.clear();
+                }
+                Vec::new()
+            }
             ServerEvent::A2uiEnvelope {
                 session_id,
                 tool_call_id,
@@ -168,8 +225,16 @@ impl Turn {
                 "sessionId": session_id,
                 "title": title,
             })],
-            ServerEvent::ModelChanged { model, .. } => {
+            ServerEvent::ModelChanged {
+                model,
+                provider_name,
+                error: None,
+                ..
+            } => {
                 self.model = model;
+                if let Some(provider) = provider_name {
+                    self.provider = provider;
+                }
                 vec![json!({"type": "model_changed"})]
             }
             ServerEvent::ReasoningEffortChanged { effort, .. } => vec![json!({
@@ -184,19 +249,50 @@ impl Turn {
                 },
             )],
             ServerEvent::Compaction { .. } => vec![frame::notice("info", "context compacted")],
+            // A cancel is reported by the prompt's `aborted` status.
+            ServerEvent::TurnStopped {
+                reason: TurnStopReason::Interrupted,
+                ..
+            } => {
+                self.interrupted = true;
+                Vec::new()
+            }
+            ServerEvent::TurnStopped { reason, message, .. } => match reason {
+                TurnStopReason::ProviderGuardrail | TurnStopReason::LimitReached => {
+                    self.stop_notice("warning", &message)
+                }
+                _ => self.stop_notice("error", &message),
+            },
+            ServerEvent::Error { message, .. } => self.stop_notice("error", &message),
             _ => Vec::new(),
         }
     }
 
     /// Close whatever is open and end the run.
     pub(super) fn finish(&mut self) -> Vec<Value> {
-        let mut frames = self.close(None);
+        let mut frames = self.close_message();
+        frames.extend(self.report_executions(true));
         frames.push(json!({
             "type": "agent_end",
             "messages": self.messages,
             "isTerminal": true,
         }));
         frames
+    }
+
+    /// Whether a cancel stopped this turn.
+    pub(super) fn interrupted(&self) -> bool {
+        self.interrupted
+    }
+
+    /// Why the turn stopped early, once: the daemon names a failure in its
+    /// `TurnStopped` and again in the terminal `Error`, and what a cancelled
+    /// turn reports on its way out is not a failure.
+    fn stop_notice(&mut self, level: &str, message: &str) -> Vec<Value> {
+        if self.interrupted || std::mem::replace(&mut self.stop_reported, true) {
+            return Vec::new();
+        }
+        vec![frame::notice(level, message)]
     }
 
     fn next_message_id(&mut self) -> String {
@@ -207,10 +303,11 @@ impl Turn {
     /// Open the assistant message for this step, if it is not open yet. A step
     /// that starts after a tool round opens a new `turn_start` first.
     fn ensure_open(&mut self) -> Vec<Value> {
+        let mut frames = self.flush_message();
         if self.assistant.is_some() {
-            return Vec::new();
+            return frames;
         }
-        let mut frames = Vec::new();
+        frames.extend(self.report_executions(true));
         if !self.turn_open {
             frames.push(json!({"type": "turn_start"}));
             self.turn_open = true;
@@ -234,15 +331,7 @@ impl Turn {
     fn partial(&self) -> Value {
         let blocks: Vec<Value> = self.blocks.iter().map(block_json).collect();
         let (timestamp, usage) = match self.assistant.as_ref() {
-            Some(assistant) => (
-                assistant.timestamp,
-                frame::usage(
-                    assistant.input_tokens,
-                    assistant.output_tokens,
-                    assistant.cache_read,
-                    assistant.cache_write,
-                ),
-            ),
+            Some(assistant) => (assistant.timestamp, assistant.usage()),
             None => (frame::now_ms(), frame::usage(0, 0, 0, 0)),
         };
         frame::assistant_message(AssistantParts {
@@ -378,12 +467,14 @@ impl Turn {
         });
         let index = self.blocks.len() - 1;
         self.started_blocks.insert(index);
+        self.settled_calls.remove(&id);
         self.executions.push(Execution {
             tool_call_id: id,
             tool_name: name,
             args: Value::Null,
             updates: Vec::new(),
             result: None,
+            started: false,
         });
         frames.extend(self.update(json!({
             "type": "toolcall_start",
@@ -441,45 +532,48 @@ impl Turn {
     }
 
     /// Output a running tool produced while it is still running. The host sees
-    /// it as a `tool_execution_update` on the call's own block.
+    /// it as a `tool_execution_update` once the call's execution has started.
     fn tool_output_delta(&mut self, id: &str, data: &str) -> Vec<Value> {
+        let mut frames = self.flush_message();
         let Some(execution) = self
             .executions
             .iter_mut()
             .find(|execution| execution.tool_call_id == id)
         else {
-            return Vec::new();
+            return frames;
         };
         let text = decode_base64(data);
-        execution.updates.push(text.clone());
-        vec![json!({
-            "type": "tool_execution_update",
-            "toolCallId": id,
-            "toolName": execution.tool_name,
-            "args": execution.args,
-            "partialResult": {"content": [frame::text_block(&text)], "details": {}},
-        })]
+        if execution.started {
+            frames.push(execution.update_frame(&text));
+        } else {
+            execution.updates.push(text);
+        }
+        frames
     }
 
     fn tool_done(&mut self, id: String, name: String, output: String, is_error: bool) -> Vec<Value> {
+        let mut frames = self.flush_message();
+        let result = Some((output, is_error));
         if let Some(execution) = self
             .executions
             .iter_mut()
             .find(|execution| execution.tool_call_id == id)
         {
-            execution.result = Some((output, is_error));
-            return Vec::new();
+            execution.result = result;
+        } else if !self.settled_calls.contains(&id) {
+            // A result for a call this turn never streamed (a tool the daemon
+            // ran on its own) is reported on its own, after the current message.
+            self.executions.push(Execution {
+                tool_call_id: id,
+                tool_name: name,
+                args: Value::Null,
+                updates: Vec::new(),
+                result,
+                started: false,
+            });
         }
-        // A result for a call this turn never streamed (a tool the daemon ran
-        // on its own) is reported on its own, after the current message.
-        self.executions.push(Execution {
-            tool_call_id: id,
-            tool_name: name,
-            args: Value::Null,
-            updates: Vec::new(),
-            result: Some((output, is_error)),
-        });
-        Vec::new()
+        frames.extend(self.report_executions(false));
+        frames
     }
 
     fn replace_text(&mut self, text: &str) {
@@ -502,11 +596,34 @@ impl Turn {
         }
     }
 
-    /// Close the assistant message: `message_end`, the deferred executions with
-    /// their result messages, then `turn_end`.
-    fn close(&mut self, stop_reason: Option<&str>) -> Vec<Value> {
-        if self.assistant.is_none() {
+    /// Whether `message_end` waits for the usage of a response that has ended.
+    pub(super) fn awaits_usage(&self) -> bool {
+        self.ended.is_some()
+    }
+
+    /// Report the message the daemon has already ended, if there is one.
+    pub(super) fn flush_message(&mut self) -> Vec<Value> {
+        if self.ended.is_none() {
             return Vec::new();
+        }
+        self.close_message()
+    }
+
+    /// Close the assistant message with `message_end` and start its tool calls.
+    fn close_message(&mut self) -> Vec<Value> {
+        let stop_reason = self.ended.take().and_then(|ended| ended.stop_reason);
+        let Some(assistant) = self.assistant.take() else {
+            return Vec::new();
+        };
+        for execution in &mut self.executions {
+            if execution.args.is_null()
+                && let Some(args) = self.blocks.iter().find_map(|block| match block {
+                    Block::ToolCall { id, args, .. } if *id == execution.tool_call_id => Some(args),
+                    _ => None,
+                })
+            {
+                execution.args = parse_arguments(args);
+            }
         }
         for block in &mut self.blocks {
             if let Block::A2ui {
@@ -530,54 +647,61 @@ impl Turn {
         let has_tool_call = blocks
             .iter()
             .any(|block| block.get("type").and_then(Value::as_str) == Some("toolCall"));
-        let stop_reason = stop_reason.unwrap_or(if has_tool_call { "toolUse" } else { "stop" });
-        let message_id = self.message_id();
-        let (timestamp, usage) = match self.assistant.as_ref() {
-            Some(assistant) => (
-                assistant.timestamp,
-                frame::usage(
-                    assistant.input_tokens,
-                    assistant.output_tokens,
-                    assistant.cache_read,
-                    assistant.cache_write,
-                ),
-            ),
-            None => (frame::now_ms(), frame::usage(0, 0, 0, 0)),
-        };
+        let stop_reason = stop_reason
+            .as_deref()
+            .unwrap_or(if has_tool_call { "toolUse" } else { "stop" });
         let message = frame::assistant_message(AssistantParts {
             content: &blocks,
             provider: &self.provider,
             model: &self.model,
-            usage,
+            usage: assistant.usage(),
             stop_reason: Some(stop_reason),
-            timestamp,
+            timestamp: assistant.timestamp,
             response_id: None,
             duration_ms: None,
             ttft_ms: None,
         });
-        let mut frames = vec![frame::message_end(&message, &message_id)];
-        self.messages.push(message.clone());
+        let mut frames = vec![frame::message_end(&message, &assistant.message_id)];
+        self.step = Some(Step {
+            message_index: self.messages.len(),
+            tool_results: Vec::new(),
+        });
+        self.messages.push(message);
+        self.blocks.clear();
+        self.started_blocks.clear();
+        frames.extend(self.report_executions(false));
+        frames
+    }
 
-        let mut tool_results = Vec::new();
-        for execution in std::mem::take(&mut self.executions) {
-            frames.push(json!({
-                "type": "tool_execution_start",
-                "toolCallId": execution.tool_call_id,
-                "toolName": execution.tool_name,
-                "args": execution.args,
-            }));
-            for update in &execution.updates {
+    /// Start the closed step's tool calls and end each one whose result is in;
+    /// `turn_end` follows the last of them. With `end_unfinished` the calls that
+    /// never got a result end as errors, so the step closes now.
+    fn report_executions(&mut self, end_unfinished: bool) -> Vec<Value> {
+        let Some(mut step) = self.step.take() else {
+            return Vec::new();
+        };
+        let mut frames = Vec::new();
+        let mut running = Vec::new();
+        for mut execution in std::mem::take(&mut self.executions) {
+            if !execution.started {
+                execution.started = true;
                 frames.push(json!({
-                    "type": "tool_execution_update",
+                    "type": "tool_execution_start",
                     "toolCallId": execution.tool_call_id,
                     "toolName": execution.tool_name,
                     "args": execution.args,
-                    "partialResult": {"content": [frame::text_block(update)], "details": {}},
                 }));
+                for update in std::mem::take(&mut execution.updates) {
+                    frames.push(execution.update_frame(&update));
+                }
             }
-            let (output, is_error) = match &execution.result {
-                Some((output, is_error)) => (output.clone(), *is_error),
-                None => (String::new(), false),
+            let (output, is_error) = match execution.result.take() {
+                Some(result) => result,
+                None if end_unfinished => (UNFINISHED_TOOL.to_string(), true),
+                None => {
+                    running.push(execution);
+                    continue;
+                }
             };
             frames.push(json!({
                 "type": "tool_execution_end",
@@ -592,17 +716,19 @@ impl Turn {
             frames.push(frame::message_start(&result_message, &result_id));
             frames.push(frame::message_end(&result_message, &result_id));
             self.messages.push(result_message.clone());
-            tool_results.push(result_message);
+            step.tool_results.push(result_message);
+            self.settled_calls.insert(execution.tool_call_id);
         }
-
+        self.executions = running;
+        if !self.executions.is_empty() {
+            self.step = Some(step);
+            return frames;
+        }
         frames.push(json!({
             "type": "turn_end",
-            "message": message,
-            "toolResults": tool_results,
+            "message": self.messages.get(step.message_index),
+            "toolResults": step.tool_results,
         }));
-        self.assistant = None;
-        self.blocks.clear();
-        self.started_blocks.clear();
         self.turn_open = false;
         frames
     }
@@ -681,6 +807,18 @@ impl Turn {
         self.blocks.iter().position(|block| match block {
             Block::ToolCall { id: block_id, .. } => block_id == id,
             _ => false,
+        })
+    }
+}
+
+impl Execution {
+    fn update_frame(&self, text: &str) -> Value {
+        json!({
+            "type": "tool_execution_update",
+            "toolCallId": self.tool_call_id,
+            "toolName": self.tool_name,
+            "args": self.args,
+            "partialResult": {"content": [frame::text_block(text)], "details": {}},
         })
     }
 }

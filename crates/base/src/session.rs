@@ -929,6 +929,13 @@ impl Session {
         self.pending_additional_dirs_reminder.take()
     }
 
+    /// Whether this history was written by another agent and imported as text.
+    ///
+    /// A live Claude Code takeover has an ordinary id, so its key counts too.
+    pub fn is_imported_transcript(&self) -> bool {
+        self.id.starts_with("imported_") || self.provider_key.as_deref() == Some("claude-code")
+    }
+
     pub fn has_session_context_message(&self) -> bool {
         self.messages.iter().any(|message| {
             message.content.iter().any(|block| match block {

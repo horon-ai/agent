@@ -565,8 +565,8 @@ copy; built-ins cannot be renamed or deleted, and `reset` removes the copy and i
 delegation guidance lists up to 16 custom roles with sanitized one-line descriptions, captured at
 session boundaries and after a `/subagents` change. An existing file named after a new built-in
 (`default`, `plan`, `memory`, `worker`, `tiny`) shadows it after an upgrade. `set` saves through
-`Config::save`, which rewrites `config.toml` from the parsed settings, so comments and keys this
-version does not recognize are not kept.
+`Config::load_for_update`, which writes back only the keys that changed, so comments and the rest of
+`config.toml` stay.
 
 ## 8c. Fan-out: `spawn_many`
 

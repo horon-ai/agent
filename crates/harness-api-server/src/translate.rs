@@ -15,6 +15,7 @@ mod session_delete;
 mod session_fork;
 mod session_title;
 mod simple_kind;
+mod stored_tail;
 mod support;
 mod todo;
 mod turn_retry;
@@ -43,9 +44,6 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use std::time::{SystemTime, UNIX_EPOCH};
-
-/// A `peek_session` returns a short tail so browsing many sessions stays cheap.
-const PEEK_LIMIT: u64 = 12;
 
 /// Requests the daemon only accepts on an attached (subscribed) connection.
 ///
@@ -101,7 +99,7 @@ const MAX_WALK_FILES: usize = 20_000;
 const MAX_WALK_ENTRIES: usize = 50_000;
 const MAX_SEARCH_BYTES: u64 = 64 * 1024 * 1024;
 
-pub(crate) use crate::message_content::{answer_without_reasoning, flatten_content, history_message};
+pub(crate) use crate::message_content::history_message;
 use serde_json::{Value, json};
 
 /// Where a translated client request should go.
@@ -719,12 +717,12 @@ impl BridgeState {
             }
             "clear" => {
                 let id = self.legacy_id();
-                self.pending_simple.push((id, api_id, SimpleKind::Ok));
+                self.pending_simple.push((id, api_id, SimpleKind::HistoryEdit));
                 vec![Outbound::Legacy(json!({"type": "clear", "id": id}))]
             }
             "rewind" => {
                 let id = self.legacy_id();
-                self.pending_simple.push((id, api_id, SimpleKind::Ok));
+                self.pending_simple.push((id, api_id, SimpleKind::HistoryEdit));
                 let mut rewind = json!({
                     "type": "rewind",
                     "id": id,
@@ -755,21 +753,7 @@ impl BridgeState {
             | "get_session_record_blob_status"
             | "export_session_markdown"
             | "export_session_html" => crate::replication::handle(request, self.request_envelope_bytes),
-            // Answered from the stored record rather than the daemon: the legacy
-            // protocol can only speak about the attached session, and attaching
-            // merely to read it would disturb the very thing being previewed.
-            "peek_session" => {
-                let session_id = request["session_id"].as_str().unwrap_or_default();
-                let limit = request["limit"].as_u64().unwrap_or(PEEK_LIMIT) as usize;
-                vec![Outbound::Reply(ServerFrame::reply(
-                    api_id,
-                    ApiEvent::History {
-                        session_id: session_id.to_string(),
-                        messages: Self::stored_tail(session_id, limit),
-                        images: Vec::new(),
-                    },
-                ))]
-            }
+            "peek_session" => stored_tail::reply(request, api_id),
             // Answered locally before attach. The daemon treats `ping` as a
             // "lightweight control" request: when it arrives as the first
             // frame on a connection it is answered and the connection is then
@@ -1189,7 +1173,7 @@ impl BridgeState {
             }
             "rewind_undo" => {
                 let id = self.legacy_id();
-                self.pending_simple.push((id, api_id, SimpleKind::Ok));
+                self.pending_simple.push((id, api_id, SimpleKind::HistoryEdit));
                 vec![Outbound::Legacy(json!({"type": "rewind_undo", "id": id}))]
             }
             "cancel_soft_interrupts" => {
@@ -1951,9 +1935,12 @@ impl BridgeState {
                     self.pending_control_done_ids.remove(&id);
                     return vec![ServerFrame::reply(api_id, ApiEvent::Ok)];
                 }
-                if let Some(api_id) = self.take_simple(id, SimpleKind::Delete) {
-                    // A delete is not a turn: answering with `ok` ends the
-                    // request, and the transcript is already gone.
+                if let Some(api_id) = self
+                    .take_simple(id, SimpleKind::Delete)
+                    .or_else(|| self.take_simple(id, SimpleKind::HistoryEdit))
+                {
+                    // A delete or a clear is not a turn: answering with `ok`
+                    // ends the request, and the transcript is already gone.
                     self.pending_control_done_ids.remove(&id);
                     return vec![ServerFrame::reply(api_id, ApiEvent::Ok)];
                 }
@@ -2149,6 +2136,10 @@ impl BridgeState {
                 if let Some(api_id) = self.take_simple(id, SimpleKind::RuntimeInfo) {
                     self.note_models(event);
                     return vec![ServerFrame::reply(api_id, self.runtime_info())];
+                }
+                // A rewind answers with the transcript that is left.
+                if let Some(api_id) = self.take_simple(id, SimpleKind::HistoryEdit) {
+                    return vec![ServerFrame::reply(api_id, ApiEvent::Ok)];
                 }
                 let Some(api_id) = self.take_simple(id, SimpleKind::History) else {
                     return vec![];
@@ -2503,6 +2494,7 @@ impl BridgeState {
                     .position(|(pending_id, _, kind)| *pending_id == id && kind.error_is_reply_only())
                 {
                     let (_, api_id, kind) = self.pending_simple.remove(index);
+                    self.pending_control_done_ids.remove(&id);
                     let code = match kind {
                         SimpleKind::ApplyControl => ErrorCode::InvalidRequest,
                         _ => ErrorCode::Internal,
@@ -3599,52 +3591,6 @@ impl BridgeState {
                 details: horon_agent_harness_api::StoreErrorDetail::from_wire_detail(&error.wire_detail()),
             },
         ))]
-    }
-
-    /// The last `limit` messages of a session, read from its stored record.
-    ///
-    /// Content blocks are flattened to their text, which is what a preview
-    /// wants: a reader glancing at another session needs the words, not the
-    /// tool-call structure around them.
-    fn stored_tail(session_id: &str, limit: usize) -> Vec<HistoryMessage> {
-        let Some(path) = Self::session_record_path(session_id) else {
-            return vec![];
-        };
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return vec![];
-        };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else {
-            return vec![];
-        };
-        let Some(messages) = value["messages"].as_array() else {
-            return vec![];
-        };
-        messages
-            .iter()
-            .rev()
-            .filter_map(|message| {
-                let role = message["role"].as_str()?;
-                // Only the conversation: a preview of tool traffic would be
-                // noise where the point is to recognise which conversation
-                // this is.
-                if role != "user" && role != "assistant" {
-                    return None;
-                }
-                let content = flatten_content(&message["content"]);
-                (!content.trim().is_empty()).then(|| HistoryMessage {
-                    response_stats: None,
-                    role: role.to_string(),
-                    content,
-                    answer: answer_without_reasoning(&message["content"]),
-                    message_id: message["id"].as_str().map(str::to_string),
-                    tool: None,
-                })
-            })
-            .take(limit)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect()
     }
 
     /// Record the session set the daemon reported, plus any working

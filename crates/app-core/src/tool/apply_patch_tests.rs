@@ -222,3 +222,78 @@ async fn envelope_patch_keeps_crlf_and_a_missing_final_newline() {
     );
     assert_eq!(std::fs::read(&bare).expect("bare"), b"replaced");
 }
+
+#[tokio::test]
+async fn envelope_patch_refuses_context_with_another_indentation() {
+    let _env = TestEnv::new();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("code.py");
+    let original = "class A:\n    def f(self):\n        b = 2\n        c = 3\n";
+    std::fs::write(&file, original).expect("seed");
+
+    let refused = run_patch(
+        dir.path(),
+        "envelope-indentation",
+        "*** Begin Patch\n*** Update File: code.py\n@@\n   b = 2\n-  c = 3\n+  c = 4\n*** End Patch",
+    )
+    .await;
+    assert_eq!(refused.verdict, Some(crate::tool::ToolVerdict::Failed));
+    assert_eq!(std::fs::read_to_string(&file).expect("unchanged"), original);
+
+    // The `@@` anchor is never written, so it may leave its indentation out.
+    let applied = run_patch(
+        dir.path(),
+        "envelope-indentation",
+        "*** Begin Patch\n*** Update File: code.py\n@@ def f(self):\n         b = 2\n-        c = 3\n+        c = 4\n*** End Patch",
+    )
+    .await;
+    assert!(!body(&applied).contains('✗'), "{}", body(&applied));
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("patched"),
+        "class A:\n    def f(self):\n        b = 2\n        c = 4\n"
+    );
+}
+
+#[tokio::test]
+async fn edits_of_the_first_line_keep_a_byte_order_mark() {
+    let _env = TestEnv::new();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("Program.cs");
+    std::fs::write(&file, "\u{feff}using System;\nend\n").expect("seed");
+    let session = "byte-order-mark";
+
+    let listing = crate::tool::read::ReadTool::new()
+        .execute(
+            json!({"file_path": "Program.cs", "hashline": true}),
+            ctx(dir.path(), session),
+        )
+        .await
+        .expect("read")
+        .output;
+    let anchor = listing
+        .trim_start()
+        .split(':')
+        .next()
+        .expect("first anchor")
+        .to_string();
+    crate::tool::edit::EditTool::new()
+        .execute(
+            json!({"file_path": "Program.cs", "ops": [{"start_anchor": anchor, "new_text": "using System.IO;"}]}),
+            ctx(dir.path(), session),
+        )
+        .await
+        .expect("the anchor `read` printed is accepted");
+    let patched = run_patch(
+        dir.path(),
+        session,
+        "*** Begin Patch\n*** Update File: Program.cs\n@@\n using System.IO;\n-end\n+END\n*** End Patch",
+    )
+    .await;
+
+    assert!(!listing.contains('\u{feff}'), "{listing:?}");
+    assert!(!body(&patched).contains('✗'), "{}", body(&patched));
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("edited"),
+        "\u{feff}using System.IO;\nEND\n"
+    );
+}

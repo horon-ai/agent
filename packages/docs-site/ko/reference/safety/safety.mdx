@@ -41,7 +41,7 @@ Review Queue (queue.json)
 Transcript Logger -> Session Reporter
 ```
 
-검토 화면은 이 빌드에 없다. 큐를 나열하는 화면이 없고, `horon-agent permissions` 하위 명령은 선언만 있고 오류로 끝나며(`src/cli/dispatch.rs`), `horon safety review` 같은 CLI 하위 명령도 없다. TUI 검토 패널은 TUI 크레이트가 처음 빠질 때 함께 사라졌다. 다시 들어온 TUI 바이너리 `horon-tui`는 자신이 붙은 세션이 기다리는 요청들을 입력창 위에서 하나씩 묻는다. 두 번째 승인은 화면에 있는 승인 뒤에서 기다리고, 남은 수를 한 줄로 덧붙인다(`crates/tui/src/app/prompts.rs`, `crates/tui/src/prompts.rs`). 데몬은 그 답을 `record_permission_via_file`로 기록한다(`crates/app-core/src/server/client_ask.rs`). 그 밖에는 알림이 요청이 기다린다는 사실을 알리고, 결정은 `SafetySystem::record_decision`을 불러 기록한다(`crates/base/src/safety.rs:597`). 사람을 기다리며 멈춘 무인 실행에 `horon-agent approvals resolve`가 부르는 것도 이 함수다.
+검토 화면은 이 빌드에 없다. 큐를 나열하는 화면이 없고, `horon-agent permissions` 하위 명령은 선언만 있고 오류로 끝나며(`src/cli/dispatch.rs`), `horon safety review` 같은 CLI 하위 명령도 없다. TUI 검토 패널은 TUI 크레이트가 처음 빠질 때 함께 사라졌다. 다시 들어온 TUI 바이너리 `horon-tui`는 자신이 붙은 세션이 기다리는 요청들을 입력창 위에서 하나씩 묻는다. 두 번째 승인은 화면에 있는 승인 뒤에서 기다리고, 남은 수를 한 줄로 덧붙인다(`crates/tui/src/app/prompts.rs`, `crates/tui/src/prompts.rs`). 데몬은 그 답을 `record_permission_via_file`로 기록한다(`crates/app-core/src/server/client_ask.rs`). 그 밖에는 알림이 요청이 기다린다는 사실을 알리고, 결정은 `SafetySystem::record_decision`을 불러 기록한다(`crates/base/src/safety.rs:609`). 사람을 기다리며 멈춘 무인 실행에 `horon-agent approvals resolve`가 부르는 것도 이 함수다.
 
 ---
 
@@ -49,7 +49,7 @@ Transcript Logger -> Session Reporter
 
 에이전트가 하려는 모든 동작은 두 단계 중 하나로 분류한다. "always denied" 단계는 없다. 사용자가 승인하면 에이전트는 그 일을 할 수 있다. 안전 시스템의 일은 사용자에게 묻는 것을 보장하는 것이지 동작을 아예 막는 것이 아니다.
 
-분류는 이름 기반이다. `classify`가 소문자로 바꾼 동작 이름을 자동 허용 목록과 비교하고, 목록에 없으면 권한 필요로 본다(`crates/base/src/safety.rs:364-374`). 자동 허용 목록은 `read`, `glob`, `grep`, `ls`, `memory`, `todo`, `todowrite`, `todoread`, `conversation_search`, `session_search`, `codesearch` 열한 개다(`crates/base/src/safety.rs:306-317`).
+분류는 이름 기반이다. `classify`가 소문자로 바꾼 동작 이름을 자동 허용 목록과 비교하고, 목록에 없으면 권한 필요로 본다(`crates/base/src/safety.rs:376-386`). 자동 허용 목록은 `read`, `glob`, `grep`, `ls`, `memory`, `todo`, `todowrite`, `todoread`, `conversation_search`, `session_search`, `codesearch` 열한 개다(`crates/base/src/safety.rs:318-329`).
 
 #### 1단계: 자동 허용 (권한 불필요)
 
@@ -113,7 +113,7 @@ desktop_notifications = true
 # approval_for_clientless_runs = false
 ```
 
-`approval_timeout_secs`의 기본값은 1800초다(`crates/config-types/src/lib.rs:1326`, `:1340-1342`). 시간이 지나면 `approval_default_on_timeout`이 적용되고 기본값은 `"deny"`다(`:1331`, `:1344-1346`). 승인 대기 중인 요청이 만료되면 기록이 남고, 감사할 수 없는 이력은 승인을 거부 쪽으로 닫는다(`crates/base/src/safety.rs:340-360`).
+`approval_timeout_secs`의 기본값은 1800초다(`crates/config-types/src/lib.rs:1326`, `:1340-1342`). 시간이 지나면 `approval_default_on_timeout`이 적용되고 기본값은 `"deny"`다(`:1331`, `:1344-1346`). 승인 대기 중인 요청이 만료되면 기록이 남고, 감사할 수 없는 이력은 승인을 거부 쪽으로 닫는다(`crates/base/src/safety.rs:352-372`).
 
 ---
 
@@ -259,11 +259,11 @@ ambient 주기가 끝날 때마다, 또는 감시 없이 돌아간 에이전트 
 }
 ```
 
-기록 타입은 `AmbientTranscript`와 `ActionLog`다(`crates/base/src/safety.rs:265-300`). 저장은 `save_transcript`가 맡는다(`:678`).
+기록 타입은 `AmbientTranscript`와 `ActionLog`다(`crates/base/src/safety.rs:277-312`). 저장은 `save_transcript`가 맡는다(`:678`).
 
 #### 요약
 
-설정한 알림 채널로 보내는 사람이 읽을 수 있는 요약이다. `generate_summary`가 문자열을 만든다(`crates/base/src/safety.rs:634`).
+설정한 알림 채널로 보내는 사람이 읽을 수 있는 요약이다. `generate_summary`가 문자열을 만든다(`crates/base/src/safety.rs:646`).
 
 ```text
 Ambient cycle completed (4m 56s)
@@ -296,19 +296,19 @@ Next cycle: ~35 minutes
 └── history.json            # Past decisions
 ```
 
-경로는 `queue_path`와 `history_path`가 정한다(`crates/base/src/safety.rs:698-704`).
+경로는 `queue_path`와 `history_path`가 정한다(`crates/base/src/safety.rs:710-716`).
 
 #### 검토 인터페이스
 
 **1. 파일 기반 결정 기록**
 
-외부 도구가 결정을 남길 때는 `record_permission_via_file`을 쓴다(`crates/base/src/safety.rs:907`). 만료 정리는 `expire_stale_permissions_via_file`이 맡는다(`:944`).
+외부 도구가 결정을 남길 때는 `record_permission_via_file`을 쓴다(`crates/base/src/safety.rs:919`). 만료 정리는 `expire_stale_permissions_via_file`이 맡는다(`:944`).
 
 **2. 라이브러리 호출**
 
-`SafetySystem::record_decision`은 프로세스 안에서 결정을 기록하고 대기 중인 호출자를 깨운다(`crates/base/src/safety.rs:597`).
+`SafetySystem::record_decision`은 프로세스 안에서 결정을 기록하고 대기 중인 호출자를 깨운다(`crates/base/src/safety.rs:609`).
 
-이 빌드에는 `horon-tui`를 포함해 어디에도 검토 패널이 없고, `horon safety review` 계열 CLI도 없다. 더 좁은 표면 둘은 있다. `horon-tui`는 붙어 있는 세션이 기다리는 요청들에 하나씩 1번 경로로 답하고, `horon-agent approvals resolve --request-id <id> --tool-call-id <id> --verdict retry|skip`은 멈춘 무인 실행의 호출별 판정을 2번 경로로 기록한다(`src/cli/dispatch.rs`).
+이 빌드에는 `horon-tui`를 포함해 어디에도 검토 패널이 없고, `horon safety review` 계열 CLI도 없다. 더 좁은 표면 둘은 있다. `horon-tui`는 붙어 있는 세션이 기다리는 요청들에 하나씩 1번 경로로 답하고, `horon-agent approvals resolve --request-id <id> [--tool-call-id <id>] --verdict retry|skip`은 멈춘 무인 실행의 호출별 판정을 2번 경로로 기록한다(`src/cli/dispatch.rs`). 승인 모드가 붙잡은 호출이면 기록이 그 호출의 이름과 게이트의 판정 키를 담는다(`crates/app-core/src/tool/approval_record.rs`). 물어본 프로세스는 이미 끝났을 수 있으므로, 세션이 같은 호출을 다시 요청할 때 게이트가 그 키로 답을 찾는다. `retry`는 한 번 풀어 주고, `skip`은 계속 거절하며, 답 없이 정리 작업으로 만료된 요청도 판정을 받는다. 저절로 이어지는 것은 없고, `horon --resume <id> run`으로 세션을 이어 간다.
 
 #### 결정 이력
 
@@ -325,7 +325,7 @@ Next cycle: ~35 minutes
 }
 ```
 
-이력이 깨져 읽히지 않으면 승인은 거부로 닫힌다. 감사할 수 없는 상태에서 승인을 통과시키지 않기 위해서다(`crates/base/src/safety.rs:340-360`, `:504`).
+이력이 깨져 읽히지 않으면 승인은 거부로 닫힌다. 감사할 수 없는 상태에서 승인을 통과시키지 않기 위해서다(`crates/base/src/safety.rs:352-372`, `:504`).
 
 ---
 
@@ -450,10 +450,10 @@ pub enum Urgency {
 이 절은 설계 당시의 계획이다. 지금 트리에 있는 것과 없는 것을 나눠 적는다.
 
 #### 1단계: 기반
-- [x] 동작 분류기(자동 허용 목록과 권한 필요 두 단계, `crates/base/src/safety.rs:306-374`)
-- [x] 검토 대기열(영속 저장, `crates/base/src/safety.rs:698-708`)
+- [x] 동작 분류기(자동 허용 목록과 권한 필요 두 단계, `crates/base/src/safety.rs:318-386`)
+- [x] 검토 대기열(영속 저장, `crates/base/src/safety.rs:710-720`)
 - [x] 에이전트용 `request_permission` 도구(`crates/app-core/src/tool/ambient.rs:548-702`)
-- [x] 기록 로거와 세션 요약(`crates/base/src/safety.rs:627-690`)
+- [x] 기록 로거와 세션 요약(`crates/base/src/safety.rs:639-702`)
 
 #### 2단계: 알림 채널
 - [x] 데스크톱 알림(`crates/app-core/src/notifications.rs:1-7`)
@@ -473,7 +473,7 @@ pub enum Urgency {
 - [ ] 프로젝트별 재정의
 
 #### 5단계: 지능
-- [x] 결정 이력 추적(`crates/base/src/safety.rs:702-704`)
+- [x] 결정 이력 추적(`crates/base/src/safety.rs:714-716`)
 - [ ] 패턴 감지(승격 자동 제안)
 - [ ] 맥락에서 긴급도 추론
 
@@ -488,6 +488,10 @@ pub enum Urgency {
 > 두 값이 모두 꺼져 있어 지금과 똑같이 동작한다.
 
 이 문서는 앰비언트 모드 위에서 도는 두 가지, 승인 대기와 자동 전환만 다룬다.
+
+> **이 버전에서는 자동 전환이 시작되지 않는다.** 전환 흐름 1단계의 타입 있는 거절을 내보내는 프로바이더
+> 클라이언트가 없으므로 `autonomous_failover = true`는 아직 아무것도 바꾸지 않는다. `horon provider failover`도
+> 그렇게 보고한다.
 
 ### 승인 흐름
 

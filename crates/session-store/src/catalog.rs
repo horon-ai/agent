@@ -90,6 +90,29 @@ fn entry_local(error: &StoreError) -> bool {
     error.code == StoreErrorCode::UnsafePath
 }
 
+/// Whether one session's originals could not be summarized: a damaged record, a
+/// missing blob, or an event this build does not know. The caller names that
+/// session and keeps the others. A busy, migrating or undurable store is not
+/// confined to the session that met it.
+fn damaged_session(error: &StoreError) -> bool {
+    !matches!(
+        error.code,
+        StoreErrorCode::Busy
+            | StoreErrorCode::DurabilityUnsupported
+            | StoreErrorCode::MigrationRequired
+            | StoreErrorCode::MigrationIncomplete
+            | StoreErrorCode::SourceConflict
+            | StoreErrorCode::Internal
+    )
+}
+
+fn skipped_session(paths: &SessionPaths, id: &SessionId, error: StoreError) -> SkippedEntry {
+    SkippedEntry {
+        path: paths.root().join(id.as_str()),
+        reason: format!("session {} cannot be read: {}", id.as_str(), error.message),
+    }
+}
+
 fn sessions(paths: &SessionPaths) -> Result<Scan, StoreError> {
     let mut ids = Vec::new();
     let mut skipped = Vec::new();
@@ -298,12 +321,10 @@ fn rewrite_rows(
 
 /// One session's listing row, so a caller can isolate an unreadable original.
 ///
-/// [`list`] skips a directory the private-path check refuses and fails as a whole
-/// only when a listed session cannot be summarized, which is the right contract
-/// for a caller that must report damage. A caller that has to resolve one session
-/// on its own goes through here.
+/// [`list`] leaves out a session it cannot summarize. A caller that has to
+/// resolve one session on its own, or report its damage, goes through here.
 /// # Errors
-/// Propagates the same errors as [`list`] for this one session.
+/// Returns this session's original damage, and the errors of [`list`].
 pub fn row(paths: &SessionPaths, id: &SessionId, probe: ReadProbe) -> Result<Summary, StoreError> {
     crate::legacy_completion::check(paths, &probe)?;
     let cache = SessionCache::new(paths.clone(), probe.clone());
@@ -312,16 +333,17 @@ pub fn row(paths: &SessionPaths, id: &SessionId, probe: ReadProbe) -> Result<Sum
 
 /// Lists bounded summary metadata and reports the entries it refused.
 ///
-/// One directory the private-path check refuses must not hide every other
-/// session: the entry is skipped, its reason names the path and mode, and the
-/// rest of the listing is returned as usual. [`list`] drops that report; a caller
-/// with a log calls this and logs [`SkippedEntry::warning`].
+/// One directory the private-path check refuses, or one session whose originals
+/// are damaged, must not hide every other session: the entry is skipped, its
+/// reason says what is wrong, and the rest of the listing is returned as usual.
+/// [`list`] drops that report; a caller with a log calls this and logs
+/// [`SkippedEntry::warning`].
 ///
 /// Every row describes its session as it was at some moment during the call. A
 /// session whose stored row is due is read from its originals, also while another
 /// writer owns it, and one that has no complete record yet is not listed.
 /// # Errors
-/// Returns original damage, and Busy when the catalog stays locked for seconds.
+/// Returns an unreadable store, and Busy when the catalog stays locked for seconds.
 pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<SessionListing, StoreError> {
     listing(paths, probe, false)
 }
@@ -333,8 +355,32 @@ pub fn list_with_skipped(paths: &SessionPaths, probe: ReadProbe) -> Result<Sessi
 /// kept for the load that follows ([`crate::resume_once`]).
 /// # Errors
 /// Returns the same errors as [`list_with_skipped`].
-pub fn list_to_resume(paths: &SessionPaths, probe: ReadProbe) -> Result<Vec<Summary>, StoreError> {
-    Ok(listing(paths, probe, true)?.rows)
+pub fn list_to_resume(paths: &SessionPaths, probe: ReadProbe) -> Result<SessionListing, StoreError> {
+    listing(paths, probe, true)
+}
+
+/// Lists session by session, for when the shared index stays locked.
+///
+/// A session another writer owns is left out; one whose originals are damaged is
+/// reported as skipped.
+/// # Errors
+/// Returns an unreadable store.
+pub fn list_unindexed(paths: &SessionPaths, probe: ReadProbe) -> Result<SessionListing, StoreError> {
+    let mut listing = SessionListing::default();
+    for source in crate::reader::sources(paths)? {
+        if source.layout != crate::reader::SourceLayout::Canonical {
+            continue;
+        }
+        match row(paths, &source.session_id, probe.clone()) {
+            Ok(row) => listing.rows.push(row),
+            Err(error) if error.code == StoreErrorCode::Busy => {}
+            Err(error) if damaged_session(&error) => {
+                listing.skipped.push(skipped_session(paths, &source.session_id, error));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(listing)
 }
 
 fn listing(paths: &SessionPaths, probe: ReadProbe, to_resume: bool) -> Result<SessionListing, StoreError> {
@@ -350,6 +396,7 @@ fn listing(paths: &SessionPaths, probe: ReadProbe, to_resume: bool) -> Result<Se
     let mut snapshot = snapshot.unwrap_or_default();
     let cache = SessionCache::new(paths.clone(), probe.clone());
     let scan = sessions(paths).map_err(|error| catalog_error("scan session directories", error))?;
+    let mut skipped = scan.skipped;
     let ids = scan.ids;
     let mut live: std::collections::HashSet<SessionId> = ids.iter().cloned().collect();
     snapshot.retain(|id, _| live.contains(id));
@@ -398,6 +445,11 @@ fn listing(paths: &SessionPaths, probe: ReadProbe, to_resume: bool) -> Result<Se
                     live.remove(id);
                     snapshot.remove(id);
                 }
+                Err(error) if damaged_session(&error) => {
+                    live.remove(id);
+                    snapshot.remove(id);
+                    skipped.push(skipped_session(paths, id, error));
+                }
                 Err(error) => return Err(catalog_error("read session metadata", error)),
             }
         }
@@ -434,16 +486,16 @@ fn listing(paths: &SessionPaths, probe: ReadProbe, to_resume: bool) -> Result<Se
         .map_err(|error| catalog_error("publish the derived session catalog", error))?;
     }
     drop(_lock);
-    let mut result: Vec<_> = snapshot
-        .into_values()
-        .map(|entry| entry.materialize(paths, &probe))
-        .collect::<Result<_, _>>()
-        .map_err(|error| catalog_error("read catalog entries", error))?;
+    let mut result = Vec::with_capacity(snapshot.len());
+    for (id, entry) in snapshot {
+        match entry.materialize(paths, &probe) {
+            Ok(row) => result.push(row),
+            Err(error) if damaged_session(&error) => skipped.push(skipped_session(paths, &id, error)),
+            Err(error) => return Err(catalog_error("read catalog entries", error)),
+        }
+    }
     result.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.session_id.cmp(&b.session_id)));
-    Ok(SessionListing {
-        rows: result,
-        skipped: scan.skipped,
-    })
+    Ok(SessionListing { rows: result, skipped })
 }
 
 fn catalog_error(operation: &str, mut error: StoreError) -> StoreError {

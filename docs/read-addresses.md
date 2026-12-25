@@ -1,6 +1,6 @@
 # What `read` can open
 
-Besides ordinary files, `read` resolves these addresses. Line selectors (`:40-80`, `:raw`) and `start_line`/`end_line`/`offset`/`limit` work on all of them as on a file.
+Besides ordinary files, `read` resolves these addresses. Line selectors (`:40-80`, `:raw`) and `start_line`/`end_line`/`offset`/`limit` work as on a file wherever the table does not say otherwise.
 
 | Address | Returns | Notes |
 | --- | --- | --- |
@@ -20,8 +20,8 @@ Besides ordinary files, `read` resolves these addresses. Line selectors (`:40-80
 | `pr://<number>/diff`, `pr://<number>/diff/<path>` | Its changes, all or those of one file or folder | |
 | `issue://<number>` | An issue with its comments | Same forms as `pr://` |
 | `pr://`, `issue://` | The 30 newest open ones | `pr://<owner>/<repository>` for another repository |
-| `<file>.zip`, `.tar`, `.tar.gz`, `.tgz` | Member list; `archive.zip:dir/file.txt` reads one member | Members over 8 MiB, absolute paths and `..` are refused |
-| `<file>.db`, `.sqlite`, `.sqlite3`, `.db3` | Tables with row counts; `app.db:users` shows the schema and rows, `?limit=&offset=` pages them | Opened read-only |
+| `<file>.zip`, `.tar`, `.tar.gz`, `.tgz` | Member list; `archive.zip:dir/file.txt` reads one member | The member list always comes whole. Members over 8 MiB are refused, with a selector too: extract those with `bash`. Absolute paths and `..` are refused |
+| `<file>.db`, `.sqlite`, `.sqlite3`, `.db3` | Tables with row counts; `app.db:users` shows the schema and 50 rows | Opened read-only. Pick rows with `?limit=&offset=`, with a selector (`app.db:users:5-6`, `app.db:users:-20`) or with `limit`/`offset`; `:raw` and several ranges are refused. The table list always comes whole |
 | `<file>.pdf` | Extracted text, up to 64 KiB per call | |
 | `<file>.ipynb` | Its cells as text, then their outputs in short form | `:raw` returns the JSON ([editing.md](editing.md#jupyter-notebooks)) |
 | PNG, JPEG, GIF, WebP | Sent to the model as an image when it accepts images | PNG and JPEG are decoded first: a corrupt image is refused with `the image data is corrupt` instead of breaking the conversation |

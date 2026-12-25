@@ -150,7 +150,7 @@ pub(super) fn answer(result: Result<(), Error>, id: &str, tracked: bool) -> Inco
         Err(error) => Incoming::SteerFailed {
             id: id.to_string(),
             lost: super::lost_connection(&error),
-            message: format!("{REFUSAL}: {error}"),
+            message: format!("{REFUSAL}: {}", super::messages::reason(&error)),
         },
     }
 }
@@ -186,7 +186,7 @@ pub(super) fn withdrawn(
         Err(error) => Incoming::WithdrawFailed {
             ids,
             purpose,
-            message: format!("{WITHDRAW_REFUSAL}: {error}"),
+            message: format!("{WITHDRAW_REFUSAL}: {}", super::messages::reason(&error)),
         },
     }
 }

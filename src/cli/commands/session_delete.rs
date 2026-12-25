@@ -31,6 +31,7 @@ pub(crate) async fn run_session_delete_command(session_ref: &str, yes: bool, jso
         confirm_interactively(&session_id)?;
     }
 
+    let stored = session::session_exists(&session_id);
     let deleted_via = if crate::cli::dispatch::server_is_running().await {
         delete_through_daemon(&session_id).await?;
         "daemon"
@@ -42,14 +43,18 @@ pub(crate) async fn run_session_delete_command(session_ref: &str, yes: bool, jso
 
     let output = SessionDeleteOutput {
         session_id,
-        status: "deleted",
+        status: if stored { "deleted" } else { "not_found" },
         deleted_via,
     };
 
     if json {
         println!("{}", serde_json::to_string_pretty(&output)?);
-    } else {
+    } else if stored {
         println!("deleted session {} ({deleted_via})", output.session_id);
+    } else {
+        // Still a success: a second delete, or a session that never stored a
+        // message, has nothing left to remove.
+        println!("no stored session {}; nothing to delete", output.session_id);
     }
     Ok(())
 }

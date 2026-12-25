@@ -838,13 +838,7 @@ async fn run_swarm_plan_in_background(ctx: &ToolContext, params: CommunicateInpu
         .await?;
     claim.record_task(&info.task_id);
 
-    let delivery_note = if wake {
-        "You'll be woken with the result when the plan reaches a terminal state."
-    } else if notify {
-        "A notification will appear when the plan reaches a terminal state."
-    } else {
-        "Notifications disabled. Use the `wait` tool to check status."
-    };
+    let delivery_note = super::wake_note::completion(notify, wake);
     let output = format!(
         "🐝 Swarm plan running in background.\n\n\
          Task ID: {}\n\
@@ -3083,12 +3077,13 @@ impl Tool for CommunicateTool {
                 }
                 let timeout_minutes = params.timeout_minutes.unwrap_or(60);
                 let timeout_secs = timeout_minutes * 60;
-                // Public member waits are always asynchronous. The blocking
-                // CommAwaitMembers protocol remains available internally for the
-                // run_plan coordination loop, but agents must not park an entire
-                // turn waiting on a worker or a long-lived socket.
+                // Public member waits are asynchronous where the daemon can
+                // deliver the result: agents must not park an entire turn
+                // waiting on a worker or a long-lived socket. A one-shot run
+                // ends with its turn and would never see that delivery, so its
+                // wait blocks, as the run_plan coordination loop's does.
                 let blocking_was_requested = params.background == Some(false);
-                let background = true;
+                let background = super::wake_note::delivered();
                 let notify = params.notify.unwrap_or(true);
                 let wake = params.wake.unwrap_or(true);
 

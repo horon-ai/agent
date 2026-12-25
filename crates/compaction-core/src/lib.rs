@@ -7,9 +7,11 @@ pub mod handoff_frame;
 mod payload_error;
 mod priced;
 pub mod pruning;
+mod recent_tail;
 use payload_error::contains_independent_status_code;
 pub use payload_error::is_request_payload_too_large_error;
 use priced::text_token_count;
+pub use recent_tail::{recent_cutoff_for_token_budget, tail_budget_tokens};
 
 /// Default token budget (200k tokens - matches Claude's actual context limit)
 pub const DEFAULT_TOKEN_BUDGET: usize = 200_000;
@@ -73,7 +75,8 @@ pub const CHARS_PER_TOKEN_UPPER_BOUND: usize = 4;
 /// We charge a flat, slightly conservative per-image token budget instead.
 pub const IMAGE_TOKEN_COST: usize = 1_600;
 
-/// Fixed token overhead for system prompt + tool definitions.
+/// Token overhead for system prompt + tool definitions, assumed until a request
+/// was measured.
 /// These are not counted in message content but do count toward the context limit.
 /// Estimated conservatively: ~8k tokens for system prompt + ~10k for 50+ tools.
 pub const SYSTEM_OVERHEAD_TOKENS: usize = 18_000;
@@ -188,24 +191,15 @@ pub fn resolve_threshold_tokens(window: usize, reserve: usize, settings: Context
     prompt_budget_tokens(window, reserve).min(DEFAULT_THRESHOLD_CEILING_TOKENS)
 }
 
-/// Token allowance for the verbatim recent tail after compaction.
-///
-/// The band is 80% of the trigger; the tail gets what the band leaves above
-/// the reserve floor, or half the band when the floor alone fills it.
+/// Token allowance for the verbatim recent tail after compaction: the configured
+/// size, at most [`tail_budget_tokens`].
 pub fn recent_tokens_for_window(
     window: usize,
     threshold_tokens: usize,
     configured_reserve: Option<usize>,
     configured_recent: usize,
 ) -> usize {
-    let band = (threshold_tokens as f64 * COMPACTION_RECOVERY_BAND) as usize;
-    let reserve_floor = reserve_floor_tokens(configured_reserve, window);
-    let tail_budget = if band > reserve_floor {
-        band - reserve_floor
-    } else {
-        band / 2
-    };
-    configured_recent.min(tail_budget.max(1))
+    configured_recent.min(tail_budget_tokens(window, threshold_tokens, configured_reserve))
 }
 
 /// Output budget for one summary: `min(0.8 * reserve, 16,384)` by default.
@@ -297,35 +291,6 @@ pub fn observed_context_tokens(
         current_estimate.saturating_sub(usize::try_from(anchor).unwrap_or(usize::MAX))
     });
     observed.saturating_add(tail)
-}
-
-/// Index of the first message kept verbatim when the recent tail is limited to
-/// `recent_tokens` tokens.
-///
-/// Messages are measured in tokens ([`message_token_count`]), so a Korean
-/// message is no longer priced by its UTF-8 byte length. At least
-/// `min_turns` messages are always kept, and the newest user message is always
-/// inside the kept tail so the current request is never summarized away. Tool
-/// call/result pairing is enforced by the caller with [`safe_compaction_cutoff`].
-pub fn recent_cutoff_for_token_budget(messages: &[Message], recent_tokens: usize, min_turns: usize) -> usize {
-    let mut retained = 0usize;
-    let mut cutoff = None;
-    let floor = messages.len().saturating_sub(min_turns);
-    for (index, message) in messages.iter().enumerate().rev() {
-        retained = retained.saturating_add(message_token_count(message));
-        if message_has_tool_result(message) {
-            continue;
-        }
-        if retained > recent_tokens && cutoff.is_some_and(|start| start <= floor) {
-            break;
-        }
-        cutoff = Some(index);
-    }
-    let cutoff = cutoff.unwrap_or(0);
-    messages
-        .iter()
-        .rposition(is_user_intent)
-        .map_or(cutoff, |index| cutoff.min(index))
 }
 
 pub fn is_user_intent(message: &Message) -> bool {

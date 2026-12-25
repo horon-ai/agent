@@ -721,10 +721,11 @@ impl OpenAiCompatibleProvider {
         send_with_initial_response_timeout(request, INITIAL_RESPONSE_TIMEOUT)
             .await
             .map_err(|error| {
+                // The whole chain: the outer error only says a request failed.
                 anyhow::anyhow!(self.sanitize(transport_error_message_labeled(
                     self.wire.label(),
                     endpoint,
-                    &error.to_string()
+                    &format!("{error:#}")
                 )))
             })
     }

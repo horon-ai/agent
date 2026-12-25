@@ -5,7 +5,10 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
 
-/// Serve OpenAI-compatible streamed replies: a request with no tool result asks for a `write` call, one with a result answers in text.
+/// The user's message, which the mock counts to tell a new turn from the round after a tool result.
+const PROMPT: &str = "approval-probe: write it";
+
+/// Serve OpenAI-compatible streamed replies: a new prompt asks for a `write` call, the round after its result answers in text.
 fn mock() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
@@ -40,8 +43,8 @@ fn mock() -> String {
                 request.extend_from_slice(&chunk[..read]);
             }
             let body = String::from_utf8_lossy(&request[header_end..]).into_owned();
-            // A run starts with the user's message; every later request follows a tool result.
-            let after_tool = body.contains("\"role\":\"tool\"");
+            // Every answered prompt left one tool result in the transcript.
+            let after_tool = body.matches("\"role\":\"tool\"").count() >= body.matches(PROMPT).count();
             let frame = |delta: &str, finish: &str| {
                 format!(
                     "data: {{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"qa-model\",\"choices\":[{{\"index\":0,\"delta\":{delta},\"finish_reason\":{finish}}}]}}\n\n"
@@ -71,11 +74,7 @@ fn mock() -> String {
     url
 }
 
-fn run(home: &Path, url: &str, extra: &[&str]) -> std::process::Output {
-    let config = format!(
-        "[compaction]\nbackground = false\n\n[provider]\ndefault_provider = \"qa\"\ndefault_model = \"qa-model\"\n\n[providers.qa]\ntype = \"openai-compatible\"\nbase_url = \"{url}\"\nauth = \"none\"\ndefault_model = \"qa-model\"\nmodels = [{{ id = \"qa-model\" }}]\n"
-    );
-    std::fs::write(home.join("config.toml"), config).unwrap();
+fn agent(home: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_horon-agent"))
         .current_dir(home)
         .env_clear()
@@ -89,10 +88,17 @@ fn run(home: &Path, url: &str, extra: &[&str]) -> std::process::Output {
         .env("HORON_AGENT_RUN_MCP", "0")
         .env("NO_COLOR", "1")
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .args(["run", "write the file", "--no-update"])
-        .args(extra)
+        .args(args)
         .output()
         .expect("run horon-agent")
+}
+
+fn run(home: &Path, url: &str, extra: &[&str]) -> std::process::Output {
+    let config = format!(
+        "[compaction]\nbackground = false\n\n[provider]\ndefault_provider = \"qa\"\ndefault_model = \"qa-model\"\n\n[providers.qa]\ntype = \"openai-compatible\"\nbase_url = \"{url}\"\nauth = \"none\"\ndefault_model = \"qa-model\"\nmodels = [{{ id = \"qa-model\" }}]\n"
+    );
+    std::fs::write(home.join("config.toml"), config).unwrap();
+    agent(home, &[&["run", PROMPT, "--no-update"][..], extra].concat())
 }
 
 #[test]
@@ -115,4 +121,48 @@ fn approval_write_blocks_an_ordinary_write_for_that_run_only() {
         "written",
         "a later run keeps the configured mode"
     );
+}
+
+/// An answer given after the run exited reaches the call when the session asks
+/// for it again, and releases it once.
+#[test]
+fn an_approval_given_after_the_run_ended_releases_the_call_once() {
+    let home = tempfile::tempdir().unwrap();
+    let probe = home.path().join("approval-probe.txt");
+    let url = mock();
+
+    let held = run(home.path(), &url, &["--approval", "write", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&held.stdout).unwrap();
+    let session = report["session_id"].as_str().unwrap().to_owned();
+    let requests = report["approval_requests"].as_object().unwrap();
+    let request = requests.keys().next().unwrap().to_owned();
+    assert!(!probe.exists());
+
+    let resolve = ["approvals", "resolve", "--verdict", "retry", "--request-id", &request];
+    let bogus = agent(home.path(), &[&resolve[..], &["--tool-call-id", "bogus"]].concat());
+    assert!(!bogus.status.success(), "a call the request does not hold is refused");
+    let answered = agent(home.path(), &resolve);
+    assert!(
+        answered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&answered.stderr)
+    );
+
+    let again = [
+        "--resume",
+        &session,
+        "run",
+        PROMPT,
+        "--no-update",
+        "--approval",
+        "write",
+    ];
+    let resumed = agent(home.path(), &again);
+    assert!(resumed.status.success(), "{}", String::from_utf8_lossy(&resumed.stderr));
+    assert_eq!(std::fs::read_to_string(&probe).unwrap(), "written");
+
+    std::fs::remove_file(&probe).unwrap();
+    let asked = agent(home.path(), &again);
+    assert!(asked.status.success(), "{}", String::from_utf8_lossy(&asked.stderr));
+    assert!(!probe.exists(), "one approval releases one call");
 }

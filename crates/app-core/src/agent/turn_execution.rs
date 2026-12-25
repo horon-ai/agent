@@ -1396,7 +1396,11 @@ impl Agent {
         // write: the restore commit owns this session's next write.
         self.close_session_binding();
         self.fire_session_lifecycle_hook("session_end", "close");
-        // Restore provider_session_id for Claude CLI session resume
+        // An import made before this check carries the other agent's session id,
+        // which no provider here can resume. Its text is sent in full instead.
+        if session.is_imported_transcript() {
+            session.provider_session_id = None;
+        }
         self.provider_session_id = session.provider_session_id.clone();
         let replaced_session_id = self.session.id.clone();
         self.install_restored_session(session);

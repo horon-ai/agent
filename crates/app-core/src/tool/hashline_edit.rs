@@ -604,10 +604,13 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
     let (ops, new_content): (Vec<ResolvedOp<'_>>, Cow<'_, str>) = if params.ops.is_empty() {
         (Vec::new(), Cow::Borrowed(content.as_str()))
     } else {
-        let lines: Vec<&str> = content.lines().collect();
-        let resolved = resolve_ops(&params.ops, &content, &lines, &params.file_path)?;
-        let raw_parts: Vec<&str> = content.split('\n').collect();
-        let rendered = render(&raw_parts, &resolved, content.len());
+        // The anchors name the text `read` printed, which has no byte order mark.
+        let (mark, text) = super::file_write::split_byte_order_mark(&content);
+        let lines: Vec<&str> = text.lines().collect();
+        let resolved = resolve_ops(&params.ops, text, &lines, &params.file_path)?;
+        let raw_parts: Vec<&str> = text.split('\n').collect();
+        let mut rendered = render(&raw_parts, &resolved, content.len());
+        rendered.insert_str(0, mark);
         (resolved, Cow::Owned(rendered))
     };
     let new_text = new_content.as_ref();

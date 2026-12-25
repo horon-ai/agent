@@ -257,3 +257,24 @@ async fn failed_resume_commit_is_retried_by_the_next_entry() {
     );
     assert!(!crate::agent::resume_commit_owed(session_id));
 }
+
+/// Sessions imported by an earlier build store the other agent's session id and
+/// model. Neither exists here, and a request that names them is refused.
+#[tokio::test]
+async fn an_imported_transcript_resumes_on_this_provider() {
+    let _lock = crate::storage::lock_test_env();
+    let _env = ResumeTestEnv::new();
+    let session_id = "imported_cc_resume_fixture";
+    write_resume_fixture(session_id);
+    let mut stored = Session::load(session_id).expect("load the fixture");
+    stored.provider_session_id = Some("resume_fixture".to_string());
+    stored.provider_key = Some("claude-code".to_string());
+    stored.model = Some("other-agent-model".to_string());
+    stored.save().expect("store the foreign ids");
+    drop(stored);
+
+    let mut agent = resume_test_agent();
+    agent.restore_session(session_id).expect("resume the import");
+    assert_eq!(agent.provider_session_id, None);
+    assert_eq!(agent.session.model.as_deref(), Some("resume-test-model"));
+}

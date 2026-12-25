@@ -82,7 +82,7 @@ pub(crate) fn run_provider_add_command(options: ProviderAddOptions) -> Result<()
             println!("  key:    environment variable {}", api_key_env);
         }
         if report.default_set {
-            println!("  default: yes");
+            println!("  default: yes ([provider] default_provider)");
         }
         println!();
         println!("Run:       {}", report.run_command);
@@ -145,11 +145,6 @@ pub(crate) fn configure_provider_profile(options: ProviderAddOptions) -> Result<
         );
     }
 
-    if let (Some(key), Some(env_key), Some(file_name)) =
-        (api_key.as_deref(), api_key_env.as_deref(), env_file.as_deref())
-    {
-        save_named_api_key(file_name, env_key, key)?;
-    }
     let api_key_stored = api_key.is_some() && env_file.is_some();
 
     let profile = NamedProviderConfig {
@@ -193,10 +188,11 @@ pub(crate) fn configure_provider_profile(options: ProviderAddOptions) -> Result<
         model_roles: Default::default(),
     };
 
-    let config_path = Config::path().ok_or_else(|| anyhow::anyhow!("No config path"))?;
-    let content = std::fs::read_to_string(&config_path).unwrap_or_default();
+    let managed = crate::config::Managed::current();
+    let config_file = Config::open_file()?;
+    let content = config_file.text().to_owned();
     let existing = parse_config_or_default(&content)
-        .with_context(|| format!("failed to parse existing config at {}", config_path.display()))?;
+        .with_context(|| format!("failed to parse existing config at {}", config_file.path().display()))?;
     if existing.providers.contains_key(&name) && !options.overwrite {
         anyhow::bail!(
             "Provider profile '{}' already exists. Re-run with --overwrite to replace it.",
@@ -204,12 +200,21 @@ pub(crate) fn configure_provider_profile(options: ProviderAddOptions) -> Result<
         );
     }
 
+    // Without a default, `horon` and `horon run` have no provider to start with,
+    // so the first profile becomes it unless the administrator fixed another.
+    let has_default = existing
+        .provider
+        .default_provider
+        .as_deref()
+        .is_some_and(|default| !default.trim().is_empty());
+    let set_default = options.set_default || (!has_default && managed.provider(&name).is_ok());
+
     let mut updated = if options.overwrite {
         remove_named_provider_sections(&content, &name)
     } else {
         content
     };
-    if options.set_default {
+    if set_default {
         updated = upsert_provider_defaults(updated, &name, &model);
     }
     updated = append_profile_section(updated, &name, &profile);
@@ -217,10 +222,12 @@ pub(crate) fn configure_provider_profile(options: ProviderAddOptions) -> Result<
     toml::from_str::<Config>(&updated)
         .with_context(|| format!("generated provider config for '{}' was not valid TOML", name))?;
 
-    if let Some(parent) = config_path.parent() {
-        std::fs::create_dir_all(parent)?;
+    if let (Some(key), Some(env_key), Some(file_name)) =
+        (api_key.as_deref(), api_key_env.as_deref(), env_file.as_deref())
+    {
+        save_named_api_key(file_name, env_key, key)?;
     }
-    std::fs::write(&config_path, updated)?;
+    config_file.replace(&updated)?;
 
     let env_file_path = env_file
         .as_deref()
@@ -231,7 +238,7 @@ pub(crate) fn configure_provider_profile(options: ProviderAddOptions) -> Result<
     Ok(ProviderSetupReport {
         status: "ok",
         profile: name.clone(),
-        config_path: path_to_string(config_path),
+        config_path: path_to_string(config_file.path().to_path_buf()),
         provider_type: provider_type_label(&profile.provider_type),
         api_base,
         model: model.clone(),
@@ -240,13 +247,25 @@ pub(crate) fn configure_provider_profile(options: ProviderAddOptions) -> Result<
         env_file_path,
         api_key_stored,
         auth: auth_label(&profile.resolved_auth()).to_string(),
-        default_set: options.set_default,
-        run_command: format!(
-            "horon-agent --provider-profile {} --model {} run 'hello'",
-            shell_quote(&name),
-            shell_quote(&model)
+        default_set: set_default,
+        run_command: run_command(
+            std::env::var(crate::cli::launch_profile::PROFILE_ENV).ok().as_deref(),
+            &name,
+            &model,
         ),
     })
+}
+
+/// The command that tries the new profile, in the isolated profile it was added to.
+fn run_command(isolated_profile: Option<&str>, name: &str, model: &str) -> String {
+    let isolated = isolated_profile.map_or_else(String::new, |profile| {
+        format!("--isolated-profile {} ", shell_quote(profile))
+    });
+    format!(
+        "horon-agent {isolated}--provider-profile {} --model {} run 'hello'",
+        shell_quote(name),
+        shell_quote(model)
+    )
 }
 
 fn parse_config_or_default(content: &str) -> Result<Config> {
@@ -701,5 +720,30 @@ mod tests {
             .join("provider-my-api.env");
         let env_content = std::fs::read_to_string(env_file).expect("env file");
         assert!(env_content.contains("HORON_AGENT_PROVIDER_MY_API_API_KEY=secret-test-key"));
+    }
+
+    #[test]
+    fn the_first_profile_becomes_the_default_and_a_later_one_does_not() {
+        let _lock = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let _home = EnvVarGuard::set("HORON_HOME", temp.path());
+        let add = |name: &str| {
+            configure_provider_profile(ProviderAddOptions {
+                name: name.to_string(),
+                api_key: None,
+                no_api_key: true,
+                set_default: false,
+                ..base_options()
+            })
+            .expect("configure provider")
+        };
+
+        assert!(add("first-api").default_set);
+        assert!(!add("second-api").default_set);
+
+        let config = std::fs::read_to_string(temp.path().join("config.toml")).expect("read config");
+        let parsed: Config = toml::from_str(&config).expect("valid config");
+        assert_eq!(parsed.provider.default_provider.as_deref(), Some("first-api"));
+        assert!(parsed.providers.contains_key("second-api"));
     }
 }

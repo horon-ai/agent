@@ -15,7 +15,9 @@ horon acp            # handle ACP v1 over standard input and output
 
 Model calls go straight to the endpoint of the wire the active `[providers.<name>]` profile's `type` names (Chat Completions, OpenAI Responses, Anthropic Messages, or Gemini generateContent), so that profile has to be ready first. Configuration and API keys follow [MODEL.md](/reference/provider/model).
 
-`acp` connects to the agent daemon. When no daemon is running, `acp` starts one itself and asks for the tool profile in `[acp] tool_profile` (default `acp`). A daemon that is already running keeps its own settings. A `--tool-profile` you pass directly wins over both.
+`acp` connects to the agent daemon. When no daemon is running, `acp` starts one itself and asks for the tool profile in `[acp] tool_profile` (default `acp`). A daemon that is already running keeps its own settings. A `--tool-profile` you pass directly wins over both. `-p`, `-m` and `--provider-profile` choose the model of every session `session/new` creates, whether or not the daemon was already running; a model that the session cannot use fails that `session/new`.
+
+When the daemon goes away, a running prompt ends with an error. The next `session/prompt`, `session/set_config_option`, `session/load` or `session/resume` starts the daemon again and attaches the stored session, with the same permission mode, working directories and MCP servers.
 
 ### Editor setup
 

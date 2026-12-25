@@ -74,6 +74,7 @@ mod replication_graph;
 mod replication_import;
 pub mod resume_once;
 pub mod schema;
+pub mod selection;
 pub mod writer;
 
 pub use cache_coordination::with_cache_repair;

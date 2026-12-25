@@ -11,7 +11,7 @@
 | One task, then exit | `horon run "<message>"` | Exits `1` on a guardrail stop, `length`, or an empty turn. Up to 6 follow-up turns continue unfinished todos (`HORON_AGENT_RUN_AUTO_POKE=0` disables). Supports `--thinking`, `--service-tier`, `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--advisor <on\|off>`, `--config <FILE>`, `--persona <selector>`, `--system-prompt` / `--append-system-prompt` / `--system-template`, `--approve-plan`, `--print-thoughts`, `--no-pty`, `--max-cost <USD>`, `--warn-cost <USD>`, `--output-schema <SCHEMA\|@FILE>` |
 | Line prompt | `horon repl` | No full-screen client |
 | Daemon | `horon serve` | `--server-name <name>` gives it a stable identity |
-| Daemon control | `horon server start\|reload\|stop\|promote` | `reload` keeps live sessions; `stop` needs `--force` |
+| Daemon control | `horon server start\|reload\|stop\|promote` | `reload` keeps live sessions; `stop` needs `--force` and exits `1` without it or when the daemon keeps running |
 | Editor | `horon acp` | [editors.md](editors.md) |
 | Host program | `horon rpc` (or `--mode rpc`) | [rpc.md](rpc.md) |
 | SDK socket | `horon api-bridge` (alias `api`) | [harness-api.md](harness-api.md) |
@@ -35,13 +35,13 @@
 
 | Command | Purpose |
 | --- | --- |
-| `horon provider add <name> --type <type> --base-url <url> --model <id>` | Add a profile ([providers.md](providers.md)) |
+| `horon provider add <name> --type <type> --base-url <url> --model <id>` | Add a profile; the first one becomes the default, a later one with `--set-default` ([providers.md](providers.md)) |
 | `horon provider current [--json]` | Requested and resolved selection; `"ready": true` when usable |
 | `horon provider status [--json]` | Credential source per profile, without calling providers |
 | `horon provider diagnose [--check]` | Check profiles; `--check` queries model lists |
-| `horon provider failover` | Preview retry and failover order |
+| `horon provider failover` | Preview retries; this version never switches account or provider by itself |
 | `horon provider list` | Ids accepted by `-p` |
-| `horon model list [--refresh] [--profile <name>]` | Model ids accepted by `-m` |
+| `horon model list [--refresh] [--profile <name>]` | Model ids accepted by `-m`; `--search` exits `1` when nothing matches |
 | `horon usage` / `horon stats [--from] [--through]` | Provider limits / stored local token usage |
 | `horon tokens [TEXT\|--file PATH]` (alias `toks`) | Local token estimate |
 
@@ -54,7 +54,7 @@
 | `horon runtime-state show --session <id>` | Live inputs and which are undetermined |
 | `horon runtime-state resolve-input --session <id> --input <id> --action retry\|cancel` | Settle an undetermined input |
 | `horon runtime-state export-legacy --session <id> [--json]` | Export a session's durable runtime state in legacy JSON format |
-| `horon approvals resolve --request-id <id> --tool-call-id <id> --verdict retry\|skip` | Answer a run that stopped for a person |
+| `horon approvals resolve --request-id <id> [--tool-call-id <id>] --verdict retry\|skip` | Answer a run that stopped for a person ([sessions.md](sessions.md)) |
 | `horon approvals grants list [--json] \| revoke (<id>... \| --all --yes)` | List or revoke persisted path and folder approval grants |
 
 ## Configuration, tools and extensions
@@ -62,7 +62,7 @@
 | Command | Purpose |
 | --- | --- |
 | `horon persona list\|show [<selector>]\|use <id>\|new <selector>\|set <selector> <key> <value>\|delete <selector>\|reset\|validate <selector>` | Manage personas, the agent's name and voice ([persona.md](persona.md)); `--json` on `list` and `show` |
-| `horon config show\|check [--json] \| get <key> \| set <key> <value>` | Effective configuration / validate `config.toml` (exit `1` on bad TOML, unknown keys, unknown default provider) / read one effective key or persist a writable key such as `language` or `memory.backend` |
+| `horon config show\|check [--json] \| get <key> \| set <key> <value>` | Effective configuration / validate `config.toml` (exit `1` on bad TOML, unknown keys or access values, unknown default provider) / read one effective key or persist a writable key such as `language` or `memory.backend` |
 | `horon mcp list\|test\|login\|logout <server>` | MCP servers and remote OAuth ([mcp.md](mcp.md)) |
 | `horon skills ...` | List skills with provenance, install from an approved source ([skills.md](skills.md)) |
 | `horon package install\|list\|verify\|disable\|remove` | Extension and plugin packages ([packages.md](packages.md)) |
@@ -71,7 +71,7 @@
 | `horon diagnostics <files...>` | Language-server diagnostics |
 | `horon agents [list\|show\|create\|edit\|rename\|delete\|reset\|set]` | List and manage subagent roles, their model and effort ([swarm.md](swarm.md#managing-subagents)) |
 | `horon api-credentials issue\|rotate\|revoke\|list` | Tokens for `api-bridge --api-bind` |
-| `horon volume ...` | Back up, restore, delete this user's data ([hosting.md](hosting.md)) |
+| `horon volume ...` | Back up or restore the memory wiki, delete this user's data ([hosting.md](hosting.md)) |
 
 ## Maintenance
 

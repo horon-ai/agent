@@ -682,8 +682,8 @@ fn segment_entry_text(
         },
         SegmentId::Branch => match data.branch {
             Some(branch) => {
-                let mut text = String::with_capacity("⑂ ".len() + branch.len());
-                text.push_str("⑂ ");
+                let mut text = String::with_capacity(symbols.branch.len() + branch.len());
+                text.push_str(symbols.branch);
                 text.push_str(branch);
                 text
             }

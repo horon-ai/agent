@@ -38,6 +38,24 @@ async fn wait_returns_when_task_finishes() -> Result<()> {
     Ok(())
 }
 
+/// A task that could not write its files would run unseen, so it is refused.
+#[tokio::test]
+async fn a_task_is_refused_when_its_directory_is_not_usable() -> Result<()> {
+    let tmp = tempdir()?;
+    let taken = tmp.path().join("taken");
+    std::fs::write(&taken, "not a directory")?;
+    let manager = BackgroundTaskManager::with_output_dir(taken.clone());
+
+    let refused = manager
+        .spawn("bash", "session-no-dir", |_| async {
+            Ok(TaskResult::completed(Some(0)))
+        })
+        .await;
+    let error = refused.err().ok_or_else(|| anyhow!("the task must not start"))?;
+    assert!(error.to_string().contains("taken"), "{error}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn reconcile_marks_orphan_from_reloaded_process_failed() -> Result<()> {
     let tmp = tempdir()?;

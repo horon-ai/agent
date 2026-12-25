@@ -117,6 +117,7 @@ impl Agent {
     ) -> RequestSnapshot {
         let mut tools = self.tool_definitions().await;
         let mut split_prompt = self.build_request_system_prompt(&tools);
+        self.account_prompt_prefix(&split_prompt, &tools);
         self.provider
             .prewarm_with_context(&tools, &split_prompt.static_part, &self.provider_request_context())
             .await;
@@ -128,10 +129,10 @@ impl Agent {
             on_compaction(event);
             tools = self.tool_definitions().await;
             split_prompt = self.build_request_system_prompt(&tools);
+            self.account_prompt_prefix(&split_prompt, &tools);
         }
 
         let memory_pending = self.prepare_turn_memory_prompt(&messages).await;
-        self.log_prompt_prefix_accounting(&split_prompt, &tools);
         self.record_client_cache_request(&messages);
         self.session.release_provider_messages_cache();
 

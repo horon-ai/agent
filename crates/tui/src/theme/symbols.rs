@@ -84,6 +84,7 @@ impl SymbolPreset {
                 tokens_out: "↓",
                 tokens_total: "Σ",
                 tokens_cache: "⚡",
+                branch: "⑂ ",
             },
             Self::Nerd => Symbols {
                 bullet: "\u{f111}",
@@ -134,6 +135,7 @@ impl SymbolPreset {
                 tokens_out: "\u{2193}",
                 tokens_total: "\u{3a3}",
                 tokens_cache: "\u{f0e7}",
+                branch: "\u{2442} ",
             },
             Self::Ascii => Symbols {
                 bullet: "*",
@@ -181,6 +183,7 @@ impl SymbolPreset {
                 tokens_out: "out:",
                 tokens_total: "total ",
                 tokens_cache: "cache:",
+                branch: "git:",
             },
         }
     }
@@ -290,6 +293,8 @@ pub struct Symbols {
     pub tokens_total: &'static str,
     /// Before the tokens served from the provider's cache.
     pub tokens_cache: &'static str,
+    /// Before the git branch of the workspace.
+    pub branch: &'static str,
 }
 
 /// The pieces of a card's box, each one column wide.
@@ -404,6 +409,7 @@ mod tests {
             symbols.tokens_out,
             symbols.tokens_total,
             symbols.tokens_cache,
+            symbols.branch,
             border.top_left,
             border.top_right,
             border.bottom_left,

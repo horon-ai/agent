@@ -9,13 +9,15 @@
 //!
 //! Exactly one `prompt_result` and one `session_settled` end a prompt, whether
 //! the turn completed, was aborted, or failed.
+//!
+//! The daemon can go away under a live host (a reload, a crash). That fails the
+//! turn in flight, and the next command attaches the session again.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite};
 use tokio::sync::mpsc;
 
-use crate::cli::provider_init::ProviderChoice;
 use crate::protocol::{Request, ServerEvent};
 
 use super::command::{self, Command, Kind};
@@ -23,6 +25,11 @@ use super::frame::{self, Emitter};
 use super::link::{self, Daemon};
 use super::mapper::Turn;
 use super::state::SessionState;
+
+/// How long a finished response waits for the usage the daemon reports next.
+/// A provider that reports none must not delay `message_end` until the next
+/// event, which can be the end of a long tool call.
+const USAGE_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// What ended a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +56,7 @@ struct PendingPrompt {
 }
 
 pub(super) struct Adapter {
+    launch: link::Launch,
     pub(super) daemon: Daemon,
     pub(super) foreground: tokio::sync::mpsc::UnboundedReceiver<ServerEvent>,
     pub(super) out: Emitter<Box<dyn AsyncWrite + Unpin + Send>>,
@@ -69,6 +77,7 @@ pub(super) struct Adapter {
 enum Next {
     Event(Option<ServerEvent>),
     Inbound(Option<Inbound>),
+    UsageLate,
 }
 
 /// One line read from stdin, or the error that stopped the read.
@@ -82,31 +91,26 @@ pub(super) type Input = Box<dyn AsyncBufRead + Unpin + Send>;
 
 /// Run the adapter until stdin reaches EOF or the daemon connection ends.
 pub(super) struct Start<'a> {
-    pub(super) provider: &'a ProviderChoice,
-    pub(super) model: Option<&'a str>,
-    pub(super) provider_profile: Option<&'a str>,
-    pub(super) cwd: Option<&'a std::path::Path>,
+    pub(super) launch: link::Launch,
     pub(super) resume: Option<&'a str>,
     pub(super) plan_mode: bool,
-    pub(super) connector: Option<link::Connector>,
     pub(super) out: Box<dyn AsyncWrite + Unpin + Send>,
     pub(super) input: Input,
 }
 
 pub(super) async fn run(start: Start<'_>) -> Result<()> {
-    let (daemon, history, foreground) = link::connect(
-        start.provider,
-        start.model,
-        start.provider_profile,
-        start.cwd,
-        start.resume,
-        start.connector,
-    )
-    .await?;
-    let mut state = SessionState::from_history(&history, start.model);
+    // Read before the daemon owns the session's writer, which hides the row.
+    let session_name = match start.resume {
+        Some(session_id) => stored_title(session_id).await,
+        None => None,
+    };
+    let (daemon, history, foreground) = link::connect(&start.launch, start.resume, None).await?;
+    let mut state = SessionState::from_history(&history);
+    state.session_name = session_name;
     state.plan_mode = start.plan_mode;
     let commands = spawn_reader(start.input);
     let mut adapter = Adapter {
+        launch: start.launch,
         daemon,
         foreground,
         out: Emitter::new(start.out),
@@ -120,8 +124,25 @@ pub(super) async fn run(start: Start<'_>) -> Result<()> {
         message_seq: 0,
         commands,
     };
+    adapter.select_launch_model().await?;
     adapter.announce().await?;
     adapter.serve().await
+}
+
+/// The title of a stored session, if its catalog row can be read.
+async fn stored_title(session_id: &str) -> Option<String> {
+    let id = session_id.to_string();
+    let row = tokio::task::spawn_blocking(move || crate::cli::acp::catalog_info(&id))
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|row| row);
+    match row {
+        Ok(row) => row.and_then(|row| row.title),
+        Err(error) => {
+            crate::logging::warn(&format!("rpc: no stored title for {session_id}: {error:#}"));
+            None
+        }
+    }
 }
 
 /// Read stdin on its own task. A read cancelled mid-line loses the bytes it had
@@ -230,7 +251,64 @@ impl Adapter {
         self.dispatch(&command).await
     }
 
+    /// Give the session the model and profile this process was started with. A
+    /// daemon that was already running knows neither.
+    async fn select_launch_model(&mut self) -> Result<()> {
+        let spec = crate::cli::launch_overrides::session_model_spec(
+            &self.launch.provider,
+            self.launch.model.as_deref(),
+            self.launch.provider_profile.as_deref(),
+        )?;
+        if let Some(spec) = spec {
+            self.set_model(&spec)
+                .await
+                .with_context(|| format!("The session cannot use {spec}"))?;
+        }
+        Ok(())
+    }
+
+    /// Attach the session again when the daemon connection has ended.
+    async fn ensure_connected(&mut self) -> Result<()> {
+        // The connection's reader owns the only sender of this queue.
+        if !self.foreground.is_closed() {
+            return Ok(());
+        }
+        let (daemon, history, foreground) = link::connect(
+            &self.launch,
+            Some(&self.state.session_id),
+            self.a2ui_capabilities.as_ref(),
+        )
+        .await
+        .with_context(|| format!("{} and could not be reached again", link::DISCONNECTED))?;
+        // The daemon answers an id it does not know with a new session. That is
+        // right only for a session that never stored a message.
+        let is_new = history.session_id != self.state.session_id;
+        if is_new && self.state.message_count > 0 {
+            anyhow::bail!(
+                "{} and session {} could not be attached again",
+                link::DISCONNECTED,
+                self.state.session_id
+            );
+        }
+        let mut state = SessionState::from_history(&history);
+        state.session_name = self.state.session_name.take();
+        state.plan_mode = self.state.plan_mode;
+        self.state = state;
+        self.daemon = daemon;
+        self.foreground = foreground;
+        self.expecting_stale_interrupt_before_ack = false;
+        if is_new {
+            self.select_launch_model().await?;
+        }
+        Ok(())
+    }
+
     async fn dispatch(&mut self, command: &Command) -> Result<()> {
+        if let Err(error) = self.ensure_connected().await {
+            self.fail(command, &format!("{error:#}"), Some("daemon_unavailable"))
+                .await?;
+            return Err(error);
+        }
         match &command.kind {
             Kind::Prompt => {
                 let Some(text) = command.message() else {
@@ -303,8 +381,12 @@ impl Adapter {
                 }
             }
             Kind::SetTodos => {
-                let phases = command.raw.get("phases").cloned().unwrap_or_else(|| json!([]));
-                match self.set_todos(&phases) {
+                let Some(phases) = command.raw.get("phases").filter(|phases| phases.is_array()) else {
+                    return self
+                        .fail(command, "set_todos requires a phases array", Some("invalid_request"))
+                        .await;
+                };
+                match self.set_todos(phases) {
                     Ok(data) => self.ok(command, Some(data)).await,
                     Err(error) => self.fail(command, &error.to_string(), Some("todo_write_failed")).await,
                 }
@@ -391,26 +473,32 @@ impl Adapter {
             self.prompt_in_flight = true;
             let mut cancel_requested = false;
 
-            let terminal = match self.daemon.send(&request).await {
+            let (terminal, error) = match self.daemon.send(&request).await {
                 Ok(()) => self.drive_turn(&mut turn, request_id, &mut cancel_requested).await?,
                 Err(error) => {
                     crate::logging::warn(&format!("rpc: prompt write failed: {error}"));
                     self.pending_abort_prompt = None;
-                    Terminal::Failed
+                    (Terminal::Failed, Some(format!("{}: {error}", link::DISCONNECTED)))
                 }
             };
             self.prompt_in_flight = false;
             self.message_seq = turn.message_seq();
+            self.state.message_count += turn.messages().len();
             self.out.send_all(turn.finish()).await?;
             if self.a2ui_negotiated {
                 self.recorded_turn_messages.extend(turn.messages().iter().cloned());
             }
             self.out
-                .send(&frame::prompt_result(command_id.as_ref(), terminal.status(), true))
+                .send(&frame::prompt_result(
+                    command_id.as_ref(),
+                    terminal.status(),
+                    true,
+                    error.as_deref(),
+                ))
                 .await?;
             self.out.send(&frame::session_settled()).await?;
 
-            self.expecting_stale_interrupt_before_ack = cancel_requested && terminal != Terminal::Aborted;
+            self.expecting_stale_interrupt_before_ack = cancel_requested;
             if let Some(pending) = self.pending_abort_prompt.take() {
                 let request = Request::Message {
                     id: self.daemon.next_id(),
@@ -549,14 +637,26 @@ impl Adapter {
     }
 
     /// Forward events until the turn's terminal arrives, handling the commands a
-    /// host sends while a turn runs.
-    async fn drive_turn(&mut self, turn: &mut Turn, request_id: u64, cancel_requested: &mut bool) -> Result<Terminal> {
+    /// host sends while a turn runs. Returns how the turn ended and, when it
+    /// failed, why.
+    ///
+    /// `cancel_requested` stays set only when the daemon still owes the cancel
+    /// its `Interrupted`. The end of stdin does not end the turn: a host that
+    /// pipes one prompt in still gets its answer.
+    async fn drive_turn(
+        &mut self,
+        turn: &mut Turn,
+        request_id: u64,
+        cancel_requested: &mut bool,
+    ) -> Result<(Terminal, Option<String>)> {
+        let mut stdin_open = true;
         loop {
             // The select borrows two fields for as long as its futures live, so
             // it yields a value and every use of `self` happens afterwards.
             let next = tokio::select! {
                 event = self.foreground.recv() => Next::Event(event),
-                inbound = self.commands.recv() => Next::Inbound(inbound),
+                inbound = self.commands.recv(), if stdin_open => Next::Inbound(inbound),
+                () = tokio::time::sleep(USAGE_WAIT), if turn.awaits_usage() => Next::UsageLate,
             };
             match next {
                 Next::Event(Some(event)) => {
@@ -575,17 +675,23 @@ impl Adapter {
                             continue;
                         }
                     }
-                    let terminal = self.classify(&event, request_id);
+                    if matches!(&event, ServerEvent::Interrupted) {
+                        *cancel_requested = false;
+                    }
+                    let terminal = classify(&event, request_id, turn.interrupted());
+                    self.state.observe(&event);
                     self.out.send_all(turn.event(event)).await?;
-                    if let Some(terminal) = terminal {
-                        return Ok(terminal);
+                    if let Some(end) = terminal {
+                        return Ok(end);
                     }
                 }
                 // The daemon connection ended mid-turn, so no terminal arrives.
                 Next::Event(None) => {
                     self.pending_abort_prompt = None;
-                    return Ok(Terminal::Failed);
+                    self.out.send(&frame::notice("error", link::DISCONNECTED)).await?;
+                    return Ok((Terminal::Failed, Some(link::DISCONNECTED.to_string())));
                 }
+                Next::UsageLate => self.out.send_all(turn.flush_message()).await?,
                 Next::Inbound(Some(Inbound::Line(buffer))) => {
                     let text = String::from_utf8_lossy(&buffer);
                     let Some(command) = command::parse(&text) else {
@@ -597,11 +703,16 @@ impl Adapter {
                     self.pending_abort_prompt = None;
                     anyhow::bail!("stdin read failed: {error}");
                 }
-                Next::Inbound(Some(Inbound::Eof)) | Next::Inbound(None) => {
-                    self.pending_abort_prompt = None;
-                    return Ok(Terminal::Aborted);
-                }
+                Next::Inbound(Some(Inbound::Eof)) | Next::Inbound(None) => stdin_open = false,
             }
+        }
+    }
+
+    /// Write a request that belongs to the running turn. A daemon that went away
+    /// ends the turn through its event stream, so a failed write is only logged.
+    async fn send_in_turn(&mut self, request: Request) {
+        if let Err(error) = self.daemon.send(&request).await {
+            crate::logging::warn(&format!("rpc: request {} not delivered: {error}", request.id()));
         }
     }
 
@@ -613,11 +724,8 @@ impl Adapter {
                 self.pending_abort_prompt = None;
                 *cancel_requested = true;
                 self.ok(command, None).await?;
-                self.daemon
-                    .send(&Request::Cancel {
-                        id: self.daemon.next_id(),
-                    })
-                    .await?;
+                let id = self.daemon.next_id();
+                self.send_in_turn(Request::Cancel { id }).await;
                 Ok(())
             }
             Kind::AbortAndPrompt => {
@@ -632,11 +740,8 @@ impl Adapter {
                     images: command.images(),
                 });
                 *cancel_requested = true;
-                self.daemon
-                    .send(&Request::Cancel {
-                        id: self.daemon.next_id(),
-                    })
-                    .await?;
+                let id = self.daemon.next_id();
+                self.send_in_turn(Request::Cancel { id }).await;
                 Ok(())
             }
             Kind::Steer | Kind::FollowUp => {
@@ -654,7 +759,7 @@ impl Adapter {
                     urgent: matches!(command.kind, Kind::FollowUp),
                     client_id: None,
                 };
-                self.daemon.send(&interrupt).await?;
+                self.send_in_turn(interrupt).await;
                 Ok(())
             }
             Kind::GetState => {
@@ -684,13 +789,13 @@ impl Adapter {
                     }
                 };
                 self.ok(command, None).await?;
-                self.daemon
-                    .send(&Request::A2uiEvent {
-                        id: self.daemon.next_id(),
-                        envelope,
-                        data_model,
-                    })
-                    .await?;
+                let id = self.daemon.next_id();
+                self.send_in_turn(Request::A2uiEvent {
+                    id,
+                    envelope,
+                    data_model,
+                })
+                .await;
                 Ok(())
             }
             _ => {
@@ -702,20 +807,28 @@ impl Adapter {
             }
         }
     }
+}
 
-    /// Whether this event ends the turn, and how.
-    fn classify(&self, event: &ServerEvent, request_id: u64) -> Option<Terminal> {
-        match event {
-            ServerEvent::Done { id } | ServerEvent::ContextMessageAdded { id } if *id == request_id => {
-                Some(Terminal::Completed)
-            }
-            ServerEvent::Error { id, .. } if *id == request_id => Some(Terminal::Failed),
-            // A cancelled turn ends with the cancel's `Interrupted` and the
-            // turn's own `Done`; the interrupt is the earlier and unambiguous
-            // one, so the prompt result reports `aborted`.
-            ServerEvent::Interrupted => Some(Terminal::Aborted),
-            _ => None,
+/// Whether this event ends the turn, how, and why when it failed. A cancelled
+/// turn usually ends with its own `Done` or `Error` first and the cancel's
+/// `Interrupted` after it, so `interrupted` decides what those terminals mean.
+fn classify(event: &ServerEvent, request_id: u64, interrupted: bool) -> Option<(Terminal, Option<String>)> {
+    match event {
+        ServerEvent::Done { id } | ServerEvent::ContextMessageAdded { id } if *id == request_id => {
+            let terminal = if interrupted {
+                Terminal::Aborted
+            } else {
+                Terminal::Completed
+            };
+            Some((terminal, None))
         }
+        ServerEvent::Error { id, message, .. } if *id == request_id => Some(if interrupted {
+            (Terminal::Aborted, None)
+        } else {
+            (Terminal::Failed, Some(message.clone()))
+        }),
+        ServerEvent::Interrupted => Some((Terminal::Aborted, None)),
+        _ => None,
     }
 }
 

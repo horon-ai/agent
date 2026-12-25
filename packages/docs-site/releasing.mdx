@@ -47,8 +47,8 @@ safe:
   dependencies.
 - Nothing is a Node library. The launcher reads `process.platform` and
   `process.arch`, resolves the matching package and starts `bin/horon-agent`
-  through `spawnSync` with `stdio: "inherit"`. The child owns the terminal; the
-  launcher ignores `SIGINT` and `SIGTERM` while it runs.
+  through `spawn` with `stdio: "inherit"`. The child owns the terminal; the
+  launcher ignores `SIGINT` while it runs and passes `SIGTERM` and `SIGHUP` on.
 
 The launcher sets `HORON_AGENT_NO_AUTO_UPDATE=1` in the child's environment: the
 package pins one release for both binaries, so an npm installation is updated with

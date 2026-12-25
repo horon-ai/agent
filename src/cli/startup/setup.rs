@@ -370,8 +370,20 @@ pub(crate) fn maybe_run_on_first_launch() {
     println!();
 }
 
+/// Whether a launch without flags has a provider it can start with. This runs
+/// before provider initialization, so it reads the configured default profile
+/// itself instead of the environment that initialization exports.
 fn provider_ready() -> bool {
-    crate::auth::AuthStatus::check_fast().has_any_available()
+    let config = crate::config::config();
+    match config
+        .provider
+        .default_provider
+        .as_deref()
+        .and_then(|name| config.providers.get(name.trim()))
+    {
+        Some(profile) => crate::provider::external::profile_credential_status(profile).1 != "unauthenticated",
+        None => crate::auth::AuthStatus::check_fast().has_any_available(),
+    }
 }
 
 /// Full path of `name` on `PATH`, honouring `PATHEXT` on Windows.
@@ -471,7 +483,17 @@ fn check_tui(os: &str) -> Item {
 }
 
 fn check_provider() -> Item {
-    let profiles: Vec<&String> = crate::config::config().providers.keys().collect();
+    let config = crate::config::config();
+    let profiles: Vec<&String> = config.providers.keys().collect();
+    let default = config
+        .provider
+        .default_provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    if let Some(error) = crate::config::Config::file_error() {
+        return Item::new("provider", Tier::Required, State::Missing, error).fix("horon config check");
+    }
     if provider_ready() {
         let detail = if profiles.is_empty() {
             "a model provider credential is available".to_owned()
@@ -491,14 +513,22 @@ fn check_provider() -> Item {
             "no model provider is configured",
         )
         .fix(PROVIDER_FIX)
+    } else if let Some(default) = default {
+        Item::new(
+            "provider",
+            Tier::Required,
+            State::Missing,
+            format!("the default provider '{default}' has no usable credential"),
+        )
+        .fix("horon provider diagnose")
     } else {
         Item::new(
             "provider",
             Tier::Required,
             State::Missing,
-            "no configured profile has a usable credential",
+            "provider profiles exist, but none is the default",
         )
-        .fix("horon provider diagnose")
+        .fix("set [provider] default_provider = \"<name>\" in config.toml")
     }
 }
 

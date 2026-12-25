@@ -11,7 +11,7 @@
 
 use super::super::prompt::{PromptRunGuard, parse_prompt};
 use super::super::*;
-use super::held::Hold;
+use super::held::{Hold, PromptTicket};
 use super::state::{Control, PendingPrompt, V2Session, Withdrawal};
 use tokio::sync::oneshot;
 
@@ -78,7 +78,10 @@ impl AcpRuntime {
             };
             (parsed.0, parsed.1, content)
         };
-        let session = self.sessions.lock().await.get(&session_id).cloned();
+        let session = match self.attached_session(&session_id).await {
+            Ok(session) => session,
+            Err(error) => return self.write_rpc_error(id, error).await,
+        };
         let Some((session, v2)) = session.and_then(|session| {
             let v2 = session.v2.get().cloned()?;
             Some((session, v2))
@@ -88,7 +91,11 @@ impl AcpRuntime {
         // IS-12: a prompt sent while this connection's previous one is still
         // processing waits for it instead of being refused. Cancelled or
         // closed while it waits, it never reached the daemon: -32800.
-        match v2.take_prompt(&session, &message.cancel).await {
+        let ticket = message
+            .ticket
+            .filter(|ticket| ticket.is_for(&v2))
+            .unwrap_or_else(|| PromptTicket::take_a_number(&v2));
+        match ticket.wait(&session, &message.cancel).await {
             Hold::Taken => {}
             Hold::Cancelled | Hold::Closed => return self.write_rpc_error(id, RpcError::cancelled()).await,
         }

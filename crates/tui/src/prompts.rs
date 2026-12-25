@@ -19,6 +19,8 @@ pub struct Approval {
     pub request_id: String,
     /// Tool name or action the decision covers.
     pub action: String,
+    /// The tool call the request holds, when only one can be.
+    pub call_id: Option<String>,
     /// Whether the user has asked for this decision to apply to later calls too.
     pub always: bool,
 }
@@ -241,6 +243,7 @@ impl Prompt {
         Self::Approval(Approval {
             request_id,
             action,
+            call_id: None,
             always: false,
         })
     }

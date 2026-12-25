@@ -191,7 +191,18 @@ impl EventGraph {
                 "recover torn tail before replay",
             ));
         }
-        Self::from_scan(id, &report, |event| {
+        Self::from_log(paths, id, &report)
+    }
+
+    /// The graph of a scanned log, its blobs read from the store.
+    ///
+    /// A torn tail is not among `report`'s events. A caller that only previews
+    /// the session may read the records before it; [`Self::open`] refuses it.
+    ///
+    /// # Errors
+    /// Propagates scan damage, missing blobs and graph failures.
+    pub fn from_log(paths: &SessionPaths, id: &SessionId, report: &ScanReport) -> Result<Self, StoreError> {
+        Self::from_scan(id, report, |event| {
             let reference = event
                 .payload_ref
                 .as_ref()

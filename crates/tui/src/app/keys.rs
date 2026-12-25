@@ -178,7 +178,8 @@ impl App {
             }
             return None;
         }
-        if let Some(prompt) = self.prompt.as_mut() {
+        let typing = self.still_typing(&key);
+        if !typing && let Some(prompt) = self.prompt.as_mut() {
             match prompt.on_key_with(&self.bindings, key) {
                 Some(Response::Approval {
                     request_id,

@@ -261,10 +261,15 @@ impl Tool for ApplyPatchTool {
                         super::edit_stats::record_counts(&ctx, super::edit_stats::changed_lines("", contents, true))
                             .await;
                     }
-                    let diff = generate_diff_summary("", contents);
-                    publish_file_touch(&ctx, &resolved, path, "created", &diff, params.intent.as_deref());
+                    let verb = if existed {
+                        "replaced the existing file"
+                    } else {
+                        "created"
+                    };
+                    let diff = generate_diff_summary(old.as_deref().unwrap_or(""), contents);
+                    publish_file_touch(&ctx, &resolved, path, verb, &diff, params.intent.as_deref());
                     touched_paths.push(path.clone());
-                    results.push(format_hunk_result(path, "created", &diff));
+                    results.push(format_hunk_result(path, verb, &diff));
                 }
                 PatchHunk::DeleteFile { path } => {
                     let resolved = ctx.resolve_path(Path::new(path));
@@ -690,7 +695,9 @@ fn planned_exists(planned: &HashMap<PathBuf, Option<String>>, live: &HashMap<Pat
 /// The patch carries its lines without carriage returns. A uniformly CRLF file
 /// is matched and rebuilt with CRLF; in a file with mixed endings the lines the
 /// patch did not change keep their exact bytes, and the lines it adds use LF.
+/// A byte order mark stays in place without the patch naming it.
 fn compute_update(original: &str, path: &Path, chunks: &[UpdateFileChunk]) -> Result<String> {
+    let (mark, original) = super::file_write::split_byte_order_mark(original);
     let ends_with_newline = original.ends_with('\n');
     let mut lines: Vec<&str> = original.split('\n').collect();
     let newlines = lines.len() - 1;
@@ -724,7 +731,10 @@ fn compute_update(original: &str, path: &Path, chunks: &[UpdateFileChunk]) -> Re
     let trailing = !new_lines.is_empty() && (ends_with_newline || original.is_empty());
     let body_bytes: usize = new_lines.iter().map(|line| line.len()).sum();
     let sep_count = new_lines.len().saturating_sub(1) + usize::from(trailing);
-    let mut text = String::with_capacity(body_bytes + sep_count * separator.len());
+    let mut text = String::with_capacity(mark.len() + body_bytes + sep_count * separator.len());
+    if !new_lines.is_empty() {
+        text.push_str(mark);
+    }
     for (idx, line) in new_lines.iter().enumerate() {
         if idx > 0 {
             text.push_str(separator);
@@ -795,8 +805,15 @@ fn compute_replacements<'a>(
 
     for chunk in chunks {
         if let Some(ctx_line) = &chunk.change_context {
-            if let Some(idx) = seek_sequence(original_lines, std::slice::from_ref(ctx_line), line_index, false) {
-                line_index = idx + 1;
+            // The anchor only says where to start looking and is never written,
+            // so its indentation may differ.
+            let rest = &original_lines[line_index..];
+            let anchor = rest
+                .iter()
+                .position(|line| line.trim_end() == ctx_line)
+                .or_else(|| rest.iter().position(|line| line.trim() == ctx_line.trim()));
+            if let Some(offset) = anchor {
+                line_index += offset + 1;
             } else {
                 anyhow::bail!("Failed to find context '{}' in {}", ctx_line, path.display());
             }
@@ -817,11 +834,14 @@ fn compute_replacements<'a>(
 
         let mut new_slice: &'a [String] = &chunk.new_lines;
 
-        if found.is_none() && pattern.last().is_some_and(String::is_empty) {
+        // A blank last line may be the gap before the next directive rather
+        // than context.
+        if found.is_none()
+            && pattern.last().is_some_and(String::is_empty)
+            && new_slice.last().is_some_and(String::is_empty)
+        {
             pattern = &pattern[..pattern.len() - 1];
-            if new_slice.last().is_some_and(String::is_empty) {
-                new_slice = &new_slice[..new_slice.len() - 1];
-            }
+            new_slice = &new_slice[..new_slice.len() - 1];
             found = seek_sequence(original_lines, pattern, line_index, chunk.is_end_of_file);
         }
 
@@ -830,7 +850,7 @@ fn compute_replacements<'a>(
             line_index = start_idx + pattern.len();
         } else {
             anyhow::bail!(
-                "Failed to find expected lines in {}:\n{}",
+                "Failed to find expected lines in {} (context and removed lines must match exactly, indentation included):\n{}",
                 path.display(),
                 chunk.old_lines.join("\n"),
             );
@@ -919,52 +939,30 @@ fn keep_unchanged_bytes<'a>(replaced: &[Cow<'a, str>], segment: &'a [String]) ->
     out
 }
 
-fn seek_sequence<L: AsRef<str>, P: AsRef<str>>(lines: &[L], pattern: &[P], start: usize, eof: bool) -> Option<usize> {
+/// The first place at or after `start` where the file has exactly `pattern`.
+///
+/// Only the `\r` a patch line cannot carry is ignored: a nearby match with other
+/// whitespace would write the patch's context over lines it did not change.
+fn seek_sequence(lines: &[&str], pattern: &[String], start: usize, eof: bool) -> Option<usize> {
     if pattern.is_empty() {
         return Some(start);
     }
-    if pattern.len() > lines.len() {
-        return None;
-    }
-    let last_start = lines.len() - pattern.len();
+    let last_start = lines.len().checked_sub(pattern.len())?;
     let search_start = if eof { last_start } else { start };
-    if search_start > last_start {
-        return None;
-    }
-
-    for i in search_start..=last_start {
-        if lines[i..i + pattern.len()]
+    (search_start..=last_start).find(|&index| {
+        lines[index..index + pattern.len()]
             .iter()
             .zip(pattern)
-            .all(|(line, pat)| line.as_ref() == pat.as_ref())
-        {
-            return Some(i);
-        }
-    }
+            .all(|(line, wanted)| line.strip_suffix('\r').unwrap_or(line) == wanted)
+    })
+}
 
-    let trimmed_end: Vec<&str> = pattern.iter().map(|pat| pat.as_ref().trim_end()).collect();
-    for i in search_start..=last_start {
-        if lines[i..i + pattern.len()]
-            .iter()
-            .zip(&trimmed_end)
-            .all(|(line, &pat)| line.as_ref().trim_end() == pat)
-        {
-            return Some(i);
-        }
-    }
-
-    let trimmed: Vec<&str> = trimmed_end.iter().map(|pat| pat.trim_start()).collect();
-    for i in search_start..=last_start {
-        if lines[i..i + pattern.len()]
-            .iter()
-            .zip(&trimmed)
-            .all(|(line, &pat)| line.as_ref().trim() == pat)
-        {
-            return Some(i);
-        }
-    }
-
-    None
+/// A line that would otherwise be dropped, together with the hunks after it.
+fn unexpected_line(path: &str, index: usize, line: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Update File '{path}': patch line {} starts with none of ' ', '+', '-' or '@@': {line}",
+        index + 1
+    )
 }
 
 fn parse_apply_patch(input: &str) -> Result<Vec<PatchHunk>> {
@@ -988,14 +986,23 @@ fn parse_apply_patch(input: &str) -> Result<Vec<PatchHunk>> {
             let path = path.trim().to_string();
             i += 1;
             let mut contents = String::new();
+            let mut after_blank = false;
             while i < lines.len() {
                 let current = lines[i];
                 if current.starts_with("*** ") {
                     break;
                 }
-                if let Some(added) = current.strip_prefix('+') {
-                    contents.push_str(added);
-                    contents.push('\n');
+                match current.strip_prefix('+') {
+                    Some(added) if !after_blank => {
+                        contents.push_str(added);
+                        contents.push('\n');
+                    }
+                    // Blank lines may only separate the body from what follows.
+                    None if current.trim().is_empty() => after_blank = true,
+                    _ => anyhow::bail!(
+                        "Add File '{path}': a line at or just before patch line {} does not start with '+'. Every line of a new file does, blank ones too.",
+                        i + 1
+                    ),
                 }
                 i += 1;
             }
@@ -1052,7 +1059,7 @@ fn parse_apply_patch(input: &str) -> Result<Vec<PatchHunk>> {
                 } else if is_first_chunk {
                     change_context = None;
                 } else {
-                    break;
+                    return Err(unexpected_line(&path, i, lines[i]));
                 }
 
                 let mut old_lines = Vec::new();
@@ -1088,8 +1095,8 @@ fn parse_apply_patch(input: &str) -> Result<Vec<PatchHunk>> {
                         new_lines.push(String::new());
                         had_diff_lines = true;
                     } else {
-                        if had_diff_lines {
-                            break;
+                        if had_diff_lines && !cl.starts_with('\\') {
+                            return Err(unexpected_line(&path, i, cl));
                         }
                         i += 1;
                         continue;

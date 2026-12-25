@@ -105,7 +105,7 @@
     {
       "package": "horon-agent",
       "target": "run_approval_cli",
-      "min_passed": 1
+      "min_passed": 2
     },
     {
       "package": "horon-agent",
@@ -452,7 +452,7 @@
     {
       "package": "horon-agent-session-store",
       "target": "replication",
-      "min_passed": 2
+      "min_passed": 3
     },
     {
       "package": "horon-agent-session-store",

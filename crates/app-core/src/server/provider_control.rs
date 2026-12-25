@@ -188,10 +188,12 @@ fn spawn_deferred_agent_mutation<F>(
     });
 }
 
+/// The provider and agent of the session a client is attached to.
+type AttachedSession<'a> = (&'a Arc<dyn Provider>, &'a Arc<Mutex<Agent>>);
+
 async fn auth_refresh_targets(
     provider_template: &Arc<dyn Provider>,
-    current_provider: &Arc<dyn Provider>,
-    current_agent: &Arc<Mutex<Agent>>,
+    current: Option<AttachedSession<'_>>,
     sessions: &SessionAgents,
 ) -> AuthRefreshTargets {
     fn push_unique(handles: &mut Vec<Arc<dyn Provider>>, provider: Arc<dyn Provider>) {
@@ -204,7 +206,9 @@ async fn auth_refresh_targets(
     let mut session_handles = Vec::new();
     let mut deferred_agents = Vec::new();
     push_unique(&mut handles, Arc::clone(provider_template));
-    push_unique(&mut handles, Arc::clone(current_provider));
+    if let Some((provider, _)) = current {
+        push_unique(&mut handles, Arc::clone(provider));
+    }
 
     let agents: Vec<Arc<Mutex<Agent>>> = {
         let sessions_guard = sessions.read().await;
@@ -214,7 +218,7 @@ async fn auth_refresh_targets(
     for agent in agents {
         // The requesting session's provider is already included explicitly,
         // even when that agent is busy and its lock cannot be inspected here.
-        if Arc::ptr_eq(&agent, current_agent) {
+        if current.is_some_and(|(_, current)| Arc::ptr_eq(&agent, current)) {
             continue;
         }
         let Ok(agent_guard) = agent.try_lock() else {
@@ -710,6 +714,15 @@ pub(super) async fn handle_set_reasoning_effort(
 fn choose_reasoning_effort(agent: &mut Agent, effort: &str) -> anyhow::Result<Option<String>> {
     let profile = crate::judge::active_profile_name();
     crate::config::Managed::current().effort(effort, profile.as_deref())?;
+    // An unknown name would go out with every request of the session. The ladder
+    // is the widest one, since a client offers its rungs on every wire.
+    let ladder = horon_agent_provider_core::OPENAI_SELECTABLE_EFFORTS;
+    let wanted = effort.trim();
+    anyhow::ensure!(
+        wanted.is_empty() || ladder.contains(&wanted),
+        "unknown reasoning effort {wanted:?}; use {}",
+        ladder.join(", ")
+    );
     agent.set_reasoning_effort(effort)
 }
 
@@ -805,7 +818,7 @@ pub(super) async fn handle_notify_auth_changed(
         "",
         Some("Auth: refreshing providers..."),
     )));
-    let targets = auth_refresh_targets(provider_template, provider, agent, sessions).await;
+    let targets = auth_refresh_targets(provider_template, Some((provider, agent)), sessions).await;
     let client_event_tx_clone = client_event_tx.clone();
     let agent_clone = agent.clone();
     tokio::spawn(async move {
@@ -976,6 +989,36 @@ pub(super) async fn handle_notify_auth_changed(
         finish_auth_refresh(&session_id, auth_refresh_generation);
     });
     let _ = client_event_tx.send(ServerEvent::Done { id });
+}
+
+/// A credential change reported by a client that is attached to no session.
+/// Every live session picks the credential up and keeps its provider and model.
+pub(super) async fn handle_notify_auth_changed_unattached(
+    id: u64,
+    provider_hint: Option<String>,
+    auth: Option<AuthChanged>,
+    provider_template: &Arc<dyn Provider>,
+    sessions: &SessionAgents,
+    client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
+) {
+    crate::auth::AuthStatus::invalidate_cache();
+    let saved_credentials_changed = auth_change_saved_credentials(auth.as_ref());
+    if let Some(provider_id) = auth_provider_id(provider_hint, auth) {
+        activate_auth_profile(&provider_id, saved_credentials_changed);
+        crate::provider::clear_provider_unavailable_for_account(&provider_id);
+    }
+    let targets = auth_refresh_targets(provider_template, None, sessions).await;
+    for provider in targets.providers {
+        provider.on_auth_changed();
+    }
+    for provider in targets.session_providers {
+        provider.on_auth_changed_preserve_current_provider();
+    }
+    spawn_deferred_auth_refreshes(targets.deferred_agents);
+    crate::bus::Bus::global().publish_models_updated();
+    if client_event_tx.send(ServerEvent::Done { id }).is_err() {
+        crate::logging::info("The client that reported a credential change is gone");
+    }
 }
 
 #[cfg(test)]

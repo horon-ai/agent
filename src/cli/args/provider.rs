@@ -100,7 +100,7 @@ pub(crate) enum ProviderCommand {
         #[arg(long)]
         env_file: Option<String>,
 
-        /// Make this profile the startup default provider/model
+        /// Make this profile the startup default provider/model; the first profile becomes it without this flag
         #[arg(long, alias = "default")]
         set_default: bool,
 

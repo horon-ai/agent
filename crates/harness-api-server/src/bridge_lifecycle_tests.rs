@@ -6,7 +6,12 @@
 //! upgrade the operator's next client reconnected to the previous release's
 //! executable. These tests drive the lifecycle with a test-sized idle window
 //! and an injected parent, which is the same seam the write deadline uses.
+//!
+//! One API client also outlives the daemon connections that serve it before it
+//! has attached to a session.
 use super::*;
+use horon_agent_transport::Listener;
+use serde_json::json;
 use std::time::Duration;
 
 /// A socket path unique to this process and iteration, short enough for the
@@ -74,4 +79,70 @@ async fn a_second_bridge_exits_on_the_lock_while_the_first_serves() {
     })
     .await
     .expect("the lifecycle test timed out");
+}
+
+/// Serve daemon connections as the daemon does before a Subscribe: a ping is
+/// answered in place, anything else is answered or refused and ends the
+/// connection, whatever else the client had already written.
+async fn serve_one_request_per_connection(mut listener: Listener) {
+    while let Ok((stream, _)) = listener.accept().await {
+        tokio::spawn(async move {
+            let (read, mut write) = stream.into_split();
+            let mut requests = BufReader::new(read).lines();
+            while let Some(line) = requests.next_line().await.unwrap() {
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let id = &request["id"];
+                let reply = match request["type"].as_str().unwrap() {
+                    "ping" => json!({"type": "pong", "id": id, "capabilities": []}),
+                    "subscribe" => json!({"type": "error", "id": id, "message": "unknown session"}),
+                    _ => json!({"type": "ack", "id": id}),
+                };
+                write_json_line(&mut write, &reply).await.unwrap();
+                if request["type"] != "ping" {
+                    return;
+                }
+            }
+        });
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_without_a_session_keeps_its_connection_between_requests() {
+    let served = async {
+        let socket = socket_path("link");
+        let daemon = tokio::spawn(serve_one_request_per_connection(Listener::bind(&socket).unwrap()));
+        let (client, bridge) = tokio::io::duplex(8192);
+        let (bridge_read, bridge_write) = tokio::io::split(bridge);
+        let bridge = tokio::spawn(run_bridge_stream(bridge_read, bridge_write, socket));
+        let (read, mut write) = tokio::io::split(client);
+        let mut replies = BufReader::new(read).lines();
+
+        // Written at once, so a daemon that closes after its answer leaves the
+        // requests behind it unread.
+        for request in [
+            json!({"v": 1, "id": 1, "req": "hello", "min_version": 1, "max_version": 1}),
+            json!({"v": 1, "id": 2, "req": "notify_auth_changed", "provider": "openai"}),
+            json!({"v": 1, "id": 3, "req": "attach_session", "session_id": "session_missing"}),
+            json!({"v": 1, "id": 4, "req": "notify_auth_changed", "provider": "openai"}),
+        ] {
+            write_json_line(&mut write, &request).await.unwrap();
+        }
+        let mut answers = Vec::new();
+        while answers.len() < 4 {
+            let line = replies.next_line().await.unwrap().expect("the connection stays open");
+            let frame: Value = serde_json::from_str(&line).unwrap();
+            answers.push((frame["reply_to"].as_u64(), frame["ev"].as_str().unwrap().to_string()));
+        }
+        assert_eq!(
+            answers,
+            [(1, "hello_ok"), (2, "ok"), (3, "error"), (4, "ok")].map(|(id, ev)| (Some(id), ev.to_string()))
+        );
+        drop(write);
+        drop(replies);
+        bridge.await.unwrap().unwrap();
+        daemon.abort();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), served)
+        .await
+        .expect("every request must be answered on one connection");
 }

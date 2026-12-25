@@ -9,8 +9,9 @@ use super::super::args::ApprovalVerdictArg;
 /// waiting, `tool_verdicts[tool_call_id]`, which names the exact call the
 /// verdict applies to, and the `ApprovalResolved` event a client reads. One
 /// request can cover several calls, so the per-call entry is what keeps the
-/// other calls unaffected. The note is echoed back to the operator and written
-/// to the log with the verdict.
+/// other calls unaffected. A request the approval mode opened covers one call,
+/// which the record names, so the operator need not. The note is echoed back to
+/// the operator and written to the log with the verdict.
 ///
 /// The verdict is also written to the decision history, because the two readers
 /// of a human verdict are different files. The resume runner reads the
@@ -22,10 +23,23 @@ use super::super::args::ApprovalVerdictArg;
 pub(super) fn resolve_blocked_approval(
     store: &crate::ambient::BlockedApprovalStore,
     request_id: &str,
-    tool_call_id: &str,
+    tool_call_id: Option<&str>,
     verdict: ApprovalVerdictArg,
     note: Option<&str>,
 ) -> Result<()> {
+    let Some(blocked) = store.get(request_id)? else {
+        anyhow::bail!("no blocked approval record for request id '{request_id}'; nothing was recorded");
+    };
+    let tool_call_id = match (blocked.tool_call_id.as_deref(), tool_call_id) {
+        (Some(held), Some(named)) if held != named => {
+            anyhow::bail!("request {request_id} holds tool call '{held}', not '{named}'; nothing was recorded")
+        }
+        (Some(held), _) => held,
+        (None, Some(named)) => named,
+        (None, None) => {
+            anyhow::bail!("request {request_id} can cover several calls; name one with --tool-call-id <ID>")
+        }
+    };
     let outcome = match verdict {
         ApprovalVerdictArg::Retry => "human_retry",
         ApprovalVerdictArg::Skip => "human_skip",
@@ -72,6 +86,7 @@ pub(super) fn resolve_blocked_approval(
     // The other order would leave "history says approved, record says waiting",
     // which a runner pass can close as a terminal denial (a skip) and lose the
     // verdict for good.
+    let mut in_effect = true;
     let system = crate::safety::SafetySystem::new();
     let message = human_verdict_message(verdict, tool_call_id, note);
     match system.record_decision(request_id, approved, outcome, Some(message)) {
@@ -79,6 +94,7 @@ pub(super) fn resolve_blocked_approval(
             // A corrupt history records a denial whatever was asked for, so the waiter
             // must be told what it will actually receive rather than what was asked.
             if decision.approved != approved {
+                in_effect = false;
                 crate::logging::warn(&format!(
                     "human verdict for request {request_id} was recorded as a denial in the decision history ({})",
                     decision.decided_via
@@ -89,7 +105,14 @@ pub(super) fn resolve_blocked_approval(
                 );
             }
         }
+        Ok(crate::safety::RecordDecisionOutcome::AlreadyDecided { existing }) if existing.is_unanswered_expiry() => {
+            crate::logging::info(&format!(
+                "request {request_id} had expired unanswered ({}); the human verdict in its record stands",
+                existing.decided_via
+            ));
+        }
         Ok(crate::safety::RecordDecisionOutcome::AlreadyDecided { existing }) => {
+            in_effect = existing.approved == approved;
             // A timeout or another approver got there first. The per-call
             // verdict is still the more specific word, and the runner reads it
             // before the request-level decision, so the record stands.
@@ -119,7 +142,30 @@ pub(super) fn resolve_blocked_approval(
         "human verdict recorded: request={request_id} tool_call={tool_call_id} verdict={outcome}{note_log}",
     ));
     println!("Recorded {outcome} for request {request_id} (tool call {tool_call_id}).{note_out}",);
+    if blocked.approval_key.is_some() {
+        println!("{}", gate_follow_up(&blocked.session_id, approved, in_effect));
+    }
     Ok(())
+}
+
+/// What happens next to a call the approval mode held.
+///
+/// Nothing runs by itself: the run that asked has usually exited, and the gate
+/// applies the answer when the session asks for the same call again.
+fn gate_follow_up(session_id: &str, approved: bool, in_effect: bool) -> String {
+    if !in_effect {
+        return format!("The earlier decision stands for this call in session {session_id}.");
+    }
+    if !approved {
+        return format!("Session {session_id} keeps refusing this call.");
+    }
+    if crate::session::session_exists(session_id) {
+        format!(
+            "The call runs the next time session {session_id} asks for it. To continue a run that stopped: horon --resume {session_id} run \"The call was approved, continue\""
+        )
+    } else {
+        format!("Session {session_id} was not kept, so there is nothing to continue; start the run again.")
+    }
 }
 
 /// The text the live waiter hands the model as its tool result.

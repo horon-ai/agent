@@ -81,6 +81,10 @@ async fn run_inner(
     watch_process_signals: bool,
     emitted_structured_error: &mut bool,
 ) -> Result<()> {
+    if message.trim().is_empty() {
+        anyhow::bail!("the message is empty; usage: horon run \"<message>\"");
+    }
+    super::launch_checks::config_file_was_read()?;
     let a2ui_caps = commands::a2ui_run::build_a2ui_capabilities(overrides.a2ui, &overrides.a2ui_catalog)?;
     let limits = commands::RunLimits {
         max_time,
@@ -111,6 +115,8 @@ async fn run_inner(
     crate::server::hosted_tenant::enforce_at_startup()?;
     register_on_demand_server_spawner_for_run(args.provider.clone(), args.model.clone(), args.provider_profile.clone());
     let provider = provider_init::init_provider_for_run(&args.provider, args.model.as_deref()).await?;
+    // Memory extraction and other side requests run on this provider.
+    crate::provider::set_active_provider(provider.clone());
     // `run` executes in the shell's project. Resolve memory from that directory
     // so a trusted `.horon/memory.toml` pin reaches a new session's surface.
     let working_dir = Some(std::env::current_dir().context("cannot resolve the working directory")?);
@@ -141,6 +147,7 @@ async fn run_inner(
         Agent::for_one_shot_run_in(provider.clone(), registry, initial_working_dir.as_deref())
     }
     .closing_after_run();
+    let mut goal_note = String::new();
     let setup = (|| {
         commands::restore_agent_session_if_requested(&mut agent, args.resume.as_deref())?;
         for directory in &args.add_dir {
@@ -165,6 +172,11 @@ async fn run_inner(
             if !emit_json && !emit_ndjson {
                 super::output::stderr_info(crate::goal::render_goal_detail(&goal));
             }
+            // The model knows only what the conversation holds.
+            goal_note = format!(
+                "[goal] {}\nToken budget: {budget}. When it is met, call the `goal` tool with action `update`, id `{}` and status `completed`.\n\n",
+                goal.title, goal.id
+            );
         }
         if args.plan {
             crate::plan_mode::command(agent.session_id(), &["on".to_owned()])?;
@@ -200,8 +212,9 @@ async fn run_inner(
     // User-authored `run` message; later helper turns are synthetic.
     agent.arm_effort_keywords(message);
     *emitted_structured_error = emit_json || emit_ndjson;
+    let message = format!("{goal_note}{message}");
     let result =
-        commands::run_single_message_with_agent(&mut agent, provider, message, emit_json, emit_ndjson, limits).await;
+        commands::run_single_message_with_agent(&mut agent, provider, &message, emit_json, emit_ndjson, limits).await;
     if let Some(summary) = crate::spend_cap::summary() {
         super::output::stderr_info(format!(
             "Estimated spend about ${:.4} over {} priced request(s); {} request(s) had no known price and are not counted{}.",

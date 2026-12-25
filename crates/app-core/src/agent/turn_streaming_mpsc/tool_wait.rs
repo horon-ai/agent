@@ -36,6 +36,7 @@ pub(super) fn send_queued_approval(
     tool_name: &str,
     error: &anyhow::Error,
 ) {
+    crate::tool::run_approval::record_receipt(session_id, tool_name, error);
     if let Some(approval) = error.downcast_ref::<crate::tool::QueuedToolApproval>()
         && !crate::server::session_has_attached_client(session_id)
     {

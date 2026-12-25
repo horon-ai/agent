@@ -4,6 +4,7 @@ mod agentgrep;
 pub mod ambient;
 mod apply_patch;
 pub(crate) mod approval_override;
+mod approval_record;
 mod arg_repair;
 mod arg_repair_record;
 pub(crate) mod artifacts;
@@ -110,6 +111,7 @@ pub(crate) use self::toolbox::{session_can_reach, take_direct_requests};
 pub(crate) use a2ui::A2UI_TOOL;
 mod undo;
 mod user_response;
+pub mod wake_note;
 mod webfetch;
 mod websearch;
 mod write;
@@ -1297,16 +1299,6 @@ impl Registry {
         OPEN.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
     }
 
-    /// A stable key for the decision a call needs.
-    fn approval_key(session_id: &str, tool: &str, input: &Value, ctx: &ToolContext) -> String {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        serde_json::to_string(input).unwrap_or_default().hash(&mut hasher);
-        // Bind approval to the exact path, even if it contains non-UTF-8 bytes.
-        ctx.working_dir.hash(&mut hasher);
-        format!("{session_id}|{tool}|{:x}", hasher.finish())
-    }
-
     /// What the approval policy decided for this call, now.
     ///
     /// `None` means the call may proceed: either a request this decision opened
@@ -1354,6 +1346,16 @@ impl Registry {
                 }
             }
         };
+        // A request that an earlier process of this session opened, whose answer
+        // may have arrived after that process ended.
+        let claimed = claimed.or_else(|| {
+            let stored = Self::stored_approval_request(&key)?;
+            Self::open_approval_requests()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(key.clone(), stored.clone());
+            Some(stored)
+        });
 
         if let Some(request_id) = claimed {
             if request_id.is_empty() {
@@ -1367,7 +1369,7 @@ impl Registry {
                     .into(),
                 );
             }
-            if let Some(decision) = system.decision_for(&request_id) {
+            if let Some(decision) = Self::gate_decision(&system, &request_id) {
                 // An approval releases this call once and the key is dropped, so a
                 // second identical call asks again. A denial is different: it is
                 // the user saying no, and it has to keep holding. Dropping the key
@@ -1375,6 +1377,15 @@ impl Registry {
                 // fresh request, which also wrote the denied id back into the
                 // queue as if it were still pending.
                 if decision.approved {
+                    if let Err(error) = Self::spend_stored_approval(&request_id) {
+                        return Some(
+                            ToolRejected(format!(
+                                "Tool '{resolved_name}' was approved, but the approval could not be marked as used: \
+                                 {error}. Nothing was executed; retry."
+                            ))
+                            .into(),
+                        );
+                    }
                     let mut open = Self::open_approval_requests()
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1431,14 +1442,14 @@ impl Registry {
                 Self::open_approval_requests()
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .insert(key, request_id.clone());
+                    .insert(key.clone(), request_id.clone());
                 // A durable record, written the way ambient's permission tool
                 // does, so `horon-agent approvals resolve` can answer this request
                 // from the CLI. Without one the CLI bails with "no blocked approval
                 // record for request id"; the failure was recorded in
                 // .omo/evidence/autonomous-approval-and-failover/task-f3-manual-qa.md
                 // before this gate existed, and this call is what removes it.
-                Self::record_blocked_approval(&ctx.session_id, &request_id);
+                Self::record_blocked_approval(ctx, &request_id, Some(&key));
                 // Emit the pending event so a client that already has a session
                 // event sink can render the prompt and answer through the existing
                 // `permission_decision` frame.
@@ -1537,53 +1548,6 @@ impl Registry {
             run_id: None,
             expires_at: None,
             default_on_timeout: ApprovalDefault::Deny,
-        }
-    }
-
-    /// Write the durable record an external approver resolves against.
-    ///
-    /// `BlockedApprovalStore` is the same store ambient's `request_permission`
-    /// writes to, and `horon-agent approvals resolve` reads. A request queued by
-    /// this gate without a record is answerable only by whoever knows its id and
-    /// can send `permission_decision` directly.
-    ///
-    /// The record carries a terminal `outcome` so the ambient resume sweep leaves
-    /// it alone; see the field comment.
-    fn record_blocked_approval(session_id: &str, request_id: &str) {
-        use crate::ambient::{BlockedApproval, BlockedApprovalStore};
-
-        let Some(store) = BlockedApprovalStore::open_default().ok() else {
-            return;
-        };
-        let record = BlockedApproval {
-            session_id: session_id.to_string(),
-            request_id: request_id.to_string(),
-            created_at: horon_agent_time::Timestamp::now(),
-            // `wait: false` - the gate does not block the turn, so there is no
-            // waiter pid to lease.
-            //
-            // A terminal `outcome` keeps the ambient resume sweep's hands off this
-            // record. `classify_blocked_approval` (ambient/resume.rs:591) returns
-            // `Idle` for `resumed`, `denied`, `timeout_denied` and `expired`, and
-            // treats a recorded approval as `Resume` otherwise - which runs a whole
-            // resume turn. A reviewer read this chain and confirmed by mutation
-            // that the marker is what keeps the sweep out; a daemon run from
-            // approval through a resume turn was not performed.
-            //
-            // `expired` rather than `denied`: the marker says "no runner owns this",
-            // not "the user said no". `denied` would be a false claim about a
-            // decision, and the CLI's own update rules would not overwrite it.
-            //
-            // The gate does not need the runner: it reads the decision itself on
-            // the retry and applies it there. So this record exists to be resolvable
-            // from the CLI and to keep the sweep away from it.
-            outcome: Some("expired".to_string()),
-            ..BlockedApproval::default()
-        };
-        if let Err(error) = store.add(record) {
-            crate::logging::warn(&format!(
-                "approval record for request {request_id} could not be created: {error}"
-            ));
         }
     }
 
@@ -1974,14 +1938,8 @@ impl Registry {
             // so they are consulted before the mode. A deny refuses the call here;
             // a prompt or allow travels into the evaluation, where a dual-confirm
             // class still outranks it.
-            let bash_pattern = if resolved_name == "bash" {
-                input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .and_then(crate::approval::bash_pattern_verdict)
-            } else {
-                None
-            };
+            let bash_pattern = crate::approval::started_command(resolved_name, &input)
+                .and_then(|command| crate::approval::bash_pattern_verdict(&command));
             if let Some(verdict) = bash_pattern.as_ref()
                 && verdict.approval == crate::config::BashPatternApproval::Deny
             {

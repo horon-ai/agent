@@ -242,3 +242,32 @@ async fn compaction_jobs_happy_tail_append_applies_exactly_once() {
         "the applied summary is not overwritten"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_second_compaction_of_one_history_is_applied() {
+    let _lock = crate::storage::lock_test_env();
+    let (mut manager, mut history, provider, permits) = started_manager();
+    permits.add_permits(2);
+    let first = finish_task(&mut manager).await;
+    reinsert_finished(&mut manager, first).await;
+    manager.check_and_apply_compaction_with(&history);
+    let covered_once = manager.compacted_count();
+    assert!(covered_once > 0, "the first job covers a range");
+    let _ = manager.take_job_report();
+
+    let grown = messages(30);
+    for _ in &grown {
+        manager.notify_message_added();
+    }
+    history.extend(grown);
+    manager
+        .force_compact_with(&history, provider)
+        .expect("a second compaction starts");
+    let second = finish_task(&mut manager).await;
+    reinsert_finished(&mut manager, second).await;
+    manager.check_and_apply_compaction_with(&history);
+
+    let report = manager.take_job_report().expect("second job report");
+    assert_eq!(report.outcome, JobOutcomeKind::Applied);
+    assert!(manager.compacted_count() > covered_once, "the boundary moves on");
+}

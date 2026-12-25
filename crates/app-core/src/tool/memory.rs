@@ -7,6 +7,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 pub struct MemoryTool {
     manager: MemoryManager,
@@ -112,6 +113,34 @@ struct LearnSkillInput {
     description: Option<String>,
     #[serde(default)]
     body: Option<String>,
+}
+
+/// Active memories that contain a word of `query`, most words first, then newest.
+///
+/// Words of one or two letters are in almost every memory, so they count only
+/// when the query has no longer one.
+fn keyword_recall(manager: &MemoryManager, query: &str, limit: usize, scope: MemoryScope) -> Result<Vec<MemoryEntry>> {
+    let mut words: Vec<&str> = query.split_whitespace().filter(|word| word.len() > 2).collect();
+    if words.is_empty() {
+        words.push(query);
+    }
+    let mut hits: HashMap<String, (usize, MemoryEntry)> = HashMap::new();
+    for word in words {
+        for entry in manager.search_scoped(word, scope)? {
+            if entry.active {
+                hits.entry(entry.id.clone()).or_insert((0, entry)).0 += 1;
+            }
+        }
+    }
+    let mut ranked: Vec<(usize, MemoryEntry)> = hits.into_values().collect();
+    ranked.sort_by(|(left_words, left), (right_words, right)| {
+        right_words
+            .cmp(left_words)
+            .then_with(|| right.updated_at.cmp(&left.updated_at))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    ranked.truncate(limit);
+    Ok(ranked.into_iter().map(|(_, entry)| entry).collect())
 }
 
 /// Longest lesson one `learn` call stores. A lesson is a procedure, not a
@@ -309,10 +338,12 @@ impl Tool for MemoryTool {
             "recall" => {
                 let limit = input.limit.unwrap_or(10);
                 let scope = Self::parse_scope(input.scope.as_deref(), MemoryScope::All)?;
-                let mode = input
-                    .mode
-                    .as_deref()
-                    .unwrap_or_else(|| if input.query.is_some() { "jev" } else { "recent" });
+                let mode = match input.mode.as_deref() {
+                    Some(mode) => mode,
+                    None if input.query.is_none() => "recent",
+                    None if memory::memory_runtime_active() => "jev",
+                    None => "keyword",
+                };
 
                 match mode {
                     "recent" => {
@@ -339,6 +370,29 @@ impl Tool for MemoryTool {
                         };
                         memory::set_state(MemoryState::Idle);
                         result
+                    }
+                    "keyword" => {
+                        let query = input.query.ok_or_else(|| anyhow::anyhow!("query required"))?;
+                        let results = keyword_recall(&manager, &query, limit, scope)?;
+                        memory::add_event(MemoryEventKind::ToolRecalled {
+                            query: truncate_for_widget(&query, 40),
+                            count: results.len(),
+                        });
+                        if results.is_empty() {
+                            return Ok(ToolOutput::new(format!(
+                                "No memories contain a word of '{query}'. Try recall without query to see recent memories."
+                            )));
+                        }
+                        // No relevance judge has a key here, so the answer says
+                        // what the order means.
+                        let mut out = format!(
+                            "Found {} memories that contain words of '{query}', most words first (keyword match):\n\n",
+                            results.len()
+                        );
+                        for entry in results {
+                            out.push_str(&format!("- [{}] {}\n  id: {}\n\n", entry.category, entry.content, entry.id));
+                        }
+                        Ok(ToolOutput::new(out))
                     }
                     "jev" | "semantic" | "cascade" => {
                         let query = match &input.query {
@@ -396,7 +450,7 @@ impl Tool for MemoryTool {
                         }
                     }
                     other => Err(anyhow::anyhow!(
-                        "Unknown mode: {}. Use recent or jev (semantic/cascade are Jev aliases)",
+                        "Unknown mode: {}. Use recent, keyword or jev (semantic/cascade are Jev aliases)",
                         other
                     )),
                 }

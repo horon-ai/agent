@@ -16,8 +16,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncReadExt;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 mod direnv;
 mod foreground_worker;
@@ -996,18 +995,18 @@ fn format_client_terminal_output(session_id: &str, outcome: client_terminal::Ter
             format!("{notice}\n\n{body}")
         };
     }
-    let mut formatted = format_command_output(session_id, "client terminal", body, exit_code);
-    if let Some(signal) = signal {
-        formatted.push_str(&format!("\n\nSignal: {signal}"));
-    }
-    formatted
+    format_command_output(session_id, "client terminal", body, exit_code, signal)
 }
 
 /// How a foreground command exited, for the ACP v2 terminal view
 /// (`ToolExit`, sent by the turn loop).
 fn exit_status_metadata(status: &std::process::ExitStatus) -> serde_json::Value {
-    let signal = horon_agent_platform::signal::exit_signal(status).map(horon_agent_platform::signal::signal_name);
-    json!({ "exit_status": { "exit_code": status.code(), "signal": signal } })
+    json!({ "exit_status": { "exit_code": status.code(), "signal": exit_signal_name(status) } })
+}
+
+/// The signal that ended the shell itself, which then has no exit code.
+fn exit_signal_name(status: &std::process::ExitStatus) -> Option<String> {
+    horon_agent_platform::signal::exit_signal(status).map(horon_agent_platform::signal::signal_name)
 }
 
 /// Owns a bridged process until it exits or the calling cell is dropped.
@@ -1048,7 +1047,13 @@ impl Drop for ForegroundChild {
 /// an over-budget result is cut by [`super::artifacts::condense_for_context`],
 /// and an opt-in minimizer replaces progress chatter with a summary that points
 /// at the raw artifact.
-fn format_command_output(session_id: &str, command: &str, output: String, exit_code: Option<i32>) -> String {
+fn format_command_output(
+    session_id: &str,
+    command: &str,
+    output: String,
+    exit_code: Option<i32>,
+    signal: Option<String>,
+) -> String {
     let mut output = if bash_minimizer_enabled() {
         match super::minimizer::minimize(command, &output, exit_code) {
             Some(minimized) => {
@@ -1073,6 +1078,9 @@ fn format_command_output(session_id: &str, command: &str, output: String, exit_c
     if let Some(code) = exit_code.filter(|code| *code != 0) {
         output.push_str(&format!("\n\nExit code: {}", code));
         output.extend(crate::sandbox::denial_note(&output, exit_code));
+    }
+    if let Some(signal) = signal {
+        output.push_str(&format!("\n\nSignal: {signal} (the shell was killed)"));
     }
 
     if output.trim().is_empty() {
@@ -1838,7 +1846,13 @@ impl BashTool {
                 }
                 output.push_str(&stderr.text);
             }
-            let mut output = format_command_output(&output_session_id, &output_command, output, status.code());
+            let mut output = format_command_output(
+                &output_session_id,
+                &output_command,
+                output,
+                status.code(),
+                exit_signal_name(&status),
+            );
             if dropped_bytes != 0 {
                 output.push_str(&format!(
                     "\n[horon: shell capture omitted {dropped_bytes} bytes before artifact storage; those bytes are unavailable.]"
@@ -1971,7 +1985,7 @@ impl BashTool {
         let started_at = Timestamp::now().to_rfc3339();
         let started = Instant::now();
         let manager = crate::background::global();
-        let info = manager.reserve_task_info();
+        let info = manager.reserve_task_info()?;
         let display_name = summarize_background_command(params.intent.as_deref(), &params.command);
 
         let session_cwd = bash_session_cwd_enabled();
@@ -2012,13 +2026,20 @@ impl BashTool {
 
         loop {
             if let Some(status) = child.try_wait()? {
-                let output = tokio::fs::read_to_string(&info.output_file).await.unwrap_or_default();
+                let output = tokio::fs::read(&info.output_file).await.unwrap_or_default();
+                let output = String::from_utf8_lossy(&output).into_owned();
                 let _ = tokio::fs::remove_file(&info.output_file).await;
                 let _ = tokio::fs::remove_file(&info.status_file).await;
                 if let Some(capture) = cwd_capture.as_ref() {
                     capture.finish(&ctx.session_id);
                 }
-                let mut output = format_command_output(&ctx.session_id, &params.command, output, status.code());
+                let mut output = format_command_output(
+                    &ctx.session_id,
+                    &params.command,
+                    output,
+                    status.code(),
+                    exit_signal_name(&status),
+                );
                 output.push_str(&timeout_clamp_note(timeout.clamped_from));
                 return Ok(ToolOutput::new(output)
                     .with_title(params.intent.clone().unwrap_or_else(|| params.command.clone()))
@@ -2262,8 +2283,8 @@ impl BashTool {
                         ),
                     };
 
-                    let mut stdout_lines = stdout.map(|s| BufReader::new(s).lines());
-                    let mut stderr_lines = stderr.map(|s| BufReader::new(s).lines());
+                    let mut stdout_lines = stdout.map(stream::OutputLines::new);
+                    let mut stderr_lines = stderr.map(stream::OutputLines::new);
                     let mut stdout_done = stdout_lines.is_none();
                     let mut stderr_done = stderr_lines.is_none();
                     let timeout_sleep = timeout_duration.map(tokio::time::sleep);
@@ -2345,10 +2366,11 @@ impl BashTool {
                     if status.success() {
                         Ok(TaskResult::completed(exit_code))
                     } else {
-                        Ok(TaskResult::failed(
-                            exit_code,
-                            format!("Command exited with code {}", exit_code.unwrap_or(-1)),
-                        ))
+                        let error = match exit_signal_name(&status) {
+                            Some(signal) => format!("Command was killed by {signal}"),
+                            None => format!("Command exited with code {}", exit_code.unwrap_or(-1)),
+                        };
+                        Ok(TaskResult::failed(exit_code, error))
                     }
                 },
             )
@@ -2376,13 +2398,7 @@ impl BashTool {
             _ => None,
         };
 
-        let notify_msg = if wake {
-            "The agent will be woken when the task completes."
-        } else if notify {
-            "You will be notified when the task completes."
-        } else {
-            "Notifications disabled. Use `wait` tool to check status."
-        };
+        let notify_msg = super::wake_note::completion(notify, wake);
         let pattern_note = notify::status_note(params.notify_pattern.as_deref());
 
         let stall_msg = match params.stall_wake_seconds {
@@ -2391,10 +2407,7 @@ impl BashTool {
                     .arm_stall_watchdog(&info.task_id, requested)
                     .await
                 {
-                    Some(effective) => format!(
-                        "Stall watchdog armed: you will be woken after {}s with no output or progress (resets on activity).\n",
-                        effective
-                    ),
+                    Some(effective) => super::wake_note::stall(effective),
                     None => String::new(),
                 }
             }

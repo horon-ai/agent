@@ -58,28 +58,6 @@ pub fn origin_id(paths: &SessionPaths) -> Result<OriginId, StoreError> {
     }
 }
 
-/// The host-local head this machine last selected, mirroring the facade rule:
-/// an explicit `false` flag means no selection, so diverged heads stay refused.
-fn selected(paths: &SessionPaths, id: &SessionId) -> Result<Option<EventId>, StoreError> {
-    let directory = paths.session_dir(id)?;
-    match std::fs::read(directory.join("local-head-explicit.json")) {
-        Ok(bytes) => {
-            if !serde_json::from_slice::<bool>(&bytes).map_err(crate::cache_io::json_error)? {
-                return Ok(None);
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    match std::fs::read(directory.join("local-head.json")) {
-        Ok(bytes) => Ok(Some(
-            serde_json::from_slice::<EventId>(&bytes).map_err(crate::cache_io::json_error)?,
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
 /// Append one `ArchiveChanged` event to the session's selected head.
 ///
 /// The exclusive session writer is taken before the head is read, so no other
@@ -107,7 +85,7 @@ pub fn record(
     }
     let mut writer = BlockingWriter::open(paths.clone(), id.clone())?;
     let graph = EventGraph::open(paths, id)?;
-    let head = graph.selected_head(selected(paths, id)?.as_ref())?;
+    let head = graph.selected_head(crate::selection::selected(paths, id)?.as_ref())?;
     let current = graph.replay(Some(&head))?.archive().is_some_and(|state| state.archived);
     if current == archived {
         return Ok(ArchiveOutcome::Unchanged { head });
@@ -155,18 +133,6 @@ pub fn record(
 /// Propagates original damage and missing blobs.
 pub fn visibility(paths: &SessionPaths, id: &SessionId) -> Result<Option<bool>, StoreError> {
     let graph = EventGraph::open(paths, id)?;
-    let selected = selected(paths, id)?;
-    graph
-        .replay(selected.as_ref())
-        .map(|view| view.archive().map(|state| state.archived))
-        .or_else(|error| {
-            if error.code == StoreErrorCode::ConflictHeads {
-                graph
-                    .shared_head()
-                    .and_then(|head| graph.replay(Some(&head)))
-                    .map(|view| view.archive().map(|state| state.archived))
-            } else {
-                Err(error)
-            }
-        })
+    let view = crate::selection::replay(paths, id, &graph)?;
+    Ok(view.archive().map(|state| state.archived))
 }

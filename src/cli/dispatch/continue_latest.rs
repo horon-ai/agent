@@ -43,30 +43,7 @@ pub(super) fn latest_workspace_session(home: &Path, cwd: &Path, resumes_here: bo
     if !paths.root().try_exists()? {
         return Err(no_session());
     }
-    let probe = store::ReadProbe::default();
-    let list = if resumes_here {
-        store::catalog::list_to_resume
-    } else {
-        store::catalog::list
-    };
-    let rows = match list(&paths, probe.clone()) {
-        Ok(rows) => rows,
-        Err(error) if error.code == store::StoreErrorCode::Busy => {
-            let mut rows = Vec::new();
-            for source in store::reader::sources(&paths)? {
-                if source.layout != store::reader::SourceLayout::Canonical {
-                    continue;
-                }
-                match store::catalog::row(&paths, &source.session_id, probe.clone()) {
-                    Ok(row) => rows.push(row),
-                    Err(error) if error.code == store::StoreErrorCode::Busy => continue,
-                    Err(error) => return Err(error.into()),
-                }
-            }
-            rows
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let rows = crate::cli::sessions::saved_sessions(&paths, resumes_here)?;
     rows.into_iter()
         .filter(|row| !row.archived)
         .filter(|row| {

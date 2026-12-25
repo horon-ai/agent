@@ -179,32 +179,32 @@ stricter of the two caps (`round_budget.rs:182` `single_output_max_tokens`).
 ## The loop guard
 
 The guard keeps the current turn's recent calls in a rolling window (64 records,
-`crates/app-core/src/agent/loop_guard.rs:84` `WINDOW_CAPACITY`) and answers one
+`crates/app-core/src/agent/loop_guard.rs:86` `WINDOW_CAPACITY`) and answers one
 question per dispatch decision.
 
-There is one escalation ladder and it is written in one place (`loop_guard.rs:309`
+There is one escalation ladder and it is written in one place (`loop_guard.rs:311`
 `LoopGuard::record_and_decide`).
 
 | Run length | Verdict | Source |
 | --- | --- | --- |
-| the same run 3 times | warn, then run the call | `loop_guard.rs:87` `IDENTICAL_WARN_AT`, `loop_guard.rs:352` `identical_warning_text` |
-| the same run 4 or more times | refuse and do not run the call | `loop_guard.rs:90` `IDENTICAL_REFUSE_AT`, `loop_guard.rs:349` `refusal_text` |
-| one tool of one signature refused twice | stop and end the turn | `loop_guard.rs:97` `STOP_AFTER_REFUSALS`, `loop_guard.rs:347` `stop_text` |
-| first cycle detection | warn, then run the call | `loop_guard.rs:375` `cycle_warning_text` |
-| the same cycle detected again | refuse and do not run the call | `loop_guard.rs:387` `cycle_refusal_text` |
-| the same cycle refused twice | stop and end the turn | `loop_guard.rs:385` `cycle_stop_text` |
+| the same run 3 times | warn, then run the call | `loop_guard.rs:89` `IDENTICAL_WARN_AT`, `loop_guard.rs:354` `identical_warning_text` |
+| the same run 4 or more times | refuse and do not run the call | `loop_guard.rs:92` `IDENTICAL_REFUSE_AT`, `loop_guard.rs:351` `refusal_text` |
+| one tool of one signature refused twice | stop and end the turn | `loop_guard.rs:99` `STOP_AFTER_REFUSALS`, `loop_guard.rs:349` `stop_text` |
+| first cycle detection | warn, then run the call | `loop_guard.rs:377` `cycle_warning_text` |
+| the same cycle detected again | refuse and do not run the call | `loop_guard.rs:389` `cycle_refusal_text` |
+| the same cycle refused twice | stop and end the turn | `loop_guard.rs:387` `cycle_stop_text` |
 
 A run is the same tool with the same input. `identical_run` compares the tool name and
-the signature together (`loop_guard.rs:463` `identical_run`), and the refusal counter
-keys on both (`loop_guard.rs:342` `refusals.entry`). So `read`, then
+the signature together (`loop_guard.rs:465` `identical_run`), and the refusal counter
+keys on both (`loop_guard.rs:344` `refusals.entry`). So `read`, then
 `lsp_diagnostics`, then `read` in one path is three calls and not one run. One tool's
 refusals do not raise another tool's ladder either.
 
 A refused call is recorded too, so repeating the same input after a refusal climbs the
-ladder instead of starting over (`loop_guard.rs:309` `LoopGuard::record_and_decide`).
+ladder instead of starting over (`loop_guard.rs:311` `LoopGuard::record_and_decide`).
 Comparison uses the normalized signature. Object keys are sorted and the `intent` field
 is dropped, so two calls that differ only in the stated reason count as the same
-(`loop_guard.rs:463` `identical_run`, the `intent` skip is `loop_guard.rs:539`
+(`loop_guard.rs:465` `identical_run`, the `intent` skip is `loop_guard.rs:541`
 `skip_intent`).
 
 The guard is consulted once per dispatch decision and never inside a running group
@@ -216,24 +216,24 @@ answered never reach a tool, so they are not recorded and not judged. The dispat
 boundary belongs to the caller, and the module knows nothing about concurrency.
 
 Identical runs and cycles climb the same ladder. The cycle detector triggers when a
-cycle of 2 to 6 calls repeats three times (`loop_guard.rs:476` `cycle_run`), and the
-first detection only warns (`loop_guard.rs:375` `cycle_warning_text`). After that the
-same cycle is refused and then stopped (`loop_guard.rs:387` `cycle_refusal_text`). A
+cycle of 2 to 6 calls repeats three times (`loop_guard.rs:478` `cycle_run`), and the
+first detection only warns (`loop_guard.rs:377` `cycle_warning_text`). After that the
+same cycle is refused and then stopped (`loop_guard.rs:389` `cycle_refusal_text`). A
 warning that repeats forever is not a stop, and a daemon stuck in
 `read a.rs -> bash -> read a.rs` would, if left alone, pile up one notification per
 dispatch and never end. A cycle's identity is its member tool names and signatures
-reduced to the lexicographically smallest rotation (`loop_guard.rs:431` `cycle_key`),
+reduced to the lexicographically smallest rotation (`loop_guard.rs:433` `cycle_key`),
 so `read -> bash` and `bash -> read` are one loop and a phase rotation does not restart
-the ladder. Ladder state lives in one `Option<CycleLadder>` slot (`loop_guard.rs:270`
-`cycle_ladder`, the struct is `loop_guard.rs:283` `CycleLadder`) and is dropped the
-moment the tail is no longer that cycle (`loop_guard.rs:335` `cycle_ladder`), so
+the ladder. Ladder state lives in one `Option<CycleLadder>` slot (`loop_guard.rs:272`
+`cycle_ladder`, the struct is `loop_guard.rs:285` `CycleLadder`) and is dropped the
+moment the tail is no longer that cycle (`loop_guard.rs:337` `cycle_ladder`), so
 changing one step's input clears the refusal.
 
 The cycle detector skips a rotation whose members all target different identities, so
-work that alternates between different files is never warned about (`loop_guard.rs:500`
+work that alternates between different files is never warned about (`loop_guard.rs:502`
 `every_member_has_a_target`). That exception is narrower than it sounds.
 `target_identity` exists only for `read`, `lsp_diagnostics`, `bash_output`,
-`task_output`, and `wait` (`loop_guard.rs:576` `target_identity`), and every other tool
+`task_output`, and `wait` (`loop_guard.rs:578` `target_identity`), and every other tool
 answers `None`, so `every_member_has_a_target` is false and the cycle is not exempt.
 Cycling `ls`, `webfetch`, or `agentgrep` three times between two targets therefore does
 trigger. Keeping the set narrow is deliberate. A tool that cannot read its target from
@@ -249,21 +249,22 @@ One class of call legitimately has constant input: reading a resource that chang
 its own. `wait`'s status, wait, output, tail, and list actions, the `bash_output` and
 `task_output` readers, and stateful remote tools reached through `mcp_call` (or a
 native `mcp__<server>__<tool>` call) ask the same way every time while the answer
-changes. Such a call is classified once per record (`loop_guard.rs:617` `polling_call`),
+changes. `undo` and `redo` belong to the same class, because each identical call steps
+to the next entry of the session's history. Such a call is classified once per record (`loop_guard.rs:621` `polling_call`),
 and the identical-run ladder never refuses any of them. A run of the same poll leaves
-exactly one notification at the warning rung (`loop_guard.rs:688`
-`polling_warning_text`, `loop_guard.rs:663` `poll_verdict`), and later calls of that
+exactly one notification at the warning rung (`loop_guard.rs:692`
+`polling_warning_text`, `loop_guard.rs:667` `poll_verdict`), and later calls of that
 run all execute up to the separate cap described below. A cycle whose members are all
-polling is handled the same way (`loop_guard.rs:694` `polling_cycle_warning_text`,
-`loop_guard.rs:381` `LoopGuardVerdict::Allow`). Refusing such a call would end the turn
+polling is handled the same way (`loop_guard.rs:698` `polling_cycle_warning_text`,
+`loop_guard.rs:383` `LoopGuardVerdict::Allow`). Refusing such a call would end the turn
 that is waiting for the very result it asked for, so the ladder never refuses.
 
 Waiting is bounded by a second net rather than the ladder. Consecutive polls are
-counted against a cap of 24 (`loop_guard.rs:109` `POLLING_CALL_CAP`), and the unit
+counted against a cap of 24 (`loop_guard.rs:111` `POLLING_CALL_CAP`), and the unit
 counted is deliberately coarse: it counts polls, not the same poll, because changing
 one field on each status call still spends a whole request. The first 24 polls of a run
 execute, the 25th is not dispatched, and the turn ends there
-(`loop_guard.rs:326` `consecutive_polls`, `loop_guard.rs:676` `poll_cap_stop_text`).
+(`loop_guard.rs:328` `consecutive_polls`, `loop_guard.rs:680` `poll_cap_stop_text`).
 The cap never refuses a call. It stops the turn at the 25th poll, and neither the
 identical-run ladder nor an all-polling cycle refuses. (A poll that is a member of a
 cycle containing a non-polling call can be refused as part of that cycle, which is the
@@ -272,7 +273,7 @@ the stop notice. Every later call in the round is written as a
 `[Skipped: the loop guard ended the turn]` result marked as an error, so the transcript
 stays balanced (`turn_streaming_mpsc.rs:2294` `LOOP_GUARD_SKIP`). A non-polling call
 that actually ran finishes, and the turn boundary clears the count
-(`loop_guard.rs:301` `consecutive_polls`), so the next turn starts with the full
+(`loop_guard.rs:303` `consecutive_polls`), so the next turn starts with the full
 allowance. Invalid calls and SDK-answered calls never reach the guard, because both
 loops remove them from the dispatch set before consulting it (`turn_loops.rs:1639`
 `RoundMember::Execute`, `turn_streaming_mpsc.rs:2407` `consult_loop_guard`), and
@@ -282,7 +283,7 @@ On the streaming daemon path the stop is reported as
 `TurnStopReason::LimitReached` (`turn_streaming_mpsc.rs:2298`
 `TurnStopReason::LimitReached`). That is the reason the wire protocol already carries
 for "some limit ended this turn" (the non-streaming path records the same notice and
-returns without a stop reason). Nothing in the harness restarts that turn. The stop
+returns without a stop reason, and `horon run` reports it and exits `1`). Nothing in the harness restarts that turn. The stop
 ends the turn and leaves the next move to the session owner. The SDK's retry policy
 gives up on that reason (`crates/agent-sdk/src/turn_retry.rs:407`
 `TurnStopReason::LimitReached`), and retries are scheduled only from error events,
@@ -307,12 +308,12 @@ through `update_delivery` on every call and re-arms the stall watchdog when
 `stall_wake_seconds` is given, so repeating one is a write loop rather than a wait. A
 remote tool is a poll when its name has a state word and no change word, so
 `job_status` and `get_job` are polls while `write_file`, `create_job`, and `delete_job`
-are not (`loop_guard.rs:644` `names_a_poll`). Everything else, including `read`, `ls`,
+are not (`loop_guard.rs:648` `names_a_poll`). Everything else, including `read`, `ls`,
 `agentgrep`, `bash`, `write`, and `edit`, is unaffected by this rule and keeps the full
 ladder.
 
-State lives in memory for the current turn (`loop_guard.rs:256` `LoopGuard`) and
-`reset` clears it (`loop_guard.rs:297` `LoopGuard::reset`). It drops the window, the
+State lives in memory for the current turn (`loop_guard.rs:258` `LoopGuard`) and
+`reset` clears it (`loop_guard.rs:299` `LoopGuard::reset`). It drops the window, the
 identical-run refusal counts, and the cycle ladder at once. Both turn entry points call
 it, so a loop the model broke in the previous turn starts clean in this one
 (`turn_loops.rs:443` `loop_guard.reset`, `turn_streaming_mpsc/run.rs:28` `loop_guard.reset`).
@@ -338,15 +339,15 @@ results, records the notice, and ends the turn (`turn_loops.rs:424`
 
 - Paginated reads of one file. A `read` target identity includes the requested range
   fields, so reading one file five times at different offsets is five different targets
-  (`loop_guard.rs:576` `target_identity`).
+  (`loop_guard.rs:578` `target_identity`).
 - Alternating reads of two files. A cycle whose members each target a different
-  identity is skipped (`loop_guard.rs:500` `every_member_has_a_target`), and `read` is
-  one of the five tools with a target identity (`loop_guard.rs:576` `target_identity`).
+  identity is skipped (`loop_guard.rs:502` `every_member_has_a_target`), and `read` is
+  one of the five tools with a target identity (`loop_guard.rs:578` `target_identity`).
   Alternating between two targets of `ls`, `webfetch`, or `agentgrep` does not qualify
   and does trigger. See the cycle paragraph above.
 - Reads of different paths. Different targets, as above.
 - Two tools on one path. A run is one tool with one input, so alternating `read` and
-  `lsp_diagnostics` on one file is not warned (`loop_guard.rs:463` `identical_run`).
+  `lsp_diagnostics` on one file is not warned (`loop_guard.rs:465` `identical_run`).
 - Repeated polling of a resource that changes on its own. The ladder warns once and
   neither refuses nor stops. The separate cap ends the turn only after 24 consecutive
   polls (see "Polling skips the refusal rungs, and waiting is capped").

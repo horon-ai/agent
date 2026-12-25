@@ -17,7 +17,7 @@ struct ProfileReport<'a> {
     models: BTreeSet<String>,
 }
 
-pub(super) async fn run(filter: &ModelListFilter, json: bool) -> Result<()> {
+pub(super) async fn run(filter: &ModelListFilter, json: bool, verbose: bool) -> Result<()> {
     let mut reports = Vec::new();
     let search = filter.search.as_deref().map(str::to_lowercase);
     for (name, profile) in &crate::config::config().providers {
@@ -74,12 +74,17 @@ pub(super) async fn run(filter: &ModelListFilter, json: bool) -> Result<()> {
     if let Some(profile) = filter.profile.as_deref().filter(|_| reports.is_empty()) {
         anyhow::bail!("no configured profile matches {profile:?}");
     }
+    let found = reports.iter().any(|report| !report.models.is_empty());
+    let several = reports.iter().filter(|report| !report.models.is_empty()).count() > 1;
     let mut out = io::stdout().lock();
     if json {
         serde_json::to_writer_pretty(&mut out, &serde_json::json!({ "profiles": reports }))?;
         writeln!(out)?;
     } else {
         for report in reports {
+            if verbose && !filter.refresh {
+                writeln!(out, "{:?}: {} model(s)", report.profile, report.models.len())?;
+            }
             if filter.refresh {
                 if let Some(reason) = report.reason {
                     writeln!(out, "{:?}: {} ({reason})", report.profile, report.status)?;
@@ -88,9 +93,17 @@ pub(super) async fn run(filter: &ModelListFilter, json: bool) -> Result<()> {
                 }
             }
             for model in report.models {
-                writeln!(out, "{model}")?;
+                if several {
+                    writeln!(out, "{model}\t{}", report.profile)?;
+                } else {
+                    writeln!(out, "{model}")?;
+                }
             }
         }
+    }
+    drop(out);
+    if let Some(search) = filter.search.as_deref().filter(|_| !found) {
+        anyhow::bail!("no model id matches {search:?}");
     }
     Ok(())
 }

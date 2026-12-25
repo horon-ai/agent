@@ -1,6 +1,18 @@
 //! Small helpers shared by the translation arms.
 
+use super::BridgeState;
 use serde_json::Value;
+
+impl BridgeState {
+    /// Whether a client request is still waiting for the daemon to answer `id`.
+    pub(crate) fn awaits_reply(&self, id: u64) -> bool {
+        self.pending_simple.iter().any(|(pending, ..)| *pending == id)
+            || self
+                .pending_attaches
+                .iter()
+                .any(|attach| attach.subscribe_id == id || attach.state_id == id)
+    }
+}
 
 /// Whether translating this daemon event may perform synchronous file I/O.
 ///

@@ -153,3 +153,45 @@ async fn the_streaming_round_stores_the_same_verdicts() {
 
     assert_every_outcome_is_stored(&agent);
 }
+
+/// A name the session does not allow costs the model one refused result, not
+/// the turn: the valid call beside it runs and the turn reaches its answer.
+#[tokio::test]
+async fn a_tool_the_session_does_not_allow_is_refused_and_the_turn_goes_on() {
+    let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+    for streaming in [false, true] {
+        let mut round = crate::agent::tests::shared_tool_use("call-unknown", "nosuchtool", &json!({}));
+        round.extend(crate::agent::tests::shared_tool_use(
+            "call-ok",
+            "read",
+            &json!({ "key": "ok" }),
+        ));
+        round.push(crate::agent::tests::shared_round_end());
+        let (provider, _prompts) = crate::agent::tests::shared_round_provider(vec![round]);
+        let session = Session::create_with_id(format!("refused-tool-{streaming}"), None, None);
+        let allowed = HashSet::from(["read".to_string()]);
+        let mut agent = Agent::new_with_session(provider, registry_with_verdict_tool().await, session, Some(allowed));
+        agent.add_message(
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "call a tool that does not exist".into(),
+                cache_control: None,
+            }],
+        );
+
+        if streaming {
+            let (out, _rx) = tokio::sync::mpsc::unbounded_channel();
+            agent.run_turn_streaming_mpsc(out).await.unwrap();
+        } else {
+            agent.run_turn(false).await.unwrap();
+        }
+
+        assert_eq!(
+            stored_verdicts(&agent),
+            vec![
+                ("call-unknown".to_string(), Some(ToolVerdict::Rejected), Some(true)),
+                ("call-ok".to_string(), Some(ToolVerdict::Ok), None),
+            ]
+        );
+    }
+}

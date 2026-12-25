@@ -352,6 +352,47 @@ fn active_profile_name(args: &Args, config: &Config) -> Option<String> {
     .or_else(|| nonempty(config.provider.default_provider.as_deref()))
 }
 
+/// The `set_model` spec that gives a session the launch's own model and
+/// profile, or `None` when the launch names neither.
+///
+/// `--model` and `--provider-profile` configure a daemon only when this launch
+/// starts it, so an adapter that attaches to a running one has to select them
+/// for its session.
+pub(crate) fn session_model_spec(
+    provider: &ProviderChoice,
+    model: Option<&str>,
+    provider_profile: Option<&str>,
+) -> Result<Option<String>> {
+    let model = nonempty(model);
+    let profile = nonempty(provider_profile).or_else(|| match provider {
+        ProviderChoice::Profile(name) => nonempty(Some(name)),
+        ProviderChoice::Auto | ProviderChoice::OpenaiCompatible => None,
+    });
+    let Some(profile) = profile else {
+        return Ok(model);
+    };
+    let model = model
+        .or_else(|| profile_default_model(&profile))
+        .with_context(|| format!("Provider profile '{profile}' names no default_model; pass --model"))?;
+    if model
+        .split_once(':')
+        .is_some_and(|(prefix, _)| prefix.trim() == profile)
+    {
+        return Ok(Some(model));
+    }
+    Ok(Some(format!("{profile}:{model}")))
+}
+
+/// The model a profile starts with when a launch names none.
+fn profile_default_model(profile: &str) -> Option<String> {
+    if let Some(named) = crate::config::config().providers.get(profile) {
+        return nonempty(named.default_model.as_deref())
+            .or_else(|| named.models.iter().find_map(|model| nonempty(Some(&model.id))));
+    }
+    let builtin = crate::provider_catalog::openai_compatible_profile_by_id(profile)?;
+    crate::provider_catalog::resolve_openai_compatible_profile(builtin).default_model
+}
+
 /// The first key that names a value, ignoring unset and blank variables.
 fn env_nonempty(keys: &[&str]) -> Option<String> {
     for key in keys {

@@ -19,6 +19,9 @@ pub(crate) enum SimpleKind {
     /// and acknowledging a delete that later failed would report a transcript
     /// as gone while it is still there. Only `done` answers this one.
     Delete,
+    /// `clear`, `rewind` or `rewind_undo`, awaiting `done` or the `history` that
+    /// is left: the daemon acks one it then refuses, as it does during a turn.
+    HistoryEdit,
     /// Awaiting `model_changed`, which carries its own error field.
     Model,
     /// Awaiting `reasoning_effort_changed`.
@@ -60,7 +63,12 @@ impl SimpleKind {
     pub(super) fn error_is_reply_only(&self) -> bool {
         matches!(
             self,
-            Self::Tools | Self::ToolControl | Self::ContinueRun | Self::ApplyControl | Self::ControlReceipt
+            Self::Tools
+                | Self::ToolControl
+                | Self::ContinueRun
+                | Self::ApplyControl
+                | Self::ControlReceipt
+                | Self::HistoryEdit
         )
     }
 }

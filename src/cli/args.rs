@@ -59,7 +59,7 @@ impl Command {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "horon-agent")]
+#[command(name = "horon-agent", bin_name = "horon-agent")]
 #[command(version = horon_agent_build_meta::version())]
 #[command(about = "horon-agent: A headless coding agent for OpenAI-compatible model endpoints")]
 pub(crate) struct Args {
@@ -160,8 +160,8 @@ pub(crate) struct Args {
     #[arg(long, global = true)]
     pub(crate) provider_profile: Option<String>,
 
-    /// Tool profile to expose to the model: core (headless default), full, minimal/lite, or none.
-    #[arg(long, global = true)]
+    /// Tool profile to expose to the model: core (headless default), full, acp, minimal/lite, or none.
+    #[arg(long, global = true, value_parser = crate::config::parse_tool_profile)]
     pub(crate) tool_profile: Option<String>,
 
     /// UI and agent response language: auto (detect OS locale; fallback en) or en, ko, jp, zh, es (aliases: ja -> jp, cn -> zh).
@@ -500,7 +500,7 @@ pub(crate) enum Command {
     /// Inspect and settle durable pending inputs
     RuntimeState(RuntimeStateCommand),
 
-    /// Debug socket CLI - interact with running horon-agent server
+    /// Debug socket CLI - interact with a running server started with `[display] debug_socket = true`
     Debug {
         /// Debug command to run (list, start, sessions, create_session, message, tool, state, history, etc.)
         #[arg(default_value = "help")]
@@ -775,9 +775,10 @@ pub(crate) enum ApprovalsCommand {
         #[arg(long, value_name = "ID")]
         request_id: String,
 
-        /// Tool call the verdict applies to. Required: a verdict names one call.
+        /// Tool call the verdict applies to. Needed only when the request can
+        /// cover several calls; a call held by the approval mode names itself
         #[arg(long, value_name = "ID")]
-        tool_call_id: String,
+        tool_call_id: Option<String>,
 
         /// What to do with the named call
         #[arg(long, value_enum)]
@@ -977,11 +978,11 @@ pub(crate) enum SessionCommand {
 
     /// Migrate legacy originals into the event store (dry run unless --apply)
     Migrate {
-        /// Sessions to migrate. Defaults to every legacy original in the source HOME.
+        /// Sessions to migrate; --all takes every legacy original in the source HOME instead
         session: Vec<String>,
 
         /// Migrate every legacy original in the source HOME
-        #[arg(long)]
+        #[arg(long, required_unless_present = "session")]
         all: bool,
 
         /// Legacy HOME to read. Defaults to this HOME. Originals are never modified.
@@ -1118,8 +1119,8 @@ pub(crate) enum AmbientCommand {
 pub(crate) enum MemoryCommand {
     /// List all stored memories
     List {
-        /// Filter by scope (project, global, all)
-        #[arg(short, long, default_value = "all")]
+        /// Filter by scope
+        #[arg(short, long, default_value = "all", value_parser = ["project", "global", "all"])]
         scope: String,
 
         /// Filter by tag
@@ -1142,8 +1143,8 @@ pub(crate) enum MemoryCommand {
         /// Output file path
         output: String,
 
-        /// Export scope (project, global, all)
-        #[arg(short, long, default_value = "all")]
+        /// Export scope
+        #[arg(short, long, default_value = "all", value_parser = ["project", "global", "all"])]
         scope: String,
     },
 
@@ -1152,8 +1153,8 @@ pub(crate) enum MemoryCommand {
         /// Input file path
         input: String,
 
-        /// Import scope (project, global)
-        #[arg(short, long, default_value = "project")]
+        /// Import scope
+        #[arg(short, long, default_value = "project", value_parser = ["project", "global"])]
         scope: String,
 
         /// Overwrite existing memories with same ID

@@ -209,7 +209,7 @@ impl Tool for ReadTool {
         if read_archive::resolve(&params.file_path, &cwd)?.is_some() {
             return read_archive::read_archive(&params, &ctx, &cwd);
         }
-        if read_sqlite::resolve(&params.file_path, &cwd).is_some() {
+        if read_sqlite::resolve(&params.file_path, &cwd)?.is_some() {
             return read_sqlite::read_sqlite(&params, &ctx, &cwd);
         }
         let (authored_path, selector) = split_path_and_selector(&params.file_path, &cwd)?;
@@ -257,6 +257,21 @@ impl Tool for ReadTool {
         // that will actually be opened so neither form slips past a deny rule.
         if suffix_note.is_some() || authored_path != params.file_path {
             super::path_policy::enforce_path("read", &path, &ctx)?;
+        }
+
+        // Opening a named pipe waits for a writer that may never come, and a
+        // device may never end. A path only the client knows has no metadata.
+        if let Ok(found) = std::fs::metadata(&path)
+            && !found.is_file()
+        {
+            return Err(if found.is_dir() {
+                anyhow::anyhow!("{} is a directory. List it with `ls`.", params.file_path)
+            } else {
+                anyhow::anyhow!(
+                    "{} is a named pipe, a socket or a device, not a regular file. Read it with `bash` and a timeout.",
+                    params.file_path
+                )
+            });
         }
 
         // An image, PDF or binary path needs bytes, vision encoding or PDF
@@ -313,7 +328,7 @@ impl Tool for ReadTool {
             selector,
             Selector::Raw | Selector::Lines { raw: true, .. } | Selector::Tail { raw: true, .. }
         );
-        let (content, notebook) = if raw {
+        let (mut content, notebook) = if raw {
             (content, None)
         } else {
             super::notebook::open(&path, content)
@@ -335,6 +350,12 @@ impl Tool for ReadTool {
         let previous = read_key
             .as_ref()
             .and_then(|key| read_state::lookup(&ctx.session_id, key));
+        // An invisible byte order mark would be part of line 1 and of its
+        // anchor. The edit tools leave the mark in the file.
+        if !raw {
+            let mark = super::file_write::split_byte_order_mark(&content).0.len();
+            content.drain(..mark);
+        }
         if !params.full
             && dedup
             && !edit_evidence

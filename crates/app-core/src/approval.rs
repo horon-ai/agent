@@ -15,6 +15,8 @@
 //! 3. A restricted path outranks `Off` for the same reason, and a scoped grant
 //!    never covers one: `[tools] restricted_paths` is a standing "ask me".
 
+use std::borrow::Cow;
+
 use crate::config::{ApprovalMode, BashPatternApproval, BashPatternRule};
 use crate::tool::ToolEffects;
 
@@ -174,20 +176,38 @@ fn has_unquoted_shell_control(command: &str) -> bool {
     false
 }
 
+/// The command line a call starts, for the checks that judge command text.
+///
+/// `monitor` runs its `command` through the same shell as `bash`, and an ad hoc
+/// `mcp` connect starts `command` with `args`, so a pattern or a danger class
+/// that holds one holds the others.
+pub fn started_command<'a>(tool: &str, input: &'a serde_json::Value) -> Option<Cow<'a, str>> {
+    if !matches!(tool, "bash" | "monitor" | "mcp") {
+        return None;
+    }
+    let command = input.get("command")?.as_str()?;
+    let args = input
+        .get("args")
+        .filter(|_| tool == "mcp")
+        .and_then(|args| args.as_array());
+    let Some(args) = args else {
+        return Some(Cow::Borrowed(command));
+    };
+    let words = std::iter::once(command).chain(args.iter().filter_map(|arg| arg.as_str()));
+    Some(Cow::Owned(words.collect::<Vec<_>>().join(" ")))
+}
+
 /// The command-risk class of a call, for `dual_confirm_classes` to match.
 ///
 /// Reuses [`horon_agent_command_risk::assess`] rather than re-classifying: a
-/// class is exactly a verdict this crate already makes. Only a shell command
-/// names one, because only a shell command has a blast radius to assess.
+/// class is exactly a verdict this crate already makes. Only a call that starts
+/// a command names one, because only a command has a blast radius to assess.
 pub fn danger_class(
     tool: &str,
     input: &serde_json::Value,
     working_dir: Option<&std::path::Path>,
 ) -> Option<&'static str> {
-    if tool != "bash" {
-        return None;
-    }
-    let command = input.get("command")?.as_str()?;
+    let command = started_command(tool, input)?;
     let mut context = horon_agent_command_risk::RiskContext::from_env(working_dir.map(std::path::Path::to_path_buf));
     // Assess the same scratch path the child shell actually receives, the way
     // `bash_destructive_gate` does. Without this the daemon's own environment
@@ -199,7 +219,7 @@ pub fn danger_class(
     // from one side setting it and the other not. The helper answers `None` on a
     // platform whose shells receive no scratch directory.
     context.scratch_dir = super::tool::tool_scratch_dir_for_risk();
-    let assessment = horon_agent_command_risk::assess(command, &context);
+    let assessment = horon_agent_command_risk::assess(&command, &context);
     if assessment.level.runs_immediately() {
         None
     } else {
@@ -288,9 +308,9 @@ pub fn evaluate(call: ApprovalCall<'_>) -> ApprovalEvaluation {
         ApprovalMode::Write => {
             // `write` asks before a call that can mutate files, and before a
             // call that runs a process or reaches the network. A tool that
-            // declares a write effect but names no path (todo, ask, undo,
-            // monitor, checkpoint) keeps running, because there is no file to
-            // approve and asking would be noise the user cannot act on.
+            // declares a write effect but names no path (todo, ask, undo, a
+            // file monitor, checkpoint) keeps running, because there is no file
+            // to approve and asking would be noise the user cannot act on.
             let mutates_a_named_file = !paths.is_empty() && (effects.writes() || effects.appends());
             if effects.processes() || effects.networks() {
                 ApprovalEvaluation::RequiresApproval {

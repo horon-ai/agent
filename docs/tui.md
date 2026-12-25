@@ -54,7 +54,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | `alt+r` | Continue the last failed turn |
 | `shift+tab` | Next reasoning effort for this session (the status line changes at once) |
 | `alt+p` / `ctrl+p` | Pick a model / cycle the shortlist |
-| `alt+m` | Plan mode (read-only) |
+| `alt+m` | Plan mode (read-only); needs `[tools] plan_mode = true` in `config.toml` ([safety.md](safety.md#plan-mode)) |
 | `ctrl+t` | Show or hide reasoning |
 | `alt+t` | Hide or show finished tool calls |
 | `ctrl+o` | Expand or fold the selected tool result |
@@ -67,7 +67,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | `alt+left`/`alt+b`, `alt+right`/`alt+f` | Move by word |
 | `ctrl+r` / `ctrl+g` / `ctrl+v` | Search sent drafts / edit in `$EDITOR` / attach clipboard image at the caret |
 | `tab` | Take the slash-menu selection or complete a path |
-| `y` / `a` / `n` | Approve once / always / deny a parked tool call |
+| `y` / `a` / `n` | Approve once / always / deny a parked tool call. A prompt that comes up while you type takes the keys once the typing pauses |
 
 `/keys` lists the keys in force.
 
@@ -106,7 +106,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | Tokens | `/stats` |
 | Review by a second agent that does not edit | `/review [focus]` for the changes in the working tree, `/review #12 [focus]` or `/review pr://12` for a pull request, `/review main.. [focus]` for the commits since `main` (any `a..b` works), `/review 1a2b3c4` for one commit; findings come with a priority and a verdict |
 | Review and commit | `/diff [staged\|unstaged]`, `/commit <message>` |
-| Export | `/export <path>` (offline HTML) |
+| Export | `/export <path>` (offline HTML; `~/` is your home directory) |
 | Skills, tools, MCP | `/skills`, `/tools`, `/mcp` |
 | Literal slash or local shell | `//text` sends literal `/text`; `!command` runs a local shell command and keeps output in the transcript; `!!command` runs locally without keeping output and stops after 10 s (neither `!` form is sent to the model or daemon) |
 | Language | `/language ui en` changes only the TUI; `/language reply ko` changes only generated replies; `/language status` checks both. |
@@ -133,12 +133,14 @@ Set English menus with `/language ui en` (also in **Settings → Appearance → 
 - Code blocks show a language row and colour keywords, strings, numbers and comments; `#` headings get a rule, and task lists use checkboxes.
 - The start screen shows `◆ horon`, `Send a message to start` and key hints. In a terminal at least 14 rows and 40 columns the input is a box with the status segments in its top border and key hints in its bottom border; a smaller terminal draws the status row above the draft and the hints below it.
 - When a built-in file tool returns a verified diff, its collapsed card shows changed paths, added and removed counts, and numbered, highlighted change lines. Expand the card (default: `ctrl+o`) to inspect the original tool output, including context and messages. Outputs without a usable diff still use a plain preview.
+- A line that arrives while an answer streams (a notice, a queued message, what a command answered) is drawn under the answer, which goes on growing above it.
 - Tabs in tool output become spaces and other control characters are dropped, so card edges stay aligned.
 - The wheel moves one row per event; events that arrive before the next frame are drawn together.
 - A left-button drag selects conversation text. The selection follows the text when you scroll, dragging past the top or bottom edge scrolls that way, and `ctrl+c` (or `cmd+c` where the terminal passes it) copies it, including rows scrolled off screen, without the card rails. Releasing the button copies nothing.
 - The status line shows model, effort, context use (`8%|1M`), tokens and the session's average output speed (`tok/s`).
 - The `Todos` panel disappears when every item is complete or cancelled. Use `/todo` to see the full list or reopen an item.
 - The `Subagents` panel shows up to three queued or running `task` children as `name (role · model · effort)` with their latest tools. `/subagents` lists and changes the roles ([swarm.md](swarm.md#managing-subagents)); the TUI draws each role as a block with its source, model, effort and tools, each value followed by where it came from, in the interface language. A finished, failed or cancelled child stays as a row while a sibling still runs. The panel closes when the last child finishes or you switch sessions. Ask the agent to read `agent://<session_id>` for a saved answer or cancel an active job with `wait action="cancel" task_id="…"`.
+- When any other background job of this session ends (a `bash` job, for example), one line such as `background job · build · completed · 8.0s · exit 0` says so, also while the session is idle.
 - Incoming IRC messages surface a system notice attributing the sender (`[IRC ← …]` for internal subagents/swarm peers, `[IRC external ← …]` for consented external sessions).
 - While this session's tools run processes, the status line also shows each tool's share of the whole machine, CPU then memory (`bash 31%/4% · eval 2%/1%`); `/resources` lists every process. Shared MCP servers, language servers and the daemon itself are not counted.
 - Each turn you start ends with one dim line, `TPS 145.8 tok/s. Cache hit 99.6%, 14.5s`: the turn's output speed from first to last streamed token, the share of its prompt tokens read from the provider's cache, and its whole duration, tools included. A figure that was not measured is left out (speed needs 500 ms of streaming). `transcript.turn_usage = false` hides the line.

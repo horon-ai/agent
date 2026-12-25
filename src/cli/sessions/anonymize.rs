@@ -34,13 +34,7 @@ struct Exported {
 
 fn load(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Exported> {
     let graph = store::EventGraph::open(paths, id)?;
-    let view = match graph.replay(None) {
-        Ok(view) => view,
-        Err(error) if error.code == store::StoreErrorCode::ConflictHeads => {
-            graph.replay(Some(&graph.shared_head()?))?
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let view = store::selection::replay(paths, id, &graph)?;
     let metadata = view.metadata();
     Ok(Exported {
         id: id.clone(),

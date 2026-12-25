@@ -132,3 +132,24 @@ async fn execute_rejects_with_the_allow_check_before_the_deny_check() {
     let kept = stored(session).expect("the policy is stored");
     assert_eq!(Arc::strong_count(&kept), 2);
 }
+
+/// Starting a command through `monitor` or `mcp` is running a process: the
+/// approval gate and the command patterns must see it the way they see `bash`.
+#[test]
+fn a_call_that_starts_a_command_is_judged_like_bash() {
+    let monitor = monitor::MonitorTool::new();
+    let watch_command = json!({"action": "create", "kind": "command", "command": "make test"});
+    let watch_file = json!({"action": "create", "kind": "file", "path": "/tmp/a.log"});
+    let rearm = json!({"action": "rearm", "id": "m1"});
+    assert!(monitor.effects_for_input(&watch_command).processes());
+    assert!(monitor.effects_for_input(&rearm).processes());
+    assert!(!monitor.effects_for_input(&watch_file).processes());
+
+    let connect = json!({"action": "connect", "server": "x", "command": "node", "args": ["server.js"]});
+    let commands = [("monitor", &watch_command), ("mcp", &connect), ("write", &connect)]
+        .map(|(tool, input)| crate::approval::started_command(tool, input).map(|command| command.into_owned()));
+    assert_eq!(
+        commands,
+        [Some("make test".to_string()), Some("node server.js".to_string()), None]
+    );
+}

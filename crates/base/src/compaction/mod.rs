@@ -54,6 +54,7 @@ pub mod jobs;
 mod method_order;
 pub mod recovery;
 pub mod rewind_summary;
+mod running_turn;
 pub mod source_projection;
 pub mod summary;
 
@@ -227,6 +228,9 @@ pub struct CompactionManager {
     /// provider usage report to produce one calibration sample.
     request_estimate_tokens: Option<u64>,
 
+    /// Measured system prompt and tool schemas of this session's requests.
+    prompt_overhead_tokens: Option<usize>,
+
     /// Smoothed `observed / estimated` ratio for the current route. Corrects the
     /// script-aware estimator for the active tokenizer and request overhead;
     /// reset when the provider route changes.
@@ -340,6 +344,7 @@ impl CompactionManager {
             observed_input_tokens: None,
             observed_estimate_tokens: None,
             request_estimate_tokens: None,
+            prompt_overhead_tokens: None,
             calibration_ratio: None,
             projection_truncated: false,
             last_compaction: None,
@@ -1466,16 +1471,12 @@ impl CompactionManager {
 
     /// Get current token estimate using the caller's message list
     pub fn token_estimate_with(&self, all_messages: &[Message]) -> usize {
-        estimate_compaction_tokens_from_text(
-            self.active_summary.as_ref(),
-            self.active_messages(all_messages),
-            self.token_budget,
-        )
+        self.context_estimate(self.active_summary.as_ref(), self.active_messages(all_messages))
     }
 
     /// Get current token estimate (backward compat — uses 0 messages, only summary + observed)
     pub fn token_estimate(&self) -> usize {
-        estimate_compaction_tokens_from_text(self.active_summary.as_ref(), &[], self.token_budget)
+        self.context_estimate(self.active_summary.as_ref(), &[])
     }
 
     /// Store provider-reported input token usage for compaction decisions.
@@ -1679,7 +1680,9 @@ impl CompactionManager {
         mut limits: SummaryLimits,
     ) -> Result<u64, jobs::StartRefusal> {
         // The kept tail starts mid-turn when the cutoff is not a turn start;
-        // the summary then has to carry the original request forward.
+        // the summary then has to carry the original request forward. The
+        // cutoff already kept the newest user message if it could.
+        limits.keep_newest_user = false;
         limits.split_turn =
             cutoff < active.len() && !horon_agent_compaction_core::pruning::is_turn_start(&active[cutoff]);
         let now = tokio::time::Instant::now();
@@ -2147,7 +2150,9 @@ impl CompactionManager {
             return false;
         }
 
-        let history = (!all_messages.is_empty()).then_some(all_messages);
+        // The job captured the messages after the boundary in force, so only
+        // those are compared; the full history differs from the second one on.
+        let history = (!all_messages.is_empty()).then(|| self.active_messages(all_messages));
         if !recovery::result_is_applicable(
             &result.summary_text,
             result.openai_encrypted_content.as_deref(),
@@ -2175,16 +2180,16 @@ impl CompactionManager {
             }
         };
 
-        let active_len = self.active_messages(all_messages).len();
+        let active = self.active_messages(all_messages);
         let applied_cutoff = result.covered_messages.min(covered);
-        let leaves_no_healthy_tail = applied_cutoff > active_len.saturating_sub(MIN_TURNS_TO_KEEP);
+        let leaves_no_healthy_tail = applied_cutoff > active.len().saturating_sub(MIN_TURNS_TO_KEEP);
         if !all_messages.is_empty() && leaves_no_healthy_tail {
             self.discard_job(job, jobs::DiscardReason::PrefixChanged, now);
             return false;
         }
 
         let summary = Summary {
-            text: result.summary_text,
+            text: running_turn::with_request(result.summary_text, active, applied_cutoff, prior_text),
             openai_encrypted_content: result.openai_encrypted_content,
             native_window: result.native_window,
             native_route: result.native_route.as_ref().map(|route| NativeRouteBinding {
@@ -2195,9 +2200,8 @@ impl CompactionManager {
             covers_up_to_turn: applied_cutoff,
             original_turn_count: applied_cutoff,
         };
-        let active = self.active_messages(all_messages);
         let tail = &active[applied_cutoff.min(active.len())..];
-        let post_tokens = estimate_compaction_tokens_from_text(Some(&summary), tail, self.token_budget);
+        let post_tokens = self.context_estimate(Some(&summary), tail);
         if post_tokens > self.token_budget {
             self.discard_job(job, jobs::DiscardReason::TailBudgetExceeded, now);
             return false;
@@ -2357,7 +2361,7 @@ impl CompactionManager {
 
         // Reducing an oversized projection happens on this owned copy only. The
         // caller's messages are the stored originals and keep their exact bytes.
-        if estimate_compaction_tokens_from_text(None, &result, self.token_budget) > self.token_budget {
+        if self.context_estimate(None, &result) > self.token_budget {
             let truncated = emergency_truncate_large_payloads(
                 &mut result,
                 EMERGENCY_TOOL_RESULT_MAX_CHARS,
@@ -2502,20 +2506,12 @@ impl CompactionManager {
 
         let pre_tokens = self.effective_token_count_with(all_messages) as u64;
         self.log_compaction_state("hard_compact_start", "hard_compact", all_messages);
-        let min_kept = active
-            .len()
-            .saturating_sub(
-                active
-                    .iter()
-                    .rposition(horon_agent_compaction_core::is_user_intent)
-                    .unwrap_or(active.len()),
-            )
+        // The newest user message stays unless the plan had to cut its turn.
+        let planned = active.len().saturating_sub(self.recent_cutoff_from(active));
+        let min_kept = running_turn::messages_since_request(active)
+            .min(planned)
             .max(MIN_TURNS_TO_KEEP);
-        let mut turns_to_keep = active
-            .len()
-            .saturating_sub(self.recent_cutoff_from(active))
-            .min(active.len() - 1)
-            .max(min_kept);
+        let mut turns_to_keep = planned.min(active.len() - 1).max(min_kept);
         let cutoff = loop {
             let cutoff = safe_compaction_cutoff(active, active.len().saturating_sub(turns_to_keep));
             if turns_to_keep == min_kept
@@ -2549,16 +2545,12 @@ impl CompactionManager {
         self.generation = self.generation.wrapping_add(1);
 
         let dropped_count = cutoff;
-        let summary_text = build_emergency_summary_text(
-            self.active_summary.as_ref().map(|summary| summary.text.as_str()),
-            dropped_count,
-            pre_tokens,
-            self.token_budget,
-            &active[..cutoff],
-        );
+        let prior = self.active_summary.as_ref().map(|summary| summary.text.as_str());
+        let summary_text =
+            build_emergency_summary_text(prior, dropped_count, pre_tokens, self.token_budget, &active[..cutoff]);
 
         let summary = Summary {
-            text: summary_text,
+            text: running_turn::with_request(summary_text, active, cutoff, prior),
             openai_encrypted_content: None,
             native_window: Vec::new(),
             native_route: None,

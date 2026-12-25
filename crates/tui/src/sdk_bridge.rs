@@ -603,7 +603,7 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
                         }
                         Err(error) => {
                             let lost = lost_connection(&error);
-                            let message = format!("{description}: {error}");
+                            let message = format!("{description}: {}", messages::reason(&error));
                             let failure = match sent_text {
                                 Some(text) => Incoming::SendFailed { text, message, lost },
                                 None if sets_memory => Incoming::MemorySettingsNotice(message),
@@ -873,7 +873,10 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         // The run id is read from the daemon first, so a refusal is the daemon's
         // own sentence rather than the worker's generic failure.
         Command::Retry => Ok(Some(retry::retry(client, session_id).unwrap_or_else(|error| {
-            Incoming::RetryRefused(format!("could not continue the failed turn: {error}"))
+            Incoming::RetryRefused(format!(
+                "could not continue the failed turn: {}",
+                messages::reason(&error)
+            ))
         }))),
         // The effort is answered here rather than in `apply` because the level
         // on the status line comes from the runtime report, not from the set

@@ -60,7 +60,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let theme: &Theme = &app.theme;
     let symbols = app.symbols;
     let boxed = dock_frame::is_boxed(frame.area());
-    let prompt_rows = dock::prompt_rows(app, frame.area().width);
+    let prompt_rows = dock::prompt_rows(app, frame.area().width, frame.area().height);
     // The popup lists the same commands the hint names, with their
     // descriptions, so the hint is only the fallback for a popup `esc` closed.
     let popup = if app.slash.is_open() {
@@ -103,12 +103,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     {
         // A pending event names only the tool. Without a matching argument line,
         // hiding the transcript would hide the command the user is approving.
-        if prompt_rows.len() > usize::from(frame.area().height)
-            || app
-                .transcript
-                .argument_summary_for_request(&approval.request_id)
-                .is_none()
-        {
+        if prompt_rows.len() > usize::from(frame.area().height) || app.transcript.approval_target(approval).is_none() {
             app.input_blocked = true;
             frame.render_widget(
                 Paragraph::new(i18n::ui(app.language, i18n::UiKey::ApprovalPausedEnlarge)),

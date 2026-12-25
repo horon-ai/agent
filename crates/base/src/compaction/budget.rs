@@ -1,7 +1,10 @@
 use super::{
-    CompactionManager, ContextBudget, ContextBudgetError, ContextBudgetSettings, MIN_TURNS_TO_KEEP, Message,
+    CompactionManager, ContextBudget, ContextBudgetError, ContextBudgetSettings, MIN_TURNS_TO_KEEP, Message, Summary,
     SummaryLimits, compute_context_budget, estimate_compaction_tokens_from_text, recent_cutoff_for_token_budget,
     resolve_budget_reserve_tokens,
+};
+use horon_agent_compaction_core::{
+    align_cutoff_to_turn_start, estimate_compaction_tokens_from_parts, is_user_intent, tail_budget_tokens,
 };
 
 impl CompactionManager {
@@ -70,20 +73,43 @@ impl CompactionManager {
         self.context_budget.map(|budget| budget.threshold_tokens).unwrap_or(0)
     }
 
+    /// Record what the system prompt and the tool schemas of a request cost, so
+    /// the estimate stops assuming a full tool catalog the session does not send.
+    pub fn set_prompt_overhead_tokens(&mut self, tokens: usize) {
+        self.prompt_overhead_tokens = Some(tokens);
+    }
+
+    /// Local size of a request with `summary` and `messages`: the measured
+    /// overhead replaces the fixed allowance once a request was prepared.
+    pub(super) fn context_estimate(&self, summary: Option<&Summary>, messages: &[Message]) -> usize {
+        let estimate = estimate_compaction_tokens_from_text(summary, messages, self.token_budget);
+        let assumed = estimate_compaction_tokens_from_parts(0, 0, self.token_budget);
+        match self.prompt_overhead_tokens {
+            // A budget too small for the allowance never counts the overhead.
+            Some(measured) if assumed > 0 => estimate - assumed + measured,
+            _ => estimate,
+        }
+    }
+
     /// Token allowance for the verbatim recent tail.
-    ///
-    /// A provider report larger than the local estimate means the local count
-    /// understates the request; the tail is divided by that ratio so the kept
-    /// context still lands inside the recovery band.
     pub(super) fn recent_token_allowance(&self, active: &[Message]) -> usize {
         let base = self
             .context_budget
             .map(|budget| budget.recent_tokens)
             .unwrap_or(self.compaction_config.recent_tokens);
+        self.scaled_to_report(active, base)
+    }
+
+    /// `base` tokens of `active` as the provider counts them.
+    ///
+    /// A provider report larger than the local estimate means the local count
+    /// understates the request; an allowance is divided by that ratio so the
+    /// kept context still lands inside the recovery band.
+    fn scaled_to_report(&self, active: &[Message], base: usize) -> usize {
         let Some(observed) = self.observed_input_tokens else {
             return base;
         };
-        let estimate = estimate_compaction_tokens_from_text(self.active_summary.as_ref(), active, self.token_budget);
+        let estimate = self.context_estimate(self.active_summary.as_ref(), active);
         if estimate == 0 {
             return base;
         }
@@ -107,17 +133,29 @@ impl CompactionManager {
     ///
     /// Retention is measured in tokens, not messages: the newest messages that
     /// fit the recent-tail allowance stay verbatim. At least
-    /// [`MIN_TURNS_TO_KEEP`] messages are kept and the newest user message is
-    /// never summarized away.
+    /// [`MIN_TURNS_TO_KEEP`] messages are kept. The newest user message stays
+    /// too, unless its turn alone is more than a tail can hold.
     pub fn recent_cutoff(&self, all_messages: &[Message]) -> usize {
         self.recent_cutoff_from(self.active_messages(all_messages))
     }
 
     pub(super) fn recent_cutoff_from(&self, active: &[Message]) -> usize {
         let allowance = self.recent_token_allowance(active);
-        let cutoff = recent_cutoff_for_token_budget(active, allowance, MIN_TURNS_TO_KEEP);
+        let turn_allowance = self.context_budget.map_or(usize::MAX, |budget| {
+            let whole = tail_budget_tokens(
+                budget.window,
+                budget.threshold_tokens,
+                self.compaction_config.reserve_tokens,
+            );
+            self.scaled_to_report(active, whole)
+        });
+        let cutoff = recent_cutoff_for_token_budget(active, allowance, MIN_TURNS_TO_KEEP, turn_allowance);
+        // Inside the running turn there is no better place to open the tail.
+        if active[..cutoff].iter().rposition(is_user_intent) == active.iter().rposition(is_user_intent) {
+            return cutoff;
+        }
         // Keep the retained tail opening on a user instruction when the slack
         // costs less than half the tail allowance.
-        horon_agent_compaction_core::align_cutoff_to_turn_start(active, cutoff, allowance / 2).0
+        align_cutoff_to_turn_start(active, cutoff, allowance / 2).0
     }
 }

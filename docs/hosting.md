@@ -36,7 +36,7 @@ allowed_mcp_servers = ["files"]      # exact names; [] reaches none
 
 | Need | Command |
 | --- | --- |
-| Back up or restore a user's volume | `horon volume export` / `import` (supports optional AES-256-GCM encryption via `--key-env` or `--key-file`) |
+| Back up or restore a user's memory pages | `horon volume export` / `import` (supports optional AES-256-GCM encryption via `--key-env` or `--key-file`) |
 | Manage volume encryption keys | `horon volume key create\|show\|revoke` |
 | Freeze for a snapshot | `horon volume quiesce`, then `resume` |
 | Delete a user for good | `horon volume delete-user <user_id>` (resumable: fences writes, revokes the data key, wipes the store and snapshots); `deletion-status` reports progress |

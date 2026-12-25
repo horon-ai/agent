@@ -1870,7 +1870,7 @@ jobs:
             -- tool::arg_repair::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 3 \
             -- tool::policy_route_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
@@ -2183,7 +2183,7 @@ jobs:
             -- verdict_bytes_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 1 \
+            --timeout 600 --min-passed 2 \
             -- agent::verdict_store_tests:: --nocapture
 
       - name: Run append-only turn context cohort
@@ -2456,12 +2456,18 @@ jobs:
         # `--min-passed` is the count the filter matches, so a renamed module
         # fails here instead of passing over an empty subset. The lock test is
         # in no other cohort and is the acceptance's "a second spawn still
-        # exits on the lock" half.
+        # exits on the lock" half. The same module holds the client that keeps
+        # its connection while the daemon closes one control-only connection
+        # after another, and the peek test reads a stored session on one.
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 1 \
+            --timeout 600 --min-passed 2 \
             -- bridge_lifecycle_tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
+            --timeout 600 --min-passed 1 \
+            -- translate::replication_tests::a_peek_reads --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
             --timeout 600 --min-passed 1 \
@@ -2539,7 +2545,7 @@ jobs:
             -- cancellable_work_snapshot_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 1 \
+            --timeout 600 --min-passed 2 \
             -- translate::cancellable_work_tests --nocapture
 
       - name: Run Code Mode runtime and tool tests

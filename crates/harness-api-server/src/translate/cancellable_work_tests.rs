@@ -1,5 +1,5 @@
 //! The four cancellable-work requests and their three replies, end to end
-//! through the bridge.
+//! through the bridge, and the history edits a running turn refuses.
 
 use super::*;
 use crate::translate::tests::legacy_out;
@@ -91,5 +91,36 @@ fn cancellable_work_requests_forward_and_their_replies_correlate() {
             assert_eq!(items[0].output.as_deref(), Some("aGk="));
         }
         other => panic!("expected background work list, got {other:?}"),
+    }
+}
+
+/// The daemon acks `clear` and `rewind` before it decides, so the bridge
+/// answers with what became of them, and a refusal leaves the turn running.
+#[test]
+fn a_history_edit_is_answered_by_its_outcome_and_not_by_the_ack() {
+    let mut state = cancellable_state();
+    state.observed_turn_active = true;
+    for (id, req, outcome, answer) in [
+        (20, "clear", json!({"type": "error", "message": "busy"}), "error"),
+        (21, "rewind", json!({"type": "error", "message": "busy"}), "error"),
+        (22, "clear", json!({"type": "done"}), "ok"),
+        (
+            23,
+            "rewind",
+            json!({"type": "history", "session_id": "s1", "messages": []}),
+            "ok",
+        ),
+    ] {
+        let out = state.api_request_to_legacy(&json!({"req": req, "id": id, "session_id": "s1"}));
+        let legacy_id = legacy_out(&out)["id"].clone();
+        let acked = state.legacy_event_to_api(&json!({"type": "ack", "id": legacy_id}));
+        assert!(acked.is_empty(), "{req} answered on the ack: {acked:?}");
+        let mut outcome = outcome;
+        outcome["id"] = legacy_id;
+        let reply = state.legacy_event_to_api(&outcome);
+        assert_eq!(reply.len(), 1, "{req}: {reply:?}");
+        assert_eq!(reply[0].reply_to, Some(id));
+        assert_eq!(serde_json::to_value(&reply[0]).unwrap()["ev"], answer);
+        assert!(state.observed_turn_active, "{req} ended the running turn");
     }
 }

@@ -319,9 +319,7 @@ impl App {
                     .then_some(tool.description)
                     .into_iter()
                     .collect();
-                Row::new(tool.name, "")
-                    .with_detail("tier unknown")
-                    .with_preview(preview)
+                Row::new(tool.name, "").with_preview(preview)
             })
             .collect();
         self.fill(Kind::Tools, rows);

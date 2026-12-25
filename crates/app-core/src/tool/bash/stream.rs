@@ -16,6 +16,7 @@
 
 use super::*;
 use crate::protocol::ServerEvent;
+use tokio::io::{AsyncBufReadExt, BufReader};
 
 /// The most raw command output kept in memory while a foreground command
 /// runs. Past this point only a rolling tail is retained.
@@ -88,6 +89,44 @@ impl OutputStream {
     }
 }
 
+/// The lines of a command's output, whatever bytes it writes.
+///
+/// `AsyncBufReadExt::lines` fails on the first byte that is not UTF-8. Dropping
+/// the reader there would lose the rest of the output and close the pipe under
+/// a command that is still writing, so undecodable bytes become U+FFFD instead.
+pub(super) struct OutputLines<R> {
+    reader: BufReader<R>,
+    /// The line read so far, kept here so a cancelled read loses nothing.
+    line: Vec<u8>,
+}
+
+impl<R: tokio::io::AsyncRead + Unpin> OutputLines<R> {
+    pub(super) fn new(reader: R) -> Self {
+        Self {
+            reader: BufReader::new(reader),
+            line: Vec::new(),
+        }
+    }
+
+    /// The next line without its terminator, or `None` at the end of the
+    /// output. Safe to use as a `tokio::select!` branch.
+    pub(super) async fn next_line(&mut self) -> std::io::Result<Option<String>> {
+        let read = self.reader.read_until(b'\n', &mut self.line).await;
+        if self.line.is_empty() {
+            return read.map(|_| None);
+        }
+        if self.line.last() == Some(&b'\n') {
+            self.line.pop();
+            if self.line.last() == Some(&b'\r') {
+                self.line.pop();
+            }
+        }
+        let line = String::from_utf8(std::mem::take(&mut self.line))
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+        Ok(Some(line))
+    }
+}
+
 /// Display-ready output and the bytes dropped from the normalized capture.
 #[derive(Default)]
 pub(super) struct CapturedOutput {
@@ -111,7 +150,7 @@ where
     let Some(reader) = reader else {
         return CapturedOutput::default();
     };
-    let mut lines = BufReader::new(reader).lines();
+    let mut lines = OutputLines::new(reader);
     // A trailing line with no newline still counts as output, and a command
     // that prints nothing for a while must not hold back what it already
     // printed, so the tick flushes the idle tail of the interval.

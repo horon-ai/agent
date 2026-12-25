@@ -15,6 +15,7 @@ use provider_init::ProviderChoice;
 mod blocked_approval;
 mod compact_text;
 mod continue_latest;
+mod launch_checks;
 mod one_shot;
 use blocked_approval::resolve_blocked_approval;
 #[cfg(test)]
@@ -80,6 +81,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
         };
         return super::install_release::run(assets, agent_version, source_binary).await;
     }
+    launch_checks::check_config_file(&args.command)?;
     apply_tool_launch_flags(&args);
 
     // One-time config migration: users whose config.toml still carries the old
@@ -149,6 +151,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
             | Some(Command::Run { .. })
             | Some(Command::ApiBridge { .. })
             | Some(Command::Rpc { .. })
+            | Some(Command::Repl)
     );
     if launches_agent {
         apply_default_tool_profile(args.tool_profile.as_deref());
@@ -268,15 +271,29 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
             )
             .await?;
         }
-        Some(Command::CompactText { source, max_tokens }) => compact_text::run(&source, max_tokens).await?,
+        Some(Command::CompactText { source, max_tokens }) => {
+            let text = compact_text::read_source(&source)?;
+            let provider = provider_init::init_provider_for_run(&args.provider, args.model.as_deref()).await?;
+            crate::provider::set_active_provider(provider);
+            compact_text::run(text, max_tokens).await?;
+        }
         Some(Command::Repl) => {
             let (provider, registry) =
                 provider_init::init_provider_and_registry(&args.provider, args.model.as_deref()).await?;
+            crate::provider::set_active_provider(provider.clone());
             let mut agent = agent::Agent::new_with_initial_working_dir(provider, registry, None);
-            if let Some(name) = args.launch.model_preset.as_deref() {
-                agent.apply_named_model_preset(name)?;
-            }
-            agent.repl().await?;
+            crate::tool::wake_note::mark_process_without_delivery();
+            let ended = match args.launch.model_preset.as_deref() {
+                Some(name) => agent.apply_named_model_preset(name).map(drop),
+                None => Ok(()),
+            };
+            let ended = match ended {
+                Ok(()) => agent.repl().await,
+                Err(error) => Err(error),
+            };
+            // An open session of a process that is gone reads as a crash.
+            agent.mark_closed();
+            ended?;
         }
         Some(Command::Update) => {
             // The updater uses reqwest's blocking client, which must not run on a runtime thread.
@@ -400,7 +417,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
                 note,
             } => {
                 let store = crate::ambient::BlockedApprovalStore::open_default()?;
-                resolve_blocked_approval(&store, &request_id, &tool_call_id, verdict, note.as_deref())?;
+                resolve_blocked_approval(&store, &request_id, tool_call_id.as_deref(), verdict, note.as_deref())?;
             }
             ApprovalsCommand::Grants(_) => unreachable!("handled by startup"),
         },
@@ -678,7 +695,12 @@ async fn run_default_command(args: Args) -> Result<()> {
 }
 
 pub(crate) async fn server_is_running() -> bool {
-    server_is_running_at(&server::socket_path()).await
+    let socket = server::socket_path();
+    let running = server_is_running_at(&socket).await;
+    if running {
+        launch_checks::warn_about_another_home(&socket).await;
+    }
+    running
 }
 
 async fn wait_for_existing_reload_server(context: &str) -> bool {
@@ -1004,7 +1026,7 @@ async fn spawn_server_with_lifetime(
     lifetime: ServerLifetime,
 ) -> Result<()> {
     let socket_path = server::socket_path();
-    if server_is_running_at(&socket_path).await {
+    if server_is_running().await {
         startup_profile::mark("server_ready");
         return Ok(());
     }

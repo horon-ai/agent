@@ -25,7 +25,7 @@ Every package carries the repository's `LICENSE` at its root, taken from the rel
 
 - Every platform pin in the wrapper is an exact version, never a range. `scripts/npm/release_npm_version.py check-packages` fails the run when a pin differs from the version being published, so a wrapper can never offer an install whose platform package does not exist at that version.
 - No package declares an install script. `preinstall`, `install` and `postinstall` are absent from the generated manifests and from `packages/npm/horon/package.json`, and the same check rejects a platform package that declares dependencies.
-- Nothing is a Node library. `packages/npm/horon/bin/horon.js` reads `process.platform` and `process.arch`, resolves the matching package's directory, and starts `bin/horon-agent` with the forwarded arguments and environment, through `spawnSync` with `stdio: "inherit"`. The child owns the terminal; the launcher ignores `SIGINT` and `SIGTERM` while it runs so an interrupt reaches the CLI.
+- Nothing is a Node library. `packages/npm/horon/bin/horon.js` reads `process.platform` and `process.arch`, resolves the matching package's directory, and starts `bin/horon-agent` with the forwarded arguments and environment, through `spawn` with `stdio: "inherit"`. The child owns the terminal, so an interrupt typed there reaches the CLI and the launcher ignores its own `SIGINT`; `SIGTERM` and `SIGHUP` sent to the launcher are passed on. It exits with the child's status or signal.
 
 The launcher sets `HORON_AGENT_NO_AUTO_UPDATE=1` in the child's environment. The npm package pins one release for both binaries, and the agent's own updater would replace them with a different build, so an npm installation is updated with npm.
 

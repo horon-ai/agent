@@ -213,6 +213,18 @@ pub struct Decision {
     pub message: Option<String>,
 }
 
+impl Decision {
+    /// Whether a sweep closed the request because the process that asked had
+    /// ended ([`SafetySystem::expire_dead_session_requests`]). Nobody answered
+    /// it, so a person's later verdict still counts.
+    pub fn is_unanswered_expiry(&self) -> bool {
+        matches!(
+            self.decided_via.as_str(),
+            "ambient_runner_gc" | "ambient_runner_orphan" | "ambient_runner_resume" | "debug_socket_gc"
+        )
+    }
+}
+
 /// Result of asking the store to record a decision.
 ///
 /// `AlreadyDecided` is not an error: two writers (the live process and an

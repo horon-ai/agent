@@ -32,11 +32,8 @@ mod welcome;
 pub(crate) fn transcript_pane(app: &mut App, width: u16, height: u16) -> Pane {
     // Noticed before anything is drawn: a delta that lands between two frames is
     // what the indicator calls new output, whether or not it added a row.
-    let mark = scroll::Mark::new(
-        app.transcript.items().len(),
-        app.transcript.open_text().map_or(0, str::len),
-        app.transcript.open_reasoning().map_or(0, str::len),
-    );
+    let (answer, thought) = app.transcript.streamed();
+    let mark = scroll::Mark::new(app.transcript.items().len(), answer, thought);
     app.scroll.observe(mark);
     // A note hangs under the message its key names, and the keys only matter to
     // a session that has a note: only then are they brought up to date, once,

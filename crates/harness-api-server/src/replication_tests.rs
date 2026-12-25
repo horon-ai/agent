@@ -291,6 +291,18 @@ fn import_conflict_and_invalid_cursor_carry_store_details() {
     assert_eq!(details.unwrap().store_code, "hash_conflict");
 }
 
+#[test]
+fn a_peek_reads_the_tail_of_a_session_that_nobody_attached() {
+    let home = ScopedHome::new("peek");
+    let seeded = seed_session(&home.sessions(), "session_peek", 5);
+    let peek = json!({"id": 1, "req": "peek_session", "session_id": seeded.id.as_str(), "limit": 2});
+    let ApiEvent::History { messages, .. } = request(peek) else {
+        panic!("a peek answers with history");
+    };
+    let texts: Vec<_> = messages.iter().map(|message| message.content.as_str()).collect();
+    assert_eq!(texts, ["message 3", "message 4"]);
+}
+
 fn _unused(_: &Path) {}
 
 fn scratch_dir(label: &str) -> PathBuf {

@@ -109,7 +109,7 @@ fn reflection_prompt(assessment: &RiskAssessment) -> String {
         "This command was not run. It is irreversible:\n\n{}\n\
          Before it can proceed, stop and check it against the user's actual \
          request:\n\
-         - Which specific thing the user asked for requires deleting this?\n\
+         - Which specific thing the user asked for requires deleting or overwriting this?\n\
          - Did the user name this path, or did you infer it?\n\
          - If you inferred it, is a narrower target enough?\n\
          - If this is wrong, nothing here can be recovered.\n\n\

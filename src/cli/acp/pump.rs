@@ -453,6 +453,8 @@ pub(super) struct DaemonSession {
     /// The absolute cwd the client gave at session/new, load or resume. Shared
     /// with the side channel, whose v2 command permission subject names it.
     pub(super) cwd: Arc<Mutex<Option<PathBuf>>>,
+    /// What the client set the session up with, to attach it again.
+    setup: StdMutex<Option<SessionSetup>>,
     /// Prompt and foreground state of an ACP v2 session; unset on v1.
     pub(super) v2: std::sync::OnceLock<Arc<v2::state::V2Session>>,
     /// The tool calls this connection advertises `capabilities.cancel` for.
@@ -509,6 +511,7 @@ impl DaemonSession {
             permissions: Arc::default(),
             client_calls: Arc::default(),
             cwd: Arc::default(),
+            setup: StdMutex::default(),
             cancelable,
             v2: std::sync::OnceLock::new(),
             tasks: [pump, side],
@@ -519,6 +522,22 @@ impl DaemonSession {
 
     pub(super) fn next_id(&self) -> u64 {
         self.link.next_id()
+    }
+
+    /// Whether the daemon connection of this session has ended.
+    pub(super) fn is_closed(&self) -> bool {
+        lock_routes(&self.routes).closed
+    }
+
+    pub(super) fn remember_setup(&self, setup: &SessionSetup) {
+        *self.setup.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(setup.clone());
+    }
+
+    pub(super) fn setup(&self) -> Option<SessionSetup> {
+        self.setup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// The tool calls this connection advertises `capabilities.cancel` for.

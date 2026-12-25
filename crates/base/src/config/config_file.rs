@@ -2,6 +2,8 @@ use super::*;
 use crate::storage::horon_agent_dir;
 use std::path::PathBuf;
 
+#[path = "file_edit.rs"]
+mod file_edit;
 #[path = "managed.rs"]
 pub(super) mod managed;
 #[path = "overlay.rs"]
@@ -14,6 +16,8 @@ type TrustedExternalAuthKey = (
     Option<String>,
 );
 type TrustedExternalAuthLists = std::sync::Arc<(Vec<String>, Vec<String>)>;
+/// Why the last [`Config::load`] fell back to defaults, if it did.
+static FILE_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static TRUSTED_EXTERNAL_AUTH_MEMO: std::sync::Mutex<Option<(TrustedExternalAuthKey, TrustedExternalAuthLists)>> =
     std::sync::Mutex::new(None);
 
@@ -62,6 +66,10 @@ impl Config {
             anyhow::bail!("Unknown configuration key(s) in {path_display}: {}", unknown.join(", "));
         }
         timezone::validate_document_timezone(&document, &path_display, true)?;
+        let invalid = tool_surface::unknown_access_values(&document);
+        if !invalid.is_empty() {
+            anyhow::bail!("Unknown value(s) in {path_display}: {}", invalid.join("; "));
+        }
         config.apply_env_overrides();
         Self::validate_default_provider(&config)?;
         Ok(config)
@@ -90,25 +98,27 @@ impl Config {
         Ok(())
     }
 
-    /// Load the on-disk config for a read-modify-write operation.
-    ///
-    /// Unlike [`Self::load`], this never converts a parse error into defaults.
-    /// Saving those defaults would destroy the user's existing config. It also
-    /// deliberately skips environment overrides so transient process settings
-    /// are not baked into the file as a side effect of changing one preference.
-    pub(super) fn load_for_update() -> anyhow::Result<Self> {
-        Ok(Self::load_from_file_strict()?.unwrap_or_default())
-    }
-
     /// Load config from file only (no env overrides)
     fn load_from_file() -> Option<Self> {
-        match Self::load_from_file_strict() {
+        let loaded = Self::load_from_file_strict();
+        *FILE_ERROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            loaded.as_ref().err().map(|error| format!("{error:#}"));
+        match loaded {
             Ok(config) => config,
             Err(e) => {
                 crate::logging::error(&format!("Failed to parse config file: {}", e));
                 None
             }
         }
+    }
+
+    /// What is wrong with a config file whose settings the loaded configuration
+    /// leaves out, or `None` when the file was read or is not there.
+    pub fn file_error() -> Option<String> {
+        FILE_ERROR
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     /// Load config from file only (no env overrides), preserving parse/read errors.
@@ -161,10 +171,16 @@ impl Config {
 
         let content = std::fs::read_to_string(&path)
             .map_err(|e| anyhow::anyhow!("Failed to read config file {}: {}", path.display(), e))?;
-        let config = toml::from_str::<Self>(&content)
+        let config = Self::parse_file(&path, &content)?;
+        Ok(Some((path, content, config)))
+    }
+
+    /// `content` of the file at `path`, as the loader accepts it.
+    fn parse_file(path: &std::path::Path, content: &str) -> anyhow::Result<Self> {
+        let config = toml::from_str::<Self>(content)
             .map_err(|e| anyhow::anyhow!("Failed to parse config file {}: {}", path.display(), e))?;
         if content.contains("timezone")
-            && let Ok(document) = toml::from_str::<toml::Value>(&content)
+            && let Ok(document) = toml::from_str::<toml::Value>(content)
             && let Err(err) = timezone::validate_document_timezone(&document, &path.display().to_string(), false)
         {
             crate::logging::warn(&format!("Config timezone check warning: {err}"));
@@ -175,22 +191,7 @@ impl Config {
             .map_err(|e| anyhow::anyhow!("Invalid [prewalk] section in {}: {e}", path.display()))?;
         // An explicit discovery opt-out is authoritative. Older saves wrote the
         // default endpoint too, so table shape cannot establish user intent.
-        Ok(Some((path, content, config)))
-    }
-
-    /// Save config to file
-    pub fn save(&self) -> anyhow::Result<()> {
-        let path = Self::path().ok_or_else(|| anyhow::anyhow!("No config path"))?;
-
-        // Ensure parent directory exists
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        let content = toml::to_string_pretty(self)?;
-        std::fs::write(&path, content)?;
-        Self::invalidate_cache();
-        Ok(())
+        Ok(config)
     }
 
     /// Mark the process-cached config as stale and notify dependent caches.
@@ -306,14 +307,16 @@ impl Config {
 
     /// Update just the default provider in the config file.
     pub fn set_default_provider(provider: Option<&str>) -> anyhow::Result<()> {
-        let cfg = Self::load_for_update()?;
-        Self::set_default_model(cfg.provider.default_model.as_deref(), provider)
+        let mut cfg = Self::load_for_update()?;
+        cfg.provider.default_provider = provider.map(|s| s.to_string());
+        cfg.save()
     }
 
     /// Update just the default model in the config file.
     pub fn set_default_model_only(model: Option<&str>) -> anyhow::Result<()> {
-        let cfg = Self::load_for_update()?;
-        Self::set_default_model(model, cfg.provider.default_provider.as_deref())
+        let mut cfg = Self::load_for_update()?;
+        cfg.provider.default_model = model.map(|s| s.to_string());
+        cfg.save()
     }
 
     /// Update the persisted OpenAI reasoning effort preference.

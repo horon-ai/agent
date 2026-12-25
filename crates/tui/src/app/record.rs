@@ -118,7 +118,8 @@ impl App {
     /// replaces the conversation, and a count that went down is a retraction,
     /// not new text. Reading the new answers back is what keeps a recorded
     /// answer the text the screen showed, including a message the provider
-    /// split in two.
+    /// split in two. One that still grows above a line drawn meanwhile is
+    /// published when it ends.
     ///
     /// A replay owns the transcript while it runs, so its scratch conversation
     /// never moves the count: the live conversation is the one being recorded.
@@ -137,7 +138,7 @@ impl App {
         let mut seen = 0usize;
         let mut failed = None;
         if let Some(recorder) = self.recorder.as_mut() {
-            for item in self.transcript.items() {
+            for item in self.transcript.settled_items() {
                 let crate::transcript::Item::Assistant(text) = item else {
                     continue;
                 };

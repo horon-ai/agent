@@ -79,7 +79,11 @@ where
     if let Err(error) = crossterm::execute!(output, crossterm::terminal::EnterAlternateScreen) {
         note(format!("cannot enter the alternate screen again: {error}"));
     }
-    if let Err(error) = terminal.clear() {
+    // A resize to the size it has clears the screen as `Terminal::clear` does,
+    // without asking the terminal where its cursor is: the wake-up that stopped
+    // `terminal_input`'s reader would end that question unanswered.
+    let area = terminal.get_frame().area();
+    if let Err(error) = terminal.resize(area) {
         note(format!("cannot clear the screen: {error}"));
     }
     match failure {

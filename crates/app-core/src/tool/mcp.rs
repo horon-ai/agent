@@ -662,6 +662,19 @@ impl Tool for McpManagementTool {
         })
     }
 
+    /// `connect` and `reload` start stdio servers or reach remote ones, whether
+    /// the call names the command or a configured server.
+    fn effects_for_input(&self, input: &Value) -> super::ToolEffects {
+        use super::ToolEffects;
+        match input.get("action").and_then(Value::as_str) {
+            Some("connect" | "reload") => self
+                .effects()
+                .union(ToolEffects::process())
+                .union(ToolEffects::network()),
+            _ => self.effects(),
+        }
+    }
+
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let accept_large_output = super::accepts_large_output(&input);
         let params: McpToolInput = serde_json::from_value(input)?;

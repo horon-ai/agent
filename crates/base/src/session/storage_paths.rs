@@ -45,6 +45,10 @@ pub fn session_journal_path(session_id: &str) -> Result<PathBuf> {
     Ok(session_journal_path_from_snapshot(&session_path(session_id)?))
 }
 
+/// How long a purge waits for the session's writer. A listing that repairs the
+/// row of an idle session owns it for a moment; an open session keeps it.
+const PURGE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Exclusive maintenance ownership of the same stable lock used by writers.
 pub(super) struct OriginalPurge {
     _writer: horon_agent_session_store::BlockingWriter,
@@ -62,11 +66,19 @@ impl OriginalPurge {
         let paths = store_paths()?;
         // Do not replay or repair a corrupt log merely to erase it. Acquire
         // even for a snapshot-only or absent session to serialize first writes.
-        let writer = horon_agent_session_store::BlockingWriter::lock_for_exchange(
-            paths.clone(),
-            id.clone(),
-            (Box::new(|_| Ok(())), Default::default()),
-        )?;
+        let started = std::time::Instant::now();
+        let writer = loop {
+            match horon_agent_session_store::BlockingWriter::lock_for_exchange(
+                paths.clone(),
+                id.clone(),
+                (Box::new(|_| Ok(())), Default::default()),
+            ) {
+                Err(error) if error.retryable && started.elapsed() < PURGE_WAIT => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                taken => break taken?,
+            }
+        };
         let original = paths.session_dir(&id)?;
         Ok(Self {
             _writer: writer,

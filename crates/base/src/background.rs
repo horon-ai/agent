@@ -26,18 +26,18 @@ pub use model::{
     ARTIFACT_BYTE_BUDGET, ARTIFACT_FILE_BUDGET, ARTIFACT_RETENTION_ENV, ArtifactRetention, ArtifactRetentionPolicy,
     BackgroundCleanupResult, BackgroundTaskEventKind, BackgroundTaskEventRecord, BackgroundTaskInfo,
     BackgroundTaskWaitReason, BackgroundTaskWaitResult, RETAIN_RECENT_TERMINAL, RunningBackgroundProgress, TaskResult,
-    TaskStatusFile, format_progress_display, format_progress_summary, render_progress_bar,
+    TaskStatusFile, format_progress_display, format_progress_summary, render_progress_bar, task_dir,
 };
 use model::{
-    EXIT_MARKER_PREFIX, RunningTask, normalize_delivery, progress_equivalent, progress_event_record,
-    progress_wait_reason, push_task_event, task_dir, terminal_event_record,
+    EXIT_MARKER_PREFIX, RunningTask, normalize_delivery, prepare_task_dir, progress_equivalent, progress_event_record,
+    progress_wait_reason, push_task_event, terminal_event_record,
 };
 
 /// How long a completed budget sweep is reused by the spawn path.
 ///
-/// A sweep walks the whole shared task directory (`read_dir` plus a `metadata`
+/// A sweep walks the whole task directory (`read_dir` plus a `metadata`
 /// and a JSON parse per status file), so its cost grows with the number of
-/// tasks on the machine. Running it inline on every spawn made spawn latency
+/// this user's tasks. Running it inline on every spawn made spawn latency
 /// proportional to that directory: measured at 2037 ms for 4097 files against
 /// 68 ms for an empty directory. Reusing a sweep younger than this window
 /// means a session that spawns every few seconds pays for one walk per window
@@ -154,11 +154,12 @@ async fn write_status_json(path: &std::path::Path, json: &str) {
 
 /// Blocking form of [`write_status_json`] for the spawn paths, which persist
 /// the initial status before they return the task id.
-fn write_status_json_blocking(path: &std::path::Path, json: &str) {
+fn write_status_json_blocking(path: &std::path::Path, json: &str) -> std::io::Result<()> {
     let temp = status_temp_path(path);
-    if std::fs::write(&temp, json).is_err() || std::fs::rename(&temp, path).is_err() {
+    let written = std::fs::write(&temp, json).and_then(|()| std::fs::rename(&temp, path));
+    written.inspect_err(|_| {
         let _ = std::fs::remove_file(&temp);
-    }
+    })
 }
 
 /// Manages background task execution
@@ -205,7 +206,6 @@ impl BackgroundTaskManager {
         retention: ArtifactRetention,
         retention_policy: ArtifactRetentionPolicy,
     ) -> Self {
-        std::fs::create_dir_all(&output_dir).ok();
         Self {
             tasks: Arc::new(RwLock::new(HashMap::new())),
             progress_updates: Arc::new(Mutex::new(())),
@@ -312,10 +312,8 @@ impl BackgroundTaskManager {
     /// Only owner-tagged files are considered, using the liveness rules of
     /// [`Self::status_is_reconcilable_orphan`]. Files without owner metadata
     /// (written by older builds, or by processes that legitimately still run
-    /// them) are left untouched: the task dir is shared machine-wide, so
-    /// without owner metadata there is no safe way to distinguish a phantom
-    /// from another live process's task. Returns how many files were
-    /// reconciled.
+    /// them) are left untouched: every process of this user shares the task
+    /// dir, so nothing else tells a phantom from a live task. Returns the count.
     pub async fn reconcile_orphaned_tasks(&self) -> usize {
         let mut reconciled = 0;
         let Ok(mut entries) = fs::read_dir(&self.output_dir).await else {
@@ -341,15 +339,16 @@ impl BackgroundTaskManager {
         reconciled
     }
 
-    pub fn reserve_task_info(&self) -> BackgroundTaskInfo {
+    pub fn reserve_task_info(&self) -> Result<BackgroundTaskInfo> {
+        prepare_task_dir(&self.output_dir)?;
         let task_id = Self::generate_task_id();
         let output_file = self.output_path_for(&task_id);
         let status_file = self.status_path_for(&task_id);
-        BackgroundTaskInfo {
+        Ok(BackgroundTaskInfo {
             task_id,
             output_file,
             status_file,
-        }
+        })
     }
 
     #[expect(
@@ -531,7 +530,7 @@ impl BackgroundTaskManager {
     /// Get full output of a task
     pub async fn output(&self, task_id: &str) -> Option<String> {
         let output_path = self.output_path_for(task_id);
-        fs::read_to_string(&output_path).await.ok()
+        lifecycle::read_output_text(&output_path).await.ok()
     }
 
     /// Wait for a task to finish, emit progress, or reach the caller's maximum wait.
@@ -867,7 +866,7 @@ impl BackgroundTaskManager {
                 fired_this_episode = true;
 
                 let running_secs = elapsed_secs(&started_at, Timestamp::now()).unwrap_or_default();
-                let output_tail = fs::read_to_string(&output_path)
+                let output_tail = lifecycle::read_output_text(&output_path)
                     .await
                     .map(|output| {
                         let tail: Vec<&str> = output.lines().rev().take(20).collect();
@@ -1395,6 +1394,7 @@ impl BackgroundTaskManager {
     /// A spawn that pushes the directory over budget is therefore refused by
     /// the very next spawn, not one spawn later.
     pub async fn prepare_for_new_task(&self) -> Result<()> {
+        prepare_task_dir(&self.output_dir)?;
         let report = match self.recent_sweep().await {
             Some(report) if self.retention_policy == ArtifactRetentionPolicy::Rotate || report.over_budget => report,
             _ => self.enforce_artifact_budget().await,

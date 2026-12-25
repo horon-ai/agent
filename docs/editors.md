@@ -14,7 +14,7 @@ Give the editor the command and the argument `acp`. Zed (`settings.json`):
 }
 ```
 
-JetBrains, Neovim and VS Code ACP plugins take the same two values. Authentication checks that a `[providers.<name>]` profile can call models; add one with `horon provider add` first ([providers.md](providers.md)). There is no login command for the editor to run.
+JetBrains, Neovim and VS Code ACP plugins take the same two values. Authentication checks that a `[providers.<name>]` profile can call models; add one with `horon provider add` first ([providers.md](providers.md)). There is no login command for the editor to run. Add `-m <model>` or `--provider-profile <name>` to the arguments to choose the model of new sessions.
 
 ## Paseo
 
@@ -28,7 +28,7 @@ An existing Paseo installation can also run Horon as a custom ACP provider. See 
 | `model` | Models the profile offers |
 | `reasoning_effort` | The effort ladder |
 
-Permission answers: `allow-once`, `allow-always` (this tool, this session), `reject-once`; version 2 adds `allow-path` and `allow-folder` scoped grants.
+Permission answers: `allow-once`, `allow-always` (this tool, this session), `reject-once`, `reject-always` (this tool, this session); version 2 adds `allow-path` and `allow-folder` scoped grants.
 
 ## Defaults for editor sessions
 
@@ -44,5 +44,6 @@ Permission answers: `allow-once`, `allow-always` (this tool, this session), `rej
 | --- | --- |
 | A non-null `systemPrompt` | Rejected with `-32602`; omit it or send `null` |
 | `logout` on a version 1 connection | Not supported |
+| The daemon stopped while the editor was open | The running prompt fails; the next prompt starts it again and continues the session |
 | An endpoint without streaming | The answer appears all at once |
 | `session/delete` on a busy or attached session | Refused; close it first |

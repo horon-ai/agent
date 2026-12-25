@@ -2,7 +2,8 @@
 // node_modules tree, because the real one is a release binary this test cannot
 // download or run.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -89,6 +90,18 @@ test("passes the caller's environment through and overrides only the update swit
   assert.equal(seen.noAutoUpdate, "1");
 });
 
+test("a termination signal reaches the CLI, and the wrapper ends the same way", posixOnly, async () => {
+  const { root, key, launcherPath } = fixture();
+  const entry = path.join(root, "node_modules", "@horon-ai", `horon-${key}`, "bin", "horon-agent");
+  fs.writeFileSync(entry, "#!/usr/bin/env node\nprocess.stdout.write('up')\nsetTimeout(() => process.exit(0), 20000)\n");
+  const child = spawn(process.execPath, [launcherPath, "run"], { stdio: ["ignore", "pipe", "inherit"] });
+  await once(child.stdout, "data");
+  child.kill("SIGTERM");
+  const [status, signal] = await once(child, "exit");
+  assert.equal(status, null);
+  assert.equal(signal, "SIGTERM");
+});
+
 test("a missing platform package names it and points at optional dependencies", () => {
   const { root } = fixture({ entry: false });
   // Removing the package makes `require.resolve` fail the way an
@@ -107,7 +120,7 @@ test("an unsupported platform names it, lists the supported ones, and exits 1", 
   const script = [
     'Object.defineProperty(process, "platform", { value: "aix" })',
     `const launcher = require(${JSON.stringify(launcherPath)})`,
-    "process.exit(launcher.main())",
+    "launcher.main().then((code) => process.exit(code))",
     "",
   ].join("\n");
   const result = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });

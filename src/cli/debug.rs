@@ -11,6 +11,21 @@ pub async fn run_debug_command(
     _wait: bool,
 ) -> Result<()> {
     match command {
+        // Its help is the server's own, so without one the setup is what helps.
+        "help"
+            if arg.is_empty()
+                && socket_path.is_none()
+                && !crate::transport::is_socket_path(&server::debug_socket_path()) =>
+        {
+            println!("horon debug <command> [arg] talks to the debug socket of a running server.");
+            println!(
+                "Set `debug_socket = true` under [display] in config.toml and restart the server, or run `horon debug start`."
+            );
+            println!(
+                "`horon debug list` shows the running servers. With a debug socket up, `horon debug help` lists its commands."
+            );
+            return Ok(());
+        }
         "list" => return debug_list_servers().await,
         "start" => return debug_start_server(arg, socket_path).await,
         _ => {}
@@ -148,18 +163,16 @@ async fn debug_list_servers() -> Result<()> {
             false
         };
 
-        let session_info = if debug_enabled {
-            get_server_info(&debug_socket).await.unwrap_or_default()
+        let debug_info = if debug_enabled {
+            get_server_info(&debug_socket)
+                .await
+                .unwrap_or_else(|_| "debug: not answering".to_string())
         } else {
-            String::new()
+            "debug: disabled".to_string()
         };
 
         let status = if alive {
-            if debug_enabled {
-                format!("✓ running, debug: enabled{}", session_info)
-            } else {
-                "✓ running, debug: disabled".to_string()
-            }
+            format!("✓ running, {debug_info}")
         } else {
             "✗ not responding (stale socket?)".to_string()
         };
@@ -192,17 +205,21 @@ async fn get_server_info(debug_socket: &std::path::Path) -> Result<String> {
     let mut line = String::new();
     let n = tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line)).await??;
     if n == 0 {
-        return Ok(String::new());
+        anyhow::bail!("the debug socket closed without an answer");
     }
 
     let response: serde_json::Value = serde_json::from_str(&line)?;
+    // The socket can be up while the server refuses debug commands on it.
+    if response.get("type").and_then(|v| v.as_str()) == Some("error") {
+        return Ok("debug: disabled".to_string());
+    }
     if let Some(output) = response.get("output").and_then(|v| v.as_str())
         && let Ok(sessions) = serde_json::from_str::<Vec<String>>(output)
     {
-        return Ok(format!(", sessions: {}", sessions.len()));
+        return Ok(format!("debug: enabled, sessions: {}", sessions.len()));
     }
 
-    Ok(String::new())
+    Ok("debug: enabled".to_string())
 }
 
 async fn debug_start_server(arg: &str, socket_path: Option<String>) -> Result<()> {

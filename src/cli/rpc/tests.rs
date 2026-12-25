@@ -63,17 +63,18 @@ fn start_host(connector: link::Connector) -> Host {
 fn start_host_with_plan(connector: link::Connector, plan_mode: bool) -> Host {
     let (output_writer, output_reader) = tokio::io::duplex(1 << 20);
     let (input_writer, input_reader) = tokio::io::duplex(1 << 20);
-    let provider = ProviderChoice::Auto;
     let input: Input = Box::new(BufReader::new(input_reader));
     let serve = tokio::spawn(async move {
         adapter::run(adapter::Start {
-            provider: &provider,
-            model: None,
-            provider_profile: None,
-            cwd: None,
+            launch: link::Launch {
+                provider: ProviderChoice::Auto,
+                model: None,
+                provider_profile: None,
+                cwd: None,
+                connector: Some(connector),
+            },
             resume: None,
             plan_mode,
-            connector: Some(connector),
             out: Box::new(output_writer),
             input,
         })
@@ -246,6 +247,141 @@ async fn prompt_streams_one_turn_and_reports_once() {
         .collect();
     assert_eq!(deltas.concat(), "hi there", "{deltas:?}");
     assert_eq!(kinds.last().copied(), Some("session_settled"));
+    host.close().await;
+}
+
+/// The frames of one prompt, up to and including its `session_settled`.
+async fn prompt_frames(host: &mut Host, id: &str) -> Vec<Value> {
+    let (_, response) = host.response(json!(id)).await;
+    assert_eq!(response["success"], true, "{response}");
+    let mut frames = Vec::new();
+    loop {
+        let frame = host.recv().await;
+        let settled = frame["type"] == "session_settled";
+        frames.push(frame);
+        if settled {
+            return frames;
+        }
+    }
+}
+
+fn of_type<'a>(frames: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    frames.iter().filter(|frame| frame["type"] == kind).collect()
+}
+
+/// The daemon ends a response before it runs the response's tool calls, so
+/// usage and tool output arrive after `message_end`.
+#[tokio::test]
+async fn tool_output_after_the_response_ends_belongs_to_its_step() {
+    let (connector, mut daemons) = scripted_daemon();
+    let mut host = start_host(connector);
+    let mut daemon = daemons.recv().await.expect("a daemon connection");
+    daemon.handshake().await;
+    host.handshake().await;
+
+    host.send(json!({"id": "p1", "type": "prompt", "message": "run it"}))
+        .await;
+    let message_id = daemon.recv_type("message").await["id"].clone();
+    daemon.send(json!({"type": "ack", "id": message_id})).await;
+    daemon
+        .send(json!({"type": "tool_start", "id": "c1", "name": "bash"}))
+        .await;
+    daemon
+        .send(json!({"type": "tool_input", "id": "c1", "delta": "{\"command\":\"ls\"}"}))
+        .await;
+    daemon
+        .send(json!({"type": "tool_exec", "id": "c1", "name": "bash"}))
+        .await;
+    daemon.send(json!({"type": "message_end"})).await;
+    daemon.send(json!({"type": "tokens", "input": 12, "output": 3})).await;
+    daemon
+        .send(json!({"type": "tool_done", "id": "c1", "name": "bash", "output": "tool-out"}))
+        .await;
+    daemon.send(json!({"type": "text_delta", "text": "done"})).await;
+    daemon.send(json!({"type": "message_end"})).await;
+    daemon.send(json!({"type": "done", "id": message_id})).await;
+
+    let frames = prompt_frames(&mut host, "p1").await;
+    let starts = of_type(&frames, "tool_execution_start");
+    let ends = of_type(&frames, "tool_execution_end");
+    assert_eq!((starts.len(), ends.len()), (1, 1), "{frames:?}");
+    assert_eq!(starts[0]["args"], json!({"command": "ls"}));
+    assert_eq!(ends[0]["result"]["content"][0]["text"], "tool-out");
+    let turns = of_type(&frames, "turn_end");
+    assert_eq!(turns.len(), 2, "{frames:?}");
+    assert_eq!(turns[0]["toolResults"][0]["content"][0]["text"], "tool-out");
+    assert_eq!(turns[0]["message"]["usage"]["input"], 12);
+    host.close().await;
+}
+
+/// A cancelled turn's own `done` precedes the cancel's `interrupted`, which
+/// then must not end the next prompt; a failed one says why.
+#[tokio::test]
+async fn cancelled_and_failed_prompts_say_so() {
+    let (connector, mut daemons) = scripted_daemon();
+    let mut host = start_host(connector);
+    let mut daemon = daemons.recv().await.expect("a daemon connection");
+    daemon.handshake().await;
+    host.handshake().await;
+
+    host.send(json!({"id": "p1", "type": "prompt", "message": "go"})).await;
+    let message_id = daemon.recv_type("message").await["id"].clone();
+    host.send(json!({"id": "a1", "type": "abort"})).await;
+    daemon.recv_type("cancel").await;
+    daemon
+        .send(json!({"type": "turn_stopped", "reason": "interrupted", "message": "cancelled"}))
+        .await;
+    daemon.send(json!({"type": "done", "id": message_id})).await;
+    daemon.send(json!({"type": "interrupted"})).await;
+    daemon.send(json!({"type": "done", "id": message_id})).await;
+    let frames = prompt_frames(&mut host, "p1").await;
+    assert_eq!(of_type(&frames, "prompt_result")[0]["status"], "aborted");
+
+    host.send(json!({"id": "p2", "type": "prompt", "message": "again"}))
+        .await;
+    let message_id = daemon.recv_type("message").await["id"].clone();
+    daemon.send(json!({"type": "ack", "id": message_id})).await;
+    daemon
+        .send(json!({"type": "turn_stopped", "reason": "failure", "message": "HTTP 400"}))
+        .await;
+    daemon
+        .send(json!({"type": "error", "id": message_id, "message": "HTTP 400"}))
+        .await;
+    let frames = prompt_frames(&mut host, "p2").await;
+    let result = of_type(&frames, "prompt_result")[0];
+    assert_eq!(
+        (&result["status"], &result["error"]),
+        (&json!("error"), &json!("HTTP 400"))
+    );
+    assert_eq!(of_type(&frames, "notice").len(), 1, "{frames:?}");
+    host.close().await;
+}
+
+#[tokio::test]
+async fn a_command_after_the_daemon_went_away_attaches_the_session_again() {
+    let (connector, mut daemons) = scripted_daemon();
+    let mut host = start_host(connector);
+    let mut daemon = daemons.recv().await.expect("a daemon connection");
+    daemon.handshake().await;
+    host.handshake().await;
+
+    host.send(json!({"id": "p1", "type": "prompt", "message": "go"})).await;
+    daemon.recv_type("message").await;
+    drop(daemon);
+    let frames = prompt_frames(&mut host, "p1").await;
+    assert_eq!(of_type(&frames, "prompt_result")[0]["status"], "error");
+
+    host.send(json!({"id": "p2", "type": "prompt", "message": "again"}))
+        .await;
+    let mut daemon = daemons.recv().await.expect("a second daemon connection");
+    let subscribe = daemon.recv_type("subscribe").await;
+    assert_eq!(subscribe["target_session_id"], SESSION_ID);
+    daemon.send(json!({"type": "ack", "id": subscribe["id"]})).await;
+    let history = daemon.recv_type("get_history").await;
+    daemon.send(history_frame(history["id"].as_u64().unwrap())).await;
+    let message = daemon.recv_type("message").await;
+    assert_eq!(message["content"], "again");
+    daemon.send(json!({"type": "done", "id": message["id"]})).await;
     host.close().await;
 }
 

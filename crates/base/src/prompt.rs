@@ -910,11 +910,7 @@ pub fn build_session_context(working_dir: Option<&Path>, additional_directories:
     lines.extend(session_datetime_lines());
     lines.push(format!("OS: {}", std::env::consts::OS));
     lines.push(format!("Architecture: {}", std::env::consts::ARCH));
-    lines.push(format!(
-        "Horon version: {} ({})",
-        horon_agent_build_meta::version(),
-        horon_agent_build_meta::git_hash()
-    ));
+    lines.push(format!("Horon version: {}", horon_agent_build_meta::version()));
 
     if let Some(hardware) = hardware_context() {
         lines.push(hardware);

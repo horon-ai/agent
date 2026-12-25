@@ -84,6 +84,14 @@ pub(super) fn run_provider_list_command(emit_json: bool) -> Result<()> {
     Ok(())
 }
 
+/// The profile `provider` runs on, as `run --json` reports it, or the runtime's
+/// own name when it runs on none.
+pub(super) fn resolved_provider_name(provider: &dyn crate::provider::Provider) -> String {
+    provider
+        .session_provider_key()
+        .unwrap_or_else(|| crate::provider_catalog::runtime_provider_display_name(provider.name()))
+}
+
 pub(super) async fn run_provider_current_command(
     choice: &ProviderChoice,
     model: Option<&str>,
@@ -94,7 +102,7 @@ pub(super) async fn run_provider_current_command(
     let report = ProviderCurrentReport {
         requested_provider: choice.as_arg_value().to_string(),
         requested_model: model.map(str::to_string),
-        resolved_provider: crate::provider_catalog::runtime_provider_display_name(provider.name()),
+        resolved_provider: resolved_provider_name(provider.as_ref()),
         selected_model: provider.model(),
         ready: unavailable_reason.is_none(),
         unavailable_reason,

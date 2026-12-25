@@ -101,15 +101,11 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
         MemorySubcommand::List { scope, tag } => {
             let mut all_memories: Vec<MemoryEntry> = Vec::new();
 
-            if (scope == "all" || scope == "project")
-                && let Ok(graph) = manager.load_project_graph()
-            {
-                all_memories.extend(graph.all_memories().cloned());
+            if scope == "all" || scope == "project" {
+                all_memories.extend(manager.load_project_graph()?.all_memories().cloned());
             }
-            if (scope == "all" || scope == "global")
-                && let Ok(graph) = manager.load_global_graph()
-            {
-                all_memories.extend(graph.all_memories().cloned());
+            if scope == "all" || scope == "global" {
+                all_memories.extend(manager.load_global_graph()?.all_memories().cloned());
             }
 
             if let Some(tag_filter) = tag {
@@ -210,15 +206,11 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
         MemorySubcommand::Export { output, scope } => {
             let mut all_memories: Vec<memory::MemoryEntry> = Vec::new();
 
-            if (scope == "all" || scope == "project")
-                && let Ok(graph) = manager.load_project_graph()
-            {
-                all_memories.extend(graph.all_memories().cloned());
+            if scope == "all" || scope == "project" {
+                all_memories.extend(manager.load_project_graph()?.all_memories().cloned());
             }
-            if (scope == "all" || scope == "global")
-                && let Ok(graph) = manager.load_global_graph()
-            {
-                all_memories.extend(graph.all_memories().cloned());
+            if scope == "all" || scope == "global" {
+                all_memories.extend(manager.load_global_graph()?.all_memories().cloned());
             }
 
             let count = write_redacted_memory_export(&mut all_memories, std::path::Path::new(&output))?;
@@ -326,15 +318,18 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
 
 pub fn run_pair_command(list: bool, revoke: Option<String>) -> Result<()> {
     let mut registry = gateway::DeviceRegistry::load();
+    let style = super::output::stderr_style;
+    let (bold, dim, reset) = (style("\x1b[1m"), style("\x1b[2m"), style("\x1b[0m"));
+    let (cyan, green, yellow) = (style("\x1b[36m"), style("\x1b[32m"), style("\x1b[33m"));
 
     if list {
         if registry.devices.is_empty() {
             eprintln!("No paired devices.");
         } else {
-            eprintln!("\x1b[1mPaired devices:\x1b[0m\n");
+            eprintln!("{bold}Paired devices:{reset}\n");
             for device in &registry.devices {
                 let last_seen = &device.last_seen;
-                eprintln!("  \x1b[36m{}\x1b[0m  ({})", device.name, device.id);
+                eprintln!("  {cyan}{}{reset}  ({})", device.name, device.id);
                 eprintln!("    Paired: {}  Last seen: {}", device.paired_at, last_seen);
                 if let Some(ref apns) = device.apns_token {
                     eprintln!("    APNs: {}...", &apns[..apns.len().min(16)]);
@@ -350,21 +345,19 @@ pub fn run_pair_command(list: bool, revoke: Option<String>) -> Result<()> {
         registry.devices.retain(|d| d.id != *target && d.name != *target);
         if registry.devices.len() < before {
             registry.save()?;
-            eprintln!("\x1b[32m✓\x1b[0m Revoked device: {}", target);
-        } else {
-            eprintln!("\x1b[31m✗\x1b[0m No device found matching: {}", target);
+            eprintln!("{green}✓{reset} Revoked device: {}", target);
+            return Ok(());
         }
-        return Ok(());
+        anyhow::bail!("No paired device matches {target:?}; `horon pair --list` shows them");
     }
 
     let gw_config = &crate::config::config().gateway;
 
     if !gw_config.enabled {
-        eprintln!("\x1b[33m⚠\x1b[0m  Gateway is disabled. Enable it in ~/.horon/config.toml:\n");
-        eprintln!("    \x1b[2m[gateway]\x1b[0m");
-        eprintln!("    \x1b[2menabled = true\x1b[0m");
-        eprintln!("    \x1b[2mport = {}\x1b[0m\n", gw_config.port);
-        eprintln!("  Then restart the horon-agent server.\n");
+        anyhow::bail!(
+            "The gateway is disabled, so no device can pair. Set `enabled = true` under [gateway] in config.toml (port {}), restart the daemon with `horon server reload --force`, then run `horon pair` again",
+            gw_config.port
+        );
     }
 
     let code = registry.generate_pairing_code();
@@ -375,23 +368,23 @@ pub fn run_pair_command(list: bool, revoke: Option<String>) -> Result<()> {
     );
 
     eprintln!();
-    eprintln!("  \x1b[1mScan with the horon-agent iOS app:\x1b[0m\n");
+    eprintln!("  {bold}Scan with the horon-agent iOS app:{reset}\n");
     eprintln!("  {}", pair_uri);
     eprintln!();
     eprintln!(
-        "  Pairing code:  \x1b[1;37m{} {}\x1b[0m   \x1b[2m(expires in 5 minutes)\x1b[0m",
+        "  Pairing code:  {bold}{} {}{reset}   {dim}(expires in 5 minutes){reset}",
         &code[..3],
         &code[3..]
     );
     let resolved_hint = format!("{}:{}", connect_host, gw_config.port);
     let bind_hint = format!("{}:{}", gw_config.bind_addr, gw_config.port);
-    eprintln!("  Connect host:  \x1b[36m{}\x1b[0m", resolved_hint);
+    eprintln!("  Connect host:  {cyan}{resolved_hint}{reset}");
     if connect_host != gw_config.bind_addr {
-        eprintln!("  Bind address:  \x1b[2m{}\x1b[0m", bind_hint);
+        eprintln!("  Bind address:  {dim}{bind_hint}{reset}");
     }
 
     if connect_host == gateway::UNKNOWN_CONNECT_HOST {
-        eprintln!("\n  \x1b[33mTip:\x1b[0m set HORON_AGENT_GATEWAY_HOST to your reachable Tailscale hostname.");
+        eprintln!("\n  {yellow}Tip:{reset} set HORON_AGENT_GATEWAY_HOST to your reachable Tailscale hostname.");
     }
 
     if (gw_config.bind_addr.as_str(), gw_config.port)
@@ -400,10 +393,7 @@ pub fn run_pair_command(list: bool, revoke: Option<String>) -> Result<()> {
         .and_then(|mut it| it.next())
         .is_none()
     {
-        eprintln!(
-            "  \x1b[33mWarning:\x1b[0m gateway bind address appears invalid: {}",
-            bind_hint
-        );
+        eprintln!("  {yellow}Warning:{reset} gateway bind address appears invalid: {bind_hint}");
     }
     eprintln!();
 
@@ -485,7 +475,11 @@ pub fn run_server_promote_command(version: Option<&str>, emit_json: bool) -> Res
     }
 
     let version = match version {
-        Some(version) => version.to_string(),
+        // `--version` prints the tag; installed builds are named without its `v`.
+        Some(version) => match version.strip_prefix('v') {
+            Some(bare) if !crate::build::version_binary_path(version)?.exists() => bare.to_string(),
+            _ => version.to_string(),
+        },
         None => crate::build::read_current_version()?
             .ok_or_else(|| anyhow::anyhow!("No current version is installed; pass an installed VERSION explicitly"))?,
     };
@@ -797,7 +791,7 @@ Re-run with `--force` if you really want to stop the server.";
         } else {
             eprintln!("{msg}");
         }
-        return Ok(());
+        crate::logging::exit(1);
     }
 
     let socket = crate::server::socket_path();
@@ -836,6 +830,11 @@ Re-run with `--force` if you really want to stop the server.";
                     signaled_pid = Some(pid);
                     detail = format!("Terminated horon-agent server (pid {pid}).");
                 }
+                // `horon serve &` in a script shares the script's group.
+                Err(_) if horon_agent_platform::terminate_process(pid, Duration::from_secs(5)) => {
+                    signaled_pid = Some(pid);
+                    detail = format!("Stopped horon-agent server (pid {pid}).");
+                }
                 Err(e) => {
                     detail = format!("Failed to signal horon-agent server (pid {pid}): {e}");
                 }
@@ -848,7 +847,8 @@ Re-run with `--force` if you really want to stop the server.";
         // do not guess a pid; just reap the socket below once the listener is
         // gone. (This is rare: a daemon that bound the socket but never wrote a
         // registry entry.)
-        detail = "Found a live server socket with no registry entry.".to_string();
+        detail =
+            "Found a live server socket this Horon home did not start; it may belong to another HORON_HOME.".into();
     } else {
         detail = "No running horon-agent server found.".to_string();
     }
@@ -908,13 +908,15 @@ Re-run with `--force` if you really want to stop the server.";
         } else if stopped && !had_listener && signaled_pid.is_none() {
             // Nothing was running; this is still a success for an installer.
         } else if !stopped {
-            println!("horon-agent server did not exit cleanly; it may still be shutting down. Re-run if needed.");
+            println!("horon-agent server is still running or shutting down. Re-run if needed.");
         }
         if reaped {
             println!("Cleared a stale horon-agent socket.");
         }
     }
-
+    if !stopped {
+        crate::logging::exit(1);
+    }
     Ok(())
 }
 
@@ -1549,7 +1551,7 @@ pub(super) async fn run_model_command(
     filter: &super::args::ModelListFilter,
 ) -> Result<()> {
     if filter.refresh || filter.profile.is_some() || filter.search.is_some() {
-        return model_catalog::run(filter, emit_json).await;
+        return model_catalog::run(filter, emit_json, verbose).await;
     }
     let provider = super::provider_init::init_provider_quiet(choice, model).await?;
 
@@ -1569,9 +1571,8 @@ pub(super) async fn run_model_command(
     }
 
     if emit_json {
-        let provider_label = crate::provider_catalog::runtime_provider_display_name(provider.name());
         let report = ModelListReport {
-            provider: provider_label,
+            provider: report_info::resolved_provider_name(provider.as_ref()),
             selected_model: provider.model(),
             models,
             routes: filtered_routes
@@ -1587,10 +1588,7 @@ pub(super) async fn run_model_command(
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         if verbose {
-            println!(
-                "Provider: {}",
-                crate::provider_catalog::runtime_provider_display_name(provider.name())
-            );
+            println!("Provider: {}", report_info::resolved_provider_name(provider.as_ref()));
             println!("Selected model: {}", provider.model());
             println!("Available models: {}", models.len());
             println!();
