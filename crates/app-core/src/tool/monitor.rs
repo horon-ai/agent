@@ -392,9 +392,10 @@ async fn create(runtime: Arc<Mutex<MonitorRuntime>>, ctx: &ToolContext, params: 
             guard.inspect(&created.id).unwrap_or(created)
         };
         return Ok(ToolOutput::new(format!(
-            "created monitor {} watching command (pid {pid})\n\n{}\n",
+            "created monitor {} watching command (pid {pid})\n\n{}\n{}",
             record.id,
-            render_record(&record)
+            render_record(&record),
+            undelivered_note()
         ))
         .with_metadata(json!({"action": "create", "pid": pid, "monitor": record_value(&record)})));
     }
@@ -405,16 +406,26 @@ async fn create(runtime: Arc<Mutex<MonitorRuntime>>, ctx: &ToolContext, params: 
         (guard.inspect(&created.id).unwrap_or(created), observed)
     };
     Ok(ToolOutput::new(format!(
-        "created monitor {} watching {}\n\n{}\n",
+        "created monitor {} watching {}\n\n{}\n{}",
         record.id,
         record.spec.target(),
-        render_record(&record)
+        render_record(&record),
+        undelivered_note()
     ))
     .with_metadata(json!({
         "action": "create",
         "wakes": observed,
         "monitor": record_value(&record),
     })))
+}
+
+/// Said where a change cannot wake the agent.
+fn undelivered_note() -> &'static str {
+    if super::wake_note::delivered() {
+        ""
+    } else {
+        "note: nothing wakes you in this process; use action=\"list\" or \"inspect\" to see changes\n"
+    }
 }
 
 fn refusal(error: MonitorError) -> ToolOutput {

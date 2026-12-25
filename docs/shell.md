@@ -22,6 +22,7 @@
 | `run_in_background` | Return at once; the task id is in the result |
 | `name` | 1–48 chars of `a-z0-9._-`. Naming always runs in the background and ignores `timeout`. `""` counts as omitted |
 | `ready` | For a named service: `log` regex and/or `port` to wait for, `timeout_secs` (default 30) |
+| `notify`, `wake` | When a background task ends: `notify` (default) shows the user a notice, `wake` starts a turn with the result. Both need the daemon |
 | `notify_pattern` | Regex on output lines of a background task; a match notifies the session. `""` counts as omitted |
 
 - Output over 30,000 bytes becomes head, tail and the lines that mention errors, with the full text at an `artifact://` address.
@@ -39,8 +40,10 @@
 | `list`, `status` | What is running |
 | `output`, `tail` | Read output so far |
 | `cancel` | Stop a task (`task_id` or the `name` of a named service) |
-| `watch` / `delivery` / `subscribe` | Get a notice when it ends |
+| `watch` / `delivery` / `subscribe` | Change what happens when it ends (`notify`, `wake`) |
 | `cleanup` (`dry_run`, `max_age_hours`), `retention` | Reclaim old task artifacts |
+
+`horon run` and `horon repl` run without the daemon, so nothing wakes the agent there and no notice appears: use `wait` with `action: wait` before the answer ends the run. `swarm` `await_members` blocks in a run for the same reason, and a `monitor` is read with `list` or `inspect`.
 
 Task output lives in a folder of your user only, `horon-agent-bg-tasks-<user id>` in the system's temporary folder. When that folder cannot be used, a background task is refused instead of started.
 

@@ -2398,13 +2398,7 @@ impl BashTool {
             _ => None,
         };
 
-        let notify_msg = if wake {
-            "The agent will be woken when the task completes."
-        } else if notify {
-            "You will be notified when the task completes."
-        } else {
-            "Notifications disabled. Use `wait` tool to check status."
-        };
+        let notify_msg = super::wake_note::completion(notify, wake);
         let pattern_note = notify::status_note(params.notify_pattern.as_deref());
 
         let stall_msg = match params.stall_wake_seconds {
@@ -2413,10 +2407,7 @@ impl BashTool {
                     .arm_stall_watchdog(&info.task_id, requested)
                     .await
                 {
-                    Some(effective) => format!(
-                        "Stall watchdog armed: you will be woken after {}s with no output or progress (resets on activity).\n",
-                        effective
-                    ),
+                    Some(effective) => super::wake_note::stall(effective),
                     None => String::new(),
                 }
             }

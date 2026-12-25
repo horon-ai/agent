@@ -757,8 +757,13 @@ impl Tool for BgTool {
                             ),
                             None => String::new(),
                         };
+                        let undelivered = if super::wake_note::delivered() {
+                            ""
+                        } else {
+                            "\nNothing delivers notices or wakes in this process: use action=\"wait\"."
+                        };
                         Ok(ToolOutput::new(format!(
-                            "Updated background task delivery for {}.\nStatus: {}\nNotify: {}\nWake: {}{}",
+                            "Updated background task delivery for {}.\nStatus: {}\nNotify: {}\nWake: {}{}{undelivered}",
                             task_id,
                             status_label(&task.status),
                             task.notify,

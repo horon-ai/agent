@@ -111,6 +111,7 @@ pub(crate) use self::toolbox::{session_can_reach, take_direct_requests};
 pub(crate) use a2ui::A2UI_TOOL;
 mod undo;
 mod user_response;
+pub mod wake_note;
 mod webfetch;
 mod websearch;
 mod write;

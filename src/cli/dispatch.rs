@@ -282,6 +282,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
                 provider_init::init_provider_and_registry(&args.provider, args.model.as_deref()).await?;
             crate::provider::set_active_provider(provider.clone());
             let mut agent = agent::Agent::new_with_initial_working_dir(provider, registry, None);
+            crate::tool::wake_note::mark_process_without_delivery();
             let ended = match args.launch.model_preset.as_deref() {
                 Some(name) => agent.apply_named_model_preset(name).map(drop),
                 None => Ok(()),

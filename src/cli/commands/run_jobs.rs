@@ -118,6 +118,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
     emit_ndjson: bool,
     limits: RunLimits,
 ) -> Result<()> {
+    crate::tool::wake_note::mark_process_without_delivery();
     let elapsed = AtomicBool::new(false);
     let cancel = agent.graceful_shutdown_signal();
     let mut jobs = limits.wait_async.then(run_jobs::OwnedJobs::new);
