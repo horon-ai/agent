@@ -13,13 +13,17 @@
 | Skills | `<home>/skills/`, project `.horon/skills/` ([skills.md](skills.md)) |
 | Packages | `<home>/packages/` ([packages.md](packages.md)) |
 | Terminal client files | see [tui.md](tui.md) |
-| Daemon sockets | the runtime directory: `HORON_AGENT_RUNTIME_DIR`, else `XDG_RUNTIME_DIR`, else the per-user temp directory (`$TMPDIR` on macOS); named pipes on Windows |
+| Daemon sockets | the runtime directory: `HORON_AGENT_RUNTIME_DIR`, else `XDG_RUNTIME_DIR`, else the per-user temp directory (`$TMPDIR` on macOS); named pipes on Windows. `HORON_HOME` does not move them: a command warns when the daemon it reached belongs to another data home, and a separate `HORON_AGENT_RUNTIME_DIR` or `--isolated-profile` keeps two apart |
 
 `--isolated-profile <name>` keeps config, sessions, credentials and daemon sockets in a separate local profile.
 
 ## Validate before launch
 
-`horon config check [--json]` exits `1` on malformed TOML, an unknown key, an invalid language or timezone, or a `[provider] default_provider` that names no profile. `horon config show [--json]` prints the effective configuration, `horon config get <key>` reads one allow-listed effective key (including `language` and `timezone`), and `horon config set <key> <value>` persists writable settings such as `language` (`auto`, `en`, `ko`, `jp`, `zh`, `es`), `timezone` (`auto` or an IANA zone), or `memory.backend`. A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
+`horon config check [--json]` exits `1` on malformed TOML, an unknown key, an invalid language or timezone, a tool profile, `approval_mode` or `secrets_mode` this version does not know, or a `[provider] default_provider` that names no profile. `horon config show [--json]` prints the effective configuration, `horon config get <key>` reads one allow-listed effective key (including `language` and `timezone`), and `horon config set <key> <value>` persists writable settings such as `language` (`auto`, `en`, `ko`, `jp`, `zh`, `es`), `timezone` (`auto` or an IANA zone), or `memory.backend`. Commands that save a setting change only that key and keep comments and the rest of the file.
+
+A `config.toml` that cannot be parsed stops every command that starts a session or a daemon, and names the error; `serve` itself starts on the defaults with a warning. An access value nobody defined takes the restrictive choice: an unknown `approval_mode` asks like `all`, an unknown `secrets_mode` blocks, and an unknown tool profile becomes `core` (`acp` for `[acp] tool_profile`). `horon run --config <file>` refuses an unknown key or access value.
+
+A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
 
 ## Settings an administrator fixes
 
@@ -87,7 +91,7 @@ For each setting, a launch flag overrides the environment. In the file, an expli
 | `[agents] task_max_concurrency` | 32 independent child tasks | 0 removes the concurrency limit |
 | `[agents] task_max_runtime_secs` | 0 (no deadline) | Positive seconds per running child, excluding queue time |
 | `[agents] task_model`, `task_effort` | unset (children keep the parent's model and effort) | A model id, `role:<name>` or `inherit`; an effort level or `inherit` ([swarm.md](swarm.md#subagent-model-and-effort)) |
-| `[subagents.<name>] model`, `effort` | unset (the role's definition decides) | Same values; written by `horon agents set` and `/subagents set`, which rewrite `config.toml` without its comments |
+| `[subagents.<name>] model`, `effort` | unset (the role's definition decides) | Same values; written by `horon agents set` and `/subagents set`, which keep the rest of `config.toml` as it is |
 | `[agents] model_preset` | unset | A `[model_presets.<name>]` new top-level sessions start with ([providers.md](providers.md#model-presets)); `HORON_AGENT_MODEL_PRESET` per process |
 | `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |

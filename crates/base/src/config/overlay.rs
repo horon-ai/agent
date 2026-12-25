@@ -27,7 +27,7 @@ impl Config {
         }
         let mut tables = Vec::with_capacity(paths.len());
         for path in paths {
-            match read_table(path) {
+            match read_table(path).and_then(|table| known_settings_only(path, table)) {
                 Ok(table) => tables.push(table),
                 Err(error) => {
                     clear_overlays_if_set();
@@ -109,6 +109,25 @@ impl Config {
                 Ok((path, table))
             })
             .collect()
+    }
+}
+
+/// A misspelled key or access value in a file written for one run would
+/// otherwise leave that run on the setting it meant to change.
+fn known_settings_only(path: &Path, table: toml::Table) -> anyhow::Result<toml::Table> {
+    let document = toml::Value::Table(table);
+    let mut unknown = super::collect_unknown_config_keys(&document)?;
+    unknown.extend(super::tool_surface::unknown_access_values(&document));
+    if !unknown.is_empty() {
+        anyhow::bail!(
+            "Unknown setting(s) in config overlay {}: {}",
+            path.display(),
+            unknown.join(", ")
+        );
+    }
+    match document {
+        toml::Value::Table(table) => Ok(table),
+        _ => anyhow::bail!("Config overlay {} must be a TOML table", path.display()),
     }
 }
 

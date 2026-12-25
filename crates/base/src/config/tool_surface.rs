@@ -1,7 +1,7 @@
 //! The default `core` tool surface: which built-in tools it reaches and which
 //! of them it sends eagerly.
 
-use super::{CHECKPOINT_TOOLS, IRC_TOOL};
+use super::{ApprovalMode, CHECKPOINT_TOOLS, CORE_TOOL_PROFILE, Config, IRC_TOOL, SecretsMode};
 
 /// Tools exposed by [`CORE_TOOL_PROFILE`](super::CORE_TOOL_PROFILE).
 ///
@@ -104,4 +104,70 @@ pub const ESSENTIAL_TOOLS: &[&str] = &[
 /// `checkpoint`, and `rewind` (everything outside [`CORE_TOOLS`]).
 pub(super) fn is_core_discoverable(name: &str) -> bool {
     CORE_DISCOVERABLE_TOOLS.contains(&name) || name == IRC_TOOL || CHECKPOINT_TOOLS.contains(&name)
+}
+
+/// Every name a tool profile setting accepts, aliases included.
+const TOOL_PROFILES: &[&str] = &[
+    CORE_TOOL_PROFILE,
+    "full",
+    "acp",
+    "minimal",
+    "lite",
+    "small",
+    "none",
+    "off",
+    "disabled",
+];
+
+/// `value` when it names a tool profile, or is empty and so selects none.
+///
+/// # Errors
+/// Lists the names, for a value that is neither.
+pub fn parse_tool_profile(value: &str) -> anyhow::Result<String> {
+    let profile = value.trim();
+    anyhow::ensure!(
+        profile.is_empty() || TOOL_PROFILES.iter().any(|name| profile.eq_ignore_ascii_case(name)),
+        "unknown tool profile \"{profile}\"; use core, full, acp, minimal (or lite), or none"
+    );
+    Ok(profile.to_string())
+}
+
+/// Values in `document` that decide what a session may do and that this
+/// version does not know. The loader reads each one as its restrictive
+/// choice, so the file has to say what was meant.
+pub(super) fn unknown_access_values(document: &toml::Value) -> Vec<String> {
+    let text = |table: &str, key: &str| document.get(table)?.get(key)?.as_str();
+    let mut unknown = Vec::new();
+    for (table, key) in [("tools", "profile"), ("acp", "tool_profile")] {
+        if let Some(Err(error)) = text(table, key).map(parse_tool_profile) {
+            unknown.push(format!("{table}.{key}: {error}"));
+        }
+    }
+    if let Some(mode) = text("tools", "approval_mode").filter(|mode| ApprovalMode::parse(mode).is_none()) {
+        unknown.push(format!(
+            "tools.approval_mode: unknown mode \"{mode}\"; use yolo, off, write or all"
+        ));
+    }
+    if let Some(mode) = text("tools", "secrets_mode").filter(|mode| SecretsMode::parse(mode).is_none()) {
+        unknown.push(format!(
+            "tools.secrets_mode: unknown mode \"{mode}\"; use off, obfuscate or block"
+        ));
+    }
+    unknown
+}
+
+impl Config {
+    /// Give a tool profile nobody defined the default surface instead of every
+    /// tool: a misspelled name must not widen a session.
+    pub(super) fn settle_tool_profiles(&mut self) {
+        for (key, profile, default) in [
+            ("tools.profile", &mut self.tools.profile, CORE_TOOL_PROFILE),
+            ("acp.tool_profile", &mut self.acp.tool_profile, "acp"),
+        ] {
+            if let Err(error) = parse_tool_profile(profile) {
+                crate::logging::warn(&format!("{key}: {error}. Using \"{default}\""));
+                *profile = default.to_string();
+            }
+        }
+    }
 }

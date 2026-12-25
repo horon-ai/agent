@@ -848,8 +848,8 @@ The layer is decided from evidence, strongest first:
    read as one document, and only when the declared value is one the daemon
    applies and renders the value in force. A file that does not parse supplied
    nothing, so its rows read as `default`, and neither does a declared value the
-   daemon rejects — `approval_mode = "nonsense"`, for example, falls back to the
-   default without making the file the source of that default.
+   daemon rejects — `approval_mode = "nonsense"`, for example, is read as `all`
+   without making the file the source of that value.
 4. `default` — the shipped value.
 
 The rows describe the daemon's own configuration. A session that changes a value

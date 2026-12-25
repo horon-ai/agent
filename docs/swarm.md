@@ -106,7 +106,7 @@ Each child runs on the first value set in this order; `inherit` at any step stop
 - Editing a built-in writes a copy to `~/.horon/agents/<name>.md` (or the project with `--project`) that shadows it; `reset` removes that copy and the role's `[subagents.<name>]` settings. Built-ins cannot be renamed or deleted.
 - `task`, `all` and `inherit` are reserved names. A name is lowercase letters, digits, `-` and `_`.
 - After an upgrade, an existing `~/.horon/agents/` or project file named `default`, `plan`, `memory`, `worker` or `tiny` shadows the new built-in of that name. To keep it under another name, move the file and change its `name:`; `horon agents reset <name>` deletes it and restores the built-in.
-- `set`, here and in `/subagents`, rewrites `config.toml` from the parsed settings like other commands that save settings: comments and keys this version does not recognize are not kept.
+- `set`, here and in `/subagents`, changes only that role's keys in `config.toml`, like other commands that save settings: comments and the rest of the file stay.
 - The root session's delegation guidance names the core roles and up to 16 custom roles with one-line descriptions; project roles appear only in a trusted workspace.
 
 ## Shared context

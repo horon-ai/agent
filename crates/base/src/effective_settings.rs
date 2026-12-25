@@ -501,15 +501,15 @@ fn uint32(raw: &toml::Value) -> bool {
 
 /// A declared value the daemon reads as an approval mode.
 ///
-/// `ApprovalMode` deliberately degrades an unrecognized string to its default,
-/// so a file that holds `"nonsense"` still loads and its value is not the one
+/// `ApprovalMode` deliberately reads an unrecognized string as `all`, so a
+/// file that holds `"nonsense"` still loads and its value is not the one
 /// in force. Naming the file for that row would be a lie, so the same parser
 /// the daemon applies decides whether the file supplied anything.
 fn approval_mode(raw: &toml::Value) -> bool {
     raw.as_str().and_then(ApprovalMode::parse).is_some()
 }
 
-/// A declared value the daemon reads as a secrets mode, with the same lenient
+/// A declared value the daemon reads as a secrets mode, with the same strict
 /// fallback as [`approval_mode`].
 fn secrets_mode(raw: &toml::Value) -> bool {
     raw.as_str().and_then(SecretsMode::parse).is_some()

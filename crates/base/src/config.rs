@@ -39,7 +39,7 @@ mod edit_mode;
 pub use edit_mode::{EditMode, FORMER_HASHLINE_EDIT_TOOL};
 mod tool_surface;
 use tool_surface::is_core_discoverable;
-pub use tool_surface::{CORE_DISCOVERABLE_TOOLS, CORE_TOOLS, ESSENTIAL_TOOLS};
+pub use tool_surface::{CORE_DISCOVERABLE_TOOLS, CORE_TOOLS, ESSENTIAL_TOOLS, parse_tool_profile};
 
 const CONFIG_CACHE_CHECK_INTERVAL: Duration = if cfg!(test) {
     Duration::ZERO

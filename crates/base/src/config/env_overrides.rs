@@ -931,6 +931,7 @@ impl Config {
         }
 
         super::config_file::managed::enforce(self);
+        self.settle_tool_profiles();
     }
 }
 

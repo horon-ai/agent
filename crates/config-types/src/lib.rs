@@ -459,15 +459,16 @@ impl ApprovalMode {
     }
 }
 
-/// An unknown `approval_mode` falls back to the default without discarding
-/// the other settings in the file.
+/// An unknown `approval_mode` asks before every call that is not read-only,
+/// without discarding the other settings in the file: a misspelled restriction
+/// must not lift it. `config check` names the value.
 impl<'de> Deserialize<'de> for ApprovalMode {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
         let value = String::deserialize(deserializer)?;
-        Ok(Self::parse(&value).unwrap_or_default())
+        Ok(Self::parse(&value).unwrap_or(Self::All))
     }
 }
 
@@ -510,8 +511,8 @@ impl BashInterceptorMode {
     }
 }
 
-/// Lenient like [`ApprovalMode`]: an unrecognized value falls back to `off`
-/// rather than discarding every other setting in the file.
+/// Lenient: an unrecognized value falls back to `off` rather than discarding
+/// every other setting in the file.
 impl<'de> Deserialize<'de> for BashInterceptorMode {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -580,15 +581,15 @@ impl SecretsMode {
     }
 }
 
-/// Lenient like [`ApprovalMode`]: an unrecognized value must not make the whole
-/// config file unreadable.
+/// Like [`ApprovalMode`], an unrecognized value keeps the rest of the file and
+/// reads as the strictest mode.
 impl<'de> Deserialize<'de> for SecretsMode {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
         let value = String::deserialize(deserializer)?;
-        Ok(Self::parse(&value).unwrap_or_default())
+        Ok(Self::parse(&value).unwrap_or(Self::Block))
     }
 }
 

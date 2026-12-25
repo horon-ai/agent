@@ -201,11 +201,11 @@ pub enum ToggleOutcome {
 /// bound at server startup and a no-op change should not tell the user to
 /// restart for nothing.
 pub fn set_gateway_enabled(enabled: bool) -> Result<ToggleOutcome> {
-    let mut config = crate::config::Config::load();
-    if config.gateway.enabled == enabled {
+    if crate::config::Config::load().gateway.enabled == enabled {
         return Ok(ToggleOutcome::Unchanged { enabled });
     }
     crate::config::Managed::current().keep("gateway.enabled", true)?;
+    let mut config = crate::config::Config::load_for_update()?;
     config.gateway.enabled = enabled;
     config.save()?;
     crate::logging::info(&format!(

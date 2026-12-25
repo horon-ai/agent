@@ -8,7 +8,7 @@
 | --- | --- |
 | `yolo` (default), `off` | Nothing ordinary; the independent guards below still apply |
 | `write` | Running a process (including `eval`, `debug` and `browser`), accessing the network, or writing or appending to a named file. A write effect alone with no path, such as `todo`, does not prompt. |
-| `all` | Every call that is not read-only |
+| `all`, or a name this version does not know | Every call that is not read-only |
 
 In the terminal client a parked call shows a prompt: `y` once, `a` always (for calls like it), `n` deny. `[tools] bash_patterns` rules are checked before the mode; the first match wins. Scoped workspace-tool, file and folder approval grants persist for `[tools] approval_grant_ttl_days` (default `7`) and can be managed with `horon approvals grants list` and `horon approvals grants revoke`. `[tools] restricted_paths` and `[tools] dual_confirm_classes` add explicit protected paths and dual-confirmation classes. An unattended session that stops for approval is answered with `horon approvals resolve` ([sessions.md](sessions.md)).
 
@@ -60,7 +60,7 @@ Use `ask` only when the choice cannot be made from the repository, the conversat
 ## Secrets
 
 - Transcripts and exports redact recognizable credentials.
-- `[tools] secrets_mode`: `off` (default) sends text unchanged; `obfuscate` replaces detected credentials with stable placeholders `«SECRET:<label>:<base>»` toward the provider and restores them for tools; `block` refuses calls that would send a credential outward.
+- `[tools] secrets_mode`: `off` (default) sends text unchanged; `obfuscate` replaces detected credentials with stable placeholders `«SECRET:<label>:<base>»` toward the provider and restores them for tools; `block`, or a name this version does not know, refuses calls that would send a credential outward.
 - Never write keys into memory or skills.
 
 ## Workspace trust

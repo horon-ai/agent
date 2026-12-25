@@ -81,8 +81,9 @@ fn a_setting_that_would_do_nothing_is_an_error() {
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("managed.toml");
     for (text, named) in [
-        // In a user's file this one means `yolo`.
+        // In a user's file this one means `all`.
         ("[tools]\napproval_mode = \"wirte\"", "tools.approval_mode"),
+        ("[tools]\nprofile = \"corre\"", "tools.profile"),
         ("[tools]\naproval_mode = \"write\"", "tools.aproval_mode"),
         ("[sandbox]\nenabled = \"yes\"", "line 2"),
         ("language = \"ko\"", "[display]"),
