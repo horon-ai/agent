@@ -10,6 +10,7 @@
 //! that found out, so a connection keeps no idle worker per id it has seen.
 //! Notifications are handled immediately and never answered.
 
+use super::v2::held::PromptTicket;
 use super::v2::negotiate::AcpVersion;
 use super::*;
 use std::future::Future;
@@ -326,6 +327,9 @@ pub(super) struct IncomingRequest {
     pub(super) method: String,
     pub(super) params: Value,
     pub(super) cancel: Arc<CancelSignal>,
+    /// A v2 prompt's place among its session's prompts, taken when the request
+    /// was read.
+    pub(super) ticket: Option<PromptTicket>,
 }
 
 #[derive(Clone)]
@@ -335,6 +339,8 @@ pub(super) struct AcpRuntime {
     pub(super) inflight: Arc<InflightRequests>,
     session_queues: Arc<StdMutex<HashMap<String, mpsc::UnboundedSender<Job>>>>,
     pub(super) sessions: Arc<Mutex<HashMap<String, Arc<DaemonSession>>>>,
+    /// Held while a session whose daemon connection ended is attached again.
+    pub(super) reattaching: Arc<Mutex<()>>,
     /// `session/prompt` requests whose response is not written yet, by
     /// request id. Unlike the in-flight registry, an entry stays until the
     /// handler has returned.
@@ -406,6 +412,7 @@ impl AcpRuntime {
             inflight: Arc::default(),
             session_queues: Arc::default(),
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            reattaching: Arc::default(),
             prompts: Arc::default(),
             ready: Arc::default(),
             profile,
@@ -550,6 +557,12 @@ impl AcpRuntime {
                 .insert(key.clone(), (session_id.clone(), Arc::clone(&cancel)));
             key
         });
+        // The jobs below run in no particular order, so the prompts of a v2
+        // session queue here, in the order they arrived.
+        let ticket = match session_id.as_deref() {
+            Some(session_id) if prompt.is_some() => self.prompt_ticket(session_id).await,
+            _ => None,
+        };
         let ordered_session = match method.as_str() {
             "session/prompt" | "session/cancel" => None,
             _ => session_id,
@@ -563,6 +576,7 @@ impl AcpRuntime {
                     method,
                     params,
                     cancel,
+                    ticket,
                 })
                 .await;
             if let Some(key) = prompt {
@@ -577,6 +591,11 @@ impl AcpRuntime {
             }
         }
         Ok(())
+    }
+
+    async fn prompt_ticket(&self, session_id: &str) -> Option<PromptTicket> {
+        let session = self.sessions.lock().await.get(session_id).cloned()?;
+        session.v2.get().map(PromptTicket::take_a_number)
     }
 
     fn enqueue_for_session(&self, session_id: String, job: Job) {

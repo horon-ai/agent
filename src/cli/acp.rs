@@ -27,6 +27,7 @@ mod modes;
 mod permission;
 mod prompt;
 mod pump;
+mod reattach;
 mod replay;
 mod rpc;
 mod session_configuration;
@@ -48,6 +49,7 @@ use pump::*;
 use replay::*;
 use rpc::*;
 use session_configuration::*;
+pub(crate) use session_list::catalog_info;
 use session_list::*;
 use util::*;
 use v2::negotiate::AcpVersion;
@@ -101,7 +103,10 @@ impl AcpRuntime {
             Ok(change) => change,
             Err(err) => return self.write_error_value(id, JSONRPC_INVALID_PARAMS, err).await,
         };
-        let session = self.sessions.lock().await.get(&session_id).cloned();
+        let session = match self.attached_session(&session_id).await {
+            Ok(session) => session,
+            Err(error) => return self.write_rpc_error(id, error).await,
+        };
         let Some(session) = session else {
             return self.write_rpc_error(id, RpcError::session_not_found(&session_id)).await;
         };

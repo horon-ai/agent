@@ -60,7 +60,7 @@ const ATTACH_SNAPSHOT_BOUND: Duration = Duration::from_secs(10);
 
 /// What an attach does with the target's History.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AttachMode {
+pub(super) enum AttachMode {
     /// v1: `session/load` replays it to the client, `session/resume` does not.
     V1 { replay: bool },
     /// v2: it is handed back with the foreground snapshot, and the session's
@@ -69,18 +69,18 @@ enum AttachMode {
 }
 
 /// An attached session, and on v2 what its `session/resume` reports.
-struct Attached {
-    session: DaemonSession,
-    v2: Option<V2Attach>,
+pub(super) struct Attached {
+    pub(super) session: DaemonSession,
+    pub(super) v2: Option<V2Attach>,
 }
 
 /// The History and foreground state a v2 attach read, for its resume.
 #[derive(Default)]
-struct V2Attach {
-    messages: Vec<HistoryMessage>,
+pub(super) struct V2Attach {
+    pub(super) messages: Vec<HistoryMessage>,
     images: Vec<RenderedImage>,
-    snapshot: Option<AttachSnapshot>,
-    leftovers: Vec<ServerEvent>,
+    pub(super) snapshot: Option<AttachSnapshot>,
+    pub(super) leftovers: Vec<ServerEvent>,
 }
 
 /// Why one attach attempt ended, and whether a fresh connection may pass.
@@ -117,7 +117,7 @@ fn is_retryable_refusal(message: &str) -> bool {
     message.contains("[internal:busy] retryable")
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct SessionSetup {
     pub(super) cwd: PathBuf,
     pub(super) additional_dirs: Vec<String>,
@@ -305,7 +305,7 @@ pub(super) fn model_is_usable(provider_model: Option<&str>, available_models: &[
     provider_model.is_some_and(|model| !model.trim().is_empty()) || !available_models.is_empty()
 }
 
-fn internal(context: &str, err: &anyhow::Error) -> RpcError {
+pub(super) fn internal(context: &str, err: &anyhow::Error) -> RpcError {
     RpcError::new(JSONRPC_INTERNAL_ERROR, format!("{context}: {err:#}"))
 }
 
@@ -498,7 +498,7 @@ impl AcpRuntime {
             Err(error) => return self.write_rpc_error(id, error).await,
         };
         let cwd = setup.cwd.clone();
-        let active = self.sessions.lock().await.get(&session_id).cloned();
+        let active = self.held_session(&session_id).await;
         let (session, attached) = match active {
             Some(session) => match self.refresh_active_session(&session, setup, false).await {
                 Ok((messages, images)) => (
@@ -553,7 +553,7 @@ impl AcpRuntime {
     /// Hand the resume's updates to the session's stream, which writes them in
     /// order with its live updates, and wait until they are written. A stream
     /// started here reads them before any daemon event.
-    async fn synchronize_resumed(&self, session: &Arc<DaemonSession>, resumed: Resumed) {
+    pub(super) async fn synchronize_resumed(&self, session: &Arc<DaemonSession>, resumed: Resumed) {
         let Some(v2) = session.v2.get() else {
             return;
         };
@@ -622,10 +622,18 @@ impl AcpRuntime {
 
     async fn create_new_session(&self, setup: SessionSetup) -> std::result::Result<DaemonSession, RpcError> {
         let subscribe = self.subscribe_for_session(1, &setup, None);
-        let (mut session, created) = self
+        let (mut session, mut created) = self
             .subscribe_new_session(&subscribe)
             .await
             .map_err(|err| internal("Failed to create HoronAgent session", &err))?;
+        match self.select_launch_model(&session).await {
+            Ok(selected) => created = selected.unwrap_or(created),
+            // No model at all is the editor's cue to authenticate.
+            Err(_) if !model_is_usable(created.provider_model.as_deref(), &created.available_models) => {
+                return Err(RpcError::auth_required());
+            }
+            Err(err) => return Err(internal("Failed to select the model horon acp was started with", &err)),
+        }
         let SessionHistory {
             session_id,
             provider_name,
@@ -655,6 +663,7 @@ impl AcpRuntime {
             available_models,
             reasoning_effort,
         )));
+        session.remember_setup(&setup);
         session.cwd = Arc::new(Mutex::new(Some(setup.cwd)));
         if !setup.mcp_servers.is_empty() {
             configure_session_mcp(&session, setup.mcp_servers).await;
@@ -684,7 +693,7 @@ impl AcpRuntime {
             Err(err) => return self.write_error_value(id, JSONRPC_INVALID_PARAMS, err).await,
         };
 
-        let active = self.sessions.lock().await.get(&session_id).cloned();
+        let active = self.held_session(&session_id).await;
         let session = match active {
             Some(session) => match self.refresh_active_session(&session, setup, replay_history).await {
                 Ok(_) => session,
@@ -748,6 +757,7 @@ impl AcpRuntime {
                 .await
                 .map_err(|err| internal("Failed to replay the session history", &err))?;
         }
+        session.remember_setup(&setup);
         *session.cwd.lock().await = Some(setup.cwd);
         configure_session_mcp(session, setup.mcp_servers).await;
         let mode = *session.mode.lock().await;
@@ -759,7 +769,7 @@ impl AcpRuntime {
     /// not hold: attach it on a fresh daemon connection, once more if the
     /// daemon refused the first try because the session's store writer was
     /// still owned elsewhere.
-    async fn attach_existing_session(
+    pub(super) async fn attach_existing_session(
         &self,
         target_session_id: String,
         setup: SessionSetup,
@@ -934,6 +944,7 @@ impl AcpRuntime {
         };
         session.session_id = target_session_id.to_string();
         session.ui_state = Arc::new(Mutex::new(ui_state));
+        session.remember_setup(setup);
         session.cwd = Arc::new(Mutex::new(Some(setup.cwd.clone())));
         if !setup.mcp_servers.is_empty() {
             configure_session_mcp(&session, setup.mcp_servers.clone()).await;
@@ -1133,7 +1144,7 @@ async fn configure_session_mcp(session: &DaemonSession, servers: Vec<SessionMcpS
 }
 
 /// Resync the daemon's approval override with the session's recorded mode.
-async fn set_session_approval_mode(session: &DaemonSession, mode: Option<&str>) {
+pub(super) async fn set_session_approval_mode(session: &DaemonSession, mode: Option<&str>) {
     let id = session.next_id();
     let request = Request::SetSessionApprovalMode {
         id,

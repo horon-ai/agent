@@ -958,4 +958,40 @@ pub(super) mod connection_core {
         assert_eq!(call["params"]["update"]["locations"], json!([{"path": "/work/a.rs"}]));
         client.close_stdin().await;
     }
+
+    /// A daemon reload closes the connection of every open session. The next
+    /// prompt attaches the stored session again instead of failing for good.
+    #[tokio::test]
+    async fn a_prompt_after_the_daemon_went_away_attaches_the_session_again() {
+        let (connector, mut daemons) = scripted_daemon();
+        let mut client = start_client_with(Some(connector));
+        client.initialize().await;
+        let (session, daemon) = attach_fake_session(&client, "s1").await;
+        session.remember_setup(&SessionSetup {
+            cwd: PathBuf::from("/work"),
+            additional_dirs: Vec::new(),
+            mcp_servers: Vec::new(),
+        });
+        drop(daemon);
+        within("the adapter to notice the daemon is gone", async {
+            while !session.is_closed() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+
+        let params = json!({"sessionId": "s1", "prompt": [{"type": "text", "text": "again"}]});
+        client.send(request(json!(5), "session/prompt", params)).await;
+        let mut daemon = within("a new daemon connection", daemons.recv()).await.unwrap();
+        let subscribe = daemon.recv_type("subscribe").await;
+        assert_eq!(subscribe["target_session_id"], "s1");
+        daemon
+            .emit(json!({"type": "history", "id": 0, "session_id": "s1", "messages": [], "provider_model": "m0"}))
+            .await;
+        daemon.emit(json!({"type": "done", "id": subscribe["id"]})).await;
+        let approval = daemon.recv_type("set_session_approval_mode").await;
+        daemon.emit(json!({"type": "done", "id": approval["id"]})).await;
+        assert_eq!(daemon.recv_type("message").await["content"], "again");
+        client.close_stdin().await;
+    }
 }

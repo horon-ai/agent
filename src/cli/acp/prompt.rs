@@ -336,9 +336,9 @@ impl AcpRuntime {
                 }
             }
         };
-        let session = {
-            let sessions = self.sessions.lock().await;
-            sessions.get(&session_id).cloned()
+        let session = match self.attached_session(&session_id).await {
+            Ok(session) => session,
+            Err(error) => return self.write_rpc_error(id, error).await,
         };
         let Some(session) = session else {
             return self.write_rpc_error(id, RpcError::session_not_found(&session_id)).await;
