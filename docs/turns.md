@@ -36,14 +36,14 @@ Change the arguments (another file, another query) or the approach instead of re
 
 | Need | How |
 | --- | --- |
-| Summarize older history in place | `/compact`, or automatic at the threshold; the summary uses the `aux` role model when set |
+| Summarize older history in place | `/compact`, or automatic at the threshold; the summary uses the `aux` role model when set. A `horon run` that answered while a summary is being written waits up to 60 s for it (`--max-time` still counts, Ctrl-C skips it) |
 | Start the next turn from a clean context, keeping notes | `context_notes` to write notes, then `new_context` (needs `[tools] context_notes`) |
 | Mark a point and fold back to it | `checkpoint`, then `rewind` with a `report` of what was learned (`dry_run: true` previews without queuing) |
 | Read what compaction removed | `read history://current` or `conversation_search` |
 
 Old large tool results are shortened in batches once the prompt cache has gone cold, so the cache is not broken every turn.
 
-Automatic structured compaction starts above the prompt budget, not at equality. The default reserves the larger of 16,384 tokens and 15% of the window and caps the trigger at 690,000. Small windows fall back to 15% when the default would leave too little room. Set `[compaction] threshold_tokens` for a fixed trigger or `threshold_percent` for a percentage. The recent tail defaults to 20,000 tokens and shrinks to leave space for the summary. `summary_max_tokens` sets its output budget. See [oh-my-pi-parity.md](oh-my-pi-parity.md).
+Automatic structured compaction starts above the prompt budget, not at equality. The default reserves the larger of 16,384 tokens and 15% of the window and caps the trigger at 690,000. Small windows fall back to 15% when the default would leave too little room. Set `[compaction] threshold_tokens` for a fixed trigger or `threshold_percent` for a percentage. The recent tail defaults to 20,000 tokens and shrinks to leave space for the summary. The running turn stays whole while it fits; a longer one is cut between two tool rounds, never between a call and its result, and the summary then ends with your message word for word (up to 8 KiB). `summary_max_tokens` sets its output budget. See [oh-my-pi-parity.md](oh-my-pi-parity.md).
 
 ## Effort and model switching
 

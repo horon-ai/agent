@@ -14,6 +14,9 @@ use serde::Serialize;
 use crate::background::{BackgroundTaskManager, TaskStatusFile};
 use crate::bus::BackgroundTaskStatus;
 
+/// Longest a finished run waits for the summary of its older messages.
+const COMPACTION_WAIT: Duration = Duration::from_secs(60);
+
 #[derive(Debug, Serialize)]
 pub(super) struct JobReport {
     task_id: String,
@@ -119,6 +122,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
     limits: RunLimits,
 ) -> Result<()> {
     crate::tool::wake_note::mark_process_without_delivery();
+    let started = std::time::Instant::now();
     let elapsed = AtomicBool::new(false);
     let cancel = agent.graceful_shutdown_signal();
     let mut jobs = limits.wait_async.then(run_jobs::OwnedJobs::new);
@@ -238,6 +242,19 @@ pub(in crate::cli) async fn run_single_message_with_agent(
             crate::logging::warn("Memory flush did not finish within the interrupted run's grace period");
         }
     } else {
+        if result.is_ok() && agent.compaction_in_flight().await {
+            let wait = limits.max_time.map_or(COMPACTION_WAIT, |limit| {
+                limit.saturating_sub(started.elapsed()).min(COMPACTION_WAIT)
+            });
+            eprintln!(
+                "Finishing the summary of older messages for the next run (up to {}s, Ctrl-C skips it).",
+                wait.as_secs()
+            );
+            tokio::select! {
+                () = agent.finish_background_compaction(wait) => {}
+                _signal = horon_agent_platform::signal::wait_for_termination(), if limits.watch_process_signals => {}
+            }
+        }
         agent.flush_memory_before_close().await;
     }
     agent.mark_closed();

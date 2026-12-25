@@ -234,6 +234,33 @@ impl Agent {
         event
     }
 
+    /// Whether a summary of older messages is being written right now.
+    pub async fn compaction_in_flight(&self) -> bool {
+        self.registry.compaction().read().await.is_compacting()
+    }
+
+    /// Wait up to `limit` for the running compaction job and commit its boundary.
+    ///
+    /// A finished job is picked up by the next request. A one-shot run has none
+    /// after its answer, so its summary would be paid for and lost, and the next
+    /// run over the same session would ask for it again.
+    pub async fn finish_background_compaction(&mut self, limit: std::time::Duration) {
+        let deadline = tokio::time::Instant::now() + limit;
+        while self.compaction_in_flight().await {
+            if self.poll_compaction_completion_event().is_some() {
+                return;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                logging::warn(&format!(
+                    "[compaction/job] not finished {}s after the run's answer; its summary is lost",
+                    limit.as_secs()
+                ));
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
     pub fn request_manual_compaction(&mut self) -> (String, bool) {
         if !self.provider.supports_compaction() {
             return (

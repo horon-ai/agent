@@ -201,3 +201,28 @@ async fn compaction_job_manual_apply_survives_tail_append_exactly_once() {
         "the boundary does not advance twice"
     );
 }
+
+#[tokio::test]
+async fn a_run_that_ends_first_still_commits_its_summary() {
+    let _lock = crate::storage::lock_test_env();
+    let (_home, _restore) = isolated_home();
+    let (scripted, permits) = JobProvider::new();
+    let provider: Arc<dyn Provider> = scripted.clone();
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = Agent::new(provider, registry);
+    fill_history(&mut agent, 40);
+    let (_status, started) = agent.request_manual_compaction();
+    assert!(started, "manual compaction starts");
+    permits.add_permits(1);
+
+    agent
+        .finish_background_compaction(std::time::Duration::from_secs(10))
+        .await;
+    agent.mark_closed();
+
+    let reloaded = Session::load(agent.session_id()).expect("reload the session");
+    assert!(
+        reloaded.compaction.is_some_and(|state| state.compacted_count > 0),
+        "the next run starts from the summary"
+    );
+}
