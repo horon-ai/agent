@@ -28,7 +28,7 @@ pub(super) fn run(version: Option<&str>, json: bool) -> Result<()> {
     let running = horon_agent_build_meta::version();
     let tag = match version {
         Some(version) => normalize_tag(version)?,
-        None => normalize_tag(horon_agent_build_meta::base_semver())?,
+        None => normalize_tag(horon_agent_build_meta::update_semver())?,
     };
     // The lookup uses a blocking client, which must not run on a runtime thread.
     let lookup = {

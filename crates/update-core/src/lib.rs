@@ -1,6 +1,7 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -298,19 +299,52 @@ pub fn verify_asset_checksum_text(contents: &str, asset_name: &str, bytes: &[u8]
     Ok(())
 }
 
+/// Whether `release` follows `current` in semver order: a prerelease comes
+/// before its final release, and `+build` metadata does not count.
 pub fn version_is_newer(release: &str, current: &str) -> bool {
-    let parse = |v: &str| -> (u32, u32, u32) {
-        let v = v.trim_start_matches('v');
-        let parts: Vec<&str> = v.split('.').collect();
-        let major = parts.first().and_then(|s| s.parse().ok()).unwrap_or(0);
-        let minor = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
-        let patch = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
-        (major, minor, patch)
+    let (release_core, release_pre) = split_version(release);
+    let (current_core, current_pre) = split_version(current);
+    let prerelease_order = || match (release_pre, current_pre) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(release), Some(current)) => compare_prerelease(release, current),
     };
+    release_core.cmp(&current_core).then_with(prerelease_order) == Ordering::Greater
+}
 
-    let r = parse(release);
-    let c = parse(current);
-    r > c
+/// `[v]MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]` as its numbers and prerelease.
+fn split_version(version: &str) -> ((u32, u32, u32), Option<&str>) {
+    let version = version.trim().trim_start_matches('v');
+    let version = version.split_once('+').map_or(version, |(version, _)| version);
+    let (core, prerelease) = match version.split_once('-') {
+        Some((core, prerelease)) => (core, Some(prerelease)),
+        None => (version, None),
+    };
+    let mut parts = core.split('.').map(|part| part.parse().unwrap_or(0));
+    let mut next = || parts.next().unwrap_or(0);
+    ((next(), next(), next()), prerelease)
+}
+
+fn compare_prerelease(left: &str, right: &str) -> Ordering {
+    let mut left = left.split('.');
+    let mut right = right.split('.');
+    loop {
+        let order = match (left.next(), right.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => Ordering::Less,
+            (Some(_), None) => Ordering::Greater,
+            (Some(left), Some(right)) => match (left.parse::<u64>(), right.parse::<u64>()) {
+                (Ok(left), Ok(right)) => left.cmp(&right),
+                (Ok(_), Err(_)) => Ordering::Less,
+                (Err(_), Ok(_)) => Ordering::Greater,
+                (Err(_), Err(_)) => left.cmp(right),
+            },
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
 }
 
 pub fn format_download_progress_bar(progress: DownloadProgress) -> String {
@@ -361,5 +395,30 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("Checksum mismatch"));
+    }
+
+    #[test]
+    fn a_prerelease_updates_to_later_prereleases_and_its_final_release() {
+        let ascending = [
+            "v0.1.36",
+            "v0.2.0-alpha",
+            "v0.2.0-alpha.1",
+            "v0.2.0-beta",
+            "v0.2.0-beta.2",
+            "v0.2.0-beta.11",
+            "v0.2.0-rc.1",
+            "v0.2.0",
+            "v0.2.1",
+        ];
+        for (older_index, older) in ascending.iter().enumerate() {
+            for (newer_index, newer) in ascending.iter().enumerate() {
+                assert_eq!(
+                    version_is_newer(newer, older.trim_start_matches('v')),
+                    newer_index > older_index,
+                    "{older} -> {newer}"
+                );
+            }
+        }
+        assert!(!version_is_newer("v0.2.0+build.2", "0.2.0"));
     }
 }
