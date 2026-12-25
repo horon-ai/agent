@@ -133,6 +133,7 @@ Set English menus with `/language ui en` (also in **Settings → Appearance → 
 - Code blocks show a language row and colour keywords, strings, numbers and comments; `#` headings get a rule, and task lists use checkboxes.
 - The start screen shows `◆ horon`, `Send a message to start` and key hints. In a terminal at least 14 rows and 40 columns the input is a box with the status segments in its top border and key hints in its bottom border; a smaller terminal draws the status row above the draft and the hints below it.
 - When a built-in file tool returns a verified diff, its collapsed card shows changed paths, added and removed counts, and numbered, highlighted change lines. Expand the card (default: `ctrl+o`) to inspect the original tool output, including context and messages. Outputs without a usable diff still use a plain preview.
+- A line that arrives while an answer streams (a notice, a queued message, what a command answered) is drawn under the answer, which goes on growing above it.
 - Tabs in tool output become spaces and other control characters are dropped, so card edges stay aligned.
 - The wheel moves one row per event; events that arrive before the next frame are drawn together.
 - A left-button drag selects conversation text. The selection follows the text when you scroll, dragging past the top or bottom edge scrolls that way, and `ctrl+c` (or `cmd+c` where the terminal passes it) copies it, including rows scrolled off screen, without the card rails. Releasing the button copies nothing.

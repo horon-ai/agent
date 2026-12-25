@@ -627,10 +627,10 @@ impl App {
     pub fn warn(&mut self, text: impl Into<String>) {
         let text = text.into();
         self.transcript.push_warning(text);
-        // The push closes a streaming answer, and that answer is recorded first,
-        // so the file reads in the order the screen did. The recording keeps that
-        // a warning was shown, not what it said: its text can name a private path
-        // or echo a harness message.
+        // An answer that ended is recorded first, so the file reads in the order
+        // the screen did; one still streaming is recorded when it ends. The
+        // recording keeps that a warning was shown, not what it said: its text
+        // can name a private path or echo a harness message.
         self.record_new_assistants();
         self.record_event(Event::Warning);
     }
@@ -841,6 +841,8 @@ impl App {
                 self.transcript.end_turn();
             }
             ApiEvent::TurnStopped { reason, message, .. } => {
+                // Nothing more arrives for the text the turn was writing.
+                self.transcript.text_done();
                 self.transcript
                     .end_running_tools(matches!(reason, TurnStopReason::Interrupted));
                 self.pending_turn = false;
