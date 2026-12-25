@@ -162,13 +162,27 @@ pub(in crate::cli) async fn run_single_message_with_agent(
             run_single_message_command_ndjson(agent, provider, message, &elapsed, jobs.as_mut()).await?;
         } else {
             let msg_start = agent.messages().len();
-            if agent.owes_structured_output() {
-                // Standard output carries the answer and nothing else.
-                run_single_message_command_capture_with_auto_poke(agent, message).await?;
-            } else {
-                run_single_message_command_plain_with_auto_poke(agent, message, limits.print_thoughts, &elapsed)
-                    .await?;
+            let session_id = agent.session_id().to_string();
+            let (ran, held) = crate::tool::run_approval::capture_receipts(session_id, async {
+                if agent.owes_structured_output() {
+                    // Standard output carries the answer and nothing else.
+                    run_single_message_command_capture_with_auto_poke(agent, message)
+                        .await
+                        .map(|_| ())
+                } else {
+                    run_single_message_command_plain_with_auto_poke(agent, message, limits.print_thoughts, &elapsed)
+                        .await
+                }
+            })
+            .await;
+            if !elapsed.load(Ordering::Relaxed) {
+                for (request_id, tool) in &held {
+                    eprintln!(
+                        "Tool '{tool}' waits for approval. Answer with: horon approvals resolve --request-id {request_id} --verdict retry|skip"
+                    );
+                }
             }
+            ran?;
             if !elapsed.load(Ordering::Relaxed)
                 && let Some(reason) = agent.one_shot_incomplete_failure()
             {

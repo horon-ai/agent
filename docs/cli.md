@@ -54,7 +54,7 @@
 | `horon runtime-state show --session <id>` | Live inputs and which are undetermined |
 | `horon runtime-state resolve-input --session <id> --input <id> --action retry\|cancel` | Settle an undetermined input |
 | `horon runtime-state export-legacy --session <id> [--json]` | Export a session's durable runtime state in legacy JSON format |
-| `horon approvals resolve --request-id <id> --tool-call-id <id> --verdict retry\|skip` | Answer a run that stopped for a person |
+| `horon approvals resolve --request-id <id> [--tool-call-id <id>] --verdict retry\|skip` | Answer a run that stopped for a person ([sessions.md](sessions.md)) |
 | `horon approvals grants list [--json] \| revoke (<id>... \| --all --yes)` | List or revoke persisted path and folder approval grants |
 
 ## Configuration, tools and extensions

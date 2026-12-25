@@ -267,6 +267,12 @@ pub struct BlockedApproval {
     pub tool_verdicts: std::collections::BTreeMap<String, String>,
     /// Event that still owes the client an ack; deleted only once acked.
     pub pending_event: Option<serde_json::Value>,
+    /// The one call the approval gate refused, when the record is for a gated
+    /// tool call rather than for a `request_permission` wait.
+    pub tool_call_id: Option<String>,
+    /// The gate's key for the refused decision. A later process of the session
+    /// finds the answer by it; cleared when the approval releases its call.
+    pub approval_key: Option<String>,
 }
 
 impl Default for BlockedApproval {
@@ -287,6 +293,8 @@ impl Default for BlockedApproval {
             outcome: None,
             tool_verdicts: std::collections::BTreeMap::new(),
             pending_event: None,
+            tool_call_id: None,
+            approval_key: None,
         }
     }
 }

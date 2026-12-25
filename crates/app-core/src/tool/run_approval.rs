@@ -67,7 +67,7 @@ pub async fn capture_receipts<T>(
         .await
 }
 
-/// Blocking turn loops observe the tool error on the original caller's task.
+/// Both turn loops observe the tool error on the original caller's task.
 pub(crate) fn record_receipt(session_id: &str, tool: &str, error: &anyhow::Error) {
     let Some(approval) = error.downcast_ref::<super::QueuedToolApproval>() else {
         return;
@@ -81,7 +81,7 @@ pub(crate) fn record_receipt(session_id: &str, tool: &str, error: &anyhow::Error
         })
         .is_err()
     {
-        // Interactive and streaming runs do not capture buffered receipts.
+        // A turn of the daemon, or one whose reader follows its events.
         crate::logging::debug("no buffered approval receipt collector for this turn");
     }
 }

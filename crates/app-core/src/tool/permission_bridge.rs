@@ -386,7 +386,7 @@ impl PermissionBridge {
             self.settle(request_id, Outcome::denied(UNRECORDED_VIA), Source::Unqueued);
             return Err(Registry::unqueued_refusal(resolved_name, reason, &queued));
         }
-        Registry::record_blocked_approval(&ctx.session_id, request_id);
+        Registry::record_blocked_approval(ctx, request_id, None);
         crate::tool::ambient::emit_approval_pending(
             &ctx.session_id,
             request_id,

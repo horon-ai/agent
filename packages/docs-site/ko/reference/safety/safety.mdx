@@ -308,7 +308,7 @@ Next cycle: ~35 minutes
 
 `SafetySystem::record_decision`은 프로세스 안에서 결정을 기록하고 대기 중인 호출자를 깨운다(`crates/base/src/safety.rs:597`).
 
-이 빌드에는 `horon-tui`를 포함해 어디에도 검토 패널이 없고, `horon safety review` 계열 CLI도 없다. 더 좁은 표면 둘은 있다. `horon-tui`는 붙어 있는 세션이 기다리는 요청들에 하나씩 1번 경로로 답하고, `horon-agent approvals resolve --request-id <id> --tool-call-id <id> --verdict retry|skip`은 멈춘 무인 실행의 호출별 판정을 2번 경로로 기록한다(`src/cli/dispatch.rs`).
+이 빌드에는 `horon-tui`를 포함해 어디에도 검토 패널이 없고, `horon safety review` 계열 CLI도 없다. 더 좁은 표면 둘은 있다. `horon-tui`는 붙어 있는 세션이 기다리는 요청들에 하나씩 1번 경로로 답하고, `horon-agent approvals resolve --request-id <id> [--tool-call-id <id>] --verdict retry|skip`은 멈춘 무인 실행의 호출별 판정을 2번 경로로 기록한다(`src/cli/dispatch.rs`). 승인 모드가 붙잡은 호출이면 기록이 그 호출의 이름과 게이트의 판정 키를 담는다(`crates/app-core/src/tool/approval_record.rs`). 물어본 프로세스는 이미 끝났을 수 있으므로, 세션이 같은 호출을 다시 요청할 때 게이트가 그 키로 답을 찾는다. `retry`는 한 번 풀어 주고, `skip`은 계속 거절하며, 답 없이 정리 작업으로 만료된 요청도 판정을 받는다. 저절로 이어지는 것은 없고, `horon --resume <id> run`으로 세션을 이어 간다.
 
 #### 결정 이력
 

@@ -308,7 +308,7 @@ When an external tool records a decision, it uses `record_permission_via_file` (
 
 `SafetySystem::record_decision` records a decision inside the process and wakes a waiting caller (`crates/base/src/safety.rs:597`).
 
-This build has no review panel, in `horon-tui` or anywhere else, and no `horon safety review` CLI. Two narrower surfaces exist: `horon-tui` answers the requests its attached session is waiting on, one at a time, through path 1, and `horon-agent approvals resolve --request-id <id> --tool-call-id <id> --verdict retry|skip` records a per-call verdict for a stopped unattended run, through path 2 (`src/cli/dispatch.rs`).
+This build has no review panel, in `horon-tui` or anywhere else, and no `horon safety review` CLI. Two narrower surfaces exist: `horon-tui` answers the requests its attached session is waiting on, one at a time, through path 1, and `horon-agent approvals resolve --request-id <id> [--tool-call-id <id>] --verdict retry|skip` records a per-call verdict for a stopped unattended run, through path 2 (`src/cli/dispatch.rs`). For a call that the approval mode held, the record names the call and carries the gate's decision key (`crates/app-core/src/tool/approval_record.rs`). The process that asked may be gone, so the gate looks the answer up by that key when the session asks for the same call again: a `retry` releases it once, a `skip` keeps refusing it, and a request that a sweep expired unanswered still takes the verdict. Nothing resumes by itself; `horon --resume <id> run` continues the session.
 
 #### Decision history
 

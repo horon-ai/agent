@@ -144,8 +144,8 @@ async fn a_human_skip_reaches_the_blocked_waiter_as_a_denial() {
     };
     tokio::task::yield_now().await;
 
-    resolve_blocked_approval(&store, &request_id, "call_qa_skip", ApprovalVerdictArg::Skip, None)
-        .expect("the verdict records");
+    let skip = ApprovalVerdictArg::Skip;
+    resolve_blocked_approval(&store, &request_id, Some("call_qa_skip"), skip, None).expect("the verdict records");
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
         .await

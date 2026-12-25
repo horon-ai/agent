@@ -44,7 +44,7 @@ Sessions with no client attached (swarm workers, scheduled work) keep running in
 | Situation | Command |
 | --- | --- |
 | An input with an unknown outcome | `horon runtime-state show --session <id>`, then `resolve-input ... --action retry\|cancel` |
-| Waiting for a human approval | `horon approvals resolve --request-id <id> --tool-call-id <id> --verdict retry\|skip` |
+| Waiting for a human approval | `horon approvals resolve --request-id <id> --verdict retry\|skip`, then `horon --resume <id> run "<message>"` when the run has exited. `horon run` prints the request id. Add `--tool-call-id <id>` when the command asks for it |
 
 ## Storage durability
 

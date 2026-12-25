@@ -775,9 +775,10 @@ pub(crate) enum ApprovalsCommand {
         #[arg(long, value_name = "ID")]
         request_id: String,
 
-        /// Tool call the verdict applies to. Required: a verdict names one call.
+        /// Tool call the verdict applies to. Needed only when the request can
+        /// cover several calls; a call held by the approval mode names itself
         #[arg(long, value_name = "ID")]
-        tool_call_id: String,
+        tool_call_id: Option<String>,
 
         /// What to do with the named call
         #[arg(long, value_enum)]

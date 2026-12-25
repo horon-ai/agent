@@ -416,7 +416,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
                 note,
             } => {
                 let store = crate::ambient::BlockedApprovalStore::open_default()?;
-                resolve_blocked_approval(&store, &request_id, &tool_call_id, verdict, note.as_deref())?;
+                resolve_blocked_approval(&store, &request_id, tool_call_id.as_deref(), verdict, note.as_deref())?;
             }
             ApprovalsCommand::Grants(_) => unreachable!("handled by startup"),
         },
