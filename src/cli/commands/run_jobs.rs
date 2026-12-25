@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -155,7 +156,8 @@ pub(in crate::cli) async fn run_single_message_with_agent(
             if elapsed.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            // A closed reader is an error here, so the session below still closes.
+            writeln!(std::io::stdout(), "{}", serde_json::to_string_pretty(&report)?)?;
         } else if emit_ndjson {
             run_single_message_command_ndjson(agent, provider, message, &elapsed, jobs.as_mut()).await?;
         } else {
@@ -175,7 +177,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
             if !elapsed.load(Ordering::Relaxed)
                 && let Some(answer) = agent.take_structured_output()
             {
-                println!("{}", answer?);
+                writeln!(std::io::stdout(), "{}", answer?)?;
             }
             if !elapsed.load(Ordering::Relaxed) && limits.a2ui {
                 super::a2ui_run::print_a2ui_text_cards(&agent.messages()[msg_start..])?;

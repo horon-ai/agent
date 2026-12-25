@@ -23,7 +23,7 @@ terminal grows back.
 | `horon api-bridge` | Harness API for SDK clients on a Unix socket or Windows named pipe (`HORON_AGENT_API_SOCKET`), with optional bearer-authenticated `--api-bind <IP:PORT>` TCP listener (`alias: api`). |
 | `horon acp` | ACP v1/v2 adapter on stdio for editors. |
 | `horon rpc` | stdio JSONL RPC adapter for a host program that owns the process: one JSON command per line in, one frame per line out. `--mode rpc` selects the same adapter. |
-| `horon server start\|reload\|stop\|promote` | Manage the daemon. `reload --when-idle` waits for clients and work to finish. A plain `reload` restarts immediately and clients reconnect. `stop` requires `--force`. |
+| `horon server start\|reload\|stop\|promote` | Manage the daemon. `reload --when-idle` waits for clients and work to finish. A plain `reload` restarts immediately and clients reconnect. `stop` requires `--force`, and exits `1` without it or when the daemon keeps running. |
 
 `api-bridge` listens as `horon-agent-api.sock` in the runtime directory, which is
 `HORON_AGENT_RUNTIME_DIR` when set, else `XDG_RUNTIME_DIR`, else the platform's
@@ -58,9 +58,9 @@ These flags apply across commands (including bare `horon`, `run`, `repl`, `serve
 | `horon provider list` | Provider ids you can pass to `-p/--provider`. |
 | `horon provider status [--json]` | Local credential source and status per configured profile without calling providers. |
 | `horon provider current [--json]` | The currently requested and resolved provider selection. `--json` reports local readiness, not whether the provider answers. |
-| `horon provider failover [--json]` | Read-only preview of retry and failover order produced by configuration. |
+| `horon provider failover [--json]` | Read-only preview of the retry budget and the failover steps. This version switches neither account nor provider by itself, whatever the settings say. |
 | `horon provider diagnose [--check] [--json]` | Check configured profiles (`--check` queries model lists for supported wires). |
-| `horon provider add <name> --type <type> --base-url <url> --model <id>` | Add a profile. `--type` takes `openai-compatible` (default), `openai-responses`, `anthropic-compatible`, or `gemini-compatible`, and without `--auth` the command writes no `auth` line so the type default applies. `--api-key-stdin` keeps the key out of shell history, `--auth none` suits a local endpoint, and `--set-default` also writes `[provider] default_provider`. |
+| `horon provider add <name> --type <type> --base-url <url> --model <id>` | Add a profile. `--type` takes `openai-compatible` (default), `openai-responses`, `anthropic-compatible`, or `gemini-compatible`, and without `--auth` the command writes no `auth` line so the type default applies. `--api-key-stdin` keeps the key out of shell history, `--auth none` suits a local endpoint, and `--set-default` also writes `[provider] default_provider`, which the first profile gets without it. |
 | `horon model list [--refresh] [--profile <name>]` | Model names you can pass to `-m/--model`. |
 
 ## Sessions
@@ -93,7 +93,8 @@ reads that bundle back.
 `horon session archive` and `horon session restore` only record a state change.
 `horon session delete <session> --yes` is the one destructive command: the
 transcript, todos, the goal attachment, artifacts and the runtime journal all go,
-and a session a running daemon has open is refused.
+and a session a running daemon has open is refused. An id with nothing stored prints
+`no stored session` (`"status": "not_found"` with `--json`) and exits `0`.
 
 ## Unattended runs
 
@@ -126,9 +127,9 @@ and a session a running daemon has open is refused.
 | `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only built-in locally without a model or session. |
 | `horon diagnostics <files...>` | List language-server diagnostics before edits, or delegate selected ones (`--select` with `--delegate`). |
 | `horon persona list\|show [<selector>]\|use <id>\|new <selector> [--from <selector>]\|set <selector> <key> <value>\|delete <selector>\|reset\|validate <selector>` | Manage personas, the agent's name and voice: list them, show one, choose the default, create one from a commented template, change a field, delete, go back to the built-in `horon`, or check a file. `--json` on `list` and `show`. See [Personas](/reference/runtime/persona). `horon run --persona <selector>` uses one for a single run. |
-| `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, invalid language or timezone, or an unknown `[provider] default_provider`. `get` reads one allow-listed effective key; `set` persists a writable key such as `language`, `timezone` or `memory.backend` in `config.toml`. |
+| `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, invalid language or timezone, an unknown tool profile, `approval_mode` or `secrets_mode`, or an unknown `[provider] default_provider`. `get` reads one allow-listed effective key; `set` persists a writable key such as `language`, `timezone` or `memory.backend` in `config.toml` and leaves the rest of the file, comments included, as it is. |
 | `horon images ...` | List generated images of a session or copy one (read-only). |
-| `horon volume ...` | Back up, restore, and delete this user's data volume. |
+| `horon volume ...` | Back up or restore the memory wiki, or delete this user's data volume. |
 | `horon agents [list\|show\|create\|edit\|rename\|delete\|reset\|set]` | List subagent roles with their effective model and effort, and create, edit, rename, delete, reset or configure them without starting a session. |
 | `horon stream-rules [TEXT]` | Validate stream rules and optionally preview a sample. |
 | `horon compact-text <FILE>` | Summarize text from a file or stdin (`-`) without modifying it. |
@@ -136,7 +137,7 @@ and a session a running daemon has open is refused.
 | `horon pair [--list] [--revoke <name>]` | Pairing codes for the iOS and web clients. |
 | `horon permissions` | Review and answer pending ambient permission requests. |
 | `horon ambient status\|log\|trigger\|stop` | Show ambient mode, read its activity log, trigger one cycle by hand, or stop it. |
-| `horon debug <command> [arg]` | Talk to a running daemon over the debug socket. |
+| `horon debug <command> [arg]` | Talk to a running daemon over the debug socket, which `[display] debug_socket = true` opens. |
 
 ## Editors (ACP)
 

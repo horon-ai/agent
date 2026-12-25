@@ -56,8 +56,7 @@ pub(super) fn parse_result(text: &str) -> Result<(String, Vec<String>)> {
     Ok((summary, omitted))
 }
 
-pub(super) async fn run(source: &str, max_tokens: Option<u32>) -> Result<()> {
-    let text = read_source(source)?;
+pub(super) async fn run(text: String, max_tokens: Option<u32>) -> Result<()> {
     let mut request = CompletionRequest::new(text)?
         .with_system(SYSTEM)?
         .with_schema(schema())?;

@@ -1,6 +1,33 @@
 use crate::message::{ContentBlock, ToolCall};
-use crate::terminal_println as println;
 use crate::tool::ToolOutput;
+
+/// `print!` for a turn. Standard output can close before the turn ends
+/// (`horon run … | head`); that is an error to return, not a panic, so the run
+/// still closes its session.
+macro_rules! turn_print {
+    ($($arg:tt)*) => {{
+        let text = ::std::format!($($arg)*);
+        ::std::io::Write::write_all(
+            &mut ::std::io::stdout(),
+            $crate::output_style::terminal_text(&text).as_bytes(),
+        )?
+    }};
+}
+
+/// `println!` for a turn; see `turn_print`.
+macro_rules! turn_println {
+    () => { ::std::io::Write::write_all(&mut ::std::io::stdout(), b"\n")? };
+    ($($arg:tt)*) => {{
+        let mut text = ::std::format!($($arg)*);
+        text.push('\n');
+        ::std::io::Write::write_all(
+            &mut ::std::io::stdout(),
+            $crate::output_style::terminal_text(&text).as_bytes(),
+        )?
+    }};
+}
+
+pub(super) use {turn_print, turn_println};
 
 pub(super) const MAX_TOOL_OUTPUT_BYTES_FOR_HISTORY: usize = 512 * 1024;
 
@@ -179,7 +206,7 @@ pub(super) fn tool_output_to_history_blocks(
     tool_output_to_content_blocks(tool_use_id, output)
 }
 
-pub(super) fn print_tool_summary(tool: &ToolCall) {
+pub(super) fn print_tool_summary(tool: &ToolCall) -> std::io::Result<()> {
     match tool.name.as_str() {
         "bash" => {
             if let Some(cmd) = tool.input.get("command").and_then(|v| v.as_str()) {
@@ -188,25 +215,26 @@ pub(super) fn print_tool_summary(tool: &ToolCall) {
                 } else {
                     cmd.to_string()
                 };
-                println!("$ {}", short);
+                turn_println!("$ {}", short);
             }
         }
         "read" | "write" | "edit" => {
             if let Some(path) = tool.input.get("file_path").and_then(|v| v.as_str()) {
-                println!("{}", path);
+                turn_println!("{}", path);
             }
         }
         "glob" | "grep" => {
             if let Some(pattern) = tool.input.get("pattern").and_then(|v| v.as_str()) {
-                println!("'{}'", pattern);
+                turn_println!("'{}'", pattern);
             }
         }
         "ls" => {
             let path = tool.input.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-            println!("{}", path);
+            turn_println!("{}", path);
         }
         _ => {}
     }
+    Ok(())
 }
 
 #[cfg(test)]

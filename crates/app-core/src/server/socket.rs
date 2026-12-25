@@ -460,10 +460,9 @@ pub(super) async fn wait_for_existing_server(path: &std::path::Path, timeout: Du
 
 pub(super) fn format_server_start_error(status: std::process::ExitStatus, stderr_output: &str) -> String {
     if stderr_output.trim().is_empty() {
-        format!(
-            "Server exited before signalling ready ({}). Check logs at ~/.horon/logs/",
-            status
-        )
+        let logs =
+            crate::storage::logs_dir().map_or_else(|_| "~/.horon/logs".to_string(), |dir| dir.display().to_string());
+        format!("Server exited before signalling ready ({status}). Check logs at {logs}")
     } else {
         format!(
             "Server exited before signalling ready ({}):\n{}",

@@ -432,7 +432,8 @@ fn format_update_failure(stage: &str, error: &anyhow::Error) -> String {
             "{stage}: not enough disk space to stage the update. Free disk space and retry `horon update`."
         );
     }
-    format!("{stage}: {first_line}. See ~/.horon/logs for full details.")
+    let logs = crate::storage::logs_dir().map_or_else(|_| "~/.horon/logs".to_string(), |dir| dir.display().to_string());
+    format!("{stage}: {first_line}. See {logs} for full details.")
 }
 
 fn repair_stale_shared_server_after_update_check() -> bool {

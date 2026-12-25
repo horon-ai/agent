@@ -33,11 +33,24 @@ fn sync_output_style_from_config() {
 /// Run a CLI process with its own runtime. Clap handles help, version and usage
 /// errors during parsing, before any worker threads or TLS state are needed.
 pub fn run_standalone() -> Result<()> {
+    // Set but empty means unset, here and in every child: as a path it would be
+    // the current directory.
+    if std::env::var_os("HORON_HOME").is_some_and(|home| home.is_empty()) {
+        crate::env::remove_var("HORON_HOME");
+    }
     let args = Args::parse();
+    let prints_and_exits = prints_and_exits(&args);
+    if prints_and_exits {
+        output::exit_when_stdout_closes();
+    }
+    let closed_stdout = |result: &Result<()>| prints_and_exits && result.as_ref().is_err_and(output::is_closed_stdout);
     if prepare_isolated_profile(&args)? {
         return Ok(());
     }
     if let Some(result) = offline_command(&args) {
+        if closed_stdout(&result) {
+            crate::logging::exit(output::CLOSED_STDOUT_EXIT);
+        }
         return result;
     }
     // A provider install that loses to one already installed process-wide is the
@@ -53,7 +66,9 @@ pub fn run_standalone() -> Result<()> {
         result
     });
     let exit_code = result.as_ref().err().and_then(|error| {
-        if error.is::<super::commands::RunDeadlineExceeded>() {
+        if closed_stdout(&result) {
+            Some(output::CLOSED_STDOUT_EXIT)
+        } else if error.is::<super::commands::RunDeadlineExceeded>() {
             Some(124)
         } else {
             error
@@ -288,7 +303,7 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
     spawn_background_update_check(&args);
 
     if let Err(e) = dispatch::run_main(args, profile_applied).await {
-        if !e.is::<super::commands::RunInterrupted>() {
+        if !e.is::<super::commands::RunInterrupted>() && !output::is_closed_stdout(&e) {
             report_main_error(&e);
         }
         return Err(e);
@@ -456,6 +471,27 @@ fn source_update_check_status(result: anyhow::Result<Option<bool>>) -> crate::bu
     }
 }
 
+/// Commands whose only output is what they print. The others keep a client, an
+/// editor or a daemon connection, where a broken pipe is not the reader of
+/// standard output.
+fn prints_and_exits(args: &Args) -> bool {
+    args.mode.is_none()
+        && !matches!(
+            args.command,
+            Some(
+                Command::Serve { .. }
+                    | Command::Server { .. }
+                    | Command::ApiBridge { .. }
+                    | Command::Repl
+                    | Command::Acp
+                    | Command::Rpc { .. }
+                    | Command::Debug { .. }
+                    | Command::Ambient(_)
+                    | Command::Package { .. }
+            )
+        )
+}
+
 fn should_spawn_background_maintenance(args: &Args) -> bool {
     matches!(
         args.command,
@@ -482,14 +518,10 @@ fn should_spawn_background_update_check_with_config(args: &Args, check_updates: 
         && args.ssh.is_none()
         && !args.quiet
         && !args.no_update
-        && !matches!(
+        // A short command would end before the check does, and drop it half done.
+        && matches!(
             args.command,
-            Some(Command::Update)
-                | Some(Command::Serve { .. })
-                | Some(Command::Server { .. })
-                | Some(Command::Acp)
-                | Some(Command::Rpc { .. })
-                | Some(Command::Approvals { .. })
+            None | Some(Command::Run { .. } | Command::Repl | Command::ApiBridge { .. })
         )
         && args.resume.is_none()
 }

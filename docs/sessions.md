@@ -25,7 +25,7 @@ Before writing an offline session bundle, import checks that every declared even
 
 | Case | Result |
 | --- | --- |
-| `horon session delete <id> --yes` | Transcript, todos, goal attachment, artifacts and runtime journal are removed |
+| `horon session delete <id> --yes` | Transcript, todos, goal attachment, artifacts and runtime journal are removed. An id with nothing stored prints `no stored session` and still exits `0` |
 | A running daemon has the session open | Refused with `session is open` |
 | A client just left it | The daemon keeps it open for a reconnect grace (about 30 s); `/session delete` retries in the background until it can delete |
 | The session never stored a message | Nothing to remove; reported as deleted |

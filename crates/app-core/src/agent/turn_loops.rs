@@ -1,6 +1,7 @@
 use super::response_recovery::MalformedToolCallInfo;
+use super::tools::{turn_print as print, turn_println as println};
 use super::*;
-use crate::{terminal_eprintln as eprintln, terminal_print as print, terminal_println as println};
+use crate::terminal_eprintln as eprintln;
 use futures::FutureExt;
 use std::panic::AssertUnwindSafe;
 
@@ -811,7 +812,7 @@ impl Agent {
                         // Display reasoning content only if enabled
                         if print_output && !self.is_graceful_shutdown() && crate::config::config().display.show_thinking
                         {
-                            crate::terminal_println!("💭 {}", thinking_text);
+                            println!("💭 {}", thinking_text);
                         }
                         // Always capture reasoning text so it can be persisted as a
                         // history-only trace, regardless of provider replay support.
@@ -834,7 +835,7 @@ impl Agent {
                     }
                     StreamEvent::TextDelta(text) => {
                         if print_output && !self.is_graceful_shutdown() {
-                            crate::terminal_print!("{}", text);
+                            print!("{}", text);
                             io::stdout().flush()?;
                         }
                         text_content.push_str(&text);
@@ -855,7 +856,7 @@ impl Agent {
                         {
                             // Plain stdout cannot retract already printed deltas.
                             // Still surface the real source links to CLI users.
-                            crate::terminal_print!("\n{}", new_text);
+                            print!("\n{}", new_text);
                             io::stdout().flush()?;
                         }
                     }
@@ -911,7 +912,7 @@ impl Agent {
 
                             if print_output {
                                 // Show brief tool info
-                                print_tool_summary(&tool);
+                                print_tool_summary(&tool)?;
                             }
 
                             tool_calls.push(tool);
@@ -1156,7 +1157,7 @@ impl Agent {
                         }
                         if print_output {
                             let tokens_str = pre_tokens.map(|t| format!(" ({} tokens)", t)).unwrap_or_default();
-                            crate::terminal_println!("📦 Context compacted ({}){}", trigger, tokens_str);
+                            println!("📦 Context compacted ({}){}", trigger, tokens_str);
                         }
                     }
                     StreamEvent::NativeToolCall {
@@ -1297,7 +1298,7 @@ impl Agent {
             if retry_after_recovery {
                 if retry_after_stream_drop && provider_reported_usage {
                     if print_output && !self.is_graceful_shutdown() {
-                        write_blocking_usage(&reported_usage)?;
+                        report_blocking_usage(&reported_usage);
                     }
                     self.set_last_usage(reported_usage.clone());
                     recovered_usage = Some(reported_usage);
@@ -1342,7 +1343,7 @@ impl Agent {
             );
 
             if print_output && !self.is_graceful_shutdown() && provider_reported_usage {
-                write_blocking_usage(&reported_usage)?;
+                report_blocking_usage(&reported_usage);
             }
             if provider_reported_usage {
                 recovered_usage = None;
@@ -2134,7 +2135,11 @@ impl Agent {
     }
 }
 
-fn write_blocking_usage(usage: &TokenUsage) -> Result<()> {
+/// Status, not answer: it goes to stderr, and `--quiet` leaves it out.
+fn report_blocking_usage(usage: &TokenUsage) {
+    if std::env::var_os("HORON_AGENT_QUIET").is_some() {
+        return;
+    }
     let cache_str = if usage.cache_read_input_tokens.is_some() || usage.cache_creation_input_tokens.is_some() {
         format!(
             " cache_read: {} cache_write: {}",
@@ -2144,12 +2149,10 @@ fn write_blocking_usage(usage: &TokenUsage) -> Result<()> {
     } else {
         String::new()
     };
-    print!(
-        "\n[Tokens] upload: {} download: {}{}\n",
+    eprintln!(
+        "\n[Tokens] upload: {} download: {}{}",
         usage.input_tokens, usage.output_tokens, cache_str
     );
-    io::stdout().flush()?;
-    Ok(())
 }
 
 /// How one call of a tool round is resolved: executed locally, answered by the
