@@ -48,13 +48,19 @@ impl Agent {
             crate::tool::new_context::clear_rollover(&session_id);
             return;
         };
-        // The active context already starts at the newest user turn: there is
-        // nothing to drop, and the request is finished.
-        if boundary == 0 {
+        // The active context already starts at the newest user turn, or a summary
+        // already covers part of that turn: there is nothing to drop, and the
+        // request is finished.
+        let offset = self.session.active_history_offset();
+        let covered = self
+            .session
+            .compaction
+            .as_ref()
+            .map_or(0, |state| state.compacted_count);
+        if boundary == 0 || covered > offset + boundary {
             crate::tool::new_context::clear_rollover(&session_id);
             return;
         }
-        let offset = self.session.active_history_offset();
         let active_len = self.session.active_context().len();
         // A text summary the model already had keeps describing everything the
         // new boundary now covers, so it stays in front of the marker. A

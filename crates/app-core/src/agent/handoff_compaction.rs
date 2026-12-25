@@ -52,10 +52,18 @@ impl Agent {
         recent_tokens: usize,
         completer: &dyn HandoffCompleter,
     ) -> HandoffOutcome {
+        // A summary that already covers part of the active context stays in front.
+        let summarized = self
+            .session
+            .compaction
+            .as_ref()
+            .map_or(0, |state| state.compacted_count)
+            .saturating_sub(self.session.active_history_offset());
         let messages: Vec<Message> = self
             .session
             .active_context()
             .iter()
+            .skip(summarized)
             .map(crate::session::StoredMessage::to_message)
             .collect();
         // A second handoff replaces the first one's boundary, so the earlier
@@ -71,7 +79,10 @@ impl Agent {
             completer,
             cancel,
         )) {
-            Ok(document) => document,
+            Ok(document) => HandoffDocument {
+                cutoff: summarized + document.cutoff,
+                ..document
+            },
             Err(HandoffError::NothingToCover) => return HandoffOutcome::NothingToCover,
             Err(HandoffError::Provider { detail }) => return HandoffOutcome::ProviderError(detail),
             Err(error @ (HandoffError::InvalidDocument { .. } | HandoffError::CoveredRangeTooLarge { .. })) => {

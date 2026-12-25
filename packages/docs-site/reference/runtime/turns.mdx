@@ -501,6 +501,10 @@ built for the earlier coverage. The next request is then the marker naming
 notes. Nothing is deleted: `history://current` still serves the full
 transcript, including the tool results the rollover dropped.
 
+A running turn that outgrew the window may already have a summary over its first
+rounds. That boundary lies past the newest user turn, so the rollover leaves it
+where it is.
+
 The boundary never lands on a tool-result message (`compaction.rs:17`). The call
 that produced a result sits before the boundary, so a boundary on the result
 would replay as an orphan pair and the session projection would reject the
@@ -621,7 +625,9 @@ The recent-token budget (`[compaction] recent_tokens`, 20,000 by default) stays
 verbatim. The document covers everything before that tail and the outcome reports
 how many messages it covered. When every message fits inside the budget there is
 nothing to cover, and the request reports that instead of writing an empty
-document.
+document. A requested handoff never cuts inside the running turn; a summary does when that
+turn alone is more than the recovery band can hold, and then repeats the user's
+message at its end (`crates/base/src/compaction/running_turn.rs`).
 
 ### The document is checked for a goal
 

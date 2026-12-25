@@ -70,6 +70,17 @@ pub(super) fn stored_compaction(
 
 impl Session {
     pub(super) fn restore_event_compaction(&mut self, payload: &store::CompactedPayload, counts: (usize, usize)) {
+        // A summary that covers more than the recorded event is the newer one. The
+        // store keeps the latest user message in the active context, so a boundary
+        // inside a running turn exists only beside the events.
+        if let Some(saved) = self
+            .compaction
+            .as_mut()
+            .filter(|saved| saved.has_summary() && (counts.0 + 1..=counts.1).contains(&saved.compacted_count))
+        {
+            saved.original_turn_count = counts.1;
+            return;
+        }
         let mut projected = stored_compaction(payload, counts.0, counts.1);
         // The compacted event carries the summary, not the local recovery
         // refusal, so the marker recorded beside it must survive the projection.

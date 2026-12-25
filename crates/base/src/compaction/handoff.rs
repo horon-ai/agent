@@ -312,9 +312,10 @@ fn is_goal_heading(line: &str) -> bool {
 ///
 /// This is the same three-step cut the compaction manager uses: a token budget,
 /// an alignment to the nearest turn start when the slack is under half the
-/// allowance, then a tool-pair-safe boundary.
+/// allowance, then a tool-pair-safe boundary. It never cuts inside the running
+/// turn: this handoff is written between turns, on request.
 fn handoff_cutoff(messages: &[Message], recent_tokens: usize) -> usize {
-    let cutoff = recent_cutoff_for_token_budget(messages, recent_tokens, MIN_TURNS_TO_KEEP);
+    let cutoff = recent_cutoff_for_token_budget(messages, recent_tokens, MIN_TURNS_TO_KEEP, usize::MAX);
     let cutoff = align_cutoff_to_turn_start(messages, cutoff, recent_tokens / 2).0;
     safe_compaction_cutoff(messages, cutoff)
 }
