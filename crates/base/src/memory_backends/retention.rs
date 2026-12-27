@@ -31,6 +31,17 @@ impl Cursor {
     }
 }
 
+/// What asked for a flush.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flush {
+    /// A finished turn: waits for the configured number of turns.
+    Turn,
+    /// A close or a compaction: writes what is left, then consolidates.
+    Close,
+    /// `/memory sync`: writes what is left; the command consolidates itself.
+    Sync,
+}
+
 struct Pending {
     backend: MemoryBackendKind,
     cadence: usize,
@@ -50,28 +61,33 @@ impl Pending {
             MemoryBackendKind::Hindsight if config.hindsight.auto_retain => config.hindsight.retain_every_n_turns,
             _ => return None,
         };
+        Some(Self::queue(ctx, backend, cadence))
+    }
+
+    /// Take the next place in line for the session's one retention cursor.
+    fn queue(ctx: &SessionMemoryContext, backend: MemoryBackendKind, cadence: usize) -> Self {
         let mut states = SESSION_STATES.lock().unwrap_or_else(|e| e.into_inner());
         let state = states.entry(session_key_for(ctx, backend)).or_default();
         let (finished, wait) = tokio::sync::oneshot::channel();
-        Some(Self {
+        Self {
             backend,
             cadence,
             previous: state.pending_flush.replace(wait),
             finished,
             cursor: state.retention.clone(),
-        })
+        }
     }
 }
 
 pub async fn on_turn_end(ctx: &SessionMemoryContext, config: &Config, entries: &[RetentionEntry]) {
     if let Some(pending) = Pending::capture(ctx, config) {
-        flush(pending, ctx, config, entries, false).await;
+        flush_in_background(pending, ctx, config, entries, Flush::Turn).await;
     }
 }
 
 pub async fn on_session_end_or_compaction(ctx: &SessionMemoryContext, config: &Config, entries: &[RetentionEntry]) {
     if let Some(pending) = Pending::capture(ctx, config) {
-        flush(pending, ctx, config, entries, true).await;
+        flush_in_background(pending, ctx, config, entries, Flush::Close).await;
     }
 }
 
@@ -84,12 +100,42 @@ pub fn pending_session_flush(
     let pending = Pending::capture(&ctx, config);
     async move {
         if let Some(pending) = pending {
-            flush(pending, &ctx, config, &entries, true).await;
+            flush_in_background(pending, &ctx, config, &entries, Flush::Close).await;
         }
     }
 }
 
-async fn flush(pending: Pending, ctx: &SessionMemoryContext, config: &Config, entries: &[RetentionEntry], force: bool) {
+/// Write what the session has not retained yet, for `/memory sync`. Returns how
+/// many messages were written, so asking twice stores the conversation once.
+pub(super) async fn sync(ctx: &SessionMemoryContext, config: &Config, entries: &[RetentionEntry]) -> Result<usize> {
+    if ctx.is_subagent() || ctx.ephemeral {
+        return Ok(0);
+    }
+    let pending = Pending::queue(ctx, ctx.effective_backend(config), 1);
+    flush(pending, ctx, config, entries, Flush::Sync).await
+}
+
+/// A flush nobody waits for an answer from: the entries stay queued for a retry.
+async fn flush_in_background(
+    pending: Pending,
+    ctx: &SessionMemoryContext,
+    config: &Config,
+    entries: &[RetentionEntry],
+    kind: Flush,
+) {
+    let backend = pending.backend;
+    if let Err(err) = flush(pending, ctx, config, entries, kind).await {
+        crate::logging::warn(&format!("{backend} auto-retain failed: {err}"));
+    }
+}
+
+async fn flush(
+    pending: Pending,
+    ctx: &SessionMemoryContext,
+    config: &Config,
+    entries: &[RetentionEntry],
+    kind: Flush,
+) -> Result<usize> {
     let Pending {
         backend,
         cadence,
@@ -115,22 +161,22 @@ async fn flush(pending: Pending, ctx: &SessionMemoryContext, config: &Config, en
         retry.as_slice()
     };
     if entries.is_empty() {
-        return;
+        return Ok(0);
     }
     let boundary = entries.partition_point(|entry| entry.position < cursor.selection_boundary);
     let next = entries.partition_point(|entry| entry.position < cursor.acknowledged);
     if next == entries.len() {
         drop(cursor);
-        if force && backend == MemoryBackendKind::Mnemopi {
+        if kind == Flush::Close && backend == MemoryBackendKind::Mnemopi {
             let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
             consolidate(&identity, config).await;
         }
-        return;
+        return Ok(0);
     }
-    if !force && retry.is_empty() {
+    if kind == Flush::Turn && retry.is_empty() {
         cursor.turns = cursor.turns.saturating_add(1);
         if cursor.turns < cadence.max(1) {
-            return;
+            return Ok(0);
         }
     }
     let start = if backend == MemoryBackendKind::Hindsight {
@@ -160,15 +206,15 @@ async fn flush(pending: Pending, ctx: &SessionMemoryContext, config: &Config, en
     let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
     if let Err(err) = retain(ctx, config, backend, &identity, &entries[start..]).await {
         cursor.retry = entries[start..].to_vec();
-        crate::logging::warn(&format!("{backend} auto-retain failed: {err}"));
-        return;
+        return Err(err);
     }
     cursor.acknowledged = entries[entries.len() - 1].position.saturating_add(1);
     cursor.turns = 0;
     drop(cursor);
-    if backend == MemoryBackendKind::Mnemopi && force {
+    if backend == MemoryBackendKind::Mnemopi && kind == Flush::Close {
         consolidate(&identity, config).await;
     }
+    Ok(entries.len() - next)
 }
 
 async fn consolidate(identity: &ProjectIdentity, config: &Config) {
@@ -227,3 +273,7 @@ async fn retain(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "retention_tests.rs"]
+mod retention_tests;

@@ -173,6 +173,7 @@ pub fn render_mental_models_block(models: &[MentalModelRecord], max_render_chars
             model.name.as_str()
         };
         let body = clip_chars(model.content.trim(), *cap);
+        let body = crate::memory_backends::redact::quote_memory_protocol_tags(&body);
         out.push_str(&format!("## {title} ({})\n{body}\n\n", model.id));
     }
     out.push_str("</mental_models>");

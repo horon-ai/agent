@@ -332,7 +332,7 @@ fn import_inner(layout: &VolumeLayout, source: &Path, provider: Option<&dyn KeyP
                 .ok_or_else(|| anyhow!("this archive is encrypted with `{ENCRYPTION_AES_256_GCM}` without a key_id"))?;
             let Some(provider) = provider else {
                 bail!(
-                    "this archive is encrypted with `{ENCRYPTION_AES_256_GCM}` (key `{key_id}`); supply a key provider to import it"
+                    "this archive is encrypted with `{ENCRYPTION_AES_256_GCM}` (key `{key_id}`); give its key with --key-env or --key-file"
                 );
             };
             let material = provider

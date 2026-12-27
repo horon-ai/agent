@@ -6,7 +6,7 @@ pub mod outbox;
 
 use crate::config::{HindsightConfig, HindsightScoping};
 use crate::memory_backends::bank::{ProjectIdentity, git_remote_project_key, sanitize_label, short_sha256};
-use crate::memory_backends::redact::{redact_memory_secrets, strip_memory_protocol_tags};
+use crate::memory_backends::redact::{quote_memory_protocol_tags, redact_memory_secrets, strip_memory_protocol_tags};
 use crate::memory_backends::types::{MemoryCommandReply, RecallHit, RetainItem};
 use anyhow::{Result, bail};
 use client::{HindsightApi, MentalModelRecord};
@@ -157,7 +157,11 @@ pub fn format_recalled_memories_block(hits: &[RecallHit]) -> Option<String> {
     }
     let mut out = String::from("<memories>\n");
     for hit in hits {
-        out.push_str(&format!("- [{}] {}\n", hit.kind, hit.content));
+        out.push_str(&format!(
+            "- [{}] {}\n",
+            hit.kind,
+            quote_memory_protocol_tags(&hit.content)
+        ));
     }
     out.push_str("</memories>");
     Some(out)
@@ -365,7 +369,7 @@ pub async fn diagnose(identity: &ProjectIdentity, config: &HindsightConfig) -> R
     let health = api.list_memories(&scope.bank_id, 1).await;
     let (ok, err_text) = match health {
         Ok(_) => (true, None),
-        Err(err) => (false, Some(redact_memory_secrets(&err.to_string()))),
+        Err(err) => (false, Some(redact_memory_secrets(&format!("{err:#}")))),
     };
     let msg = format!(
         "Hindsight diagnose (bank: {}):\n- api_url: {}\n- token configured: {}\n- scoping: {}\n- project key: {}\n- reachable: {}\n- outbox dir: {} (pending={}, quarantined={})\n- error: {}",
@@ -394,24 +398,15 @@ pub async fn diagnose(identity: &ProjectIdentity, config: &HindsightConfig) -> R
     ))
 }
 
+/// Finish `/memory sync` after `enqueued` new messages were queued.
 pub async fn sync_now(
     identity: &ProjectIdentity,
     config: &HindsightConfig,
-    transcript: Option<&str>,
+    enqueued: usize,
 ) -> Result<MemoryCommandReply> {
     let scope = HindsightBankScope::resolve(identity, config);
     let api = HindsightApi::from_config(config);
     let outbox = HindsightOutbox::for_destination(api.api_url(), &scope.bank_id)?;
-    let mut enqueued = 0usize;
-    if let Some(raw) = transcript.map(str::trim).filter(|s| !s.is_empty()) {
-        let clean = strip_memory_protocol_tags(raw);
-        if !clean.is_empty() {
-            let mut tags = scope.retain_tags.clone();
-            tags.extend(config.conversation_tags.iter().cloned());
-            let _queued = outbox.enqueue(&clean, Some(&config.retain_context), tags)?;
-            enqueued = 1;
-        }
-    }
     let drain = outbox.drain(&api, &scope.bank_id, true).await?;
     let msg = format!(
         "Hindsight sync complete: enqueued={enqueued}, sent={}, quarantined={}, deferred={}, pending_remaining={}.",

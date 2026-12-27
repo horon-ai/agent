@@ -9,7 +9,8 @@ pub mod store;
 use crate::config::{MnemopiConfig, ModelRole};
 use crate::memory_backends::bank::{ProjectIdentity, truncate_to_token_budget};
 use crate::memory_backends::llm;
-use crate::memory_backends::types::{MemoryCommandReply, RecallHit, RetainItem};
+use crate::memory_backends::redact::quote_memory_protocol_tags;
+use crate::memory_backends::types::{MemoryCommandReply, RecallHit};
 use anyhow::Result;
 use serde_json::json;
 
@@ -32,7 +33,10 @@ pub fn format_recalled_memories_block(hits: &[RecallHit], token_limit: usize) ->
     for hit in hits {
         buf.push_str(&format!(
             "- [{} | {} | {}] {}\n",
-            hit.id, hit.kind, hit.bank, hit.preview
+            hit.id,
+            hit.kind,
+            hit.bank,
+            quote_memory_protocol_tags(&hit.preview)
         ));
     }
     buf.push_str("</memories>");
@@ -168,24 +172,13 @@ pub fn diagnose(identity: &ProjectIdentity, config: &MnemopiConfig, session_id: 
     ))
 }
 
+/// Finish `/memory sync` after `retained` new messages were written.
 pub async fn sync_now(
     identity: &ProjectIdentity,
     config: &MnemopiConfig,
-    session_id: &str,
-    pending_transcript: Option<&str>,
+    retained: usize,
 ) -> Result<MemoryCommandReply> {
     let banks = schema::ResolvedMnemopiBanks::resolve(identity, config)?;
-    let mut retained = 0usize;
-    if let Some(text) = pending_transcript.map(str::trim).filter(|s| !s.is_empty()) {
-        let item = RetainItem {
-            content: text.to_string(),
-            context: Some("session_sync".to_string()),
-            tags: vec!["conversation".to_string()],
-            scope: None,
-            veracity: Some("stated".to_string()),
-        };
-        retained = store::retain_items(&banks, config, session_id, &[item], 0).await?.len();
-    }
     let sleep = consolidate::run_sleep_consolidation(&banks, config).await?;
     let msg = format!(
         "Mnemopi sync complete: retained={retained}, promoted={}, facts_extracted={}, triples_linked={}.",

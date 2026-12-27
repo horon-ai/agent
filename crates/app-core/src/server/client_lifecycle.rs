@@ -2627,7 +2627,7 @@ pub(super) async fn handle_client(
                 match result {
                     Ok((data, message)) if !data.is_null() => { let _ = client_event_tx.send(ServerEvent::RuntimeCommandResult { id, command, data, message }); },
                     Ok(_) => {},
-                    Err(error) => { let _ = client_event_tx.send(ServerEvent::Error { id, message: error.to_string(), retry_after_secs: None }); },
+                    Err(error) => { let _ = client_event_tx.send(ServerEvent::Error { id, message: format!("{error:#}"), retry_after_secs: None }); },
                 }
             }
             request @ Request::NotifySession { .. } => {

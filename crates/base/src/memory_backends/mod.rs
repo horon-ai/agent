@@ -631,7 +631,7 @@ pub async fn handle_slash_command(
     ctx: &SessionMemoryContext,
     config: &Config,
     args: &[String],
-    transcript_for_sync: Option<&str>,
+    conversation: &[RetentionEntry],
 ) -> Result<MemoryCommandReply> {
     let backend = ctx.effective_backend(config);
     let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
@@ -706,16 +706,12 @@ pub async fn handle_slash_command(
                     local::sync_now(&identity, &config.memories, Some(&ctx.session_id), false).await
                 }
                 MemoryBackendKind::Mnemopi => {
-                    mnemopi::sync_now(
-                        &identity,
-                        &config.mnemopi,
-                        ctx.effective_session_id(),
-                        transcript_for_sync,
-                    )
-                    .await
+                    let retained = retention::sync(ctx, config, conversation).await?;
+                    mnemopi::sync_now(&identity, &config.mnemopi, retained).await
                 }
                 MemoryBackendKind::Hindsight => {
-                    hindsight::sync_now(&identity, &config.hindsight, transcript_for_sync).await
+                    let enqueued = retention::sync(ctx, config, conversation).await?;
+                    hindsight::sync_now(&identity, &config.hindsight, enqueued).await
                 }
                 MemoryBackendKind::Wiki => Ok(MemoryCommandReply::ok(
                     json!({ "backend": "wiki" }),

@@ -40,7 +40,9 @@ impl Agent {
         messages: &[Message],
         memory: &crate::memory::PendingMemory,
     ) -> Option<(Message, bool)> {
-        let text = format!("<system-reminder>\n{}\n</system-reminder>", memory.prompt);
+        // A stored memory that quotes the tag must not end the block it is in.
+        let prompt = memory.prompt.replace("</system-reminder", "&lt;/system-reminder");
+        let text = format!("<system-reminder>\n{prompt}\n</system-reminder>");
         if !crate::config::config().features.persist_memory_injections {
             return Some((Message::user_owned(text), false));
         }
