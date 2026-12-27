@@ -98,6 +98,11 @@ async fn non_regular_files_fail_immediately_without_blocking() {
         read_err.to_string().contains("not a regular file"),
         "unexpected read error: {read_err}"
     );
+    let bytes_err = read_regular_bytes(&fifo).await.expect_err("FIFO byte read must fail");
+    assert!(
+        bytes_err.to_string().contains("not a regular file"),
+        "unexpected byte read error: {bytes_err}"
+    );
     let write_err = replace(&fifo, b"hi", None).await.expect_err("FIFO write must fail");
     assert!(
         write_err.to_string().contains("not a regular file"),

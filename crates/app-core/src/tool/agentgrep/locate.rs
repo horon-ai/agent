@@ -385,7 +385,7 @@ fn matched_labels(mask: u32, concepts: &[Concept]) -> Vec<&str> {
 }
 
 fn evidence(root: &Path, hit: &Hit, index: &ConceptIndex<'_>) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(root.join(&hit.path)) else {
+    let Ok(text) = crate::restricted_paths::read_regular_file(&root.join(&hit.path)) else {
         return Vec::new();
     };
     let mut scratch = String::with_capacity(64);

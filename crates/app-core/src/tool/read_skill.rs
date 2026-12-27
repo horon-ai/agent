@@ -61,7 +61,7 @@ pub(super) async fn read_skill_url(params: &ReadInput, ctx: &ToolContext) -> Res
         Some(relative) => {
             let target = resolve_inside(skill, relative)?;
             crate::tool::path_policy::enforce_resolved_read("read", &target, ctx)?;
-            let content = tokio::fs::read_to_string(&target)
+            let content = crate::tool::file_write::read_regular_text(&target)
                 .await
                 .map_err(|error| anyhow!("skill://{}/{relative}: {error}", skill.name))?;
             page_text(params, &selector, &content)?

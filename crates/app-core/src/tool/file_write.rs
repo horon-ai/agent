@@ -49,9 +49,22 @@ pub(crate) async fn replace(path: &Path, content: &[u8], before: Option<FileCont
         .map_err(|error| anyhow!("writing {} did not finish: {error}", path.display()))?
 }
 
+/// Read raw bytes only when `path` resolves to a regular file so named pipes
+/// (FIFOs), sockets, and device nodes fail immediately instead of blocking.
+pub(crate) async fn read_regular_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    let meta = tokio::fs::metadata(path).await?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    tokio::fs::read(path).await
+}
+
 /// Read UTF-8 text only when `path` resolves to a regular file so named pipes
 /// (FIFOs), sockets, and device nodes fail immediately instead of blocking.
-pub(super) async fn read_regular_text(path: &Path) -> io::Result<String> {
+pub(crate) async fn read_regular_text(path: &Path) -> io::Result<String> {
     let meta = tokio::fs::metadata(path).await?;
     if !meta.is_file() {
         return Err(io::Error::new(

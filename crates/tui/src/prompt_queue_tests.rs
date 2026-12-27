@@ -559,4 +559,20 @@ fn shortlist_todo_failover_language_and_models_empty_localize_without_changing_e
         session(Language::Ko, SessionKey::MouseReleaseRefused),
         "마우스: 터미널이 마우스 해제 시퀀스를 받아들이지 않았습니다"
     );
+    assert_eq!(
+        session(Language::En, SessionKey::SettingsDaemonMemoryUnsupported),
+        "This daemon does not support editing the selected memory setting."
+    );
+    assert_eq!(
+        session(Language::Ko, SessionKey::SettingsDaemonMemoryUnsupported),
+        "이 데몬은 선택한 메모리 설정 편집을 지원하지 않습니다."
+    );
+    assert_eq!(
+        session(Language::En, SessionKey::LiveFallbackTextActive),
+        "live voice: {reason}; text session stays active"
+    );
+    assert_eq!(
+        session(Language::Ko, SessionKey::LiveFallbackTextActive),
+        "실시간 음성: {reason}. 텍스트 세션은 그대로 유지됩니다"
+    );
 }

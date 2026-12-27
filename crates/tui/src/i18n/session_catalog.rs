@@ -6,10 +6,9 @@
 
 use horon_agent_tool_types::Language;
 
-use crate::git_review::{REVIEW_FILES, Refusal};
-use crate::i18n::action_catalog::{self, ActionKey};
-use crate::sdk_bridge::{
-    McpReport, SessionFileStatus, SessionInfoReport, SessionListingInfo, SessionMessagesInfo, SessionUsageInfo,
+pub(crate) use super::session_format::format_git_refusal;
+pub use super::session_format::{
+    format_mcp_report, format_session_info, localize_disconnect_reason, localize_prompt_reason,
 };
 
 /// One localizable session-panel, git-refusal, or runtime notice string.
@@ -120,6 +119,19 @@ pub enum SessionKey {
     FailoverSwitched,
     MouseReleaseRefused,
     LanguageChanged,
+
+    // --- /settings daemon errors & voice / live voice notices ---
+    SettingsDaemonMemoryUnsupported,
+    SettingsDaemonInvalidValue,
+    VoiceStopKeyOrCommand,
+    VoiceStopCommandOnly,
+    VoiceRecordingHint,
+    VoiceAlreadyRunning,
+    VoiceAlreadyRunningStopFirst,
+    LiveReconnectingAdapter,
+    LiveConnectingCancelHint,
+    LiveAlreadyActive,
+    LiveFallbackTextActive,
 }
 
 /// Look up `key` in `lang`; returns `None` when not translated so callers fall
@@ -859,235 +871,101 @@ pub fn lookup(lang: Language, key: SessionKey) -> Option<&'static str> {
         (L::Jp, K::LanguageChanged) => "言語: {value} ({source})",
         (L::Zh, K::LanguageChanged) => "语言：{value}（{source}）",
         (L::Es, K::LanguageChanged) => "idioma: {value} ({source})",
+
+        // --- /settings daemon errors & voice / live voice notices ---
+        (L::En, K::SettingsDaemonMemoryUnsupported) => {
+            "This daemon does not support editing the selected memory setting."
+        }
+        (L::Ko, K::SettingsDaemonMemoryUnsupported) => "이 데몬은 선택한 메모리 설정 편집을 지원하지 않습니다.",
+        (L::Jp, K::SettingsDaemonMemoryUnsupported) => "このデーモンは選択したメモリ設定の編集に対応していません。",
+        (L::Zh, K::SettingsDaemonMemoryUnsupported) => "此守护进程不支持编辑所选记忆设置。",
+        (L::Es, K::SettingsDaemonMemoryUnsupported) => {
+            "Este demonio no admite editar la configuración de memoria seleccionada."
+        }
+
+        (L::En, K::SettingsDaemonInvalidValue) => "The daemon reported an invalid value; no setting was saved.",
+        (L::Ko, K::SettingsDaemonInvalidValue) => "데몬이 올바르지 않은 값을 보고해 설정을 저장하지 않았습니다.",
+        (L::Jp, K::SettingsDaemonInvalidValue) => "デーモンが無効な値を報告したため設定は保存されませんでした。",
+        (L::Zh, K::SettingsDaemonInvalidValue) => "守护进程报告了无效值；未保存设置。",
+        (L::Es, K::SettingsDaemonInvalidValue) => "El demonio informó un valor no válido; no se guardó nada.",
+
+        (L::En, K::VoiceStopKeyOrCommand) => "{key} or /voice stop finishes",
+        (L::Ko, K::VoiceStopKeyOrCommand) => "{key} 또는 /voice stop으로 종료",
+        (L::Jp, K::VoiceStopKeyOrCommand) => "{key} または /voice stop で終了",
+        (L::Zh, K::VoiceStopKeyOrCommand) => "按 {key} 或输入 /voice stop 结束",
+        (L::Es, K::VoiceStopKeyOrCommand) => "{key} o /voice stop finaliza",
+
+        (L::En, K::VoiceStopCommandOnly) => "/voice stop finishes",
+        (L::Ko, K::VoiceStopCommandOnly) => "/voice stop으로 종료",
+        (L::Jp, K::VoiceStopCommandOnly) => "/voice stop で終了",
+        (L::Zh, K::VoiceStopCommandOnly) => "输入 /voice stop 结束",
+        (L::Es, K::VoiceStopCommandOnly) => "/voice stop finaliza",
+
+        (L::En, K::VoiceRecordingHint) => "voice: recording; {key}, esc cancels (2 minute limit)",
+        (L::Ko, K::VoiceRecordingHint) => "음성: 녹음 중 · {key}, esc로 취소 (최대 2분)",
+        (L::Jp, K::VoiceRecordingHint) => "音声: 録音中・{key}、esc でキャンセル（最大2分）",
+        (L::Zh, K::VoiceRecordingHint) => "语音：录音中；{key}，按 esc 取消（最长 2 分钟）",
+        (L::Es, K::VoiceRecordingHint) => "voz: grabando; {key}, esc cancela (límite de 2 minutos)",
+
+        (L::En, K::VoiceAlreadyRunning) => "voice: {phase} is already running",
+        (L::Ko, K::VoiceAlreadyRunning) => "음성: {phase} 작업이 이미 실행 중입니다",
+        (L::Jp, K::VoiceAlreadyRunning) => "音声: {phase} はすでに実行中です",
+        (L::Zh, K::VoiceAlreadyRunning) => "语音：{phase} 已在运行中",
+        (L::Es, K::VoiceAlreadyRunning) => "voz: {phase} ya está en ejecución",
+
+        (L::En, K::VoiceAlreadyRunningStopFirst) => "voice: {phase} is already running; /voice stop finishes it first",
+        (L::Ko, K::VoiceAlreadyRunningStopFirst) => {
+            "음성: {phase} 작업이 이미 실행 중입니다. 먼저 /voice stop으로 종료하세요"
+        }
+        (L::Jp, K::VoiceAlreadyRunningStopFirst) => {
+            "音声: {phase} はすでに実行中です。先に /voice stop で終了してください"
+        }
+        (L::Zh, K::VoiceAlreadyRunningStopFirst) => "语音：{phase} 已在运行中；请先输入 /voice stop 结束",
+        (L::Es, K::VoiceAlreadyRunningStopFirst) => "voz: {phase} ya está en ejecución; usa /voice stop primero",
+
+        (L::En, K::LiveReconnectingAdapter) => "live voice: reconnecting adapter (gen {gen}); older captures retired",
+        (L::Ko, K::LiveReconnectingAdapter) => {
+            "실시간 음성: 어댑터를 다시 연결하는 중 (세대 {gen}); 이전 녹음을 정리했습니다"
+        }
+        (L::Jp, K::LiveReconnectingAdapter) => {
+            "ライブ音声: アダプターに再接続中（世代 {gen}）。以前の録音は終了しました"
+        }
+        (L::Zh, K::LiveReconnectingAdapter) => "实时语音：正在重连适配器（第 {gen} 代）；旧采集已结束",
+        (L::Es, K::LiveReconnectingAdapter) => {
+            "voz en vivo: reconectando adaptador (gen {gen}); capturas anteriores retiradas"
+        }
+
+        (L::En, K::LiveConnectingCancelHint) => "live voice: {phase}; /live stop cancels and keeps text input active",
+        (L::Ko, K::LiveConnectingCancelHint) => {
+            "실시간 음성: {phase} · /live stop으로 취소하고 텍스트 입력을 유지할 수 있습니다"
+        }
+        (L::Jp, K::LiveConnectingCancelHint) => {
+            "ライブ音声: {phase}・/live stop でキャンセルしテキスト入力を維持します"
+        }
+        (L::Zh, K::LiveConnectingCancelHint) => "实时语音：{phase}；/live stop 可取消并保持文本输入可用",
+        (L::Es, K::LiveConnectingCancelHint) => {
+            "voz en vivo: {phase}; /live stop cancela y mantiene activa la entrada de texto"
+        }
+
+        (L::En, K::LiveAlreadyActive) => "live voice: already {phase} (/live talk, /live end, /live stop, /live leave)",
+        (L::Ko, K::LiveAlreadyActive) => {
+            "실시간 음성: 이미 {phase} 상태입니다 (/live talk, /live end, /live stop, /live leave)"
+        }
+        (L::Jp, K::LiveAlreadyActive) => {
+            "ライブ音声: すでに {phase} です (/live talk, /live end, /live stop, /live leave)"
+        }
+        (L::Zh, K::LiveAlreadyActive) => {
+            "实时语音：已处于 {phase} 状态（/live talk、/live end、/live stop、/live leave）"
+        }
+        (L::Es, K::LiveAlreadyActive) => {
+            "voz en vivo: ya está en {phase} (/live talk, /live end, /live stop, /live leave)"
+        }
+
+        (L::En, K::LiveFallbackTextActive) => "live voice: {reason}; text session stays active",
+        (L::Ko, K::LiveFallbackTextActive) => "실시간 음성: {reason}. 텍스트 세션은 그대로 유지됩니다",
+        (L::Jp, K::LiveFallbackTextActive) => "ライブ音声: {reason}。テキストセッションはそのまま続きます",
+        (L::Zh, K::LiveFallbackTextActive) => "实时语音：{reason}；文本会话保持活动状态",
+        (L::Es, K::LiveFallbackTextActive) => "voz en vivo: {reason}; la sesión de texto sigue activa",
     };
     Some(text)
-}
-
-/// Format a structured `/mcp` reply in `lang`, preserving exact English
-/// wording for `Language::En`.
-pub fn format_mcp_report(lang: Language, report: &McpReport) -> String {
-    let s = |key| super::session(lang, key);
-    match report {
-        McpReport::List(servers) => {
-            let mut out = String::from(s(SessionKey::McpServersHeader));
-            if servers.is_empty() {
-                out.push('\n');
-                out.push_str(s(SessionKey::McpNoServers));
-            }
-            for server in servers {
-                let status = if server.enabled {
-                    s(SessionKey::McpStatusEnabled)
-                } else {
-                    s(SessionKey::McpStatusDisabled)
-                };
-                out.push('\n');
-                out.push_str(&server.name);
-                out.push_str(" · ");
-                out.push_str(&server.transport);
-                out.push_str(" · ");
-                out.push_str(status);
-            }
-            out
-        }
-        McpReport::Probe(probe) => {
-            let mut out = s(SessionKey::McpProbeConnected).replace("{name}", &probe.server);
-            out.push('\n');
-            out.push_str(&s(SessionKey::McpProbeTransport).replace("{transport}", &probe.transport));
-            out.push('\n');
-            out.push_str(
-                &s(SessionKey::McpProbeTools)
-                    .replace("{tools}", &probe.tools.to_string())
-                    .replace("{count}", &probe.tool_count.to_string()),
-            );
-            out.push('\n');
-            out.push_str(&s(SessionKey::McpProbeResources).replace("{resources}", &probe.resources.to_string()));
-            out.push('\n');
-            out.push_str(&s(SessionKey::McpProbePrompts).replace("{prompts}", &probe.prompts.to_string()));
-            out
-        }
-    }
-}
-
-/// Localize standard prompt/ask withdrawal reasons while preserving unknown
-/// caller-supplied text verbatim.
-pub fn localize_prompt_reason<'a>(lang: Language, reason: &'a str) -> std::borrow::Cow<'a, str> {
-    let key = match reason {
-        "the connection was lost" => Some(SessionKey::ReasonConnectionLost),
-        "the turn was cancelled" => Some(SessionKey::ReasonTurnCancelled),
-        "the turn ended" => Some(SessionKey::ReasonTurnEnded),
-        "the turn stopped" => Some(SessionKey::ReasonTurnStopped),
-        _ => None,
-    };
-    match key {
-        Some(key) => std::borrow::Cow::Borrowed(super::session(lang, key)),
-        None => std::borrow::Cow::Borrowed(reason),
-    }
-}
-
-/// Localize standard disconnect banner sentences while preserving custom or
-/// server-supplied messages verbatim.
-pub fn localize_disconnect_reason(lang: Language, message: &str) -> String {
-    match message {
-        "the harness connection closed" => super::session(lang, SessionKey::DisconnectConnectionClosed).to_string(),
-        "the harness bridge stopped" => super::session(lang, SessionKey::DisconnectBridgeStopped).to_string(),
-        other => match other.strip_prefix("the event stream ended: ") {
-            Some(detail) => super::session(lang, SessionKey::DisconnectEventStreamEnded).replace("{error}", detail),
-            None => other.to_string(),
-        },
-    }
-}
-
-/// Format the `/session` overlay body in `lang`, preserving exact English
-/// wording for `Language::En`.
-pub fn format_session_info(lang: Language, report: &SessionInfoReport) -> String {
-    fn known<'a>(value: Option<&'a str>, unknown: &'static str) -> &'a str {
-        value.filter(|v| !v.is_empty()).unwrap_or(unknown)
-    }
-    let s = |key| super::session(lang, key);
-    let unknown = super::action(lang, ActionKey::StatsUnknown);
-
-    let mut out = String::with_capacity(280);
-    out.push_str(s(SessionKey::SessionId));
-    out.push_str(": ");
-    out.push_str(&report.session_id);
-    out.push('\n');
-
-    out.push_str(s(SessionKey::SessionFile));
-    out.push_str(": ");
-    match &report.file {
-        SessionFileStatus::Remote => out.push_str(s(SessionKey::SessionFileRemote)),
-        SessionFileStatus::OnDisk(path) => out.push_str(path),
-        SessionFileStatus::NotYetWritten(path) => {
-            out.push_str(&s(SessionKey::SessionFileNotYetWritten).replace("{path}", path));
-        }
-    }
-    out.push('\n');
-
-    match &report.listing {
-        SessionListingInfo::Found {
-            title,
-            working_dir,
-            status,
-        } => {
-            out.push_str(s(SessionKey::SessionTitle));
-            out.push_str(": ");
-            out.push_str(known(title.as_deref(), unknown));
-            out.push('\n');
-            out.push_str(s(SessionKey::SessionFolder));
-            out.push_str(": ");
-            out.push_str(known(working_dir.as_deref(), unknown));
-            out.push('\n');
-            out.push_str(s(SessionKey::SessionStatus));
-            out.push_str(": ");
-            out.push_str(status);
-            out.push('\n');
-        }
-        SessionListingInfo::NotListed => {
-            out.push_str(s(SessionKey::SessionTitle));
-            out.push_str(": ");
-            out.push_str(s(SessionKey::SessionTitleNotListed));
-            out.push('\n');
-        }
-        SessionListingInfo::Error(error) => {
-            out.push_str(s(SessionKey::SessionTitle));
-            out.push_str(": ");
-            out.push_str(&s(SessionKey::SessionTitleListError).replace("{error}", error));
-            out.push('\n');
-        }
-    }
-
-    out.push_str(s(SessionKey::SessionServer));
-    out.push_str(": ");
-    out.push_str(&report.server);
-    out.push_str("\n\n");
-    out.push_str(s(SessionKey::SessionProviderHeader));
-    out.push('\n');
-    out.push_str(s(SessionKey::SessionProviderName));
-    out.push_str(": ");
-    out.push_str(known(report.provider.as_deref(), unknown));
-    out.push('\n');
-    out.push_str(s(SessionKey::SessionProviderModel));
-    out.push_str(": ");
-    out.push_str(known(report.model.as_deref(), unknown));
-    out.push('\n');
-    if let Some(serving) = report
-        .serving_model
-        .as_deref()
-        .filter(|serving| Some(*serving) != report.model.as_deref())
-    {
-        out.push_str(s(SessionKey::SessionProviderServedBy));
-        out.push_str(": ");
-        out.push_str(serving);
-        out.push('\n');
-    }
-    out.push_str(s(SessionKey::SessionProviderEffort));
-    out.push_str(": ");
-    out.push_str(known(report.effort.as_deref(), unknown));
-    out.push('\n');
-    out.push_str(s(SessionKey::SessionProviderCredential));
-    out.push_str(": ");
-    out.push_str(known(report.auth_method.as_deref(), unknown));
-    out.push_str("\n\n");
-
-    out.push_str(s(SessionKey::SessionMessagesHeader));
-    out.push('\n');
-    match &report.messages {
-        SessionMessagesInfo::Counts(counts) => {
-            out.push_str(s(SessionKey::SessionMessagesUser));
-            out.push_str(": ");
-            action_catalog::push_grouped(&mut out, counts.user);
-            out.push('\n');
-            out.push_str(s(SessionKey::SessionMessagesAssistant));
-            out.push_str(": ");
-            action_catalog::push_grouped(&mut out, counts.assistant);
-            out.push('\n');
-            out.push_str(s(SessionKey::SessionMessagesToolCalls));
-            out.push_str(": ");
-            action_catalog::push_grouped(&mut out, counts.tool_calls);
-            out.push('\n');
-            out.push_str(s(SessionKey::SessionMessagesTotal));
-            out.push_str(": ");
-            action_catalog::push_grouped(&mut out, counts.total);
-            out.push('\n');
-        }
-        SessionMessagesInfo::Error(error) => {
-            out.push_str(&s(SessionKey::SessionMessagesError).replace("{error}", error));
-            out.push('\n');
-        }
-    }
-
-    out.push('\n');
-    out.push_str(s(SessionKey::SessionTokensHeader));
-    out.push('\n');
-    match &report.usage {
-        SessionUsageInfo::Report(usage) => action_catalog::push_usage_lines(lang, &mut out, usage),
-        SessionUsageInfo::Error(error) => out.push_str(&s(SessionKey::SessionTokensError).replace("{error}", error)),
-    }
-    out
-}
-
-/// Format a `/diff` or `/commit` [`Refusal`] in `lang`, preserving exact
-/// English wording for `Language::En`.
-pub(crate) fn format_git_refusal(lang: Language, refusal: &Refusal) -> String {
-    let s = |key| super::session(lang, key);
-    match refusal {
-        Refusal::RemoteSession => s(SessionKey::GitRefusalRemoteSession).to_string(),
-        Refusal::UnknownWorkspace => s(SessionKey::GitRefusalUnknownWorkspace).to_string(),
-        Refusal::NotARepository(where_) => s(SessionKey::GitRefusalNotARepository).replace("{where}", where_),
-        Refusal::Git(detail) => format!("git: {detail}"),
-        Refusal::NothingStaged => s(SessionKey::GitRefusalNothingStaged).to_string(),
-        Refusal::TooManyFiles(count) => s(SessionKey::GitRefusalTooManyFiles)
-            .replace("{count}", &count.to_string())
-            .replace("{max}", &REVIEW_FILES.to_string()),
-        Refusal::TooLarge => s(SessionKey::GitRefusalTooLarge).to_string(),
-        Refusal::ReviewOpen => s(SessionKey::GitRefusalReviewOpen).to_string(),
-        Refusal::NoReview => s(SessionKey::GitRefusalNoReview).to_string(),
-        Refusal::Message(why) => why.clone(),
-        Refusal::Detached => s(SessionKey::GitRefusalDetached).to_string(),
-        Refusal::NotABranch(reference) => s(SessionKey::GitRefusalNotABranch).replace("{reference}", reference),
-        Refusal::Hooked(hooks) => s(SessionKey::GitRefusalHooked).replace("{hooks}", &hooks.join(", ")),
-        Refusal::Stale { reviewed, moved } => s(SessionKey::GitRefusalStale)
-            .replace("{moved}", moved)
-            .replace("{reviewed}", reviewed),
-    }
 }

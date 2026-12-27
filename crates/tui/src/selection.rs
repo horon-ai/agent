@@ -210,6 +210,10 @@ impl Selection {
         if start > end {
             return;
         }
+        let right = geometry.left.saturating_add(geometry.width).min(area.right());
+        if right <= geometry.left {
+            return;
+        }
         for distance in start..=end {
             let Some(row) = geometry.screen_row(distance) else {
                 continue;
@@ -221,11 +225,17 @@ impl Selection {
                 continue;
             }
             let mut from = from.saturating_add(geometry.left);
-            let mut to = to.saturating_add(geometry.left).min(area.right().saturating_sub(1));
+            if from >= right {
+                continue;
+            }
+            let mut to = to.saturating_add(geometry.left).min(right.saturating_sub(1));
+            if from > to {
+                continue;
+            }
             if from > geometry.left && buffer[(from - 1, row)].symbol().cell_width() == 2 {
                 from -= 1;
             }
-            if to + 1 < area.right() && buffer[(to, row)].symbol().cell_width() == 2 {
+            if to + 1 < right && buffer[(to, row)].symbol().cell_width() == 2 {
                 to += 1;
             }
             for column in from..=to {
@@ -355,5 +365,64 @@ pub(crate) fn paint(frame: &mut ratatui::Frame<'_>, app: &mut crate::app::App) {
     let geometry = app.pane;
     if let Some(selection) = app.selection.as_mut() {
         selection.paint(frame.buffer_mut(), &geometry);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::layout::Rect;
+
+    #[test]
+    fn painting_selection_after_narrow_resize_or_inside_overlay_stays_in_bounds() {
+        // Selection made on a 100-column screen, then painted after resizing to 30 columns.
+        let mut selection = Selection::start(Point {
+            column: 60,
+            distance: 0,
+        });
+        selection.extend(
+            Point {
+                column: 80,
+                distance: 0,
+            },
+            None,
+        );
+        selection.finish();
+
+        let mut narrow = Buffer::empty(Rect::new(0, 0, 30, 5));
+        let narrow_geometry = Geometry {
+            top: 0,
+            rows: 5,
+            width: 30,
+            offset: 0,
+            left: 0,
+        };
+        selection.paint(&mut narrow, &narrow_geometry);
+
+        // Selection inside a narrower overlay must never bleed past `left + width`.
+        let mut wide = Buffer::empty(Rect::new(0, 0, 40, 5));
+        let mut overlay_sel = Selection::start(Point { column: 0, distance: 0 });
+        overlay_sel.extend(
+            Point {
+                column: 25,
+                distance: 0,
+            },
+            None,
+        );
+        overlay_sel.finish();
+        let overlay_geometry = Geometry {
+            top: 1,
+            rows: 3,
+            width: 10,
+            offset: 0,
+            left: 5,
+        };
+        overlay_sel.paint(&mut wide, &overlay_geometry);
+        assert!(wide[(5, 3)].modifier.contains(Modifier::REVERSED));
+        assert!(wide[(14, 3)].modifier.contains(Modifier::REVERSED));
+        assert!(
+            !wide[(15, 3)].modifier.contains(Modifier::REVERSED),
+            "selection bled past overlay right edge"
+        );
     }
 }

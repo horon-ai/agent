@@ -755,11 +755,13 @@ impl SettingsOverlay {
         {
             // interval and autolearn were also reported by read-only daemons.
             // The first writable schema always includes this new-only key.
-            self.notice("This daemon does not support editing the selected memory setting.".into());
+            self.notice(
+                crate::i18n::session(self.lang, crate::i18n::SessionKey::SettingsDaemonMemoryUnsupported).into(),
+            );
             return Outcome::Handled;
         }
         if tune.is_some() && !spec.accepts(&current) {
-            self.notice("The daemon reported an invalid value; no setting was saved.".into());
+            self.notice(crate::i18n::session(self.lang, crate::i18n::SessionKey::SettingsDaemonInvalidValue).into());
             return Outcome::Handled;
         }
         match self.mode.clone() {

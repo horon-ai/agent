@@ -74,7 +74,7 @@ pub fn append_config_edit_notice(body: &mut String, path: &Path, before: &str, a
 /// it, and an unreadable one is reported by the change summary itself, so
 /// there is no error here worth propagating: empty is the meaningful value.
 fn read_config_text(path: &Path) -> String {
-    std::fs::read_to_string(path).unwrap_or_default()
+    crate::restricted_paths::read_regular_file(path).unwrap_or_default()
 }
 
 /// Watches the active config file across a whole tool invocation.

@@ -11,6 +11,7 @@ pub mod help_catalog;
 pub mod notice_catalog;
 pub mod screen_catalog;
 pub mod session_catalog;
+pub mod session_format;
 pub mod settings_catalog;
 pub mod ui_catalog;
 
