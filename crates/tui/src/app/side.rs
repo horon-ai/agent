@@ -152,7 +152,10 @@ impl App {
         match self.side.as_mut() {
             Some(side) if side.id() == id => side.failed(message),
             Some(_) => {}
-            None => self.warn(format!("side: {message}")),
+            None => {
+                let localized = crate::i18n::command_failure(self.language, &message);
+                self.warn(format!("side: {localized}"));
+            }
         }
     }
 

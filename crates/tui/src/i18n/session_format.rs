@@ -530,6 +530,46 @@ pub(crate) fn format_daemon_placeholder(lang: Language, raw: &str) -> Option<&'s
     }
 }
 
+/// Localize standard daemon-settings status/error sentences while preserving
+/// English and custom server error text verbatim.
+pub(crate) fn localize_daemon_reason<'a>(lang: Language, raw: &'a str) -> std::borrow::Cow<'a, str> {
+    use Language as L;
+    let mapped = match (lang, raw) {
+        (L::En, _) => None,
+        (L::Ko, "the connection is closed") => Some("연결이 닫혀 있습니다"),
+        (L::Jp, "the connection is closed") => Some("接続が閉じられています"),
+        (L::Zh, "the connection is closed") => Some("连接已关闭"),
+        (L::Es, "the connection is closed") => Some("la conexión está cerrada"),
+        (L::Ko, "the bridge does not report daemon settings") => Some("이 브리지는 데몬 설정 보고를 지원하지 않습니다"),
+        (L::Jp, "the bridge does not report daemon settings") => {
+            Some("このブリッジはデーモン設定の報告に対応していません")
+        }
+        (L::Zh, "the bridge does not report daemon settings") => Some("此桥接器不支持上报守护进程设置"),
+        (L::Es, "the bridge does not report daemon settings") => {
+            Some("el puente no informa la configuración del daemon")
+        }
+        (L::Ko, "the daemon does not report daemon settings") => Some("이 데몬은 설정 보고를 지원하지 않습니다"),
+        (L::Jp, "the daemon does not report daemon settings") => Some("このデーモンは設定の報告に対応していません"),
+        (L::Zh, "the daemon does not report daemon settings") => Some("此守护进程不支持上报设置"),
+        (L::Es, "the daemon does not report daemon settings") => Some("el daemon no informa su configuración"),
+        (L::Ko, "Not connected to the daemon; no setting was saved.") => {
+            Some("데몬에 연결되어 있지 않아 설정을 저장하지 않았습니다.")
+        }
+        (L::Jp, "Not connected to the daemon; no setting was saved.") => {
+            Some("デーモンに接続されていないため設定は保存されませんでした。")
+        }
+        (L::Zh, "Not connected to the daemon; no setting was saved.") => Some("未连接到守护进程；未保存设置。"),
+        (L::Es, "Not connected to the daemon; no setting was saved.") => {
+            Some("No está conectado al daemon; no se guardó ninguna configuración.")
+        }
+        _ => None,
+    };
+    match mapped {
+        Some(text) => std::borrow::Cow::Borrowed(text),
+        None => std::borrow::Cow::Borrowed(raw),
+    }
+}
+
 /// Localize `/swarm` picker row label, state detail, and preview field labels
 /// while keeping `Language::En` identical.
 pub(crate) fn localize_swarm_row(lang: Language, row: &crate::sdk_bridge::SwarmRow) -> (String, String, Vec<String>) {

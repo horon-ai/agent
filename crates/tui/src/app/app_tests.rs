@@ -1104,4 +1104,29 @@ fn session_info_git_refusals_and_runtime_notices_localize_and_preserve_english()
         warnings.contains(&"업데이트에 실패했으며 출력이 없습니다. ~/.horon/logs를 확인하세요"),
         "{warnings:?}"
     );
+
+    assert_eq!(
+        app.submit("/export --html /tmp/out.html"),
+        Some(Action::Export("/tmp/out.html".to_string()))
+    );
+    assert_eq!(app.submit("/export --html"), None);
+    assert_eq!(app.submit("/export --unknown /tmp/bad.html"), None);
+    app.retry_refused(
+        "could not continue the failed turn: the last turn ended as `user_cancelled`, which retrying would not change; nothing was started",
+    );
+    let latest_warnings: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Warning(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        latest_warnings.contains(
+            &"실패한 턴을 이어갈 수 없습니다: 마지막 턴이 `user_cancelled` 상태로 끝나 재시도해도 달라지지 않습니다. 새로 시작하지 않았습니다"
+        ),
+        "{latest_warnings:?}"
+    );
 }

@@ -445,7 +445,8 @@ impl App {
         self.pending_turn = false;
         self.transcript.discard_turn();
         self.session_status = Some("idle".to_string());
-        self.warn(message);
+        let localized = crate::i18n::command_failure(self.language, message).into_owned();
+        self.warn(localized);
     }
 
     /// Send a message now, or steer it into the running turn.

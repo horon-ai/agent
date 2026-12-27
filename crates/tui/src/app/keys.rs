@@ -161,7 +161,13 @@ impl App {
                 // A daemon-owned value stays authoritative until readback.
                 Outcome::DaemonChange(change) => {
                     if self.disconnected {
-                        overlay.notice("Not connected to the daemon; no setting was saved.".into());
+                        overlay.notice(
+                            crate::i18n::session_format::localize_daemon_reason(
+                                self.language,
+                                "Not connected to the daemon; no setting was saved.",
+                            )
+                            .into_owned(),
+                        );
                         self.overlay = Some(overlay);
                         return None;
                     }
@@ -778,7 +784,11 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.input.place_caret(mouse.column, mouse.row);
                 self.vim.settle(&mut self.input);
-                self.selection = (mouse.row < self.pane.top + u16::try_from(self.pane.rows).unwrap_or(u16::MAX))
+                let bottom = self
+                    .pane
+                    .top
+                    .saturating_add(u16::try_from(self.pane.rows).unwrap_or(u16::MAX));
+                self.selection = (self.pane.rows > 0 && mouse.row >= self.pane.top && mouse.row < bottom)
                     .then(|| crate::selection::Selection::start(self.pane.locate(mouse.column, mouse.row).0));
                 return;
             }

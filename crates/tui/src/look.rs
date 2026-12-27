@@ -239,6 +239,36 @@ pub(crate) fn truncate_spans(spans: Vec<Span<'static>>, width: usize, ellipsis: 
     out
 }
 
+/// Strip ANSI escape sequences and flatten control characters into single
+/// inline spaces so multi-line or escape-bearing text never drives the terminal.
+pub(crate) fn sanitize_inline<'a>(text: &'a str) -> Cow<'a, str> {
+    let has_control = if text.is_ascii() {
+        text.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    } else {
+        text.chars().any(char::is_control)
+    };
+    if !has_control {
+        return Cow::Borrowed(text);
+    }
+    let stripped = strip_ansi_escapes(text);
+    let mut flat = String::with_capacity(stripped.len());
+    let mut prev_space = false;
+    for ch in stripped.chars() {
+        if matches!(ch, '\n' | '\r' | '\t') {
+            if !prev_space && !flat.is_empty() {
+                flat.push(' ');
+                prev_space = true;
+            }
+        } else if ch.is_control() {
+            continue;
+        } else {
+            flat.push(ch);
+            prev_space = false;
+        }
+    }
+    Cow::Owned(flat.trim_end().to_string())
+}
+
 /// `text` cut to `width` columns with `ellipsis`, borrowed when it fits.
 ///
 /// Any ANSI escape sequences are stripped whole (rather than dropping only
@@ -246,35 +276,7 @@ pub(crate) fn truncate_spans(spans: Vec<Span<'static>>, width: usize, ellipsis: 
 /// characters are collapsed so single-line callers never leak raw escapes or
 /// embedded newlines into the terminal.
 pub(crate) fn truncate_text<'a>(text: &'a str, width: usize, ellipsis: &'static str) -> Cow<'a, str> {
-    let has_control = if text.is_ascii() {
-        text.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
-    } else {
-        text.chars().any(char::is_control)
-    };
-    if !has_control && wrap::drawn_width(text) <= width {
-        return Cow::Borrowed(text);
-    }
-    let sanitized: Cow<'a, str> = if has_control {
-        let stripped = strip_ansi_escapes(text);
-        let mut flat = String::with_capacity(stripped.len());
-        let mut prev_space = false;
-        for ch in stripped.chars() {
-            if matches!(ch, '\n' | '\r' | '\t') {
-                if !prev_space && !flat.is_empty() {
-                    flat.push(' ');
-                    prev_space = true;
-                }
-            } else if ch.is_control() {
-                continue;
-            } else {
-                flat.push(ch);
-                prev_space = false;
-            }
-        }
-        Cow::Owned(flat.trim_end().to_string())
-    } else {
-        Cow::Borrowed(text)
-    };
+    let sanitized = sanitize_inline(text);
     if wrap::drawn_width(&sanitized) <= width {
         return sanitized;
     }

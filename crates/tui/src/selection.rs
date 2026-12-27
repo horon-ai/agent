@@ -16,7 +16,7 @@
 use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::style::Modifier;
 use ratatui::text::Line;
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// One end of a selection: a column, and a conversation row counted from the
 /// last one (0 is the newest row).
@@ -295,14 +295,14 @@ fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16
     };
     let mut last_included = false;
     'spans: for (index, span) in row.spans.iter().enumerate() {
-        for character in span.content.chars() {
-            let width = UnicodeWidthChar::width(character).unwrap_or(0);
+        for grapheme in span.content.graphemes(true) {
+            let width = crate::wrap::drawn_width(grapheme);
             if width == 0 {
-                // Zero-width marks (combining accents, macOS NFD Hangul vowels/codas,
-                // variation selectors, ZWJ) belong to the preceding base character:
-                // keep them when that character was selected, and drop them otherwise.
-                if last_included {
-                    out.push(character);
+                // Zero-width marks (standalone combining accents, variation
+                // selectors, ZWJ) belong to the preceding grapheme: keep them
+                // when that grapheme was selected, and drop control characters.
+                if last_included && !grapheme.chars().all(char::is_control) {
+                    out.push_str(grapheme);
                 }
                 continue;
             }
@@ -312,7 +312,7 @@ fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16
             let overlaps = column + width > from;
             let included = overlaps && index >= skipped;
             if included {
-                out.push(character);
+                out.push_str(grapheme);
             }
             last_included = included;
             column += width;
@@ -424,5 +424,15 @@ mod tests {
             !wide[(15, 3)].modifier.contains(Modifier::REVERSED),
             "selection bled past overlay right edge"
         );
+    }
+
+    #[test]
+    fn grapheme_width_selection_after_variation_selector_emoji_matches_rendered_columns() {
+        // "❤️ " occupies 2 + 1 = 3 cells in ratatui; "한국어" starts at col 3 (cols 3..=8).
+        let row = Line::from("❤️ 한국어 끝");
+        let mut sel = Selection::start(Point { column: 3, distance: 0 });
+        sel.extend(Point { column: 8, distance: 0 }, None);
+        sel.finish();
+        assert_eq!(sel.text(&[row], 20, &[]), "한국어");
     }
 }

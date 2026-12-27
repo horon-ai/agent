@@ -168,20 +168,27 @@ impl App {
             }
             // `/export` names a destination and nothing else: the document is
             // rendered by the harness from its redacted projection, so the
-            // client only carries the path.
-            Local::Export => match arguments.trim() {
-                "" => {
+            // client only carries the path. Accept an optional leading `--html`
+            // flag so `/export --html <path>` matches the CLI instead of
+            // creating a literal `--html/` directory in the workspace.
+            Local::Export => {
+                let raw = arguments.trim();
+                let path = raw
+                    .strip_prefix("--html")
+                    .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+                    .map(str::trim)
+                    .unwrap_or(raw);
+                if path.is_empty() || path.starts_with('-') {
                     self.warn(crate::i18n::screen(
                         self.language,
                         crate::i18n::ScreenKey::NoticeExportUsage,
                     ));
                     None
-                }
-                path => {
+                } else {
                     let path = crate::recording::expand_path(path);
                     Some(Action::Export(path.to_string_lossy().into_owned()))
                 }
-            },
+            }
             Local::Replay => {
                 self.run_replay(arguments);
                 None

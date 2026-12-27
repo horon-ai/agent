@@ -415,9 +415,64 @@ pub(crate) fn localize_command_failure<'a>(lang: Language, message: &'a str) -> 
         return std::borrow::Cow::Borrowed(message);
     };
     match rest {
-        Some(rest) => std::borrow::Cow::Owned(format!("{translated}: {rest}")),
+        Some(rest) => {
+            let localized_rest = localize_command_failure_detail(lang, rest);
+            std::borrow::Cow::Owned(format!("{translated}: {localized_rest}"))
+        }
         None => std::borrow::Cow::Borrowed(translated),
     }
+}
+
+fn localize_command_failure_detail<'a>(lang: Language, detail: &'a str) -> std::borrow::Cow<'a, str> {
+    use Language as L;
+    let fixed = match (lang, detail) {
+        (L::Ko, "a turn is running, so there is no failed turn to continue") => {
+            Some("턴이 실행 중이므로 이어서 실행할 실패한 턴이 없습니다")
+        }
+        (L::Jp, "a turn is running, so there is no failed turn to continue") => {
+            Some("ターンを実行中のため再開できる失敗ターンはありません")
+        }
+        (L::Zh, "a turn is running, so there is no failed turn to continue") => {
+            Some("当前有正在运行的回合，没有可继续的失败回合")
+        }
+        (L::Es, "a turn is running, so there is no failed turn to continue") => {
+            Some("hay un turno en curso, por lo que no hay ningún turno fallido para continuar")
+        }
+        (L::Ko, "nothing has failed in this session; there is no turn to continue") => {
+            Some("이 세션에서 실패한 턴이 없어 이어서 실행할 수 없습니다")
+        }
+        (L::Jp, "nothing has failed in this session; there is no turn to continue") => {
+            Some("このセッションでは失敗したターンがなく再開できません")
+        }
+        (L::Zh, "nothing has failed in this session; there is no turn to continue") => {
+            Some("此会话中没有失败的回合，无可继续执行")
+        }
+        (L::Es, "nothing has failed in this session; there is no turn to continue") => {
+            Some("nada ha fallado en esta sesión; no hay ningún turno para continuar")
+        }
+        _ => None,
+    };
+    if let Some(text) = fixed {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    if let Some(cause) = detail
+        .strip_prefix("the last turn ended as `")
+        .and_then(|s| s.strip_suffix("`, which retrying would not change; nothing was started"))
+    {
+        let formatted = match lang {
+            L::En => return std::borrow::Cow::Borrowed(detail),
+            L::Ko => {
+                format!("마지막 턴이 `{cause}` 상태로 끝나 재시도해도 달라지지 않습니다. 새로 시작하지 않았습니다")
+            }
+            L::Jp => format!("前回のターンは `{cause}` で終了しており再試行しても変わりません。開始しませんでした"),
+            L::Zh => format!("上一回合以 `{cause}` 结束，重试不会改变结果；未启动新回合"),
+            L::Es => {
+                format!("el último turno terminó como `{cause}`, lo cual reintentar no cambiaría; no se inició nada")
+            }
+        };
+        return std::borrow::Cow::Owned(formatted);
+    }
+    std::borrow::Cow::Borrowed(detail)
 }
 
 fn translate_command_failure_prefix(lang: Language, prefix: &str) -> Option<&'static str> {
@@ -643,6 +698,20 @@ mod command_failure_i18n_tests {
         assert_eq!(
             localize_command_failure(Language::Ko, "custom error: keep verbatim"),
             "custom error: keep verbatim"
+        );
+        assert_eq!(
+            localize_command_failure(
+                Language::Ko,
+                "could not continue the failed turn: the last turn ended as `user_cancelled`, which retrying would not change; nothing was started",
+            ),
+            "실패한 턴을 이어갈 수 없습니다: 마지막 턴이 `user_cancelled` 상태로 끝나 재시도해도 달라지지 않습니다. 새로 시작하지 않았습니다"
+        );
+        assert_eq!(
+            localize_command_failure(
+                Language::En,
+                "could not continue the failed turn: the last turn ended as `user_cancelled`, which retrying would not change; nothing was started",
+            ),
+            "could not continue the failed turn: the last turn ended as `user_cancelled`, which retrying would not change; nothing was started"
         );
     }
 }
