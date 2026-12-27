@@ -141,43 +141,12 @@ fn field(text: &str) -> String {
 ///
 /// The command, the directory and the output are daemon values drawn as text.
 /// A raw escape in one could move the terminal's cursor or change a colour, so
-/// the sequence is read and dropped here instead of reaching the backend.
+/// the sequence is stripped here instead of reaching the backend.
 fn sanitized(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(character) = chars.next() {
-        if character != '\u{1b}' {
-            out.push(if character.is_control() { ' ' } else { character });
-            continue;
-        }
-        // A CSI sequence ends at its final byte, an OSC at BEL or ST, and any
-        // other escape is one character of its own.
-        match chars.peek().copied() {
-            Some('[') => {
-                chars.next();
-                for next in chars.by_ref() {
-                    if ('@'..='~').contains(&next) {
-                        break;
-                    }
-                }
-            }
-            Some(']') => {
-                chars.next();
-                while let Some(next) = chars.next() {
-                    if next == '\u{7}' {
-                        break;
-                    }
-                    if next == '\u{1b}' {
-                        chars.next();
-                        break;
-                    }
-                }
-            }
-            Some(_) => {
-                chars.next();
-            }
-            None => {}
-        }
-    }
+    let stripped = crate::look::strip_ansi_escapes(text);
+    let out: String = stripped
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .collect();
     out.trim_end().chars().take(OUTPUT_LINE_CHARS).collect()
 }

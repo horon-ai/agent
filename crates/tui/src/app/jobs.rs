@@ -232,12 +232,15 @@ fn job_search(job: &BackgroundJobRow) -> Vec<String> {
     vec![job.call_id.clone(), job.task_id.clone()]
 }
 
-/// The first `limit` characters of a value, with control characters removed.
+/// The first `limit` characters of a value, with ANSI escape sequences and
+/// control characters removed.
 ///
 /// The command, the directory and the output all come from the daemon and are
 /// drawn as text: a control character left in one could reach the terminal.
 fn cut(text: &str, limit: usize) -> String {
-    text.chars()
+    let stripped = crate::look::strip_ansi_escapes(text);
+    stripped
+        .chars()
         .filter(|character| !character.is_control())
         .take(limit)
         .collect()

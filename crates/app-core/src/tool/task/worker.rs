@@ -527,5 +527,6 @@ fn drain_local_irc(queue: &SoftInterruptQueue) -> Vec<String> {
 }
 
 fn preview(text: &str) -> String {
-    text.chars().filter(|ch| !ch.is_control()).take(240).collect()
+    let stripped = crate::message::strip_ansi_escape_sequences(text);
+    stripped.chars().filter(|ch| !ch.is_control()).take(240).collect()
 }

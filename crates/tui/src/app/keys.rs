@@ -635,7 +635,8 @@ impl App {
         // paste of nothing but blanks stays text, so it never sends a blank
         // message.
         if crate::attachments::collapses(&text) && !text.trim().is_empty() {
-            let kept: String = text
+            let stripped = crate::look::strip_ansi_escapes(&text);
+            let kept: String = stripped
                 .replace("\r\n", "\n")
                 .replace('\r', "\n")
                 .chars()

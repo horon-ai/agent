@@ -327,49 +327,14 @@ fn scrub_cow(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// The printable text of `text`, with terminal control sequences removed.
-///
-/// A CSI sequence runs to its final byte, an OSC string to BEL or ESC `\`, and
-/// any other escape ends with the character after it. Control characters that
-/// are left are dropped, except the line break and the tab, which are text.
+/// The printable text of `text`, with terminal escape sequences and control
+/// characters removed (keeping line breaks and tabs).
 fn scrub(text: &str) -> String {
-    let mut clean = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' {
-            match chars.peek().copied() {
-                Some('[') => {
-                    chars.next();
-                    for next in chars.by_ref() {
-                        if ('\u{40}'..='\u{7e}').contains(&next) {
-                            break;
-                        }
-                    }
-                }
-                Some(']') => {
-                    chars.next();
-                    while let Some(next) = chars.next() {
-                        if next == '\u{7}' {
-                            break;
-                        }
-                        if next == '\u{1b}' && chars.peek() == Some(&'\\') {
-                            chars.next();
-                            break;
-                        }
-                    }
-                }
-                Some(_) => {
-                    chars.next();
-                }
-                None => {}
-            }
-            continue;
-        }
-        if ch == '\n' || ch == '\t' || !ch.is_control() {
-            clean.push(ch);
-        }
-    }
-    clean
+    let stripped = crate::look::strip_ansi_escapes(text);
+    stripped
+        .chars()
+        .filter(|&ch| ch == '\n' || ch == '\t' || !ch.is_control())
+        .collect()
 }
 
 /// Why one line was not an event this build understands.

@@ -271,7 +271,13 @@ impl TodoPanel {
 }
 
 fn append_text(out: &mut String, value: &str) {
-    out.extend(value.chars().take(512).map(|ch| if ch.is_control() { ' ' } else { ch }));
+    let stripped = crate::look::strip_ansi_escapes(value);
+    out.extend(
+        stripped
+            .chars()
+            .take(512)
+            .map(|ch| if ch.is_control() { ' ' } else { ch }),
+    );
 }
 
 #[cfg(test)]

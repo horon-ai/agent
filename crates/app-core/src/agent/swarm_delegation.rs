@@ -63,7 +63,8 @@ fn callable_name(name: &str) -> bool {
 }
 
 fn one_line(text: &str) -> String {
-    let flat: String = text
+    let stripped = crate::message::strip_ansi_escape_sequences(text);
+    let flat: String = stripped
         .chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
         .filter(|ch| *ch != '`')

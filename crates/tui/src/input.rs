@@ -355,7 +355,8 @@ impl Input {
     pub fn replace_range(&mut self, start: usize, end: usize, text: &str, back: usize) {
         let end = end.min(self.characters.len());
         let start = start.min(end);
-        let inserted: Vec<char> = text.chars().filter(|character| !character.is_control()).collect();
+        let clean = crate::look::strip_ansi_escapes(text);
+        let inserted: Vec<char> = clean.chars().filter(|character| !character.is_control()).collect();
         self.splice(start, end - start, &inserted);
         self.cursor = start + inserted.len().saturating_sub(back);
     }
@@ -728,8 +729,9 @@ impl Input {
     /// are dropped and tabs become spaces, so a paste cannot move the caret
     /// somewhere the renderer does not measure.
     pub fn insert_text(&mut self, text: &str) {
+        let clean = crate::look::strip_ansi_escapes(text);
         let mut normalized: Vec<char> = Vec::new();
-        let mut characters = text.chars().peekable();
+        let mut characters = clean.chars().peekable();
         while let Some(character) = characters.next() {
             match character {
                 '\r' => {

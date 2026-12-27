@@ -469,12 +469,14 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
         // for them.
         let start = overlay.notices.len().saturating_sub(notices);
         let warning = Style::default().fg(theme.core.warning);
+        let notice_budget = usize::from(notice_area.width).saturating_sub(2);
         let lines: Vec<Line<'static>> = overlay.notices[start..]
             .iter()
             .map(|line| {
+                let text = look::truncate_text(line, notice_budget, symbols.ellipsis).into_owned();
                 Line::from(vec![
                     Span::styled(format!("{} ", symbols.warning), warning),
-                    Span::styled(line.clone(), warning),
+                    Span::styled(text, warning),
                 ])
             })
             .collect();
@@ -576,10 +578,11 @@ fn ensure_answer_rows(overlay: &mut SideOverlay, width: u16, theme: &Theme) {
             _ => i18n::screen(lang, ScreenKey::SideWaiting),
         };
         if !placeholder.is_empty() {
-            c.rows.push(Line::from(Span::styled(
+            let styled = Line::from(Span::styled(
                 placeholder,
                 Style::default().fg(muted_color).add_modifier(Modifier::ITALIC),
-            )));
+            ));
+            c.rows.extend(wrap_indented(&styled, usize::from(width), 0));
             c.has_placeholder = true;
         }
     }
@@ -702,5 +705,26 @@ mod tests {
         let buffer = render(&mut side, 40, 6, SymbolPreset::Unicode);
         let rows = self::rows(&buffer);
         assert!(rows[0].contains("side question hidden"), "{rows:?}");
+    }
+
+    #[test]
+    fn status_and_notices_strip_ansi_and_narrow_waiting_placeholder_wraps() {
+        let mut side = SideOverlay::starting(1, "질문".to_string(), None);
+        side.set_language(horon_agent_tool_types::Language::Ko);
+        side.notice("\x1b[33m경고메시지\x1b[0m\n둘째줄".to_string());
+        let narrow = rows(&render(&mut side, 22, 12, SymbolPreset::Unicode)).join("\n");
+        let narrow_compact = narrow.replace(' ', "");
+        assert!(!narrow.contains("[33m") && !narrow.contains("[0m"), "{narrow}");
+        assert!(narrow_compact.contains("경고메시지둘"), "{narrow}");
+        // "(답을 기다리는 중)" wraps cleanly across two rows rather than clipping at narrow width
+        assert!(
+            narrow_compact.contains("(답을기다리는") && narrow_compact.contains("중)"),
+            "{narrow}"
+        );
+
+        side.failed("\x1b[31m실패원인\x1b[0m\n세부".to_string());
+        let failed = rows(&render(&mut side, 60, 12, SymbolPreset::Unicode)).join("\n");
+        assert!(!failed.contains("[31m") && !failed.contains("[0m"), "{failed}");
+        assert!(failed.replace(' ', "").contains("실패원인세부"), "{failed}");
     }
 }

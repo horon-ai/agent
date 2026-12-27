@@ -293,7 +293,8 @@ impl Task {
         // `task_body` trims the summary, so an empty profile arrives as a bare
         // `agent:`; it matches neither branch and leaves the row unchanged.
         if let Some(profile) = summary.strip_prefix("agent: ") {
-            let profile: String = profile.chars().filter(|c| !c.is_control()).collect();
+            let stripped = crate::look::strip_ansi_escapes(profile);
+            let profile: String = stripped.chars().filter(|c| !c.is_control()).collect();
             let profile = profile.trim();
             if !profile.is_empty() {
                 self.profile = Some(crate::tool_line::truncate_cells(profile, MAX_PROFILE_CELLS));

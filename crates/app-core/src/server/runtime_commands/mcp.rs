@@ -108,5 +108,6 @@ fn transport_label(server: &McpServerConfig) -> &'static str {
 }
 
 fn display_name(name: &str) -> String {
-    name.chars().filter(|ch| !ch.is_control()).take(100).collect()
+    let stripped = crate::message::strip_ansi_escape_sequences(name);
+    stripped.chars().filter(|ch| !ch.is_control()).take(100).collect()
 }

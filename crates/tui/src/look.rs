@@ -240,17 +240,48 @@ pub(crate) fn truncate_spans(spans: Vec<Span<'static>>, width: usize, ellipsis: 
 }
 
 /// `text` cut to `width` columns with `ellipsis`, borrowed when it fits.
+///
+/// Any ANSI escape sequences are stripped whole (rather than dropping only
+/// `ESC` and leaving parameter bytes like `[31m` behind) and control
+/// characters are collapsed so single-line callers never leak raw escapes or
+/// embedded newlines into the terminal.
 pub(crate) fn truncate_text<'a>(text: &'a str, width: usize, ellipsis: &'static str) -> Cow<'a, str> {
-    if wrap::drawn_width(text) <= width {
+    let has_control = if text.is_ascii() {
+        text.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    } else {
+        text.chars().any(char::is_control)
+    };
+    if !has_control && wrap::drawn_width(text) <= width {
         return Cow::Borrowed(text);
+    }
+    let sanitized: Cow<'a, str> = if has_control {
+        let stripped = strip_ansi_escapes(text);
+        let mut flat = String::with_capacity(stripped.len());
+        let mut prev_space = false;
+        for ch in stripped.chars() {
+            if matches!(ch, '\n' | '\r' | '\t') {
+                if !prev_space && !flat.is_empty() {
+                    flat.push(' ');
+                    prev_space = true;
+                }
+            } else if ch.is_control() {
+                continue;
+            } else {
+                flat.push(ch);
+                prev_space = false;
+            }
+        }
+        Cow::Owned(flat.trim_end().to_string())
+    } else {
+        Cow::Borrowed(text)
+    };
+    if wrap::drawn_width(&sanitized) <= width {
+        return sanitized;
     }
     let budget = width.saturating_sub(ellipsis.width());
     let mut used = 0;
-    let mut out = String::with_capacity(text.len().min(width * 4) + ellipsis.len());
-    for character in text.chars() {
-        if character.is_control() {
-            continue;
-        }
+    let mut out = String::with_capacity(sanitized.len().min(width * 4) + ellipsis.len());
+    for character in sanitized.chars() {
         let cell = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
         if used + cell > budget {
             break;
@@ -468,5 +499,17 @@ mod tests {
             "초록한글 링크"
         );
         assert_eq!(strip_ansi_escapes("plain text"), "plain text");
+    }
+
+    #[test]
+    fn truncate_text_strips_ansi_and_collapses_newlines_on_both_paths() {
+        assert_eq!(truncate_text("\x1b[31m오류\x1b[0m\n둘째줄", 20, "…"), "오류 둘째줄");
+        assert_eq!(truncate_text("\x1b[31m오류메시지\x1b[0m", 5, "…"), "오류…");
+
+        let mut input = crate::input::Input::new();
+        input.insert_text("\x1b[32m붙여넣기한글\x1b[0m");
+        assert_eq!(input.text(), "붙여넣기한글");
+        input.replace_range(0, 6, "\x1b[33m교체\x1b[0m", 0);
+        assert_eq!(input.text(), "교체");
     }
 }

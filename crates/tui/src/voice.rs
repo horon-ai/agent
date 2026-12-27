@@ -938,7 +938,8 @@ pub(crate) fn clean_recognition(raw: &str) -> String {
         if trimmed.is_empty() || is_annotation(trimmed) {
             continue;
         }
-        let clean: String = trimmed
+        let stripped = crate::look::strip_ansi_escapes(trimmed);
+        let clean: String = stripped
             .chars()
             .filter(|character| *character == '\t' || !character.is_control())
             .collect();
@@ -963,10 +964,11 @@ fn is_annotation(line: &str) -> bool {
     )
 }
 
-/// The text to speak, with control characters removed and the cap applied.
+/// The text to speak, with ANSI escape sequences and control characters removed and the cap applied.
 fn speech_text(raw: &str) -> String {
+    let stripped = crate::look::strip_ansi_escapes(raw);
     let mut clean = String::new();
-    for word in raw.split_whitespace() {
+    for word in stripped.split_whitespace() {
         let word: String = word.chars().filter(|character| !character.is_control()).collect();
         if word.is_empty() {
             continue;
@@ -1080,6 +1082,15 @@ mod status_i18n_tests {
         assert_eq!(
             live.status_in(Language::Ko),
             "실시간 음성: 대기 (비활성, 세대 0); 아직 동의하지 않았습니다. /live consent로 실시간 음성을 허용하세요; 엔드포인트: 미설정 (텍스트 폴백); 폐기된 이전 이벤트: 0"
+        );
+    }
+
+    #[test]
+    fn voice_recognition_and_speech_text_strip_ansi_escapes() {
+        assert_eq!(clean_recognition("\x1b[32m인식된 한글\x1b[0m"), "인식된 한글");
+        assert_eq!(
+            speech_text("\x1b[31m경고\x1b[0m \x1b]8;;https://example.com\x07음성\x1b]8;;\x1b\\"),
+            "경고 음성"
         );
     }
 }

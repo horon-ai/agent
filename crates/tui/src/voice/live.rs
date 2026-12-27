@@ -871,7 +871,8 @@ impl Drop for LiveVoice {
 fn sanitize_live_transcript(raw: &str) -> String {
     let mut out = String::new();
     for line in raw.lines() {
-        let clean: String = line
+        let stripped = crate::look::strip_ansi_escapes(line);
+        let clean: String = stripped
             .chars()
             .filter(|character| *character == '\t' || !character.is_control())
             .collect();
