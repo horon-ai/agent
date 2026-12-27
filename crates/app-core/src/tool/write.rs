@@ -39,9 +39,12 @@ impl WriteTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WriteInput {
     #[serde(default)]
     intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     file_path: String,
     content: String,
 }

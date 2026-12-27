@@ -158,13 +158,17 @@ impl App {
                     return false;
                 }
                 let current = self.effort_requested.clone().or_else(|| self.reasoning_effort.clone());
+                let lang = self.language;
                 let matches = ranked
                     .into_iter()
                     .map(|level| {
-                        let mut description = super::effort::describe(level).to_string();
-                        if current.as_deref() == Some(level) {
-                            description = format!("current, {description}");
-                        }
+                        let desc = super::effort::describe_in(lang, level);
+                        let description = if current.as_deref() == Some(level) {
+                            crate::i18n::detail(lang, crate::i18n::DetailKey::EffortCurrentPrefix)
+                                .replace("{desc}", desc)
+                        } else {
+                            desc.to_string()
+                        };
                         row(level, description)
                     })
                     .collect();

@@ -230,9 +230,13 @@ impl App {
     /// client has no business opening. A missing artifact is refused the same
     /// way: the action carries a resolved path or nothing.
     fn run_artifact(&mut self, arguments: &str) -> Option<Action> {
+        let lang = self.language;
+        let warn_refusal = |refusal: crate::artifact::Refusal| {
+            crate::i18n::detail(lang, crate::i18n::DetailKey::ArtifactPrefix)
+                .replace("{reason}", &refusal.message_in(lang))
+        };
         let Some(session) = self.session_id.clone() else {
-            let refusal = crate::artifact::Refusal::NoSession;
-            self.warn(format!("artifact: {refusal}"));
+            self.warn(warn_refusal(crate::artifact::Refusal::NoSession));
             return None;
         };
         // The store access checks `workspace_is_local` itself: an explicit
@@ -243,10 +247,10 @@ impl App {
             match crate::artifact::entries(&self.artifacts_dir, &session, self.workspace_is_local) {
                 Ok(entries) if entries.is_empty() => {
                     self.transcript
-                        .push_notice("artifact: this session has no retained artifacts");
+                        .push_notice(crate::i18n::detail(lang, crate::i18n::DetailKey::ArtifactEmpty));
                 }
-                Ok(entries) => self.transcript.push_notice(artifact_listing(&entries)),
-                Err(refusal) => self.warn(format!("artifact: {refusal}")),
+                Ok(entries) => self.transcript.push_notice(artifact_listing(lang, &entries)),
+                Err(refusal) => self.warn(warn_refusal(refusal)),
             }
             return None;
         }
@@ -254,12 +258,12 @@ impl App {
             Ok(id) => match crate::artifact::resolve(&self.artifacts_dir, &session, id, self.workspace_is_local) {
                 Ok(path) => Some(Action::OpenArtifact(path)),
                 Err(refusal) => {
-                    self.warn(format!("artifact: {refusal}"));
+                    self.warn(warn_refusal(refusal));
                     None
                 }
             },
             Err(refusal) => {
-                self.warn(format!("artifact: {refusal}"));
+                self.warn(warn_refusal(refusal));
                 None
             }
         }
@@ -330,9 +334,9 @@ impl App {
 const ARTIFACT_ROWS: usize = 20;
 
 /// The text `/artifact` prints: one row per artifact, newest last.
-fn artifact_listing(entries: &[crate::artifact::Stored]) -> String {
+fn artifact_listing(lang: crate::i18n::Language, entries: &[crate::artifact::Stored]) -> String {
     let mut lines = Vec::with_capacity(entries.len().min(ARTIFACT_ROWS) + 2);
-    lines.push("artifacts: open one with /artifact <id>, or paste its artifact://<id> pointer".to_string());
+    lines.push(crate::i18n::detail(lang, crate::i18n::DetailKey::ArtifactListHeader).to_string());
     for entry in entries.iter().take(ARTIFACT_ROWS) {
         lines.push(format!(
             "  {:>4}  {:>9}  {}",
@@ -342,7 +346,10 @@ fn artifact_listing(entries: &[crate::artifact::Stored]) -> String {
         ));
     }
     if entries.len() > ARTIFACT_ROWS {
-        lines.push(format!("  … {} more", entries.len() - ARTIFACT_ROWS));
+        lines.push(
+            crate::i18n::detail(lang, crate::i18n::DetailKey::ArtifactListMore)
+                .replace("{n}", &(entries.len() - ARTIFACT_ROWS).to_string()),
+        );
     }
     lines.join("\n")
 }

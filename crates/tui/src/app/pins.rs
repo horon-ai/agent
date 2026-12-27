@@ -10,6 +10,7 @@
 //! claims a pin the next launch would not read.
 
 use super::{Action, App};
+use crate::i18n::{self, DetailKey};
 use crate::sdk_bridge::SessionRow;
 use crate::session_pins::PinStore;
 
@@ -49,10 +50,8 @@ impl App {
             match self.session_id.clone() {
                 Some(id) => id,
                 None => {
-                    self.warn(format!(
-                        "pins: no session is attached; name one with /{} <id>",
-                        if pinned { "pin" } else { "unpin" }
-                    ));
+                    let cmd = if pinned { "pin" } else { "unpin" };
+                    self.warn(i18n::detail(self.language, DetailKey::PinsNoSession).replace("{cmd}", cmd));
                     return None;
                 }
             }
@@ -73,27 +72,36 @@ impl App {
     /// Store one pin and reorder the open list when the file took it.
     fn set_session_pin(&mut self, session: &str, pinned: bool) {
         let label = self.session_label(session);
+        let lang = self.language;
         match self.pins.store.set_pinned(session, pinned) {
             Ok(true) => {
-                self.transcript.push_notice(if pinned {
-                    format!("pinned {label}")
+                let key = if pinned {
+                    DetailKey::PinsPinned
                 } else {
-                    format!("unpinned {label}")
-                });
+                    DetailKey::PinsUnpinned
+                };
+                self.transcript
+                    .push_notice(i18n::detail(lang, key).replace("{label}", &label));
                 // The list moves under the reader; the row they acted on stays
                 // selected even when the filter hides it, so a second press
                 // undoes the first.
                 self.refresh_session_picker(session);
             }
-            Ok(false) => self.transcript.push_notice(if pinned {
-                format!("{label} is already pinned")
-            } else {
-                format!("{label} is not pinned")
-            }),
+            Ok(false) => {
+                let key = if pinned {
+                    DetailKey::PinsAlreadyPinned
+                } else {
+                    DetailKey::PinsNotPinned
+                };
+                self.transcript
+                    .push_notice(i18n::detail(lang, key).replace("{label}", &label));
+            }
             // Nothing on screen changes: no notice, no order, no marker. The
             // warning names the file problem, which is the part the reader can
             // act on.
-            Err(fault) => self.warn(format!("pins: {fault}; the list and the pin are unchanged")),
+            Err(fault) => {
+                self.warn(i18n::detail(lang, DetailKey::PinsWriteFailed).replace("{fault}", &fault.to_string()));
+            }
         }
     }
 

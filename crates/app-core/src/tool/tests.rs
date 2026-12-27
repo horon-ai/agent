@@ -474,10 +474,100 @@ async fn built_in_tools_reject_unknown_fields_and_empty_inputs() {
     assert!(cp_err.to_string().contains("unknown field"), "{cp_err}");
 
     let rw_err = checkpoint::RewindTool::new()
-        .execute(serde_json::json!({"report": "r", "target": "x"}), ctx)
+        .execute(serde_json::json!({"report": "r", "target": "x"}), ctx.clone())
         .await
         .expect_err("rewind must reject unknown target field");
     assert!(rw_err.to_string().contains("unknown field"), "{rw_err}");
+
+    let ws_empty = websearch::WebSearchTool::new()
+        .execute(serde_json::json!({"query": "   "}), ctx.clone())
+        .await
+        .expect_err("web_search must reject blank query without hitting network");
+    assert!(ws_empty.to_string().contains("query must not be empty"), "{ws_empty}");
+    let ws_unknown = websearch::WebSearchTool::new()
+        .execute(serde_json::json!({"query": "rust", "max_results_typo": 3}), ctx.clone())
+        .await
+        .expect_err("web_search must reject unknown fields");
+    assert!(ws_unknown.to_string().contains("unknown field"), "{ws_unknown}");
+
+    let write_target = temp.path().join("untouched.txt");
+    let write_err = write::WriteTool::new()
+        .execute(
+            serde_json::json!({"file_path": write_target.to_string_lossy(), "content": "hi", "append": true}),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("write must reject unknown append field");
+    assert!(write_err.to_string().contains("unknown field"), "{write_err}");
+    assert!(!write_target.exists(), "rejected write must not create the file");
+
+    let bash_err = bash::BashTool::new()
+        .execute(serde_json::json!({"command": "echo hi", "workdir": "."}), ctx.clone())
+        .await
+        .expect_err("bash must reject unknown workdir field");
+    assert!(bash_err.to_string().contains("unknown field"), "{bash_err}");
+    let bash_ready_err = bash::BashTool::new()
+        .execute(
+            serde_json::json!({"command": "echo hi", "name": "svc", "ready": {"port": 8080, "bad_key": 1}}),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("bash ready must reject unknown fields");
+    assert!(bash_ready_err.to_string().contains("unknown field"), "{bash_ready_err}");
+
+    let replace_target = temp.path().join("replace.txt");
+    std::fs::write(&replace_target, "before").expect("seed replace target");
+    let replace_err = replace::ReplaceTool::new()
+        .execute(
+            serde_json::json!({
+                "pattern": "before",
+                "replacement": "after",
+                "path": replace_target.to_string_lossy(),
+                "dry_run_typo": true
+            }),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("replace must reject unknown dry_run_typo field");
+    assert!(replace_err.to_string().contains("unknown field"), "{replace_err}");
+    assert_eq!(
+        std::fs::read_to_string(&replace_target).expect("read replace target"),
+        "before"
+    );
+
+    let patch_err = apply_patch::ApplyPatchTool::new()
+        .execute(
+            serde_json::json!({"patch_text": "*** Begin Patch\n*** End Patch", "strict_typo": true}),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("apply_patch must reject unknown fields");
+    assert!(patch_err.to_string().contains("unknown field"), "{patch_err}");
+
+    let irc_err = irc::IrcTool::new()
+        .execute(
+            serde_json::json!({"action": "list", "channel_typo": "general"}),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("irc must reject unknown fields");
+    assert!(irc_err.to_string().contains("unknown field"), "{irc_err}");
+
+    let horon_unknown = horon_agent_docs::HoronAgentDocsTool::new()
+        .execute(serde_json::json!({"topic": "tools"}), ctx.clone())
+        .await
+        .expect_err("horon docs tool must reject unknown topic field");
+    assert!(horon_unknown.to_string().contains("unknown field"), "{horon_unknown}");
+    let horon_blank = horon_agent_docs::HoronAgentDocsTool::new()
+        .execute(serde_json::json!({"action": "search", "query": "   "}), ctx)
+        .await
+        .expect_err("horon docs search must fail on blank query");
+    assert!(
+        horon_blank
+            .to_string()
+            .contains("Search query must contain at least one word."),
+        "{horon_blank}"
+    );
 }
 
 #[path = "tests/mcp_collision.rs"]

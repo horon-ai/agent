@@ -527,9 +527,9 @@ where
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string());
-            app.transcript.push_notice(format!(
-                "artifact: {name} opened as a private copy; the retained file is unchanged"
-            ));
+            app.transcript.push_notice(
+                crate::i18n::detail(app.language, crate::i18n::DetailKey::ArtifactOpenedCopy).replace("{name}", &name),
+            );
         }
         Err(problem) => app.warn(format!("editor: {problem}")),
     }

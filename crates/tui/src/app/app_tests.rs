@@ -569,3 +569,100 @@ fn slash_command_after_keys_scroll_hold_reveals_new_output_and_localizes_notices
         "export notice should localize and scroll into view:\n{after_export}"
     );
 }
+
+#[test]
+fn timezone_effort_model_pin_and_artifact_localize_in_korean() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+    app.session_id = Some("s-ko-local".to_string());
+    app.provider = Some("demo".to_string());
+
+    let (tz_rows, _) = crate::timezone::picker_rows_in(horon_agent_tool_types::Language::Ko);
+    assert!(
+        tz_rows[0].preview[0].starts_with("기기 시간대 따름: "),
+        "{:?}",
+        tz_rows[0].preview
+    );
+    assert!(
+        tz_rows[0].preview[1].contains("감지할 수 없으면 UTC 사용"),
+        "{:?}",
+        tz_rows[0].preview
+    );
+    let seoul = tz_rows
+        .iter()
+        .find(|row| row.value == "Asia/Seoul")
+        .expect("Asia/Seoul row");
+    assert!(
+        seoul.preview[0].starts_with("IANA 시간대: Asia/Seoul"),
+        "{:?}",
+        seoul.preview
+    );
+    assert!(seoul.preview[1].starts_with("현재 현지 시각: "), "{:?}", seoul.preview);
+
+    app.submit("/effort");
+    let effort_preview = app
+        .picker
+        .as_ref()
+        .and_then(|picker| picker.selected_row())
+        .map(|row| row.preview.clone())
+        .expect("effort row");
+    assert_eq!(effort_preview, vec!["응답 전 추론 없음"]);
+    app.picker = None;
+
+    app.submit("/effort turbo");
+    assert!(app.transcript.items().iter().any(|item| matches!(
+        item,
+        crate::transcript::Item::Warning(text) if text.contains("알 수 없는 추론 강도 `turbo`")
+    )));
+
+    app.open_models();
+    app.show_models(vec!["claude-test".to_string()], Some("claude-test".to_string()));
+    let model_preview = app
+        .picker
+        .as_ref()
+        .and_then(|picker| picker.selected_row())
+        .map(|row| row.preview.clone())
+        .expect("model row");
+    assert_eq!(
+        model_preview,
+        vec![
+            "모델: claude-test",
+            "제공자: demo",
+            "이 세션의 현재 모델입니다",
+            "enter로 이 세션의 모델을 claude-test(으)로 바꿉니다",
+        ]
+    );
+    app.picker = None;
+
+    app.submit("/pin");
+    app.submit("/pin");
+    app.submit("/unpin");
+    app.workspace_is_local = true;
+    app.artifacts_dir = std::env::temp_dir().join("horon-tui-nonexistent-artifacts-test");
+    app.submit("/artifact");
+    app.submit("/artifact https://example.com");
+
+    let notices: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(notices.contains(&"s-ko-local 세션을 고정했습니다"), "{notices:?}");
+    assert!(
+        notices.contains(&"s-ko-local은(는) 이미 고정되어 있습니다"),
+        "{notices:?}"
+    );
+    assert!(notices.contains(&"s-ko-local 세션 고정을 해제했습니다"), "{notices:?}");
+    assert!(
+        notices.contains(&"아티팩트: 이 세션에 저장된 아티팩트가 없습니다"),
+        "{notices:?}"
+    );
+    assert!(app.transcript.items().iter().any(|item| matches!(
+        item,
+        crate::transcript::Item::Warning(text) if text.contains("아티팩트: `https://example.com`은(는) 아티팩트 주소가 아닙니다")
+    )));
+}

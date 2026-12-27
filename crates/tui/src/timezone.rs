@@ -17,7 +17,7 @@ use horon_agent_tool_types::{
 };
 use time::OffsetDateTime;
 
-use crate::i18n::{self, UiKey};
+use crate::i18n::{self, DetailKey, UiKey};
 use crate::overlays::picker::Row;
 use crate::settings::{Provenance, Settings};
 
@@ -124,14 +124,15 @@ pub(crate) fn picker_rows_in(lang: Language) -> (Vec<Row>, usize) {
     let mut rows = Vec::with_capacity(600);
 
     let device_badge = i18n::ui(lang, UiKey::SourceDevice);
-    let auto_detail = format!("{device_badge} ({})", label_at(detected, now));
+    let detected_label = label_at(detected, now);
+    let auto_detail = format!("{device_badge} ({detected_label})");
     rows.push(
         Row::new("auto", "auto")
             .with_detail(auto_detail)
             .marked(current.is_auto())
             .with_preview(vec![
-                format!("Follow device timezone: {}", label_at(detected, now)),
-                format!("Source: {device_badge} (falls back to UTC if unavailable)"),
+                i18n::detail(lang, DetailKey::TimezoneFollowDevice).replace("{label}", &detected_label),
+                i18n::detail(lang, DetailKey::TimezoneSourceDevice).replace("{badge}", device_badge),
             ]),
     );
 
@@ -146,18 +147,16 @@ pub(crate) fn picker_rows_in(lang: Language) -> (Vec<Row>, usize) {
         let offset = Timezone::format_offset(tz.offset_at(now));
         let marked = current == TimezoneSetting::Explicit(tz);
         let local = now.to_offset(tz.offset_at(now));
+        let local_time = format!("{} {:02}:{:02}", local.date(), local.hour(), local.minute());
         rows.push(
             Row::new(tz.as_str(), tz.as_str())
                 .with_detail(format!("UTC{offset}"))
                 .marked(marked)
                 .with_preview(vec![
-                    format!("IANA timezone: {} (UTC{offset})", tz.as_str()),
-                    format!(
-                        "Current local time: {} {:02}:{:02}",
-                        local.date(),
-                        local.hour(),
-                        local.minute()
-                    ),
+                    i18n::detail(lang, DetailKey::TimezoneIana)
+                        .replace("{name}", tz.as_str())
+                        .replace("{offset}", &offset),
+                    i18n::detail(lang, DetailKey::TimezoneLocalTime).replace("{time}", &local_time),
                 ]),
         );
     };

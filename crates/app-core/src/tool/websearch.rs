@@ -27,7 +27,12 @@ impl Default for WebSearchTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WebSearchInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     query: String,
     #[serde(default)]
     num_results: Option<usize>,
@@ -94,6 +99,10 @@ impl Tool for WebSearchTool {
 
     async fn execute(&self, input: Value, _ctx: ToolContext) -> Result<ToolOutput> {
         let params: WebSearchInput = serde_json::from_value(input)?;
+        let query = params.query.trim();
+        if query.is_empty() {
+            anyhow::bail!("query must not be empty");
+        }
         let num_results = params.num_results.unwrap_or(8).min(20);
 
         let config = crate::config::config();
@@ -110,7 +119,7 @@ impl Tool for WebSearchTool {
             match self
                 .search_with_engine(
                     engine,
-                    &params.query,
+                    query,
                     num_results,
                     BingSearchOptions {
                         market,
@@ -145,11 +154,11 @@ impl Tool for WebSearchTool {
                  or IP reputation (common on Linux/servers). Workaround:\n\
                  - Point at a SearXNG instance: set `websearch.searxng_url` (or \
                  HORON_AGENT_SEARXNG_URL) and use engine \"searxng\".",
-                params.query
+                query
             )));
         }
 
-        let mut output = format!("Search results for: {}\n\n", params.query);
+        let mut output = format!("Search results for: {}\n\n", query);
 
         for (i, result) in results.iter().enumerate() {
             output.push_str(&format!(

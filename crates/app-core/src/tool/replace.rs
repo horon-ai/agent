@@ -26,9 +26,12 @@ impl ReplaceTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ReplaceInput {
     #[serde(default)]
     intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     pattern: String,
     replacement: String,
     /// File or directory. Defaults to the working directory.

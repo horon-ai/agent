@@ -8,6 +8,7 @@
 //! error the transcript shows, and the status line keeps the level it had.
 
 use super::{Action, App};
+use crate::i18n::{self, DetailKey, Language};
 use crate::overlays::picker::{Kind, Picker, Row};
 
 /// The levels the client offers, from the least reasoning to the most.
@@ -19,22 +20,62 @@ fn ladder_text() -> String {
 }
 
 /// What `/effort` says about a name the ladder does not hold.
-fn outside(name: &str) -> String {
-    format!("unknown reasoning effort `{name}`; use one of {}", ladder_text())
+fn outside(lang: Language, name: &str) -> String {
+    i18n::detail(lang, DetailKey::EffortUnknown)
+        .replace("{name}", name)
+        .replace("{ladder}", &ladder_text())
 }
 
-/// One line saying what a level asks the model to do, for a picker row.
-pub(super) fn describe(level: &str) -> &'static str {
-    match level {
-        "none" => "no reasoning before the answer",
-        "minimal" => "the least reasoning this provider allows",
-        "low" => "a little reasoning before answering",
-        "medium" => "the provider's own balance",
-        "high" => "more reasoning, and slower answers",
-        "xhigh" => "a lot of reasoning for hard questions",
-        "max" => "the most reasoning this provider allows",
-        _ => "",
+/// One line saying what a level asks the model to do, for a picker row or
+/// argument completion, localized in `lang`.
+pub(super) fn describe_in(lang: Language, level: &str) -> &'static str {
+    let key = match level {
+        "none" => DetailKey::EffortDescNone,
+        "minimal" => DetailKey::EffortDescMinimal,
+        "low" => DetailKey::EffortDescLow,
+        "medium" => DetailKey::EffortDescMedium,
+        "high" => DetailKey::EffortDescHigh,
+        "xhigh" => DetailKey::EffortDescXhigh,
+        "max" => DetailKey::EffortDescMax,
+        _ => return "",
+    };
+    i18n::detail(lang, key)
+}
+
+/// The lines the model list shows while one of its rows is selected.
+pub(super) fn model_preview(
+    lang: Language,
+    model: &str,
+    provider: Option<&str>,
+    current: bool,
+    shortlist: &[String],
+) -> Vec<String> {
+    let mut lines = vec![i18n::detail(lang, DetailKey::ModelPreviewModel).replace("{model}", model)];
+    if let Some(provider) = provider {
+        lines.push(i18n::detail(lang, DetailKey::ModelPreviewProvider).replace("{provider}", provider));
     }
+    lines.push(
+        i18n::detail(
+            lang,
+            if current {
+                DetailKey::ModelPreviewCurrent
+            } else {
+                DetailKey::ModelPreviewNotCurrent
+            },
+        )
+        .to_string(),
+    );
+    if !shortlist.is_empty() {
+        lines.push(match shortlist.iter().position(|entry| entry.as_str() == model) {
+            Some(index) => {
+                i18n::detail(lang, DetailKey::ModelPreviewShortlistEntry).replace("{n}", &(index + 1).to_string())
+            }
+            None if current => i18n::detail(lang, DetailKey::ModelPreviewNotInShortlistCurrent).to_string(),
+            None => i18n::detail(lang, DetailKey::ModelPreviewNotInShortlist).to_string(),
+        });
+    }
+    lines.push(i18n::detail(lang, DetailKey::ModelPreviewEnterSwitches).replace("{model}", model));
+    lines
 }
 
 impl App {
@@ -52,7 +93,7 @@ impl App {
         // level: the client spells it back the one way the ladder does.
         let wanted = typed.to_ascii_lowercase();
         let Some(level) = LADDER.iter().copied().find(|entry| *entry == wanted) else {
-            self.warn(outside(typed));
+            self.warn(outside(self.language, typed));
             return None;
         };
         self.ask_effort(level)
@@ -72,18 +113,19 @@ impl App {
         let start = current
             .and_then(|level| LADDER.iter().position(|entry| *entry == level))
             .unwrap_or(0);
+        let lang = self.language;
         let rows = LADDER
             .iter()
             .map(|level| {
                 let marked = current == Some(*level);
                 Row::new(*level, *level)
                     .marked(marked)
-                    .with_preview(vec![describe(level).to_string()])
+                    .with_preview(vec![describe_in(lang, level).to_string()])
             })
             .collect();
-        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleEffort);
-        self.picker =
-            Some(Picker::at(Kind::Efforts, title, rows, "the ladder is empty", start).with_language(self.language));
+        let title = i18n::ui(lang, i18n::UiKey::PickerTitleEffort);
+        let empty = i18n::detail(lang, DetailKey::EffortLadderEmpty);
+        self.picker = Some(Picker::at(Kind::Efforts, title, rows, empty, start).with_language(lang));
         None
     }
 

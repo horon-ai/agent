@@ -42,13 +42,14 @@ impl App {
             .as_ref()
             .is_some_and(|picker| picker.kind() == Kind::Models)
             .then(|| {
+                let lang = self.language;
                 let provider = self.provider.as_deref();
                 let shortlist = &self.model_shortlist;
                 let mut rows: Vec<Row> = models
                     .iter()
                     .map(|model| {
                         let marked = current.as_deref() == Some(model.as_str());
-                        let preview = model_preview(model.as_str(), provider, marked, shortlist);
+                        let preview = super::effort::model_preview(lang, model.as_str(), provider, marked, shortlist);
                         Row::new(model.as_str(), model.as_str())
                             .marked(marked)
                             .with_preview(preview)
@@ -57,7 +58,7 @@ impl App {
                 if let Some(current) = &current
                     && !rows.iter().any(|row| row.current)
                 {
-                    let preview = model_preview(current, provider, true, shortlist);
+                    let preview = super::effort::model_preview(lang, current, provider, true, shortlist);
                     rows.insert(
                         0,
                         Row::new(current.clone(), current.clone())
@@ -80,7 +81,10 @@ impl App {
         // An argument list that waited for the catalog is rebuilt from it.
         self.slash.invalidate();
         if !self.model_catalog_loaded && self.model_cycle_pending.take().is_some() {
-            self.warn("the harness returned no models to cycle");
+            self.warn(crate::i18n::detail(
+                self.language,
+                crate::i18n::DetailKey::ModelCycleNoneReturned,
+            ));
         }
         if let Some(rows) = rows {
             self.fill(Kind::Models, rows);
@@ -1063,40 +1067,6 @@ fn session_row(session: &SessionRow, pinned: bool) -> Row {
         .pinned(pinned)
         .with_preview(session.preview.clone())
         .with_search(search)
-}
-
-/// The lines the model list shows while one of its rows is selected.
-///
-/// The provider is the session's own: the catalog lists model ids without
-/// repeating which provider serves them, and a session runs one provider at a
-/// time. None of these lines is searchable — the filter matches model names,
-/// and a preview says what a row means rather than being another way to find
-/// it.
-fn model_preview(model: &str, provider: Option<&str>, current: bool, shortlist: &[String]) -> Vec<String> {
-    let mut lines = vec![format!("model: {model}")];
-    if let Some(provider) = provider {
-        lines.push(format!("provider: {provider}"));
-    }
-    lines.push(if current {
-        "the current model of this session".to_string()
-    } else {
-        "not the current model".to_string()
-    });
-    // Where the model sits in the list the cycle keys walk, so a reader can
-    // tell whether the next press reaches it. An unconfigured shortlist says
-    // nothing rather than repeating one line on every row.
-    if !shortlist.is_empty() {
-        lines.push(match shortlist.iter().position(|entry| entry.as_str() == model) {
-            Some(index) => format!("models.shortlist entry {}", index + 1),
-            // The one in force is the clearest case of this: the walk cannot
-            // start from a model it does not hold, so the first press starts
-            // at the near end instead.
-            None if current => "not in models.shortlist; the next cycle starts at its near end".to_string(),
-            None => "not in models.shortlist".to_string(),
-        });
-    }
-    lines.push(format!("enter switches this session to {model}"));
-    lines
 }
 
 /// The models of a list as one readable phrase: `a`, `a and b`, `a, b and c`.

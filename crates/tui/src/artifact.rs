@@ -47,31 +47,37 @@ pub(crate) enum Refusal {
     Store(String),
 }
 
+impl Refusal {
+    /// Localized refusal text in `lang`.
+    pub(crate) fn message_in(&self, lang: crate::i18n::Language) -> String {
+        use crate::i18n::{self, DetailKey};
+        match self {
+            Self::NoSession => i18n::detail(lang, DetailKey::ArtifactRefusalNoSession).to_string(),
+            Self::RemoteSession => i18n::detail(lang, DetailKey::ArtifactRefusalRemoteSession).to_string(),
+            Self::BadSession(session) => {
+                i18n::detail(lang, DetailKey::ArtifactRefusalBadSession).replace("{session}", session)
+            }
+            Self::NotAnArtifact(address) => {
+                i18n::detail(lang, DetailKey::ArtifactRefusalNotAnArtifact).replace("{address}", address)
+            }
+            Self::NotAnId(text) => i18n::detail(lang, DetailKey::ArtifactRefusalNotAnId).replace("{text}", text),
+            Self::Missing(id) => i18n::detail(lang, DetailKey::ArtifactRefusalMissing).replace("{id}", &id.to_string()),
+            Self::NotAFile(id) => {
+                i18n::detail(lang, DetailKey::ArtifactRefusalNotAFile).replace("{id}", &id.to_string())
+            }
+            Self::Linked(path) => {
+                i18n::detail(lang, DetailKey::ArtifactRefusalLinked).replace("{path}", &path.display().to_string())
+            }
+            Self::NotADirectory(path) => i18n::detail(lang, DetailKey::ArtifactRefusalNotADirectory)
+                .replace("{path}", &path.display().to_string()),
+            Self::Store(error) => i18n::detail(lang, DetailKey::ArtifactRefusalStore).replace("{error}", error),
+        }
+    }
+}
+
 impl fmt::Display for Refusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoSession => formatter.write_str("no session is attached; /artifact needs one"),
-            Self::RemoteSession => formatter.write_str(
-                "the session is behind an explicit socket or a remote bridge; only a local harness's artifacts open",
-            ),
-            Self::BadSession(session) => write!(formatter, "`{session}` is not a session id the store names"),
-            Self::NotAnArtifact(address) => write!(
-                formatter,
-                "`{address}` is not an artifact address; use /artifact <id> or /artifact artifact://<id>"
-            ),
-            Self::NotAnId(text) => write!(formatter, "`{text}` is not an artifact id"),
-            Self::Missing(id) => write!(formatter, "artifact {id} is not in this session's store"),
-            Self::NotAFile(id) => write!(formatter, "artifact {id} is a link or another kind of file; not opened"),
-            Self::Linked(path) => {
-                write!(
-                    formatter,
-                    "`{}` is a link; the artifact store is not followed",
-                    path.display()
-                )
-            }
-            Self::NotADirectory(path) => write!(formatter, "`{}` is not a directory", path.display()),
-            Self::Store(error) => write!(formatter, "cannot read the artifact store: {error}"),
-        }
+        formatter.write_str(&self.message_in(crate::i18n::Language::En))
     }
 }
 

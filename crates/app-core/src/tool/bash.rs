@@ -1125,10 +1125,13 @@ impl BashTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BashInput {
     command: String,
     #[serde(default)]
     intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     #[serde(default)]
     timeout: Option<u64>,
     #[serde(default)]
@@ -1172,6 +1175,7 @@ struct BashInput {
 
 /// Readiness checks for a named service.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ReadySpec {
     /// Regex matched against the last 64 KiB of the task's output.
     #[serde(default)]

@@ -78,24 +78,38 @@ impl ProseRepeatGuard {
         None
     }
 
-    /// Byte length of the first complete segment in the tail: a line, or a
-    /// sentence ended by `.`, `!` or `?` followed by whitespace. A terminator at
-    /// the very end of the tail is not a boundary yet, because the next piece
-    /// may continue the word.
+    /// Byte length of the first complete segment in the tail: a line, a
+    /// sentence ended by `.`, `!` or `?` followed by whitespace, or a sentence
+    /// ended by a CJK fullwidth terminator (`。`, `！`, `？`, which takes no
+    /// trailing space). An ASCII terminator at the very end of the tail is not
+    /// a boundary yet, because the next piece may continue the word.
     fn next_boundary(&mut self) -> Option<usize> {
         let bytes = self.tail.as_bytes();
         while self.scan_pos < bytes.len() {
             let Some(rel) = bytes[self.scan_pos..]
                 .iter()
-                .position(|&b| matches!(b, b'\n' | b'.' | b'!' | b'?'))
+                .position(|&b| matches!(b, b'\n' | b'.' | b'!' | b'?' | 0xE3 | 0xEF))
             else {
                 self.scan_pos = bytes.len();
                 return None;
             };
             let index = self.scan_pos + rel;
-            if bytes[index] == b'\n' {
+            let byte = bytes[index];
+            if byte == b'\n' {
                 self.scan_pos = index + 1;
                 return Some(index + 1);
+            }
+            if byte == 0xE3 || byte == 0xEF {
+                let tail = &bytes[index..];
+                if tail.starts_with("。".as_bytes())
+                    || tail.starts_with("！".as_bytes())
+                    || tail.starts_with("？".as_bytes())
+                {
+                    self.scan_pos = index + 3;
+                    return Some(index + 3);
+                }
+                self.scan_pos = index + 1;
+                continue;
             }
             let next_pos = index + 1;
             if next_pos >= bytes.len() {
@@ -170,9 +184,27 @@ fn normalized_char_len(trimmed: &str) -> usize {
         if idx > 0 {
             len += 1;
         }
-        len += if is_ascii { word.len() } else { word.chars().count() };
+        len += if is_ascii {
+            word.len()
+        } else {
+            word.chars()
+                .map(|ch| if is_cjk_wide(ch) { 2usize } else { 1 })
+                .sum::<usize>()
+        };
     }
     len
+}
+
+fn is_cjk_wide(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{3000}'..='\u{30FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{AC00}'..='\u{D7AF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FF01}'..='\u{FF60}'
+    )
 }
 
 fn matches_normalized(last: &str, trimmed: &str) -> bool {
@@ -342,5 +374,35 @@ mod tests {
             "{final_text}"
         );
         assert!(!final_text.contains("Trailing text after repeat"), "{final_text}");
+    }
+
+    #[test]
+    fn cjk_fullwidth_terminators_and_korean_prose_trip_repeat_guard() {
+        // Japanese sentences joined directly by `。` without trailing spaces.
+        let jp = "マイグレーションが完了し、すべてのチェックがエラーなしで通過しました。";
+        let mut guard = ProseRepeatGuard::default();
+        for _ in 0..(STOP_AFTER - 1) {
+            assert_eq!(guard.feed(jp), None);
+        }
+        assert_eq!(guard.feed(jp), Some(jp.to_string()));
+
+        // Short Japanese acknowledgements never trip the guard.
+        let mut short_guard = ProseRepeatGuard::default();
+        for _ in 0..8 {
+            assert_eq!(short_guard.feed("承知しました。"), None);
+        }
+
+        // Chinese sentences ending with fullwidth `！` or `？`.
+        let zh = "迁移已经全部完成，所有自动化检查均已无错误通过！";
+        let mut zh_guard = ProseRepeatGuard::default();
+        assert_eq!(zh_guard.feed(&zh.repeat(STOP_AFTER)), Some(zh.to_string()));
+
+        // Korean prose sentence ending with ASCII period + space.
+        let ko = "마이그레이션이 완료되었고 모든 검사가 오류 없이 통과했습니다.";
+        let mut ko_guard = ProseRepeatGuard::default();
+        assert_eq!(
+            ko_guard.feed(&format!("{ko} ").repeat(STOP_AFTER)),
+            Some(ko.to_string())
+        );
     }
 }

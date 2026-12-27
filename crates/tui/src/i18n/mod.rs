@@ -5,12 +5,14 @@
 //! `Markdown`, config keys, file names, slash command names, and key chord
 //! spellings) stay untranslated across every language.
 
+pub mod detail_catalog;
 pub mod help_catalog;
 pub mod notice_catalog;
 pub mod screen_catalog;
 pub mod settings_catalog;
 pub mod ui_catalog;
 
+pub use detail_catalog::DetailKey;
 pub use horon_agent_tool_types::{Language, LanguageSetting};
 pub use notice_catalog::NoticeKey;
 pub use screen_catalog::ScreenKey;
@@ -35,6 +37,12 @@ pub fn screen(lang: Language, key: ScreenKey) -> &'static str {
 /// Look up a command notice or label in `lang`, falling back to `Language::En`.
 pub fn notice(lang: Language, key: NoticeKey) -> &'static str {
     resolve_with_fallback(lang, |candidate| notice_catalog::lookup(candidate, key))
+}
+
+/// Look up a picker preview, pin/artifact notice, or refusal in `lang`,
+/// falling back to `Language::En`.
+pub fn detail(lang: Language, key: DetailKey) -> &'static str {
+    resolve_with_fallback(lang, |candidate| detail_catalog::lookup(candidate, key))
 }
 
 /// Format the display value for the `language` setting row in `/settings`.

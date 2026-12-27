@@ -24,7 +24,12 @@ impl HoronAgentDocsTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HoronAgentDocsInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     #[serde(default = "default_action")]
     action: String,
     #[serde(default)]
@@ -96,7 +101,7 @@ impl Tool for HoronAgentDocsTool {
                     .as_deref()
                     .ok_or_else(|| anyhow!("query is required for search"))?,
                 params.limit,
-            ),
+            )?,
             "read" => {
                 let path = params
                     .path
@@ -192,10 +197,10 @@ fn read_doc(reference: &str) -> Result<String> {
     ))
 }
 
-fn search(query: &str, limit: Option<usize>) -> String {
+fn search(query: &str, limit: Option<usize>) -> Result<String> {
     let terms = terms(query);
     if terms.is_empty() {
-        return "Search query must contain at least one word.".to_string();
+        anyhow::bail!("Search query must contain at least one word.");
     }
     let mut matches = SECTIONS
         .iter()
@@ -247,7 +252,7 @@ fn search(query: &str, limit: Option<usize>) -> String {
     if empty {
         output.push_str("\nNo matching documentation. Try fewer or broader terms.\n");
     }
-    output
+    Ok(output)
 }
 
 /// Sorted ASCII stop-words filtered from documentation search queries.

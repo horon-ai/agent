@@ -41,7 +41,12 @@ impl Default for IrcTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct IrcInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     action: String,
     to: Option<String>,
     message: Option<String>,
@@ -137,10 +142,10 @@ impl Tool for IrcTool {
         if !crate::config::config().tools.irc {
             bail!("{SWITCH_OFF}");
         }
+        let params: IrcInput = serde_json::from_value(input)?;
         let Some(bus) = local_peers::active_bus_for(&ctx.session_id) else {
             bail!("{NO_DAEMON}");
         };
-        let params: IrcInput = serde_json::from_value(input)?;
         match params.action.as_str() {
             "send" => send(&bus, &ctx, params).await,
             "wait" => wait(&bus, &ctx, params).await,
