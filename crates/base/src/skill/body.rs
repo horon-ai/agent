@@ -157,6 +157,18 @@ fn cache_guard(cache: &BodyCache) -> MutexGuard<'_, Option<CachedBody>> {
 /// file read. A stat failure is reported instead of holding a stale body, so a
 /// deleted skill errors rather than silently serving old text.
 pub(crate) fn with_cached<T>(path: &Path, cache: &BodyCache, read: impl FnOnce(&CachedBody, bool) -> T) -> Result<T> {
+    match crate::restricted_paths::check_context_file(path, None) {
+        crate::restricted_paths::ContextFileCheck::Allowed | crate::restricted_paths::ContextFileCheck::Missing => {}
+        crate::restricted_paths::ContextFileCheck::NotRegularFile => {
+            anyhow::bail!("skill file {} is not a regular file", path.display());
+        }
+        crate::restricted_paths::ContextFileCheck::Restricted(pattern) => {
+            anyhow::bail!(
+                "skill file {} matches [tools] restricted_paths '{pattern}'",
+                path.display()
+            );
+        }
+    }
     let stamp = FileStamp::capture(path)?;
     let mut guard = cache_guard(cache);
     let mut read_from_disk = false;

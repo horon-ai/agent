@@ -174,7 +174,8 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 // must not answer the panel's own copy key.
                 app.selection = None;
                 let title = crate::i18n::screen(app.language, crate::i18n::ScreenKey::SessionInfoTitle);
-                app.info = Some(crate::overlays::info::InfoOverlay::new(title, report).with_language(app.language));
+                let body = crate::i18n::format_session_info(app.language, &report);
+                app.info = Some(crate::overlays::info::InfoOverlay::new(title, body).with_language(app.language));
             }
             Incoming::Context(report) => {
                 app.transcript.push_context(*report);

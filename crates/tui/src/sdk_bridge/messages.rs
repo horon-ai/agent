@@ -274,7 +274,7 @@ pub enum Incoming {
     /// `/stats` token usage snapshot for the attached session.
     Stats(Box<horon_agent_sdk::UsageReport>),
     /// The `/session` report, drawn as a panel over the conversation.
-    SessionInfo(String),
+    SessionInfo(Box<super::SessionInfoReport>),
     /// The `/context` breakdown, drawn as a panel rather than its JSON text.
     Context(Box<ContextReport>),
     /// Another runtime command's structured answer, drawn as labelled rows.

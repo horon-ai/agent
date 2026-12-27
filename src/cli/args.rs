@@ -562,7 +562,7 @@ pub(crate) enum Command {
         revoke: Option<String>,
     },
 
-    /// Review and respond to pending ambient permission requests
+    /// List the permission requests that wait for an answer
     Permissions,
 
     /// Record a human verdict for an unattended run that stopped waiting on a person

@@ -9,8 +9,11 @@ pub struct RunOptions {
     /// Called for every event of the turn, for progress rendering.
     #[allow(clippy::type_complexity)]
     pub on_event: Option<Box<dyn Fn(&ApiEvent) + Send>>,
-    /// Auto-answer permission prompts. Only meaningful when the server
-    /// advertises the `permissions` capability.
+    /// Allow every tool call of this turn that waits for approval, once each.
+    ///
+    /// The daemon holds a call for an answer only on a connection opened with
+    /// `ConnectOptions::supports_permission_requests`. On any other connection
+    /// it refuses the call at once, and there is nothing to answer.
     pub auto_approve: bool,
 }
 

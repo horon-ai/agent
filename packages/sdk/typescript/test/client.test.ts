@@ -118,6 +118,7 @@ test("stream-chat prints early model information and fails on a model error", as
 });
 
 test("run() collects a full turn and auto-approves permissions", async () => {
+  const answered: string[][] = [];
   const server = await startMockHarness({
     onRequest(request, send) {
       if (request.req === "send_message") {
@@ -133,6 +134,7 @@ test("run() collects a full turn and auto-approves permissions", async () => {
           tool_name: "bash",
           description: "ls",
         });
+        send({ v: 1, ev: "approval_pending", session_id: s, request_id: "p2", action: "write" });
         send({ v: 1, ev: "text_delta", session_id: s, text: "hello " });
         send({ v: 1, ev: "text_delta", session_id: s, text: "world" });
         send({
@@ -149,12 +151,17 @@ test("run() collects a full turn and auto-approves permissions", async () => {
         send({ v: 1, ev: "turn_done", session_id: s });
       }
       if (request.req === "permission_response") {
+        answered.push([request.request_id, request.decision]);
         send({ v: 1, reply_to: request.id, ev: "ok" });
       }
     },
   });
   const client = await HoronAgentClient.connect({ socketPath: server.socketPath });
   const turn = await client.run("s1", "hi", { autoApprove: true });
+  assert.deepEqual(answered, [
+    ["p1", "allow"],
+    ["p2", "allow"],
+  ]);
   assert.equal(turn.text, "hello world");
   assert.equal(turn.reasoning, "think");
   assert.deepEqual(turn.toolCalls, [{ callId: "c1", name: "bash", output: "ok", error: undefined }]);

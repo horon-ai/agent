@@ -869,18 +869,25 @@ fn validate_bash_cwd(explicit: Option<&str>) -> Result<()> {
 /// Start directory for one call: an explicit `cwd` argument wins, then the
 /// directory the session's previous call ended in, then the session working
 /// directory. A remembered path that no longer exists falls back to the session
-/// directory instead of failing to spawn.
-fn resolve_bash_start_dir(explicit: Option<&str>, ctx: &ToolContext, session_cwd: bool) -> Option<PathBuf> {
+/// directory. A missing session directory is named here, because the failed
+/// spawn would read as if the command were the thing that is missing.
+fn resolve_bash_start_dir(explicit: Option<&str>, ctx: &ToolContext, session_cwd: bool) -> Result<Option<PathBuf>> {
     if let Some(dir) = explicit.map(str::trim).filter(|dir| !dir.is_empty()) {
-        return Some(PathBuf::from(dir));
+        return Ok(Some(PathBuf::from(dir)));
     }
     if session_cwd
         && let Some(dir) = bash_session_cwd(&ctx.session_id)
         && dir.is_dir()
     {
-        return Some(dir);
+        return Ok(Some(dir));
     }
-    ctx.working_dir.clone()
+    if let Some(dir) = ctx.working_dir.as_deref().filter(|dir| !dir.is_dir()) {
+        anyhow::bail!(
+            "The session's working directory does not exist: {}. Create it, or pass `cwd` with a directory that exists.",
+            dir.display()
+        );
+    }
+    Ok(ctx.working_dir.clone())
 }
 
 /// The per-call temp file the child shell writes its final directory into.
@@ -1617,7 +1624,7 @@ impl BashTool {
         let has_stdin_channel = !bridged && ctx.stdin_request_tx.is_some();
 
         let session_cwd = !bridged && bash_session_cwd_enabled();
-        let start_dir = resolve_bash_start_dir(params.cwd.as_deref(), ctx, session_cwd);
+        let start_dir = resolve_bash_start_dir(params.cwd.as_deref(), ctx, session_cwd)?;
         let direnv = direnv::load(start_dir.as_deref(), ctx).await?;
         let cwd_capture = session_cwd.then(BashCwdCapture::new);
         let command_text = if cwd_capture.is_some() {
@@ -1993,7 +2000,7 @@ impl BashTool {
         let display_name = summarize_background_command(params.intent.as_deref(), &params.command);
 
         let session_cwd = bash_session_cwd_enabled();
-        let start_dir = resolve_bash_start_dir(params.cwd.as_deref(), ctx, session_cwd);
+        let start_dir = resolve_bash_start_dir(params.cwd.as_deref(), ctx, session_cwd)?;
         let direnv = direnv::load(start_dir.as_deref(), ctx).await?;
         // The state file is only read when the child is seen to exit here. A run
         // that is handed to the background manager never updates the session
@@ -2175,7 +2182,7 @@ impl BashTool {
             .clone()
             .unwrap_or_else(|| summarize_background_command(description.as_deref(), &command));
         let session_cwd = bash_session_cwd_enabled();
-        let start_dir = resolve_bash_start_dir(params.cwd.as_deref(), &ctx, session_cwd);
+        let start_dir = resolve_bash_start_dir(params.cwd.as_deref(), &ctx, session_cwd)?;
         let direnv = direnv::load(start_dir.as_deref(), &ctx).await?;
         let session_id_env = ctx.session_id.clone();
         let pty_mode = self.pty_mode(&params);

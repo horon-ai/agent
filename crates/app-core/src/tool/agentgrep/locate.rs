@@ -412,17 +412,6 @@ fn evidence(root: &Path, hit: &Hit, index: &ConceptIndex<'_>) -> Vec<String> {
         .collect()
 }
 
-/// Rank locations under `root` for `query`, as the text the tool returns.
-#[cfg(test)]
-pub(super) fn run_locate(
-    root: &Path,
-    query: &str,
-    max_results: Option<usize>,
-    max_files: Option<usize>,
-) -> Result<String> {
-    run_locate_filtered(root, query, max_results, max_files, &|_| true, &|_| {})
-}
-
 /// Rank locations under `root` for `query`, skipping paths rejected by `allow_path`.
 pub(super) fn run_locate_filtered(
     root: &Path,
@@ -527,7 +516,7 @@ mod tests {
         )
         .unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).unwrap();
-        let out = run_locate(dir.path(), "purge expired sessions", None, None).unwrap();
+        let out = run_locate_filtered(dir.path(), "purge expired sessions", None, None, &|_| true, &|_| {}).unwrap();
         assert!(!out.contains("canary"), "the linked file must not be read: {out}");
         assert!(out.contains("scanned: 3 files"), "{out}");
         assert!(!out.contains("leak.rs"), "{out}");

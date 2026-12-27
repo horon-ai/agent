@@ -2065,7 +2065,10 @@ impl HoronAgentClient {
                         cache_creation_input,
                     })
                 }
-                ApiEvent::PermissionRequest { request_id, .. } if options.auto_approve => {
+                // The daemon asks with `ApprovalPending`; `PermissionRequest` is the older frame.
+                ApiEvent::PermissionRequest { request_id, .. } | ApiEvent::ApprovalPending { request_id, .. }
+                    if options.auto_approve =>
+                {
                     self.respond_to_permission(session_id, &request_id, PermissionDecision::Allow)?;
                 }
                 ApiEvent::TurnStopped { reason, message, .. } => {

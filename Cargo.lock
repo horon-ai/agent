@@ -1829,6 +1829,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "futures",
+ "glob",
  "hex",
  "hmac",
  "horon-agent-agent-runtime",

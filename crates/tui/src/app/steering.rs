@@ -78,12 +78,7 @@ impl Steer {
     }
 }
 
-/// What the warning says when a message no turn read comes back.
-const UNCONFIRMED: &str =
-    "no turn read a message sent into the session and the harness no longer holds it; it is back in the editor";
-
-/// What the warning says when a message of a session the client left comes back.
-const LEFT_BEHIND: &str = "a message sent into the session you left was not read there; it is back in the editor";
+use crate::i18n::{self, SessionKey};
 
 impl App {
     /// Whether a submitted message steers rather than starts a turn.
@@ -216,7 +211,7 @@ impl App {
         let steer = self.steers.remove(index);
         if !self.in_force(&steer) {
             self.put_in_editor(vec![steer.message.display]);
-            self.warn(format!("{message}; it is back in the editor"));
+            self.warn(i18n::session(self.language, SessionKey::SteerBackInEditor).replace("{message}", message));
             return;
         }
         // The row stays: it is a queued row again, now a follow-up.
@@ -375,15 +370,16 @@ impl App {
             self.put_in_editor(to_editor);
         }
         if already_read > 0 {
-            self.transcript.push_notice(format!(
-                "{already_read} message(s) were already read by the turn and stay in the conversation"
-            ));
+            self.transcript.push_notice(
+                i18n::session(self.language, SessionKey::SteerAlreadyRead)
+                    .replace("{count}", &already_read.to_string()),
+            );
         }
         if unconfirmed {
-            self.warn(UNCONFIRMED);
+            self.warn(i18n::session(self.language, SessionKey::SteerUnconfirmed));
         }
         if left_behind {
-            self.warn(LEFT_BEHIND);
+            self.warn(i18n::session(self.language, SessionKey::SteerLeftBehind));
         }
     }
 
@@ -444,7 +440,7 @@ impl App {
         }
         if !texts.is_empty() {
             self.put_in_editor(texts);
-            self.warn(UNCONFIRMED);
+            self.warn(i18n::session(self.language, SessionKey::SteerUnconfirmed));
         }
     }
 
@@ -713,7 +709,7 @@ impl App {
         });
         if !texts.is_empty() {
             self.put_in_editor(texts);
-            self.warn(LEFT_BEHIND);
+            self.warn(i18n::session(self.language, SessionKey::SteerLeftBehind));
         }
     }
 

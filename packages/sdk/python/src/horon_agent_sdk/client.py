@@ -18,7 +18,7 @@ import math
 import sys
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from .errors import HarnessError
@@ -1111,18 +1111,9 @@ class HoronAgentClient:
 
         instance = await launch_instance(options)
         try:
-            base = connect_options or ConnectOptions()
+            # Every option the caller set reaches the connection; only the socket is ours.
             client = await HoronAgentClient.connect(
-                ConnectOptions(
-                    socket_path=instance.socket_path,
-                    client_name=base.client_name,
-                    supports_user_response=base.supports_user_response,
-                    supports_ask_requests=base.supports_ask_requests,
-                    supports_permission_requests=base.supports_permission_requests,
-                    max_pending_requests=base.max_pending_requests,
-                    transport=base.transport,
-                    request_timeout_ms=base.request_timeout_ms,
-                )
+                replace(connect_options or ConnectOptions(), socket_path=instance.socket_path)
             )
             client._instance = instance
             return client
@@ -3016,6 +3007,12 @@ class HoronAgentClient:
         of one turn out. ``text`` includes all narration in the turn. Use
         ``final_text`` for the last framed assistant message. Streaming
         consumers should use :meth:`events` instead.
+
+        ``auto_approve`` allows every tool call of this turn that waits for
+        approval, once each. The daemon holds a call for an answer only on a
+        connection opened with ``supports_permission_requests=True``. On any
+        other connection it refuses the call at once, and there is nothing to
+        answer.
         """
         stream = self.events(session_id)
         try:
@@ -3087,7 +3084,9 @@ class HoronAgentClient:
                         cache_read_input=event.get("cache_read_input"),
                         cache_creation_input=event.get("cache_creation_input"),
                     )
-                elif kind == "permission_request":
+                elif kind in ("permission_request", "approval_pending"):
+                    # The daemon asks with `approval_pending`; `permission_request` is
+                    # the older frame.
                     if auto_approve:
                         await self.respond_to_permission(session_id, str(event.get("request_id", "")), "allow")
                 elif kind == "turn_stopped":

@@ -10,7 +10,33 @@
 use std::borrow::Cow;
 use std::path::Path;
 
+use crate::restricted_paths::ContextFileCheck;
+
 use super::{ContextInfo, DEFAULT_SYSTEM_PROMPT};
+
+fn read_context_file(path: &Path, working_dir: Option<&Path>) -> Option<String> {
+    match crate::restricted_paths::check_context_file(path, working_dir) {
+        ContextFileCheck::Allowed => match std::fs::read_to_string(path) {
+            Ok(content) => Some(content),
+            Err(error) => {
+                crate::logging::debug(&format!("prompt: could not read {}: {error}", path.display()));
+                None
+            }
+        },
+        ContextFileCheck::Missing => None,
+        ContextFileCheck::NotRegularFile => {
+            crate::logging::warn(&format!("prompt: skipping non-regular file {}", path.display()));
+            None
+        }
+        ContextFileCheck::Restricted(pattern) => {
+            crate::logging::warn(&format!(
+                "prompt: skipping {} matching [tools] restricted_paths '{pattern}'",
+                path.display()
+            ));
+            None
+        }
+    }
+}
 
 /// Load the base system prompt, allowing the user to fully replace the built-in
 /// [`DEFAULT_SYSTEM_PROMPT`]. Precedence: project `./.horon/system-prompt.md`,
@@ -28,7 +54,7 @@ pub fn load_base_system_prompt(working_dir: Option<&Path>) -> Cow<'static, str> 
     ];
     for path in candidates.into_iter().flatten() {
         horon_agent_perf_counters::record_prompt_source_read();
-        if let Ok(content) = std::fs::read_to_string(&path) {
+        if let Some(content) = read_context_file(&path, Some(project_dir)) {
             let trimmed = content.trim();
             if !trimmed.is_empty() {
                 return Cow::Owned(trimmed.to_string());
@@ -144,18 +170,14 @@ pub(crate) fn load_agents_md_files_from_dirs(
     let mut contents = vec![];
     let mut info = ContextInfo::default();
 
-    // Load a file if it exists: (formatted_content, expanded_size_chars)
+    // Load a file if it exists and passes regular-file / restricted_paths checks.
     let load_file = |path: &Path, label: &str| -> Option<(String, usize)> {
         horon_agent_perf_counters::record_prompt_source_read();
-        if path.exists() {
-            std::fs::read_to_string(path).ok().map(|content| {
-                let content = crate::context_import::expand_context_imports(&content, path, project_dir);
-                let formatted = format!("# {}\n\n{}", label, content.trim());
-                (formatted, content.len())
-            })
-        } else {
-            None
-        }
+        read_context_file(path, Some(project_dir)).map(|content| {
+            let content = crate::context_import::expand_context_imports(&content, path, project_dir);
+            let formatted = format!("# {}\n\n{}", label, content.trim());
+            (formatted, content.len())
+        })
     };
 
     let project_agents_md = project_dir.join("AGENTS.md");
@@ -205,20 +227,17 @@ pub(super) fn load_prompt_overlay_files_from_dir(working_dir: Option<&Path>) -> 
     let mut contents = vec![];
     let mut total_chars = 0usize;
 
+    let project_dir = working_dir.unwrap_or(Path::new("."));
+
     let load_file = |path: &Path, label: &str| -> Option<(String, usize)> {
         horon_agent_perf_counters::record_prompt_source_read();
-        if path.exists() {
-            std::fs::read_to_string(path).ok().map(|content| {
-                let raw_size = content.len();
-                let formatted = format!("# {}\n\n{}", label, content.trim());
-                (formatted, raw_size)
-            })
-        } else {
-            None
-        }
+        read_context_file(path, Some(project_dir)).map(|content| {
+            let raw_size = content.len();
+            let formatted = format!("# {}\n\n{}", label, content.trim());
+            (formatted, raw_size)
+        })
     };
 
-    let project_dir = working_dir.unwrap_or(Path::new("."));
     let project_overlay = project_dir.join(".horon").join("prompt-overlay.md");
     if let Some((content, size)) = load_file(&project_overlay, "Project Prompt Overlay (.horon/prompt-overlay.md)") {
         total_chars += size;
@@ -248,20 +267,17 @@ pub(super) fn load_preferred_tools_files_from_dir(working_dir: Option<&Path>) ->
     let mut contents = vec![];
     let mut total_chars = 0usize;
 
+    let project_dir = working_dir.unwrap_or(Path::new("."));
+
     let load_file = |path: &Path, label: &str| -> Option<(String, usize)> {
         horon_agent_perf_counters::record_prompt_source_read();
-        if path.exists() {
-            std::fs::read_to_string(path).ok().map(|content| {
-                let raw_size = content.len();
-                let formatted = format!("# {}\n\n{}", label, content.trim());
-                (formatted, raw_size)
-            })
-        } else {
-            None
-        }
+        read_context_file(path, Some(project_dir)).map(|content| {
+            let raw_size = content.len();
+            let formatted = format!("# {}\n\n{}", label, content.trim());
+            (formatted, raw_size)
+        })
     };
 
-    let project_dir = working_dir.unwrap_or(Path::new("."));
     let project_preferred_tools = project_dir.join(".horon").join("preferred-tools.md");
     if let Some((content, size)) = load_file(
         &project_preferred_tools,

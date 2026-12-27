@@ -689,7 +689,7 @@ impl App {
         if !self.queue.is_empty() {
             let waiting = self.queue.len();
             self.transcript
-                .push_notice(format!("{waiting} queued message(s) cannot be sent"));
+                .push_notice(crate::i18n::format_queued_cannot_send(self.language, waiting));
         }
     }
 
@@ -756,7 +756,7 @@ impl App {
                         && !crate::subagent::Subagents::is_task_label(label)
                     {
                         self.transcript
-                            .push_live_notice(format!("background job · {label} · {summary}"));
+                            .push_live_notice(crate::i18n::format_background_job_done(self.language, label, summary));
                     }
                 }
             }

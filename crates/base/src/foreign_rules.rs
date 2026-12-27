@@ -260,7 +260,28 @@ fn read_rule(root: &Path, path: &Path, label: &'static str) -> Option<ForeignRul
     if NATIVE_RULE_FILES.contains(&name) {
         return None;
     }
-    let text = std::fs::read_to_string(path).ok()?;
+    match crate::restricted_paths::check_context_file(path, Some(root)) {
+        crate::restricted_paths::ContextFileCheck::Allowed => {}
+        crate::restricted_paths::ContextFileCheck::Missing => return None,
+        crate::restricted_paths::ContextFileCheck::NotRegularFile => {
+            crate::logging::warn(&format!("foreign_rules: skipping non-regular file {}", path.display()));
+            return None;
+        }
+        crate::restricted_paths::ContextFileCheck::Restricted(pattern) => {
+            crate::logging::warn(&format!(
+                "foreign_rules: skipping {} matching [tools] restricted_paths '{pattern}'",
+                path.display()
+            ));
+            return None;
+        }
+    }
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            crate::logging::debug(&format!("foreign_rules: could not read {}: {error}", path.display()));
+            return None;
+        }
+    };
     let (fields, body) = split_frontmatter(&text);
     let body = body.trim();
     if body.is_empty() {

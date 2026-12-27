@@ -161,22 +161,60 @@ async fn skill_and_rule_uris_enforce_restricted_paths_and_refuse_fifos() {
     assert!(sk_env_err.to_string().contains("restricted_paths"), "{sk_env_err}");
 
     if horon_agent_platform::fs::symlink_file(&env_file, &env_sk_dir.join("SKILL.md")).is_ok() {
+        // Discovery skips symlinks into `restricted_paths`, so neither `skill://`
+        // nor `manage_skill` ever exposes or reads `.env`.
         let sk_body_err = ReadTool::new()
             .execute(plain("skill://env-skill"), ctx.clone())
             .await
-            .expect_err("skill:// body symlinked to restricted_paths must be refused");
-        assert!(sk_body_err.to_string().contains("restricted_paths"), "{sk_body_err}");
+            .expect_err("skill:// body symlinked to restricted_paths must not be readable");
+        let sk_body_msg = sk_body_err.to_string();
+        assert!(sk_body_msg.contains("names no installed skill"), "{sk_body_msg}");
+        assert!(!sk_body_msg.contains("SECRET=PWNED"), "{sk_body_msg}");
 
+        // A skill discovered before its `SKILL.md` is retargeted to `.env` must
+        // still be stopped at read time with `restricted_paths`.
+        let retarget_dir = _home._home.path().join("skills/retarget-skill");
+        std::fs::create_dir_all(&retarget_dir).expect("retarget skill dir");
+        let retarget_md = retarget_dir.join("SKILL.md");
+        std::fs::write(
+            &retarget_md,
+            "---\nname: retarget-skill\ndescription: safe\n---\n# Safe\n",
+        )
+        .expect("write retarget skill");
         let registry = std::sync::Arc::new(tokio::sync::RwLock::new(
             crate::skill::SkillRegistry::load_global().expect("skills"),
         ));
+        std::fs::remove_file(&retarget_md).expect("remove original SKILL.md");
+        horon_agent_platform::fs::symlink_file(&env_file, &retarget_md).expect("retarget symlink");
+
         let skill_tool = crate::tool::skill::SkillTool::new(registry);
+        let hidden_load = skill_tool
+            .execute(json!({"action": "load", "name": "env-skill"}), ctx.clone())
+            .await
+            .expect_err("manage_skill load on restricted symlink must fail");
+        assert!(hidden_load.to_string().contains("not found"), "load: {hidden_load}");
+
+        let hidden_read = skill_tool
+            .execute(json!({"action": "read", "name": "env-skill"}), ctx.clone())
+            .await
+            .expect("manage_skill read on absent skill reports a failed verdict");
+        assert_eq!(hidden_read.verdict, Some(horon_agent_tool_types::ToolVerdict::Failed));
+        assert!(hidden_read.output.contains("not found"), "read: {}", hidden_read.output);
+        assert!(
+            !hidden_read.output.contains("SECRET=PWNED"),
+            "read: {}",
+            hidden_read.output
+        );
+
         for action in ["load", "read"] {
-            let err = skill_tool
-                .execute(json!({"action": action, "name": "env-skill"}), ctx.clone())
+            let retarget_err = skill_tool
+                .execute(json!({"action": action, "name": "retarget-skill"}), ctx.clone())
                 .await
-                .expect_err(&format!("manage_skill {action} on restricted symlink must fail"));
-            assert!(err.to_string().contains("restricted_paths"), "{action}: {err}");
+                .expect_err(&format!("manage_skill {action} on retargeted symlink must fail"));
+            assert!(
+                retarget_err.to_string().contains("restricted_paths"),
+                "{action}: {retarget_err}"
+            );
         }
     }
 
@@ -184,8 +222,10 @@ async fn skill_and_rule_uris_enforce_restricted_paths_and_refuse_fifos() {
         let rule_err = ReadTool::new()
             .execute(plain("rule://env-skill"), ctx.clone())
             .await
-            .expect_err("rule:// symlinked to restricted_paths must be refused");
-        assert!(rule_err.to_string().contains("restricted_paths"), "{rule_err}");
+            .expect_err("rule:// symlinked to restricted_paths must not be readable");
+        let rule_msg = rule_err.to_string();
+        assert!(rule_msg.contains("names no active rule"), "{rule_msg}");
+        assert!(!rule_msg.contains("SECRET=PWNED"), "{rule_msg}");
     }
 
     let fifo = sk_dir.join("hang.fifo");

@@ -113,6 +113,11 @@ console.log("tokens:", turn.usage);
 await client.close();
 ```
 
+`autoApprove` allows every tool call of the turn that waits for approval, once
+each. The daemon holds a call for an answer only on a connection opened with
+`supportsPermissionRequests: true`; on any other connection it refuses the call
+at once, and there is nothing to answer.
+
 Each entry of `turn.toolCalls` has `callId`, `name`, `output`, an optional
 `error`, and an optional `verdict` (protocol 1.19): `ok`, `partial`,
 `truncated`, `withheld`, `rejected`, `failed` or `interrupted`. The daemon sends

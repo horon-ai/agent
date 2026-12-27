@@ -328,7 +328,10 @@ impl App {
     pub(crate) fn attach_image(&mut self, image: Result<crate::attachments::Image, crate::attachments::ImageError>) {
         match image.map(|image| self.attachments.attach_image(image)) {
             Ok(Some(anchor)) => self.insert_attachment(anchor),
-            Ok(None) => self.warn("image: this client has attached as many images as it can number"),
+            Ok(None) => self.warn(crate::i18n::session(
+                self.language,
+                crate::i18n::SessionKey::ImageCapReached,
+            )),
             Err(message) => self.warn(format!("image: {message}")),
         }
     }
@@ -337,7 +340,10 @@ impl App {
     pub(crate) fn attach_text(&mut self, text: String) {
         match self.attachments.attach_text(text) {
             Some(anchor) => self.insert_attachment(anchor),
-            None => self.warn("paste: this client has attached as many pastes as it can number"),
+            None => self.warn(crate::i18n::session(
+                self.language,
+                crate::i18n::SessionKey::PasteCapReached,
+            )),
         }
     }
 

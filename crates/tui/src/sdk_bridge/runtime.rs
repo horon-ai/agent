@@ -62,49 +62,63 @@ pub(super) fn stats(client: &HoronAgentClient, session_id: &str) -> Result<Incom
     Ok(Incoming::Stats(Box::new(report)))
 }
 
-fn push_usage_lines(out: &mut String, report: &UsageReport) {
-    use std::fmt::Write as _;
-    let totals = &report.totals;
-    for (label, value) in [
-        ("Input: ", totals.input),
-        ("\nOutput: ", totals.output),
-        ("\nCache read: ", totals.cache_read_input),
-        ("\nCache write: ", totals.cache_creation_input),
-    ] {
-        out.push_str(label);
-        match value {
-            Some(count) => push_grouped(out, count),
-            None => out.push_str("unknown"),
-        }
-    }
-    out.push_str("\nRequests: ");
-    push_grouped(out, totals.requests);
-    out.push_str("\nEstimated cost: ");
-    match report.estimated_cost {
-        Some(value) => _ = write!(out, "{value}"),
-        None => out.push_str("unknown"),
-    }
+/// On-disk location state of the attached session's event log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionFileStatus {
+    Remote,
+    OnDisk(String),
+    NotYetWritten(String),
 }
 
-fn push_grouped(out: &mut String, mut value: u64) {
-    if value < 1_000 {
-        crate::tool_line::push_u64(out, value);
-        return;
-    }
-    let mut buf = [0u8; 20];
-    let mut idx = buf.len();
-    while value > 0 {
-        idx -= 1;
-        buf[idx] = b'0' + (value % 10) as u8;
-        value /= 10;
-    }
-    let digits = &buf[idx..];
-    for (pos, &byte) in digits.iter().enumerate() {
-        if pos > 0 && (digits.len() - pos).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(byte as char);
-    }
+/// Summary row looked up from `list_sessions()` for `/session`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionListingInfo {
+    Found {
+        title: Option<String>,
+        working_dir: Option<String>,
+        status: String,
+    },
+    NotListed,
+    Error(String),
+}
+
+/// Stored message counts for `/session`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionMessageCounts {
+    pub user: u64,
+    pub assistant: u64,
+    pub tool_calls: u64,
+    pub total: u64,
+}
+
+/// History summary section of `/session`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionMessagesInfo {
+    Counts(SessionMessageCounts),
+    Error(String),
+}
+
+/// Token usage section of `/session`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SessionUsageInfo {
+    Report(Box<UsageReport>),
+    Error(String),
+}
+
+/// Structured `/session` report formatted in the active UI language.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionInfoReport {
+    pub session_id: String,
+    pub file: SessionFileStatus,
+    pub listing: SessionListingInfo,
+    pub server: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub serving_model: Option<String>,
+    pub effort: Option<String>,
+    pub auth_method: Option<String>,
+    pub messages: SessionMessagesInfo,
+    pub usage: SessionUsageInfo,
 }
 
 /// `/session`: who the session is, what runs it, and what it has cost.
@@ -117,115 +131,87 @@ fn push_grouped(out: &mut String, mut value: u64) {
 /// `local` says the harness is this machine's own daemon; only then does the
 /// report name the session's file, read from this user's `$HORON_HOME`.
 pub(super) fn session_info(client: &HoronAgentClient, session_id: &str, local: bool) -> Result<Incoming, Error> {
-    use std::fmt::Write as _;
-    fn known(value: Option<&str>) -> &str {
-        value.filter(|value| !value.is_empty()).unwrap_or("unknown")
-    }
     let info = client.get_runtime_info(session_id)?;
-    let mut out = String::with_capacity(256);
-    _ = writeln!(out, "ID: {session_id}");
-    out.push_str(&file_line(
+    let file = file_status(
         local.then(horon_agent_sdk::user_horon_agent_home).as_deref(),
         session_id,
-    ));
-    match client.list_sessions() {
+    );
+    let listing = match client.list_sessions() {
         Ok(sessions) => match sessions.iter().find(|session| session.session_id == session_id) {
-            Some(session) => {
-                _ = write!(
-                    out,
-                    "Title: {}\nFolder: {}\nStatus: {}\n",
-                    known(session.title.as_deref()),
-                    known(session.working_dir.as_deref()),
-                    session.status
-                );
-            }
-            None => out.push_str("Title: not in the session list\n"),
+            Some(session) => SessionListingInfo::Found {
+                title: session.title.clone(),
+                working_dir: session.working_dir.clone(),
+                status: session.status.clone(),
+            },
+            None => SessionListingInfo::NotListed,
         },
-        Err(error) => _ = writeln!(out, "Title: could not list the sessions ({error})"),
-    }
-    _ = write!(
-        out,
-        "Server: {}\n\nProvider\nName: {}\nModel: {}\n",
-        info.server,
-        known(info.provider.as_deref()),
-        known(info.model.as_deref())
-    );
-    if let Some(serving) = info
-        .serving_model
-        .as_deref()
-        .filter(|serving| Some(*serving) != info.model.as_deref())
-    {
-        _ = writeln!(out, "Served by: {serving}");
-    }
-    let resolved_effort = effort(info.reasoning_effort);
-    _ = write!(
-        out,
-        "Effort: {}\nCredential: {}\n",
-        known(resolved_effort.as_deref()),
-        known(info.auth_method.as_deref())
-    );
-    match client.get_history(session_id) {
+        Err(error) => SessionListingInfo::Error(error.to_string()),
+    };
+    let messages = match client.get_history(session_id) {
         Ok(history) => {
-            let mut user_count = 0u64;
-            let mut assistant_count = 0u64;
-            let mut tool_count = 0u64;
+            let mut user = 0u64;
+            let mut assistant = 0u64;
+            let mut tool_calls = 0u64;
             for message in &history {
                 match message.role.as_str() {
-                    "user" => user_count += 1,
-                    "assistant" => assistant_count += 1,
+                    "user" => user += 1,
+                    "assistant" => assistant += 1,
                     _ => {}
                 }
                 if message.tool.is_some() {
-                    tool_count += 1;
+                    tool_calls += 1;
                 }
             }
-            let total_count = u64::try_from(history.len()).unwrap_or(u64::MAX);
-            out.push_str("\nMessages\nUser: ");
-            push_grouped(&mut out, user_count);
-            out.push_str("\nAssistant: ");
-            push_grouped(&mut out, assistant_count);
-            out.push_str("\nTool calls: ");
-            push_grouped(&mut out, tool_count);
-            out.push_str("\nTotal: ");
-            push_grouped(&mut out, total_count);
-            out.push('\n');
+            let total = u64::try_from(history.len()).unwrap_or(u64::MAX);
+            SessionMessagesInfo::Counts(SessionMessageCounts {
+                user,
+                assistant,
+                tool_calls,
+                total,
+            })
         }
-        Err(error) => _ = writeln!(out, "\nMessages\ncould not read the history ({error})"),
-    }
-    match client.usage_report(Some(session_id)) {
-        Ok(report) => {
-            out.push_str("\nTokens\n");
-            push_usage_lines(&mut out, &report);
-        }
-        Err(error) => _ = write!(out, "\nTokens\ncould not read the usage ({error})"),
-    }
-    Ok(Incoming::SessionInfo(out))
+        Err(error) => SessionMessagesInfo::Error(error.to_string()),
+    };
+    let usage = match client.usage_report(Some(session_id)) {
+        Ok(report) => SessionUsageInfo::Report(Box::new(report)),
+        Err(error) => SessionUsageInfo::Error(error.to_string()),
+    };
+    Ok(Incoming::SessionInfo(Box::new(SessionInfoReport {
+        session_id: session_id.to_owned(),
+        file,
+        listing,
+        server: info.server,
+        provider: info.provider,
+        model: info.model,
+        serving_model: info.serving_model,
+        effort: effort(info.reasoning_effort),
+        auth_method: info.auth_method,
+        messages,
+        usage,
+    })))
 }
 
-/// The `File:` line of `/session`, ending in a newline.
+/// On-disk location state of `/session`, resolved from `$HORON_HOME`.
 ///
 /// A session is stored under `<home>/sessions/<id>/events.jsonl`; one written
 /// by an older build is the single file `<home>/sessions/<id>.json`. A fresh
 /// session is stored only once it holds a message, so a session with neither
 /// names the canonical path it will have. `home` is `None` for a harness on
 /// another machine, whose paths this client cannot read.
-pub(super) fn file_line(home: Option<&std::path::Path>, session_id: &str) -> String {
+pub(super) fn file_status(home: Option<&std::path::Path>, session_id: &str) -> SessionFileStatus {
     let Some(home) = home else {
-        return "File: kept by the remote harness\n".to_string();
+        return SessionFileStatus::Remote;
     };
     let sessions = home.join("sessions");
     let canonical = sessions.join(session_id).join("events.jsonl");
     if canonical.is_file() {
-        return format!("File: {}\n", canonical.display());
+        return SessionFileStatus::OnDisk(canonical.display().to_string());
     }
     let single_file = sessions.join(format!("{session_id}.json"));
     if single_file.is_file() {
-        return format!("File: {}\n", single_file.display());
+        return SessionFileStatus::OnDisk(single_file.display().to_string());
     }
-    format!(
-        "File: {} (not on disk yet; written after the first message)\n",
-        canonical.display()
-    )
+    SessionFileStatus::NotYetWritten(canonical.display().to_string())
 }
 
 /// The effort a report names, trimmed, with a blank one read as unknown.

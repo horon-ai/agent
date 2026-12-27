@@ -1,0 +1,284 @@
+//! Shared `[tools] restricted_paths` matching and regular-file guards for
+//! prompt, rule, skill, context-import, and tool-approval paths.
+//!
+//! Keeping pattern compilation and realpath resolution in `horon-agent-base`
+//! lets both the prompt/context loaders (`AGENTS.md`, `@import`, native and
+//! foreign rules, skills) and `horon-agent-app-core`'s approval/tool gates
+//! enforce the exact same restriction set from one implementation.
+
+use crate::config::config;
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, RwLock};
+
+static WARNED_RESTRICTED_PATTERN: AtomicBool = AtomicBool::new(false);
+
+type CompiledRestricted = Result<Arc<[glob::Pattern]>, usize>;
+
+struct RestrictedPatternCache {
+    key: Vec<String>,
+    compiled: CompiledRestricted,
+}
+
+static RESTRICTED_PATTERN_CACHE: LazyLock<RwLock<Option<RestrictedPatternCache>>> = LazyLock::new(|| RwLock::new(None));
+
+/// Outcome of checking whether a filesystem path is safe to read as a
+/// workspace/user context, rule, or skill file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextFileCheck {
+    /// Regular file that does not match `[tools] restricted_paths`.
+    Allowed,
+    /// Path does not exist or cannot be stat'd.
+    Missing,
+    /// Path resolves to a directory, named pipe (FIFO), socket, or device node.
+    NotRegularFile,
+    /// Path (raw, relative, or realpath) matches a `[tools] restricted_paths` pattern.
+    Restricted(String),
+}
+
+/// Check whether `path` is a regular file outside `[tools] restricted_paths`.
+///
+/// Costs a single `stat` syscall in the default configuration where
+/// `restricted_paths` is empty, matching `Path::exists()` / `Path::is_file()`
+/// with zero heap allocation while preventing hangs on FIFOs/devices and
+/// silent secret injection through symlinks or `@import` directives.
+pub fn check_context_file(path: &Path, working_dir: Option<&Path>) -> ContextFileCheck {
+    match std::fs::metadata(path) {
+        Ok(meta) if !meta.is_file() => return ContextFileCheck::NotRegularFile,
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ContextFileCheck::Missing,
+        Err(error) => {
+            crate::logging::debug(&format!("restricted_paths: cannot stat {}: {error}", path.display()));
+            return ContextFileCheck::Missing;
+        }
+    }
+    match restricted_path_match(path, working_dir) {
+        Some(pattern) => ContextFileCheck::Restricted(pattern),
+        None => ContextFileCheck::Allowed,
+    }
+}
+
+/// Resolve `path` to its real filesystem target, following symlinks even when
+/// the final target or suffix does not exist yet (dangling symlink or new file).
+pub fn resolve_target_realpath(path: &Path) -> std::io::Result<PathBuf> {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return Ok(real);
+    }
+
+    let mut queue: VecDeque<OsString> = VecDeque::new();
+    let mut resolved = if path.is_absolute() {
+        PathBuf::new()
+    } else {
+        std::env::current_dir()?
+    };
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => resolved.push(prefix.as_os_str()),
+            Component::RootDir => resolved.push(Component::RootDir.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => queue.push_back(OsString::from("..")),
+            Component::Normal(part) => queue.push_back(part.to_os_string()),
+        }
+    }
+    let mut symlinks = 0usize;
+    while let Some(part) = queue.pop_front() {
+        if part == "." || part.is_empty() {
+            continue;
+        }
+        if part == ".." {
+            resolved.pop();
+            continue;
+        }
+        resolved.push(&part);
+        match std::fs::symlink_metadata(&resolved) {
+            Ok(meta) if horon_agent_platform::fs::is_path_link(&meta) => {
+                symlinks += 1;
+                if symlinks > 40 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "too many levels of symbolic links",
+                    ));
+                }
+                let target = std::fs::read_link(&resolved)?;
+                if target.is_absolute() {
+                    resolved = PathBuf::new();
+                } else {
+                    resolved.pop();
+                }
+                let mut next = VecDeque::new();
+                for c in target.components() {
+                    match c {
+                        Component::Prefix(p) => resolved.push(p.as_os_str()),
+                        Component::RootDir => resolved.push(Component::RootDir.as_os_str()),
+                        Component::CurDir => {}
+                        Component::ParentDir => next.push_back(OsString::from("..")),
+                        Component::Normal(seg) => next.push_back(seg.to_os_string()),
+                    }
+                }
+                while let Some(seg) = queue.pop_front() {
+                    next.push_back(seg);
+                }
+                queue = next;
+            }
+            Ok(_) => {}
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    let mut existing = resolved.as_path();
+    let mut suffix: Vec<OsString> = Vec::new();
+    loop {
+        match std::fs::canonicalize(existing) {
+            Ok(mut canon) => {
+                for part in suffix.into_iter().rev() {
+                    canon.push(part);
+                }
+                return Ok(canon);
+            }
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                let Some(parent) = existing.parent() else {
+                    return Ok(resolved);
+                };
+                if let Some(name) = existing.file_name() {
+                    suffix.push(name.to_os_string());
+                }
+                existing = parent;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// Whether one filesystem `path` (raw, workspace-relative, or realpath) matches
+/// `[tools] restricted_paths`.
+///
+/// Zero-allocation fast path when `[tools] restricted_paths` is empty.
+pub fn restricted_path_match(path: &Path, working_dir: Option<&Path>) -> Option<String> {
+    let configured = &config().tools.restricted_paths;
+    if configured.is_empty() {
+        return None;
+    }
+    let mut candidates = vec![path.to_string_lossy().into_owned()];
+    if let Some(base) = working_dir
+        && let Ok(rel) = path.strip_prefix(base)
+    {
+        candidates.push(rel.to_string_lossy().into_owned());
+    }
+    if let Some(target) = canonical_target(path) {
+        candidates.push(target.to_string_lossy().into_owned());
+        if let Some(base) = working_dir.and_then(canonical_target)
+            && let Ok(rel) = target.strip_prefix(&base)
+        {
+            candidates.push(rel.to_string_lossy().into_owned());
+        }
+    }
+    restricted_candidates_match(configured, &candidates)
+}
+
+/// Match `candidates` against `configured` restricted path patterns, returning
+/// the first pattern that matches (or the first unparseable pattern, failing
+/// closed so a typo never disables restrictions).
+pub fn restricted_candidates_match(configured: &[String], candidates: &[String]) -> Option<String> {
+    if configured.is_empty() || candidates.is_empty() {
+        return None;
+    }
+    let patterns = match compile_restricted(configured) {
+        Ok(patterns) => patterns,
+        Err(index) => return Some(configured[index].clone()),
+    };
+    patterns
+        .iter()
+        .enumerate()
+        .find_map(|(index, pattern)| matches_any(pattern, candidates).then(|| configured[index].clone()))
+}
+
+fn canonical_target(path: &Path) -> Option<PathBuf> {
+    match resolve_target_realpath(path) {
+        Ok(target) => Some(target),
+        Err(error) => {
+            crate::logging::debug(&format!(
+                "restricted_paths: could not resolve {}: {error}",
+                path.display()
+            ));
+            None
+        }
+    }
+}
+
+/// Whether `pattern` matches one of `candidates`.
+///
+/// A pattern with no path separator also matches a candidate's file name, so
+/// `secrets.env` covers `/srv/app/secrets.env` the way a reader of the config
+/// would expect.
+fn matches_any(pattern: &glob::Pattern, candidates: &[String]) -> bool {
+    let names_only = !has_separator(pattern.as_str());
+    candidates.iter().any(|candidate| {
+        if pattern.matches(candidate) || pattern.matches_path(Path::new(candidate)) {
+            return true;
+        }
+        names_only
+            && Path::new(candidate)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| pattern.matches(name))
+    })
+}
+
+fn has_separator(pattern: &str) -> bool {
+    pattern.contains('/') || pattern.contains(std::path::MAIN_SEPARATOR)
+}
+
+/// Compile the configured patterns, reporting the first that cannot be parsed.
+///
+/// Cached by the configured slice so unchanged `[tools] restricted_paths` are
+/// not recompiled on every check.
+fn compile_restricted(configured: &[String]) -> CompiledRestricted {
+    if let Some(cached) = RESTRICTED_PATTERN_CACHE
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        && cached.key.as_slice() == configured
+    {
+        return cached.compiled.clone();
+    }
+    let mut patterns = Vec::with_capacity(configured.len());
+    let mut compiled = Ok(Arc::<[glob::Pattern]>::from([]));
+    let mut failed = false;
+    for (index, pattern) in configured.iter().enumerate() {
+        match glob::Pattern::new(pattern) {
+            Ok(pattern) => patterns.push(pattern),
+            Err(error) => {
+                if !WARNED_RESTRICTED_PATTERN.swap(true, Ordering::Relaxed) {
+                    crate::logging::warn(&format!(
+                        "[approval-grants] restricted path pattern {pattern:?} is invalid ({error}); \
+                         every path will ask"
+                    ));
+                }
+                compiled = Err(index);
+                failed = true;
+                break;
+            }
+        }
+    }
+    if !failed {
+        compiled = Ok(Arc::from(patterns));
+    }
+    *RESTRICTED_PATTERN_CACHE
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(RestrictedPatternCache {
+        key: configured.to_vec(),
+        compiled: compiled.clone(),
+    });
+    compiled
+}

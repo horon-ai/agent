@@ -135,8 +135,8 @@ and a session a running daemon has open is refused. An id with nothing stored pr
 | `horon compact-text <FILE>` | Summarize text from a file or stdin (`-`) without modifying it. |
 | `horon cloud move\|return\|where\|attach\|doctor` | Move a live session to a cloud host, check compatibility (`doctor`), bring its work back, and manage transferred sessions. Hidden commands (`receive`, `activate`, `export`) are the remote ends of those moves and are not shown by `--help`. |
 | `horon pair [--list] [--revoke <name>]` | Pairing codes for the iOS and web clients. |
-| `horon permissions` | Review and answer pending ambient permission requests. |
-| `horon ambient status\|log\|trigger\|stop` | Show ambient mode, read its activity log, trigger one cycle by hand, or stop it. |
+| `horon permissions` | List the permission requests that wait for an answer, with how to answer them. |
+| `horon ambient status\|log\|trigger\|stop` | Show ambient mode, read its activity log, trigger one cycle by hand, or stop it. `status` and `log` read the saved state when no debug socket is up; `trigger` and `stop` need a server with `[display] debug_socket = true`. |
 | `horon debug <command> [arg]` | Talk to a running daemon over the debug socket, which `[display] debug_socket = true` opens. |
 
 ## Editors (ACP)

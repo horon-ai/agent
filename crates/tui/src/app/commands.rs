@@ -570,10 +570,13 @@ impl App {
         }
         self.input.insert_text(cleaned);
         let words = cleaned.split_whitespace().count();
-        let plural = if words == 1 { "" } else { "s" };
-        self.transcript.push_notice(format!(
-            "voice: {words} word{plural} inserted into the draft (not sent); enter sends it"
-        ));
+        let key = if words == 1 {
+            crate::i18n::SessionKey::VoiceWordsInsertedOne
+        } else {
+            crate::i18n::SessionKey::VoiceWordsInsertedMany
+        };
+        self.transcript
+            .push_notice(crate::i18n::session(self.language, key).replace("{words}", &words.to_string()));
     }
 
     /// Whether an insertion needs a space so it does not join the word before
@@ -605,8 +608,12 @@ impl App {
                 };
                 Some(format!("voice: recording; {finish}, esc cancels (2 minute limit)"))
             }
-            Phase::Transcribing => Some("voice: recognizing on this device; /voice cancel discards it".to_string()),
-            Phase::Speaking => Some("voice: speaking; /voice stop or esc stops it".to_string()),
+            Phase::Transcribing => {
+                Some(crate::i18n::session(self.language, crate::i18n::SessionKey::VoiceHintRecognizing).to_string())
+            }
+            Phase::Speaking => {
+                Some(crate::i18n::session(self.language, crate::i18n::SessionKey::VoiceHintSpeaking).to_string())
+            }
         }
     }
 
@@ -753,11 +760,17 @@ impl App {
     pub(crate) fn live_voice_hint(&self) -> Option<String> {
         match self.voice.live.phase() {
             LivePhase::Idle => None,
-            LivePhase::Connecting => Some("live voice: connecting; /live stop keeps text mode".to_string()),
-            LivePhase::Reconnecting => Some("live voice: reconnecting; /live stop keeps text mode".to_string()),
-            LivePhase::Ready => Some("live voice: ready; /live talk starts capture, /live leave exits".to_string()),
+            LivePhase::Connecting => {
+                Some(crate::i18n::session(self.language, crate::i18n::SessionKey::LiveHintConnecting).to_string())
+            }
+            LivePhase::Reconnecting => {
+                Some(crate::i18n::session(self.language, crate::i18n::SessionKey::LiveHintReconnecting).to_string())
+            }
+            LivePhase::Ready => {
+                Some(crate::i18n::session(self.language, crate::i18n::SessionKey::LiveHintReady).to_string())
+            }
             LivePhase::Capturing => {
-                Some("live voice: capturing; /live end sends, esc cancels, /live leave exits".to_string())
+                Some(crate::i18n::session(self.language, crate::i18n::SessionKey::LiveHintCapturing).to_string())
             }
         }
     }

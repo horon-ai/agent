@@ -41,6 +41,19 @@ impl Rule {
     /// When the file's [`FileStamp`] matches the cached copy, returns an
     /// `Arc::clone` with zero file reads.
     pub fn body(&self) -> anyhow::Result<Arc<str>> {
+        match crate::restricted_paths::check_context_file(&self.path, None) {
+            crate::restricted_paths::ContextFileCheck::Allowed | crate::restricted_paths::ContextFileCheck::Missing => {
+            }
+            crate::restricted_paths::ContextFileCheck::NotRegularFile => {
+                anyhow::bail!("rule {} is not a regular file", self.path.display());
+            }
+            crate::restricted_paths::ContextFileCheck::Restricted(pattern) => {
+                anyhow::bail!(
+                    "rule {} matches [tools] restricted_paths '{pattern}'",
+                    self.path.display()
+                );
+            }
+        }
         let stamp = FileStamp::capture(&self.path)?;
         {
             let guard = self.body.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -112,9 +125,17 @@ pub(crate) struct ParsedRule {
 
 fn parse_candidate(
     path: &Path,
+    working_dir: Option<&Path>,
     source_id: &'static str,
     kind: sources::EntryKind,
 ) -> std::io::Result<Option<ParsedRule>> {
+    if let Some(pattern) = crate::restricted_paths::restricted_path_match(path, working_dir) {
+        crate::logging::warn(&format!(
+            "Rules: skipping {} matching [tools] restricted_paths '{pattern}'",
+            path.display()
+        ));
+        return Ok(None);
+    }
     let meta = frontmatter::read_meta(path)?;
     let (name, always_apply) = match kind {
         sources::EntryKind::Sticky(sticky_name) => (sticky_name.to_string(), true),

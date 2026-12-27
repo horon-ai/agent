@@ -43,6 +43,26 @@ pub(crate) struct PendingAttach {
     pub(crate) create_dir: Option<String>,
 }
 
+/// Why `create_session` cannot work in the directory it names.
+///
+/// The daemon would accept the path and every tool of the session would then
+/// fail one by one, or resolve a relative path against the daemon's own
+/// directory. A path this process may not look at is left to the daemon.
+pub(crate) fn refused_working_dir(request: &Value) -> Option<String> {
+    let dir = request["working_dir"].as_str()?;
+    let path = std::path::Path::new(dir);
+    if !path.is_absolute() {
+        return Some(format!("working_dir must be an absolute path, got `{dir}`"));
+    }
+    match std::fs::metadata(path) {
+        Ok(metadata) if !metadata.is_dir() => Some(format!("working_dir is not a directory: {dir}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(format!("working_dir does not exist: {dir}"))
+        }
+        _ => None,
+    }
+}
+
 /// Populate `working_dir` or `target_session_id` on a subscribe frame and return the directory for `create_session`.
 pub(crate) fn apply_session_subscribe_target(
     subscribe: &mut Value,
