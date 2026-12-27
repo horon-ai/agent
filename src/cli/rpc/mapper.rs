@@ -96,6 +96,8 @@ pub(super) struct Turn {
     turn_open: bool,
     /// A cancel stopped this turn.
     interrupted: bool,
+    /// An error stopped this turn.
+    failed: bool,
     /// The host already has the reason this turn stopped early.
     stop_reported: bool,
     messages: Vec<Value>,
@@ -118,6 +120,7 @@ impl Turn {
             agent_started: false,
             turn_open: false,
             interrupted: false,
+            failed: false,
             stop_reported: false,
             messages: Vec::new(),
         }
@@ -297,6 +300,7 @@ impl Turn {
         if self.interrupted || std::mem::replace(&mut self.stop_reported, true) {
             return Vec::new();
         }
+        self.failed = level == "error";
         vec![frame::notice(level, message)]
     }
 
@@ -654,7 +658,12 @@ impl Turn {
             .any(|block| block.get("type").and_then(Value::as_str) == Some("toolCall"));
         let stop_reason = stop_reason
             .as_deref()
-            .unwrap_or(if has_tool_call { "toolUse" } else { "stop" });
+            .unwrap_or(match (self.interrupted, self.failed, has_tool_call) {
+                (true, _, _) => "aborted",
+                (_, true, _) => "error",
+                (_, _, true) => "toolUse",
+                _ => "stop",
+            });
         let message = frame::assistant_message(AssistantParts {
             content: &blocks,
             provider: &self.provider,

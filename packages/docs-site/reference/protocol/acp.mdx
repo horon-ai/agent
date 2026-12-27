@@ -95,7 +95,7 @@ Error codes follow these rules.
 
 | Method | Behaviour |
 |---|---|
-| `session/new` | `cwd` is required and must be an absolute path, otherwise `-32602`. Accepts `additionalDirectories` and `mcpServers` |
+| `session/new` | `cwd` is required and must be the absolute path of an existing directory, otherwise `-32602`. Accepts `additionalDirectories` and `mcpServers` |
 | `session/load` | Opens a stored session. Replays the history as `session/update` before responding |
 | `session/resume` | Opens the session without replaying history |
 | `session/close` | Cancels the running prompt and releases the session connection. That prompt ends as `cancelled` |

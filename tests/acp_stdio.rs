@@ -400,6 +400,11 @@ fn is4_lifecycle() {
     assert_eq!(missing["code"], -32602, "{missing}");
     let relative = conn.err("session/new", json!({"cwd": "work", "mcpServers": []}));
     assert_eq!(relative["code"], -32602, "{relative}");
+    let absent = conn.err(
+        "session/new",
+        json!({"cwd": cwd_str(&work.join("absent")), "mcpServers": []}),
+    );
+    assert_eq!(absent["code"], -32602, "{absent}");
     let relative_dir = conn.err(
         "session/new",
         json!({"cwd": cwd_str(&work), "mcpServers": [], "additionalDirectories": ["extra-dir"]}),

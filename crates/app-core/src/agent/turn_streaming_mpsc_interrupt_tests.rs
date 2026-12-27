@@ -660,3 +660,55 @@ async fn a_lone_ordered_bash_is_still_detachable() {
         results[0].1
     );
 }
+
+/// A call that was announced and then skipped still owes the client its end, or
+/// the client shows it running for the rest of the session.
+#[tokio::test]
+async fn a_call_skipped_between_groups_reports_its_end() {
+    let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+    let (gate, mut started, _finished) = Gate::new();
+    let registry = registry_with(vec![RoundTool {
+        name: "edit",
+        class: ConcurrencyClass::Ordered,
+        gate: Arc::clone(&gate),
+    }])
+    .await;
+    let (provider, tx) = provider_pair();
+    let mut agent = Agent::new(provider, registry);
+    let queue = agent.soft_interrupt_queue();
+    agent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "edit two files".into(),
+            cache_control: None,
+        }],
+    );
+    for event in tool_use_events("call-a", "edit", "{\"key\":\"a\"}")
+        .into_iter()
+        .chain(tool_use_events("call-b", "edit", "{\"key\":\"b\"}"))
+        .chain([round_end()])
+    {
+        tx.send(Ok(event)).await.unwrap();
+    }
+    drop(tx);
+
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move { agent.run_turn_streaming_mpsc(out).await.map(|_| agent) });
+    assert_eq!(recv_or_panic(&mut started, "first edit start").await, "a");
+    queue_urgent(&queue, "stop, do this instead");
+    // `a` may have been cancelled by the interrupt already.
+    gate.release("a");
+    let _agent = tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("the interrupt must end the round")
+        .unwrap()
+        .unwrap();
+
+    let events = drain_events(&mut rx);
+    assert_eq!(tool_done_ids(&events), vec!["call-a", "call-b"]);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ServerEvent::ToolDone { id, error: Some(error), verdict: Some(crate::tool::ToolVerdict::Interrupted), .. }
+            if id == "call-b" && error == USER_INTERRUPT_SKIP
+    )));
+}

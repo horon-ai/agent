@@ -11,7 +11,7 @@
 | `negotiate_protocol` | Answers `{protocolVersion: 1}`; passing `capabilities: ["a2ui_v1"]` (and optional `a2ui`) opts into A2UI v1.0 surfaces and `a2ui_update` stream frames |
 | `a2ui_event` | Send a renderer `action`, `callAgentFunction`, or `error` envelope (plus optional `dataModel`) when `a2ui_v1` is negotiated |
 | `prompt` | Start a turn |
-| `steer` / `follow_up` | Add a message to the running turn (soft interrupt) |
+| `steer` / `follow_up` | Add a message to the running turn once its tool calls have finished; neither skips a call |
 | `abort` / `abort_and_prompt` | Cancel, or cancel then send a replacement prompt |
 | `get_state`, `get_session_stats`, `get_messages` | Read the session |
 | `get_available_models`, `set_model`, `set_thinking_level` | Model and effort |

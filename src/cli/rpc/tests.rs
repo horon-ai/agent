@@ -328,6 +328,7 @@ async fn cancelled_and_failed_prompts_say_so() {
     let message_id = daemon.recv_type("message").await["id"].clone();
     host.send(json!({"id": "a1", "type": "abort"})).await;
     daemon.recv_type("cancel").await;
+    daemon.send(json!({"type": "text_delta", "text": "half"})).await;
     daemon
         .send(json!({"type": "turn_stopped", "reason": "interrupted", "message": "cancelled"}))
         .await;
@@ -336,11 +337,13 @@ async fn cancelled_and_failed_prompts_say_so() {
     daemon.send(json!({"type": "done", "id": message_id})).await;
     let frames = prompt_frames(&mut host, "p1").await;
     assert_eq!(of_type(&frames, "prompt_result")[0]["status"], "aborted");
+    assert_eq!(of_type(&frames, "turn_end")[0]["message"]["stopReason"], "aborted");
 
     host.send(json!({"id": "p2", "type": "prompt", "message": "again"}))
         .await;
     let message_id = daemon.recv_type("message").await["id"].clone();
     daemon.send(json!({"type": "ack", "id": message_id})).await;
+    daemon.send(json!({"type": "text_delta", "text": "half"})).await;
     daemon
         .send(json!({"type": "turn_stopped", "reason": "failure", "message": "HTTP 400"}))
         .await;
@@ -353,6 +356,7 @@ async fn cancelled_and_failed_prompts_say_so() {
         (&result["status"], &result["error"]),
         (&json!("error"), &json!("HTTP 400"))
     );
+    assert_eq!(of_type(&frames, "turn_end")[0]["message"]["stopReason"], "error");
     assert_eq!(of_type(&frames, "notice").len(), 1, "{frames:?}");
     host.close().await;
 }

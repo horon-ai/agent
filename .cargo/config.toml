@@ -12,7 +12,7 @@
 # single-threaded. Setting it here covers every entry point and keeps the
 # incremental cache from flipping between threaded and unthreaded builds.
 #
-# The wrapper is a POSIX shell script. Native Windows builds disable it with
+# The wrapper is a bash script. Native Windows builds disable it with
 # CARGO_BUILD_RUSTC_WRAPPER="" (set in every CI workflow's env and in
 # scripts/install/install.ps1). Set HORON_AGENT_PARALLEL_FRONTEND=0 to keep the wrapper but
 # skip the extra threads. An explicit RUSTC_WRAPPER (for example sccache)

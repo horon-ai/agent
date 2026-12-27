@@ -95,7 +95,7 @@ Neovim과 VS Code의 ACP 플러그인도 같은 두 값(command, args)을 받는
 
 | 메서드 | 동작 |
 |---|---|
-| `session/new` | `cwd`는 필수이고 절대 경로여야 한다. 아니면 `-32602`. `additionalDirectories`와 `mcpServers`를 받는다 |
+| `session/new` | `cwd`는 필수이고 실제로 있는 디렉터리의 절대 경로여야 한다. 아니면 `-32602`. `additionalDirectories`와 `mcpServers`를 받는다 |
 | `session/load` | 저장된 세션을 연다. 기록을 응답 전에 `session/update`로 다시 보낸다 |
 | `session/resume` | 기록을 다시 보내지 않고 세션만 연다 |
 | `session/close` | 진행 중인 prompt를 취소하고 세션 연결을 놓는다. 그 prompt는 `cancelled`로 끝난다 |

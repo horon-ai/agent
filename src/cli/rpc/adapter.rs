@@ -754,9 +754,9 @@ impl Adapter {
                     id: self.daemon.next_id(),
                     content: text.to_string(),
                     images: command.images(),
-                    // A follow-up may skip the remaining tools at its injection
-                    // point; a steer waits for the next safe point.
-                    urgent: matches!(command.kind, Kind::FollowUp),
+                    // Neither may cost the turn a tool call it already planned:
+                    // both join once the round's tools have finished.
+                    urgent: false,
                     client_id: None,
                 };
                 self.send_in_turn(interrupt).await;

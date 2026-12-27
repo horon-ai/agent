@@ -120,7 +120,7 @@ impl Adapter {
             "isCompacting": false,
             "steeringMode": "all",
             "followUpMode": "all",
-            "interruptMode": "immediate",
+            "interruptMode": "wait",
             "sessionId": self.state.session_id,
             "sessionName": self.state.session_name,
             "autoCompactionEnabled": true,

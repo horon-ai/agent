@@ -38,7 +38,7 @@ horon-agent rpc -m <model> --provider-profile <name>   # 세션의 모델 고르
 
 모든 프롬프트에 두 규칙이 적용된다.
 
-- 턴이 완료됐든 중단됐든 실패했든 `prompt_result` 하나와 `session_settled` 하나가 정확히 프롬프트를 끝낸다. `prompt_result`에는 `agentInvoked`, `sessionSettled`와 함께 `status`(`completed`, `aborted`, `error`)가 실리고, 실패한 프롬프트에는 이유가 `error`로 더해진다. 일찍 멈춘 턴은 `notice`로도 이유를 알린다.
+- 턴이 완료됐든 중단됐든 실패했든 `prompt_result` 하나와 `session_settled` 하나가 정확히 프롬프트를 끝낸다. `prompt_result`에는 `agentInvoked`, `sessionSettled`와 함께 `status`(`completed`, `aborted`, `error`)가 실리고, 실패한 프롬프트에는 이유가 `error`로 더해진다. 일찍 멈춘 턴은 `notice`로도 이유를 알리고, 그때 끊긴 답변의 `stopReason`은 `aborted`나 `error`다.
 - 도구 실행은 어시스턴트 `message_end` *뒤에* 도착한다. 데몬은 응답이 닫히기 전에 도구 호출 인자를 스트리밍하지만, 호스트의 스텝 경계는 실행과 그 결과 메시지를 메시지 뒤에 둔다. 그래서 어댑터가 메시지가 끝날 때까지 그것을 붙잡아 둔다. 그 뒤 호출마다 `tool_execution_start` 하나, 도는 동안의 `tool_execution_update`, 출력을 실은 `tool_execution_end` 하나가 오고, 마지막 결과 다음에 `turn_end`가 온다. 턴이 끝나면서 잘린 호출은 오류 결과로 알린다.
 
 프롬프트가 도는 동안에도 어댑터는 표준 입력을 계속 읽으므로 `steer`, `follow_up`, `abort_and_prompt`, `abort`, `get_state`, `negotiate_protocol`, 그리고 `a2ui_v1` 협상 시 `a2ui_event`가 턴 중간에 동작한다. 나머지 명령은 대기열에 넣지 않고 `code: "busy"`로 거절한다. 대기시킨 `message`가 진행 중인 턴과 뒤섞이기 때문이다.
@@ -55,7 +55,7 @@ horon-agent rpc -m <model> --provider-profile <name>   # 세션의 모델 고르
 | `a2ui_event` | `src/cli/rpc/adapter.rs:591`(유휴), `src/cli/rpc/adapter.rs:775`(턴 중)에서 검증된 렌더러 이벤트를 세션으로 전달 | omp에 없음(선택형 Horon `a2ui_v1` 확장) | 있음 — `a2ui_v1` 협상 필요 |
 | `prompt` | `src/cli/rpc/adapter.rs:313`, turn driven at `src/cli/rpc/adapter.rs:646` | Commands table, `prompt` | 있음 |
 | `steer` | `src/cli/rpc/adapter.rs:747` sends a soft interrupt with `urgent: false` | "Sending work while a turn is active" | 있음 |
-| `follow_up` | Same arm, `urgent: true` | Same section | 부분 — 스티어링·팔로업 모드가 `all`로 고정이고 `set_steering_mode`, `set_follow_up_mode`가 없음 |
+| `follow_up` | Same arm. Like a steer it waits for the running round and skips no tool call | Same section | 부분 — 스티어링·팔로업 모드가 `all`로 고정이고 `set_steering_mode`, `set_follow_up_mode`가 없음 |
 | `abort` | `src/cli/rpc/adapter.rs:330` while idle, `src/cli/rpc/adapter.rs:723` mid-turn | "Cancel safely" | 있음 — 턴은 이 응답이 아니라 데몬의 인터럽트로 끝남 |
 | `abort_and_prompt` | `src/cli/rpc/adapter.rs:731` | "Cancel safely" | 있음 — 활성 턴을 취소하고 종료 정산까지 기다린 뒤 대체 프롬프트를 보냄 |
 | `get_state` | `src/cli/rpc/state.rs:115` | Commands table, `get_state` | 있음 — `todoPhases`에는 모델이 쓴 할 일도 들어가고, `contextUsage`는 이 프로세스의 마지막 모델 호출을 기준으로 하며 첫 호출 전에는 0 |
@@ -78,7 +78,7 @@ horon-agent rpc -m <model> --provider-profile <name>   # 세션의 모델 고르
 | `set_host_tools`, `set_host_uri_schemes` | Absent | "Host tools and host URIs" | 없음 — 도구는 데몬 쪽에서 결정됨 |
 | `set_subagent_subscription`, `get_subagents`, `get_subagent_messages` | Absent | "Subagent frames" | 없음 |
 | `cycle_model`, `cycle_thinking_level` | Absent | Commands table, model rows | 없음 |
-| `set_steering_mode`, `set_follow_up_mode`, `set_interrupt_mode` | Absent | "Sending work while a turn is active" | 없음 — `all`, `all`, `immediate`로 고정 |
+| `set_steering_mode`, `set_follow_up_mode`, `set_interrupt_mode` | Absent | "Sending work while a turn is active" | 없음 — `all`, `all`, `wait`로 고정 |
 | `set_auto_compaction`, `set_auto_retry`, `abort_retry` | Absent | "Errors and recovery" | 없음 |
 | `set_fast_mode` | Absent | Commands table | 없음 |
 | `get_login_providers`, `login` | Absent | Commands table, login rows | 없음 — 자격 증명은 세션 밖에서 설정 |

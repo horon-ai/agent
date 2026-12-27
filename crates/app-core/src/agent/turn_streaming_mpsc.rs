@@ -2167,12 +2167,22 @@ impl Agent {
     /// Emit the terminal event and the stored result of a call the loop guard,
     /// a stream rule or the tool policy kept from running, at its own index.
     fn write_loop_guard_result(&mut self, tc: &ToolCall, message: &str, event_tx: &mpsc::UnboundedSender<ServerEvent>) {
+        self.write_unrun_result(tc, message, crate::tool::ToolVerdict::Rejected, event_tx);
+    }
+
+    fn write_unrun_result(
+        &mut self,
+        tc: &ToolCall,
+        message: &str,
+        verdict: crate::tool::ToolVerdict,
+        event_tx: &mpsc::UnboundedSender<ServerEvent>,
+    ) {
         let _ = event_tx.send(ServerEvent::ToolDone {
             id: tc.id.clone(),
             name: tc.name.clone(),
             output: message.to_string(),
             error: Some(message.to_string()),
-            verdict: Some(crate::tool::ToolVerdict::Rejected),
+            verdict: Some(verdict),
         });
         self.add_message(
             Role::User,
@@ -2180,7 +2190,7 @@ impl Agent {
                 tool_use_id: tc.id.clone(),
                 content: message.to_string(),
                 is_error: Some(true),
-                verdict: Some(crate::tool::ToolVerdict::Rejected),
+                verdict: Some(verdict),
             }],
         );
     }
@@ -2202,17 +2212,9 @@ impl Agent {
         event_tx: &mpsc::UnboundedSender<ServerEvent>,
         in_flight: Option<&mut InFlightGuard>,
     ) {
-        // Add tool_results for all remaining skipped tools to maintain valid history
-        for skipped_tc in &tool_calls[first_unwritten..] {
-            self.add_message(
-                Role::User,
-                vec![ContentBlock::ToolResult {
-                    tool_use_id: skipped_tc.id.clone(),
-                    content: USER_INTERRUPT_SKIP.to_string(),
-                    is_error: Some(true),
-                    verdict: Some(crate::tool::ToolVerdict::Interrupted),
-                }],
-            );
+        // Every remaining call keeps its result, and the client that saw it start sees it end.
+        for tc in &tool_calls[first_unwritten..] {
+            self.write_unrun_result(tc, USER_INTERRUPT_SKIP, crate::tool::ToolVerdict::Interrupted, event_tx);
         }
         let injected = self.inject_soft_interrupts(in_flight).await;
         if !injected.is_empty() {

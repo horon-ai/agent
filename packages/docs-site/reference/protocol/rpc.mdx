@@ -38,7 +38,7 @@ A text turn begins with `agent_start`, the user's `message_start` and `message_e
 
 Two rules hold for every prompt:
 
-- Exactly one `prompt_result` and exactly one `session_settled` end a prompt, whether the turn completed, was aborted, or failed. `prompt_result` carries `status` (`completed`, `aborted`, or `error`) beside `agentInvoked` and `sessionSettled`, and a failed prompt adds the reason as `error`. A turn that stops early also says why in a `notice`.
+- Exactly one `prompt_result` and exactly one `session_settled` end a prompt, whether the turn completed, was aborted, or failed. `prompt_result` carries `status` (`completed`, `aborted`, or `error`) beside `agentInvoked` and `sessionSettled`, and a failed prompt adds the reason as `error`. A turn that stops early also says why in a `notice`, and an answer it cut off carries `stopReason` `aborted` or `error`.
 - Tool executions arrive *after* the assistant `message_end`. The daemon streams a tool call's arguments before the response closes, but the host's step boundary puts the executions and their result messages after the message, so the adapter holds them back until the message has ended. Each call then has one `tool_execution_start`, any `tool_execution_update` frames while it runs, and one `tool_execution_end` with its output, and `turn_end` follows the last of them. A call that the turn's end cut off is reported as an error result.
 
 While a prompt runs the adapter keeps reading stdin, so `steer`, `follow_up`, `abort_and_prompt`, `abort`, `get_state`, `negotiate_protocol`, and `a2ui_event` (when `a2ui_v1` was negotiated) work mid-turn. Every other command is refused with `code: "busy"` instead of queued, because a queued `message` would interleave with the running turn.
@@ -55,7 +55,7 @@ Stdin is read by a dedicated task. A read cancelled by `select!` loses the bytes
 | `a2ui_event` | `src/cli/rpc/adapter.rs:591` (idle), `src/cli/rpc/adapter.rs:775` (mid-turn) forwards a validated renderer event to the session | Not in omp (opt-in Horon `a2ui_v1` extension) | yes — requires `a2ui_v1` negotiation |
 | `prompt` | `src/cli/rpc/adapter.rs:313`, turn driven at `src/cli/rpc/adapter.rs:646` | Commands table, `prompt` | yes |
 | `steer` | `src/cli/rpc/adapter.rs:747` sends a soft interrupt with `urgent: false` | "Sending work while a turn is active" | yes |
-| `follow_up` | Same arm, `urgent: true` | Same section | partial — steering and follow-up modes are fixed at `all`; `set_steering_mode` and `set_follow_up_mode` do not exist |
+| `follow_up` | Same arm. Like a steer it waits for the running round and skips no tool call | Same section | partial — steering and follow-up modes are fixed at `all`; `set_steering_mode` and `set_follow_up_mode` do not exist |
 | `abort` | `src/cli/rpc/adapter.rs:330` while idle, `src/cli/rpc/adapter.rs:723` mid-turn | "Cancel safely" | yes — the turn ends on the daemon's interrupt, not on this response |
 | `abort_and_prompt` | `src/cli/rpc/adapter.rs:731` | "Cancel safely" | yes — cancels the active turn, awaits settlement, then sends the replacement prompt |
 | `get_state` | `src/cli/rpc/state.rs:115` | Commands table, `get_state` | yes — `todoPhases` includes the todos the model wrote; `contextUsage` counts from this process's last model call and is 0 before the first |
@@ -78,7 +78,7 @@ Stdin is read by a dedicated task. A read cancelled by `select!` loses the bytes
 | `set_host_tools`, `set_host_uri_schemes` | Absent | "Host tools and host URIs" | no — tools are resolved on the daemon side |
 | `set_subagent_subscription`, `get_subagents`, `get_subagent_messages` | Absent | "Subagent frames" | no |
 | `cycle_model`, `cycle_thinking_level` | Absent | Commands table, model rows | no |
-| `set_steering_mode`, `set_follow_up_mode`, `set_interrupt_mode` | Absent | "Sending work while a turn is active" | no — fixed at `all`, `all`, and `immediate` |
+| `set_steering_mode`, `set_follow_up_mode`, `set_interrupt_mode` | Absent | "Sending work while a turn is active" | no — fixed at `all`, `all`, and `wait` |
 | `set_auto_compaction`, `set_auto_retry`, `abort_retry` | Absent | "Errors and recovery" | no |
 | `set_fast_mode` | Absent | Commands table | no |
 | `get_login_providers`, `login` | Absent | Commands table, login rows | no — credentials are configured outside the session |

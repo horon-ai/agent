@@ -621,6 +621,11 @@ impl AcpRuntime {
     }
 
     async fn create_new_session(&self, setup: SessionSetup) -> std::result::Result<DaemonSession, RpcError> {
+        // The daemon would accept the path and every tool would then fail in it.
+        if matches!(setup.cwd.metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+            let message = format!("cwd does not exist: {}", setup.cwd.display());
+            return Err(RpcError::new(JSONRPC_INVALID_PARAMS, message));
+        }
         let subscribe = self.subscribe_for_session(1, &setup, None);
         let (mut session, mut created) = self
             .subscribe_new_session(&subscribe)

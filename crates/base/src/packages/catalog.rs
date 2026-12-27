@@ -379,7 +379,7 @@ impl PackageStore {
         if let Some(previous) = catalog.packages.get(&id) {
             ensure!(
                 request.replace,
-                "package {id} {}; pass replace to install over it",
+                "package {id} {}; pass `--replace` to install over it",
                 match previous.state {
                     PackageState::Installed => "is already installed",
                     PackageState::Disabled => "is already installed and disabled",
