@@ -54,9 +54,15 @@ impl App {
         if withdrawn == 0 {
             return;
         }
-        let plural = if withdrawn == 1 { "" } else { "s" };
-        self.transcript
-            .push_notice(format!("{reason}; {withdrawn} question{plural} withdrawn"));
+        let template = if withdrawn == 1 {
+            crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeQuestionWithdrawnOne)
+        } else {
+            crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeQuestionWithdrawnMany)
+        };
+        let notice = template
+            .replace("{reason}", reason)
+            .replace("{n}", &withdrawn.to_string());
+        self.transcript.push_notice(notice);
     }
 
     /// The lines the active prompt wants drawn, if any.
@@ -161,16 +167,26 @@ impl App {
         }
         // The rows the withdrawn approvals were drawn on changed height.
         self.scroll.reflow();
-        let plural = if shown == 1 { "" } else { "s" };
-        self.transcript
-            .push_notice(format!("{reason}; {shown} prompt{plural} withdrawn"));
+        let template = if shown == 1 {
+            crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticePromptWithdrawnOne)
+        } else {
+            crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticePromptWithdrawnMany)
+        };
+        let notice = template.replace("{reason}", reason).replace("{n}", &shown.to_string());
+        self.transcript.push_notice(notice);
     }
 
     /// The pending-decision wording for the `pending` segment.
     pub(crate) fn prompt_label(&self) -> Option<&'static str> {
         match &self.prompt {
-            Some(Prompt::Approval(_)) => Some("approval needed"),
-            Some(Prompt::Ask(_)) => Some("question waiting"),
+            Some(Prompt::Approval(_)) => Some(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::PendingApproval,
+            )),
+            Some(Prompt::Ask(_)) => Some(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::PendingQuestion,
+            )),
             None => None,
         }
     }

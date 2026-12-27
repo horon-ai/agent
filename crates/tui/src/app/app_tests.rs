@@ -200,3 +200,57 @@ fn status_words_and_approval_notices_follow_active_ui_language() {
     .to_string();
     assert!(rendered.contains("취소됨"), "expected localized cancelled: {rendered}");
 }
+
+#[test]
+fn empty_todos_opens_without_false_read_only_warning_and_nonempty_without_revision_warns() {
+    let mut app = app();
+    app.session_id = Some("s-empty-todos".into());
+    app.open_todos();
+    let has_readonly = app.transcript.items().iter().any(|item| {
+        matches!(item, crate::transcript::Item::Notice(text) if text.contains("does not report a list revision"))
+    });
+    assert!(!has_readonly, "empty todo list must not falsely warn read-only");
+
+    app.set_todos(
+        "s-empty-todos",
+        vec![horon_agent_sdk::todo::TodoItem {
+            id: "t1".into(),
+            content: "check".into(),
+            status: "pending".into(),
+            priority: "high".into(),
+            ..Default::default()
+        }],
+        None,
+    );
+    app.open_todos();
+    let has_readonly_now = app.transcript.items().iter().any(|item| {
+        matches!(item, crate::transcript::Item::Notice(text) if text.contains("does not report a list revision"))
+    });
+    assert!(
+        has_readonly_now,
+        "non-empty todo list without revision must still warn read-only"
+    );
+}
+
+#[test]
+fn pending_status_label_and_turn_notices_localize_in_korean() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+
+    app.show_prompt(crate::prompts::Prompt::approval("r1".into(), "bash".into()));
+    assert_eq!(app.prompt_label(), Some("승인 필요"));
+    app.take_prompt();
+
+    app.open_queue();
+    app.cancel_turn();
+    let notices: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices, ["턴 완료를 기다리는 메시지가 없습니다", "턴을 취소하는 중"]);
+}
