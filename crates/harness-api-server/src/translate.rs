@@ -47,52 +47,6 @@ use std::sync::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Requests the daemon only accepts on an attached (subscribed) connection.
-///
-/// `peek_session` and `list_sessions` are deliberately absent: they are served
-/// from stored records precisely so a client can look around before attaching.
-const REQUIRES_ATTACH: &[&str] = &[
-    "runtime_command",
-    "detach_session",
-    "configure_tools",
-    "list_tools",
-    "tool_result",
-    "send_message",
-    "cancel",
-    "soft_interrupt",
-    "cancel_soft_interrupts",
-    "background_tool",
-    "clear",
-    "rewind",
-    "rewind_undo",
-    "get_history",
-    "list_models",
-    "set_model",
-    "set_reasoning_effort",
-    "compact",
-    "rename_session",
-    "set_initial_title",
-    "set_session_saved",
-    "get_effective_settings",
-    "get_runtime_info",
-    "fork_session",
-    "fork_session_at",
-    "transfer_session",
-    "read_file",
-    "find_files",
-    "search_text",
-    "file_status",
-    // An operator edit writes the attached session's stored list; a connection
-    // that never attached has no session whose list it could be editing.
-    "set_todo_status",
-    "approval_ack",
-    "failover_ack",
-    "permission_response",
-    "ask_response",
-    "configure_a2ui",
-    "a2ui_event",
-];
-
 const DEFAULT_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const DEFAULT_FIND_LIMIT: usize = 200;
@@ -430,6 +384,9 @@ impl BridgeState {
         if let Some(reply) = package_control::request(self, request) {
             return reply;
         }
+        if let Some(message) = support::malformed(request) {
+            return Self::error_reply(api_id, ErrorCode::InvalidRequest, &message);
+        }
         // Stateful requests only mean something once this connection is
         // attached. Forwarding one before then is not merely useless: the
         // daemon answers "Client must Subscribe with a working_dir before
@@ -441,7 +398,7 @@ impl BridgeState {
         // daemon will have a session by the time this arrives: a client that
         // pipelines `create_session` and `send_message` without awaiting must
         // still work. Only a connection that never asked to attach is refused.
-        if self.session_id.is_none() && self.pending_attaches.is_empty() && REQUIRES_ATTACH.contains(&req) {
+        if self.session_id.is_none() && self.pending_attaches.is_empty() && support::REQUIRES_ATTACH.contains(&req) {
             let requested = request["session_id"].as_str().unwrap_or("");
             return vec![Outbound::Reply(ServerFrame::reply(
                 api_id,
@@ -463,7 +420,7 @@ impl BridgeState {
         // silently applied to the attached session, because the legacy
         // protocol has no session field: `clear` on a typo'd id would wipe the
         // wrong transcript. Refuse rather than destroy the wrong thing.
-        if REQUIRES_ATTACH.contains(&req)
+        if support::REQUIRES_ATTACH.contains(&req)
             && let Some(message) = support::misaddressed(self, request)
         {
             return Self::error_reply(api_id, ErrorCode::UnknownSession, &message);
@@ -500,7 +457,6 @@ impl BridgeState {
             )];
         }
         if matches!(req, "configure_tools" | "list_tools" | "tool_result") {
-            // Validate the typed surface even though this bridge accepts raw JSON.
             // Never coerce a malformed result/configuration into a valid mutation.
             if let Err(error) = serde_json::from_value::<horon_agent_harness_api::ApiRequest>(request.clone()) {
                 return Self::error_reply(api_id, ErrorCode::InvalidRequest, &error.to_string());
@@ -2535,7 +2491,7 @@ impl BridgeState {
                     let (_, api_id, kind) = self.pending_simple.remove(index);
                     self.pending_control_done_ids.remove(&id);
                     let code = match kind {
-                        SimpleKind::ApplyControl => ErrorCode::InvalidRequest,
+                        SimpleKind::ApplyControl | SimpleKind::HistoryEdit => ErrorCode::InvalidRequest,
                         _ => ErrorCode::Internal,
                     };
                     return vec![ServerFrame::reply(
@@ -2578,6 +2534,11 @@ impl BridgeState {
                 }
                 self.pending_soft_interrupt_ids.retain(|pending_id| *pending_id != id);
                 let message = event["message"].as_str().unwrap_or("").to_string();
+                let code = if message.starts_with("Invalid request: ") {
+                    ErrorCode::InvalidRequest
+                } else {
+                    ErrorCode::Internal
+                };
                 // A turn that fails ends with `error` *instead of* `done`, so
                 // the turn is over: forget the pending message, or a later
                 // unrelated `done` carrying the same id would be reported as
@@ -2610,7 +2571,7 @@ impl BridgeState {
                     return self.end_peer_turn();
                 }
                 let frame_event = ApiEvent::Error {
-                    code: ErrorCode::Internal,
+                    code,
                     message,
                     details: None,
                 };

@@ -50,7 +50,7 @@ pub(super) fn set(state: &mut BridgeState, api_id: u64, request: &Value) -> Vec<
         return BridgeState::error_reply(
             api_id,
             ErrorCode::InvalidRequest,
-            "set_todo_status needs a non-empty expected_revision, id and status",
+            "set_todo_status needs a non-empty expected_revision, todo_id and status",
         );
     }
     let id = state.legacy_id();

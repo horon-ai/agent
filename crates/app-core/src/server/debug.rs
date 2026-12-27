@@ -83,12 +83,7 @@ pub(super) async fn handle_debug_client(
         let request = match decode_request(&line) {
             Ok(r) => r,
             Err(e) => {
-                let event = ServerEvent::Error {
-                    id: 0,
-                    message: format!("Invalid request: {}", e),
-                    retry_after_secs: None,
-                };
-                let json = encode_event(&event);
+                let json = encode_event(&super::client_writer::undecodable_request(&line, &e));
                 writer.write_all(json.as_bytes()).await?;
                 continue;
             }

@@ -5,7 +5,7 @@
 //! file stays at its test-size ceiling.
 
 use super::{BridgeState, Outbound, horon_agent_home_test_lock};
-use horon_agent_harness_api::ApiEvent;
+use horon_agent_harness_api::{ApiEvent, ErrorCode};
 use serde_json::json;
 
 fn state_with_session() -> BridgeState {
@@ -114,4 +114,54 @@ fn todo_status_edit_is_forwarded_and_the_daemons_reply_carries_the_refresh() {
         None => unsafe { std::env::remove_var("HORON_HOME") },
     }
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_request_the_daemon_would_not_answer_is_refused_under_its_own_id() {
+    let mut state = state_with_session();
+    for request in [
+        json!({"req": "compact", "id": 7, "session_id": "s1", "method": "summary"}),
+        json!({"req": "ask_response", "id": 7, "session_id": "s1", "ask_id": "a", "answers": [null]}),
+        json!({"req": "rename_session", "id": 7, "session_id": "s1", "title": 7}),
+    ] {
+        let outbound = state.api_request_to_legacy(&request);
+        let Some(Outbound::Reply(frame)) = outbound.first() else {
+            panic!("{request} must be answered here, got {outbound:?}");
+        };
+        assert_eq!(frame.reply_to, Some(7), "{request}");
+        assert!(
+            matches!(
+                &frame.event,
+                ApiEvent::Error {
+                    code: ErrorCode::InvalidRequest,
+                    ..
+                }
+            ),
+            "{request}: {:?}",
+            frame.event
+        );
+    }
+    let mut detached = BridgeState::default();
+    for req in [
+        "cancel_turn",
+        "cancel_tool_call",
+        "cancel_background_terminal",
+        "list_background_work",
+    ] {
+        let request = json!({"req": req, "id": 7, "session_id": "s1", "run_id": "r", "call_id": "c"});
+        let event = only_reply_event(detached.api_request_to_legacy(&request));
+        assert!(
+            matches!(
+                &event,
+                ApiEvent::Error {
+                    code: ErrorCode::UnknownSession,
+                    ..
+                }
+            ),
+            "{req}: {event:?}"
+        );
+    }
+    // A field left out is not malformed: older clients omit the session.
+    let ping = state.api_request_to_legacy(&json!({"req": "cancel", "id": 8}));
+    assert!(matches!(ping.first(), Some(Outbound::Legacy(_))), "{ping:?}");
 }

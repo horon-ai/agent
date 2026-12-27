@@ -1054,6 +1054,7 @@ Rust SDK는 두 옵션을 `Hello`로 옮기고(`crates/agent-sdk/src/client.rs`)
 - 요청 본문은 `#[serde(tag = "req", rename_all = "snake_case")]`로 직렬화되므로 필드 이름은 snake_case다.
 - 모르는 필드는 무시하고, 모르는 이벤트 종류는 건너뛴다.
 - 실패는 `{"ev":"error","code":...,"message":...}`로 온다. 이 표면들이 쓰는 `ErrorCode` 값은 `invalid_request`, `unknown_session`, `internal`이다.
+- 필드의 타입이 틀리거나 서버가 모르는 값이면, 그 요청의 id로 `invalid_request`가 돌아온다.
 - 세션을 지목하는 요청은 `session_id`를 받는다. 없는 세션은 빈 결과가 아니라 `unknown_session`으로 답한다. "이 세션은 아무것도 쓰지 않았다"와 "그런 세션이 없다"는 다른 사실이기 때문이다.
 - 다른 클라이언트의 턴이 도는 동안 보낸 메시지는 그 턴을 기다린다. 앞선 턴의 끝은 `message_pending: true`가 붙은 `turn_done`으로 오고, 기다린 메시지의 턴은 그다음에 시작해 이 필드가 없는 `turn_done`으로 끝난다.
 - 연결 하나는 세션 하나에 붙는다. `create_session`과 `attach_session`은 연결을 옮기고, 옮기는 요청을 보낸 순간부터 이전 세션으로 보낸 요청은 `unknown_session`이다. 여러 세션을 동시에 돌리려면 세션마다 연결을 하나씩 쓴다.
