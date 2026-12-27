@@ -1,7 +1,58 @@
 //! Small helpers shared by the translation arms.
 
 use super::BridgeState;
+use serde::Deserialize;
 use serde_json::Value;
+
+/// Requests the daemon only accepts on an attached (subscribed) connection.
+///
+/// `peek_session` and `list_sessions` are deliberately absent: they are served
+/// from stored records precisely so a client can look around before attaching.
+pub(crate) const REQUIRES_ATTACH: &[&str] = &[
+    "runtime_command",
+    "detach_session",
+    "configure_tools",
+    "list_tools",
+    "tool_result",
+    "send_message",
+    "cancel",
+    "soft_interrupt",
+    "cancel_soft_interrupts",
+    "background_tool",
+    "clear",
+    "rewind",
+    "rewind_undo",
+    "get_history",
+    "list_models",
+    "set_model",
+    "set_reasoning_effort",
+    "compact",
+    "rename_session",
+    "set_initial_title",
+    "set_session_saved",
+    "get_effective_settings",
+    "get_runtime_info",
+    "fork_session",
+    "fork_session_at",
+    "transfer_session",
+    "read_file",
+    "find_files",
+    "search_text",
+    "file_status",
+    // An operator edit writes the attached session's stored list; a connection
+    // that never attached has no session whose list it could be editing.
+    "set_todo_status",
+    "approval_ack",
+    "failover_ack",
+    "permission_response",
+    "ask_response",
+    "configure_a2ui",
+    "a2ui_event",
+    "cancel_turn",
+    "cancel_tool_call",
+    "cancel_background_terminal",
+    "list_background_work",
+];
 
 impl BridgeState {
     /// Whether a client request is still waiting for the daemon to answer `id`.
@@ -41,6 +92,16 @@ pub(crate) struct PendingAttach {
     pub(crate) api_id: u64,
     pub(crate) requested_session: Option<String>,
     pub(crate) create_dir: Option<String>,
+}
+
+/// What is wrong with a request whose field has the wrong type or an unknown
+/// value. Read as JSON it would be dropped or forwarded, and the daemon's
+/// refusal names no request, so the caller would wait forever. A field left out
+/// keeps the handling each request has for it.
+pub(crate) fn malformed(request: &Value) -> Option<String> {
+    let error = horon_agent_harness_api::ApiRequest::deserialize(request).err()?;
+    let message = error.to_string();
+    (!message.starts_with("missing field")).then_some(message)
 }
 
 /// Why this connection cannot carry a request for the session it names.

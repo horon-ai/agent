@@ -1071,6 +1071,7 @@ All three requests are additive. A client that sends none of them keeps working,
 - Request bodies serialize with `#[serde(tag = "req", rename_all = "snake_case")]`, so field names are snake_case.
 - Unknown fields are ignored, and unknown event kinds are skipped.
 - A failure arrives as `{"ev":"error","code":...,"message":...}`. The `ErrorCode` values these surfaces use are `invalid_request`, `unknown_session` and `internal`.
+- A field with the wrong type, or a value the server does not know, is refused as `invalid_request` under the id of the request that has it.
 - A request that names a session takes `session_id`. A missing session answers `unknown_session` rather than an empty result, because "this session wrote nothing" and "no such session exists" are different facts.
 - A message sent while another client's turn runs waits for it. The end of that turn arrives as `turn_done` with `message_pending: true`; the turn of the waiting message follows and ends with a `turn_done` without the field.
 - A connection is on one session. `create_session` and `attach_session` move it, and a request for the session it was on is `unknown_session` from the moment the move is sent. Use one connection for each session you run at the same time.

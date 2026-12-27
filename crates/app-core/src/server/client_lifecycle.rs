@@ -18,7 +18,7 @@ use super::client_lightweight_control::{
 };
 use super::client_session::{handle_clear_session, handle_reload, handle_resume_session, handle_subscribe};
 use super::client_state::{handle_get_history, handle_get_model_catalog, handle_get_state};
-use super::client_writer::write_direct_event;
+use super::client_writer::{undecodable_request, write_direct_event};
 use super::comm_await::{CommAwaitMembersContext, handle_comm_await_members};
 use super::comm_control::{
     handle_comm_assign_next, handle_comm_assign_role, handle_comm_assign_task, handle_comm_task_control,
@@ -550,15 +550,7 @@ pub(super) async fn handle_client(
                 break request;
             }
             Err(error) => {
-                write_direct_event(
-                    &writer,
-                    &ServerEvent::Error {
-                        id: 0,
-                        message: format!("Invalid request: {}", error),
-                        retry_after_secs: None,
-                    },
-                )
-                .await?;
+                write_direct_event(&writer, &undecodable_request(&line, &error)).await?;
             }
         }
     };
@@ -987,12 +979,7 @@ pub(super) async fn handle_client(
             match decode_request(&line) {
                 Ok(r) => r,
                 Err(e) => {
-                    let event = ServerEvent::Error {
-                        id: 0,
-                        message: format!("Invalid request: {}", e),
-                        retry_after_secs: None,
-                    };
-                    let json = encode_event(&event);
+                    let json = encode_event(&undecodable_request(&line, &e));
                     let mut w = writer.lock().await;
                     if w.write_all(json.as_bytes()).await.is_err() {
                         break;
@@ -1747,7 +1734,7 @@ pub(super) async fn handle_client(
 
             Request::Ping { id } => {
                 let event = super::session_connections::connection_presence_pong(id, &client_connections, &swarm_members).await;
-                if super::client_writer::write_direct_event(&writer, &event).await.is_err() {
+                if write_direct_event(&writer, &event).await.is_err() {
                     break;
                 }
             }
