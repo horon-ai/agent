@@ -92,7 +92,7 @@ impl CompactionManager {
     }
 
     /// Token allowance for the verbatim recent tail.
-    pub(super) fn recent_token_allowance(&self, active: &[Message]) -> usize {
+    pub fn recent_token_allowance(&self, active: &[Message]) -> usize {
         let base = self
             .context_budget
             .map(|budget| budget.recent_tokens)

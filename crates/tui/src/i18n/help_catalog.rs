@@ -179,11 +179,11 @@ pub fn lookup_local(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "rename") => "为当前会话保存标题",
         (L::Es, "rename") => "guarda un título para la sesión actual",
 
-        (L::En, "replay") => "play a recorded conversation (path, stop), or the newest one",
-        (L::Ko, "replay") => "녹화된 대화를 재생하거나 중지합니다 (path, stop)",
-        (L::Jp, "replay") => "記録された会話を再生または停止します (path, stop)",
-        (L::Zh, "replay") => "回放已录制的对话或最新录制 (path, stop)",
-        (L::Es, "replay") => "reproduce una conversación grabada (path, stop)",
+        (L::En, "replay") => "play a recorded conversation (path), or the newest one; esc/q stops",
+        (L::Ko, "replay") => "녹화된 대화를 재생합니다 (path), esc 또는 q로 중지",
+        (L::Jp, "replay") => "記録された会話を再生します (path)、esc または q で停止",
+        (L::Zh, "replay") => "回放已录制的对话或最新录制 (path)，按 esc/q 停止",
+        (L::Es, "replay") => "reproduce una conversación grabada (path); esc o q detiene",
 
         (L::En, "resume") => "pick a main session or resume any session by ID",
         (L::Ko, "resume") => "메인 세션을 선택하거나 ID로 세션을 다시 엽니다",

@@ -35,13 +35,53 @@ pub enum HandoffOutcome {
 impl Agent {
     /// Generate a handoff document and commit it as the compaction boundary.
     ///
-    /// `recent_tokens` comes from `[compaction] recent_tokens`: it is the budget
-    /// for the messages that stay verbatim, so the covered prefix is everything
-    /// before that tail. The commit follows the same path as a model-requested
-    /// rollover, with the generated document in place of the rollover marker.
+    /// `recent_tokens` comes from `[compaction] recent_tokens`, scaled to the
+    /// active model's context window and observed provider token ratio so small
+    /// windows and high-token scripts still leave older turns to compact. The
+    /// commit follows the same path as a model-requested rollover, with the
+    /// generated document in place of the rollover marker.
     pub fn request_handoff_compaction(&mut self, cancel: &AtomicBool) -> HandoffOutcome {
-        let recent_tokens = crate::config::config().compaction.recent_tokens;
+        let recent_tokens = self.handoff_recent_tokens();
         self.request_handoff_compaction_with(cancel, recent_tokens, &crate::compaction::handoff::AuxCompletion)
+    }
+
+    /// Resolve the verbatim-tail budget for handoff compaction against the
+    /// active model's context window and observed provider token ratio.
+    fn handoff_recent_tokens(&self) -> usize {
+        let summarized = self
+            .session
+            .compaction
+            .as_ref()
+            .map_or(0, |state| state.compacted_count)
+            .saturating_sub(self.session.active_history_offset());
+        let active: Vec<Message> = self
+            .session
+            .active_context()
+            .iter()
+            .skip(summarized)
+            .map(crate::session::StoredMessage::to_message)
+            .collect();
+        let window = self.provider.context_window();
+        let compaction = self.registry.compaction();
+        if let Ok(mut manager) = compaction.try_write() {
+            manager.set_budget(window);
+            return manager.recent_token_allowance(&active);
+        }
+        let cfg = &crate::config::config().compaction;
+        let capped = if cfg.max_context_tokens > 0 {
+            window.min(cfg.max_context_tokens)
+        } else {
+            window
+        };
+        let settings = crate::compaction::ContextBudgetSettings {
+            reserve_tokens: cfg.reserve_tokens,
+            recent_tokens: cfg.recent_tokens,
+            threshold_tokens: cfg.threshold_tokens,
+            threshold_percent: cfg.threshold_percent.map(f64::from),
+        };
+        crate::compaction::compute_context_budget(capped, settings)
+            .map(|budget| budget.recent_tokens)
+            .unwrap_or(cfg.recent_tokens)
     }
 
     /// The same request with an explicit budget and completer, so a test needs
@@ -180,4 +220,105 @@ where
             })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::aux_completion::CompletionRequest;
+    use crate::provider::{EventStream, Provider};
+    use crate::tool::Registry;
+    use async_trait::async_trait;
+
+    struct SmallWindowProvider(usize);
+
+    #[async_trait]
+    impl Provider for SmallWindowProvider {
+        async fn complete(
+            &self,
+            _messages: &[Message],
+            _tools: &[ToolDefinition],
+            _system: &str,
+            _resume_session_id: Option<&str>,
+        ) -> Result<EventStream> {
+            Ok(Box::pin(futures::stream::empty()))
+        }
+
+        fn name(&self) -> &str {
+            "small-window"
+        }
+
+        fn model(&self) -> String {
+            "small-window-model".to_string()
+        }
+
+        fn context_window(&self) -> usize {
+            self.0
+        }
+
+        fn fork(&self) -> Arc<dyn Provider> {
+            Arc::new(Self(self.0))
+        }
+    }
+
+    struct FixedCompleter(&'static str);
+
+    #[async_trait]
+    impl HandoffCompleter for FixedCompleter {
+        async fn complete(&self, _request: CompletionRequest) -> Result<String> {
+            Ok(self.0.to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn handoff_compaction_scales_recent_tokens_to_small_context_window() {
+        let _lock = crate::storage::lock_test_env();
+        let home = tempfile::tempdir().expect("tempdir");
+        let prev = std::env::var_os("HORON_HOME");
+        crate::env::set_var("HORON_HOME", home.path());
+        crate::config::invalidate_config_cache();
+
+        let provider: Arc<dyn Provider> = Arc::new(SmallWindowProvider(2048));
+        let registry = Registry::new(Arc::clone(&provider)).await;
+        let mut agent = Agent::new(provider, registry);
+        let padding = "가나다라마바사아자차카타파하 ".repeat(35);
+        for turn in 1..=4 {
+            agent.session.add_message(
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: format!("한국어 질문 {turn}: 문맥 누적 테스트"),
+                    cache_control: None,
+                }],
+            );
+            agent.session.add_message(
+                Role::Assistant,
+                vec![ContentBlock::Text {
+                    text: format!("한국어 응답 {turn}: {padding}"),
+                    cache_control: None,
+                }],
+            );
+        }
+
+        let recent_tokens = agent.handoff_recent_tokens();
+        assert!(
+            recent_tokens > 0 && recent_tokens < 2048,
+            "recent_tokens must clamp to 2048 window, got {recent_tokens}"
+        );
+
+        let cancel = AtomicBool::new(false);
+        let completer = FixedCompleter("## Goal\n한국어 문맥 압축 확인\n## Done\n- 이전 턴 요약 완료");
+        let outcome = agent.request_handoff_compaction_with(&cancel, recent_tokens, &completer);
+        match outcome {
+            HandoffOutcome::Committed { covered } => {
+                assert!(covered > 0, "expected older turns to be covered, got 0");
+            }
+            other => panic!("expected Committed on 2048 window with 4 Korean turns, got {other:?}"),
+        }
+
+        match prev {
+            Some(value) => crate::env::set_var("HORON_HOME", value),
+            None => crate::env::remove_var("HORON_HOME"),
+        }
+        crate::config::invalidate_config_cache();
+    }
 }

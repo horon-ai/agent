@@ -380,3 +380,41 @@ async fn read_artifact_uri_refuses_fifo_without_blocking() {
     assert!(err.to_string().contains("not a regular file"), "{err}");
     crate::artifacts::forget_session(session);
 }
+
+#[tokio::test]
+async fn read_sqlite_caps_huge_and_wrapping_row_limits() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let db_path = temp.path().join("sample.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("create sqlite db");
+        conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)", [])
+            .expect("create table");
+        let tx = conn.unchecked_transaction().expect("begin tx");
+        for i in 1..=520 {
+            tx.execute(
+                "INSERT INTO items (id, label) VALUES (?1, ?2)",
+                (i, format!("항목-{i}")),
+            )
+            .expect("insert row");
+        }
+        tx.commit().expect("commit tx");
+    }
+
+    let ctx = make_ctx(temp.path().to_path_buf());
+    for query in [
+        format!("sample.db:items?limit={}", usize::MAX),
+        "sample.db:items?limit=1000".to_string(),
+    ] {
+        let out = ReadTool::new()
+            .execute(plain(&query), ctx.clone())
+            .await
+            .unwrap_or_else(|e| panic!("{query} failed: {e}"))
+            .output;
+        assert!(out.contains("500 of 520 rows shown."), "{query}:\n{out}");
+        assert!(
+            out.contains("Next page: sample.db:items?limit=500&offset=500"),
+            "{query}:\n{out}"
+        );
+        assert!(!out.contains("항목-501"), "{query} must not dump past cap");
+    }
+}

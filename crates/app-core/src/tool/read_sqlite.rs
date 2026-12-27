@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 
 /// Default rows per page when the call names no `limit`.
 const DEFAULT_ROW_LIMIT: usize = 50;
+/// Maximum rows returned for one page so huge or wrapping limits stay bounded.
+const MAX_ROW_LIMIT: usize = 500;
 /// Longest table list rendered; the rest is a count, so a huge schema cannot
 /// spend a whole context window.
 const MAX_LISTED_TABLES: usize = 200;
@@ -133,7 +135,7 @@ fn parse_page(query: Option<&str>) -> (usize, usize) {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         let parsed = value.parse::<usize>();
         match (key, parsed) {
-            ("limit", Ok(value)) if value > 0 => limit = value,
+            ("limit", Ok(value)) if value > 0 => limit = value.min(MAX_ROW_LIMIT),
             ("offset", Ok(value)) => offset = value,
             ("limit" | "offset", Err(_)) => {}
             _ => {}
@@ -155,22 +157,24 @@ fn requested_rows(params: &ReadInput, target: &SqliteTarget, total: i64) -> Resu
     if by_params {
         let range = normalize_read_range(params)?;
         let bounded = params.limit.is_some() || params.end_line.is_some();
-        return Ok((if bounded { range.limit } else { DEFAULT_ROW_LIMIT }, range.offset));
+        let limit = if bounded { range.limit } else { DEFAULT_ROW_LIMIT };
+        return Ok((limit.clamp(1, MAX_ROW_LIMIT), range.offset));
     }
-    match &target.selector {
-        Selector::None => Ok(parse_page(target.query.as_deref())),
+    let (limit, offset) = match &target.selector {
+        Selector::None => parse_page(target.query.as_deref()),
         Selector::Lines { ranges, raw: false } if ranges.len() == 1 => {
             let (start, end) = ranges[0];
             let limit = end.map_or(DEFAULT_ROW_LIMIT, |end| end - start + 1);
-            Ok((limit, start - 1))
+            (limit, start - 1)
         }
         Selector::Tail {
             count,
             ranges,
             raw: false,
-        } if ranges.is_empty() => Ok((*count, usize::try_from(total)?.saturating_sub(*count))),
+        } if ranges.is_empty() => (*count, usize::try_from(total)?.saturating_sub(*count)),
         _ => bail!("A table takes one range of rows: `table:N-M`, `table:N-`, or `table:-N` for the last N."),
-    }
+    };
+    Ok((limit.clamp(1, MAX_ROW_LIMIT), offset))
 }
 
 /// Reads one SQLite request end to end.
