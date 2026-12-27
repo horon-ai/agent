@@ -448,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn doctor_row_reports_torn_tail_and_legacy_counts() {
+    fn doctor_row_reports_torn_tail_and_snapshot_counts() {
         assert_eq!(
             format_doctor_row(&json!({
                 "session_id": "ses_clean",
@@ -471,21 +471,21 @@ mod tests {
         );
         assert_eq!(
             format_doctor_row(&json!({
-                "session_id": "ses_legacy",
-                "layout": "legacy",
+                "session_id": "ses_snapshot",
+                "layout": "snapshot",
                 "messages": 6,
                 "damage": Value::Null,
             })),
-            "ses_legacy [legacy] messages=6 damage=null"
+            "ses_snapshot [snapshot] messages=6 damage=null"
         );
         assert_eq!(
             format_doctor_row(&json!({
                 "session_id": "ses_migrate",
-                "layout": "legacy",
+                "layout": "snapshot",
                 "migration_required": true,
                 "damage": Value::Null,
             })),
-            "ses_migrate [legacy] migration_required=true damage=null"
+            "ses_migrate [snapshot] migration_required=true damage=null"
         );
     }
 }
