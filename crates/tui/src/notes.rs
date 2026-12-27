@@ -650,24 +650,22 @@ pub(crate) struct Keyed {
     pub(crate) stored_id: Option<String>,
 }
 
-/// The message identity and address of each item that can hold a note.
+/// The message identity and address of each row of the conversation that can
+/// hold a note, the rows `/clear` took off the pane included.
 ///
 /// Only committed user and assistant messages are addressable: they are the
 /// rows a replay restores, so both names describe a message the reader can
-/// still reach after a reattach. `stored` holds the harness's stored message id
-/// per item, aligned with `items`; it is empty or short whenever the caller has
-/// none, and a row without one is keyed exactly as before.
-pub(crate) fn keyed(items: &[Item], stored: &[Option<String>]) -> Vec<Option<Keyed>> {
-    let mut out = Vec::with_capacity(items.len());
-    walk(items, |index, key, address| {
-        let (Some(key), Some(address)) = (key, address) else {
-            out.push(None);
-            return;
-        };
-        out.push(Some(Keyed {
+/// still reach after a reattach. A row the harness named no stored message for
+/// is keyed by its text alone.
+pub(crate) fn keyed(transcript: &Transcript) -> Vec<Option<Keyed>> {
+    let mut out = Vec::new();
+    let mut stored = transcript.conversation().map(|(_, stored)| stored);
+    walk(transcript, |key, address| {
+        let stored_id = stored.next().flatten().map(str::to_string);
+        out.push(key.zip(address).map(|(key, address)| Keyed {
             key,
             address,
-            stored_id: stored.get(index).cloned().flatten(),
+            stored_id,
         }));
     });
     out
@@ -679,23 +677,23 @@ pub(crate) fn keyed(items: &[Item], stored: &[Option<String>]) -> Vec<Option<Key
 /// identities and the commands need both, so neither repeats the fingerprint
 /// and occurrence rule, and the frame path never copies a stored message id it
 /// does not read.
-fn walk(items: &[Item], visit: impl FnMut(usize, Option<MessageKey>, Option<Address>)) {
+fn walk(transcript: &Transcript, visit: impl FnMut(Option<MessageKey>, Option<Address>)) {
     // Counted per role and text rather than per index: a repeated answer is the
     // second occurrence of its own key, wherever it sits. The map is read one
     // entry at a time, so its iteration order never reaches the output.
-    let mut occurrences: HashMap<(Role, u64), usize> = HashMap::with_capacity(items.len());
-    walk_with(items, &mut occurrences, visit);
+    let mut occurrences: HashMap<(Role, u64), usize> = HashMap::with_capacity(transcript.items().len());
+    walk_with(transcript, &mut occurrences, visit);
 }
 
 fn walk_with(
-    items: &[Item],
+    transcript: &Transcript,
     occurrences: &mut HashMap<(Role, u64), usize>,
-    mut visit: impl FnMut(usize, Option<MessageKey>, Option<Address>),
+    mut visit: impl FnMut(Option<MessageKey>, Option<Address>),
 ) {
     let mut ordinals = [0usize; 2];
-    for (index, item) in items.iter().enumerate() {
+    for (item, _) in transcript.conversation() {
         let Some((role, text)) = addressable(item) else {
-            visit(index, None, None);
+            visit(None, None);
             continue;
         };
         ordinals[role.index()] += 1;
@@ -708,7 +706,6 @@ fn walk_with(
         let seen = occurrences.entry((role, fingerprint)).or_insert(0);
         *seen += 1;
         visit(
-            index,
             Some(MessageKey {
                 role,
                 fingerprint,
@@ -818,17 +815,24 @@ impl KeyCache {
     pub(crate) fn refresh(&mut self, transcript: &Transcript) {
         let generation = transcript.items_generation();
         if self.generation != Some(generation) {
-            let items = transcript.items();
+            let rows = transcript.items().len();
             self.keys.clear();
-            self.keys.reserve(items.len());
+            self.keys.reserve(rows);
             self.occurrences.clear();
-            self.occurrences.reserve(items.len());
-            walk_with(items, &mut self.occurrences, |_, key, _| self.keys.push(key));
+            self.occurrences.reserve(rows);
+            let mut off_pane = transcript.cleared_len();
+            walk_with(transcript, &mut self.occurrences, |key, _| {
+                if off_pane > 0 {
+                    off_pane -= 1;
+                } else {
+                    self.keys.push(key);
+                }
+            });
             self.generation = Some(generation);
         }
         debug_assert_eq!(
             self.keys,
-            message_keys(transcript.items()),
+            message_keys(transcript),
             "an unchanged item generation must leave the message keys unchanged"
         );
     }
@@ -839,7 +843,7 @@ impl KeyCache {
         if self.generation == Some(transcript.items_generation()) {
             Cow::Borrowed(&self.keys)
         } else {
-            Cow::Owned(message_keys(transcript.items()))
+            Cow::Owned(message_keys(transcript))
         }
     }
 }
@@ -848,10 +852,10 @@ impl KeyCache {
 ///
 /// The frame asks only for these, so it takes the shared walk's identities and
 /// drops the addresses: no stored message id is copied to answer a draw.
-fn message_keys(items: &[Item]) -> Vec<Option<MessageKey>> {
-    let mut keys = Vec::with_capacity(items.len());
-    walk(items, |_, key, _| keys.push(key));
-    keys
+fn message_keys(transcript: &Transcript) -> Vec<Option<MessageKey>> {
+    let mut keys = Vec::with_capacity(transcript.items().len());
+    walk(transcript, |key, _| keys.push(key));
+    keys.split_off(transcript.cleared_len())
 }
 
 /// The text a note's listing quotes for one message, a sent image as its

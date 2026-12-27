@@ -66,7 +66,7 @@ impl App {
                 if crate::resume_hint::holds_conversation(self.transcript.items()) {
                     self.cleared_conversation.clone_from(&self.session_id);
                 }
-                self.transcript.clear();
+                self.transcript.clear_pane();
                 self.scroll = Default::default();
                 None
             }

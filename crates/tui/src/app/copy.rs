@@ -234,7 +234,7 @@ fn answer_in_transcript(transcript: &Transcript, back: usize) -> Option<std::bor
         }
         seen = 1;
     }
-    for item in transcript.items().iter().rev() {
+    for (item, _) in transcript.conversation().rev() {
         let answer = match item {
             Item::Assistant(text) => Some(std::borrow::Cow::Borrowed(text.as_str())),
             Item::A2ui(card) if !card.lines.is_empty() => Some(std::borrow::Cow::Owned(card.lines.join("\n"))),

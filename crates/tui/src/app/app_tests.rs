@@ -1,6 +1,8 @@
 //! Terminal app behavior under harness events.
 
 use super::*;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
 fn app() -> App {
     let (_sender, receiver) = mpsc::channel();
     App::new("socket · session".to_string(), receiver)
@@ -14,10 +16,10 @@ fn approval_resolves_only_for_its_own_request() {
         request_id: "r1".into(),
         action: "bash".into(),
         expires_at: None,
-    });
-    app.apply_event(&ApiEvent::ApprovalResolved {
         tool_call_id: None,
         summary: None,
+    });
+    app.apply_event(&ApiEvent::ApprovalResolved {
         session_id: "s1".into(),
         request_id: "other".into(),
         approved: true,
@@ -103,4 +105,39 @@ fn a_reconnect_or_a_loading_list_keeps_the_spinner_turning() {
     assert!(app.animating());
     app.picker = None;
     assert!(!app.animating());
+}
+
+fn run(app: &mut App, line: &str) {
+    app.input.insert_text(line);
+    app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+}
+
+/// `/clear` empties the pane, not the conversation: the answer it took off the
+/// screen is still the one `/copy` copies and `/note` notes, under its place.
+#[test]
+fn a_cleared_pane_leaves_its_messages_to_copy_and_note() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut app = app();
+    app.session_id = Some("s1".to_string());
+    app.notes = crate::notes::NoteStore::at(dir.path().join("notes.json"));
+    app.transcript.push_user("question");
+    app.transcript.push_assistant("see https://example.com/a");
+    run(&mut app, "/clear");
+    assert!(app.transcript.items().is_empty());
+
+    run(&mut app, "/copy last");
+    assert_eq!(
+        app.take_copy().map(|copy| copy.text).as_deref(),
+        Some("see https://example.com/a")
+    );
+    app.transcript.push_assistant("the next answer");
+    run(&mut app, "/note add a1 check the link");
+    run(&mut app, "/note add newest");
+    let notes: Vec<String> = app
+        .notes
+        .notes("s1")
+        .map(|(_, note)| format!("{} {}", note.address, note.text))
+        .collect();
+    assert!(notes.contains(&"a1 check the link".to_string()), "{notes:?}");
+    assert!(notes.contains(&"a2 newest".to_string()), "{notes:?}");
 }

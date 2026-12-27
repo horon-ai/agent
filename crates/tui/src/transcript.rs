@@ -24,6 +24,8 @@ mod a2ui_ops;
 mod activity;
 #[path = "transcript_changed.rs"]
 mod changed;
+#[path = "transcript_cleared.rs"]
+mod cleared;
 #[path = "transcript_phase.rs"]
 mod phase;
 pub use phase::{TURN_ENDED, TURN_STOPPED};
@@ -311,6 +313,8 @@ pub struct Transcript {
     /// [`Transcript::push_item`] and [`Transcript::remove_item`] so the two
     /// vectors cannot drift apart.
     stored: Vec<Option<String>>,
+    /// The messages `/clear` took off the pane, oldest first.
+    cleared: Vec<(Item, Option<String>)>,
     streaming: Streaming,
     reasoned: Reasoned,
     /// The committed block that is still streaming, when a line was drawn
@@ -389,6 +393,7 @@ impl Default for Transcript {
         Self {
             items: Vec::new(),
             stored: Vec::new(),
+            cleared: Vec::new(),
             streaming: Streaming::default(),
             reasoned: Reasoned::default(),
             growing: None,
@@ -530,7 +535,7 @@ impl Transcript {
 
     /// The newest assistant answers, including any text still streaming.
     pub(crate) fn recent_assistant_text(&self, messages: usize) -> impl Iterator<Item = &str> {
-        let committed = self.items.iter().rev().filter_map(|item| match item {
+        let committed = self.conversation().rev().filter_map(|(item, _)| match item {
             Item::Assistant(text) => Some(text.as_str()),
             _ => None,
         });
@@ -573,6 +578,7 @@ impl Transcript {
         self.items_generation = next_items_generation();
         self.changed_from = None;
         self.stored.clear();
+        self.cleared.clear();
         self.stamps.clear();
         self.streaming = Streaming::default();
         self.reasoned = Reasoned::default();
