@@ -104,6 +104,12 @@ pub fn disconnect_reason(lang: Language, message: &str) -> String {
     session_catalog::localize_disconnect_reason(lang, message)
 }
 
+/// Localize standard `sdk_bridge::messages::describe` command-failure prefixes
+/// while preserving English text verbatim and passing custom messages through.
+pub fn command_failure<'a>(lang: Language, message: &'a str) -> std::borrow::Cow<'a, str> {
+    action_catalog::localize_command_failure(lang, message)
+}
+
 /// Localize the daemon's standard turn-cancellation sentence, preserving any
 /// custom interruption message unchanged.
 pub fn interrupted(lang: Language, message: &str) -> String {

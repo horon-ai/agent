@@ -34,7 +34,8 @@ impl App {
         if lost {
             self.lose_connection();
         }
-        self.warn(message);
+        let localized = crate::i18n::command_failure(self.language, message).into_owned();
+        self.warn(localized);
     }
 
     /// The line to retract or keep for a refused send, consuming the slot.

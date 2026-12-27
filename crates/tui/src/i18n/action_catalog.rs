@@ -399,3 +399,250 @@ pub(crate) fn push_grouped(out: &mut String, mut value: u64) {
         out.push(byte as char);
     }
 }
+
+/// Localize standard `sdk_bridge::messages::describe` failure prefixes
+/// (`"<en prefix>: <reason>"` or exact `"<en prefix>"`) while keeping the
+/// English text verbatim when `lang == Language::En` and preserving custom text.
+pub(crate) fn localize_command_failure<'a>(lang: Language, message: &'a str) -> std::borrow::Cow<'a, str> {
+    if lang == Language::En {
+        return std::borrow::Cow::Borrowed(message);
+    }
+    let (prefix, rest) = match message.split_once(": ") {
+        Some((prefix, rest)) => (prefix, Some(rest)),
+        None => (message, None),
+    };
+    let Some(translated) = translate_command_failure_prefix(lang, prefix) else {
+        return std::borrow::Cow::Borrowed(message);
+    };
+    match rest {
+        Some(rest) => std::borrow::Cow::Owned(format!("{translated}: {rest}")),
+        None => std::borrow::Cow::Borrowed(translated),
+    }
+}
+
+fn translate_command_failure_prefix(lang: Language, prefix: &str) -> Option<&'static str> {
+    use Language as L;
+    let index = match prefix {
+        "could not send the message" => 0,
+        "could not run the command" => 1,
+        "could not run the package command" => 2,
+        "could not read session token usage" => 3,
+        "could not read the tool process usage" => 4,
+        "could not read the session details" => 5,
+        "could not clear model context" => 6,
+        "could not compact model context" => 7,
+        "could not switch the model" => 8,
+        "could not set the reasoning effort" => 9,
+        "could not list the models" => 10,
+        "could not list the sessions" => 11,
+        "could not list the session tools" => 12,
+        "could not list the recorded messages" => 13,
+        "could not archive the session" => 14,
+        "could not restore the session" => 15,
+        "could not check the noted sessions" => 16,
+        "could not list the swarm children" => 17,
+        "could not list the skills" => 18,
+        "could not list the background jobs" => 19,
+        "could not write the HTML report" => 20,
+        "could not cancel the background terminal" => 21,
+        "could not read the daemon settings" => 22,
+        "could not send the message into the turn" => 23,
+        "could not take back the queued messages" => 24,
+        "could not change the todo list" => 25,
+        "could not start a new session" => 26,
+        "could not attach to the session" => 27,
+        "could not start the side question" => 28,
+        "could not fork the session" => 29,
+        "could not set the initial session title" => 30,
+        "could not rename the session" => 31,
+        "could not cancel the turn" => 32,
+        "could not continue the failed turn" => 33,
+        "could not answer the approval" => 34,
+        "could not answer the question" => 35,
+        _ => return None,
+    };
+    const KO: [&str; 36] = [
+        "메시지를 보낼 수 없습니다",
+        "명령을 실행할 수 없습니다",
+        "패키지 명령을 실행할 수 없습니다",
+        "세션 토큰 사용량을 읽을 수 없습니다",
+        "도구 프로세스 사용량을 읽을 수 없습니다",
+        "세션 세부 정보를 읽을 수 없습니다",
+        "모델 컨텍스트를 비울 수 없습니다",
+        "모델 컨텍스트를 압축할 수 없습니다",
+        "모델을 전환할 수 없습니다",
+        "추론 강도를 설정할 수 없습니다",
+        "모델 목록을 불러올 수 없습니다",
+        "세션 목록을 불러올 수 없습니다",
+        "세션 도구 목록을 불러올 수 없습니다",
+        "기록된 메시지 목록을 불러올 수 없습니다",
+        "세션을 보관할 수 없습니다",
+        "세션을 복원할 수 없습니다",
+        "메모가 있는 세션을 확인할 수 없습니다",
+        "스웜 하위 세션 목록을 불러올 수 없습니다",
+        "스킬 목록을 불러올 수 없습니다",
+        "백그라운드 작업 목록을 불러올 수 없습니다",
+        "HTML 보고서를 저장할 수 없습니다",
+        "백그라운드 터미널을 취소할 수 없습니다",
+        "데몬 설정을 읽을 수 없습니다",
+        "실행 중인 턴에 메시지를 보낼 수 없습니다",
+        "대기 중인 메시지를 되돌릴 수 없습니다",
+        "할 일 목록을 변경할 수 없습니다",
+        "새 세션을 시작할 수 없습니다",
+        "세션에 연결할 수 없습니다",
+        "곁가지 질문을 시작할 수 없습니다",
+        "세션을 분기할 수 없습니다",
+        "초기 세션 제목을 설정할 수 없습니다",
+        "세션 이름을 변경할 수 없습니다",
+        "턴을 취소할 수 없습니다",
+        "실패한 턴을 이어갈 수 없습니다",
+        "승인 요청에 응답할 수 없습니다",
+        "질문에 응답할 수 없습니다",
+    ];
+    const JP: [&str; 36] = [
+        "メッセージを送信できませんでした",
+        "コマンドを実行できませんでした",
+        "パッケージコマンドを実行できませんでした",
+        "セッションのトークン使用量を読み取れませんでした",
+        "ツールプロセスの使用量を読み取れませんでした",
+        "セッションの詳細を読み取れませんでした",
+        "モデルコンテキストをクリアできませんでした",
+        "モデルコンテキストを圧縮できませんでした",
+        "モデルを切り替えられませんでした",
+        "推論の深さを設定できませんでした",
+        "モデル一覧を取得できませんでした",
+        "セッション一覧を取得できませんでした",
+        "セッションツール一覧を取得できませんでした",
+        "記録済みメッセージ一覧を取得できませんでした",
+        "セッションをアーカイブできませんでした",
+        "セッションを復元できませんでした",
+        "メモ付きセッションを確認できませんでした",
+        "スウォームの子セッション一覧を取得できませんでした",
+        "スキル一覧を取得できませんでした",
+        "バックグラウンドジョブ一覧を取得できませんでした",
+        "HTMLレポートを書き込めませんでした",
+        "バックグラウンド端末をキャンセルできませんでした",
+        "デーモン設定を読み取れませんでした",
+        "実行中のターンにメッセージを送信できませんでした",
+        "キュー内のメッセージを取り消せませんでした",
+        "ToDoリストを変更できませんでした",
+        "新しいセッションを開始できませんでした",
+        "セッションに接続できませんでした",
+        "サイド質問を開始できませんでした",
+        "セッションをフォークできませんでした",
+        "初期セッションタイトルを設定できませんでした",
+        "セッション名を変更できませんでした",
+        "ターンをキャンセルできませんでした",
+        "失敗したターンを再開できませんでした",
+        "承認リクエストに応答できませんでした",
+        "質問に応答できませんでした",
+    ];
+    const ZH: [&str; 36] = [
+        "无法发送消息",
+        "无法运行命令",
+        "无法运行包命令",
+        "无法读取会话 token 用量",
+        "无法读取工具进程用量",
+        "无法读取会话详情",
+        "无法清空模型上下文",
+        "无法压缩模型上下文",
+        "无法切换模型",
+        "无法设置推理强度",
+        "无法列出模型",
+        "无法列出会话",
+        "无法列出会话工具",
+        "无法列出已记录的消息",
+        "无法归档会话",
+        "无法恢复会话",
+        "无法检查带备注的会话",
+        "无法列出集群子会话",
+        "无法列出技能",
+        "无法列出后台任务",
+        "无法写入 HTML 报告",
+        "无法取消后台终端",
+        "无法读取守护进程设置",
+        "无法向当前轮次发送消息",
+        "无法撤回排队消息",
+        "无法修改待办列表",
+        "无法启动新会话",
+        "无法连接到会话",
+        "无法启动旁路提问",
+        "无法分叉会话",
+        "无法设置初始会话标题",
+        "无法重命名会话",
+        "无法取消当前轮次",
+        "无法继续失败的轮次",
+        "无法回复审批请求",
+        "无法回复提问",
+    ];
+    const ES: [&str; 36] = [
+        "no se pudo enviar el mensaje",
+        "no se pudo ejecutar el comando",
+        "no se pudo ejecutar el comando del paquete",
+        "no se pudo leer el uso de tokens de la sesión",
+        "no se pudo leer el uso del proceso de herramienta",
+        "no se pudieron leer los detalles de la sesión",
+        "no se pudo vaciar el contexto del modelo",
+        "no se pudo compactar el contexto del modelo",
+        "no se pudo cambiar de modelo",
+        "no se pudo establecer el esfuerzo de razonamiento",
+        "no se pudieron listar los modelos",
+        "no se pudieron listar las sesiones",
+        "no se pudieron listar las herramientas de la sesión",
+        "no se pudieron listar los mensajes guardados",
+        "no se pudo archivar la sesión",
+        "no se pudo restaurar la sesión",
+        "no se pudieron comprobar las sesiones con notas",
+        "no se pudieron listar las sesiones hijas del enjambre",
+        "no se pudieron listar las habilidades",
+        "no se pudieron listar las tareas en segundo plano",
+        "no se pudo escribir el informe HTML",
+        "no se pudo cancelar el terminal en segundo plano",
+        "no se pudo leer la configuración del demonio",
+        "no se pudo enviar el mensaje al turno en curso",
+        "no se pudieron retirar los mensajes en cola",
+        "no se pudo modificar la lista de tareas",
+        "no se pudo iniciar una nueva sesión",
+        "no se pudo conectar a la sesión",
+        "no se pudo iniciar la pregunta lateral",
+        "no se pudo bifurcar la sesión",
+        "no se pudo establecer el título inicial de la sesión",
+        "no se pudo renombrar la sesión",
+        "no se pudo cancelar el turno",
+        "no se pudo continuar el turno fallido",
+        "no se pudo responder a la aprobación",
+        "no se pudo responder a la pregunta",
+    ];
+    match lang {
+        L::En => None,
+        L::Ko => Some(KO[index]),
+        L::Jp => Some(JP[index]),
+        L::Zh => Some(ZH[index]),
+        L::Es => Some(ES[index]),
+    }
+}
+
+#[cfg(test)]
+mod command_failure_i18n_tests {
+    use super::*;
+
+    #[test]
+    fn command_failure_prefixes_preserve_english_and_localize_korean() {
+        assert_eq!(
+            localize_command_failure(Language::En, "could not run the command: Usage: /goal"),
+            "could not run the command: Usage: /goal"
+        );
+        assert_eq!(
+            localize_command_failure(Language::Ko, "could not run the command: Usage: /goal"),
+            "명령을 실행할 수 없습니다: Usage: /goal"
+        );
+        assert_eq!(
+            localize_command_failure(Language::Ko, "could not send the message: socket closed"),
+            "메시지를 보낼 수 없습니다: socket closed"
+        );
+        assert_eq!(
+            localize_command_failure(Language::Ko, "custom error: keep verbatim"),
+            "custom error: keep verbatim"
+        );
+    }
+}

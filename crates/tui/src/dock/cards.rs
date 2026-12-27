@@ -116,14 +116,20 @@ fn approval_rows(app: &App, approval: &Approval, width: u16) -> Vec<Line<'static
     }
 
     // The command is the thing being approved, so it is drawn whole: it wraps
-    // and never ends in an ellipsis.
+    // and never ends in an ellipsis. Split on embedded line breaks so multi-line
+    // commands stay on separate rows instead of having `\n` dropped by wrap.
     if let Some(target) = app.transcript.approval_target(approval) {
         if approval.action == "bash" {
-            let mut spans = vec![Span::styled("$ ", muted)];
-            spans.extend(crate::shell_highlight::line(&target, true, theme).0);
-            card.push((Line::from(spans), BODY_INDENT));
+            for (index, line_text) in target.lines().enumerate() {
+                let prefix = if index == 0 { "$ " } else { "  " };
+                let mut spans = vec![Span::styled(prefix, muted)];
+                spans.extend(crate::shell_highlight::line(line_text, true, theme).0);
+                card.push((Line::from(spans), BODY_INDENT));
+            }
         } else {
-            card.push((Line::from(Span::styled(target, text)), 0));
+            for line_text in target.lines() {
+                card.push((Line::from(Span::styled(line_text.to_string(), text)), 0));
+            }
         }
     }
 
@@ -197,7 +203,10 @@ fn ask_rows(app: &App, ask: &Ask, width: u16, notes: bool) -> Vec<Line<'static>>
         Some(header) => format!("{header}: {}", question.question),
         None => question.question.clone(),
     };
-    card.push((Line::from(Span::styled(header, text.add_modifier(Modifier::BOLD))), 0));
+    let header_style = text.add_modifier(Modifier::BOLD);
+    for line_text in header.lines() {
+        card.push((Line::from(Span::styled(line_text.to_string(), header_style)), 0));
+    }
 
     let chosen = ask.chosen.get(ask.current);
     let recommended = i18n::ui(lang, UiKey::PromptRecommended);
@@ -208,9 +217,14 @@ fn ask_rows(app: &App, ask: &Ask, width: u16, notes: bool) -> Vec<Line<'static>>
         } else {
             ""
         };
+        let flat_label = if option.label.contains(['\n', '\r']) {
+            option.label.split_whitespace().collect::<Vec<_>>().join(" ")
+        } else {
+            option.label.clone()
+        };
         let row = OptionRow {
             number: index + 1,
-            label: &option.label,
+            label: &flat_label,
             recommended: mark,
             picked,
             multi: question.multi,
@@ -223,8 +237,10 @@ fn ask_rows(app: &App, ask: &Ask, width: u16, notes: bool) -> Vec<Line<'static>>
             && !note.is_empty()
         {
             let under = indent + 3;
-            let spans = vec![wrap::padding(under), Span::styled(note.to_string(), muted)];
-            card.push((Line::from(spans), under));
+            for note_line in note.lines() {
+                let spans = vec![wrap::padding(under), Span::styled(note_line.to_string(), muted)];
+                card.push((Line::from(spans), under));
+            }
         }
     }
     let hint = prompts::ask_hint(&app.bindings, question, lang);
@@ -296,4 +312,59 @@ fn option_row(option: &OptionRow<'_>, theme: &Theme, symbols: &Symbols, inner: u
         }
     }
     (Line::from(spans), indent)
+}
+
+#[cfg(test)]
+mod multiline_tests {
+    use super::*;
+    use horon_agent_tool_types::{AskOption, AskQuestion, Language};
+
+    #[test]
+    fn ask_card_preserves_multiline_question_and_option_description_rows() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut app = App::new("test".to_string(), rx);
+        app.language = Language::Ko;
+        app.prompt = Some(Prompt::ask(
+            "ask_multi".to_string(),
+            vec![AskQuestion {
+                id: Some("q1".to_string()),
+                header: Some("배포 확인".to_string()),
+                question: "첫째줄 안내입니다.\n둘째줄 질문입니다.".to_string(),
+                options: vec![AskOption {
+                    label: "옵션하나".to_string(),
+                    description: Some("설명첫째줄\n설명둘째줄".to_string()),
+                }],
+                multi: false,
+                recommended: None,
+            }],
+        ));
+        let rendered: Vec<String> = rows(&app, 80, 30)
+            .into_iter()
+            .map(|line| {
+                line.spans
+                    .into_iter()
+                    .map(|span| span.content.into_owned())
+                    .collect::<String>()
+            })
+            .collect();
+        let joined = rendered.join("\n");
+        assert!(
+            !joined.contains("안내입니다.둘째줄"),
+            "newlines in question must not be smashed together:\n{joined}"
+        );
+        assert!(
+            !joined.contains("설명첫째줄설명둘째줄"),
+            "newlines in option description must not be smashed together:\n{joined}"
+        );
+        assert!(
+            rendered.iter().any(|row| row.contains("첫째줄 안내입니다.")),
+            "{joined}"
+        );
+        assert!(
+            rendered.iter().any(|row| row.contains("둘째줄 질문입니다.")),
+            "{joined}"
+        );
+        assert!(rendered.iter().any(|row| row.contains("설명첫째줄")), "{joined}");
+        assert!(rendered.iter().any(|row| row.contains("설명둘째줄")), "{joined}");
+    }
 }

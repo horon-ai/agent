@@ -1070,10 +1070,11 @@ impl App {
         // A list still waiting for its rows will never get them: it stays open
         // and says why in place of the rows, where the reader is looking,
         // instead of closing onto a warning the overlay hid. `esc` closes it.
+        let localized = crate::i18n::command_failure(self.language, message).into_owned();
         if let Some(picker) = self.picker.as_mut().filter(|picker| picker.is_loading()) {
-            picker.fail(message);
+            picker.fail(&localized);
         }
-        self.warn(message);
+        self.warn(localized);
     }
 }
 
