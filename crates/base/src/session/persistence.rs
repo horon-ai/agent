@@ -76,7 +76,14 @@ impl Session {
     }
     pub fn load(session_id: &str) -> Result<Self> {
         let id = horon_agent_session_store::SessionId::parse(session_id)?;
-        let events = super::event_store::paths()?.events_log(&id)?;
+        let paths = super::event_store::paths()?;
+        if matches!(
+            std::fs::symlink_metadata(paths.root()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        ) {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "session not found").into());
+        }
+        let events = paths.events_log(&id)?;
         let path = if events.try_exists()? {
             events
         } else {
@@ -93,6 +100,12 @@ impl Session {
     pub fn load_startup_stub(session_id: &str) -> Result<Self> {
         let id = horon_agent_session_store::SessionId::parse(session_id)?;
         let paths = super::event_store::paths()?;
+        if matches!(
+            std::fs::symlink_metadata(paths.root()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        ) {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "session not found").into());
+        }
         let events = paths.events_log(&id)?;
         let mut session = if events.try_exists()? {
             let loaded = Self::load_startup_stub_events(paths, id)?;

@@ -598,6 +598,9 @@ fn per_user_container_refuses_insecure_home_without_mutating_it() {
         &["repl"][..],
         &["compact-text", "-"][..],
         &["debug", "list"][..],
+        &["diagnostics", "nonexistent.rs"][..],
+        &["package", "list"][..],
+        &["volume", "quiesce"][..],
     ] {
         let output = run_hosted_probe(&user_home, &wide_home, Some(&runtime), args);
         assert!(

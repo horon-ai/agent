@@ -494,7 +494,8 @@ fn source_update_check_status(result: anyhow::Result<Option<bool>>) -> crate::bu
     }
 }
 
-/// Commands that start an agent, daemon, bridge, editor adapter, or MCP client
+/// Commands that start an agent, daemon, bridge, editor adapter, LSP server,
+/// package catalog mutation/inspection, volume lifecycle action, or MCP client
 /// and therefore must prove the hosted container boundary before startup hooks
 /// (`home_sockets`, `logging::init`, permission hardening) can create, follow,
 /// or chmod `HORON_HOME`.
@@ -513,7 +514,9 @@ fn requires_hosted_startup_boundary(command: &Option<Command>) -> bool {
                 | Command::Server { .. }
                 | Command::Debug { .. }
                 | Command::Ambient(_)
-                | Command::Diagnostics { delegate: true, .. }
+                | Command::Diagnostics { .. }
+                | Command::Package { .. }
+                | Command::Volume(_)
         )
     )
 }

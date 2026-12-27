@@ -604,16 +604,22 @@ async fn send_history_from_persisted_session(
 /// right after History. So History never waits long for it.
 /// Model names for the History payload, never waiting for a catalog build.
 ///
-/// Names that are already available ship with History. Otherwise the build
-/// starts in the background (warming the shared routes memo for the follow-up
-/// `GetModelCatalog`) and History ships without names; clients treat an empty
-/// list as "not loaded yet" and fill it from that follow-up.
+/// Names from a warm routes memo ship directly. On a cold daemon, the active
+/// provider's already-loaded switching models ship immediately (filtered to
+/// listable chat names) while the full multi-profile routes memo warms in the
+/// background, so ACP `configOptions` and pickers see configured profile models
+/// on the very first session.
 fn available_models_for_history(provider: Arc<dyn Provider>) -> Vec<String> {
     if let Some(models) = provider.ready_models_display() {
         return models;
     }
+    let immediate: Vec<String> = provider
+        .available_models_for_switching()
+        .into_iter()
+        .filter(|model| crate::provider::is_listable_model_name(model))
+        .collect();
     drop(tokio::task::spawn_blocking(move || provider.available_models_display()));
-    Vec::new()
+    immediate
 }
 
 #[expect(

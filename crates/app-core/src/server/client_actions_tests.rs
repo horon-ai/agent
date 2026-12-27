@@ -153,6 +153,38 @@ fn a_consult_fork_stores_the_flag_and_no_fork_can_widen_it() {
     assert!(!plain.consult, "a normal fork inherited the consult classification");
 }
 
+#[test]
+fn clone_split_session_succeeds_on_fresh_home_before_sessions_dir_exists() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("fresh horon home");
+    let prev_home = std::env::var_os("HORON_HOME");
+    crate::env::set_var("HORON_HOME", temp.path());
+    assert!(
+        !temp.path().join("sessions").exists(),
+        "precondition: fresh HORON_HOME has no sessions directory yet"
+    );
+
+    let mut unsaved_parent =
+        crate::session::Session::create_with_id("session_fresh_side_parent".to_string(), None, None);
+    unsaved_parent.working_dir = Some("/tmp/fresh-side-work".to_string());
+    unsaved_parent.model = Some("mock-ko".to_string());
+
+    let result = clone_split_session(&unsaved_parent.id, Some(&unsaved_parent), true, None);
+    if let Ok((child_id, _)) = &result {
+        let child = crate::session::Session::load(child_id).expect("load saved consult child");
+        assert!(child.consult);
+        assert_eq!(child.parent_id.as_deref(), Some(unsaved_parent.id.as_str()));
+        assert_eq!(child.working_dir.as_deref(), Some("/tmp/fresh-side-work"));
+    }
+
+    if let Some(prev_home) = prev_home {
+        crate::env::set_var("HORON_HOME", prev_home);
+    } else {
+        crate::env::remove_var("HORON_HOME");
+    }
+    result.expect("consult split on a brand-new home must fall back to the live parent");
+}
+
 struct SplitTestHome {
     _directory: tempfile::TempDir,
     previous_home: Option<std::ffi::OsString>,
