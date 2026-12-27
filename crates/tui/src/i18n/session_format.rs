@@ -570,20 +570,126 @@ fn localize_swarm_state_value<'a>(lang: Language, raw: &'a str) -> std::borrow::
         (L::Ko, "(state not reported)") => Some("(상태 미보고)"),
         (L::Ko, "not listed") => Some("목록에 없음"),
         (L::Ko, "not listed in this session list") => Some("이 세션 목록에 없음"),
+        (L::Ko, "spawned") => Some("생성됨"),
+        (L::Ko, "running") => Some("실행 중"),
+        (L::Ko, "running_stale") => Some("응답 지연"),
+        (L::Ko, "queued") => Some("대기열"),
+        (L::Ko, "blocked") => Some("차단됨"),
+        (L::Ko, "pending") => Some("대기 중"),
+        (L::Ko, "todo") => Some("예정"),
+        (L::Ko, "streaming") => Some("출력 중"),
+        (L::Ko, "thinking") => Some("생각 중"),
+        (L::Ko, "ready") => Some("준비됨"),
+        (L::Ko, "completed") => Some("완료됨"),
+        (L::Ko, "done") => Some("완료"),
+        (L::Ko, "failed") => Some("실패"),
+        (L::Ko, "stopped") => Some("중지됨"),
+        (L::Ko, "crashed") => Some("비정상 종료"),
         (L::Jp, "(state not reported)") => Some("(状態未報告)"),
         (L::Jp, "not listed") => Some("一覧になし"),
         (L::Jp, "not listed in this session list") => Some("このセッション一覧にありません"),
+        (L::Jp, "spawned") => Some("起動済み"),
+        (L::Jp, "running") => Some("実行中"),
+        (L::Jp, "running_stale") => Some("応答停滞"),
+        (L::Jp, "queued") => Some("待機列"),
+        (L::Jp, "blocked") => Some("ブロック中"),
+        (L::Jp, "pending") => Some("保留中"),
+        (L::Jp, "todo") => Some("未着手"),
+        (L::Jp, "streaming") => Some("出力中"),
+        (L::Jp, "thinking") => Some("思考中"),
+        (L::Jp, "ready") => Some("準備完了"),
+        (L::Jp, "completed") => Some("完了"),
+        (L::Jp, "done") => Some("完了"),
+        (L::Jp, "failed") => Some("失敗"),
+        (L::Jp, "stopped") => Some("停止"),
+        (L::Jp, "crashed") => Some("異常終了"),
         (L::Zh, "(state not reported)") => Some("(未报告状态)"),
         (L::Zh, "not listed") => Some("未列出"),
         (L::Zh, "not listed in this session list") => Some("未在此会话列表中"),
+        (L::Zh, "spawned") => Some("已启动"),
+        (L::Zh, "running") => Some("运行中"),
+        (L::Zh, "running_stale") => Some("响应停滞"),
+        (L::Zh, "queued") => Some("排队中"),
+        (L::Zh, "blocked") => Some("已阻塞"),
+        (L::Zh, "pending") => Some("等待中"),
+        (L::Zh, "todo") => Some("待办"),
+        (L::Zh, "streaming") => Some("输出中"),
+        (L::Zh, "thinking") => Some("思考中"),
+        (L::Zh, "ready") => Some("就绪"),
+        (L::Zh, "completed") => Some("已完成"),
+        (L::Zh, "done") => Some("完成"),
+        (L::Zh, "failed") => Some("失败"),
+        (L::Zh, "stopped") => Some("已停止"),
+        (L::Zh, "crashed") => Some("异常退出"),
         (L::Es, "(state not reported)") => Some("(estado no informado)"),
         (L::Es, "not listed") => Some("no listado"),
         (L::Es, "not listed in this session list") => Some("no aparece en esta lista de sesiones"),
+        (L::Es, "spawned") => Some("iniciado"),
+        (L::Es, "running") => Some("en ejecución"),
+        (L::Es, "running_stale") => Some("sin respuesta"),
+        (L::Es, "queued") => Some("en cola"),
+        (L::Es, "blocked") => Some("bloqueado"),
+        (L::Es, "pending") => Some("pendiente"),
+        (L::Es, "todo") => Some("por hacer"),
+        (L::Es, "streaming") => Some("transmitiendo"),
+        (L::Es, "thinking") => Some("pensando"),
+        (L::Es, "ready") => Some("listo"),
+        (L::Es, "completed") => Some("completado"),
+        (L::Es, "done") => Some("hecho"),
+        (L::Es, "failed") => Some("fallido"),
+        (L::Es, "stopped") => Some("detenido"),
+        (L::Es, "crashed") => Some("colgado"),
         _ => None,
     };
     match mapped {
         Some(text) => std::borrow::Cow::Borrowed(text),
         None => std::borrow::Cow::Borrowed(raw),
+    }
+}
+
+fn localize_no_directory(lang: Language, raw: &str) -> &str {
+    use Language as L;
+    match (lang, raw) {
+        (L::Ko, "(no directory)") => "(디렉터리 없음)",
+        (L::Jp, "(no directory)") => "(ディレクトリなし)",
+        (L::Zh, "(no directory)") => "(无目录)",
+        (L::Es, "(no directory)") => "(sin directorio)",
+        _ => raw,
+    }
+}
+
+fn localize_session_status<'a>(lang: Language, raw: &'a str) -> std::borrow::Cow<'a, str> {
+    use Language as L;
+    let mapped = match (lang, raw) {
+        (L::Ko, "attached") => Some("연결됨"),
+        (L::Ko, "detached") => Some("연결 해제됨"),
+        (L::Ko, "idle") => Some("대기"),
+        (L::Ko, "active") => Some("활성"),
+        (L::Ko, "closed") => Some("닫힘"),
+        (L::Ko, "archived") => Some("보관됨"),
+        (L::Jp, "attached") => Some("接続中"),
+        (L::Jp, "detached") => Some("切断済み"),
+        (L::Jp, "idle") => Some("待機中"),
+        (L::Jp, "active") => Some("アクティブ"),
+        (L::Jp, "closed") => Some("終了"),
+        (L::Jp, "archived") => Some("アーカイブ済み"),
+        (L::Zh, "attached") => Some("已连接"),
+        (L::Zh, "detached") => Some("已断开"),
+        (L::Zh, "idle") => Some("空闲"),
+        (L::Zh, "active") => Some("活跃"),
+        (L::Zh, "closed") => Some("已关闭"),
+        (L::Zh, "archived") => Some("已归档"),
+        (L::Es, "attached") => Some("conectada"),
+        (L::Es, "detached") => Some("desconectada"),
+        (L::Es, "idle") => Some("inactiva"),
+        (L::Es, "active") => Some("activa"),
+        (L::Es, "closed") => Some("cerrada"),
+        (L::Es, "archived") => Some("archivada"),
+        _ => None,
+    };
+    match mapped {
+        Some(text) => std::borrow::Cow::Borrowed(text),
+        None => localize_swarm_state_value(lang, raw),
     }
 }
 
@@ -638,13 +744,7 @@ fn localize_swarm_preview_line(lang: Language, line: &str) -> String {
             L::Es => "directorio",
             L::En => "directory",
         };
-        let value = match (lang, rest) {
-            (L::Ko, "(no directory)") => "(디렉터리 없음)",
-            (L::Jp, "(no directory)") => "(ディレクトリなし)",
-            (L::Zh, "(no directory)") => "(无目录)",
-            (L::Es, "(no directory)") => "(sin directorio)",
-            _ => rest,
-        };
+        let value = localize_no_directory(lang, rest);
         return format!("{key}: {value}");
     }
     if let Some(rest) = line.strip_prefix("session: ") {
@@ -688,23 +788,26 @@ fn localize_swarm_preview_line(lang: Language, line: &str) -> String {
     }
 }
 
-/// Localize `/switch` and `/resume` session picker detail (`attached`) and
-/// preview speaker prefixes (`you:`, `assistant:`) while keeping English exact.
+/// Localize `/switch` and `/resume` session picker detail (session status),
+/// header line (`{directory} · {detail}`), and preview speaker prefixes
+/// (`you:`, `assistant:`) while keeping English exact.
 pub(crate) fn localize_session_picker_parts(lang: Language, detail: &str, preview: &[String]) -> (String, Vec<String>) {
     use Language as L;
     if lang == L::En {
         return (detail.to_string(), preview.to_vec());
     }
-    let detail = match (lang, detail) {
-        (L::Ko, "attached") => "연결됨".to_string(),
-        (L::Jp, "attached") => "接続中".to_string(),
-        (L::Zh, "attached") => "已连接".to_string(),
-        (L::Es, "attached") => "conectada".to_string(),
-        _ => detail.to_string(),
-    };
+    let detail = localize_session_status(lang, detail).into_owned();
     let preview = preview
         .iter()
-        .map(|line| {
+        .enumerate()
+        .map(|(index, line)| {
+            if index == 0
+                && let Some((dir, tail)) = line.rsplit_once(" · ")
+            {
+                let localized_dir = localize_no_directory(lang, dir);
+                let localized_tail = localize_session_status(lang, tail);
+                return format!("{localized_dir} · {localized_tail}");
+            }
             if let Some(rest) = line.strip_prefix("you: ") {
                 let prefix = match lang {
                     L::Ko => "나: ",
@@ -835,13 +938,25 @@ mod tests {
             Language::Ko,
             "attached",
             &[
-                "/tmp/repo · 12-28 06:40".to_string(),
+                "(no directory) · attached".to_string(),
                 "you: 안녕".to_string(),
                 "assistant: 반갑습니다".to_string(),
             ],
         );
         assert_eq!(ko_sdetail, "연결됨");
+        assert_eq!(ko_spreview[0], "(디렉터리 없음) · 연결됨");
         assert_eq!(ko_spreview[1], "나: 안녕");
         assert_eq!(ko_spreview[2], "어시스턴트: 반갑습니다");
+
+        // Real daemon swarm lifecycle states localize cleanly while English and unknown states stay exact.
+        let mut live_child = child.clone();
+        live_child.detail = "completed".to_string();
+        live_child.preview[0] = "state: running".to_string();
+        let (_, ko_live_detail, ko_live_preview) = localize_swarm_row(Language::Ko, &live_child);
+        assert_eq!(ko_live_detail, "완료됨");
+        assert_eq!(ko_live_preview[0], "상태: 실행 중");
+        let (_, en_live_detail, en_live_preview) = localize_swarm_row(Language::En, &live_child);
+        assert_eq!(en_live_detail, "completed");
+        assert_eq!(en_live_preview[0], "state: running");
     }
 }

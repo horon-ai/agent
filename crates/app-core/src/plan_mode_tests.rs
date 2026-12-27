@@ -239,7 +239,7 @@ fn plan_command_reports_clear_off_state_accepts_reject_reason_and_localizes_kore
         session,
         SubmittedPlan {
             request_id: "req-reject-ko".to_string(),
-            text: "1단계: 수정 후 test 실행".to_string(),
+            text: "1단계: 수정 후 회귀 시험 및 검증 실행".to_string(),
             files: vec!["src/main.rs".to_string()],
         },
     );
@@ -247,6 +247,24 @@ fn plan_command_reports_clear_off_state_accepts_reject_reason_and_localizes_kore
     let (_data, ko_review) = command(session, &["review".to_string()]).expect("/plan review in ko");
     assert!(ko_review.contains("검토 결과입니다"), "{ko_review}");
     assert!(ko_review.contains("지적 사항이 없습니다"), "{ko_review}");
+
+    // A flawed plan under Korean renders every finding detail in Korean (never mixed English).
+    record_submission(
+        session,
+        SubmittedPlan {
+            request_id: "req-flawed-ko".to_string(),
+            text: "코드만 수정".to_string(),
+            files: vec!["../escape.rs".to_string(), "../escape.rs".to_string()],
+        },
+    );
+    let (_data, ko_flawed) = command(session, &["review".to_string()]).expect("/plan review flawed in ko");
+    assert!(ko_flawed.contains("작업 폴더 바깥으로 벗어납니다"), "{ko_flawed}");
+    assert!(ko_flawed.contains("중복 기재되어 있습니다"), "{ko_flawed}");
+    assert!(
+        ko_flawed.contains("테스트, 검증 또는 빌드 단계가 본문에 없습니다"),
+        "{ko_flawed}"
+    );
+    assert!(!ko_flawed.contains("the text names no test"), "{ko_flawed}");
 
     let (ko_data, ko_reject) = command(
         session,

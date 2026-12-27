@@ -83,10 +83,35 @@ pub fn review(plan: &SubmittedPlan) -> PlanReview {
         }
     }
     let lower = plan.text.to_ascii_lowercase();
-    if !["test", "verify", "check", "build", "lint"]
-        .iter()
-        .any(|word| lower.contains(word))
-    {
+    const VERIFY_WORDS: &[&str] = &[
+        "test",
+        "verify",
+        "check",
+        "build",
+        "lint",
+        "테스트",
+        "시험",
+        "검증",
+        "확인",
+        "빌드",
+        "린트",
+        "テスト",
+        "検証",
+        "確認",
+        "ビルド",
+        "リント",
+        "测试",
+        "验证",
+        "检查",
+        "构建",
+        "校验",
+        "prueba",
+        "pruebas",
+        "verificar",
+        "comprobar",
+        "compilar",
+    ];
+    if !VERIFY_WORDS.iter().any(|word| lower.contains(word)) {
         add(
             Severity::Advisory,
             "no_verification",
@@ -146,7 +171,8 @@ pub fn render_in(review: &PlanReview, lang: Language) -> String {
             (Language::Es, Severity::Concern) => "aviso",
             (Language::Es, Severity::Advisory) => "nota",
         };
-        if writeln!(text, "- [{label}] {}: {}", finding.code, finding.detail).is_err() {
+        let detail = localized_finding_detail(finding, lang);
+        if writeln!(text, "- [{label}] {}: {detail}", finding.code).is_err() {
             return text;
         }
     }
@@ -166,6 +192,68 @@ pub fn render_in(review: &PlanReview, lang: Language) -> String {
         }
     });
     text
+}
+
+fn localized_finding_detail(finding: &Finding, lang: Language) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if lang == Language::En {
+        return Cow::Borrowed(finding.detail.as_str());
+    }
+    match finding.code {
+        "no_files" => Cow::Borrowed(match lang {
+            Language::Ko => "계획에 변경할 파일이 하나도 적혀 있지 않습니다",
+            Language::Jp => "変更対象のファイルが1件も挙げられていません",
+            Language::Zh => "计划未列出任何要修改的文件",
+            Language::Es => "el plan no enumera ningún archivo que pretenda modificar",
+            Language::En => finding.detail.as_str(),
+        }),
+        "path_outside_workspace" => {
+            if let Some(file) = finding
+                .detail
+                .strip_suffix(" is absolute or climbs out of the workspace")
+            {
+                Cow::Owned(match lang {
+                    Language::Ko => format!("{file} 경로가 절대 경로이거나 작업 폴더 바깥으로 벗어납니다"),
+                    Language::Jp => format!("{file} は絶対パスかワークスペース外を参照しています"),
+                    Language::Zh => format!("{file} 是绝对路径或超出了工作区范围"),
+                    Language::Es => format!("{file} es una ruta absoluta o sale del espacio de trabajo"),
+                    Language::En => finding.detail.clone(),
+                })
+            } else {
+                Cow::Borrowed(finding.detail.as_str())
+            }
+        }
+        "duplicate_file" => {
+            if let Some(file) = finding.detail.strip_suffix(" is listed more than once") {
+                Cow::Owned(match lang {
+                    Language::Ko => format!("{file} 경로가 두 번 이상 중복 기재되어 있습니다"),
+                    Language::Jp => format!("{file} が複数回記載されています"),
+                    Language::Zh => format!("{file} 被重复列出了多次"),
+                    Language::Es => format!("{file} aparece listado más de una vez"),
+                    Language::En => finding.detail.clone(),
+                })
+            } else {
+                Cow::Borrowed(finding.detail.as_str())
+            }
+        }
+        "no_verification" => Cow::Borrowed(match lang {
+            Language::Ko => "작업 완료를 확인할 테스트, 검증 또는 빌드 단계가 본문에 없습니다",
+            Language::Jp => "完了を確認するテスト・検証・ビルド手順が本文に記載されていません",
+            Language::Zh => "计划正文未说明用于确认完成的测试、验证或构建步骤",
+            Language::Es => "el texto no indica ninguna prueba, verificación o compilación para confirmar el trabajo",
+            Language::En => finding.detail.as_str(),
+        }),
+        "long_plan" => Cow::Owned(match lang {
+            Language::Ko => format!("계획 길이가 {LONG_PLAN_CHARS}자를 넘어 한 번에 검토하기 어렵습니다"),
+            Language::Jp => format!("プランが {LONG_PLAN_CHARS} 文字を超えており一度に確認しにくいです"),
+            Language::Zh => format!("计划超过 {LONG_PLAN_CHARS} 个字符，难以一次性审查"),
+            Language::Es => {
+                format!("el plan supera los {LONG_PLAN_CHARS} caracteres y resulta difícil de revisar de una vez")
+            }
+            Language::En => finding.detail.clone(),
+        }),
+        _ => Cow::Borrowed(finding.detail.as_str()),
+    }
 }
 
 #[cfg(test)]
