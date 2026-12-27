@@ -17,6 +17,7 @@ mod remote;
 pub mod schema_cache;
 mod sources;
 mod tool;
+mod tool_result;
 
 pub use client::{
     DEFAULT_MCP_REQUEST_TIMEOUT, McpClient, McpHandle, PROMPTS_LIST_CHANGED_NOTIFICATION,
@@ -30,5 +31,6 @@ pub use protocol::*;
 pub use schema_cache::{McpSchemaCache, fingerprint_config};
 pub use tool::{
     McpTool, create_mcp_tools, create_mcp_tools_from_cached, create_mcp_tools_from_cached_many, dispatch_name,
-    dispatch_names, render_prompt_result, render_resource_body, render_resource_content, take_accept_large_output,
+    dispatch_names, render_prompt_result, render_resource_body, take_accept_large_output,
 };
+pub use tool_result::tool_output;

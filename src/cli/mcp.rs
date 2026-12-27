@@ -116,8 +116,17 @@ pub(crate) async fn run(action: McpCommand) -> Result<()> {
                 crate::mcp::hosted::HostedOperation::Stdio
             };
             crate::mcp::hosted::check(policy, &crate::mcp::hosted::HostedRequest::server(operation, &name))?;
-            let mut client = crate::mcp::McpClient::connect(name.clone(), server).await
-                .with_context(|| format!("Failed to connect to MCP server '{name}'. For remote OAuth authentication, run `horon-agent mcp login {name}` first."))?;
+            let mut client = crate::mcp::McpClient::connect(name.clone(), server)
+                .await
+                .with_context(|| {
+                    // Signing in cannot help a local program that does not start.
+                    let login = if server.is_remote() {
+                        format!(" If it asks for authorization, run `horon-agent mcp login {name}` first.")
+                    } else {
+                        String::new()
+                    };
+                    format!("Failed to connect to MCP server '{name}'.{login}")
+                })?;
             let info = client.server_info();
             let mut tools = client.tools();
             tools.sort_by(|left, right| left.name.cmp(&right.name));

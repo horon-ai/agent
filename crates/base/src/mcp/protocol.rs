@@ -219,10 +219,27 @@ pub struct McpToolDef {
     pub input_schema: Value,
 }
 
+/// One page of a list result. A server may split any of its lists, and names
+/// the next page with `nextCursor`.
+pub trait ListPage: serde::de::DeserializeOwned {
+    type Item;
+    /// The entries of this page and the cursor of the next one.
+    fn into_parts(self) -> (Vec<Self::Item>, Option<String>);
+}
+
 /// tools/list result
 #[derive(Debug, Clone, Deserialize)]
 pub struct ToolsListResult {
     pub tools: Vec<McpToolDef>,
+    #[serde(rename = "nextCursor", default)]
+    pub next_cursor: Option<String>,
+}
+
+impl ListPage for ToolsListResult {
+    type Item = McpToolDef;
+    fn into_parts(self) -> (Vec<McpToolDef>, Option<String>) {
+        (self.tools, self.next_cursor)
+    }
 }
 
 /// tools/call params
@@ -235,7 +252,11 @@ pub struct ToolCallParams {
 /// tools/call result
 #[derive(Debug, Clone, Deserialize)]
 pub struct ToolCallResult {
+    #[serde(default)]
     pub content: Vec<ContentBlock>,
+    /// The result as JSON, from a tool that declares an `outputSchema`.
+    #[serde(rename = "structuredContent", default)]
+    pub structured_content: Option<Value>,
     #[serde(rename = "isError", default)]
     pub is_error: bool,
 }
@@ -252,8 +273,34 @@ pub enum ContentBlock {
         #[serde(rename = "mimeType")]
         mime_type: String,
     },
+    #[serde(rename = "audio")]
+    Audio {
+        data: String,
+        #[serde(rename = "mimeType")]
+        mime_type: String,
+    },
     #[serde(rename = "resource")]
     Resource { resource: ResourceContent },
+    #[serde(rename = "resource_link")]
+    ResourceLink(ResourceLink),
+    /// A block type a later protocol version added. One such block must not
+    /// cost the caller the rest of the result.
+    #[serde(other)]
+    Unsupported,
+}
+
+/// A resource a tool result points at instead of embedding it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ResourceLink {
+    pub uri: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(rename = "mimeType", default)]
+    pub mime_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -282,6 +329,15 @@ pub struct McpResourceDef {
 pub struct ResourcesListResult {
     #[serde(default)]
     pub resources: Vec<McpResourceDef>,
+    #[serde(rename = "nextCursor", default)]
+    pub next_cursor: Option<String>,
+}
+
+impl ListPage for ResourcesListResult {
+    type Item = McpResourceDef;
+    fn into_parts(self) -> (Vec<McpResourceDef>, Option<String>) {
+        (self.resources, self.next_cursor)
+    }
 }
 
 /// resources/read params
@@ -322,6 +378,15 @@ pub struct McpPromptDef {
 pub struct PromptsListResult {
     #[serde(default)]
     pub prompts: Vec<McpPromptDef>,
+    #[serde(rename = "nextCursor", default)]
+    pub next_cursor: Option<String>,
+}
+
+impl ListPage for PromptsListResult {
+    type Item = McpPromptDef;
+    fn into_parts(self) -> (Vec<McpPromptDef>, Option<String>) {
+        (self.prompts, self.next_cursor)
+    }
 }
 
 /// prompts/get params

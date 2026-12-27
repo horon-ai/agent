@@ -862,6 +862,21 @@ Every file takes the server map under `mcpServers` (the Claude Code key) or `ser
 - Environment expansion (`${VAR}`) and removal of unlaunchable entries happen after merging, every time.
 - A hosted daemon refuses a server its mode forbids before anything starts: a shared worker refuses every MCP connection, and a per-user container keeps its own. `[hosting] allowed_mcp_servers` narrows the names a hosted process may connect (absent leaves all, empty refuses all). Each refusal is an explicit error to the caller and one `HOSTED_POLICY` audit line; [hosted MCP and extension isolation](/reference/safety/security) has the matrix, and a refused package server is reported to the session's next turn.
 
+### Tool results
+
+Every route to a server tool (its own `mcp__*` proxy, `mcp_call`, a package's server) converts the reply in one place (`crates/base/src/mcp/tool_result.rs`).
+
+| Block in the reply | What the model gets |
+| --- | --- |
+| `text`, text of an embedded `resource` | The text, fitted to the MCP result budget unless `accept_large_output: true`. |
+| `image`, an embedded `resource` with an image MIME type | The picture itself, attached like one from `read`, and one line with its type and size. One larger than 20 MB, or in a format providers refuse, is named with the reason instead. |
+| `resource_link` | One line with the URI, for `read_resource`. |
+| `audio`, a binary `resource`, a type this version does not know | One line that names it. |
+| `structuredContent` | Its JSON, when the reply has no text. A server is asked to repeat it as text, so a reply with text shows the text alone. |
+
+- `tools/list`, `resources/list` and `prompts/list` are read to the last page (`nextCursor`). A cursor that comes back twice ends the list.
+- A call the client stops waiting for, because it timed out or the turn was stopped, sends `notifications/cancelled` with its request id.
+
 ### Resources and prompts
 
 Servers that publish resources or prompts are reached through the same `mcp` tool, so the core tool list and the deferred-loading layout do not change.

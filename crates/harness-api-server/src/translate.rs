@@ -2,6 +2,7 @@
 //! internal protocol. Kept side-effect free so it is trivially unit-testable.
 
 pub(crate) mod a2ui;
+mod cancel_tail;
 mod cancellable_work;
 mod compact_handoff;
 mod consult;
@@ -178,6 +179,8 @@ pub struct BridgeState {
     observed_turn_active: bool,
     /// Deduplicate specific limit/cancel notices from the subsequent failure.
     turn_stop_reported: bool,
+    /// Frames of a cancelled turn that arrive after its end.
+    cancel_tail: cancel_tail::CancelTail,
     activity_version: u64,
     pending_activity_snapshots: std::collections::HashMap<u64, u64>,
     /// Control requests also emit done, sometimes after their richer reply.
@@ -1953,6 +1956,9 @@ impl BridgeState {
                     self.text_attempt.clear();
                     return vec![ServerFrame::reply(api_id, ApiEvent::Ok)];
                 }
+                if self.cancel_tail.takes_done(id) {
+                    return vec![];
+                }
                 // Subscribe and controls also emit `done`. Exclude their ids,
                 // but retain session-scoped completions fanned out by another
                 // attachment or a server-initiated turn (whose id is zero).
@@ -1965,6 +1971,8 @@ impl BridgeState {
                     self.turn_stop_reported = false;
                     self.activity_version += 1;
                     self.pending_message_id = None;
+                    self.cancel_tail
+                        .turn_ended((completed_message || completed_idle_interrupt).then_some(id));
                     // Any other retained soft interrupts were queued into the
                     // turn which just ended. Their ids will not emit `done`.
                     self.pending_soft_interrupt_ids.clear();
@@ -1980,6 +1988,9 @@ impl BridgeState {
                 }
             }
             "turn_stopped" | "provider_guardrail" => {
+                if event["reason"] == "interrupted" {
+                    self.cancel_tail.turn_cancelled();
+                }
                 if self.session_id.is_none() || self.turn_stop_reported {
                     return vec![];
                 }
@@ -2005,12 +2016,19 @@ impl BridgeState {
                 })]
             }
             "interrupted" => {
+                let stale = self.cancel_tail.takes_interrupted();
+                if stale && self.pending_message_id.is_some() {
+                    return vec![];
+                }
                 self.activity_version += 1;
                 let mut frames = vec![];
                 // Older runtimes may only emit Interrupted. An idle cancel is
                 // not an abnormal turn, and a late notice after Done is not a
                 // second stop. Keep observed activity until Done for observers.
-                if !self.turn_stop_reported && (self.observed_turn_active || self.pending_message_id.is_some()) {
+                if !stale
+                    && !self.turn_stop_reported
+                    && (self.observed_turn_active || self.pending_message_id.is_some())
+                {
                     self.turn_stop_reported = true;
                     frames.push(ServerFrame::event(ApiEvent::TurnStopped {
                         session_id: session(self),
@@ -2583,7 +2601,7 @@ impl BridgeState {
                 }];
                 if reply_to.is_none() && self.turn_stop_reported {
                     self.turn_stop_reported = false;
-                    self.pending_message_id = None;
+                    self.cancel_tail.turn_ended(self.pending_message_id.take());
                     self.pending_soft_interrupt_ids.clear();
                     frames.extend(self.finish_text());
                     self.text_attempt.clear();
