@@ -554,7 +554,8 @@ fn line_height(measure: &mut MeasureCells, line: &Indented, width: usize) -> usi
             }
             column += text.len();
         } else {
-            for character in text.chars() {
+            let cleaned = crate::look::strip_ansi_escapes(text);
+            for character in cleaned.chars() {
                 push_measure(measure, &mut column, character);
             }
         }
@@ -580,7 +581,8 @@ fn str_height(measure: &mut MeasureCells, text: &str, inner: usize, indent: usiz
         }
         column = text.len();
     } else {
-        for character in text.chars() {
+        let cleaned = crate::look::strip_ansi_escapes(text);
+        for character in cleaned.chars() {
             push_measure(measure, &mut column, character);
         }
     }
@@ -649,7 +651,8 @@ fn fill(cells: &mut Cells, line: &Line<'static>) -> (usize, bool) {
             }
             column += text.len();
         } else {
-            for character in text.chars() {
+            let cleaned = crate::look::strip_ansi_escapes(text);
+            for character in cleaned.chars() {
                 if !character.is_ascii() {
                     ascii_only = false;
                 }
@@ -672,7 +675,8 @@ fn fill_row(cells: &mut Cells, style: Style, text: &str) -> (usize, bool) {
     }
     let mut column = 0;
     let mut ascii_only = true;
-    for character in text.chars() {
+    let cleaned = crate::look::strip_ansi_escapes(text);
+    for character in cleaned.chars() {
         if !character.is_ascii() {
             ascii_only = false;
         }

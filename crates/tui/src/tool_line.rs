@@ -465,7 +465,8 @@ pub fn cut_output(output: &str, lines: usize) -> Option<OutputHead> {
             if rows.is_empty() {
                 rows.reserve(keep);
             }
-            rows.push(truncate_cells(row, MAX_PREVIEW_CELLS));
+            let clean = crate::look::strip_ansi_escapes(row);
+            rows.push(truncate_cells(&clean, MAX_PREVIEW_CELLS));
         }
     }
     if total_rows == 0 {

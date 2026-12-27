@@ -111,15 +111,3 @@ async fn watch(
         Err(e) => Err(anyhow::anyhow!("Failed to await members: {}", e)),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::timeout_secs_from_minutes;
-
-    #[test]
-    fn timeout_minutes_clamps_zero_and_prevents_multiplication_overflow() {
-        assert_eq!(timeout_secs_from_minutes(None), 3_600);
-        assert_eq!(timeout_secs_from_minutes(Some(0)), 60);
-        assert_eq!(timeout_secs_from_minutes(Some(u64::MAX)), 86_400);
-    }
-}

@@ -267,3 +267,10 @@ fn test_ctx(session_id: &str, working_dir: &Path) -> ToolContext {
 include!("communicate_tests/input_format.rs");
 include!("communicate_tests/end_to_end.rs");
 include!("communicate_tests/agent_defs.rs");
+
+#[test]
+fn timeout_minutes_clamps_zero_and_prevents_multiplication_overflow() {
+    assert_eq!(super::timeout_secs_from_minutes(None), 3_600);
+    assert_eq!(super::timeout_secs_from_minutes(Some(0)), 60);
+    assert_eq!(super::timeout_secs_from_minutes(Some(u64::MAX)), 86_400);
+}

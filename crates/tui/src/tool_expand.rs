@@ -289,6 +289,8 @@ impl ExpandState {
 /// copy stays valid text rather than half a character. The note is a line of its
 /// own, which is what keeps a cut view from reading as the tool's own last line.
 fn bounded(output: &str) -> String {
+    let cleaned = crate::look::strip_ansi_escapes(output);
+    let output = cleaned.as_ref();
     if output.len() <= MAX_KEPT_BYTES {
         return output.to_string();
     }
@@ -374,5 +376,17 @@ mod tests {
         assert!(!state.retained("none", None).previews_off);
         state.set_previews(false);
         assert!(state.retained("none", None).previews_off);
+    }
+
+    #[test]
+    fn tool_preview_and_expanded_output_strip_ansi_escapes() {
+        let raw = "\x1b[32m도구초록한글\x1b[0m\n\x1b[31m둘째줄\x1b[0m\n";
+        let head = crate::tool_line::cut_output(raw, 3).expect("preview");
+        assert_eq!(head.rows, vec!["도구초록한글", "둘째줄"]);
+
+        let mut state = ExpandState::default();
+        state.record("c1", raw);
+        assert!(state.toggle());
+        assert_eq!(state.retained("c1", Some(key())).text, Some("도구초록한글\n둘째줄\n"));
     }
 }

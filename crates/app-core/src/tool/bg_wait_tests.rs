@@ -118,7 +118,7 @@ fn wait_tool_children_returns_finished_child() {
 }
 
 #[test]
-fn bg_cleanup_with_extreme_max_age_and_list_with_utf8_session_id_do_not_panic() {
+fn wait_tool_cleanup_with_extreme_max_age_and_list_with_utf8_session_id_do_not_panic() {
     let _guard = crate::storage::lock_test_env();
     let _env = TestEnv::new("");
 
