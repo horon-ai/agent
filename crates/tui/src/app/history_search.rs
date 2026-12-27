@@ -13,9 +13,6 @@
 use super::App;
 use crate::overlays::picker::{Kind, Picker, Row};
 
-/// What the list says when nothing was sent from this editor yet.
-const EMPTY: &str = "no earlier drafts";
-
 impl App {
     /// Open the list of drafts sent before this one, newest first.
     ///
@@ -29,7 +26,8 @@ impl App {
             .map(|(position, draft)| draft_row(position, draft, &self.symbols))
             .collect();
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleHistory);
-        self.picker = Some(Picker::new(Kind::History, title, rows, EMPTY).with_language(self.language));
+        let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptyHistory);
+        self.picker = Some(Picker::new(Kind::History, title, rows, empty).with_language(self.language));
     }
 
     /// Put the draft a chosen row names back in the editor.

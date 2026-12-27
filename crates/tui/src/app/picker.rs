@@ -728,19 +728,25 @@ impl App {
         // this session's, never the one just left.
         self.load_notes();
         if history_empty && !started {
-            self.transcript.push_notice("the stored session has no messages");
+            self.transcript.push_notice(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::NoticeSessionEmpty,
+            ));
         }
-        self.transcript.push_notice(if started {
-            format!("started a new session {session_id}")
+        let session_notice_key = if started {
+            crate::i18n::ScreenKey::NoticeSessionStarted
         } else {
-            format!("resumed {session_id}")
-        });
+            crate::i18n::ScreenKey::NoticeSessionResumed
+        };
+        self.transcript
+            .push_notice(crate::i18n::screen(self.language, session_notice_key).replace("{id}", &session_id));
         // Said after the redraw, which clears the conversation: the messages
         // steered into the session left behind are still that session's.
         if left_waiting > 0 {
-            self.transcript.push_notice(format!(
-                "{left_waiting} message(s) sent into the session you left stay with that session"
-            ));
+            self.transcript.push_notice(
+                crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeSessionLeftWaiting)
+                    .replace("{n}", &left_waiting.to_string()),
+            );
         }
     }
 
@@ -785,13 +791,15 @@ impl App {
             return None;
         }
         if !self.todos.items().is_empty() && self.todos.revision().is_none() {
-            self.transcript
-                .push_notice("todo: this harness does not report a list revision; the list is read-only");
+            self.transcript.push_notice(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::NoticeTodoNoRevision,
+            ));
         }
         let rows = todo_rows(self.todos.items());
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleTodos);
-        self.picker =
-            Some(Picker::new(Kind::Todos, title, rows, "this session has no todos").with_language(self.language));
+        let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptyTodos);
+        self.picker = Some(Picker::new(Kind::Todos, title, rows, empty).with_language(self.language));
         None
     }
 

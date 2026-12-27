@@ -157,8 +157,14 @@ impl Tool for GenerateImageTool {
         })
     }
 
-    async fn execute(&self, input: Value, _ctx: ToolContext) -> Result<ToolOutput> {
-        let call = serde_json::from_value::<GenerateImageInput>(input)?.into_call()?;
+    async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
+        let mut call = serde_json::from_value::<GenerateImageInput>(input)?.into_call()?;
+        for raw in &mut call.input {
+            let resolved = ctx.resolve_path(std::path::Path::new(raw));
+            super::path_policy::enforce_path("read", &resolved, &ctx)?;
+            super::path_policy::refuse_special_file(&resolved)?;
+            *raw = resolved.to_string_lossy().into_owned();
+        }
         let profile = active_profile_name().ok_or_else(|| {
             anyhow::anyhow!(
                 "no named provider profile is active, so the `image` role cannot be resolved. \

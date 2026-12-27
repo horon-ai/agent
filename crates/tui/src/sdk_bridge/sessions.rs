@@ -545,16 +545,8 @@ pub(super) fn boundaries(messages: &[HistoryMessage]) -> Vec<ForkRow> {
             boundary,
             label,
             detail: format!("#{ordinal}"),
-            preview: vec![
-                "fork before this recorded message".to_string(),
-                if text.is_empty() {
-                    "you: (no text)".to_string()
-                } else {
-                    format!("you: {text}")
-                },
-                format!("the branch keeps the {kept} stored messages before it"),
-                "the original session keeps every message".to_string(),
-            ],
+            message_text: text,
+            kept,
         });
     }
     rows.reverse();

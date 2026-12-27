@@ -149,6 +149,7 @@ fn files_are_sorted_by_the_bytes_of_their_paths() {
             glob: None,
             hidden: false,
             no_ignore: true,
+            allow_path: None,
         };
         map_files(&scope, |file| Some(file.display_path())).unwrap()
     };
@@ -190,6 +191,7 @@ fn glob_and_type_filters_match_raw_bytes_not_lossy_display() {
             glob,
             hidden: false,
             no_ignore: true,
+            allow_path: None,
         };
         map_files(&scope, |file| Some(file.display_path())).unwrap()
     };

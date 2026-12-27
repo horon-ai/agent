@@ -709,7 +709,7 @@ impl Agent {
             let mut retry_after_compaction = false;
             let mut retry_after_recovery = false;
             let mut retry_after_stream_drop = false;
-            let mut prose_repeat_stop = false;
+            let mut text_guard_outcome = super::stream_rules::BlockingTextGuardOutcome::Continue;
             let mut prose_guard = crate::config::config()
                 .features
                 .repeat_guard
@@ -834,19 +834,23 @@ impl Agent {
                         }
                     }
                     StreamEvent::TextDelta(text) => {
+                        text_content.push_str(&text);
+                        text_guard_outcome = self.check_blocking_text_guards(
+                            &mut stream_rule_state,
+                            &mut prose_guard,
+                            &text_content,
+                            &text,
+                            print_output,
+                        )?;
+                        if !matches!(
+                            text_guard_outcome,
+                            super::stream_rules::BlockingTextGuardOutcome::Continue
+                        ) {
+                            break;
+                        }
                         if print_output && !self.is_graceful_shutdown() {
                             print!("{}", text);
                             io::stdout().flush()?;
-                        }
-                        text_content.push_str(&text);
-                        if let Some(sentence) = prose_guard.as_mut().and_then(|guard| guard.feed(&text)) {
-                            logging::warn("Repeated prose detected; stopping the turn");
-                            let notice = self.finish_prose_repeat_stop(&text_content, &sentence)?;
-                            if print_output && !self.is_graceful_shutdown() {
-                                println!("\n{}", notice);
-                            }
-                            prose_repeat_stop = true;
-                            break;
                         }
                     }
                     StreamEvent::TextSuffixReplace { old_text, new_text } => {
@@ -1277,8 +1281,10 @@ impl Agent {
                 }
             }
 
-            if prose_repeat_stop {
-                break;
+            match text_guard_outcome {
+                super::stream_rules::BlockingTextGuardOutcome::Stop => break,
+                super::stream_rules::BlockingTextGuardOutcome::Retry => continue,
+                super::stream_rules::BlockingTextGuardOutcome::Continue => {}
             }
 
             let reported_usage = TokenUsage {
@@ -1348,6 +1354,7 @@ impl Agent {
             self.set_last_usage(reported_usage);
 
             let visible_text_is_empty = text_content.trim().is_empty();
+            self.apply_passive_text_stream_rules(&mut stream_rule_state, &text_content);
 
             // Add assistant message to history. Avoid persisting whitespace-only text as a
             // successful visible answer: some OpenRouter/Kimi tool continuations can finish

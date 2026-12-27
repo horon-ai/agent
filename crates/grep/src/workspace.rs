@@ -18,7 +18,7 @@ const BATCH: usize = 16;
 const ALONE_ENTRIES: usize = 4000;
 const MAX_THREADS: usize = 12;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct SearchScope<'a> {
     pub root: &'a Path,
     /// The one file to search, which no ignore file or glob leaves out.
@@ -27,6 +27,8 @@ pub struct SearchScope<'a> {
     pub glob: Option<&'a str>,
     pub hidden: bool,
     pub no_ignore: bool,
+    /// Optional per-file predicate checked before a walked file is opened.
+    pub allow_path: Option<&'a (dyn Fn(&Path) -> bool + Sync)>,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +96,7 @@ pub fn every_file(root: &Path, hidden: bool) -> Vec<FileEntry> {
         glob: None,
         hidden,
         no_ignore: false,
+        allow_path: None,
     };
     let walk = Walk {
         scope: &scope,
@@ -248,6 +251,11 @@ impl<'a> Walk<'a> {
         let path = entry.into_path();
         if let Some(extension) = &self.extension
             && path.extension().and_then(|found| found.to_str()) != Some(extension)
+        {
+            return None;
+        }
+        if let Some(allow) = self.scope.allow_path
+            && !allow(&path)
         {
             return None;
         }

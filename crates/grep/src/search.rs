@@ -70,6 +70,22 @@ impl MatchGroup {
 }
 
 pub fn run_grep(root: &Path, args: &GrepArgs) -> Result<GrepResult> {
+    run_grep_inner(root, args, None)
+}
+
+pub fn run_grep_filtered(
+    root: &Path,
+    args: &GrepArgs,
+    allow_path: &(dyn Fn(&Path) -> bool + Sync),
+) -> Result<GrepResult> {
+    run_grep_inner(root, args, Some(allow_path))
+}
+
+fn run_grep_inner(
+    root: &Path,
+    args: &GrepArgs,
+    allow_path: Option<&(dyn Fn(&Path) -> bool + Sync)>,
+) -> Result<GrepResult> {
     let matcher = Matcher::new(&args.query, args.regex)?;
     let scope = SearchScope {
         root,
@@ -78,6 +94,7 @@ pub fn run_grep(root: &Path, args: &GrepArgs) -> Result<GrepResult> {
         glob: args.glob.as_deref(),
         hidden: args.hidden,
         no_ignore: args.no_ignore,
+        allow_path,
     };
     let mut files = map_files(&scope, |file| search_file(file, &matcher, args.paths_only))?;
     // No two files share a display path, so this order is total.

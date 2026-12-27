@@ -217,3 +217,67 @@ scope = ["tool:write"]
         "a turn-repeat rule records no ledger entry"
     );
 }
+
+#[tokio::test]
+async fn text_scope_stream_rule_aborts_and_retries_in_blocking_turn() {
+    let sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+    std::fs::write(
+        sandbox.root().join("config.toml"),
+        r#"
+[features]
+stream_rules = true
+
+[[stream_rules]]
+id = "no-forbidden"
+pattern = "FORBIDDEN_PHRASE"
+body = "Reply with SAFE_REPLY instead."
+"#,
+    )
+    .expect("config");
+    crate::config::invalidate_config_cache();
+
+    let registry = registry_with(Vec::new()).await;
+    let (provider, tx) = provider_pair();
+    let mut agent = Agent::new(provider, registry);
+    agent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "say hello".into(),
+            cache_control: None,
+        }],
+    );
+
+    for event in [
+        StreamEvent::TextDelta("bad FORBIDDEN_PHRASE here".into()),
+        StreamEvent::MessageEnd {
+            stop_reason: Some("end_turn".into()),
+        },
+    ] {
+        tx.send(Ok(event)).await.unwrap();
+    }
+    drop(tx);
+
+    agent.run_turn(false).await.unwrap();
+
+    let assistant_texts: Vec<String> = agent
+        .session
+        .active_context()
+        .iter()
+        .filter(|message| message.role == Role::Assistant)
+        .flat_map(|message| message.content.iter())
+        .filter_map(|block| match block {
+            ContentBlock::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(assistant_texts, vec!["done".to_string()]);
+    assert!(
+        agent.session.active_context().iter().any(|message| {
+            message.content.iter().any(|block| match block {
+                ContentBlock::Text { text, .. } => text.contains("Reply with SAFE_REPLY instead."),
+                _ => false,
+            })
+        }),
+        "expected injected stream-rule system reminder in history"
+    );
+}

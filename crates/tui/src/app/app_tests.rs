@@ -356,3 +356,60 @@ fn tool_done_with_failure_verdict_and_no_error_marks_tool_failed_while_nonfailur
     );
     assert_eq!(app.transcript.tool_state("c-trunc", "bash"), Some(ToolState::Done));
 }
+
+#[test]
+fn fork_preview_and_session_notices_follow_active_ui_language() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+    app.session_id = Some("s-main".into());
+
+    app.open_forks();
+    app.show_forks(vec![crate::sdk_bridge::ForkRow {
+        boundary: "m-1".into(),
+        label: "첫 질문".into(),
+        detail: "#1".into(),
+        message_text: "첫 질문".into(),
+        kept: 2,
+    }]);
+    let preview = app
+        .picker
+        .as_ref()
+        .and_then(|picker| picker.selected_row())
+        .map(|row| row.preview.clone())
+        .expect("fork row");
+    assert_eq!(
+        preview,
+        vec![
+            "이 기록된 메시지 이전 시점으로 분기합니다",
+            "나: 첫 질문",
+            "새 분기는 이 앞의 저장된 메시지 2건을 유지합니다",
+            "원본 세션에는 모든 메시지가 그대로 남습니다",
+        ]
+    );
+
+    app.attach_session(
+        crate::sdk_bridge::AttachedSession {
+            description: "socket · s-empty".to_string(),
+            session_id: "s-empty".to_string(),
+            status: "idle".to_string(),
+            model: None,
+            effort: None,
+            history: Vec::new(),
+            title: None,
+        },
+        false,
+    );
+    let notices: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        ["저장된 세션에 메시지가 없습니다", "세션을 재개했습니다: s-empty"]
+    );
+}

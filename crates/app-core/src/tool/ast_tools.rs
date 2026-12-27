@@ -158,7 +158,9 @@ impl Tool for AstGrepTool {
                 files.push(root.clone());
             } else {
                 for walked in files_under(root) {
-                    if super::path_policy::enforce_path("read", &walked, &ctx).is_ok() {
+                    if super::path_policy::enforce_path("read", &walked, &ctx).is_ok()
+                        && crate::approval_grants::restricted_path_match(&walked, ctx.working_dir.as_deref()).is_none()
+                    {
                         files.push(walked);
                     }
                 }

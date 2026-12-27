@@ -11,9 +11,6 @@ use crate::voice::{CONSENT, Outcome, Phase, Start, USAGE};
 /// Assistant answers `/links` reads back from the transcript.
 const LINK_ANSWERS: usize = 8;
 
-/// What `/links` says, and the list draws, when no answer held a link.
-const NO_LINKS: &str = "no http links in the recent answers";
-
 impl App {
     /// Answer a built-in command that the client owns.
     pub(crate) fn run_local(&mut self, command: Local, arguments: &str) -> Option<Action> {
@@ -283,8 +280,9 @@ impl App {
             }
             urls
         };
+        let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptyLinks);
         if urls.is_empty() {
-            self.transcript.push_notice(NO_LINKS);
+            self.transcript.push_notice(empty);
             return;
         }
         let rows = urls
@@ -294,7 +292,7 @@ impl App {
             })
             .collect();
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleLinks);
-        self.picker = Some(Picker::new(Kind::Links, title, rows, NO_LINKS).with_language(self.language));
+        self.picker = Some(Picker::new(Kind::Links, title, rows, empty).with_language(self.language));
     }
 
     /// Point the command registry at the working directory and read the files.

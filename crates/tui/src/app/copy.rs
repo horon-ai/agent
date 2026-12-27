@@ -15,9 +15,6 @@ use super::{Action, App};
 use crate::overlays::picker::{Kind, Picker, Row};
 use crate::transcript::{Item, Transcript};
 
-/// What the list says when the draft and every answer it reaches are empty.
-const EMPTY: &str = "nothing to copy yet";
-
 /// How many answers back the list and its keys reach.
 ///
 /// A conversation is long, and the list is opened to copy the thing just read;
@@ -135,7 +132,8 @@ impl App {
             return;
         }
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleCopy);
-        self.picker = Some(Picker::new(Kind::Copies, title, rows, EMPTY).with_language(self.language));
+        let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptyCopy);
+        self.picker = Some(Picker::new(Kind::Copies, title, rows, empty).with_language(self.language));
     }
 
     /// Copy the choice a row of the list carries.

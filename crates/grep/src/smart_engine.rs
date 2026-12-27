@@ -59,6 +59,24 @@ pub struct SmartRegion {
 }
 
 pub fn run_smart(root: &Path, query: &SmartQuery, args: &SmartArgs) -> Result<SmartResult> {
+    run_smart_inner(root, query, args, None)
+}
+
+pub fn run_smart_filtered(
+    root: &Path,
+    query: &SmartQuery,
+    args: &SmartArgs,
+    allow_path: &(dyn Fn(&Path) -> bool + Sync),
+) -> Result<SmartResult> {
+    run_smart_inner(root, query, args, Some(allow_path))
+}
+
+fn run_smart_inner(
+    root: &Path,
+    query: &SmartQuery,
+    args: &SmartArgs,
+    allow_path: Option<&(dyn Fn(&Path) -> bool + Sync)>,
+) -> Result<SmartResult> {
     let scope = SearchScope {
         root,
         file: args.file.as_deref(),
@@ -66,6 +84,7 @@ pub fn run_smart(root: &Path, query: &SmartQuery, args: &SmartArgs) -> Result<Sm
         glob: args.glob.as_deref(),
         hidden: args.hidden,
         no_ignore: args.no_ignore,
+        allow_path,
     };
 
     let relation_terms = relation_terms(&query.relation);

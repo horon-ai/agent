@@ -192,7 +192,7 @@ pub(crate) fn enforce_path(tool: &str, path: &Path, ctx: &ToolContext) -> anyhow
 /// Opening a FIFO for reading blocks forever if no writer exists, and writing to
 /// a device node is never a source edit. Missing paths and directories pass so
 /// callers keep their own creation and directory diagnostics.
-fn refuse_special_file(path: &Path) -> anyhow::Result<()> {
+pub(crate) fn refuse_special_file(path: &Path) -> anyhow::Result<()> {
     if let Ok(meta) = std::fs::metadata(path)
         && !meta.is_file()
         && !meta.is_dir()
@@ -439,6 +439,9 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
     }
     if tool == "ast_edit" {
         push_string_or_array(object.get("paths"), &mut named);
+    }
+    if tool == "generate_image" {
+        push_string_or_array(object.get("input"), &mut named);
     }
     // Only this kind of address names a file.
     if tool == "browser"
@@ -842,6 +845,13 @@ mod path_policy_tests {
             ),
             vec!["secrets/auth.py"]
         );
+        assert_eq!(
+            named_path_texts(
+                "generate_image",
+                &json!({"prompt": "edit", "input": ["secrets/private.png", "photo.png"]})
+            ),
+            vec!["secrets/private.png", "photo.png"]
+        );
 
         let (temp, workspace) = workspace();
         let secrets = workspace.join("secrets");
@@ -867,6 +877,97 @@ mod path_policy_tests {
         assert!(walked.output.contains("public.py"), "{}", walked.output);
         assert!(!walked.output.contains("auth.py"), "{}", walked.output);
 
+        let _ = temp;
+    }
+
+    #[test]
+    fn directory_walks_skip_restricted_paths_in_replace_ast_grep_and_agentgrep() {
+        let _lock = crate::storage::lock_test_env();
+        let cfg_home = tempfile::tempdir().expect("config home");
+        let previous = std::env::var_os("HORON_HOME");
+        crate::env::set_var("HORON_HOME", cfg_home.path());
+        std::fs::write(
+            cfg_home.path().join("config.toml"),
+            "[tools]\nrestricted_paths = [\".env\", \"secrets/**\"]\n",
+        )
+        .expect("write config");
+        crate::config::invalidate_config_cache();
+        struct Restore(Option<std::ffi::OsString>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match self.0.take() {
+                    Some(value) => crate::env::set_var("HORON_HOME", value),
+                    None => crate::env::remove_var("HORON_HOME"),
+                }
+                crate::config::invalidate_config_cache();
+            }
+        }
+        let _restore = Restore(previous);
+
+        let (temp, workspace) = workspace();
+        let secrets = workspace.join("secrets");
+        std::fs::create_dir_all(&secrets).expect("create secrets dir");
+        std::fs::write(workspace.join(".env"), "SECRET_ENV=CANARY_SECRET_1\n").expect("seed env");
+        std::fs::write(secrets.join("auth.py"), "TOKEN = 'CANARY_SECRET_2'\n").expect("seed auth");
+        std::fs::write(workspace.join("public.py"), "PUBLIC = 'CANARY_PUBLIC'\n").expect("seed public");
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let ctx = context("restricted-walk-session", &workspace);
+
+            let ast_out = crate::tool::ast_tools::AstGrepTool::new()
+                .execute(json!({"pattern": "$K = $V", "path": "."}), ctx.clone())
+                .await
+                .expect("ast_grep walk");
+            assert!(ast_out.output.contains("public.py"), "{}", ast_out.output);
+            assert!(!ast_out.output.contains("CANARY_SECRET_2"), "{}", ast_out.output);
+
+            let grep_out = crate::tool::agentgrep::AgentGrepTool::new()
+                .execute(json!({"mode": "grep", "query": "CANARY_", "path": "."}), ctx.clone())
+                .await
+                .expect("agentgrep grep walk");
+            assert!(grep_out.output.contains("public.py"), "{}", grep_out.output);
+            assert!(!grep_out.output.contains("CANARY_SECRET"), "{}", grep_out.output);
+
+            let find_out = crate::tool::agentgrep::AgentGrepTool::new()
+                .execute(json!({"mode": "find", "query": "auth", "path": "."}), ctx.clone())
+                .await
+                .expect("agentgrep find walk");
+            assert!(!find_out.output.contains("secrets/auth.py"), "{}", find_out.output);
+
+            let locate_out = crate::tool::agentgrep::AgentGrepTool::new()
+                .execute(
+                    json!({"mode": "locate", "query": "canary secret token", "path": "."}),
+                    ctx.clone(),
+                )
+                .await
+                .expect("agentgrep locate walk");
+            assert!(!locate_out.output.contains("CANARY_SECRET_2"), "{}", locate_out.output);
+
+            let rep_out = crate::tool::replace::ReplaceTool::new()
+                .execute(
+                    json!({"pattern": "CANARY_", "replacement": "REPLACED_", "path": "."}),
+                    ctx,
+                )
+                .await
+                .expect("replace walk");
+            assert!(rep_out.output.contains("public.py"), "{}", rep_out.output);
+            assert_eq!(
+                std::fs::read_to_string(workspace.join(".env")).expect("env"),
+                "SECRET_ENV=CANARY_SECRET_1\n"
+            );
+            assert_eq!(
+                std::fs::read_to_string(secrets.join("auth.py")).expect("auth"),
+                "TOKEN = 'CANARY_SECRET_2'\n"
+            );
+            assert_eq!(
+                std::fs::read_to_string(workspace.join("public.py")).expect("public"),
+                "PUBLIC = 'REPLACED_PUBLIC'\n"
+            );
+        });
         let _ = temp;
     }
 }

@@ -246,7 +246,12 @@ fn mask_of_with_scratch(text: &str, index: &ConceptIndex<'_>, scratch: &mut Stri
     mask
 }
 
-fn scan(root: &Path, index: &ConceptIndex<'_>, max_files: usize) -> (Vec<FileLines>, usize) {
+fn scan(
+    root: &Path,
+    index: &ConceptIndex<'_>,
+    max_files: usize,
+    allow_path: &dyn Fn(&Path) -> bool,
+) -> (Vec<FileLines>, usize) {
     let mut files = Vec::new();
     let mut scanned = 0usize;
     let mut total_lines = 0usize;
@@ -265,6 +270,9 @@ fn scan(root: &Path, index: &ConceptIndex<'_>, max_files: usize) -> (Vec<FileLin
             continue;
         }
         let path = entry.path();
+        if !allow_path(path) {
+            continue;
+        }
         let Ok(file) = std::fs::File::open(path) else {
             continue;
         };
@@ -405,11 +413,23 @@ fn evidence(root: &Path, hit: &Hit, index: &ConceptIndex<'_>) -> Vec<String> {
 }
 
 /// Rank locations under `root` for `query`, as the text the tool returns.
+#[cfg(test)]
 pub(super) fn run_locate(
     root: &Path,
     query: &str,
     max_results: Option<usize>,
     max_files: Option<usize>,
+) -> Result<String> {
+    run_locate_filtered(root, query, max_results, max_files, &|_| true)
+}
+
+/// Rank locations under `root` for `query`, skipping paths rejected by `allow_path`.
+pub(super) fn run_locate_filtered(
+    root: &Path,
+    query: &str,
+    max_results: Option<usize>,
+    max_files: Option<usize>,
+    allow_path: &dyn Fn(&Path) -> bool,
 ) -> Result<String> {
     let mut concepts = concepts(query);
     if concepts.is_empty() {
@@ -418,7 +438,7 @@ pub(super) fn run_locate(
     let dropped = concepts.len().saturating_sub(MAX_CONCEPTS);
     concepts.truncate(MAX_CONCEPTS);
     let index = ConceptIndex::new(&concepts);
-    let (files, scanned) = scan(root, &index, max_files.unwrap_or(DEFAULT_MAX_FILES));
+    let (files, scanned) = scan(root, &index, max_files.unwrap_or(DEFAULT_MAX_FILES), allow_path);
     let hits = rank(
         &files,
         scanned,

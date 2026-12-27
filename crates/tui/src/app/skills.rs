@@ -14,9 +14,6 @@ use crate::commands::Skill;
 use crate::overlays::picker::{Kind, Picker, Row};
 use crate::sdk_bridge::SkillRow;
 
-/// What the list says when the harness reported no skill at all.
-const EMPTY: &str = "the harness reported no skills";
-
 impl App {
     /// `/skills`: the list as last reported, refreshed when the answer comes.
     ///
@@ -26,11 +23,12 @@ impl App {
     pub(crate) fn open_skills(&mut self) -> Option<Action> {
         let rows = self.skill_rows();
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleSkills);
+        let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptySkills);
         self.picker = Some(
             if rows.is_empty() {
-                Picker::loading(Kind::Skills, title, EMPTY)
+                Picker::loading(Kind::Skills, title, empty)
             } else {
-                Picker::new(Kind::Skills, title, rows, EMPTY)
+                Picker::new(Kind::Skills, title, rows, empty)
             }
             .with_language(self.language),
         );

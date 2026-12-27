@@ -115,8 +115,10 @@ pub struct ForkRow {
     pub label: String,
     /// A short second column naming the message's place in the history.
     pub detail: String,
-    /// Lines the preview pane shows while this row is selected.
-    pub preview: Vec<String>,
+    /// Single-line text of the recorded user message (empty when textless).
+    pub message_text: String,
+    /// Stored messages that precede this boundary in the original session.
+    pub kept: usize,
 }
 
 /// A session the bridge attached to, and what the client needs to show it.

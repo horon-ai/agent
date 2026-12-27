@@ -205,8 +205,15 @@ impl Tool for ReplaceTool {
 
         let mut changes = Vec::new();
         let mut skipped = Vec::new();
+        let walk_mode = !root.is_file();
         let _locks = super::file_lock::lock_all(files.iter().cloned()).await;
         for file in files {
+            if walk_mode
+                && (super::path_policy::enforce_path("write", &file, &ctx).is_err()
+                    || crate::approval_grants::restricted_path_match(&file, ctx.working_dir.as_deref()).is_some())
+            {
+                continue;
+            }
             let (before, on_disk) = match super::client_fs::read_text(&file, &ctx).await? {
                 super::client_fs::TextRead::Client(text) => (text, false),
                 super::client_fs::TextRead::NotFound => continue,

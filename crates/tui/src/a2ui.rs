@@ -216,7 +216,8 @@ pub(crate) fn lines(card: &A2uiCard, look: &Look<'_>) -> Vec<Indented> {
         Span::styled(header.clone(), accent_bold),
     ];
     if look.width >= 36 && !header.starts_with("[A2UI closed:") {
-        header_spans.push(Span::styled(format!(" {} read-only", look.symbols.separator), muted));
+        let badge = crate::i18n::screen(look.language, crate::i18n::ScreenKey::A2uiReadOnly);
+        header_spans.push(Span::styled(format!(" {} {badge}", look.symbols.separator), muted));
     }
     out.push(Indented::new(Line::from(header_spans), 2));
 
@@ -370,7 +371,12 @@ mod tests {
     use super::*;
     use crate::theme::{SymbolPreset, Theme};
 
-    fn drawn(card: &A2uiCard, width: u16, preset: SymbolPreset) -> Vec<String> {
+    fn drawn_in(
+        card: &A2uiCard,
+        width: u16,
+        preset: SymbolPreset,
+        language: horon_agent_tool_types::Language,
+    ) -> Vec<String> {
         let theme = Theme::default();
         let look = Look {
             theme: &theme,
@@ -379,13 +385,17 @@ mod tests {
             markdown: true,
             visual_blocks: true,
             charts: true,
-            language: horon_agent_tool_types::Language::En,
+            language,
             spin: "-",
         };
         crate::wrap::wrap_rows(lines(card, &look), width)
             .iter()
             .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect())
             .collect()
+    }
+
+    fn drawn(card: &A2uiCard, width: u16, preset: SymbolPreset) -> Vec<String> {
+        drawn_in(card, width, preset, horon_agent_tool_types::Language::En)
     }
 
     #[test]
@@ -421,6 +431,15 @@ mod tests {
             rows.iter()
                 .all(|row| unicode_width::UnicodeWidthStr::width(row.as_str()) <= 20),
             "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn a2ui_read_only_badge_follows_active_ui_language() {
+        let card = A2uiCard::from_rendered_block("[A2UI response]\n- 항목");
+        assert_eq!(
+            drawn_in(&card, 60, SymbolPreset::Unicode, horon_agent_tool_types::Language::Ko)[0],
+            "▏ [A2UI response] · 읽기 전용"
         );
     }
 }

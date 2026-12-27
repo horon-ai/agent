@@ -137,6 +137,52 @@ pub enum ScreenKey {
     NoticePromptWithdrawnOne,
     /// Transcript notice when multiple prompts are withdrawn; `{reason}`, `{n}`.
     NoticePromptWithdrawnMany,
+    /// A2UI transcript fallback card badge.
+    A2uiReadOnly,
+    /// Empty-list message for `/todos`.
+    PickerEmptyTodos,
+    /// Empty-list message for `/jobs`.
+    PickerEmptyJobs,
+    /// Empty-list message for prompt history search.
+    PickerEmptyHistory,
+    /// Empty-list message for `/fork`.
+    PickerEmptyForks,
+    /// Empty-list message and notice for `/links`.
+    PickerEmptyLinks,
+    /// Empty-list message for `/skills`.
+    PickerEmptySkills,
+    /// Empty-list message for `/copy`.
+    PickerEmptyCopy,
+    /// Transcript notice when an attached stored session has no messages yet.
+    NoticeSessionEmpty,
+    /// Transcript notice when a new session starts; `{id}` is the session id.
+    NoticeSessionStarted,
+    /// Transcript notice when an existing session is resumed; `{id}` is the session id.
+    NoticeSessionResumed,
+    /// Transcript notice when messages stayed queued in the session left behind; `{n}` is the count.
+    NoticeSessionLeftWaiting,
+    /// Transcript notice when `/todos` opens without a daemon list revision.
+    NoticeTodoNoRevision,
+    /// `/fork` preview heading before a recorded message.
+    ForkPreviewTitle,
+    /// `/fork` preview line quoting the user message; `{text}` is the message.
+    ForkPreviewYou,
+    /// `/fork` placeholder when a recorded message has no text.
+    ForkPreviewNoText,
+    /// `/fork` preview line stating how many stored messages precede the boundary; `{n}` is the count.
+    ForkPreviewKept,
+    /// `/fork` preview line reassuring that the original session is untouched.
+    ForkPreviewOriginal,
+    /// `/fork` row label returning to the parent session; `{label}` is the origin label.
+    ForkReturnLabel,
+    /// `/fork` detail column for the return-to-origin row.
+    ForkReturnDetail,
+    /// `/fork` return-row preview heading.
+    ForkReturnPreviewTitle,
+    /// `/fork` return-row preview session line; `{id}` is the session id.
+    ForkReturnPreviewSession,
+    /// `/fork` return-row preview persistence line.
+    ForkReturnPreviewKept,
     // lane: gallery (add keys for this lane below this line)
 }
 
@@ -209,6 +255,29 @@ impl ScreenKey {
         Self::NoticeQuestionWithdrawnMany,
         Self::NoticePromptWithdrawnOne,
         Self::NoticePromptWithdrawnMany,
+        Self::A2uiReadOnly,
+        Self::PickerEmptyTodos,
+        Self::PickerEmptyJobs,
+        Self::PickerEmptyHistory,
+        Self::PickerEmptyForks,
+        Self::PickerEmptyLinks,
+        Self::PickerEmptySkills,
+        Self::PickerEmptyCopy,
+        Self::NoticeSessionEmpty,
+        Self::NoticeSessionStarted,
+        Self::NoticeSessionResumed,
+        Self::NoticeSessionLeftWaiting,
+        Self::NoticeTodoNoRevision,
+        Self::ForkPreviewTitle,
+        Self::ForkPreviewYou,
+        Self::ForkPreviewNoText,
+        Self::ForkPreviewKept,
+        Self::ForkPreviewOriginal,
+        Self::ForkReturnLabel,
+        Self::ForkReturnDetail,
+        Self::ForkReturnPreviewTitle,
+        Self::ForkReturnPreviewSession,
+        Self::ForkReturnPreviewKept,
         // lane: gallery
     ];
 }
@@ -581,6 +650,146 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Jp, K::NoticePromptWithdrawnMany) => "{reason}。プロンプト {n} 件を取り下げました",
         (L::Zh, K::NoticePromptWithdrawnMany) => "{reason};已撤回 {n} 个提示",
         (L::Es, K::NoticePromptWithdrawnMany) => "{reason}; {n} solicitudes retiradas",
+
+        (L::En, K::A2uiReadOnly) => "read-only",
+        (L::Ko, K::A2uiReadOnly) => "읽기 전용",
+        (L::Jp, K::A2uiReadOnly) => "読み取り専用",
+        (L::Zh, K::A2uiReadOnly) => "只读",
+        (L::Es, K::A2uiReadOnly) => "solo lectura",
+
+        (L::En, K::PickerEmptyTodos) => "this session has no todos",
+        (L::Ko, K::PickerEmptyTodos) => "이 세션에 할 일이 없습니다",
+        (L::Jp, K::PickerEmptyTodos) => "このセッションにタスクはありません",
+        (L::Zh, K::PickerEmptyTodos) => "此会话没有待办事项",
+        (L::Es, K::PickerEmptyTodos) => "esta sesión no tiene tareas",
+
+        (L::En, K::PickerEmptyJobs) => "this session is running no background work",
+        (L::Ko, K::PickerEmptyJobs) => "이 세션에서 실행 중인 백그라운드 작업이 없습니다",
+        (L::Jp, K::PickerEmptyJobs) => "このセッションで実行中のバックグラウンド作業はありません",
+        (L::Zh, K::PickerEmptyJobs) => "此会话没有正在运行的后台任务",
+        (L::Es, K::PickerEmptyJobs) => "esta sesión no tiene tareas en segundo plano",
+
+        (L::En, K::PickerEmptyHistory) => "no earlier drafts",
+        (L::Ko, K::PickerEmptyHistory) => "이전 입력 기록이 없습니다",
+        (L::Jp, K::PickerEmptyHistory) => "以前の入力履歴はありません",
+        (L::Zh, K::PickerEmptyHistory) => "没有更早的输入记录",
+        (L::Es, K::PickerEmptyHistory) => "no hay borradores anteriores",
+
+        (L::En, K::PickerEmptyForks) => "no recorded messages to fork from",
+        (L::Ko, K::PickerEmptyForks) => "분기할 기록된 메시지가 없습니다",
+        (L::Jp, K::PickerEmptyForks) => "分岐できる記録済みメッセージはありません",
+        (L::Zh, K::PickerEmptyForks) => "没有可分支的已记录消息",
+        (L::Es, K::PickerEmptyForks) => "no hay mensajes registrados para bifurcar",
+
+        (L::En, K::PickerEmptyLinks) => "no http links in the recent answers",
+        (L::Ko, K::PickerEmptyLinks) => "최근 답변에 HTTP 링크가 없습니다",
+        (L::Jp, K::PickerEmptyLinks) => "最近の回答に HTTP リンクはありません",
+        (L::Zh, K::PickerEmptyLinks) => "最近的回复中没有 HTTP 链接",
+        (L::Es, K::PickerEmptyLinks) => "no hay enlaces http en las respuestas recientes",
+
+        (L::En, K::PickerEmptySkills) => "the harness reported no skills",
+        (L::Ko, K::PickerEmptySkills) => "하네스가 보고한 스킬이 없습니다",
+        (L::Jp, K::PickerEmptySkills) => "ハーネスから報告されたスキルはありません",
+        (L::Zh, K::PickerEmptySkills) => "后端未报告任何技能",
+        (L::Es, K::PickerEmptySkills) => "el harness no informó ninguna habilidad",
+
+        (L::En, K::PickerEmptyCopy) => "nothing to copy yet",
+        (L::Ko, K::PickerEmptyCopy) => "아직 복사할 내용이 없습니다",
+        (L::Jp, K::PickerEmptyCopy) => "まだコピーできる内容はありません",
+        (L::Zh, K::PickerEmptyCopy) => "暂无可复制的内容",
+        (L::Es, K::PickerEmptyCopy) => "todavía no hay nada que copiar",
+
+        (L::En, K::NoticeSessionEmpty) => "the stored session has no messages",
+        (L::Ko, K::NoticeSessionEmpty) => "저장된 세션에 메시지가 없습니다",
+        (L::Jp, K::NoticeSessionEmpty) => "保存済みセッションにメッセージはありません",
+        (L::Zh, K::NoticeSessionEmpty) => "已保存的会话没有消息",
+        (L::Es, K::NoticeSessionEmpty) => "la sesión guardada no tiene mensajes",
+
+        (L::En, K::NoticeSessionStarted) => "started a new session {id}",
+        (L::Ko, K::NoticeSessionStarted) => "새 세션을 시작했습니다: {id}",
+        (L::Jp, K::NoticeSessionStarted) => "新しいセッションを開始しました: {id}",
+        (L::Zh, K::NoticeSessionStarted) => "已开始新会话: {id}",
+        (L::Es, K::NoticeSessionStarted) => "se inició una nueva sesión {id}",
+
+        (L::En, K::NoticeSessionResumed) => "resumed {id}",
+        (L::Ko, K::NoticeSessionResumed) => "세션을 재개했습니다: {id}",
+        (L::Jp, K::NoticeSessionResumed) => "セッションを再開しました: {id}",
+        (L::Zh, K::NoticeSessionResumed) => "已恢复会话: {id}",
+        (L::Es, K::NoticeSessionResumed) => "sesión reanudada {id}",
+
+        (L::En, K::NoticeSessionLeftWaiting) => "{n} message(s) sent into the session you left stay with that session",
+        (L::Ko, K::NoticeSessionLeftWaiting) => "이전 세션에 보낸 메시지 {n}건은 그 세션에 남습니다",
+        (L::Jp, K::NoticeSessionLeftWaiting) => "離れたセッションへ送ったメッセージ {n} 件はそのセッションに残ります",
+        (L::Zh, K::NoticeSessionLeftWaiting) => "发送到上一会话的 {n} 条消息仍保留在该会话中",
+        (L::Es, K::NoticeSessionLeftWaiting) => "{n} mensaje(s) enviados a la sesión anterior permanecen en esa sesión",
+
+        (L::En, K::NoticeTodoNoRevision) => "todo: this harness does not report a list revision; the list is read-only",
+        (L::Ko, K::NoticeTodoNoRevision) => "할 일: 하네스가 목록 리비전을 제공하지 않아 읽기 전용입니다",
+        (L::Jp, K::NoticeTodoNoRevision) => "タスク: ハーネスがリビジョンを返さないため読み取り専用です",
+        (L::Zh, K::NoticeTodoNoRevision) => "待办: 后端未提供列表版本号,当前为只读",
+        (L::Es, K::NoticeTodoNoRevision) => {
+            "tareas: este harness no informa una revisión de lista; la lista es de solo lectura"
+        }
+
+        (L::En, K::ForkPreviewTitle) => "fork before this recorded message",
+        (L::Ko, K::ForkPreviewTitle) => "이 기록된 메시지 이전 시점으로 분기합니다",
+        (L::Jp, K::ForkPreviewTitle) => "この記録済みメッセージの前で分岐します",
+        (L::Zh, K::ForkPreviewTitle) => "在此已记录消息之前分支",
+        (L::Es, K::ForkPreviewTitle) => "bifurcar antes de este mensaje registrado",
+
+        (L::En, K::ForkPreviewYou) => "you: {text}",
+        (L::Ko, K::ForkPreviewYou) => "나: {text}",
+        (L::Jp, K::ForkPreviewYou) => "自分: {text}",
+        (L::Zh, K::ForkPreviewYou) => "你: {text}",
+        (L::Es, K::ForkPreviewYou) => "tú: {text}",
+
+        (L::En, K::ForkPreviewNoText) => "(no text)",
+        (L::Ko, K::ForkPreviewNoText) => "(텍스트 없음)",
+        (L::Jp, K::ForkPreviewNoText) => "(テキストなし)",
+        (L::Zh, K::ForkPreviewNoText) => "(无文本)",
+        (L::Es, K::ForkPreviewNoText) => "(sin texto)",
+
+        (L::En, K::ForkPreviewKept) => "the branch keeps the {n} stored messages before it",
+        (L::Ko, K::ForkPreviewKept) => "새 분기는 이 앞의 저장된 메시지 {n}건을 유지합니다",
+        (L::Jp, K::ForkPreviewKept) => "分岐先はその前の保存済みメッセージ {n} 件を保持します",
+        (L::Zh, K::ForkPreviewKept) => "新分支会保留此前的 {n} 条已保存消息",
+        (L::Es, K::ForkPreviewKept) => "la rama conserva los {n} mensajes guardados anteriores",
+
+        (L::En, K::ForkPreviewOriginal) => "the original session keeps every message",
+        (L::Ko, K::ForkPreviewOriginal) => "원본 세션에는 모든 메시지가 그대로 남습니다",
+        (L::Jp, K::ForkPreviewOriginal) => "元のセッションにはすべてのメッセージが残ります",
+        (L::Zh, K::ForkPreviewOriginal) => "原始会话会保留所有消息",
+        (L::Es, K::ForkPreviewOriginal) => "la sesión original conserva todos los mensajes",
+
+        (L::En, K::ForkReturnLabel) => "back to {label}",
+        (L::Ko, K::ForkReturnLabel) => "{label}(으)로 돌아가기",
+        (L::Jp, K::ForkReturnLabel) => "{label} へ戻る",
+        (L::Zh, K::ForkReturnLabel) => "返回 {label}",
+        (L::Es, K::ForkReturnLabel) => "volver a {label}",
+
+        (L::En, K::ForkReturnDetail) => "original",
+        (L::Ko, K::ForkReturnDetail) => "원본",
+        (L::Jp, K::ForkReturnDetail) => "元",
+        (L::Zh, K::ForkReturnDetail) => "原始",
+        (L::Es, K::ForkReturnDetail) => "original",
+
+        (L::En, K::ForkReturnPreviewTitle) => "return to the session this branch came from",
+        (L::Ko, K::ForkReturnPreviewTitle) => "이 분기가 갈라져 나온 원본 세션으로 돌아갑니다",
+        (L::Jp, K::ForkReturnPreviewTitle) => "この分岐元のセッションへ戻ります",
+        (L::Zh, K::ForkReturnPreviewTitle) => "返回此分支来源的原始会话",
+        (L::Es, K::ForkReturnPreviewTitle) => "volver a la sesión de la que salió esta rama",
+
+        (L::En, K::ForkReturnPreviewSession) => "session {id}",
+        (L::Ko, K::ForkReturnPreviewSession) => "세션 {id}",
+        (L::Jp, K::ForkReturnPreviewSession) => "セッション {id}",
+        (L::Zh, K::ForkReturnPreviewSession) => "会话 {id}",
+        (L::Es, K::ForkReturnPreviewSession) => "sesión {id}",
+
+        (L::En, K::ForkReturnPreviewKept) => "both this branch and the original stay stored",
+        (L::Ko, K::ForkReturnPreviewKept) => "이 분기와 원본 세션 모두 저장 상태로 유지됩니다",
+        (L::Jp, K::ForkReturnPreviewKept) => "この分岐と元のセッションはどちらも保存されたまま残ります",
+        (L::Zh, K::ForkReturnPreviewKept) => "此分支和原始会话都会保持保存状态",
+        (L::Es, K::ForkReturnPreviewKept) => "tanto esta rama como la original permanecen guardadas",
         // lane: gallery
     };
     Some(value)

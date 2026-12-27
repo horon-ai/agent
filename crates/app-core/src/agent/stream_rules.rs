@@ -509,6 +509,14 @@ pub(super) fn text_passive_reminder(hit: &StreamRuleHit) -> String {
     )
 }
 
+/// Outcome of checking blocking mid-stream text guards (`[[stream_rules]]` and
+/// prose repeat guard) on one streamed text delta in `run_turn`.
+pub(super) enum BlockingTextGuardOutcome {
+    Continue,
+    Retry,
+    Stop,
+}
+
 impl Agent {
     /// Store the notice the injection cap leaves behind.
     ///
@@ -524,5 +532,80 @@ impl Agent {
             }],
             Some(StoredDisplayRole::System),
         );
+    }
+
+    /// Check interrupt text `[[stream_rules]]` and the prose repeat guard for one
+    /// streamed delta in the blocking turn loop (`horon-agent run` / `repl`).
+    pub(super) fn check_blocking_text_guards(
+        &mut self,
+        stream_rule_state: &mut TurnStreamRules,
+        prose_guard: &mut Option<super::turn_streaming_mpsc::prose_repeat::ProseRepeatGuard>,
+        text_content: &str,
+        delta: &str,
+        print_output: bool,
+    ) -> anyhow::Result<BlockingTextGuardOutcome> {
+        if let Some(action) = stream_rule_state.check(text_content) {
+            match action {
+                StreamRuleAction::Retry(hit) => {
+                    logging::warn(&format!(
+                        "Mid-stream rule '{}' matched; aborting the response and retrying after injection {}/{}",
+                        hit.id,
+                        stream_rule_state.injections() + 1,
+                        MAX_INJECTIONS
+                    ));
+                    stream_rule_state.record_injection(&hit);
+                    stream_rule_state.flush_ledger(&mut self.session.stream_rule_ledger);
+                    let reminder = reminder(&hit);
+                    self.add_message_with_display_role(
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: reminder,
+                            cache_control: None,
+                        }],
+                        Some(StoredDisplayRole::System),
+                    );
+                    self.save_session()?;
+                    if print_output && !self.is_graceful_shutdown() && text_content.len() > delta.len() {
+                        println!();
+                    }
+                    return Ok(BlockingTextGuardOutcome::Retry);
+                }
+                StreamRuleAction::Capped(hit) => {
+                    logging::warn(&format!(
+                        "Mid-stream rule '{}' matched with the injection cap spent; stopping the turn",
+                        hit.id
+                    ));
+                    let notice = cap_notice(&hit);
+                    self.record_stream_rule_stop(&notice);
+                    self.save_session()?;
+                    if print_output && !self.is_graceful_shutdown() {
+                        println!("\n{notice}");
+                    }
+                    return Ok(BlockingTextGuardOutcome::Stop);
+                }
+            }
+        }
+        if let Some(sentence) = prose_guard.as_mut().and_then(|guard| guard.feed(delta)) {
+            logging::warn("Repeated prose detected; stopping the turn");
+            let notice = self.finish_prose_repeat_stop(text_content, &sentence)?;
+            if print_output && !self.is_graceful_shutdown() {
+                println!("\n{notice}");
+            }
+            return Ok(BlockingTextGuardOutcome::Stop);
+        }
+        Ok(BlockingTextGuardOutcome::Continue)
+    }
+
+    /// Merge passive text `[[stream_rules]]` hits into the turn reminder slot.
+    pub(super) fn apply_passive_text_stream_rules(
+        &mut self,
+        stream_rule_state: &mut TurnStreamRules,
+        text_content: &str,
+    ) {
+        for hit in stream_rule_state.passive_text_hits(text_content) {
+            let reminder = text_passive_reminder(&hit);
+            Self::merge_system_reminder(&mut self.current_turn_system_reminder, &reminder);
+        }
+        stream_rule_state.flush_ledger(&mut self.session.stream_rule_ledger);
     }
 }

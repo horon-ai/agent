@@ -31,6 +31,22 @@ pub struct FindStructure {
 }
 
 pub fn run_find(root: &Path, args: &FindArgs) -> Result<FindResult> {
+    run_find_inner(root, args, None)
+}
+
+pub fn run_find_filtered(
+    root: &Path,
+    args: &FindArgs,
+    allow_path: &(dyn Fn(&Path) -> bool + Sync),
+) -> Result<FindResult> {
+    run_find_inner(root, args, Some(allow_path))
+}
+
+fn run_find_inner(
+    root: &Path,
+    args: &FindArgs,
+    allow_path: Option<&(dyn Fn(&Path) -> bool + Sync)>,
+) -> Result<FindResult> {
     let query = args.query_parts.join(" ");
     let query_lower = query.to_ascii_lowercase();
     let query_tokens = tokenize_query(&query);
@@ -42,6 +58,7 @@ pub fn run_find(root: &Path, args: &FindArgs) -> Result<FindResult> {
         glob: args.glob.as_deref(),
         hidden: args.hidden,
         no_ignore: args.no_ignore,
+        allow_path,
     };
 
     let mut files = map_files(&scope, |file| {

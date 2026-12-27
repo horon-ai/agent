@@ -6,11 +6,11 @@ use crate::{logging, util};
 use anyhow::Result;
 use async_trait::async_trait;
 use horon_agent_grep::args::{FindArgs, FullRegionMode, GrepArgs, OutlineArgs, SmartArgs};
-use horon_agent_grep::find::run_find;
+use horon_agent_grep::find::run_find_filtered;
 use horon_agent_grep::outline::run_outline;
-use horon_agent_grep::search::{GrepResult, run_grep};
+use horon_agent_grep::search::{GrepResult, run_grep_filtered};
 use horon_agent_grep::smart_dsl::{SmartQuery, parse_smart_query};
-use horon_agent_grep::smart_engine::run_smart;
+use horon_agent_grep::smart_engine::run_smart_filtered;
 use horon_agent_time::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -448,6 +448,16 @@ fn cap_line_lengths(mut output: ToolOutput) -> ToolOutput {
     output
 }
 
+fn walk_path_allowed(path: &Path, ctx: &ToolContext, skip_restricted: bool) -> bool {
+    if super::path_policy::enforce_path("read", path, ctx).is_err() {
+        return false;
+    }
+    if skip_restricted && crate::approval_grants::restricted_path_match(path, ctx.working_dir.as_deref()).is_some() {
+        return false;
+    }
+    true
+}
+
 fn execute_linked_agentgrep(
     params: &AgentGrepInput,
     ctx: &ToolContext,
@@ -457,7 +467,8 @@ fn execute_linked_agentgrep(
         "grep" => {
             let (args, regex_note) = build_grep_args_with_note(params, ctx)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
-            let result = run_grep(&root, &args)?;
+            let skip_restricted = args.file.is_none();
+            let result = run_grep_filtered(&root, &args, &|path| walk_path_allowed(path, ctx, skip_restricted))?;
             // Bound the rendered matches by default. `find` and `outline` already
             // default to 5 files / 6 regions, but grep passed `None` straight
             // through, so one unscoped query over a repo containing large data
@@ -483,7 +494,8 @@ fn execute_linked_agentgrep(
         "find" => {
             let args = build_find_args(params, ctx)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
-            let result = run_find(&root, &args)?;
+            let skip_restricted = args.file.is_none();
+            let result = run_find_filtered(&root, &args, &|path| walk_path_allowed(path, ctx, skip_restricted))?;
             Ok(ToolOutput::new(render_find_output(&result, &args)).with_title("agentgrep find"))
         }
         "outline" => {
@@ -495,7 +507,10 @@ fn execute_linked_agentgrep(
         "trace" | "smart" => {
             let (args, query) = build_smart_args_and_query(params, ctx, context_json_path)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
-            let result = run_smart(&root, &query, &args)?;
+            let skip_restricted = args.file.is_none();
+            let result = run_smart_filtered(&root, &query, &args, &|path| {
+                walk_path_allowed(path, ctx, skip_restricted)
+            })?;
             Ok(ToolOutput::new(render_smart_output(&result, &args)).with_title(format!("agentgrep {}", params.mode)))
         }
         "locate" => {
@@ -505,7 +520,10 @@ fn execute_linked_agentgrep(
                 .filter(|query| !query.trim().is_empty())
                 .ok_or_else(|| anyhow::anyhow!("locate requires a query describing the behavior to find"))?;
             let root = resolve_search_root(ctx, params.path.as_deref())?;
-            let rendered = locate::run_locate(&root, query, params.max_regions, params.max_files)?;
+            let skip_restricted = !root.is_file();
+            let rendered = locate::run_locate_filtered(&root, query, params.max_regions, params.max_files, &|path| {
+                walk_path_allowed(path, ctx, skip_restricted)
+            })?;
             Ok(ToolOutput::new(rendered).with_title("agentgrep locate"))
         }
         _ => Err(anyhow::anyhow!(
