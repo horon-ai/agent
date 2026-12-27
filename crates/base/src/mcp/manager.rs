@@ -812,7 +812,14 @@ impl McpManager {
             }
         }
 
-        anyhow::bail!("MCP server '{}' not connected", server)
+        let mut names: Vec<String> = lock_unpoisoned(&self.watch.config).servers.keys().cloned().collect();
+        names.sort_unstable();
+        let names = if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        };
+        anyhow::bail!("MCP server '{server}' is not configured. Configured servers: {names}")
     }
 
     /// Handle for `server`, connecting a configured server on first use exactly

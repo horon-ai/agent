@@ -275,6 +275,18 @@ fn matches_any(pattern: &glob::Pattern, candidates: &[String]) -> bool {
     })
 }
 
+/// A pattern that starts with `~/` covers the home directory, whichever way a
+/// call spells the path.
+fn with_home(pattern: &str) -> std::borrow::Cow<'_, str> {
+    match (pattern.strip_prefix("~/"), horon_agent_platform::paths::home_dir()) {
+        (Some(rest), Some(home)) => {
+            let home = glob::Pattern::escape(&home.to_string_lossy());
+            format!("{home}{}{rest}", std::path::MAIN_SEPARATOR).into()
+        }
+        _ => pattern.into(),
+    }
+}
+
 fn has_separator(pattern: &str) -> bool {
     pattern.contains('/') || pattern.contains(std::path::MAIN_SEPARATOR)
 }
@@ -296,7 +308,7 @@ fn compile_restricted(configured: &[String]) -> CompiledRestricted {
     let mut compiled = Ok(Arc::<[glob::Pattern]>::from([]));
     let mut failed = false;
     for (index, pattern) in configured.iter().enumerate() {
-        match glob::Pattern::new(pattern) {
+        match glob::Pattern::new(&with_home(pattern)) {
             Ok(pattern) => patterns.push(pattern),
             Err(error) => {
                 if !WARNED_RESTRICTED_PATTERN.swap(true, Ordering::Relaxed) {
@@ -321,4 +333,22 @@ fn compile_restricted(configured: &[String]) -> CompiledRestricted {
         compiled: compiled.clone(),
     });
     compiled
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_home_pattern_covers_the_path_a_call_resolves_to() {
+        let home = horon_agent_platform::paths::home_dir().expect("home");
+        let configured = ["~/.ssh/**".to_string()];
+        let key = home.join(".ssh").join("id_ed25519").to_string_lossy().into_owned();
+        assert_eq!(
+            restricted_candidates_match(&configured, &[key]).as_deref(),
+            Some("~/.ssh/**")
+        );
+        let other = home.join("ssh.md").to_string_lossy().into_owned();
+        assert_eq!(restricted_candidates_match(&configured, &[other]), None);
+    }
 }

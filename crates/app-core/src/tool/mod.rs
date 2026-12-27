@@ -6,6 +6,7 @@ mod apply_patch;
 pub(crate) mod approval_override;
 mod approval_record;
 pub(crate) mod approval_subject;
+mod arg_error;
 mod arg_repair;
 mod arg_repair_record;
 pub(crate) mod artifacts;
@@ -46,6 +47,7 @@ mod generated_guard;
 mod git_guard;
 mod goal;
 mod hashline_edit;
+mod home_paths;
 mod horon_agent_docs;
 pub mod inflight;
 mod invalid;
@@ -1896,12 +1898,16 @@ impl Registry {
         // Repair against the tool's own schema before the gates read the input,
         // so an approval decision is made on what will actually run. Anything
         // the schema cannot prove is left alone and still fails in the tool.
-        let repaired = if is_custom {
+        let mut repaired = if is_custom {
             arg_repair::repair_recorded(&tool.parameters_schema(), input)
         } else {
             arg_repair::repair_for_tool(&tool, input)
         };
-        let input = arg_repair_record::record(&ctx, resolved_name, repaired);
+        let refused_arguments = std::mem::take(&mut repaired.refused);
+        let mut input = arg_repair_record::record(&ctx, resolved_name, repaired);
+        if !is_custom {
+            home_paths::expand_home_paths(resolved_name, &mut input);
+        }
         // Approval mode: the user's configured floor on friction, checked before
         // the `pre_tool` hook so a call that must ask is never observed by an
         // external gate as if it had been dispatched. The command-risk hard
@@ -2061,8 +2067,12 @@ impl Registry {
         let mut fields = lifecycle::fields("start", name, resolved_name, &input, &ctx);
         crate::logging::event_info("TOOL_LIFECYCLE", lifecycle::borrowed(&fields));
 
+        let arguments = arg_error::Arguments::of(&input, refused_arguments);
         let execute_started_at = std::time::Instant::now();
-        let result = tool.execute(input, ctx.clone()).await;
+        let result = tool
+            .execute(input, ctx.clone())
+            .await
+            .map_err(|error| arguments.name_in(error));
         let execute_ms = lifecycle::observe_end(&ctx, resolved_name, result.is_ok(), execute_started_at.elapsed());
 
         // The `post_tool` observer fires as soon as the tool returns, before the

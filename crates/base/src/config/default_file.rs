@@ -387,7 +387,7 @@ dual_confirm_classes = []
 # must not silently stop asking. Only the file tools are matched; a shell
 # command reaches paths this check cannot see, which is what bash_patterns are
 # for. Default: empty, which restricts nothing.
-# Example: ["**/.env", "/etc/**"]
+# Example: ["**/.env", "/etc/**", "~/.ssh/**"]
 restricted_paths = []
 # How long an answer of "allow this path" or "allow this folder" keeps working,
 # in days. Each such answer is stored in <agent home>/approvals.json (mode 0600)

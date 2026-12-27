@@ -107,6 +107,7 @@ A template metavariable the pattern does not capture is refused, as is a capture
 
 ## Guards on every write
 
-- Paths outside the workspace are writable by absolute path, `..` or a symlink, the same as from `bash`; `[tools] approval_mode` and `restricted_paths` decide whether the call asks first ([safety.md](safety.md)). A hosted process (`HORON_AGENT_HOSTING_MODE` set) keeps writes inside the workspace and `--add-dir` roots, across `..` and symlinks.
+- `~/…` and `file://…` name the file they stand for, in every tool that takes a path. A folder that is really called `~` is `./~`. Addresses such as `skill://` and `history://` are read-only.
+- Paths outside the workspace are writable by absolute path, `~/`, `..` or a symlink, the same as from `bash`; `[tools] approval_mode` and `restricted_paths` decide whether the call asks first ([safety.md](safety.md)). A hosted process (`HORON_AGENT_HOSTING_MODE` set) keeps writes inside the workspace and `--add-dir` roots, across `..` and symlinks.
 - Files marked as generated are refused when `[tools] block_auto_generated = true` (the default).
 - Deleting a protected path (the workspace root, home, system folders) is refused ([safety.md](safety.md)).

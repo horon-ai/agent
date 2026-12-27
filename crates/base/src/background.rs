@@ -991,7 +991,7 @@ impl BackgroundTaskManager {
                 session_id: task.session_id,
                 status: BackgroundTaskStatus::Failed,
                 exit_code: None,
-                error: Some("Cancelled by user".to_string()),
+                error: Some(model::CANCELLED_BY_USER.to_string()),
                 started_at: task.started_at_rfc3339,
                 completed_at: Some(Timestamp::now().to_rfc3339()),
                 duration_secs: Some(task.started_at.elapsed().as_secs_f64()),
@@ -1058,7 +1058,7 @@ impl BackgroundTaskManager {
             let completed_at = Timestamp::now();
             status.status = BackgroundTaskStatus::Failed;
             status.exit_code = None;
-            status.error = Some("Cancelled by user".to_string());
+            status.error = Some(model::CANCELLED_BY_USER.to_string());
             status.completed_at = Some(completed_at.to_rfc3339());
             status.duration_secs = elapsed_secs(&status.started_at, completed_at);
             let event_status = status.status.clone();

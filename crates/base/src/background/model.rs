@@ -121,6 +121,23 @@ pub struct TaskStatusFile {
     pub cwd: Option<String>,
 }
 
+/// The error every cancellation path writes into a task's status file.
+pub(super) const CANCELLED_BY_USER: &str = "Cancelled by user";
+
+impl TaskStatusFile {
+    /// The word a status line shows. A cancelled task is stored as failed, and
+    /// reading "failed" would send a model looking for a fault.
+    pub fn label(&self) -> &'static str {
+        match self.status {
+            BackgroundTaskStatus::Running => "running",
+            BackgroundTaskStatus::Completed => "completed",
+            BackgroundTaskStatus::Superseded => "superseded",
+            BackgroundTaskStatus::Failed if self.error.as_deref() == Some(CANCELLED_BY_USER) => "cancelled",
+            BackgroundTaskStatus::Failed => "failed",
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -165,7 +182,7 @@ fn terminal_event_kind(status: &BackgroundTaskStatus, error: Option<&str>) -> Ba
     match status {
         BackgroundTaskStatus::Completed => BackgroundTaskEventKind::Completed,
         BackgroundTaskStatus::Superseded => BackgroundTaskEventKind::Superseded,
-        BackgroundTaskStatus::Failed if error == Some("Cancelled by user") => BackgroundTaskEventKind::Cancelled,
+        BackgroundTaskStatus::Failed if error == Some(CANCELLED_BY_USER) => BackgroundTaskEventKind::Cancelled,
         BackgroundTaskStatus::Failed => BackgroundTaskEventKind::Failed,
         BackgroundTaskStatus::Running => BackgroundTaskEventKind::Progress,
     }

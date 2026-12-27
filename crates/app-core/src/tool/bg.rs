@@ -265,7 +265,7 @@ fn format_task_details(task: &background::TaskStatusFile) -> String {
         task.task_id,
         crate::message::background_task_display_label(&task.tool_name, task.display_name.as_deref()),
         task.tool_name,
-        status_label(&task.status),
+        task.label(),
         task.session_id,
         task.started_at,
     );
@@ -616,7 +616,7 @@ impl Tool for BgTool {
                         task.task_id,
                         crate::util::truncate_str(&display_name, 28),
                         task.tool_name,
-                        status_label(&task.status),
+                        task.label(),
                         duration,
                         crate::util::truncate_str(&progress, 28),
                         crate::util::truncate_str(&task.session_id, 8)
@@ -765,7 +765,7 @@ impl Tool for BgTool {
                         Ok(ToolOutput::new(format!(
                             "Updated background task delivery for {}.\nStatus: {}\nNotify: {}\nWake: {}{}",
                             task_id,
-                            status_label(&task.status),
+                            task.label(),
                             task.notify,
                             task.wake,
                             stall_line
@@ -887,7 +887,7 @@ impl Tool for BgTool {
                                 &task.tool_name,
                                 task.display_name.as_deref()
                             ),
-                            status_label(&task.status)
+                            task.label()
                         ));
                     }
                     return Ok(ToolOutput::new(output)

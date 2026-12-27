@@ -142,6 +142,9 @@ fn enforce_with_containment(
     if !mutating && deny.is_none() {
         return Ok(());
     }
+    if mutating {
+        refuse_virtual_targets(tool, input)?;
+    }
     let paths = resolved_paths(tool, input, ctx);
     if mutating {
         for path in &paths {
@@ -163,7 +166,12 @@ fn enforce_with_containment(
 
 /// Refuse `tool` for a single `path` without building a temporary JSON payload.
 pub(crate) fn enforce_path(tool: &str, path: &Path, ctx: &ToolContext) -> anyhow::Result<()> {
-    if path.to_str().is_some_and(is_local_uri) {
+    if let Some(address) = path.to_str().filter(|path| is_local_uri(path)) {
+        anyhow::ensure!(
+            !is_mutating_file_tool(tool),
+            "{}",
+            virtual_target_refusal(tool, address)
+        );
         return Ok(());
     }
     let deny = session_path_policy(&ctx.session_id);
@@ -215,6 +223,28 @@ pub(crate) fn refuse_special_file(path: &Path) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// An address such as `skill://` or `history://` names data to read. Taken for
+/// a path it would make folders called `skill:` in the working directory.
+fn refuse_virtual_targets(tool: &str, input: &Value) -> anyhow::Result<()> {
+    let mut texts: Vec<&str> = path_keys(tool)
+        .iter()
+        .filter_map(|key| input.get(*key).and_then(Value::as_str))
+        .collect();
+    push_string_or_array(input.get("paths"), &mut texts);
+    if let Some(patch) = input.get("patch_text").and_then(Value::as_str) {
+        texts.extend(patch_paths(patch));
+    }
+    match texts.into_iter().find(|text| is_local_uri(text)) {
+        Some(address) => Err(anyhow::anyhow!(virtual_target_refusal(tool, address))),
+        None => Ok(()),
+    }
+}
+
+fn virtual_target_refusal(tool: &str, address: &str) -> String {
+    let scheme = address.split_once("://").map_or(address, |(scheme, _)| scheme);
+    format!("`{tool}` cannot change {address}: {scheme}:// addresses are read-only. Name a file by its real path.")
 }
 
 fn is_mutating_file_tool(tool: &str) -> bool {
@@ -307,14 +337,9 @@ fn resolved_paths(tool: &str, input: &Value, ctx: &ToolContext) -> Vec<PathBuf> 
     named_paths(tool, input, ctx.working_dir.as_deref())
 }
 
-/// The text a call gives for each path it names, before any resolution.
-///
-/// The approval gate matches `[tools] restricted_paths` against this text as
-/// well as the resolved path: a glob can name what the user typed, and a path
-/// that does not resolve (a file that does not exist yet) still has to be
-/// matchable.
-pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str> {
-    let keys: &[&str] = match tool {
+/// The input keys whose text is one path.
+pub(super) fn path_keys(tool: &str) -> &'static [&'static str] {
+    match tool {
         "read" | "write" => &["file_path"],
         "edit" | "hashline_edit" => &["file_path", "move_to"],
         "replace" => &["path", "file_path"],
@@ -325,7 +350,17 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
         "monitor" => &["path", "cwd"],
         "apply_patch" => &["file_path", "path"],
         _ => &[],
-    };
+    }
+}
+
+/// The text a call gives for each path it names, before any resolution.
+///
+/// The approval gate matches `[tools] restricted_paths` against this text as
+/// well as the resolved path: a glob can name what the user typed, and a path
+/// that does not resolve (a file that does not exist yet) still has to be
+/// matchable.
+pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str> {
+    let keys = path_keys(tool);
     let Some(object) = input.as_object() else {
         return Vec::new();
     };
@@ -536,36 +571,38 @@ pub(crate) fn touched_paths(input: &Value, ctx: &ToolContext) -> Vec<(&'static s
     touched
 }
 
+pub(super) const PATCH_PATH_HEADERS: [&str; 4] = [
+    "*** Add File: ",
+    "*** Update File: ",
+    "*** Delete File: ",
+    "*** Move to: ",
+];
+
 /// File paths named in patch headers. Deletions are included because the
 /// path was still touched; `/dev/null` sides of unified diffs are not.
 pub(crate) fn patch_paths(patch: &str) -> Vec<&str> {
     let mut paths = Vec::new();
     for line in patch.lines() {
-        let path = [
-            "*** Add File: ",
-            "*** Update File: ",
-            "*** Delete File: ",
-            "*** Move to: ",
-        ]
-        .iter()
-        .find_map(|prefix| line.strip_prefix(prefix))
-        .or_else(|| {
-            let header = line
-                .strip_prefix("+++ ")
-                .or_else(|| line.strip_prefix("+++\t"))
-                .or_else(|| line.strip_prefix("--- "))
-                .or_else(|| line.strip_prefix("---\t"))?;
-            let header = header.trim().split('\t').next().unwrap_or("").trim();
-            if header == "/dev/null" {
-                return None;
-            }
-            Some(
-                header
-                    .strip_prefix("a/")
-                    .or_else(|| header.strip_prefix("b/"))
-                    .unwrap_or(header),
-            )
-        });
+        let path = PATCH_PATH_HEADERS
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix))
+            .or_else(|| {
+                let header = line
+                    .strip_prefix("+++ ")
+                    .or_else(|| line.strip_prefix("+++\t"))
+                    .or_else(|| line.strip_prefix("--- "))
+                    .or_else(|| line.strip_prefix("---\t"))?;
+                let header = header.trim().split('\t').next().unwrap_or("").trim();
+                if header == "/dev/null" {
+                    return None;
+                }
+                Some(
+                    header
+                        .strip_prefix("a/")
+                        .or_else(|| header.strip_prefix("b/"))
+                        .unwrap_or(header),
+                )
+            });
         if let Some(path) = path.map(str::trim).filter(|path| !path.is_empty())
             && !paths.contains(&path)
         {
@@ -602,6 +639,21 @@ mod path_policy_tests {
     use super::*;
     use crate::tool::{Tool, ToolExecutionMode, apply_patch::ApplyPatchTool, edit::EditTool, write::WriteTool};
     use serde_json::json;
+
+    #[test]
+    fn a_file_tool_refuses_to_change_a_read_only_address() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ctx = context("path-policy-virtual", dir.path());
+        for (tool, input) in [
+            ("write", json!({"file_path": "skill://a/b.md"})),
+            ("edit", json!({"file_path": "a.txt", "move_to": "history://current"})),
+            ("apply_patch", json!({"patch_text": "*** Add File: artifact://3\n+x"})),
+        ] {
+            let error = enforce(tool, &input, &ctx).expect_err(tool).to_string();
+            assert!(error.contains("read-only"), "{tool}: {error}");
+        }
+        enforce("read", &json!({"file_path": "skill://a/b.md"}), &ctx).expect("reading is fine");
+    }
 
     fn context(session: &str, working_dir: &Path) -> ToolContext {
         ToolContext {

@@ -253,24 +253,7 @@ fn all_finished_output(tasks: &[background::TaskStatusFile], finished_children: 
 
 fn task_line(task: &background::TaskStatusFile) -> String {
     let label = crate::message::background_task_display_label(&task.tool_name, task.display_name.as_deref());
-    format!(
-        "- task {} · {} · {}\n",
-        task.task_id,
-        label,
-        task_status_label(&task.status)
-    )
-}
-
-/// The same four labels `wait action=list` prints, so a wait line reads like a
-/// list row. `bg.rs` keeps its copy private; this one exists only because the
-/// wait module is a sibling rather than a child.
-fn task_status_label(status: &BackgroundTaskStatus) -> &'static str {
-    match status {
-        BackgroundTaskStatus::Running => "running",
-        BackgroundTaskStatus::Completed => "completed",
-        BackgroundTaskStatus::Superseded => "superseded",
-        BackgroundTaskStatus::Failed => "failed",
-    }
+    format!("- task {} · {} · {}\n", task.task_id, label, task.label())
 }
 
 /// The timeout summary names every id that is still pending, which is what makes

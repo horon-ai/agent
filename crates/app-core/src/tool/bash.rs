@@ -1479,6 +1479,11 @@ impl Tool for BashTool {
 
         // An explicit start directory is checked before anything is spawned, so
         // a typo cannot look like a command that ran somewhere unexpected.
+        params.cwd = params.cwd.filter(|dir| !dir.trim().is_empty()).map(|dir| {
+            ctx.resolve_path(std::path::Path::new(dir.trim()))
+                .to_string_lossy()
+                .into_owned()
+        });
         validate_bash_cwd(params.cwd.as_deref())?;
 
         // Live notices are a background-only feature, so an invalid pattern or a

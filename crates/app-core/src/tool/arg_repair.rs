@@ -146,6 +146,8 @@ pub(crate) struct Repaired {
     pub(crate) original: Option<Value>,
     /// One note per change, empty when nothing was repaired.
     pub(crate) changes: Vec<String>,
+    /// Arguments the schema refuses and no repair could prove, by path.
+    pub(crate) refused: Vec<String>,
 }
 
 struct CachedToolPrepared {
@@ -243,6 +245,7 @@ fn repair_with_prepared(prepared: &Prepared, input: Value) -> Repaired {
             input,
             original: None,
             changes: Vec::new(),
+            refused: Vec::new(),
         };
     };
     // The common case: valid input needs no copy and no error walk.
@@ -251,6 +254,7 @@ fn repair_with_prepared(prepared: &Prepared, input: Value) -> Repaired {
             input,
             original: None,
             changes: Vec::new(),
+            refused: Vec::new(),
         };
     }
     let schema = &prepared.schema;
@@ -286,12 +290,19 @@ fn repair_with_prepared(prepared: &Prepared, input: Value) -> Repaired {
             input: current,
             original: Some(original),
             changes,
+            refused: Vec::new(),
         }
     } else {
+        let refused = collect_problems(validator, &original)
+            .iter()
+            .map(|problem| argument_name(&problem.tokens))
+            .filter(|name| !name.is_empty())
+            .collect();
         Repaired {
             input: original,
             original: None,
             changes: Vec::new(),
+            refused,
         }
     }
 }
@@ -340,6 +351,22 @@ fn pointer_tokens(pointer: &str) -> Vec<String> {
         .skip(1)
         .map(|token| token.replace("~1", "/").replace("~0", "~"))
         .collect()
+}
+
+/// `ops[0].kind` for the tokens of `/ops/0/kind`.
+fn argument_name(tokens: &[String]) -> String {
+    let mut name = String::new();
+    for token in tokens {
+        if token.parse::<usize>().is_ok() {
+            name.push_str(&format!("[{token}]"));
+        } else {
+            if !name.is_empty() {
+                name.push('.');
+            }
+            name.push_str(token);
+        }
+    }
+    name
 }
 
 fn value_at<'a>(root: &'a Value, tokens: &[String]) -> Option<&'a Value> {
