@@ -579,3 +579,33 @@ async fn run_prints_mock_text_and_sees_the_tool_round() {
     });
     assert!(prompt_seen, "the first request carries the prompt: {}", bodies[0]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn provider_diagnose_flags_unsupported_open_router_profile() {
+    let home = Home::new();
+    std::fs::write(
+        home.path().join("config.toml"),
+        "[provider]\ndefault_provider = \"or\"\n\n[providers.or]\ntype = \"open-router\"\nbase_url = \"https://openrouter.ai/api/v1\"\nauth = \"none\"\ndefault_model = \"or-model\"\n",
+    )
+    .expect("write open-router config");
+
+    let output = home.run(&["provider", "diagnose", "--json"]).await;
+    assert!(
+        !output.status.success(),
+        "diagnose must exit non-zero for open-router: stdout={}",
+        text(&output.stdout)
+    );
+    let report: Value = serde_json::from_str(&text(&output.stdout)).expect("diagnose json");
+    assert_eq!(report["status"], "attention");
+    assert_eq!(report["profiles"][0]["profile"], "or");
+    assert_eq!(report["profiles"][0]["outcome"], "unsupported_type");
+    let detail = report["profiles"][0]["detail"].as_str().unwrap_or("");
+    for wire in [
+        "openai-compatible",
+        "openai-responses",
+        "anthropic-compatible",
+        "gemini-compatible",
+    ] {
+        assert!(detail.contains(wire), "missing {wire} in detail: {detail}");
+    }
+}

@@ -3,7 +3,7 @@ use std::io::Write;
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::config::NamedProviderConfig;
+use crate::config::{NamedProviderConfig, NamedProviderType};
 use crate::provider::external::fetch_named_openai_models;
 use crate::provider_catalog::{
     api_base_uses_localhost, is_safe_env_key_name, load_api_key_from_env_or_config, normalize_api_base,
@@ -17,6 +17,8 @@ pub(super) enum Outcome {
     Configured,
     /// Configuration is complete and the endpoint answered.
     Reachable,
+    /// The profile selects a provider type that is no longer supported at runtime.
+    UnsupportedType,
     InvalidBaseUrl,
     /// The profile needs a key but names no variable, or the variable is unset.
     MissingCredential,
@@ -41,6 +43,7 @@ impl Outcome {
         match self {
             Self::Configured => "configured",
             Self::Reachable => "reachable",
+            Self::UnsupportedType => "unsupported_type",
             Self::InvalidBaseUrl => "invalid_base_url",
             Self::MissingCredential => "missing_credential",
             Self::Unreachable => "unreachable",
@@ -71,6 +74,13 @@ async fn diagnose(name: &str, profile: &NamedProviderConfig, check: bool) -> Pro
         api_key_env: profile.api_key_env.clone(),
         detail: None,
     };
+    if profile.provider_type == NamedProviderType::OpenRouter {
+        report.outcome = Outcome::UnsupportedType;
+        report.detail = Some(format!(
+            "type \"open-router\" is not supported; rewrite [providers.{name}] with type = \"openai-compatible\", \"openai-responses\", \"anthropic-compatible\" or \"gemini-compatible\""
+        ));
+        return report;
+    }
     if normalize_api_base(&profile.base_url).is_none() {
         report.outcome = Outcome::InvalidBaseUrl;
         report.detail = Some("base_url must be an absolute https:// URL (or http on a private host)".into());

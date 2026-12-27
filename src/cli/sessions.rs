@@ -660,7 +660,7 @@ fn migrate_one(
         let mut report = json!({
             "session_id": id.as_str(),
             "mode": "dry-run",
-            "destination": destination.session_dir(id)?.display().to_string(),
+            "destination": destination.planned_session_dir(id)?.display().to_string(),
             "already_migrated": already_migrated,
             "index_present": index_present,
         });

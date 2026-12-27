@@ -187,7 +187,8 @@ impl Tool for EvalTool {
         if !enabled() {
             return Err(ToolRejected("Python eval is disabled. Set [tools] eval = true to opt in.".into()).into());
         }
-        let input: Cell = serde_json::from_value(input).context("invalid Python eval arguments")?;
+        let input: Cell =
+            serde_json::from_value(input).map_err(|error| anyhow::anyhow!("invalid Python eval arguments: {error}"))?;
         if input.fresh && input.reset == Some(true) {
             return Err(ToolRejected("Python eval fresh and reset cannot be combined.".into()).into());
         }

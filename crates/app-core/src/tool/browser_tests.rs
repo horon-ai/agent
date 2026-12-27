@@ -83,6 +83,20 @@ async fn nothing_can_be_done_before_a_page_is_open() {
     assert_eq!(told, "refused: no page is open; begin with action open");
 }
 
+#[tokio::test]
+async fn invalid_arguments_surface_serde_detail_in_display_error() {
+    let ctx = context("browser-bad-args");
+    let err = BrowserTool
+        .execute(json!({"action": "bogus"}), ctx)
+        .await
+        .expect_err("unknown action variant must fail");
+    let display = err.to_string();
+    assert!(
+        display.contains("invalid browser arguments") && display.contains("bogus"),
+        "Display error must keep serde detail for the model: {display}"
+    );
+}
+
 const SHOP: &str = "<!doctype html><title>Shop</title><h1>Shop</h1>\
 <label>Coupon <input id=coupon onkeydown=\"if (event.key === 'Enter') total.textContent = 'With ' + this.value\"></label>\
 <button onclick=\"total.textContent = '1 item'; console.error('stock is low')\">Add</button><p id=total>Empty</p>";

@@ -669,3 +669,23 @@ fn find_python_sync_refuses_excluded_dir_and_symlink_into_it() {
         outside_py
     );
 }
+
+#[tokio::test]
+async fn invalid_arguments_surface_serde_detail_in_display_error() {
+    let home = Home::new();
+    let registry = Registry::new(Arc::new(OfflineProvider)).await;
+    let session = TestSession::new("eval-bad-args", &home.cwd);
+    let err = registry
+        .execute(
+            NAME,
+            json!({ "code": "print(1)", "timeout_ms": 500 }),
+            session.context("bad-args"),
+        )
+        .await
+        .expect_err("unknown field must fail");
+    let display = err.to_string();
+    assert!(
+        display.contains("invalid Python eval arguments") && display.contains("timeout_ms"),
+        "Display error must keep serde detail for the model: {display}"
+    );
+}

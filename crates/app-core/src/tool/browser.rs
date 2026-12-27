@@ -193,7 +193,8 @@ impl Tool for BrowserTool {
     }
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        let input: Input = serde_json::from_value(input).context("invalid browser arguments")?;
+        let input: Input =
+            serde_json::from_value(input).map_err(|error| anyhow::anyhow!("invalid browser arguments: {error}"))?;
         let cancelled = async {
             match ctx.graceful_shutdown_signal.as_ref() {
                 Some(signal) => signal.notified().await,
