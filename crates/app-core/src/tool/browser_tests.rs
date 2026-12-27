@@ -51,6 +51,23 @@ fn an_address_is_what_a_person_means() {
 }
 
 #[test]
+fn file_url_refuses_fifo_without_blocking() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let fifo = temp.path().join("pipe.fifo");
+    if !std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        return;
+    }
+    let ctx = context("browser-fifo");
+    let url = format!("file://{}", fifo.display());
+    let err = address(&url, &ctx).expect_err("file:// FIFO must be refused");
+    assert!(err.to_string().contains("named pipe"), "{err}");
+}
+
+#[test]
 fn a_page_seen_before_is_told_by_its_changes() {
     let before = "# Cart\nbutton \"Add\" [e1]\ntext \"One\"\nEmpty";
     let now = "# Cart\nbutton \"Add\" [e1]\ntext \"One\"\n1 item\nbutton \"Pay\" [e2]";

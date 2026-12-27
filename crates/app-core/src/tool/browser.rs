@@ -453,6 +453,7 @@ fn address(wanted: &str, ctx: &ToolContext) -> Result<String> {
             bail!("{wanted} names no file of this machine");
         };
         super::path_policy::enforce_path("browser", &path, ctx)?;
+        super::path_policy::refuse_special_file(&path)?;
         return Ok(url.into());
     }
     if wanted == "about:blank" || wanted.starts_with("http://") || wanted.starts_with("https://") {

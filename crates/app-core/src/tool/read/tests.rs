@@ -312,3 +312,71 @@ async fn a_path_fragment_that_fits_several_files_names_them_all() {
     std::fs::remove_file(temp.path().join("b/mod.rs")).unwrap();
     assert!(read().await.unwrap().output.contains("resolved to 'a/mod.rs'"));
 }
+
+#[tokio::test]
+async fn read_archive_title_omits_duplicate_member_and_listing_caps_large_archives() {
+    use std::io::Write as _;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let zip_path = temp.path().join("big.zip");
+    {
+        let file = std::fs::File::create(&zip_path).expect("create zip");
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for index in 0..505 {
+            writer
+                .start_file(format!("dir/m{index:03}.txt"), options)
+                .expect("start zip member");
+            writer
+                .write_all(format!("line-{index}\n").as_bytes())
+                .expect("write zip member");
+        }
+        writer.finish().expect("finish zip");
+    }
+
+    let ctx = make_ctx(temp.path().to_path_buf());
+    let member_out = ReadTool::new()
+        .execute(plain("big.zip:dir/m000.txt"), ctx.clone())
+        .await
+        .expect("read zip member");
+    assert_eq!(member_out.title.as_deref(), Some("big.zip:dir/m000.txt"));
+    assert!(member_out.output.contains("line-0"));
+
+    let listing = ReadTool::new()
+        .execute(plain("big.zip"), ctx)
+        .await
+        .expect("list zip members")
+        .output;
+    assert!(listing.contains("505 members:"), "{listing}");
+    assert!(listing.contains("- dir/m000.txt"), "{listing}");
+    assert!(listing.contains("- dir/m499.txt"), "{listing}");
+    assert!(!listing.contains("- dir/m500.txt"), "{listing}");
+    assert!(listing.contains("- … 5 more members"), "{listing}");
+}
+
+#[tokio::test]
+async fn read_artifact_uri_refuses_fifo_without_blocking() {
+    let _lock = crate::storage::lock_test_env();
+    let _home = ConfigHome::with_config("");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let session = "fifo-artifact-session";
+    let id = crate::artifacts::save(session, "bash", "seed").expect("save artifact");
+    let path = crate::artifacts::path(session, id).expect("artifact path");
+    std::fs::remove_file(&path).expect("remove seed artifact");
+    if !std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        return;
+    }
+
+    let mut ctx = make_ctx(temp.path().to_path_buf());
+    ctx.session_id = session.to_string();
+    let err = ReadTool::new()
+        .execute(plain(&format!("artifact://{id}")), ctx)
+        .await
+        .expect_err("FIFO artifact must be refused without blocking");
+    assert!(err.to_string().contains("not a regular file"), "{err}");
+    crate::artifacts::forget_session(session);
+}

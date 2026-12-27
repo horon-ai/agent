@@ -76,7 +76,7 @@ async fn read_artifact_url(params: &ReadInput, ctx: &ToolContext) -> Result<Tool
         .parse()
         .map_err(|_| anyhow::anyhow!("artifact:// ID must be numeric, got: {rest}"))?;
     let path = crate::artifacts::path(&ctx.session_id, id)?;
-    let content = tokio::fs::read_to_string(&path).await?;
+    let content = crate::tool::file_write::read_regular_text(&path).await?;
     let output = page_text(params, &selector, &content)?;
     Ok(ToolOutput::new(output).with_title(params.file_path.clone()))
 }

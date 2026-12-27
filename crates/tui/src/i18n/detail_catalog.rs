@@ -726,15 +726,15 @@ pub fn lookup(lang: Language, key: DetailKey) -> Option<&'static str> {
         }
 
         (L::En, K::ReplayEnded) => {
-            "replay ended at {pos} of {dur} ({played}/{total} events); /replay stop returns to the conversation"
+            "replay ended at {pos} of {dur} ({played}/{total} events); press esc or q to return to the conversation"
         }
         (L::Ko, K::ReplayEnded) => {
-            "재생이 끝났습니다: {pos} / {dur} ({played}/{total}건). /replay stop으로 대화로 돌아갑니다"
+            "재생이 끝났습니다: {pos} / {dur} ({played}/{total}건). esc 또는 q로 대화로 돌아갑니다"
         }
-        (L::Jp, K::ReplayEnded) => "再生終了: {pos} / {dur} ({played}/{total} イベント)。/replay stop で会話に戻ります",
-        (L::Zh, K::ReplayEnded) => "回放结束：{pos} / {dur} ({played}/{total} 条事件)；运行 /replay stop 返回对话",
+        (L::Jp, K::ReplayEnded) => "再生終了: {pos} / {dur} ({played}/{total} イベント)。esc または q で会話に戻ります",
+        (L::Zh, K::ReplayEnded) => "回放结束：{pos} / {dur} ({played}/{total} 条事件)；按 esc 或 q 返回对话",
         (L::Es, K::ReplayEnded) => {
-            "reproducción finalizada en {pos} de {dur} ({played}/{total} eventos); /replay stop vuelve a la conversación"
+            "reproducción finalizada en {pos} de {dur} ({played}/{total} eventos); pulsa esc o q para volver a la conversación"
         }
 
         (L::En, K::ReplayStateLine) => "replay {state} at {pos} of {dur} ({played}/{total} events)",

@@ -579,6 +579,18 @@ fn flatten<'a>(table: &'a Table, prefix: &str, out: &mut Vec<(String, &'a Value)
     }
 }
 
+fn is_project_restricted(id: &str) -> bool {
+    matches!(
+        id,
+        "voice.live_enabled"
+            | "voice.live_adapter"
+            | "voice.live_endpoint"
+            | "voice.live_api_key_env"
+            | "voice.live_model"
+            | "voice.live_command"
+    )
+}
+
 fn apply_leaf(
     entries: &mut BTreeMap<&'static str, ResolvedValue>,
     path: &str,
@@ -590,6 +602,20 @@ fn apply_leaf(
         warnings.push(format!("unknown setting `{path}` in {provenance}; ignored"));
         return;
     };
+    if matches!(
+        provenance,
+        Provenance::File {
+            layer: FileLayerKind::Project,
+            ..
+        }
+    ) && is_project_restricted(setting.id)
+    {
+        warnings.push(format!(
+            "`{}` cannot be set in {provenance}; configure it in the global file or environment instead",
+            setting.id
+        ));
+        return;
+    }
     match convert(setting, value) {
         Ok(value) => {
             entries.insert(
