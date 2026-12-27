@@ -6,12 +6,14 @@
 //! [`WireParser`] differs, so the framing lives here once and each wire supplies
 //! a parser.
 
-use crate::chat::transport::redact_secret;
+use crate::chat::transport::{redact_secret, snippet};
 use crate::stream::SseFrameBuffer;
+use crate::wire::tolerance::{MAX_PLAIN_BODY_BYTES, pair_surrogates};
 use bytes::Bytes;
 use futures::Stream;
 use horon_agent_core::util::Utf8StreamDecoder;
 use horon_agent_message_types::StreamEvent;
+use serde_json::Value;
 use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -29,6 +31,10 @@ pub trait WireParser: Send + Unpin + 'static {
     /// EOF: push closing events, or a truncation [`StreamEvent::Error`] when the
     /// protocol's end marker never arrived.
     fn finish(&mut self, out: &mut VecDeque<StreamEvent>);
+
+    /// Read a reply that came as one JSON document because the server ignored
+    /// the request to stream. `false` when the document is no reply of this wire.
+    fn parse_whole(&mut self, document: &Value, out: &mut VecDeque<StreamEvent>) -> bool;
 }
 
 /// An SSE body translated by `P` into shared stream events.
@@ -40,6 +46,10 @@ pub struct WireSseStream<P: WireParser> {
     pending: VecDeque<StreamEvent>,
     parser: P,
     drained: bool,
+    /// The body so far, kept while no event has shown up in it.
+    plain_body: Option<String>,
+    /// Set once the body turned out to be no reply, so its error is the only one.
+    unreadable: bool,
     /// Names the wire in a transport error, e.g. `OpenAI Responses`.
     label: &'static str,
     /// Credential to keep out of any diagnostic produced while parsing.
@@ -61,6 +71,8 @@ impl<P: WireParser> WireSseStream<P> {
             pending: VecDeque::new(),
             parser,
             drained: false,
+            plain_body: Some(String::new()),
+            unreadable: false,
             label,
             api_key,
         }
@@ -91,8 +103,34 @@ impl<P: WireParser> WireSseStream<P> {
     /// Parse every complete frame already buffered, queuing its events.
     fn drain_frames(&mut self) {
         while let Some(data) = self.framer.take_next() {
-            self.parser.parse(&data, &mut self.pending);
+            self.plain_body = None;
+            self.parser.parse(&pair_surrogates(&data), &mut self.pending);
         }
+    }
+
+    /// A body without a single event: one whole reply, or something that is no
+    /// answer to this request at all, such as a proxy's sign-in page.
+    fn read_plain_body(&mut self) {
+        let Some(body) = self.plain_body.take() else {
+            return;
+        };
+        let body = body.trim();
+        // Every wire answers with an object, or an array of them.
+        let read = serde_json::from_str::<Value>(&pair_surrogates(body)).is_ok_and(|document| {
+            (document.is_object() || document.is_array()) && self.parser.parse_whole(&document, &mut self.pending)
+        });
+        if read || body.is_empty() {
+            return;
+        }
+        self.unreadable = true;
+        self.pending.push_back(StreamEvent::Error {
+            message: format!(
+                "{} server did not answer with an event stream; body={}",
+                self.label,
+                snippet(body, 400)
+            ),
+            retry_after_secs: None,
+        });
     }
 }
 
@@ -109,6 +147,11 @@ impl<P: WireParser> Stream for WireSseStream<P> {
             match this.inner.as_mut().poll_next(cx) {
                 Poll::Ready(Some(Ok(bytes))) => {
                     let text = this.utf8.decode(&bytes);
+                    if let Some(body) = &mut this.plain_body
+                        && body.len() + text.len() <= MAX_PLAIN_BODY_BYTES
+                    {
+                        body.push_str(&text);
+                    }
                     this.framer.push_str(&text);
                     this.drain_frames();
                 }
@@ -135,9 +178,13 @@ impl<P: WireParser> Stream for WireSseStream<P> {
                     // `finish` step below on the next poll, which then only sees
                     // `drained` and ends the stream silently.
                     if let Some(data) = this.framer.flush() {
-                        this.parser.parse(&data, &mut this.pending);
+                        this.plain_body = None;
+                        this.parser.parse(&pair_surrogates(&data), &mut this.pending);
                     }
-                    this.parser.finish(&mut this.pending);
+                    this.read_plain_body();
+                    if !this.unreadable {
+                        this.parser.finish(&mut this.pending);
+                    }
                     if let Some(event) = this.pop_pending() {
                         return Poll::Ready(Some(Ok(event)));
                     }
@@ -195,6 +242,10 @@ mod tests {
                     retry_after_secs: None,
                 });
             }
+        }
+
+        fn parse_whole(&mut self, _document: &serde_json::Value, _out: &mut VecDeque<StreamEvent>) -> bool {
+            false
         }
     }
 

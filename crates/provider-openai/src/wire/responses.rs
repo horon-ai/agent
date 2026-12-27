@@ -177,6 +177,8 @@ pub struct ResponsesParser {
     thinking_open: bool,
     thinking_started: Option<Instant>,
     text_open: bool,
+    /// Whether any answer text arrived, in any message of the response.
+    answered: bool,
     finished: bool,
 }
 
@@ -237,12 +239,16 @@ impl ResponsesParser {
                 StreamEvent::TextDelta(text) => {
                     self.close_thinking(out);
                     self.text_open = true;
+                    self.answered = true;
                     out.push_back(StreamEvent::TextDelta(text));
                 }
                 StreamEvent::TextDone => self.close_text(out),
                 StreamEvent::ToolUseStart { id, name } => {
                     self.close_all(out);
-                    out.push_back(StreamEvent::ToolUseStart { id, name });
+                    out.push_back(StreamEvent::ToolUseStart {
+                        id,
+                        name: name.trim().to_string(),
+                    });
                 }
                 StreamEvent::TokenUsage {
                     input_tokens,
@@ -286,12 +292,44 @@ impl ResponsesParser {
     }
 }
 
-impl WireParser for ResponsesParser {
-    fn parse(&mut self, data: &str, out: &mut VecDeque<StreamEvent>) {
-        let payload = data.trim();
-        if payload.is_empty() || self.finished {
+impl ResponsesParser {
+    /// Read what the closing event repeats and no earlier event delivered.
+    ///
+    /// Some gateways send only the finished response, or announce a call and
+    /// never its end. A call that already ran is recognized by its id.
+    fn read_final_output(&mut self, payload: &str, out: &mut VecDeque<StreamEvent>) {
+        if !payload.contains("\"response.completed\"") && !payload.contains("\"response.incomplete\"") {
             return;
         }
+        let Ok(event) = serde_json::from_str::<Value>(payload) else {
+            return;
+        };
+        if !matches!(
+            event.get("type").and_then(Value::as_str),
+            Some("response.completed" | "response.incomplete")
+        ) {
+            return;
+        }
+        let answered = self.answered;
+        for item in event["response"]["output"].as_array().into_iter().flatten() {
+            let missing = match item.get("type").and_then(Value::as_str) {
+                Some("message") => !answered,
+                Some("function_call" | "custom_tool_call") => ["call_id", "id"].iter().any(|key| {
+                    item.get(key)
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !id.trim().is_empty())
+                }),
+                _ => false,
+            };
+            // A call the budget cut off has no complete arguments to run with.
+            if missing && item.get("status").and_then(Value::as_str) != Some("incomplete") {
+                let done = json!({"type": "response.output_item.done", "item": item});
+                self.read_event(&done.to_string(), out);
+            }
+        }
+    }
+
+    fn read_event(&mut self, payload: &str, out: &mut VecDeque<StreamEvent>) {
         let mut events = VecDeque::new();
         if let Some(first) = parse_openai_response_event(
             payload,
@@ -338,6 +376,32 @@ impl WireParser for ResponsesParser {
             return;
         }
         self.translate(events, out);
+    }
+}
+
+impl WireParser for ResponsesParser {
+    fn parse(&mut self, data: &str, out: &mut VecDeque<StreamEvent>) {
+        let payload = data.trim();
+        if payload.is_empty() || self.finished {
+            return;
+        }
+        self.read_final_output(payload, out);
+        if !self.finished {
+            self.read_event(payload, out);
+        }
+    }
+
+    fn parse_whole(&mut self, document: &Value, out: &mut VecDeque<StreamEvent>) -> bool {
+        if document.get("output").is_none() && document.get("error").is_none_or(Value::is_null) {
+            return false;
+        }
+        let kind = match document.get("status").and_then(Value::as_str) {
+            Some("incomplete") => "response.incomplete",
+            _ if document.get("error").is_some_and(|error| !error.is_null()) => "response.failed",
+            _ => "response.completed",
+        };
+        self.parse(&json!({"type": kind, "response": document}).to_string(), out);
+        true
     }
 
     fn finish(&mut self, out: &mut VecDeque<StreamEvent>) {

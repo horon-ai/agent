@@ -14,6 +14,7 @@
 
 use crate::chat::transport::snippet;
 use crate::wire::sse::WireParser;
+use crate::wire::tolerance::{CallIds, DONE_SENTINEL};
 use horon_agent_message_types::degradation::{DegradationKind, DegradationReceipt};
 use horon_agent_message_types::{ContentBlock, Message, Role, StreamEvent, ToolDefinition, sanitize_tool_id};
 use horon_agent_provider_core::anthropic::anthropic_max_output_tokens;
@@ -583,6 +584,7 @@ pub struct AnthropicParser {
     /// Endpoint identity stamped on every replayed native thinking block.
     native_tag: String,
     blocks: BTreeMap<u64, Block>,
+    call_ids: CallIds,
     /// The `stop_reason` a `message_delta` announced, kept until the message
     /// ends so an omitted `message_stop` can still complete it.
     stop_reason: Option<String>,
@@ -596,6 +598,7 @@ impl AnthropicParser {
         Self {
             native_tag: native_tag.into(),
             blocks: BTreeMap::new(),
+            call_ids: CallIds::new("call_"),
             stop_reason: None,
             finished: false,
         }
@@ -671,7 +674,7 @@ impl AnthropicParser {
 impl WireParser for AnthropicParser {
     fn parse(&mut self, data: &str, out: &mut VecDeque<StreamEvent>) {
         let payload = data.trim();
-        if payload.is_empty() || self.finished {
+        if payload.is_empty() || payload == DONE_SENTINEL || self.finished {
             return;
         }
         let parsed: Value = match serde_json::from_str(payload) {
@@ -738,16 +741,16 @@ impl WireParser for AnthropicParser {
                         );
                     }
                     Some("tool_use") => {
-                        let id = content_block
+                        let given = content_block
                             .get("id")
                             .and_then(Value::as_str)
-                            .filter(|id| !id.is_empty())
-                            .map(sanitize_tool_id)
-                            .unwrap_or_else(|| format!("call_{index}"));
+                            .filter(|id| !id.is_empty());
+                        let id = self.call_ids.take(given.map(sanitize_tool_id));
                         let name = content_block
                             .get("name")
                             .and_then(Value::as_str)
                             .unwrap_or("")
+                            .trim()
                             .to_string();
                         out.push_back(StreamEvent::ToolUseStart { id: id.clone(), name });
                         let initial_input = content_block
@@ -866,6 +869,29 @@ impl WireParser for AnthropicParser {
             // a feature this wire does not consume.
             _ => {}
         }
+    }
+
+    fn parse_whole(&mut self, document: &Value, out: &mut VecDeque<StreamEvent>) -> bool {
+        match document.get("type").and_then(Value::as_str) {
+            Some("error") => self.parse(&document.to_string(), out),
+            Some("message") => {
+                let blocks = document.get("content").and_then(Value::as_array);
+                for (index, block) in blocks.into_iter().flatten().enumerate() {
+                    let start = json!({"type": "content_block_start", "index": index, "content_block": block});
+                    self.parse(&start.to_string(), out);
+                    self.close_all(out);
+                }
+                let end = json!({
+                    "type": "message_delta",
+                    "delta": {"stop_reason": document.get("stop_reason")},
+                    "usage": document.get("usage"),
+                });
+                self.parse(&end.to_string(), out);
+                self.parse(r#"{"type":"message_stop"}"#, out);
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn finish(&mut self, out: &mut VecDeque<StreamEvent>) {

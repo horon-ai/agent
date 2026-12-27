@@ -14,6 +14,7 @@ pub mod anthropic;
 pub mod gemini;
 pub mod responses;
 pub mod sse;
+pub(crate) mod tolerance;
 pub mod turns;
 
 /// Which request and response shape a profile speaks.

@@ -22,13 +22,14 @@
 
 use crate::chat::transport::snippet;
 use crate::wire::sse::WireParser;
+use crate::wire::tolerance::{CallIds, DONE_SENTINEL};
 use horon_agent_message_types::degradation::{DegradationKind, DegradationReceipt};
 use horon_agent_message_types::{ContentBlock, Message, Role, StreamEvent, ToolDefinition, sanitize_tool_id};
 use horon_agent_provider_core::retry_after::retry_after_body_seconds;
 use horon_agent_schema_dialect::{DropLog, normalize, normalize_reporting, registry};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 /// Prefix of a call id this wire invents for a `functionCall` the server sent
 /// without one.
@@ -340,39 +341,26 @@ pub struct GeminiParser {
     thinking_started: Option<Instant>,
     finish_reason: Option<String>,
     finished: bool,
-    /// Namespace for the ids this parser invents, so two streams cannot collide.
-    stamp: u128,
-    next_call: u32,
+    call_ids: CallIds,
 }
 
 impl GeminiParser {
     /// A parser for one stream.
     pub fn new() -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos());
         Self {
             text_open: false,
             thinking_open: false,
             thinking_started: None,
             finish_reason: None,
             finished: false,
-            stamp,
-            next_call: 0,
+            call_ids: CallIds::new(SYNTHETIC_CALL_ID_PREFIX),
         }
-    }
-
-    /// An id for a call the server sent without one.
-    fn synthesize_id(&mut self) -> String {
-        let id = format!("{SYNTHETIC_CALL_ID_PREFIX}{:x}_{}", self.stamp, self.next_call);
-        self.next_call = self.next_call.saturating_add(1);
-        id
     }
 
     /// One `GenerateContentResponse`, either a bare object or one element of a
     /// gateway's array wrapper.
     fn handle_chunk(&mut self, chunk: &Value, retry_body: &str, out: &mut VecDeque<StreamEvent>) {
-        if let Some(error) = chunk.get("error") {
+        if let Some(error) = chunk.get("error").filter(|error| !error.is_null()) {
             close_thinking(self, out);
             close_text(self, out);
             out.push_back(StreamEvent::Error {
@@ -428,11 +416,16 @@ impl GeminiParser {
         if let Some(call) = part.get("functionCall").filter(|call| call.is_object()) {
             close_thinking(self, out);
             close_text(self, out);
-            let name = call.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-            let id = match call.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
-                Some(id) => sanitize_tool_id(id),
-                None => self.synthesize_id(),
-            };
+            let name = call.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            // Gemini at times calls a tool through the namespace its own Python
+            // rendering of the declarations gives it.
+            let name = name
+                .strip_prefix("default_api.")
+                .or_else(|| name.strip_prefix("default_api:"))
+                .unwrap_or(name)
+                .to_string();
+            let given = call.get("id").and_then(Value::as_str).filter(|id| !id.is_empty());
+            let id = self.call_ids.take(given.map(sanitize_tool_id));
             out.push_back(StreamEvent::ToolUseStart { id: id.clone(), name });
             // The signature belongs to the part, not to the call, and the turn
             // loop has to store it so the next request can replay it.
@@ -447,9 +440,10 @@ impl GeminiParser {
                 });
             }
             let args = match call.get("args") {
-                Some(args) if args.is_object() => args.clone(),
-                _ => json!({}),
+                Some(Value::String(args)) => serde_json::from_str(args).unwrap_or(Value::Null),
+                args => args.cloned().unwrap_or(Value::Null),
             };
+            let args = if args.is_object() { args } else { json!({}) };
             out.push_back(StreamEvent::ToolInputDeltaFor {
                 id: id.clone(),
                 delta: args.to_string(),
@@ -495,7 +489,7 @@ impl WireParser for GeminiParser {
             return;
         }
         let payload = data.trim();
-        if payload.is_empty() {
+        if payload.is_empty() || payload == DONE_SENTINEL {
             return;
         }
         let value: Value = match serde_json::from_str(payload) {
@@ -525,6 +519,18 @@ impl WireParser for GeminiParser {
             }
             chunk => self.handle_chunk(&chunk, payload, out),
         }
+    }
+
+    fn parse_whole(&mut self, document: &Value, out: &mut VecDeque<StreamEvent>) -> bool {
+        let first = document.get(0).unwrap_or(document);
+        if ["candidates", "error", "promptFeedback"]
+            .iter()
+            .all(|key| first.get(key).is_none())
+        {
+            return false;
+        }
+        self.parse(&document.to_string(), out);
+        true
     }
 
     fn finish(&mut self, out: &mut VecDeque<StreamEvent>) {

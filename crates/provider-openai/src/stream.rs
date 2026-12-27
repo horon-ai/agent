@@ -555,13 +555,15 @@ pub fn parse_openai_response_event(
     }
 
     match event.kind.as_str() {
-        "response.output_text.delta" => {
+        // A refusal is the answer, only under a name of its own.
+        "response.output_text.delta" | "response.refusal.delta" => {
             if let Some(delta) = event.delta {
                 *saw_text_delta = true;
                 return (!delta.is_empty()).then_some(StreamEvent::TextDelta(delta));
             }
         }
-        "response.reasoning.delta" | "response.reasoning_summary_text.delta" => {
+        // Open-weight models stream their raw reasoning as `reasoning_text`.
+        "response.reasoning.delta" | "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
             if let Some(delta) = event.delta {
                 *saw_thinking_delta = true;
                 return Some(StreamEvent::ThinkingDelta(delta));
@@ -819,6 +821,12 @@ pub fn handle_openai_output_item(
                     {
                         text.push_str(t);
                         rendered.push_str(&crate::citations::render_annotated_text(t, entry.get("annotations")));
+                    }
+                    if entry_type == Some("refusal")
+                        && let Some(refusal) = entry.get("refusal").and_then(Value::as_str)
+                    {
+                        text.push_str(refusal);
+                        rendered.push_str(refusal);
                     }
                 }
             }

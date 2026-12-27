@@ -124,8 +124,11 @@ impl Agent {
             return false;
         };
         let reason = reason.trim().to_ascii_lowercase();
-        matches!(reason.as_str(), "refusal" | "content_filter" | "safety")
-            || reason.contains("guardrail")
+        matches!(
+            reason.as_str(),
+            // The last three are Gemini's reasons beside `safety`.
+            "refusal" | "content_filter" | "safety" | "prohibited_content" | "blocklist" | "spii"
+        ) || reason.contains("guardrail")
             || reason.contains("policy_violation")
     }
 

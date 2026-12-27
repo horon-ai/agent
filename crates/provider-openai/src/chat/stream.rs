@@ -8,6 +8,7 @@
 
 use crate::chat::transport::{redact_secret, snippet};
 use crate::stream::SseFrameBuffer;
+use crate::wire::tolerance::{MAX_PLAIN_BODY_BYTES, pair_surrogates};
 use bytes::Bytes;
 use futures::Stream;
 use horon_agent_core::util::Utf8StreamDecoder;
@@ -24,9 +25,6 @@ const DONE_SENTINEL: &str = "[DONE]";
 
 /// Bound on a malformed payload echoed into an error message.
 const MAX_ERROR_PAYLOAD_CHARS: usize = 400;
-
-/// How much of a body that is not an event stream is kept to read as one.
-const MAX_PLAIN_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 /// One tool call being assembled from deltas split across chunks.
 #[derive(Debug, Default)]
@@ -80,6 +78,7 @@ pub fn parse_chat_chunk(
     pending: &mut VecDeque<StreamEvent>,
     api_key: Option<&str>,
 ) -> Option<StreamEvent> {
+    let data = pair_surrogates(data);
     let payload = data.trim();
     if payload == DONE_SENTINEL {
         finish_stream(state, pending, api_key);
