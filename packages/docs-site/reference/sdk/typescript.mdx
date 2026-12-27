@@ -367,7 +367,7 @@ discovery pass only.
 | `createSession(workingDirOrOptions?)`                                                                 | Create and attach, optionally overriding the full system prompt                    |
 | `attachSession(id)` / `detachSession(id)`                                                             | Subscribe / unsubscribe                                                            |
 | `sendMessage(id, content, images?)`                                                                   | Send a user message (awaits `message_accepted`)                                    |
-| `run(id, content, options?)`                                                                          | Send and collect one full turn                                                     |
+| `run(id, content, options?)`                                                                          | Send and collect one full turn; rejects if it is refused or cut off                |
 | `runStructured(id, content, options)`                                                                 | Send, validate JSON Schema output, and retry corrections                           |
 | `events(sessionId?)`                                                                                  | Async iterator over stream events                                                  |
 | `globalEvents(options?)`                                                                              | Bounded fan-in stream over all persisted and newly created sessions                |

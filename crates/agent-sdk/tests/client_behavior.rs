@@ -221,6 +221,51 @@ fn a_control_frame_survives_an_overflowing_ordinary_flood() {
     assert_eq!(error.kind, horon_agent_sdk::ErrorKind::EventBufferOverflow);
 }
 
+/// A refusal answers the message it names, so the turn that is already running
+/// neither fails nor loses its end.
+#[test]
+fn a_refused_message_fails_its_own_run_only() {
+    let client = fake_harness(|frame, writer| match &frame.request {
+        ApiRequest::SendMessage {
+            session_id, content, ..
+        } if content == "first" => push(
+            ApiEvent::MessageAccepted {
+                session_id: session_id.clone(),
+            },
+            writer,
+        ),
+        ApiRequest::SendMessage { .. } => reply(
+            frame,
+            ApiEvent::Error {
+                code: horon_agent_harness_api::ErrorCode::Internal,
+                message: "busy".to_string(),
+                details: None,
+            },
+            writer,
+        ),
+        ApiRequest::Ping => {
+            push(
+                ApiEvent::TurnDone {
+                    session_id: "s1".to_string(),
+                    pending_soft_interrupts: None,
+                },
+                writer,
+            );
+            reply(frame, ApiEvent::Pong, writer);
+        }
+        _ => {}
+    });
+    let first = {
+        let client = client.clone();
+        std::thread::spawn(move || client.run("s1", "first", Default::default()))
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    let refused = client.run("s1", "second", Default::default()).unwrap_err();
+    assert!(refused.to_string().contains("busy"), "{refused}");
+    client.ping().expect("ping");
+    first.join().unwrap().expect("the first turn still ends");
+}
+
 /// `run` collects one turn: text, reasoning, tool calls, usage. The turn ends
 /// on `turn_done` rather than on the stream closing.
 #[test]

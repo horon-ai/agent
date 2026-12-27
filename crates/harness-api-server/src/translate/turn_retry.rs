@@ -27,6 +27,15 @@ pub(super) fn continues_run(request: &Value) -> bool {
         .is_some_and(|value| !value.is_empty())
 }
 
+/// Whether this message would start a turn while the one this connection
+/// started before it still runs.
+///
+/// The daemon refuses it too, but only with an event after it was taken, which
+/// a client cannot tell from the running turn failing.
+pub(super) fn overlaps_a_turn(state: &BridgeState, request: &Value, no_reply: bool) -> bool {
+    state.pending_message_id.is_some() && !state.turn_stop_reported && !no_reply && !continues_run(request)
+}
+
 /// Record what will answer this `send_message`.
 pub(super) fn track_send(state: &mut BridgeState, request: &Value, id: u64, api_id: u64, no_reply: bool) {
     if no_reply {
@@ -65,4 +74,15 @@ pub(crate) fn refuse_unsupported(request: &Value, daemon_supports: bool) -> Opti
             },
         )
     })
+}
+
+impl BridgeState {
+    /// Drop what is known of the turn this connection started, because the
+    /// connection left its session: the end of that turn will not be reported.
+    pub(super) fn forget_turn(&mut self) {
+        self.pending_message_id = None;
+        self.turn_stop_reported = false;
+        self.cancel_tail = Default::default();
+        self.pending_soft_interrupt_ids.clear();
+    }
 }

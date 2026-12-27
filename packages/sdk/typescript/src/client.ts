@@ -661,7 +661,7 @@ export class HoronAgentClient extends EventEmitter {
   private handleClose(error?: Error): void {
     this.closed = true;
     this.toolCallbacks.close();
-    this.closeError = error ?? new Error("harness connection closed");
+    this.closeError = error ?? new HarnessError("disconnected", "harness connection closed");
     for (const [, waiter] of this.pending) {
       if (waiter.timer) clearTimeout(waiter.timer);
       waiter.reject(this.closeError);
@@ -1040,15 +1040,40 @@ export class HoronAgentClient extends EventEmitter {
       });
       return;
     }
-    const waitForAccept = options.waitForAccept ?? true;
-    const accepted = waitForAccept
-      ? this.waitForEvent(
-          (frame) => frame.ev === "message_accepted" && frame.session_id === sessionId,
-          options.acceptTimeoutMs ?? 10_000,
-        )
-      : undefined;
-    this.notify({ req: "send_message", session_id: sessionId, content, images });
-    await accepted;
+    await this.sendTurn({ req: "send_message", session_id: sessionId, content, images }, options);
+  }
+
+  /**
+   * Write a message that starts a turn and wait until the agent has it.
+   *
+   * An accepted message gets no reply, so only a refusal answers the request.
+   */
+  private async sendTurn(
+    request: Extract<ApiRequest, { req: "send_message" }>,
+    options: Pick<SendMessageOptions, "waitForAccept" | "acceptTimeoutMs">,
+  ): Promise<void> {
+    if (!(options.waitForAccept ?? true)) {
+      this.notify(request);
+      return;
+    }
+    const accepted = this.waitForEvent(
+      (frame) => frame.ev === "message_accepted" && frame.session_id === request.session_id,
+      options.acceptTimeoutMs ?? 10_000,
+    );
+    const id = this.nextId;
+    const refused = new Promise<ServerFrame>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+    });
+    // Losing the race below must not surface as an unhandled rejection.
+    refused.catch(() => {});
+    try {
+      this.notify(request);
+      const frame = await Promise.race([accepted, refused]);
+      if (frame && frame.ev === "error") throw new HarnessError(String(frame.code), String(frame.message));
+      if (this.closed) throw this.closeError ?? new HarnessError("disconnected", "harness connection closed");
+    } finally {
+      this.pending.delete(id);
+    }
   }
 
   /** Submit a hidden recovery continuation without awaiting message acceptance. */
@@ -1087,21 +1112,16 @@ export class HoronAgentClient extends EventEmitter {
     options: Pick<SendMessageOptions, "waitForAccept" | "acceptTimeoutMs"> = {},
   ): Promise<void> {
     const reminder = systemReminder?.trim();
-    const waitForAccept = options.waitForAccept ?? true;
-    const accepted = waitForAccept
-      ? this.waitForEvent(
-          (frame) => frame.ev === "message_accepted" && frame.session_id === sessionId,
-          options.acceptTimeoutMs ?? 10_000,
-        )
-      : undefined;
-    this.notify({
-      req: "send_message",
-      session_id: sessionId,
-      content,
-      images,
-      ...(reminder ? { system_reminder: reminder } : {}),
-    });
-    await accepted;
+    await this.sendTurn(
+      {
+        req: "send_message",
+        session_id: sessionId,
+        content,
+        images,
+        ...(reminder ? { system_reminder: reminder } : {}),
+      },
+      options,
+    );
   }
 
   /** Write a request without expecting a request-level reply. */
@@ -2594,7 +2614,12 @@ export class HoronAgentClient extends EventEmitter {
    */
   async run(sessionId: string, content: string, options: RunOptions = {}): Promise<TurnResult> {
     const stream = this.events(sessionId);
-    await this.sendMessage(sessionId, content, options.images ?? []);
+    try {
+      await this.sendMessage(sessionId, content, options.images ?? []);
+    } catch (error) {
+      await stream.return?.(undefined);
+      throw error;
+    }
     const result: TurnResult = {
       text: "",
       finalText: "",
@@ -2702,7 +2727,7 @@ export class HoronAgentClient extends EventEmitter {
           throw new HarnessError(event.code ?? "internal", event.message ?? "harness error");
       }
     }
-    return finish();
+    throw this.closeError ?? new HarnessError("disconnected", "harness connection closed");
   }
 
   /**
