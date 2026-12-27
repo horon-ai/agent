@@ -290,10 +290,14 @@ impl FileLayer {
         match crate::app::state_file::read_regular_file(&self.path) {
             Ok(text) => match toml::from_str::<Table>(&text) {
                 Ok(table) => self.table = table,
-                Err(error) => warnings.push(format!(
-                    "cannot parse {}: {error}; keeping the last values read from it",
-                    self.path.display()
-                )),
+                Err(error) => {
+                    let detail = error.to_string();
+                    warnings.push(format!(
+                        "cannot parse {}: {}; keeping the last values read from it",
+                        self.path.display(),
+                        detail.trim_end()
+                    ));
+                }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => self.table = Table::new(),
             Err(error) => warnings.push(format!(
@@ -394,9 +398,14 @@ pub fn save_global(sources: &Sources, id: &str, value: &SettingValue) -> Result<
     }
     let path = &sources.global;
     let mut document = match crate::app::state_file::read_regular_file(path) {
-        Ok(text) => text
-            .parse::<Document>()
-            .map_err(|error| format!("cannot parse {}: {error}; refusing to overwrite it", path.display()))?,
+        Ok(text) => text.parse::<Document>().map_err(|error| {
+            let detail = error.to_string();
+            format!(
+                "cannot parse {}: {}; refusing to overwrite it",
+                path.display(),
+                detail.trim_end()
+            )
+        })?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Document::new(),
         Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
     };

@@ -147,22 +147,27 @@ pub fn user_home_path(relative: impl AsRef<Path>) -> Result<PathBuf> {
     Ok(home.join(relative))
 }
 
+fn is_non_symlink_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_dir())
+}
+
 /// Best-effort startup hardening for local config dirs that may store credentials.
 ///
 /// This intentionally ignores failures so startup does not fail on exotic
-/// filesystems, but it narrows exposure on typical Unix systems.
+/// filesystems, but it narrows exposure on typical Unix systems. Symlinks are
+/// skipped so a redirected path never changes permissions on its target.
 pub fn harden_user_config_permissions() {
     // The platform decides how far this can go and how much it may cost: Unix
     // chmods now, while Windows defers the ACL replacement so startup does not
     // inherit its latency.
     if let Some(config_dir) = horon_agent_platform::paths::user_config_dir("horon-agent")
-        && config_dir.exists()
+        && is_non_symlink_dir(&config_dir)
     {
         horon_agent_platform::fs::harden_credential_dir_permissions(&config_dir);
     }
 
     if let Ok(horon_agent_home) = horon_agent_dir()
-        && horon_agent_home.exists()
+        && is_non_symlink_dir(&horon_agent_home)
     {
         horon_agent_platform::fs::harden_credential_dir_permissions(&horon_agent_home);
     }

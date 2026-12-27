@@ -278,6 +278,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
             compact_text::run(text, max_tokens).await?;
         }
         Some(Command::Repl) => {
+            crate::server::hosted_tenant::enforce_at_startup()?;
             let (provider, registry) =
                 provider_init::init_provider_and_registry(&args.provider, args.model.as_deref()).await?;
             crate::provider::set_active_provider(provider.clone());

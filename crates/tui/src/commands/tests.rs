@@ -122,3 +122,66 @@ fn commands_typed_lines_become_actions() {
         "/clear left the transcript populated"
     );
 }
+
+#[test]
+fn commands_sanitize_ansi_metadata_and_reject_control_char_names() {
+    let (_user, project, mut state) = registry();
+    let dir = project_commands(project.path());
+
+    write_command(
+        &dir,
+        "ansi-meta",
+        "---\ndescription: \"\x1b[31mRed\x1b[0m\t한글\x07title\"\nargument-hint: \"\x1b]8;;https://example.com\x07<arg>\x1b]8;;\x1b\\\"\n---\nRun $ARGUMENTS",
+    );
+    write_command(&dir, "ansi-body", "\x1b[32mFallback\x1b[0m\x07summary\nsecond line");
+
+    let control_path = dir.join("bad\x1b[31mname.md");
+    let created_control_file = std::fs::write(&control_path, "Should be ignored").is_ok();
+
+    state.load();
+
+    let meta = state
+        .files()
+        .iter()
+        .find(|cmd| cmd.name == "ansi-meta")
+        .expect("ansi-meta command loaded");
+    assert_eq!(meta.description, "Red 한글 title");
+    assert_eq!(meta.argument_hint.as_deref(), Some("<arg>"));
+
+    let fallback = state
+        .files()
+        .iter()
+        .find(|cmd| cmd.name == "ansi-body")
+        .expect("ansi-body command loaded");
+    assert_eq!(fallback.description, "Fallback summary");
+
+    let help = state.help();
+    assert!(help.contains("/ansi-meta <arg>"), "missing sanitized hint:\n{help}");
+    assert!(
+        help.contains("Red 한글 title"),
+        "missing sanitized description:\n{help}"
+    );
+    assert!(help.contains("Fallback summary"), "missing sanitized fallback:\n{help}");
+    assert!(!help.contains('\x1b'), "help text leaked ESC:\n{help:?}");
+    assert!(!help.contains('\x07'), "help text leaked BEL:\n{help:?}");
+
+    if created_control_file {
+        assert!(
+            state.files().iter().all(|cmd| cmd.name != "bad\x1b[31mname"),
+            "control-character command name must not register"
+        );
+        let warnings = state.take_warnings();
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("the name is not a command")),
+            "expected warning for control-character filename, got: {warnings:?}"
+        );
+        for warning in &warnings {
+            assert!(
+                !warning.chars().any(char::is_control),
+                "warning leaked raw control character: {warning:?}"
+            );
+        }
+    }
+}

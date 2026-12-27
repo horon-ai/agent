@@ -25,6 +25,7 @@ pub(crate) async fn run(
     provider_profile: Option<&str>,
     launch: Launch,
 ) -> Result<()> {
+    crate::server::hosted_tenant::enforce_at_startup()?;
     let start = (
         provider.clone(),
         model.map(str::to_owned),

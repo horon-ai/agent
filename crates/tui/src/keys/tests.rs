@@ -85,3 +85,25 @@ fn a_paste_does_not_answer_a_prompt() {
         "the prompt still answers its own key"
     );
 }
+
+#[test]
+fn malformed_keybindings_warning_keeps_parse_error_joined_without_dangling_semicolon() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("keybindings.toml");
+    std::fs::write(&path, "[broken\n").expect("write malformed keybindings");
+
+    let loader = super::Loader::at(path);
+    let warning = loader
+        .warnings()
+        .iter()
+        .find(|line| line.contains("cannot parse the file:"))
+        .expect("parse warning expected");
+    assert!(
+        warning.ends_with("; keeping the last key bindings"),
+        "unexpected warning suffix: {warning:?}"
+    );
+    assert!(
+        !warning.contains("\n; keeping the last key bindings"),
+        "warning broke onto a dangling semicolon line: {warning:?}"
+    );
+}

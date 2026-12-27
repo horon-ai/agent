@@ -155,8 +155,10 @@ impl Loader {
         let (bindings, warnings) = match toml::from_str::<Table>(&text) {
             Ok(table) => Bindings::from_table(&table),
             Err(error) => {
+                let detail = error.to_string();
                 let warnings = self.located(vec![format!(
-                    "cannot parse the file: {error}; keeping the last key bindings"
+                    "cannot parse the file: {}; keeping the last key bindings",
+                    detail.trim_end()
                 )]);
                 self.warnings = warnings.clone();
                 return Reload {

@@ -549,3 +549,132 @@ async fn deleting_one_tenant_leaves_the_other_running() {
     bob.stop();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+fn run_hosted_probe(
+    home_dir: &Path,
+    horon_home: &Path,
+    runtime_dir: Option<&Path>,
+    args: &[&str],
+) -> std::process::Output {
+    let mut command = Command::new(BINARY);
+    command
+        .arg("--no-update")
+        .args(args)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home_dir)
+        .env("HORON_HOME", horon_home)
+        .env("HORON_AGENT_HOSTING_MODE", "per-user-container")
+        .env("HORON_AGENT_TENANT_ID", "alice")
+        .env("HORON_AGENT_NO_AUTO_UPDATE", "1")
+        .env("HORON_AGENT_NON_INTERACTIVE", "1")
+        .stdin(Stdio::null());
+    if let Some(runtime) = runtime_dir {
+        command.env("HORON_AGENT_RUNTIME_DIR", runtime);
+    }
+    command.output().expect("run hosted probe")
+}
+
+/// A per-user container must refuse an invalid home or missing runtime dir
+/// before startup hooks can create, follow, or chmod `HORON_HOME`.
+#[test]
+fn per_user_container_refuses_insecure_home_without_mutating_it() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let root = scratch_root("refuse");
+    let user_home = root.join("user");
+    let runtime = root.join("run");
+    private_dir(&user_home);
+    private_dir(&runtime);
+
+    // 1. A 0755 HORON_HOME must be refused and stay 0755 with no logs created.
+    let wide_home = root.join("wide-home");
+    std::fs::create_dir_all(&wide_home).expect("wide home");
+    std::fs::set_permissions(&wide_home, std::fs::Permissions::from_mode(0o755)).expect("0755");
+    for args in [
+        &["serve"][..],
+        &["run", "hello"][..],
+        &["run", "--json", "hello"][..],
+        &["repl"][..],
+    ] {
+        let output = run_hosted_probe(&user_home, &wide_home, Some(&runtime), args);
+        assert!(
+            !output.status.success(),
+            "{args:?} unexpectedly succeeded on 0755 HORON_HOME"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("owner-only") || stderr.contains("0700"),
+            "{args:?} stderr lacked 0700 refusal: {stderr}"
+        );
+        if args.contains(&"--json") {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let parsed: Value = serde_json::from_str(&stdout).expect("structured error json");
+            assert_eq!(parsed.get("type").and_then(Value::as_str), Some("error"));
+            assert!(
+                parsed
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .is_some_and(|message| message.contains("0700")),
+                "unexpected json error: {parsed}"
+            );
+        }
+        let mode = std::fs::symlink_metadata(&wide_home)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o755, "{args:?} silently chmodded HORON_HOME to {mode:04o}");
+        assert!(
+            !wide_home.join("logs").exists(),
+            "{args:?} created logs under 0755 HORON_HOME"
+        );
+    }
+
+    // 2. A missing HORON_HOME must be refused and stay absent.
+    let missing_home = root.join("missing-home");
+    for args in [&["serve"][..], &["run", "hello"][..]] {
+        let output = run_hosted_probe(&user_home, &missing_home, Some(&runtime), args);
+        assert!(!output.status.success(), "{args:?} succeeded on missing HORON_HOME");
+        assert!(!missing_home.exists(), "{args:?} created missing HORON_HOME");
+    }
+
+    // 3. A symlinked HORON_HOME must be refused without mutating its target.
+    let target_home = root.join("symlink-target");
+    std::fs::create_dir_all(&target_home).expect("target home");
+    std::fs::set_permissions(&target_home, std::fs::Permissions::from_mode(0o755)).expect("0755");
+    let link_home = root.join("symlink-home");
+    symlink(&target_home, &link_home).expect("symlink");
+    for args in [&["serve"][..], &["run", "hello"][..]] {
+        let output = run_hosted_probe(&user_home, &link_home, Some(&runtime), args);
+        assert!(!output.status.success(), "{args:?} succeeded on symlink HORON_HOME");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("symbolic link"), "{args:?} stderr: {stderr}");
+        let mode = std::fs::symlink_metadata(&target_home)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o755, "{args:?} chmodded symlink target to {mode:04o}");
+        assert!(
+            !target_home.join("logs").exists(),
+            "{args:?} wrote logs through symlink HORON_HOME"
+        );
+    }
+
+    // 4. A missing HORON_AGENT_RUNTIME_DIR must be refused without writing logs.
+    let valid_home = root.join("valid-home");
+    private_dir(&valid_home);
+    for args in [&["serve"][..], &["repl"][..]] {
+        let output = run_hosted_probe(&user_home, &valid_home, None, args);
+        assert!(!output.status.success(), "{args:?} succeeded without runtime dir");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("HORON_AGENT_RUNTIME_DIR"), "{args:?} stderr: {stderr}");
+        assert!(
+            !valid_home.join("logs").exists(),
+            "{args:?} wrote logs before checking runtime dir"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}

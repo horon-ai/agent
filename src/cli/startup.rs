@@ -165,6 +165,27 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
     if let Some(result) = offline_command(&args) {
         return result;
     }
+    if args.ssh.is_none()
+        && requires_hosted_startup_boundary(&args.command)
+        && let Err(error) = crate::server::hosted_tenant::confirm_before_side_effects()
+    {
+        if let Some(Command::Run { json, ndjson, .. }) = &args.command
+            && (*json || *ndjson)
+        {
+            let payload = serde_json::json!({
+                "type": "error",
+                "message": format!("{error:#}"),
+            });
+            if *json {
+                if let Ok(text) = serde_json::to_string_pretty(&payload) {
+                    println!("{text}");
+                }
+            } else if let Ok(text) = serde_json::to_string(&payload) {
+                println!("{text}");
+            }
+        }
+        return Err(error);
+    }
     super::home_sockets::select(&args).await?;
     crate::workspace_trust::set_cli_trust_workspace(args.trust_workspace);
     // Snapshot user-supplied provider env before provider init rewrites it.
@@ -471,6 +492,28 @@ fn source_update_check_status(result: anyhow::Result<Option<bool>>) -> crate::bu
         },
         Err(error) => UpdateStatus::Error(format!("Source update check failed: {error:#}")),
     }
+}
+
+/// Commands that start an agent, daemon, bridge, editor adapter, or MCP client
+/// and therefore must prove the hosted container boundary before startup hooks
+/// (`home_sockets`, `logging::init`, permission hardening) can create, follow,
+/// or chmod `HORON_HOME`.
+fn requires_hosted_startup_boundary(command: &Option<Command>) -> bool {
+    matches!(
+        command,
+        None | Some(
+            Command::Serve { .. }
+                | Command::Run { .. }
+                | Command::Repl
+                | Command::Mcp { .. }
+                | Command::ApiBridge { .. }
+                | Command::Acp
+                | Command::Rpc { .. }
+                | Command::Server { .. }
+                | Command::Ambient(_)
+                | Command::Diagnostics { delegate: true, .. }
+        )
+    )
 }
 
 /// Commands whose only output is what they print. The others keep a client, an

@@ -148,7 +148,7 @@ pub(super) async fn run_repl_with_io<R: BufRead + Send + 'static, W: Write>(
             let args: Vec<String> = rest.split_whitespace().map(ToString::to_string).collect();
             match crate::timezone::execute_command(agent.session_id(), &args) {
                 Ok((_, message)) => println!("{message}"),
-                Err(err) => eprintln!("Timezone command error: {err}"),
+                Err(err) => eprintln!("{}", format_repl_error(lang, &err.to_string())),
             }
             continue;
         }

@@ -43,6 +43,20 @@ impl HostingInputs {
             section: section_from_config_file(),
         }
     }
+
+    /// Read only the environment variables, without touching `config.toml`.
+    ///
+    /// `[hosting]` in `config.toml` may only narrow child-process and MCP
+    /// gates; it never alters the hosting mode or tenant id, so startup can
+    /// confirm the container's filesystem boundary before logging or config
+    /// reads touch `HORON_HOME`.
+    pub fn from_env_only() -> Self {
+        Self {
+            mode: env_value(HOSTING_MODE_ENV),
+            tenant_id: env_value(TENANT_ID_ENV),
+            section: HostingSection::default(),
+        }
+    }
 }
 
 /// A variable's value, or `None` when it is unset or not UTF-8.
@@ -254,7 +268,7 @@ fn section_from_config_file() -> HostingSection {
     let Some(path) = crate::config::Config::path() else {
         return HostingSection::default();
     };
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = crate::restricted_paths::read_regular_file(&path) else {
         return HostingSection::default();
     };
     if !text.contains("hosting") && !text.contains("\\u") && !text.contains("\\U") {

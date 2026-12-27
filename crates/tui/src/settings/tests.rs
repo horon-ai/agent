@@ -140,3 +140,43 @@ fn project_layer_refuses_live_voice_command_and_secret_settings() {
         );
     }
 }
+
+#[test]
+fn malformed_settings_warnings_and_save_error_keep_parse_detail_joined() {
+    let fixture = Fixture::new();
+    let broken = "[broken\n";
+    fixture.write(&fixture.global(), broken);
+    let sources = fixture.sources();
+
+    let mut layers = LayerSet::new(&sources);
+    let mut warnings = Vec::new();
+    layers.refresh(&mut warnings);
+    let warning = warnings
+        .iter()
+        .find(|line| line.contains("cannot parse "))
+        .expect("expected parse warning on refresh");
+    assert!(
+        warning.ends_with("; keeping the last values read from it"),
+        "unexpected warning: {warning:?}"
+    );
+    assert!(
+        !warning.contains("\n; keeping the last values read from it"),
+        "warning broke onto a dangling semicolon line: {warning:?}"
+    );
+
+    let save_err = save_global(&sources, "theme", &SettingValue::Str("dark".to_string()))
+        .expect_err("save_global must refuse malformed toml");
+    assert!(
+        save_err.ends_with("; refusing to overwrite it"),
+        "unexpected save error: {save_err:?}"
+    );
+    assert!(
+        !save_err.contains("\n; refusing to overwrite it"),
+        "save error broke onto a dangling semicolon line: {save_err:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.global()).expect("read untouched file"),
+        broken,
+        "malformed file must stay untouched"
+    );
+}

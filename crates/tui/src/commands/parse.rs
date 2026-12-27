@@ -48,7 +48,7 @@ pub fn parse(text: &str) -> ParsedCommand {
         let Some((key, value)) = line.split_once(':') else {
             continue;
         };
-        let value = unquote(value.trim());
+        let value = sanitize_single_line(&unquote(value.trim()));
         if value.is_empty() {
             continue;
         }
@@ -78,7 +78,7 @@ pub fn parse(text: &str) -> ParsedCommand {
 /// A file without a frontmatter description still needs one line in `/help`,
 /// and its body's first line is the closest thing to a summary it has.
 pub fn fallback_description(body: &str) -> String {
-    let line = match body.lines().map(str::trim).find(|line| !line.is_empty()) {
+    let line = match body.lines().map(sanitize_single_line).find(|line| !line.is_empty()) {
         Some(line) => line,
         None => return String::new(),
     };
@@ -87,6 +87,31 @@ pub fn fallback_description(body: &str) -> String {
         text.push_str("...");
     }
     text
+}
+
+/// Strip ANSI escape sequences and collapse control characters into single
+/// spaces for command descriptions and argument hints shown in `/help` and
+/// completion menus.
+fn sanitize_single_line(raw: &str) -> String {
+    let stripped = crate::look::strip_ansi_escapes(raw);
+    let mut out = String::with_capacity(stripped.len());
+    let mut pending_space = false;
+    for ch in stripped.chars() {
+        if ch.is_control() {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if pending_space {
+            if !ch.is_whitespace() && !out.ends_with(char::is_whitespace) {
+                out.push(' ');
+            }
+            pending_space = false;
+        }
+        out.push(ch);
+    }
+    out.trim().to_string()
 }
 
 /// Replace `$ARGUMENTS` and `$1`…`$9` in one pass.

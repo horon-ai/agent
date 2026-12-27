@@ -37,6 +37,25 @@ pub(crate) fn enforce_policy_with_paths(
     Ok(())
 }
 
+/// Prove the hosted mode, tenant id, and filesystem boundary before startup
+/// hooks (`home_sockets`, `logging::init`, `harden_user_config_permissions`,
+/// config migrations) can create, follow, or chmod `HORON_HOME` or synthesize
+/// `HORON_AGENT_RUNTIME_DIR`.
+///
+/// Returns immediately with zero I/O when `HORON_AGENT_HOSTING_MODE` is unset.
+/// Leaves `hosting::current()` uninitialized so `[hosting] mode` warnings and
+/// audit lines still reach the log file once `logging::init()` runs.
+pub fn confirm_before_side_effects() -> anyhow::Result<()> {
+    if std::env::var_os(hosting::HOSTING_MODE_ENV).is_none() {
+        return Ok(());
+    }
+    let policy = hosting::resolve(&hosting::HostingInputs::from_env_only())?;
+    if policy.is_per_user_container() {
+        hosting::confirm_container_boundary(&policy, &hosting::boundary_paths(false))?;
+    }
+    Ok(())
+}
+
 /// The daemon startup hook: enforce the boundary or report why it was refused.
 pub fn enforce_at_startup() -> anyhow::Result<()> {
     let policy = hosting::current()?;
