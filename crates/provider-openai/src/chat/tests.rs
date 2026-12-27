@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::chat::request::build_chat_completions_request;
+use crate::chat::stream::{ChatStreamState, parse_chat_chunk};
 use crate::test_support::{DEADLINE, MockServer, Reply, TEST_KEY, collect, sse_frame};
 use horon_agent_message_types::{ContentBlock, Message, Role, StreamEvent, ToolDefinition};
 use horon_agent_provider_core::Provider;
@@ -208,6 +209,95 @@ async fn truncated_stream_yields_error_event() {
     })
     .await
     .expect("truncated stream checks finish within the deadline");
+}
+
+// ---------------------------------------------------------------------------
+// Servers that bend the format
+
+/// The name and full arguments of every call, and the text around them.
+fn calls_and_text(events: &[StreamEvent]) -> (Vec<(String, String)>, String) {
+    let mut calls: Vec<(String, String, String)> = Vec::new();
+    let mut text = String::new();
+    for event in events {
+        match event {
+            StreamEvent::ToolUseStart { id, name } => calls.push((id.clone(), name.clone(), String::new())),
+            StreamEvent::ToolInputDeltaFor { id, delta } => {
+                let mut open: Vec<_> = calls.iter_mut().filter(|call| call.0 == *id).collect();
+                assert_eq!(open.len(), 1, "an id names one call: {events:?}");
+                open[0].2.push_str(delta);
+            }
+            StreamEvent::TextDelta(delta) => text.push_str(delta),
+            _ => {}
+        }
+    }
+    (calls.into_iter().map(|(_, name, input)| (name, input)).collect(), text)
+}
+
+#[test]
+fn parallel_calls_stay_apart_whatever_index_and_id_the_server_gives() {
+    let call = |index: Value, id: &str, arguments: &str| {
+        let mut call = json!({ "id": id, "function": { "name": "read ", "arguments": arguments } });
+        if !index.is_null() {
+            call["index"] = index;
+        }
+        json!({ "choices": [{ "delta": { "tool_calls": [call] } }] }).to_string()
+    };
+    for (case, frames) in [
+        (
+            "one index",
+            [call(json!(0), "a", "{\"n\":1}"), call(json!(0), "b", "{\"n\":2}")],
+        ),
+        (
+            "no index",
+            [call(Value::Null, "a", "{\"n\":1}"), call(Value::Null, "b", "{\"n\":2}")],
+        ),
+        (
+            "one id",
+            [call(json!(0), "a", "{\"n\":1}"), call(json!(1), "a", "{\"n\":2}")],
+        ),
+        (
+            "no id",
+            [call(json!(0), "", "{\"n\":1}"), call(json!(1), "", "{\"n\":2}")],
+        ),
+    ] {
+        let mut state = ChatStreamState::default();
+        let mut pending = std::collections::VecDeque::new();
+        let mut events = Vec::new();
+        for frame in frames.iter().map(String::as_str).chain(["[DONE]"]) {
+            events.extend(parse_chat_chunk(frame, &mut state, &mut pending, None));
+            events.extend(pending.drain(..));
+        }
+        let (calls, _) = calls_and_text(&events);
+        let expected = [1, 2].map(|n| ("read".to_string(), format!("{{\"n\":{n}}}")));
+        assert_eq!(calls, expected, "{case}: {events:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_body_that_is_no_event_stream_is_read_or_shown() {
+    tokio::time::timeout(DEADLINE, async {
+        let whole = json!({ "choices": [{
+            "message": { "role": "assistant", "content": "whole answer" },
+            "finish_reason": "stop"
+        }] })
+        .to_string();
+        for (body, expected) in [
+            (whole.as_str(), Ok("whole answer")),
+            ("<html>Sign in</html>", Err("Sign in")),
+        ] {
+            let server = MockServer::start(Reply::sse(&[body]));
+            let provider = provider(&format!("{}/v1", server.url));
+            let mut stream = provider.complete(&[], &[], "system", None).await.expect("stream opens");
+            let events = collect(&mut stream).await;
+            match (expected, events.last()) {
+                (Ok(text), Some(StreamEvent::MessageEnd { .. })) => assert_eq!(calls_and_text(&events).1, text),
+                (Err(shown), Some(StreamEvent::Error { message, .. })) => assert!(message.contains(shown), "{message}"),
+                (expected, _) => panic!("expected {expected:?}, got {events:?}"),
+            }
+        }
+    })
+    .await
+    .expect("plain body checks finish within the deadline");
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 #![cfg_attr(test, allow(clippy::await_holding_lock))]
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Serialize;
 use std::io::Write;
 use std::net::ToSocketAddrs;
@@ -210,8 +210,10 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
             if scope != "global" && project_dir.is_none() {
                 anyhow::bail!("cannot import project memories without a project directory");
             }
-            let content = crate::restricted_paths::read_regular_file(std::path::Path::new(&input))?;
-            let memories: Vec<memory::MemoryEntry> = serde_json::from_str(&content)?;
+            let content = crate::restricted_paths::read_regular_file(std::path::Path::new(&input))
+                .with_context(|| format!("cannot read {input:?}"))?;
+            let memories: Vec<memory::MemoryEntry> =
+                serde_json::from_str(&content).with_context(|| format!("{input} is no memory export"))?;
 
             let mut imported = 0;
             let mut skipped = 0;
