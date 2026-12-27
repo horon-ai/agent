@@ -372,6 +372,9 @@ async fn tool_schemas_are_sendable_to_every_provider_dialect() {
 
 #[tokio::test]
 async fn built_in_tools_reject_unknown_fields_and_empty_inputs() {
+    // Tool hooks are read from the process environment, so share the
+    // lock the hook tests hold while they install theirs.
+    let _env_lock = crate::storage::lock_test_env();
     let temp = tempfile::TempDir::new().expect("temp dir");
     let ctx = ToolContext {
         session_id: "strict-validation-session".to_string(),
