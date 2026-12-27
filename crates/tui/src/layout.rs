@@ -117,6 +117,19 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         }
         return;
     }
+    // A structured question owns every key while open, so on a short pane it
+    // takes the frame rather than letting the transcript and dock chop off its
+    // options or answer hint.
+    if matches!(app.prompt, Some(prompts::Prompt::Ask(_)))
+        && app.side.is_none()
+        && app.info.is_none()
+        && app.picker.is_none()
+        && app.overlay.is_none()
+        && fixed >= frame.area().height
+    {
+        frame.render_widget(Paragraph::new(prompt_rows), frame.area());
+        return;
+    }
     let popup_rows = match popup {
         Some(Popup::List(len)) => {
             (u16::try_from(len.min(help::POPUP_ROWS)).unwrap_or(1)).min(frame.area().height.saturating_sub(fixed))

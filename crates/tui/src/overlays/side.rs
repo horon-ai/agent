@@ -451,21 +451,32 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
         status_area,
     );
 
-    if status_truncated && overlay.answer.is_empty() {
+    if status_truncated {
         let error_style = Style::default().fg(theme.core.error);
-        let wrapped = wrap_indented(
+        let wrapped_error = wrap_indented(
             &Line::from(Span::styled(raw_status, error_style)),
             usize::from(body_area.width.max(1)),
             0,
         );
-        let total_rows = wrapped.len();
+        let combined: Vec<Line<'static>> = if overlay.answer.is_empty() {
+            wrapped_error
+        } else {
+            ensure_answer_rows(overlay, body_area.width.max(1), theme);
+            let mut rows = overlay.answer_cache.rows.clone();
+            if !rows.is_empty() {
+                rows.push(Line::default());
+            }
+            rows.extend(wrapped_error);
+            rows
+        };
+        let total_rows = combined.len();
         overlay.rows = total_rows;
         overlay.height = usize::from(body_area.height);
         let top = overlay.top();
         let slice_top = top.min(usize::from(u16::MAX));
         let visible_end = slice_top.saturating_add(overlay.height).min(total_rows);
         let visible = if slice_top < visible_end {
-            wrapped[slice_top..visible_end].to_vec()
+            combined[slice_top..visible_end].to_vec()
         } else {
             Vec::new()
         };
@@ -760,6 +771,20 @@ mod tests {
         assert!(
             narrow_fail_compact.contains("곁가지세션을만들수없습니다"),
             "long failure tail must remain readable in body:\n{narrow_fail}"
+        );
+
+        // Even after partial streamed answer text, a truncated long failure must remain readable in the body.
+        let mut mid_fail = SideOverlay::starting(2, "부분 실패 질문".to_string(), None);
+        mid_fail.set_language(horon_agent_tool_types::Language::Ko);
+        mid_fail.started("s_mid".to_string());
+        mid_fail.append("부분적으로 생성된 한국어 답변입니다.");
+        mid_fail
+            .failed("업스트림 스트림 연결이 중단되었습니다: 매우 긴 오류 메시지의 끝부분확인꼬리입니다".to_string());
+        let mid_text = rows(&render(&mut mid_fail, 34, 12, SymbolPreset::Unicode)).join("\n");
+        let mid_compact = mid_text.replace(['\n', ' ', '│'], "");
+        assert!(
+            mid_compact.contains("끝부분확인꼬리입니다"),
+            "mid-stream failure tail must stay readable alongside partial answer:\n{mid_text}"
         );
     }
 }
