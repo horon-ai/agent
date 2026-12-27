@@ -511,7 +511,7 @@ async fn preflight_patch(patch: &FilePatch<'_>, path: &Path, ctx: &ToolContext) 
         if !path.exists() {
             anyhow::bail!("file does not exist");
         }
-        let old = tokio::fs::read_to_string(path).await.ok();
+        let old = super::file_write::read_regular_text(path).await.ok();
         if !patch.hunks.is_empty() {
             let Some(text) = old.as_deref() else {
                 anyhow::bail!("cannot verify the delete context: the file is not valid UTF-8 text");
@@ -546,7 +546,7 @@ async fn preflight_patch(patch: &FilePatch<'_>, path: &Path, ctx: &ToolContext) 
             if !path.exists() {
                 return Err(anyhow::anyhow!("file does not exist"));
             }
-            tokio::fs::read_to_string(path).await?
+            super::file_write::read_regular_text(path).await?
         }
     };
     let new = apply_hunks(&old, &patch.hunks, patch.path)?;
@@ -564,7 +564,7 @@ async fn current_text(path: &Path, ctx: &ToolContext) -> Result<Option<(String, 
     match super::client_fs::read_text(path, ctx).await? {
         super::client_fs::TextRead::Client(text) => Ok(Some((text, false))),
         super::client_fs::TextRead::NotFound => Ok(None),
-        super::client_fs::TextRead::Local => match tokio::fs::read_to_string(path).await {
+        super::client_fs::TextRead::Local => match super::file_write::read_regular_text(path).await {
             Ok(text) => Ok(Some((text, true))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error.into()),
@@ -823,7 +823,7 @@ async fn apply_prepared(
             let before = if let Some(expected) = &old {
                 // A delete acts on the disk file, so the freshness check reads
                 // the same target rather than the editor buffer.
-                let current = tokio::fs::read_to_string(&file.resolved).await.ok();
+                let current = super::file_write::read_regular_text(&file.resolved).await.ok();
                 if current.as_deref() != Some(expected.as_str()) {
                     anyhow::bail!("file changed after preflight; refusing to delete it");
                 }

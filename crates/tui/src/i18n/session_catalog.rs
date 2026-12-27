@@ -105,6 +105,21 @@ pub enum SessionKey {
     McpProbeResources,
     McpProbePrompts,
     TranscriptNotePrefix,
+
+    // --- models picker, shortlist, /todo edits, failover, mouse, language ---
+    PickerEmptyModels,
+    ShortlistNoneInCatalog,
+    ShortlistSkipped,
+    ShortlistEmptyEntry,
+    ShortlistDuplicateEntry,
+    TodoNotAttached,
+    TodoPendingChange,
+    TodoReadOnlyNoRevision,
+    TodoItemMissing,
+    TodoInvalidStatus,
+    FailoverSwitched,
+    MouseReleaseRefused,
+    LanguageChanged,
 }
 
 /// Look up `key` in `lang`; returns `None` when not translated so callers fall
@@ -733,6 +748,117 @@ pub fn lookup(lang: Language, key: SessionKey) -> Option<&'static str> {
         (L::Jp, K::TranscriptNotePrefix) => "メモ: ",
         (L::Zh, K::TranscriptNotePrefix) => "备注: ",
         (L::Es, K::TranscriptNotePrefix) => "nota: ",
+
+        // --- models picker, shortlist, /todo edits, failover, mouse, language ---
+        (L::En, K::PickerEmptyModels) => "the harness reported no models",
+        (L::Ko, K::PickerEmptyModels) => "하네스가 보고한 모델이 없습니다",
+        (L::Jp, K::PickerEmptyModels) => "ハーネスから報告されたモデルはありません",
+        (L::Zh, K::PickerEmptyModels) => "后端未报告任何模型",
+        (L::Es, K::PickerEmptyModels) => "el harness no informó ningún modelo",
+
+        (L::En, K::ShortlistNoneInCatalog) => {
+            "none of the models in models.shortlist is in the harness catalog: {names}; open the model list to see the models it offers"
+        }
+        (L::Ko, K::ShortlistNoneInCatalog) => {
+            "models.shortlist의 모델이 하네스 목록에 하나도 없습니다: {names}. 모델 목록을 열어 사용 가능한 모델을 확인하세요"
+        }
+        (L::Jp, K::ShortlistNoneInCatalog) => {
+            "models.shortlist のモデルがハーネス一覧にありません: {names}。モデル一覧を開いて利用可能なモデルを確認してください"
+        }
+        (L::Zh, K::ShortlistNoneInCatalog) => {
+            "models.shortlist 中的模型均不在后端目录中：{names}；请打开模型列表查看可用模型"
+        }
+        (L::Es, K::ShortlistNoneInCatalog) => {
+            "ninguno de los modelos de models.shortlist está en el catálogo del harness: {names}; abre la lista de modelos para ver los disponibles"
+        }
+
+        (L::En, K::ShortlistSkipped) => "models.shortlist: the harness does not list {names}; skipped",
+        (L::Ko, K::ShortlistSkipped) => "models.shortlist: 하네스 목록에 {names} 모델이 없어 건너뛰었습니다",
+        (L::Jp, K::ShortlistSkipped) => "models.shortlist: ハーネス一覧に {names} がないためスキップしました",
+        (L::Zh, K::ShortlistSkipped) => "models.shortlist：后端未列出 {names}；已跳过",
+        (L::Es, K::ShortlistSkipped) => "models.shortlist: el harness no lista {names}; omitido",
+
+        (L::En, K::ShortlistEmptyEntry) => "models.shortlist has an empty entry; ignored",
+        (L::Ko, K::ShortlistEmptyEntry) => "models.shortlist에 빈 항목이 있어 무시했습니다",
+        (L::Jp, K::ShortlistEmptyEntry) => "models.shortlist に空の項目があるため無視しました",
+        (L::Zh, K::ShortlistEmptyEntry) => "models.shortlist 包含空条目；已忽略",
+        (L::Es, K::ShortlistEmptyEntry) => "models.shortlist tiene una entrada vacía; se omitió",
+
+        (L::En, K::ShortlistDuplicateEntry) => "models.shortlist names `{name}` twice; the later entry is ignored",
+        (L::Ko, K::ShortlistDuplicateEntry) => "models.shortlist에 `{name}`이 중복되어 뒤 항목을 무시했습니다",
+        (L::Jp, K::ShortlistDuplicateEntry) => "models.shortlist に `{name}` が重複しているため後の項目を無視しました",
+        (L::Zh, K::ShortlistDuplicateEntry) => "models.shortlist 中重复指定了 `{name}`；已忽略后一项",
+        (L::Es, K::ShortlistDuplicateEntry) => {
+            "models.shortlist nombra `{name}` dos veces; se ignora la entrada posterior"
+        }
+
+        (L::En, K::TodoNotAttached) => "todo: not attached to a session",
+        (L::Ko, K::TodoNotAttached) => "할 일: 연결된 세션이 없습니다",
+        (L::Jp, K::TodoNotAttached) => "タスク: セッションに接続されていません",
+        (L::Zh, K::TodoNotAttached) => "待办：未连接到会话",
+        (L::Es, K::TodoNotAttached) => "todo: no hay ninguna sesión conectada",
+
+        (L::En, K::TodoPendingChange) => "todo: waiting for the previous change to be answered",
+        (L::Ko, K::TodoPendingChange) => "할 일: 이전 변경 응답을 기다리는 중입니다",
+        (L::Jp, K::TodoPendingChange) => "タスク: 前の変更への応答を待っています",
+        (L::Zh, K::TodoPendingChange) => "待办：正在等待上一次更改的响应",
+        (L::Es, K::TodoPendingChange) => "todo: esperando respuesta al cambio anterior",
+
+        (L::En, K::TodoReadOnlyNoRevision) => {
+            "todo: this harness did not report a list revision; the list is read-only"
+        }
+        (L::Ko, K::TodoReadOnlyNoRevision) => "할 일: 하네스가 목록 버전을 보고하지 않아 읽기 전용입니다",
+        (L::Jp, K::TodoReadOnlyNoRevision) => {
+            "タスク: このハーネスは一覧リビジョンを報告していないため読み取り専用です"
+        }
+        (L::Zh, K::TodoReadOnlyNoRevision) => "待办：此后端未报告列表修订号；列表为只读",
+        (L::Es, K::TodoReadOnlyNoRevision) => {
+            "todo: este harness no informó una revisión de lista; la lista es de solo lectura"
+        }
+
+        (L::En, K::TodoItemMissing) => {
+            "todo: that item is no longer in the list; reopen the list to see the current one"
+        }
+        (L::Ko, K::TodoItemMissing) => {
+            "할 일: 해당 항목이 목록에 더 이상 없습니다. 목록을 다시 열어 최신 상태를 확인하세요"
+        }
+        (L::Jp, K::TodoItemMissing) => "タスク: その項目は一覧にありません。最新の一覧を見るには開き直してください",
+        (L::Zh, K::TodoItemMissing) => "待办：该条目已不在列表中；请重新打开列表查看最新状态",
+        (L::Es, K::TodoItemMissing) => {
+            "todo: ese elemento ya no está en la lista; vuelve a abrir la lista para ver la actual"
+        }
+
+        (L::En, K::TodoInvalidStatus) => "todo: that status is not one the harness accepts",
+        (L::Ko, K::TodoInvalidStatus) => "할 일: 하네스가 허용하지 않는 상태입니다",
+        (L::Jp, K::TodoInvalidStatus) => "タスク: このハーネスが受け入れない状態です",
+        (L::Zh, K::TodoInvalidStatus) => "待办：后端不接受该状态",
+        (L::Es, K::TodoInvalidStatus) => "todo: el harness no acepta ese estado",
+
+        (L::En, K::FailoverSwitched) => {
+            "{from} could not serve the prompt ({reason}); it was resent to {to}, which the session uses from now on"
+        }
+        (L::Ko, K::FailoverSwitched) => {
+            "{from}이 요청을 처리하지 못해 ({reason}) {to}(으)로 다시 전송했으며 이후 이 세션에서 계속 사용합니다"
+        }
+        (L::Jp, K::FailoverSwitched) => {
+            "{from} がリクエストを処理できなかったため（{reason}）、{to} に再送しました。以降このセッションではそちらを使用します"
+        }
+        (L::Zh, K::FailoverSwitched) => "{from} 无法处理请求（{reason}）；已重新发送至 {to}，此会话后续将使用该提供方",
+        (L::Es, K::FailoverSwitched) => {
+            "{from} no pudo atender la solicitud ({reason}); se reenvió a {to}, que la sesión usará de ahora en adelante"
+        }
+
+        (L::En, K::MouseReleaseRefused) => "mouse: the terminal did not take the release sequence",
+        (L::Ko, K::MouseReleaseRefused) => "마우스: 터미널이 마우스 해제 시퀀스를 받아들이지 않았습니다",
+        (L::Jp, K::MouseReleaseRefused) => "マウス: ターミナルがマウス解除シーケンスを受け付けませんでした",
+        (L::Zh, K::MouseReleaseRefused) => "鼠标：终端未接受鼠标释放序列",
+        (L::Es, K::MouseReleaseRefused) => "ratón: el terminal no aceptó la secuencia de liberación",
+
+        (L::En, K::LanguageChanged) => "language: {value} ({source})",
+        (L::Ko, K::LanguageChanged) => "언어: {value} ({source})",
+        (L::Jp, K::LanguageChanged) => "言語: {value} ({source})",
+        (L::Zh, K::LanguageChanged) => "语言：{value}（{source}）",
+        (L::Es, K::LanguageChanged) => "idioma: {value} ({source})",
     };
     Some(text)
 }

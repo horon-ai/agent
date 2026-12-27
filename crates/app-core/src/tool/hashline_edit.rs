@@ -617,7 +617,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
 
     let _locks =
         super::file_lock::lock_all(std::iter::once(path.clone()).chain(move_destination.iter().cloned())).await;
-    let content = tokio::fs::read_to_string(&path)
+    let content = super::file_write::read_regular_text(&path)
         .await
         .map_err(|error| anyhow::anyhow!("cannot read {} as UTF-8 text: {error}", params.file_path))?;
     let (content, notebook) = super::notebook::open(&path, content);

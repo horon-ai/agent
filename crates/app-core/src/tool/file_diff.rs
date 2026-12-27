@@ -21,7 +21,7 @@ pub(super) fn line_diff<'a>(old: &'a str, new: &'a str) -> TextDiff<'a, 'a, 'a, 
 
 /// None means unreadable, not an empty file. Never fabricate its prior text.
 pub(super) async fn snapshot(path: &std::path::Path) -> Option<(bool, String)> {
-    match tokio::fs::read_to_string(path).await {
+    match super::file_write::read_regular_text(path).await {
         Ok(content) => Some((true, content)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some((false, String::new())),
         Err(_) => None,

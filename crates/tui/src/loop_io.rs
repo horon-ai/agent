@@ -674,7 +674,10 @@ pub(crate) fn sync_mouse_capture(app: &mut App, captured: &mut bool) -> bool {
         return true;
     }
     if !scroll::disable_mouse() {
-        app.warn("mouse: the terminal did not take the release sequence");
+        app.warn(crate::i18n::session(
+            app.language,
+            crate::i18n::SessionKey::MouseReleaseRefused,
+        ));
     }
     *captured = false;
     true

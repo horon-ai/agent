@@ -284,7 +284,7 @@ impl Tool for ApplyPatchTool {
                     let old = match live.get(&resolved).and_then(|s| s.local_disk_utf8.as_ref()) {
                         Some(Some(text)) => Some(text.clone()),
                         Some(None) => Some(String::new()),
-                        None => tokio::fs::read_to_string(&resolved).await.ok(),
+                        None => super::file_write::read_regular_text(&resolved).await.ok(),
                     };
                     let old_contents = old.as_deref().unwrap_or("");
                     let before_undo = undo_before_for_local(&live, &resolved).await;
@@ -328,7 +328,7 @@ impl Tool for ApplyPatchTool {
                         let dest_old = match live.get(&dest_resolved).and_then(|s| s.local_disk_utf8.as_ref()) {
                             Some(opt) => opt.clone(),
                             None if !dest_existed => None,
-                            None => tokio::fs::read_to_string(&dest_resolved).await.ok(),
+                            None => super::file_write::read_regular_text(&dest_resolved).await.ok(),
                         };
                         let dest_before = undo_before_for_local(&live, &dest_resolved).await;
                         let source_before = undo_before_for_local(&live, &resolved).await;
@@ -638,7 +638,7 @@ async fn capture_entry(resolved: &Path, ctx: &ToolContext) -> FileEntry {
             read_error: None,
             uses_client: true,
         },
-        Ok(super::client_fs::TextRead::Local) => match tokio::fs::read_to_string(resolved).await {
+        Ok(super::client_fs::TextRead::Local) => match super::file_write::read_regular_text(resolved).await {
             Ok(text) => FileEntry {
                 snapshot: Some((true, text.clone())),
                 existed: true,

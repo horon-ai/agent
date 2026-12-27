@@ -306,7 +306,7 @@ pub(in crate::config) fn enforce(config: &mut Config) {
 
 /// The settings of the file at `path`, or `None` when there is none.
 fn read(path: &Path) -> anyhow::Result<Option<Table>> {
-    let text = match std::fs::read_to_string(path) {
+    let text = match crate::restricted_paths::read_regular_file(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).with_context(|| format!("Cannot read {}", path.display())),

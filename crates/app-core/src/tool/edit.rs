@@ -356,7 +356,7 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         super::client_fs::TextRead::NotFound => {
             return Err(anyhow::anyhow!("File not found: {}", params.file_path));
         }
-        super::client_fs::TextRead::Local => match tokio::fs::read_to_string(&path).await {
+        super::client_fs::TextRead::Local => match super::file_write::read_regular_text(&path).await {
             Ok(text) => (text, true),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return Err(anyhow::anyhow!("File not found: {}", params.file_path));

@@ -486,3 +486,77 @@ fn mcp_report_and_note_prefix_localize_without_changing_english() {
     assert_eq!(en_note.line().spans[0].content.as_ref(), "note: ");
     assert_eq!(en_note.indent(), 6);
 }
+
+#[test]
+fn shortlist_todo_failover_language_and_models_empty_localize_without_changing_english() {
+    use crate::i18n::{Language, SessionKey, session};
+
+    let mut ko_app = app();
+    ko_app.language = Language::Ko;
+    ko_app.apply_model_shortlist(&["".to_string(), "m1".to_string(), "m1".to_string()]);
+    assert!(
+        last_line(&ko_app).contains("`m1`이 중복되어"),
+        "expected Korean duplicate shortlist warning: {}",
+        last_line(&ko_app)
+    );
+
+    ko_app.open_models();
+    ko_app.show_models(Vec::new(), None);
+    let backend = ratatui::backend::TestBackend::new(80, 24);
+    let mut terminal = ratatui::Terminal::new(backend).expect("test terminal");
+    crate::draw(&mut terminal, &mut ko_app).expect("draw");
+    let buf = terminal.backend().buffer();
+    let mut rendered = String::new();
+    for y in 0..buf.area.height {
+        let mut x = 0;
+        while x < buf.area.width {
+            let sym = buf[(x, y)].symbol();
+            rendered.push_str(sym);
+            x += unicode_width::UnicodeWidthStr::width(sym).max(1) as u16;
+        }
+        rendered.push('\n');
+    }
+    assert!(
+        rendered.contains("하네스가 보고한 모델이 없습니다"),
+        "expected Korean empty models picker:\n{rendered}"
+    );
+    ko_app.on_key(esc());
+
+    ko_app.run_language("ui ko");
+    assert_eq!(last_line(&ko_app), "언어: ko · 한국어 (직접 지정)");
+
+    ko_app.failover_switched("main:a", "spare:b", "HTTP 503");
+    assert!(
+        last_line(&ko_app).contains("main:a이 요청을 처리하지 못해 (HTTP 503) spare:b"),
+        "expected Korean failover notice: {}",
+        last_line(&ko_app)
+    );
+
+    let mut en_app = app();
+    en_app.language = Language::En;
+    en_app.run_language("ui en");
+    assert_eq!(last_line(&en_app), "language: en · English (user)");
+
+    en_app.failover_switched("main:a", "spare:b", "HTTP 503");
+    assert_eq!(
+        last_line(&en_app),
+        "main:a could not serve the prompt (HTTP 503); it was resent to spare:b, which the session uses from now on"
+    );
+
+    assert_eq!(
+        session(Language::En, SessionKey::TodoNotAttached),
+        "todo: not attached to a session"
+    );
+    assert_eq!(
+        session(Language::Ko, SessionKey::TodoNotAttached),
+        "할 일: 연결된 세션이 없습니다"
+    );
+    assert_eq!(
+        session(Language::En, SessionKey::MouseReleaseRefused),
+        "mouse: the terminal did not take the release sequence"
+    );
+    assert_eq!(
+        session(Language::Ko, SessionKey::MouseReleaseRefused),
+        "마우스: 터미널이 마우스 해제 시퀀스를 받아들이지 않았습니다"
+    );
+}

@@ -97,6 +97,12 @@ fn detect(path: &Path) -> Option<String> {
 fn read_probe(path: &Path) -> Vec<u8> {
     use std::io::Read;
 
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Vec::new();
+    };
+    if !meta.is_file() {
+        return Vec::new();
+    }
     let Ok(mut file) = std::fs::File::open(path) else {
         return Vec::new();
     };

@@ -152,9 +152,12 @@ impl App {
         if self.prompt.as_ref().is_some_and(is_countdown) {
             self.prompt = self.waiting_prompts.pop_front();
         }
-        self.transcript.push_notice(format!(
-            "{from} could not serve the prompt ({reason}); it was resent to {to}, which the session uses from now on"
-        ));
+        self.transcript.push_notice(
+            crate::i18n::session(self.language, crate::i18n::SessionKey::FailoverSwitched)
+                .replace("{from}", from)
+                .replace("{reason}", reason)
+                .replace("{to}", to),
+        );
     }
 
     /// Take the prompt on screen down and show the next one, if any.

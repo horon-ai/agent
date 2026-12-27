@@ -144,7 +144,11 @@ impl App {
         } else {
             i18n::ui(self.language, UiKey::SourceUser)
         };
-        self.transcript.push_notice(format!("language: {value} ({source})"));
+        self.transcript.push_notice(
+            i18n::session(self.language, i18n::SessionKey::LanguageChanged)
+                .replace("{value}", &value)
+                .replace("{source}", source),
+        );
     }
 }
 
