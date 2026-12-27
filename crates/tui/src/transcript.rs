@@ -889,6 +889,22 @@ impl Transcript {
             .map(|(_, decision)| *decision)
     }
 
+    /// Resolve the failure message for a finished tool call from its explicit
+    /// error text or a failing verdict (`failed`/`rejected`/`withheld`/`interrupted`).
+    pub(crate) fn failure_for_done<'a>(
+        output: &'a str,
+        error: Option<&'a str>,
+        verdict: Option<horon_agent_tool_types::ToolVerdict>,
+    ) -> Option<&'a str> {
+        if let Some(msg) = error.filter(|msg| !msg.is_empty()) {
+            return Some(msg);
+        }
+        verdict.filter(|v| v.is_failure()).map(|v| {
+            let trimmed = output.trim();
+            if trimmed.is_empty() { v.as_str() } else { trimmed }
+        })
+    }
+
     /// Resolve a finished call's state from its error text and any recorded gate decision.
     fn finished_state(&self, error: Option<&str>) -> ToolState {
         match error.filter(|msg| !msg.is_empty()) {

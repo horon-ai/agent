@@ -47,6 +47,15 @@ impl Default for Plan {
     }
 }
 
+impl Plan {
+    fn sse() -> Self {
+        Self {
+            legacy: true,
+            ..Self::default()
+        }
+    }
+}
+
 struct FixtureState {
     plan: Plan,
     requests: std::sync::Mutex<Vec<HttpRequest>>,
@@ -315,6 +324,9 @@ async fn serve(socket: TcpStream, state: Arc<FixtureState>) -> Result<()> {
         "tools/list" => {
             json!({"tools":[{"name":"echo","description":"fixture","inputSchema":{"type":"object"}}]})
         }
+        "tools/call" if tool == "fail" => {
+            json!({"content":[{"type":"text","text":"tool failed"}],"isError":true})
+        }
         "tools/call" => {
             json!({"content":[{"type":"text","text":request.body.pointer("/params/arguments").unwrap().to_string()}]})
         }
@@ -428,9 +440,8 @@ async fn legacy_endpoint_cross_origin_and_redirects_never_leak_headers() {
     let attacker_url = format!("http://{}/steal", attacker.local_addr().unwrap());
     for plan in [
         Plan {
-            legacy: true,
             endpoint: Some(attacker_url.clone()),
-            ..Plan::default()
+            ..Plan::sse()
         },
         Plan {
             initialize_status: Some(307),
@@ -455,4 +466,84 @@ async fn legacy_endpoint_cross_origin_and_redirects_never_leak_headers() {
             wait_until(|| fixture.state.active_streams.load(Ordering::SeqCst) == 0).await;
         }
     }
+}
+
+#[tokio::test]
+async fn dynamic_connect_reconnects_after_transport_drop_and_forgets_on_disconnect() {
+    let fixture = Fixture::start(Plan::sse()).await;
+    let manager = crate::mcp::McpManager::with_config(crate::mcp::McpConfig::default());
+    manager.connect("adhoc", &fixture.config("sse")).await.unwrap();
+
+    let first = manager.call_tool("adhoc", "echo", json!({"n": 1})).await.unwrap();
+    assert_eq!(text(first), r#"{"n":1}"#);
+
+    // Drop the SSE stream so the transport closes unexpectedly (simulating a crash).
+    fixture.state.sse_tx.lock().unwrap().take();
+    wait_until(|| fixture.state.active_streams.load(Ordering::SeqCst) == 0).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while !manager.connected_servers().await.is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // The next call must reconnect using the remembered dynamic config and succeed.
+    let second = manager.call_tool("adhoc", "echo", json!({"n": 2})).await.unwrap();
+    assert_eq!(text(second), r#"{"n":2}"#);
+
+    // An intentional disconnect must forget the ad-hoc config and never resurrect it.
+    manager.disconnect("adhoc").await.unwrap();
+    assert!(manager.call_tool("adhoc", "echo", json!({"n": 3})).await.is_err());
+}
+
+#[tokio::test]
+async fn mcp_tool_sets_failed_verdict_only_when_server_reports_is_error() {
+    use horon_agent_tool_core::{Tool, ToolContext, ToolExecutionMode};
+    use horon_agent_tool_types::ToolVerdict;
+    use tokio::sync::RwLock;
+
+    let fixture = Fixture::start(Plan::default()).await;
+    let manager = Arc::new(RwLock::new(crate::mcp::McpManager::with_config(
+        crate::mcp::McpConfig::default(),
+    )));
+    manager
+        .read()
+        .await
+        .connect("srv", &fixture.config("http"))
+        .await
+        .unwrap();
+
+    let ctx = || ToolContext {
+        session_id: "s-mcp-verdict".into(),
+        message_id: "m1".into(),
+        tool_call_id: "tc1".into(),
+        working_dir: None,
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: ToolExecutionMode::Direct,
+    };
+
+    let fail_tool = crate::mcp::McpTool::new(
+        "srv".into(),
+        crate::mcp::McpToolDef {
+            name: "fail".into(),
+            description: None,
+            input_schema: json!({"type": "object"}),
+        },
+        Arc::clone(&manager),
+    );
+    let failed = fail_tool.execute(json!({}), ctx()).await.unwrap();
+    assert_eq!(failed.verdict, Some(ToolVerdict::Failed));
+    assert_eq!(failed.output, "Error: tool failed");
+
+    let ok_tool = crate::mcp::McpTool::new(
+        "srv".into(),
+        crate::mcp::McpToolDef {
+            name: "echo".into(),
+            description: None,
+            input_schema: json!({"type": "object"}),
+        },
+        Arc::clone(&manager),
+    );
+    let ok = ok_tool.execute(json!({"ok": true}), ctx()).await.unwrap();
+    assert_eq!(ok.verdict, None);
+    assert_eq!(ok.output, r#"{"ok":true}"#);
 }

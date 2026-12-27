@@ -181,8 +181,13 @@ impl Turn {
                 name,
                 output,
                 error,
-                ..
-            } => self.tool_done(id, name, output, error.is_some()),
+                verdict,
+            } => self.tool_done(
+                id,
+                name,
+                output,
+                error.is_some() || verdict.is_some_and(crate::tool::ToolVerdict::is_failure),
+            ),
             ServerEvent::TokenUsage {
                 input,
                 output,

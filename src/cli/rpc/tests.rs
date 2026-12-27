@@ -477,3 +477,68 @@ async fn bash_command_enforces_policy_gates() {
     assert_eq!(resp["success"], true, "{resp}");
     assert_eq!(resp["data"]["output"], "rpc-ok");
 }
+
+#[tokio::test]
+async fn tool_execution_end_sets_is_error_from_failure_verdict_when_error_field_is_absent() {
+    let (connector, mut daemons) = scripted_daemon();
+    let mut host = start_host(connector);
+    let mut daemon = daemons.recv().await.expect("a daemon connection");
+    daemon.handshake().await;
+    host.handshake().await;
+
+    host.send(json!({"id": "p1", "type": "prompt", "message": "run tools"}))
+        .await;
+    let msg = daemon.recv_type("message").await;
+    let id = msg["id"].as_u64().unwrap();
+    daemon.send(json!({"type": "ack", "id": id})).await;
+    daemon
+        .send(json!({"type": "tool_start", "id": "t-fail", "name": "eval"}))
+        .await;
+    daemon
+        .send(json!({"type": "tool_exec", "id": "t-fail", "name": "eval"}))
+        .await;
+    daemon
+        .send(json!({
+            "type": "tool_done",
+            "id": "t-fail",
+            "name": "eval",
+            "output": "ZeroDivisionError",
+            "verdict": "failed"
+        }))
+        .await;
+    daemon
+        .send(json!({"type": "tool_start", "id": "t-partial", "name": "bash"}))
+        .await;
+    daemon
+        .send(json!({"type": "tool_exec", "id": "t-partial", "name": "bash"}))
+        .await;
+    daemon
+        .send(json!({
+            "type": "tool_done",
+            "id": "t-partial",
+            "name": "bash",
+            "output": "half done",
+            "verdict": "partial"
+        }))
+        .await;
+    daemon.send(json!({"type": "done", "id": id})).await;
+
+    let mut ends = Vec::new();
+    while ends.len() < 2 {
+        let frame = host.recv().await;
+        if frame["type"] == "tool_execution_end" {
+            ends.push((
+                frame["toolCallId"].as_str().unwrap_or("").to_string(),
+                frame["isError"].as_bool(),
+            ));
+        }
+    }
+    assert_eq!(
+        ends,
+        vec![
+            ("t-fail".to_string(), Some(true)),
+            ("t-partial".to_string(), Some(false)),
+        ]
+    );
+    host.close().await;
+}

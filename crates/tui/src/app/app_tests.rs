@@ -254,3 +254,41 @@ fn pending_status_label_and_turn_notices_localize_in_korean() {
         .collect();
     assert_eq!(notices, ["턴 완료를 기다리는 메시지가 없습니다", "턴을 취소하는 중"]);
 }
+
+#[test]
+fn tool_done_with_failure_verdict_and_no_error_marks_tool_failed_while_nonfailure_stays_done() {
+    let mut app = app();
+    let sid = "s-verdict".to_string();
+    app.apply_event(&horon_agent_sdk::ApiEvent::ToolStart {
+        session_id: sid.clone(),
+        call_id: "c-fail".into(),
+        name: "eval".into(),
+    });
+    app.apply_event(&horon_agent_sdk::ApiEvent::ToolDone {
+        session_id: sid.clone(),
+        call_id: "c-fail".into(),
+        name: "eval".into(),
+        output: "ZeroDivisionError: division by zero\n".into(),
+        error: None,
+        verdict: Some(horon_agent_tool_types::ToolVerdict::Failed),
+    });
+    app.apply_event(&horon_agent_sdk::ApiEvent::ToolStart {
+        session_id: sid.clone(),
+        call_id: "c-trunc".into(),
+        name: "bash".into(),
+    });
+    app.apply_event(&horon_agent_sdk::ApiEvent::ToolDone {
+        session_id: sid,
+        call_id: "c-trunc".into(),
+        name: "bash".into(),
+        output: "partial output".into(),
+        error: None,
+        verdict: Some(horon_agent_tool_types::ToolVerdict::Truncated),
+    });
+
+    assert_eq!(
+        app.transcript.tool_state("c-fail", "eval"),
+        Some(ToolState::Failed("ZeroDivisionError: division by zero".into()))
+    );
+    assert_eq!(app.transcript.tool_state("c-trunc", "bash"), Some(ToolState::Done));
+}

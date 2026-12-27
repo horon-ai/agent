@@ -5,7 +5,7 @@ use super::protocol::{ContentBlock, GetPromptResult, McpToolDef, ResourceContent
 use anyhow::Result;
 use async_trait::async_trait;
 use horon_agent_tool_core::{Tool, ToolContext};
-use horon_agent_tool_types::ToolOutput;
+use horon_agent_tool_types::{ToolOutput, ToolVerdict};
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -94,7 +94,9 @@ impl Tool for McpTool {
         let title = format!("mcp:{}:{}", self.server_name, self.tool_def.name);
 
         if result.is_error {
-            Ok(ToolOutput::new(format!("Error: {}", output)).with_title(title))
+            Ok(ToolOutput::new(format!("Error: {}", output))
+                .with_title(title)
+                .with_verdict(ToolVerdict::Failed))
         } else {
             Ok(ToolOutput::new(output).with_title(title))
         }

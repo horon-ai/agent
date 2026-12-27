@@ -26,7 +26,7 @@
 //! The overlay proxies hold the manager, so dropping a `SessionMcp` without
 //! `shutdown` would leave the processes running; every owner must shut down.
 
-use super::{Registry, Tool, ToolContext, ToolOutput, WeakRegistry, acp_session};
+use super::{Registry, Tool, ToolContext, ToolOutput, ToolVerdict, WeakRegistry, acp_session};
 use crate::extensions::lifecycle::{PackageLifecycleHolder, PackageLifecycleRegistry, RevocationCallback};
 use crate::extensions::package_snapshot::{PackageSession, lease_owner};
 use crate::hosting::HostingPolicy;
@@ -449,7 +449,9 @@ impl Tool for PackageTool {
         let title = format!("mcp:{}:{}", self.server, self.raw_name);
 
         if result.is_error {
-            Ok(ToolOutput::new(format!("Error: {}", output)).with_title(title))
+            Ok(ToolOutput::new(format!("Error: {}", output))
+                .with_title(title)
+                .with_verdict(ToolVerdict::Failed))
         } else {
             Ok(ToolOutput::new(output).with_title(title))
         }

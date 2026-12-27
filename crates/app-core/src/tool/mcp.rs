@@ -5,7 +5,7 @@
 mod remote_management_tests;
 
 use crate::mcp::{ContentBlock, McpManager, McpServerConfig, dispatch_name, render_resource_content};
-use crate::tool::{Tool, ToolContext, ToolOutput};
+use crate::tool::{Tool, ToolContext, ToolOutput, ToolVerdict};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -460,7 +460,9 @@ impl Tool for McpCallTool {
         };
         let title = format!("mcp:{}:{}", params.server, params.tool);
         if result.is_error {
-            Ok(ToolOutput::new(format!("Error: {}", output)).with_title(title))
+            Ok(ToolOutput::new(format!("Error: {}", output))
+                .with_title(title)
+                .with_verdict(ToolVerdict::Failed))
         } else {
             Ok(ToolOutput::new(output).with_title(title))
         }

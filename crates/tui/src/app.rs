@@ -765,6 +765,7 @@ impl App {
                 name,
                 output,
                 error,
+                verdict,
                 ..
             } => {
                 // A result can reach the client twice after a reconnect: the
@@ -775,15 +776,13 @@ impl App {
                     self.transcript.tool_state(call_id, name),
                     Some(ToolState::Done | ToolState::Failed(_) | ToolState::Waiting(_) | ToolState::Settled(_, _))
                 );
+                let failure = crate::transcript::Transcript::failure_for_done(output, error.as_deref(), *verdict);
                 // Keeping this call's output folds the call that was open, which
                 // shrinks a block nothing else measures again: a held view would
                 // otherwise keep the height it counted while that call was open.
                 // The key label moving onto this call costs the call before it no
                 // rows, so it alone is not a reason to recount.
-                if self
-                    .transcript
-                    .tool_done(call_id, name, Some(output.as_str()), error.as_deref())
-                {
+                if self.transcript.tool_done(call_id, name, Some(output.as_str()), failure) {
                     // A fold is a block changing height with no output
                     // arriving; the held view keeps the row it was reading.
                     self.scroll.reflow();

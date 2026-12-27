@@ -28,6 +28,21 @@ impl ArchiveOutcome {
     }
 }
 
+fn read_origin_id(path: &std::path::Path) -> Result<OriginId, StoreError> {
+    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Err(crate::blobs::unsafe_path(path));
+    }
+    OriginId::parse(std::fs::read_to_string(path)?)
+}
+
+fn remove_temp_file(path: &std::path::Path) -> Result<(), StoreError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// The install origin recorded beside the store root, created on first use.
 ///
 /// A per-install identity, not a credential. The file is owner-only and never
@@ -37,24 +52,66 @@ impl ArchiveOutcome {
 /// Refuses a symlinked origin file, a malformed value, or a missing store root.
 pub fn origin_id(paths: &SessionPaths) -> Result<OriginId, StoreError> {
     let path = paths.root().join(".origin-id");
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err(crate::blobs::unsafe_path(&path));
+            }
+            return OriginId::parse(std::fs::read_to_string(&path)?);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    let id = OriginId::new_v4();
+    let temp = paths.root().join(format!(".origin-id.{}.tmp", uuid::Uuid::new_v4()));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     horon_agent_platform::fs::request_owner_only_mode(&mut options);
-    match options.open(&path) {
-        Ok(mut file) => {
-            let id = OriginId::new_v4();
-            file.write_all(id.as_str().as_bytes())?;
-            crate::blobs::sync_file(&file, paths.sync_mode())?;
+    let write_result = options.open(&temp).map_err(StoreError::from).and_then(|mut file| {
+        file.write_all(id.as_str().as_bytes())?;
+        crate::blobs::sync_file(&file, paths.sync_mode())
+    });
+    if let Err(error) = write_result {
+        remove_temp_file(&temp)?;
+        return Err(error);
+    }
+
+    // Publish the completed, flushed temp file via hard link so concurrent
+    // callers never see a zero-byte or half-written `.origin-id`, and an
+    // existing origin is never overwritten.
+    match std::fs::hard_link(&temp, &path) {
+        Ok(()) => {
+            remove_temp_file(&temp)?;
             crate::blobs::sync_directory(paths.root(), paths.sync_mode())?;
             Ok(id)
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            if std::fs::symlink_metadata(&path)?.file_type().is_symlink() {
+            remove_temp_file(&temp)?;
+            read_origin_id(&path)
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            // Filesystems without hard links still publish complete bytes
+            // atomically through rename; refuse an existing symlink first.
+            if let Ok(metadata) = std::fs::symlink_metadata(&path)
+                && metadata.file_type().is_symlink()
+            {
+                remove_temp_file(&temp)?;
                 return Err(crate::blobs::unsafe_path(&path));
             }
-            OriginId::parse(std::fs::read_to_string(&path)?)
+            std::fs::rename(&temp, &path)?;
+            crate::blobs::sync_directory(paths.root(), paths.sync_mode())?;
+            read_origin_id(&path)
         }
-        Err(error) => Err(error.into()),
+        Err(error) => {
+            remove_temp_file(&temp)?;
+            Err(error.into())
+        }
     }
 }
 
@@ -135,4 +192,70 @@ pub fn visibility(paths: &SessionPaths, id: &SessionId) -> Result<Option<bool>, 
     let graph = EventGraph::open(paths, id)?;
     let view = crate::selection::replay(paths, id, &graph)?;
     Ok(view.archive().map(|state| state.archived))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("horon-origin-id-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            Self(path)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn concurrent_origin_id_calls_return_one_shared_uuid_without_partial_reads() {
+        for round in 0..8 {
+            let dir = TempDir::new();
+            let paths = SessionPaths::new(dir.0.clone());
+            let workers = 12;
+            let barrier = Arc::new(Barrier::new(workers));
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let paths = paths.clone();
+                    let barrier = Arc::clone(&barrier);
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        origin_id(&paths)
+                    })
+                })
+                .collect();
+
+            let mut results = Vec::with_capacity(workers);
+            for handle in handles {
+                let id = handle
+                    .join()
+                    .expect("worker thread panicked")
+                    .unwrap_or_else(|error| panic!("round {round}: concurrent origin_id failed: {error}"));
+                results.push(id);
+            }
+
+            let expected = &results[0];
+            assert!(
+                results.iter().all(|id| id == expected),
+                "round {round}: concurrent callers diverged: {results:?}"
+            );
+            let on_disk = std::fs::read_to_string(paths.root().join(".origin-id")).expect("read .origin-id");
+            assert_eq!(on_disk, expected.as_str(), "round {round}: persisted uuid");
+            let leftovers: Vec<_> = std::fs::read_dir(paths.root())
+                .expect("read root")
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+                .collect();
+            assert!(
+                leftovers.is_empty(),
+                "round {round}: leftover temp files: {leftovers:?}"
+            );
+        }
+    }
 }
