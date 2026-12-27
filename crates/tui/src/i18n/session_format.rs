@@ -242,15 +242,11 @@ pub(crate) fn format_git_refusal(lang: Language, refusal: &Refusal) -> String {
     }
 }
 
-/// Format localized `/todo` picker label, detail column, and preview lines,
-/// preserving exact English strings for `Language::En`.
-pub(crate) fn format_todo_row_parts(
-    item: &horon_agent_sdk::todo::TodoItem,
-    canonical_status: &str,
-    lang: Language,
-) -> (String, String, Vec<String>) {
+/// Localize canonical todo statuses (`pending`, `in_progress`, `blocked`,
+/// `completed`, `cancelled`), preserving exact English words for `Language::En`.
+pub(crate) fn localize_todo_status(canonical_status: &str, lang: Language) -> &str {
     use Language as L;
-    let status_word = match (lang, canonical_status) {
+    match (lang, canonical_status) {
         (L::En, other) => other,
         (L::Ko, "pending") => "대기",
         (L::Ko, "in_progress") => "진행 중",
@@ -273,7 +269,18 @@ pub(crate) fn format_todo_row_parts(
         (L::Es, "completed") => "completado",
         (L::Es, "cancelled") => "cancelado",
         (_, other) => other,
-    };
+    }
+}
+
+/// Format localized `/todo` picker label, detail column, and preview lines,
+/// preserving exact English strings for `Language::En`.
+pub(crate) fn format_todo_row_parts(
+    item: &horon_agent_sdk::todo::TodoItem,
+    canonical_status: &str,
+    lang: Language,
+) -> (String, String, Vec<String>) {
+    use Language as L;
+    let status_word = localize_todo_status(canonical_status, lang);
     let priority_raw = item.priority.trim();
     let priority_word = match (lang, priority_raw) {
         (L::En, other) => other,
@@ -547,6 +554,9 @@ mod tests {
         assert_eq!(ko_detail, "진행 중 · 높음");
         assert_eq!(ko_preview[0], "상태: 진행 중");
         assert_eq!(ko_preview[1], "우선순위: 높음");
+        assert_eq!(localize_todo_status("completed", Language::En), "completed");
+        assert_eq!(localize_todo_status("completed", Language::Ko), "완료");
+        assert_eq!(localize_todo_status("cancelled", Language::Ko), "취소됨");
 
         assert_eq!(format_job_detail("terminal", Language::En), "terminal · running");
         assert_eq!(format_job_detail("terminal", Language::Ko), "터미널 · 실행 중");

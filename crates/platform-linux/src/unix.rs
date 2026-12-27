@@ -89,16 +89,19 @@ fn stop_until_gone(pid: u32, grace: Duration, signal: fn(u32, i32) -> io::Result
     }
     // Best effort: the poll below decides whether the target actually exits.
     drop(signal(pid, libc::SIGTERM));
-    let deadline = Instant::now() + grace;
+    let deadline = Instant::now().checked_add(grace);
     loop {
         if !is_process_running(pid) {
             return true;
         }
         let now = Instant::now();
-        if now >= deadline {
+        if deadline.is_some_and(|deadline| now >= deadline) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(50).min(deadline - now));
+        let step = deadline.map_or(Duration::from_millis(50), |deadline| {
+            Duration::from_millis(50).min(deadline.saturating_duration_since(now))
+        });
+        std::thread::sleep(step);
     }
     drop(signal(pid, libc::SIGKILL));
     // SIGKILL is immediate for the kernel, but the process entry lingers

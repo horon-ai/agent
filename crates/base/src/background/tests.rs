@@ -187,3 +187,22 @@ async fn status_reads_never_observe_a_torn_write() -> Result<()> {
     assert!(leftovers.is_empty(), "temporary files left behind: {leftovers:?}");
     Ok(())
 }
+
+#[tokio::test]
+async fn cleanup_filtered_handles_extreme_max_age_hours_without_panic_or_deleting_fresh_files() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let fresh = tmp.path().join("fresh.output");
+    std::fs::write(&fresh, b"keep me")?;
+
+    let filter = std::collections::HashSet::new();
+    for extreme in [u64::MAX, 1_000_000_000_000] {
+        let report = manager.cleanup_filtered(extreme, &filter, false).await?;
+        assert_eq!(
+            report.removed_files, 0,
+            "extreme max_age_hours={extreme} deleted fresh file"
+        );
+        assert!(fresh.exists(), "fresh file must survive max_age_hours={extreme}");
+    }
+    Ok(())
+}

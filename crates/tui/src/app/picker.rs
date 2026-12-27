@@ -885,10 +885,11 @@ impl App {
         self.refresh_todo_picker();
         let lang = self.language;
         if applied {
+            let status_label = crate::i18n::session_format::localize_todo_status(status, lang);
             self.transcript.push_notice(
                 crate::i18n::action(lang, crate::i18n::ActionKey::TodoStatusUpdated)
                     .replace("{label}", &label)
-                    .replace("{status}", status),
+                    .replace("{status}", status_label),
             );
         } else {
             let key = match refusal {

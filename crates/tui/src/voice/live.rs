@@ -166,12 +166,37 @@ pub(crate) enum LivePhase {
 
 impl LivePhase {
     pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Idle => "idle",
-            Self::Connecting => "connecting",
-            Self::Ready => "ready",
-            Self::Capturing => "capturing",
-            Self::Reconnecting => "reconnecting",
+        self.label_in(horon_agent_tool_types::Language::En)
+    }
+
+    pub(crate) fn label_in(self, lang: horon_agent_tool_types::Language) -> &'static str {
+        use horon_agent_tool_types::Language as L;
+        match (lang, self) {
+            (L::En, Self::Idle) => "idle",
+            (L::En, Self::Connecting) => "connecting",
+            (L::En, Self::Ready) => "ready",
+            (L::En, Self::Capturing) => "capturing",
+            (L::En, Self::Reconnecting) => "reconnecting",
+            (L::Ko, Self::Idle) => "대기",
+            (L::Ko, Self::Connecting) => "연결 중",
+            (L::Ko, Self::Ready) => "준비됨",
+            (L::Ko, Self::Capturing) => "녹음 중",
+            (L::Ko, Self::Reconnecting) => "재연결 중",
+            (L::Jp, Self::Idle) => "待機中",
+            (L::Jp, Self::Connecting) => "接続中",
+            (L::Jp, Self::Ready) => "準備完了",
+            (L::Jp, Self::Capturing) => "録音中",
+            (L::Jp, Self::Reconnecting) => "再接続中",
+            (L::Zh, Self::Idle) => "空闲",
+            (L::Zh, Self::Connecting) => "连接中",
+            (L::Zh, Self::Ready) => "就绪",
+            (L::Zh, Self::Capturing) => "录音中",
+            (L::Zh, Self::Reconnecting) => "重连中",
+            (L::Es, Self::Idle) => "en espera",
+            (L::Es, Self::Connecting) => "conectando",
+            (L::Es, Self::Ready) => "listo",
+            (L::Es, Self::Capturing) => "capturando",
+            (L::Es, Self::Reconnecting) => "reconectando",
         }
     }
 
@@ -770,25 +795,67 @@ impl LiveVoice {
         }
     }
 
-    /// One-line summary for `/live status` (never prints secrets).
-    pub(crate) fn status(&self) -> String {
-        let consent = if self.consent {
-            "consent given"
-        } else {
-            "no consent yet; /live consent allows live audio"
+    /// One-line summary for `/live status` in `lang` (never prints secrets).
+    pub(crate) fn status_in(&self, lang: horon_agent_tool_types::Language) -> String {
+        use horon_agent_tool_types::Language as L;
+        let consent = match (lang, self.consent) {
+            (L::En, true) => "consent given",
+            (L::En, false) => "no consent yet; /live consent allows live audio",
+            (L::Ko, true) => "동의 완료",
+            (L::Ko, false) => "아직 동의하지 않았습니다. /live consent로 실시간 음성을 허용하세요",
+            (L::Jp, true) => "同意済み",
+            (L::Jp, false) => "まだ同意されていません。/live consent でライブ音声を許可できます",
+            (L::Zh, true) => "已同意",
+            (L::Zh, false) => "尚未同意；请运行 /live consent 允许实时语音",
+            (L::Es, true) => "consentimiento otorgado",
+            (L::Es, false) => "aún sin consentimiento; /live consent permite audio en vivo",
         };
         let endpoint = if self.config.endpoint.is_empty() {
-            "endpoint: unset (text fallback)"
+            match lang {
+                L::En => "endpoint: unset (text fallback)",
+                L::Ko => "엔드포인트: 미설정 (텍스트 폴백)",
+                L::Jp => "エンドポイント: 未設定 (テキストにフォールバック)",
+                L::Zh => "端点: 未设置 (文本回退)",
+                L::Es => "endpoint: sin configurar (respaldo en texto)",
+            }
         } else {
             self.config.endpoint.as_str()
         };
-        let enabled = if self.config.enabled { "enabled" } else { "disabled" };
-        format!(
-            "live voice: {} ({enabled}, gen {}); {consent}; {endpoint}; stale dropped: {}",
-            self.phase.label(),
-            self.generation,
-            self.dropped_stale
-        )
+        let enabled = match (lang, self.config.enabled) {
+            (L::En, true) => "enabled",
+            (L::En, false) => "disabled",
+            (L::Ko, true) => "활성",
+            (L::Ko, false) => "비활성",
+            (L::Jp, true) => "有効",
+            (L::Jp, false) => "無効",
+            (L::Zh, true) => "已启用",
+            (L::Zh, false) => "已禁用",
+            (L::Es, true) => "activado",
+            (L::Es, false) => "desactivado",
+        };
+        let phase = self.phase.label_in(lang);
+        match lang {
+            L::En => format!(
+                "live voice: {phase} ({enabled}, gen {}); {consent}; {endpoint}; stale dropped: {}",
+                self.generation, self.dropped_stale
+            ),
+            L::Ko => format!(
+                "실시간 음성: {phase} ({enabled}, 세대 {}); {consent}; {endpoint}; 폐기된 이전 이벤트: {}",
+                self.generation, self.dropped_stale
+            ),
+            L::Jp => format!(
+                "ライブ音声: {phase} ({enabled}、世代 {}); {consent}; {endpoint}; 破棄された古いイベント: {}",
+                self.generation, self.dropped_stale
+            ),
+            L::Zh => format!(
+                "实时语音: {phase} ({enabled}，世代 {}); {consent}; {endpoint}; 丢弃过期事件: {}",
+                self.generation, self.dropped_stale
+            ),
+            L::Es => format!(
+                "voz en vivo: {phase} ({enabled}, gen {}); {consent}; {endpoint}; obsoletos descartados: {}",
+                self.generation, self.dropped_stale
+            ),
+        }
     }
 }
 

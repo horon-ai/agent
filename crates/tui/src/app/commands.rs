@@ -396,7 +396,7 @@ impl App {
             }
             "read" => self.read_voice(),
             "status" => {
-                let status = self.voice.status();
+                let status = self.voice.status_in(lang);
                 self.transcript.push_notice(status);
             }
             "say" => self.say_voice(""),
@@ -432,7 +432,7 @@ impl App {
                 Start::Busy(phase) => {
                     self.transcript.push_notice(
                         crate::i18n::session(lang, crate::i18n::SessionKey::VoiceAlreadyRunning)
-                            .replace("{phase}", phase.label()),
+                            .replace("{phase}", phase.label_in(lang)),
                     );
                 }
             },
@@ -511,7 +511,7 @@ impl App {
             Start::Busy(phase) => {
                 self.transcript.push_notice(
                     crate::i18n::session(lang, crate::i18n::SessionKey::VoiceAlreadyRunningStopFirst)
-                        .replace("{phase}", phase.label()),
+                        .replace("{phase}", phase.label_in(lang)),
                 );
             }
             Start::NeedsConsent => self
@@ -606,11 +606,29 @@ impl App {
         match self.voice.phase() {
             Phase::Idle => None,
             Phase::Recording => {
-                let finish = match self.bindings.first_key(crate::keys::ids::APP_VOICE) {
-                    Some(key) => format!("{key} or /voice stop finishes"),
-                    None => "/voice stop finishes".to_string(),
+                use horon_agent_tool_types::Language as L;
+                let key = self.bindings.first_key(crate::keys::ids::APP_VOICE);
+                let line = match (self.language, key) {
+                    (L::En, Some(key)) => {
+                        format!("voice: recording; {key} or /voice stop finishes, esc cancels (2 minute limit)")
+                    }
+                    (L::En, None) => "voice: recording; /voice stop finishes, esc cancels (2 minute limit)".to_string(),
+                    (L::Ko, Some(key)) => {
+                        format!("음성: 녹음 중; {key} 또는 /voice stop으로 마침, esc 취소 (최대 2분)")
+                    }
+                    (L::Ko, None) => "음성: 녹음 중; /voice stop으로 마침, esc 취소 (최대 2분)".to_string(),
+                    (L::Jp, Some(key)) => {
+                        format!("音声: 録音中; {key} または /voice stop で終了、esc でキャンセル (最大2分)")
+                    }
+                    (L::Jp, None) => "音声: 録音中; /voice stop で終了、esc でキャンセル (最大2分)".to_string(),
+                    (L::Zh, Some(key)) => format!("语音: 录音中; 按 {key} 或 /voice stop 结束，esc 取消 (最长2分钟)"),
+                    (L::Zh, None) => "语音: 录音中; /voice stop 结束，esc 取消 (最长2分钟)".to_string(),
+                    (L::Es, Some(key)) => {
+                        format!("voz: grabando; {key} o /voice stop termina, esc cancela (límite 2 min)")
+                    }
+                    (L::Es, None) => "voz: grabando; /voice stop termina, esc cancela (límite 2 min)".to_string(),
                 };
-                Some(format!("voice: recording; {finish}, esc cancels (2 minute limit)"))
+                Some(line)
             }
             Phase::Transcribing => {
                 Some(crate::i18n::session(self.language, crate::i18n::SessionKey::VoiceHintRecognizing).to_string())
@@ -658,7 +676,7 @@ impl App {
                 Err(reason) => self.transcript.push_notice(format!("live voice: {reason}")),
             },
             "status" => {
-                let status = self.voice.live.status();
+                let status = self.voice.live.status_in(lang);
                 self.transcript.push_notice(status);
             }
             _ => self
@@ -675,7 +693,7 @@ impl App {
             LivePhase::Capturing => self.end_live_capture(true),
             LivePhase::Connecting | LivePhase::Reconnecting => self.transcript.push_notice(
                 crate::i18n::session(self.language, crate::i18n::SessionKey::LiveConnectingCancelHint)
-                    .replace("{phase}", self.voice.live.phase().label()),
+                    .replace("{phase}", self.voice.live.phase().label_in(self.language)),
             ),
         }
     }
@@ -691,7 +709,7 @@ impl App {
                 .push_notice(crate::i18n::detail(lang, crate::i18n::DetailKey::LiveConsentPrompt)),
             LiveStart::AlreadyActive(phase) => self.transcript.push_notice(
                 crate::i18n::session(lang, crate::i18n::SessionKey::LiveAlreadyActive)
-                    .replace("{phase}", phase.label()),
+                    .replace("{phase}", phase.label_in(lang)),
             ),
             LiveStart::Fallback(reason) => self.transcript.push_notice(format!("live voice: {reason}")),
         }

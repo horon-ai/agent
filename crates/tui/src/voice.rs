@@ -113,13 +113,30 @@ pub(crate) enum Phase {
 }
 
 impl Phase {
-    /// The word `/voice status` and a notice use for this phase.
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Idle => "idle",
-            Self::Recording => "recording",
-            Self::Transcribing => "recognizing",
-            Self::Speaking => "speaking",
+    /// Localized phase word for `/voice status` and busy notices.
+    pub(crate) fn label_in(self, lang: horon_agent_tool_types::Language) -> &'static str {
+        use horon_agent_tool_types::Language as L;
+        match (lang, self) {
+            (L::En, Self::Idle) => "idle",
+            (L::En, Self::Recording) => "recording",
+            (L::En, Self::Transcribing) => "recognizing",
+            (L::En, Self::Speaking) => "speaking",
+            (L::Ko, Self::Idle) => "대기",
+            (L::Ko, Self::Recording) => "녹음 중",
+            (L::Ko, Self::Transcribing) => "음성 인식 중",
+            (L::Ko, Self::Speaking) => "읽어 주는 중",
+            (L::Jp, Self::Idle) => "待機中",
+            (L::Jp, Self::Recording) => "録音中",
+            (L::Jp, Self::Transcribing) => "認識中",
+            (L::Jp, Self::Speaking) => "再生中",
+            (L::Zh, Self::Idle) => "空闲",
+            (L::Zh, Self::Recording) => "录音中",
+            (L::Zh, Self::Transcribing) => "识别中",
+            (L::Zh, Self::Speaking) => "播报中",
+            (L::Es, Self::Idle) => "en espera",
+            (L::Es, Self::Recording) => "grabando",
+            (L::Es, Self::Transcribing) => "reconociendo",
+            (L::Es, Self::Speaking) => "hablando",
         }
     }
 }
@@ -491,17 +508,32 @@ impl Voice {
         }
     }
 
-    /// One line for `/voice status`.
-    pub(crate) fn status(&self) -> String {
-        let consent = if self.consent_given() {
-            "consent recorded for this session"
-        } else {
-            "no consent yet; /voice consent allows capture"
+    /// One line for `/voice status` in `lang`, preserving exact English for `Language::En`.
+    pub(crate) fn status_in(&self, lang: horon_agent_tool_types::Language) -> String {
+        use horon_agent_tool_types::Language as L;
+        let prefix = match lang {
+            L::En => "voice",
+            L::Ko => "음성",
+            L::Jp => "音声",
+            L::Zh => "语音",
+            L::Es => "voz",
+        };
+        let consent = match (lang, self.consent_given()) {
+            (L::En, true) => "consent recorded for this session",
+            (L::En, false) => "no consent yet; /voice consent allows capture",
+            (L::Ko, true) => "이 세션에 동의가 기록되었습니다",
+            (L::Ko, false) => "아직 동의하지 않았습니다. /voice consent로 녹음을 허용하세요",
+            (L::Jp, true) => "このセッションの同意を記録済みです",
+            (L::Jp, false) => "まだ同意されていません。/voice consent で録音を許可できます",
+            (L::Zh, true) => "本会话已记录同意",
+            (L::Zh, false) => "尚未同意；请运行 /voice consent 允许录音",
+            (L::Es, true) => "consentimiento registrado para esta sesión",
+            (L::Es, false) => "aún sin consentimiento; /voice consent permite capturar audio",
         };
         format!(
-            "voice: {}; {consent}; {}",
-            self.phase.label(),
-            self.capability().describe()
+            "{prefix}: {}; {consent}; {}",
+            self.phase.label_in(lang),
+            self.capability().describe_in(lang)
         )
     }
 }
@@ -1019,4 +1051,35 @@ fn sweep(dir: &Path) {
 fn discard(path: &Path) {
     // Nothing is left to tell: the worker has finished with the file.
     drop(fs::remove_file(path));
+}
+
+#[cfg(test)]
+mod status_i18n_tests {
+    use super::*;
+    use horon_agent_tool_types::Language;
+
+    #[test]
+    fn voice_and_live_status_preserve_english_and_localize_korean() {
+        let voice = Voice::default();
+        let en = voice.status_in(Language::En);
+        assert!(
+            en.starts_with("voice: idle; no consent yet; /voice consent allows capture; "),
+            "{en}"
+        );
+        let ko = voice.status_in(Language::Ko);
+        assert!(
+            ko.starts_with("음성: 대기; 아직 동의하지 않았습니다. /voice consent로 녹음을 허용하세요; "),
+            "{ko}"
+        );
+
+        let live = live::LiveVoice::default();
+        assert_eq!(
+            live.status_in(Language::En),
+            "live voice: idle (disabled, gen 0); no consent yet; /live consent allows live audio; endpoint: unset (text fallback); stale dropped: 0"
+        );
+        assert_eq!(
+            live.status_in(Language::Ko),
+            "실시간 음성: 대기 (비활성, 세대 0); 아직 동의하지 않았습니다. /live consent로 실시간 음성을 허용하세요; 엔드포인트: 미설정 (텍스트 폴백); 폐기된 이전 이벤트: 0"
+        );
+    }
 }

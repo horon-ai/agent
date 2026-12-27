@@ -88,15 +88,23 @@ impl Capability {
         None
     }
 
-    /// One line for `/voice status`.
-    pub(super) fn describe(&self) -> String {
+    /// One line for `/voice status` in `lang`, keeping English exact.
+    pub(super) fn describe_in(&self, lang: horon_agent_tool_types::Language) -> String {
+        use horon_agent_tool_types::Language as L;
+        let (rec_ready, play_ready) = match lang {
+            L::En => ("recognition ready", "playback ready"),
+            L::Ko => ("음성 인식 준비됨", "음성 재생 준비됨"),
+            L::Jp => ("音声認識準備完了", "音声再生準備完了"),
+            L::Zh => ("语音识别就绪", "语音播报就绪"),
+            L::Es => ("reconocimiento listo", "reproducción lista"),
+        };
         let recognition = match self.recognition_problem() {
             Some(problem) => problem,
-            None => "recognition ready".to_string(),
+            None => rec_ready.to_string(),
         };
         let playback = match self.playback_problem() {
             Some(problem) => problem,
-            None => "playback ready".to_string(),
+            None => play_ready.to_string(),
         };
         format!("{recognition}; {playback}")
     }

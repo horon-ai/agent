@@ -1178,7 +1178,10 @@ impl BackgroundTaskManager {
             remaining_files: 0,
             removed_task_ids: Vec::new(),
         };
-        let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(max_age_hours * 3600);
+        let max_age = std::time::Duration::from_secs(max_age_hours.saturating_mul(3600));
+        let cutoff = std::time::SystemTime::now()
+            .checked_sub(max_age)
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
 
         if let Ok(mut entries) = fs::read_dir(&self.output_dir).await {
             while let Ok(Some(entry)) = entries.next_entry().await {

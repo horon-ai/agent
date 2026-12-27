@@ -959,7 +959,7 @@ fn korean_stats_jobs_fork_todo_queue_and_connection_notices() {
         "{notices:?}"
     );
     assert!(
-        notices.contains(&"할 일: t1 상태를 completed(으)로 변경했습니다"),
+        notices.contains(&"할 일: t1 상태를 완료(으)로 변경했습니다"),
         "{notices:?}"
     );
 
