@@ -46,6 +46,8 @@ const PASTE_MAX_CHARS: usize = 1000;
 const MAX_SIDE: u32 = 2000;
 /// The largest encoded image sent as it was pasted; a larger one is re-encoded.
 const MAX_BYTES: usize = 3_500_000;
+/// Largest raw image file read from disk before decoding (50 MiB).
+const MAX_IMAGE_FILE_BYTES: u64 = 50 * 1024 * 1024;
 /// Extensions a pasted path is read as an image for.
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg"];
 
@@ -630,17 +632,24 @@ fn path_segments(text: &str) -> Option<Vec<String>> {
     Some(segments)
 }
 
-/// The file one pasted path names: quotes, a `file://` scheme, `%20` and the
-/// backslashes a shell-escaped drop adds come off. Only a backslash before a
-/// character a shell would read specially is an escape; any other one is a
-/// Windows path separator and stays.
+/// The file one pasted path names: quotes, a `file://` (or `file://localhost`)
+/// scheme, percent-encoded UTF-8 bytes from file URIs, and the backslashes a
+/// shell-escaped drop adds come off. Only a backslash before a character a shell
+/// would read specially is an escape; any other one is a Windows path separator
+/// and stays.
 fn pasted_path(text: &str) -> PathBuf {
     let unquoted = text
         .strip_prefix('\'')
         .and_then(|inner| inner.strip_suffix('\''))
         .or_else(|| text.strip_prefix('"').and_then(|inner| inner.strip_suffix('"')))
         .unwrap_or(text);
-    let unquoted = unquoted.strip_prefix("file://").unwrap_or(unquoted);
+    if let Some(uri_rest) = unquoted.strip_prefix("file://") {
+        let uri_path = uri_rest
+            .strip_prefix("localhost")
+            .filter(|after| after.starts_with('/'))
+            .unwrap_or(uri_rest);
+        return PathBuf::from(percent_decode_utf8(uri_path));
+    }
     let mut path = String::with_capacity(unquoted.len());
     let mut characters = unquoted.chars().peekable();
     while let Some(character) = characters.next() {
@@ -657,6 +666,53 @@ fn pasted_path(text: &str) -> PathBuf {
     PathBuf::from(path.replace("%20", " "))
 }
 
+/// Decode valid `%XX` UTF-8 byte sequences in a `file://` URI path, leaving
+/// stray `%` or non-UTF-8 runs unchanged.
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut pending = Vec::new();
+    let mut i = 0;
+    let flush = |pending: &mut Vec<u8>, out: &mut String| {
+        if !pending.is_empty() {
+            match std::str::from_utf8(pending) {
+                Ok(text) => out.push_str(text),
+                Err(_) => {
+                    for &byte in pending.iter() {
+                        out.push_str(&format!("%{byte:02X}"));
+                    }
+                }
+            }
+            pending.clear();
+        }
+    };
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            pending.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        flush(&mut pending, &mut out);
+        let ch = input[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    flush(&mut pending, &mut out);
+    out
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// Whether `path` is an existing file with an image extension the client reads.
 fn is_image_file(path: &Path) -> bool {
     path.extension()
@@ -670,13 +726,14 @@ fn is_image_file(path: &Path) -> bool {
 fn rule(corners: [&'static str; 2], line: &str, label: &str, edge: Style) -> Vec<Span<'static>> {
     let [open, close] = corners;
     let inner = CARD_WIDTH - 2;
-    let label_cells = label.width() + 2;
+    let clipped = crate::input::clip_cells(label, (inner.saturating_sub(2)) as u16);
+    let label_cells = clipped.width() + 2;
     let fill = inner.saturating_sub(label_cells);
     let before = fill / 2;
     let after = fill - before;
     vec![
         Span::styled(format!("{open}{}", line.repeat(before)), edge),
-        Span::styled(format!(" {label} "), edge.add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" {clipped} "), edge.add_modifier(Modifier::BOLD)),
         Span::styled(format!("{}{close}", line.repeat(after)), edge),
     ]
 }
@@ -685,8 +742,21 @@ fn rule(corners: [&'static str; 2], line: &str, label: &str, edge: Style) -> Vec
 /// is left out, so `\\server\share` and `C:\dir` keep every separator.
 const SHELL_ESCAPED: &str = " '\"()[]{}&;$!*?#~=%<>|`,";
 
-/// Read an image file for the draft.
+/// Read an image file for the draft, refusing non-regular files (such as FIFOs)
+/// and oversized files before loading bytes into memory.
 pub fn read_image_file(path: &Path) -> Result<Image, ImageError> {
+    let meta = std::fs::metadata(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("cannot read {}: not a regular file", path.display()).into());
+    }
+    if meta.len() > MAX_IMAGE_FILE_BYTES {
+        return Err(format!(
+            "cannot read {}: image file exceeds {} MiB limit",
+            path.display(),
+            MAX_IMAGE_FILE_BYTES / (1024 * 1024)
+        )
+        .into());
+    }
     let bytes = std::fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     Image::from_bytes(bytes)
 }

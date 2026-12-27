@@ -19,10 +19,10 @@ pub(crate) fn run_session_rename_command(session_ref: &str, name: Option<&str>, 
     if clear {
         session.rename_title(None);
     } else {
-        let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+        let Some(name) = name.and_then(session::sanitize_session_title) else {
             anyhow::bail!("Provide a session name or use --clear");
         };
-        session.rename_title(Some(name.to_string()));
+        session.rename_title(Some(name));
     }
 
     session.save()?;
@@ -49,4 +49,22 @@ pub(crate) fn run_session_rename_command(session_ref: &str, name: Option<&str>, 
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rename_and_bookmark_strip_ansi_escapes_and_control_chars() {
+        let mut s = session::Session::create(None, None);
+        s.rename_title(Some("줄바꿈\n제어\x1b[31m문자\x1b]52;c;ZXZpbA==\x07".to_string()));
+        assert_eq!(s.display_title(), Some("줄바꿈 제어문자"));
+
+        s.mark_saved(Some("\x1b[1m북마크\t라벨\r\n".to_string()));
+        assert_eq!(s.display_title(), Some("북마크 라벨"));
+
+        // Escape-only / control-only input becomes None rather than storing raw escapes.
+        assert_eq!(session::sanitize_session_title("\x1b[31m\n\t\x1b]0;spoof\x07"), None);
+    }
 }

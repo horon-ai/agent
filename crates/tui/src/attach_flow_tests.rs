@@ -72,3 +72,63 @@ fn a_send_names_each_image_where_its_chip_sat_and_numbers_them_by_arrival() {
         .collect();
     assert_eq!(sizes, [1, 2, 3], "the images follow in the order they were added");
 }
+
+#[test]
+fn percent_encoded_korean_file_uri_resolves_and_fifo_is_refused() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let ko_path = dir.path().join("한글 스크린샷.png");
+    std::fs::write(&ko_path, png(2, 2)).expect("write korean png");
+
+    // Encode path segments as a browser/Finder `file://` drop produces.
+    let encoded: String = ko_path
+        .to_str()
+        .expect("utf-8 path")
+        .as_bytes()
+        .iter()
+        .map(|&b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    let uri = format!("file://{encoded}");
+    let paths = crate::attachments::image_paths(&uri).expect("Korean file:// URI must resolve");
+    assert_eq!(paths, vec![ko_path.clone()]);
+    let localhost_uri = format!("file://localhost{encoded}");
+    let localhost_paths = crate::attachments::image_paths(&localhost_uri).expect("localhost file:// URI must resolve");
+    assert_eq!(localhost_paths, vec![ko_path.clone()]);
+
+    let img = crate::attachments::read_image_file(&ko_path).expect("read korean png");
+    let mut attachments = crate::attachments::Attachments::default();
+    let img_anchor = attachments.attach_image(img).expect("attach image");
+    let text_anchor = attachments.attach_text("x".repeat(12_345)).expect("attach long paste");
+    let draft = format!("{img_anchor}{text_anchor}");
+    let numbers = crate::anchor::Numbers::of(draft.chars());
+    let band = attachments.band_lines(
+        &numbers,
+        40,
+        crate::theme::SymbolPreset::Unicode.symbols(),
+        &crate::theme::Theme::default(),
+        horon_agent_tool_types::Language::En,
+    );
+    assert!(
+        band.iter().skip(1).all(|line| {
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            // Two 14-col cards + 2-col gap = 30 columns max; overflowing captions must be clipped.
+            unicode_width::UnicodeWidthStr::width(text.as_str()) <= 30
+        }),
+        "attachment card border must stay within CARD_WIDTH"
+    );
+
+    let fifo = dir.path().join("trap.png");
+    if std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        let err = crate::attachments::read_image_file(&fifo).expect_err("FIFO image must be refused");
+        assert!(err.to_string().contains("not a regular file"), "{err}");
+    }
+}

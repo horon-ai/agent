@@ -818,10 +818,7 @@ impl Session {
     /// the session's display title everywhere sessions are listed.
     pub fn mark_saved(&mut self, label: Option<String>) {
         self.saved = true;
-        let label = label.and_then(|label| {
-            let label = label.trim();
-            (!label.is_empty()).then(|| label.to_string())
-        });
+        let label = label.as_deref().and_then(sanitize_session_title);
         if let Some(label) = label {
             self.custom_title = Some(label.clone());
             self.save_label = Some(label);
@@ -840,10 +837,7 @@ impl Session {
     /// This intentionally does not change the immutable session id, memorable
     /// short name, generated title, provider session id, or saved/bookmark label.
     pub fn rename_title(&mut self, title: Option<String>) {
-        self.custom_title = title.and_then(|title| {
-            let title = title.trim();
-            (!title.is_empty()).then(|| title.to_string())
-        });
+        self.custom_title = title.as_deref().and_then(sanitize_session_title);
         self.updated_at = Timestamp::now();
     }
 
@@ -1774,6 +1768,24 @@ impl Session {
     pub fn inherit_cache_root(&mut self, parent: &Session) {
         self.cache_root_id = parent.cache_root_id.clone();
     }
+}
+
+/// Normalize a user-supplied session title or bookmark label: strip terminal
+/// escape sequences (CSI/OSC/C1), collapse control characters and whitespace
+/// runs into single spaces, and return `None` when nothing printable remains.
+pub fn sanitize_session_title(raw: &str) -> Option<String> {
+    let stripped = crate::message::strip_ansi_escape_sequences(raw);
+    let mut out = String::with_capacity(stripped.len());
+    for word in stripped
+        .split(|ch: char| ch.is_whitespace() || ch.is_control())
+        .filter(|part| !part.is_empty())
+    {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 #[cfg(test)]
