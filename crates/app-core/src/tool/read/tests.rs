@@ -53,6 +53,77 @@ async fn read_distinguishes_empty_file_from_offset_past_eof() {
     );
 }
 
+#[tokio::test]
+async fn read_archive_accepts_dot_slash_member_names_from_tar_and_zip() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write as _;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+
+    let tar_path = temp.path().join("bundle.tar.gz");
+    {
+        let file = std::fs::File::create(&tar_path).expect("create tar.gz");
+        let encoder = GzEncoder::new(file, Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        let body = "타르한글내용\n".as_bytes();
+        let mut header = tar::Header::new_gnu();
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "./한글.txt", body)
+            .expect("append tar member");
+        builder.into_inner().expect("finish tar").finish().expect("finish gzip");
+    }
+
+    let zip_path = temp.path().join("bundle.zip");
+    {
+        let file = std::fs::File::create(&zip_path).expect("create zip");
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("./앞점.txt", options).expect("start zip member");
+        writer.write_all("집앞점내용\n".as_bytes()).expect("write zip member");
+        writer.finish().expect("finish zip");
+    }
+
+    let ctx = make_ctx(temp.path().to_path_buf());
+    for target in ["bundle.tar.gz:./한글.txt", "bundle.tar.gz:한글.txt"] {
+        let out = ReadTool::new()
+            .execute(plain(target), ctx.clone())
+            .await
+            .unwrap_or_else(|e| panic!("{target} should read: {e}"))
+            .output;
+        assert!(out.contains("타르한글내용"), "{target}: {out}");
+    }
+    for target in ["bundle.zip:./앞점.txt", "bundle.zip:앞점.txt"] {
+        let out = ReadTool::new()
+            .execute(plain(target), ctx.clone())
+            .await
+            .unwrap_or_else(|e| panic!("{target} should read: {e}"))
+            .output;
+        assert!(out.contains("집앞점내용"), "{target}: {out}");
+    }
+}
+
+#[tokio::test]
+async fn read_suffix_match_refuses_restricted_paths_bypass() {
+    let _lock = crate::storage::lock_test_env();
+    let _home = ConfigHome::with_config("[tools]\nrestricted_paths = [\"secrets/**\"]\n");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let secrets = temp.path().join("secrets");
+    std::fs::create_dir_all(&secrets).expect("create secrets dir");
+    std::fs::write(secrets.join("vault.py"), "SECRET=123\n").expect("seed secret");
+
+    let err = ReadTool::new()
+        .execute(plain("vault.py"), make_ctx(temp.path().to_path_buf()))
+        .await
+        .expect_err("suffix match into restricted_paths must be refused");
+    assert!(
+        err.to_string().contains("restricted_paths"),
+        "expected restricted_paths refusal, got: {err}"
+    );
+}
+
 /// Points the process at a temporary `HORON_HOME` with the given config.
 pub(super) struct ConfigHome {
     _home: tempfile::TempDir,

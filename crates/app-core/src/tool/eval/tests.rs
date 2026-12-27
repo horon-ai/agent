@@ -320,6 +320,24 @@ fn eval_bounds_inline_output_and_keeps_a_session_artifact() {
 }
 
 #[test]
+fn eval_stdout_buffer_accepts_raw_bytes_without_crashing() {
+    isolated(async |home| {
+        home.config("profile = 'full'\neval = true");
+        let registry = Registry::new(Arc::new(OfflineProvider)).await;
+        let session = TestSession::new("eval-stdout-buffer", &home.cwd);
+        let result = session
+            .approved(
+                &registry,
+                json!({"code": "import sys\nsys.stdout.buffer.write(b'raw:\\xff\\xfe:end\\n')\nsys.stdout.buffer.flush()"}),
+            )
+            .await;
+        assert!(result.output.contains("raw:"), "{}", result.output);
+        assert!(result.output.contains(":end"), "{}", result.output);
+        assert_ne!(result.verdict, Some(ToolVerdict::Failed), "{}", result.output);
+    });
+}
+
+#[test]
 fn eval_timeout_stops_the_process_and_its_child() {
     isolated(async |home| {
         home.config("profile = 'full'\neval = true");

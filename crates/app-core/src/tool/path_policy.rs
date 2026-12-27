@@ -137,11 +137,17 @@ fn enforce_with_containment(
     containment_applies: impl FnOnce() -> bool,
 ) -> anyhow::Result<()> {
     let deny = session_path_policy(&ctx.session_id);
-    let check_boundary = is_mutating_file_tool(tool) && ctx.working_dir.is_some() && containment_applies();
-    if deny.is_none() && !check_boundary {
+    let mutating = is_mutating_file_tool(tool);
+    let check_boundary = mutating && ctx.working_dir.is_some() && containment_applies();
+    if !mutating && deny.is_none() {
         return Ok(());
     }
     let paths = resolved_paths(tool, input, ctx);
+    if mutating {
+        for path in &paths {
+            refuse_special_file(path)?;
+        }
+    }
     if let Some(deny) = deny {
         for path in &paths {
             if let Some(reason) = deny(path) {
@@ -161,11 +167,15 @@ pub(crate) fn enforce_path(tool: &str, path: &Path, ctx: &ToolContext) -> anyhow
         return Ok(());
     }
     let deny = session_path_policy(&ctx.session_id);
-    let check_boundary = is_mutating_file_tool(tool) && ctx.working_dir.is_some() && workspace_containment_applies();
-    if deny.is_none() && !check_boundary {
+    let mutating = is_mutating_file_tool(tool);
+    let check_boundary = mutating && ctx.working_dir.is_some() && workspace_containment_applies();
+    if !mutating && deny.is_none() {
         return Ok(());
     }
     let resolved = ctx.resolve_path(path);
+    if mutating {
+        refuse_special_file(&resolved)?;
+    }
     if let Some(deny) = deny
         && let Some(reason) = deny(&resolved)
     {
@@ -177,10 +187,28 @@ pub(crate) fn enforce_path(tool: &str, path: &Path, ctx: &ToolContext) -> anyhow
     Ok(())
 }
 
+/// Refuse named pipes, sockets and device nodes before a file tool opens them.
+///
+/// Opening a FIFO for reading blocks forever if no writer exists, and writing to
+/// a device node is never a source edit. Missing paths and directories pass so
+/// callers keep their own creation and directory diagnostics.
+fn refuse_special_file(path: &Path) -> anyhow::Result<()> {
+    if let Ok(meta) = std::fs::metadata(path)
+        && !meta.is_file()
+        && !meta.is_dir()
+    {
+        anyhow::bail!(
+            "{} is a named pipe, a socket or a device, not a regular file.",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
 fn is_mutating_file_tool(tool: &str) -> bool {
     matches!(
         tool,
-        "write" | "edit" | "apply_patch" | "replace" | "hashline_edit" | "patch"
+        "write" | "edit" | "apply_patch" | "replace" | "hashline_edit" | "patch" | "ast_edit"
     )
 }
 
@@ -396,8 +424,21 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
             if is_local_uri(path) {
                 continue;
             }
-            named.push(path);
+            let effective = if tool == "read" {
+                read_target_path_text(path)
+            } else {
+                path
+            };
+            named.push(effective);
         }
+    }
+    if tool == "ast_grep" {
+        for key in ["path", "paths"] {
+            push_string_or_array(object.get(key), &mut named);
+        }
+    }
+    if tool == "ast_edit" {
+        push_string_or_array(object.get("paths"), &mut named);
     }
     // Only this kind of address names a file.
     if tool == "browser"
@@ -415,25 +456,79 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
     named
 }
 
+fn push_string_or_array<'a>(value: Option<&'a Value>, out: &mut Vec<&'a str>) {
+    match value {
+        Some(Value::String(path)) if !path.trim().is_empty() => out.push(path.as_str()),
+        Some(Value::Array(items)) => {
+            for path in items.iter().filter_map(Value::as_str) {
+                if !path.trim().is_empty() {
+                    out.push(path);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Strip a trailing `:selector` or archive/SQLite `:member`/`:table` suffix
+/// from a `read` argument so `restricted_paths` and path policies match the
+/// underlying file (`.env:1-5` -> `.env`, `secret.db:keys` -> `secret.db`,
+/// `secret.zip:a.txt:1-5` -> `secret.zip`).
+fn read_target_path_text(raw: &str) -> &str {
+    let without_selector = super::read_selector::strip_selector_suffix(raw);
+    for (index, _) in without_selector.rmatch_indices(':') {
+        let prefix = &without_selector[..index];
+        let rest = &without_selector[index + 1..];
+        if prefix.len() <= 1 || rest.is_empty() || rest.contains("://") {
+            continue;
+        }
+        if has_container_extension(prefix) {
+            return prefix;
+        }
+    }
+    without_selector
+}
+
+fn has_container_extension(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".tar.gz", ".tgz", ".tar", ".zip", ".sqlite3", ".sqlite", ".db3", ".db"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
 /// The paths `tool` names, resolved against `working_dir`.
 ///
 /// Shared with the approval gate so a grant is written for exactly the path the
 /// call will touch instead of a second, drifting key table.
 pub(crate) fn named_paths(tool: &str, input: &Value, working_dir: Option<&Path>) -> Vec<PathBuf> {
+    if tool == "read"
+        && let Some(raw) = input.get("file_path").and_then(Value::as_str)
+        && !is_local_uri(raw)
+    {
+        let literal = resolve_against(raw, working_dir);
+        if std::fs::symlink_metadata(&literal).is_ok() {
+            return vec![literal];
+        }
+    }
     let named = named_path_texts(tool, input);
     if named.is_empty() {
         return Vec::new();
     }
     named
         .into_iter()
-        .map(|path| match path {
-            path if Path::new(path).is_absolute() => PathBuf::from(path),
-            path => match working_dir {
-                Some(base) => base.join(path),
-                None => PathBuf::from(path),
-            },
-        })
+        .map(|path| resolve_against(path, working_dir))
         .collect()
+}
+
+fn resolve_against(path: &str, working_dir: Option<&Path>) -> PathBuf {
+    if Path::new(path).is_absolute() {
+        PathBuf::from(path)
+    } else {
+        match working_dir {
+            Some(base) => base.join(path),
+            None => PathBuf::from(path),
+        }
+    }
 }
 
 /// Paths a tool call names in its input, labelled by the input key they
@@ -713,5 +808,65 @@ mod path_policy_tests {
             hosted,
         )
         .expect("explicitly granted additional_dir must allow writes");
+    }
+
+    #[tokio::test]
+    async fn named_path_texts_covers_read_selectors_containers_and_ast_tools() {
+        assert_eq!(
+            named_path_texts("read", &json!({"file_path": ".env:1-5"})),
+            vec![".env"]
+        );
+        assert_eq!(
+            named_path_texts("read", &json!({"file_path": "secrets/sample.db:keys?limit=2"})),
+            vec!["secrets/sample.db"]
+        );
+        assert_eq!(
+            named_path_texts("read", &json!({"file_path": "secrets/bundle.zip:a.txt:1-10"})),
+            vec!["secrets/bundle.zip"]
+        );
+        assert_eq!(
+            named_path_texts("ast_grep", &json!({"pattern": "x", "path": "secrets/auth.py"})),
+            vec!["secrets/auth.py"]
+        );
+        assert_eq!(
+            named_path_texts(
+                "ast_grep",
+                &json!({"pattern": "x", "paths": ["a.py", "secrets/auth.py"]})
+            ),
+            vec!["a.py", "secrets/auth.py"]
+        );
+        assert_eq!(
+            named_path_texts(
+                "ast_edit",
+                &json!({"ops": [{"pattern": "a", "rewrite": "b"}], "paths": ["secrets/auth.py"]})
+            ),
+            vec!["secrets/auth.py"]
+        );
+
+        let (temp, workspace) = workspace();
+        let secrets = workspace.join("secrets");
+        std::fs::create_dir_all(&secrets).expect("create secrets dir");
+        std::fs::write(secrets.join("auth.py"), "SECRET = 1\n").expect("seed secret");
+        std::fs::write(workspace.join("public.py"), "PUBLIC = 1\n").expect("seed public");
+
+        let session = "path-policy-denies-ast-grep";
+        let _guard = register_session_path_policy(session, deny_under(&secrets));
+        let explicit_err = crate::tool::ast_tools::AstGrepTool::new()
+            .execute(
+                json!({"pattern": "SECRET = $V", "path": "secrets/auth.py"}),
+                context(session, &workspace),
+            )
+            .await
+            .expect_err("explicit ast_grep on denied path must fail");
+        assert_blocked(&explicit_err);
+
+        let walked = crate::tool::ast_tools::AstGrepTool::new()
+            .execute(json!({"pattern": "$K = 1", "path": "."}), context(session, &workspace))
+            .await
+            .expect("directory walk must succeed on allowed files");
+        assert!(walked.output.contains("public.py"), "{}", walked.output);
+        assert!(!walked.output.contains("auth.py"), "{}", walked.output);
+
+        let _ = temp;
     }
 }

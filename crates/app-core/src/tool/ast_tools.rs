@@ -153,10 +153,15 @@ impl Tool for AstGrepTool {
 
         let mut files = Vec::new();
         for root in &roots {
+            super::path_policy::enforce_path("read", root, &ctx)?;
             if root.is_file() {
                 files.push(root.clone());
             } else {
-                files.extend(files_under(root));
+                for walked in files_under(root) {
+                    if super::path_policy::enforce_path("read", &walked, &ctx).is_ok() {
+                        files.push(walked);
+                    }
+                }
             }
         }
         let scanned = files.len();

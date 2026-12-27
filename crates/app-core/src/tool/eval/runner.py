@@ -159,10 +159,25 @@ class ToolProxy:
         return call
 
 
+class _CellBuffer(io.RawIOBase):
+    def __init__(self, stream):
+        self._stream = stream
+
+    def writable(self):
+        return True
+
+    def write(self, data):
+        raw = bytes(data)
+        if raw:
+            self._stream.write(raw.decode("utf-8", "replace"))
+        return len(raw)
+
+
 class CellStream(io.TextIOBase):
     def __init__(self, channel, kind):
         self.channel = channel
         self.kind = kind
+        self.buffer = _CellBuffer(self)
 
     @property
     def encoding(self):

@@ -245,6 +245,12 @@ impl Tool for ReadTool {
             .unwrap_or(None);
             if let Some(found) = found {
                 let relative = super::path_suffix::relative_display(&cwd, &found);
+                if let Some(pattern) = crate::approval_grants::restricted_path_match(&found, Some(&cwd)) {
+                    return Err(crate::tool::ToolRejected(format!(
+                        "Path '{authored_path}' resolved to '{relative}', which matches [tools] restricted_paths ({pattern}); pass '{relative}' explicitly so approval can be requested."
+                    ))
+                    .into());
+                }
                 suffix_note = Some(format!(
                     "[Path '{authored_path}' not found; resolved to '{relative}' via suffix match]\n"
                 ));

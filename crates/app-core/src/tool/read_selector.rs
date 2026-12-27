@@ -210,6 +210,26 @@ pub(crate) fn split_path_and_selector(raw: &str, cwd: &Path) -> Result<(String, 
     Ok((raw.to_string(), Selector::None))
 }
 
+/// Returns `raw` with any syntactically valid trailing `:selector` removed.
+///
+/// Used before filesystem resolution by path-policy and restricted-path checks
+/// so `secrets.env:1-5` matches the same rules as `secrets.env`.
+pub(crate) fn strip_selector_suffix(raw: &str) -> &str {
+    if raw.is_empty() || raw.contains("://") {
+        return raw;
+    }
+    for (idx, _) in raw.match_indices(':') {
+        let sel = &raw[idx + 1..];
+        if !looks_like_selector(sel) {
+            continue;
+        }
+        if parse_selector(sel).is_ok() {
+            return &raw[..idx];
+        }
+    }
+    raw
+}
+
 /// Splits a selector off a URI-shaped path whose `//` must not be read as a
 /// separator: `artifact://12:-3` becomes `("artifact://12", Tail { count: 3 })`.
 ///

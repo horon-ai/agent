@@ -468,6 +468,40 @@ pub(crate) fn restricted_match(tool: &str, input: &serde_json::Value, working_di
     restricted_matched(configured, tool, input, working_dir)
 }
 
+/// Whether one resolved filesystem `path` matches `[tools] restricted_paths`.
+///
+/// Used when a tool discovers a real target path after the pre-call approval
+/// check (such as `read` suffix resolution or an LSP multi-file edit) so the
+/// discovered path cannot bypass `[tools] restricted_paths`.
+pub(crate) fn restricted_path_match(path: &Path, working_dir: Option<&Path>) -> Option<String> {
+    let configured = &config().tools.restricted_paths;
+    if configured.is_empty() {
+        return None;
+    }
+    let patterns = match compile_restricted(configured) {
+        Ok(patterns) => patterns,
+        Err(index) => return Some(configured[index].clone()),
+    };
+    let mut candidates = vec![path.to_string_lossy().into_owned()];
+    if let Some(base) = working_dir
+        && let Ok(rel) = path.strip_prefix(base)
+    {
+        candidates.push(rel.to_string_lossy().into_owned());
+    }
+    if let Some(target) = canonical_target(path) {
+        candidates.push(target.to_string_lossy().into_owned());
+        if let Some(base) = working_dir.and_then(canonical_target)
+            && let Ok(rel) = target.strip_prefix(&base)
+        {
+            candidates.push(rel.to_string_lossy().into_owned());
+        }
+    }
+    patterns
+        .iter()
+        .enumerate()
+        .find_map(|(index, pattern)| matches_any(pattern, &candidates).then(|| configured[index].clone()))
+}
+
 fn restricted_matched(
     configured: &[String],
     tool: &str,

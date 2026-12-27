@@ -51,6 +51,13 @@ pub(crate) async fn replace(path: &Path, content: &[u8], before: Option<FileCont
 
 /// The content of `path` as the undo journal records it.
 pub(crate) fn read(path: &Path) -> FileContent {
+    if let Ok(meta) = std::fs::metadata(path)
+        && !meta.is_file()
+    {
+        return FileContent::Unreadable {
+            reason: "not a regular file".to_string(),
+        };
+    }
     match std::fs::read(path) {
         Ok(bytes) => FileContent::Bytes(bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => FileContent::Absent,

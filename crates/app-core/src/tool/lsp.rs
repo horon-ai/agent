@@ -353,7 +353,7 @@ impl Tool for LspTool {
                         "{intro}\nNo changes: the edit reproduces the current content."
                     )));
                 }
-                let body = lsp_edit::commit(&ctx, &plans).await?;
+                let body = lsp_edit::commit(&ctx, Some(&path), &plans).await?;
                 Ok(lsp_edit::attach(
                     ToolOutput::new(format!("{intro}\n{body}")).with_title(file.to_string()),
                     &plans,
@@ -428,7 +428,7 @@ impl Tool for LspTool {
                         action.title
                     )));
                 }
-                let body = lsp_edit::commit(&ctx, &plans).await?;
+                let body = lsp_edit::commit(&ctx, Some(&path), &plans).await?;
                 Ok(lsp_edit::attach(
                     ToolOutput::new(format!("Applied '{}':\n{body}", action.title)).with_title(file.to_string()),
                     &plans,

@@ -222,6 +222,7 @@ fn list_members(path: &Path, kind: ArchiveKind) -> Result<Vec<Member>> {
 }
 
 fn read_member(path: &Path, kind: ArchiveKind, member: &str) -> Result<Vec<u8>> {
+    let target = member.trim_start_matches("./");
     match kind {
         ArchiveKind::Tar | ArchiveKind::TarGz => {
             let file = std::fs::File::open(path)
@@ -235,7 +236,7 @@ fn read_member(path: &Path, kind: ArchiveKind, member: &str) -> Result<Vec<u8>> 
                 let mut entry = entry?;
                 let name = entry.path()?.to_string_lossy().to_string();
                 let normalized = name.trim_start_matches("./");
-                if normalized != member {
+                if normalized != target {
                     continue;
                 }
                 if !entry.header().entry_type().is_file() {
@@ -250,8 +251,20 @@ fn read_member(path: &Path, kind: ArchiveKind, member: &str) -> Result<Vec<u8>> 
                 .map_err(|error| anyhow!("cannot open archive {}: {error}", path.display()))?;
             let mut archive = zip::ZipArchive::new(BufReader::new(file))
                 .map_err(|error| anyhow!("cannot read zip {}: {error}", path.display()))?;
+            let lookup_name = if archive.index_for_name(member).is_some() {
+                std::borrow::Cow::Borrowed(member)
+            } else if target != member && archive.index_for_name(target).is_some() {
+                std::borrow::Cow::Borrowed(target)
+            } else {
+                let dotted = format!("./{target}");
+                if archive.index_for_name(&dotted).is_some() {
+                    std::borrow::Cow::Owned(dotted)
+                } else {
+                    bail!("no member named {member} in {}", path.display());
+                }
+            };
             let entry = archive
-                .by_name(member)
+                .by_name(&lookup_name)
                 .map_err(|_| anyhow!("no member named {member} in {}", path.display()))?;
             if entry.is_dir() {
                 bail!("{member} is a directory in {}", path.display());
