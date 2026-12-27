@@ -200,12 +200,15 @@ fn main() {
 /// Seconds since the epoch, or the date a reproducible build asks for.
 fn build_unix_time() -> Option<u64> {
     if let Ok(given) = std::env::var("SOURCE_DATE_EPOCH") {
-        return given.trim().parse().ok();
+        if let Ok(seconds) = given.trim().parse() {
+            return Some(seconds);
+        }
+        println!("cargo:warning=SOURCE_DATE_EPOCH={given} is not a number of seconds");
     }
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|elapsed| elapsed.as_secs())
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => Some(elapsed.as_secs()),
+        Err(_) => None,
+    }
 }
 
 /// Workspace root, derived from this crate's manifest dir (`crates/build-meta`).

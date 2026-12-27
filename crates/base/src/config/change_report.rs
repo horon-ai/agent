@@ -10,7 +10,7 @@
 //! This module turns "the file changed" into a specific, checkable answer:
 //! which keys changed, from what to what, and whether each one is live now.
 
-use super::ConfigCacheFingerprint;
+use super::{Config, ConfigCacheFingerprint};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
@@ -246,4 +246,21 @@ fn env_value_fingerprint(value: &str) -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     value.hash(&mut hasher);
     format!("len:{} hash:{:016x}", value.len(), hasher.finish())
+}
+
+/// The configuration after a reload.
+///
+/// A file that stopped parsing while it was edited must not turn the settings
+/// `in_force`, access rules among them, into the defaults.
+pub(super) fn reload(in_force: &'static Config, same_file: bool) -> &'static Config {
+    let loaded = Config::load_counted();
+    match Config::file_error().filter(|_| same_file) {
+        Some(error) => {
+            crate::logging::warn(&format!(
+                "config.toml cannot be read, the settings from before stay in force: {error}"
+            ));
+            in_force
+        }
+        None => super::leak_config(loaded),
+    }
 }

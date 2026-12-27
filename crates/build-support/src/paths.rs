@@ -172,8 +172,10 @@ pub fn current_binary_built_at() -> Option<Timestamp> {
 /// without one the file's own date stands for it.
 pub fn current_binary_build_time_string(embedded: Option<&str>) -> Option<String> {
     let embedded = embedded
-        .and_then(|seconds| seconds.parse().ok())
-        .and_then(|seconds| SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds)))
+        .and_then(|seconds| match seconds.parse() {
+            Ok(seconds) => SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds)),
+            Err(_) => None,
+        })
         .map(Timestamp::from);
     let at = embedded.or_else(current_binary_built_at)?.utc();
     let offset = at.offset().whole_seconds();

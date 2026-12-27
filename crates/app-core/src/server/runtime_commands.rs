@@ -108,6 +108,33 @@ fn review_prompt(request: &str) -> String {
     )
 }
 
+/// Runs `command` for a session whose clients can be shown an approval it needs,
+/// also before the first turn has made the session reachable.
+pub(super) async fn execute_reachable(
+    agent: &mut Agent,
+    command: RuntimeCommand,
+    args: &[String],
+    swarm_enabled: bool,
+    members: &std::sync::Arc<tokio::sync::RwLock<std::collections::HashMap<String, super::SwarmMember>>>,
+) -> Result<(Value, String)> {
+    let session_id = agent.session_id().to_string();
+    if super::state::session_event_sink(&session_id).is_none() {
+        super::session_event_fanout_sender(session_id, std::sync::Arc::clone(members));
+    }
+    execute(agent, command, args, swarm_enabled, Value::Null).await
+}
+
+/// No turn waits for this approval, so the answer alone starts nothing.
+fn ask_then_repeat(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<crate::tool::approval_subject::QueuedToolApproval>() {
+        Some(queued) => anyhow::anyhow!(
+            "Approval mode asks before a helper session starts. Allow request {}, then send the command again. Nothing was started.",
+            queued.request_id
+        ),
+        None => error,
+    }
+}
+
 pub(super) async fn execute(
     agent: &mut Agent,
     command: RuntimeCommand,
@@ -160,7 +187,8 @@ pub(super) async fn execute(
                         execution_mode: crate::tool::ToolExecutionMode::Direct,
                     },
                 )
-                .await?;
+                .await
+                .map_err(ask_then_repeat)?;
             let metadata = output
                 .metadata
                 .ok_or_else(|| anyhow::anyhow!("Spawn returned no structured session metadata"))?;
