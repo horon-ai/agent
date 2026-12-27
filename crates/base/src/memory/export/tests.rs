@@ -553,3 +553,28 @@ fn a_failed_step_stays_retryable_and_never_reports_deleted() {
 // ---------------------------------------------------------------------------
 // The volume layout
 // ---------------------------------------------------------------------------
+
+#[test]
+fn volume_export_refuses_fifo_without_overwriting_and_sync_handles_relative_filename() {
+    let source = TempVolume::new("export-fifo");
+    let layout = source.layout();
+    seed(&layout, "mem_fifo", "FIFO 테스트", "내용", 1_700_000_000);
+
+    // Relative bare filename parent sync must flush "." instead of failing on "".
+    horon_agent_platform::fs::sync_parent_directory(Path::new("bare-relative-backup.tar"))
+        .expect("sync_parent_directory must accept bare relative filenames");
+
+    let fifo = source.path.join("out.fifo");
+    if std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success() && fifo.exists())
+    {
+        let err = archive::export(&layout, &fifo).expect_err("FIFO export target must be refused");
+        assert!(err.to_string().contains("not a regular file"), "{err}");
+        assert!(
+            !std::fs::symlink_metadata(&fifo).expect("FIFO still present").is_file(),
+            "FIFO must not be replaced by a regular file"
+        );
+    }
+}

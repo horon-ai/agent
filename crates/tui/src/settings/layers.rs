@@ -287,7 +287,7 @@ impl FileLayer {
     /// Re-read the file. A parse or read failure keeps the previous table and
     /// records one warning; a missing file empties the layer.
     fn refresh(&mut self, warnings: &mut Vec<String>) {
-        match std::fs::read_to_string(&self.path) {
+        match crate::app::state_file::read_regular_file(&self.path) {
             Ok(text) => match toml::from_str::<Table>(&text) {
                 Ok(table) => self.table = table,
                 Err(error) => warnings.push(format!(
@@ -393,7 +393,7 @@ pub fn save_global(sources: &Sources, id: &str, value: &SettingValue) -> Result<
         ));
     }
     let path = &sources.global;
-    let mut document = match std::fs::read_to_string(path) {
+    let mut document = match crate::app::state_file::read_regular_file(path) {
         Ok(text) => text
             .parse::<Document>()
             .map_err(|error| format!("cannot parse {}: {error}; refusing to overwrite it", path.display()))?,
@@ -579,6 +579,18 @@ fn flatten<'a>(table: &'a Table, prefix: &str, out: &mut Vec<(String, &'a Value)
     }
 }
 
+fn is_project_restricted(id: &str) -> bool {
+    matches!(
+        id,
+        "voice.live_enabled"
+            | "voice.live_adapter"
+            | "voice.live_endpoint"
+            | "voice.live_api_key_env"
+            | "voice.live_model"
+            | "voice.live_command"
+    )
+}
+
 fn apply_leaf(
     entries: &mut BTreeMap<&'static str, ResolvedValue>,
     path: &str,
@@ -590,6 +602,20 @@ fn apply_leaf(
         warnings.push(format!("unknown setting `{path}` in {provenance}; ignored"));
         return;
     };
+    if matches!(
+        provenance,
+        Provenance::File {
+            layer: FileLayerKind::Project,
+            ..
+        }
+    ) && is_project_restricted(setting.id)
+    {
+        warnings.push(format!(
+            "`{}` cannot be set in {provenance}; configure it in the global file or environment instead",
+            setting.id
+        ));
+        return;
+    }
     match convert(setting, value) {
         Ok(value) => {
             entries.insert(

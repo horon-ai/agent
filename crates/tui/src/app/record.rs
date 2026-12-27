@@ -305,10 +305,10 @@ impl App {
             state.player.total(),
         );
         self.transcript = state.live;
-        let state_word = if reason == "stopped" {
-            i18n::detail(self.language, DetailKey::ReplayWordStopped)
-        } else {
-            reason
+        let state_word = match reason {
+            "stopped" => i18n::detail(self.language, DetailKey::ReplayWordStopped),
+            "ended by live activity" => i18n::session(self.language, i18n::SessionKey::ReplayEndedByLiveActivity),
+            other => other,
         };
         self.transcript.push_notice(
             i18n::detail(self.language, DetailKey::ReplayStateLine)
@@ -341,6 +341,10 @@ impl App {
             KeyCode::End => self.seek_replay_to(u64::MAX),
             KeyCode::Char('+') | KeyCode::Char('=') => self.change_replay_speed(true),
             KeyCode::Char('-') | KeyCode::Char('_') => self.change_replay_speed(false),
+            KeyCode::PageUp => self.scroll.up(self.page_rows()),
+            KeyCode::PageDown => self.scroll.down(self.page_rows()),
+            KeyCode::Up => self.scroll.up(1),
+            KeyCode::Down => self.scroll.down(1),
             _ => {}
         }
         true
@@ -582,5 +586,70 @@ pub(crate) fn recorded_outcome(state: &ToolState) -> Option<Outcome> {
         ToolState::Done => Some(Outcome::Done),
         ToolState::Failed(message) if !message.contains(crate::tool_line::GATE_REFUSAL) => Some(Outcome::Failed),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_sample_recording(path: &Path) {
+        let content = concat!(
+            "{\"format\":\"horon-tui-recording\",\"version\":1}\n",
+            "{\"at\":0,\"kind\":\"user\",\"text\":\"안녕\"}\n",
+            "{\"at\":100,\"kind\":\"assistant\",\"text\":\"반갑습니다\"}\n"
+        );
+        std::fs::write(path, content).expect("write recording");
+    }
+
+    #[test]
+    fn replay_end_notice_guides_esc_or_q_and_supports_scroll_and_exit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rec_path = dir.path().join("sample.jsonl");
+        write_sample_recording(&rec_path);
+
+        for (lang, expected_hint) in [
+            (horon_agent_tool_types::Language::En, "press esc or q"),
+            (horon_agent_tool_types::Language::Ko, "esc 또는 q로"),
+        ] {
+            let (_tx, rx) = std::sync::mpsc::channel();
+            let mut app = App::new("test".to_string(), rx);
+            app.language = lang;
+            app.transcript.push_user("live-before".to_string());
+            app.run_replay(&rec_path.display().to_string());
+            assert!(app.replaying());
+
+            assert!(app.advance_replay(500));
+            let notices: Vec<&str> = app
+                .transcript
+                .items()
+                .iter()
+                .filter_map(|item| match item {
+                    crate::transcript::Item::Notice(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                notices.iter().any(|line| line.contains(expected_hint)),
+                "lang={lang:?} expected {expected_hint:?} in {notices:?}"
+            );
+            assert!(
+                !notices.iter().any(|line| line.contains("/replay stop")),
+                "lang={lang:?} must not advertise unreachable /replay stop: {notices:?}"
+            );
+
+            assert!(app.replay_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE)));
+            assert!(app.scroll.offset() > 0, "PageUp must scroll during replay");
+
+            assert!(app.replay_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+            assert!(!app.replaying());
+            assert!(
+                app.transcript
+                    .items()
+                    .iter()
+                    .any(|item| matches!(item, crate::transcript::Item::User(text) if text == "live-before")),
+                "Esc must restore live transcript"
+            );
+        }
     }
 }

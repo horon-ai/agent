@@ -1932,7 +1932,7 @@ impl Agent {
                                     // the context size from BEFORE the round; the
                                     // round's own running total is what decides
                                     // once a group has already spent the window.
-                                    let mut output = round_budget.admit(&tc.name, output);
+                                    let mut output = round_budget.admit_for(&self.session.id, &tc.name, output);
                                     if let Some(reminder) = rule_passive.get(&index) {
                                         output.output.push_str(reminder);
                                     }

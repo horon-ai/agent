@@ -735,7 +735,7 @@ impl App {
     ///
     /// A held view spends the pane's bottom row on the follow indicator, so a
     /// page is never taller than the rows it can actually move.
-    fn page_rows(&self) -> usize {
+    pub(super) fn page_rows(&self) -> usize {
         usize::from(self.viewport_height.unwrap_or(24).saturating_sub(1).max(1))
     }
 

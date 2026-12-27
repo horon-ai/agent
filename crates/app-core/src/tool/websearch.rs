@@ -103,7 +103,7 @@ impl Tool for WebSearchTool {
         if query.is_empty() {
             anyhow::bail!("query must not be empty");
         }
-        let num_results = params.num_results.unwrap_or(8).min(20);
+        let num_results = params.num_results.unwrap_or(8).clamp(1, 20);
 
         let config = crate::config::config();
         let engines = local_engine_order(
@@ -511,6 +511,7 @@ fn custom_http_client() -> Result<&'static reqwest::Client> {
 }
 
 async fn search_custom(config: &CustomWebSearchConfig, query: &str, count: usize) -> Result<Vec<SearchResult>> {
+    let count = count.clamp(1, 20);
     let client = custom_http_client()?;
     let request = custom_request(client, config, query, count, |name| {
         match std::env::var(name) {

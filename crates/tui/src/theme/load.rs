@@ -161,37 +161,45 @@ impl ThemeLoader {
     /// Load the requested theme, keeping the previous one on any failure.
     fn resolve(&mut self, request: Request) -> Vec<String> {
         let mut warnings = Vec::new();
-        let file = self
-            .themes_dir
-            .as_ref()
-            .map(|dir| dir.join(format!("{}.json", request.name)));
+        let valid_name = is_safe_theme_name(&request.name);
+        let file = valid_name
+            .then(|| {
+                self.themes_dir
+                    .as_ref()
+                    .map(|dir| dir.join(format!("{}.json", request.name)))
+            })
+            .flatten();
         let mut selected = None;
         let mut stamp = None;
 
-        let loaded = match schema::builtin_source(&request.name) {
-            Some(text) => {
-                if let Some(path) = file.as_ref().filter(|path| path.exists()) {
-                    warnings.push(format!(
-                        "user theme {} is ignored: a built-in theme has that name",
-                        path.display()
-                    ));
-                }
-                schema::parse(text, &format!("built-in theme `{}`", request.name))
-            }
-            None => match file {
-                None => Err(format!(
-                    "no themes directory and `{}` is not a built-in theme",
-                    request.name
-                )),
-                Some(path) => {
-                    selected = Some(path.clone());
-                    stamp = Stamp::of(&path);
-                    match std::fs::read_to_string(&path) {
-                        Ok(text) => schema::parse(&text, &path.display().to_string()),
-                        Err(error) => Err(format!("{}: {error}", path.display())),
+        let loaded = if !valid_name {
+            Err("theme name must be a single name without path separators".to_string())
+        } else {
+            match schema::builtin_source(&request.name) {
+                Some(text) => {
+                    if let Some(path) = file.as_ref().filter(|path| path.exists()) {
+                        warnings.push(format!(
+                            "user theme {} is ignored: a built-in theme has that name",
+                            path.display()
+                        ));
                     }
+                    schema::parse(text, &format!("built-in theme `{}`", request.name))
                 }
-            },
+                None => match file {
+                    None => Err(format!(
+                        "no themes directory and `{}` is not a built-in theme",
+                        request.name
+                    )),
+                    Some(path) => {
+                        selected = Some(path.clone());
+                        stamp = Stamp::of(&path);
+                        match crate::app::state_file::read_regular_file(&path) {
+                            Ok(text) => schema::parse(&text, &path.display().to_string()),
+                            Err(error) => Err(format!("{}: {error}", path.display())),
+                        }
+                    }
+                },
+            }
         };
 
         // Record the request even when it failed, so the next tick retries only
@@ -216,8 +224,66 @@ impl ThemeLoader {
     }
 }
 
+/// Restrict user theme names to a single filename component under `$HORON_HOME/themes`.
+fn is_safe_theme_name(name: &str) -> bool {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains(':') || name.contains('\0') {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_))) && components.next().is_none()
+}
+
 impl Default for ThemeLoader {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_loader_refuses_path_traversal_and_separators() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let themes_dir = dir.path().join("themes");
+        std::fs::create_dir_all(&themes_dir).expect("create themes dir");
+
+        let dark_json = schema::builtin_source("dark").expect("built-in dark theme");
+        let escaped_json = dark_json.replace("\"dark\"", "\"escaped\"");
+        std::fs::write(dir.path().join("escape.json"), &escaped_json).expect("write escaped theme");
+        let custom_json = dark_json.replace("\"dark\"", "\"custom\"");
+        std::fs::write(themes_dir.join("custom.json"), &custom_json).expect("write custom theme");
+
+        let abs_escape = dir.path().join("escape").display().to_string();
+        let mut loader = ThemeLoader::in_dir(themes_dir.clone());
+        for bad in [
+            "../escape",
+            abs_escape.as_str(),
+            "sub/escape",
+            "sub\\escape",
+            "C:escape",
+            "..",
+            ".",
+            "",
+        ] {
+            let warnings = loader.apply_choice(bad, None);
+            assert_eq!(loader.name(), "dark", "rejected name {bad:?} must keep dark");
+            assert!(
+                loader.source_path().is_none(),
+                "rejected name {bad:?} must not select a file"
+            );
+            assert!(
+                warnings
+                    .iter()
+                    .any(|warning| warning.contains("single name without path separators")),
+                "expected refusal warning for {bad:?}, got: {warnings:?}"
+            );
+        }
+
+        let warnings = loader.apply_choice("custom", None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(loader.name(), "custom");
+        assert_eq!(loader.source_path(), Some(themes_dir.join("custom.json").as_path()));
     }
 }

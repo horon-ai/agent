@@ -188,7 +188,7 @@ impl Tool for AstGrepTool {
                     None => continue,
                 },
             };
-            let Ok(source) = tokio::fs::read_to_string(&file).await else {
+            let Ok(source) = super::file_write::read_regular_text(&file).await else {
                 continue;
             };
             let matcher = match compiled.entry(lang) {
@@ -368,9 +368,9 @@ impl Tool for AstEditTool {
                 Some(lang) => lang,
                 None => resolve_lang(None, &path)?,
             };
-            let original = tokio::fs::read_to_string(&path)
+            let original = super::file_write::read_regular_text(&path)
                 .await
-                .map_err(|error| anyhow::anyhow!("cannot read {authored} as UTF-8 text: {error}"))?;
+                .map_err(|error| super::file_write::unreadable_text(authored, &error))?;
             let patterns = match compiled_ops.entry(lang) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
@@ -384,7 +384,8 @@ impl Tool for AstEditTool {
             let mut rewritten = original.clone();
             let mut replacements = 0usize;
             for (pattern, op) in patterns.iter().zip(&params.ops) {
-                let (next, count) = pattern.rewrite(&rewritten, &op.rewrite)?;
+                let rewrite = super::file_write::in_line_endings_of(&original, &op.rewrite);
+                let (next, count) = pattern.rewrite(&rewritten, &rewrite)?;
                 rewritten = next;
                 replacements += count;
             }

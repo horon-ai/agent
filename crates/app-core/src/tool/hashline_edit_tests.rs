@@ -211,3 +211,41 @@ async fn hashline_edit_rejects_unknown_fields_and_missing_new_text() {
         .expect("explicit empty new_text succeeds");
     assert_eq!(std::fs::read_to_string(&file).expect("deleted"), "gamma\n");
 }
+
+/// Text put into a file that ends its lines with CRLF gets them too, also past
+/// a last line that has no line end.
+#[tokio::test]
+async fn hashline_edit_keeps_crlf_line_ends() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let kind = |line: usize, content: &str, kind: HashlineOpKind, text: &str| HashlineOp {
+        kind,
+        ..op(&anchor(content, line), None, text)
+    };
+    let closed = "a\r\nb\r\nc\r\n";
+    let open = "a\r\nb";
+    for (name, content, ops, expected) in [
+        (
+            "closed.txt",
+            closed,
+            vec![
+                kind(1, closed, HashlineOpKind::InsertBefore, "0\n1"),
+                kind(2, closed, HashlineOpKind::Replace, "B\nB2"),
+                kind(3, closed, HashlineOpKind::InsertAfter, "d\ne"),
+            ],
+            "0\r\n1\r\na\r\nB\r\nB2\r\nc\r\nd\r\ne\r\n",
+        ),
+        (
+            "open.txt",
+            open,
+            vec![kind(2, open, HashlineOpKind::InsertAfter, "c\nd")],
+            "a\r\nb\r\nc\r\nd",
+        ),
+    ] {
+        let file = seed(dir.path(), name, content);
+        EditTool::new()
+            .execute(edit_input(name, ops), context(dir.path(), "hashline-crlf", name))
+            .await
+            .expect("anchored edit");
+        assert_eq!(std::fs::read_to_string(&file).expect("read after edit"), expected);
+    }
+}

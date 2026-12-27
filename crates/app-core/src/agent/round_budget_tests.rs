@@ -76,3 +76,32 @@ fn the_counter_survives_a_group_boundary() {
         second.output
     );
 }
+
+/// `read` answers a repeated read with "unchanged, still in your context", so a
+/// read the round withheld must not be remembered as shown.
+#[test]
+fn a_withheld_read_is_forgotten() {
+    use crate::tool::read_state::{self, ReadRecord};
+    let session = "round-budget-withheld-read";
+    let path = std::path::PathBuf::from("/round-budget/big.txt");
+    let remember = || {
+        let record = ReadRecord {
+            hash: [0; 32],
+            edit_evidence: false,
+            ranges: vec![(0, 10)],
+            hashline: false,
+            total_lines: 10,
+            tool_call_id: "call".into(),
+            snapshot_id: None,
+        };
+        read_state::record(session, path.clone(), record);
+    };
+    let mut budget = budget_with_seed(200);
+
+    remember();
+    budget.admit_for(session, "read", output(chars_in(10)));
+    assert!(read_state::lookup(session, &path).is_some(), "it arrived whole");
+
+    budget.admit_for(session, "read", output(chars_in(300)));
+    assert!(read_state::lookup(session, &path).is_none(), "it was withheld");
+}

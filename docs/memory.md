@@ -74,6 +74,8 @@ ACP and RPC protocol sessions default memory to `off` unless `[memory] protocol_
 
 Mnemopi links promoted memories and extracted facts to their source. Editing the source updates its promoted copy and removes facts extracted from the old text. Forgetting the source removes those linked entries from recall. For older entries, Horon restores links only when the source can be identified unambiguously. Local reads both current session event logs and legacy snapshots. `/memory sync`, `/memory enqueue` and `/memory rebuild` all schedule summarization at the next Local session start.
 
+For Mnemopi and Hindsight the three commands save only the messages that were not saved yet, so running them again stores nothing twice. Messages from before the backend was selected are left out.
+
 Local skips messages written while memory was off. If a session changed projects, only the part belonging to its final project contributes to that project’s summary. When an older session lacks position metadata and shows a project change, Local skips it.
 
 On first use, the default Mnemopi local embedder downloads the `minishlab/potion-base-2M` model and tokenizer (8.24 MB combined), verifies their SHA-256 hashes and caches them under `$HORON_HOME/models/potion-base-2M/`. Search uses words while the model is unavailable. Once it is ready, semantic queries also index earlier memories. Set `no_embeddings = true` to turn off vector search.

@@ -85,6 +85,16 @@ impl CodemodeInput {
     }
 }
 
+tokio::task_local! {
+    static SCRIPT_CALL: ();
+}
+
+/// Whether a script made this call. Its output goes to the script, which may
+/// drop it without the model ever seeing it.
+pub(super) fn owns_subcall() -> bool {
+    SCRIPT_CALL.try_with(|()| ()).is_ok()
+}
+
 struct RegistryHost {
     registry: Registry,
     ctx: ToolContext,
@@ -106,7 +116,7 @@ impl Host for RegistryHost {
                 Value::Object(map) => Value::Object(map),
                 other => return Err(format!("arguments must be an object, got {other}")),
             };
-            match registry.execute(&name, args, sub_ctx).await {
+            match SCRIPT_CALL.scope((), registry.execute(&name, args, sub_ctx)).await {
                 // "Failures throw an Error": a call the tool itself judged
                 // failed, or a command that exited non-zero, is a failure the
                 // script must see, not a string that reads like success.
@@ -158,7 +168,7 @@ fn store_path(session_id: &str) -> Option<PathBuf> {
 
 fn load_store(session_id: &str) -> Map<String, Value> {
     store_path(session_id)
-        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|path| crate::restricted_paths::read_regular_file(&path).ok())
         .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
         .unwrap_or_default()
 }

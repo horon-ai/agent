@@ -190,6 +190,7 @@ fn apply_edits(
             Some((old, new)) => (old.as_str(), new.as_str()),
             None => (edit.old_string.as_str(), edit.new_string.as_str()),
         };
+        let new_string = &*super::file_write::in_line_endings_of(&content, new_string);
         let offsets = match scan {
             Ok(offsets) if offsets.is_empty() => match closest_match(&content, old_string) {
                 Some(found) if fuzzy && found.unique => {
@@ -356,12 +357,12 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         super::client_fs::TextRead::NotFound => {
             return Err(anyhow::anyhow!("File not found: {}", params.file_path));
         }
-        super::client_fs::TextRead::Local => match tokio::fs::read_to_string(&path).await {
+        super::client_fs::TextRead::Local => match super::file_write::read_regular_text(&path).await {
             Ok(text) => (text, true),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return Err(anyhow::anyhow!("File not found: {}", params.file_path));
             }
-            Err(err) => return Err(err.into()),
+            Err(err) => return Err(super::file_write::unreadable_text(&params.file_path, &err)),
         },
     };
     if let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
@@ -834,5 +835,13 @@ mod tests {
         assert!(error.contains("No changes written to f.rs"), "{error}");
         assert!(error.contains("1 of 3 edits failed"), "{error}");
         assert!(error.contains("Edit 2: old_string not found"), "{error}");
+    }
+
+    #[test]
+    fn an_edit_keeps_the_line_endings_the_file_uses() {
+        let apply = |text: &str| apply_edits(text, &[op("b", "B\nB2")], "f.rs", false, None).unwrap().0;
+        assert_eq!(apply("a\r\nb\r\nc\r\n"), "a\r\nB\r\nB2\r\nc\r\n");
+        assert_eq!(apply("a\nb\n"), "a\nB\nB2\n");
+        assert_eq!(apply("a\r\nb\n"), "a\r\nB\nB2\n", "a mixed file is edited as written");
     }
 }

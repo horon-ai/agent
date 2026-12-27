@@ -152,7 +152,10 @@ impl ReadOnlyDb {
             .conn
             .prepare(&format!("SELECT * FROM {} LIMIT ?1 OFFSET ?2", quote_ident(table)))?;
         let column_count = statement.column_count();
-        let mut rows = statement.query(rusqlite::params![limit as i64, offset as i64])?;
+        let mut rows = statement.query(rusqlite::params![
+            limit.min(i64::MAX as usize) as i64,
+            offset.min(i64::MAX as usize) as i64,
+        ])?;
         let mut out: Vec<Vec<Cell>> = Vec::new();
         while let Some(row) = rows.next()? {
             let mut cells = Vec::with_capacity(column_count);

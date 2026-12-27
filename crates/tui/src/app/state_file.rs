@@ -16,6 +16,16 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+/// Read a UTF-8 file only when it resolves to a regular file so a named pipe
+/// (FIFO), socket, or device node never blocks the TUI event loop.
+pub(crate) fn read_regular_file(path: &Path) -> io::Result<String> {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    fs::read_to_string(path)
+}
+
 /// Write `bytes` beside `path` and rename them over it.
 ///
 /// The temporary file is created owner-only and flushed before the rename, so a
@@ -107,4 +117,104 @@ pub(crate) fn lock_path(path: &Path, fallback: &str) -> PathBuf {
         .map_or_else(|| std::ffi::OsString::from(fallback), |name| name.to_os_string());
     name.push(".lock");
     path.with_file_name(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_file_readers_refuse_fifos_without_blocking() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fifo = dir.path().join("hang.fifo");
+        if !std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success() && fifo.exists())
+        {
+            return;
+        }
+
+        let err = read_regular_file(&fifo).expect_err("FIFO must be refused");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+        let replay_err = crate::recording::Recording::load(&fifo).expect_err("recording FIFO must fail");
+        assert!(replay_err.to_string().contains("not a regular file"), "{replay_err}");
+
+        let cmd_dir = dir.path().join("commands");
+        fs::create_dir_all(&cmd_dir).expect("commands dir");
+        let cmd_fifo = cmd_dir.join("hang.md");
+        if std::process::Command::new("mkfifo")
+            .arg(&cmd_fifo)
+            .status()
+            .is_ok_and(|status| status.success() && cmd_fifo.exists())
+        {
+            let mut registry = crate::commands::Registry::new(cmd_dir);
+            registry.load();
+            let cmd_warnings = registry.take_warnings();
+            assert!(
+                cmd_warnings.iter().any(|w| w.contains("not a regular file")),
+                "{cmd_warnings:?}"
+            );
+        }
+
+        let watcher = crate::keys::load::Loader::at(fifo.clone());
+        assert!(
+            watcher.warnings().iter().any(|w| w.contains("not a regular file")),
+            "{:?}",
+            watcher.warnings()
+        );
+
+        let sources = crate::settings::layers::Sources {
+            global: fifo.clone(),
+            project: None,
+            configs: Vec::new(),
+        };
+        let mut layers = crate::settings::layers::LayerSet::new(&sources);
+        let mut warnings = Vec::new();
+        layers.refresh(&mut warnings);
+        assert!(
+            warnings.iter().any(|w| w.contains("not a regular file")),
+            "{warnings:?}"
+        );
+
+        let repo = dir.path().join("repo");
+        fs::create_dir_all(repo.join(".git")).expect("git dir");
+        if std::process::Command::new("mkfifo")
+            .arg(repo.join(".git/HEAD"))
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            assert_eq!(crate::statusline::git_branch(repo.to_str()), None);
+        }
+
+        let themes_dir = dir.path().join("themes");
+        fs::create_dir_all(&themes_dir).expect("themes dir");
+        if std::process::Command::new("mkfifo")
+            .arg(themes_dir.join("custom.json"))
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            let mut manager = crate::theme::load::ThemeLoader::in_dir(themes_dir);
+            let theme_warnings = manager.apply_choice("custom", None);
+            assert!(
+                theme_warnings.iter().any(|w| w.contains("not a regular file")),
+                "{theme_warnings:?}"
+            );
+        }
+
+        let mut notes = crate::notes::NoteStore::at(fifo.clone());
+        let note_warnings = notes.ensure_loaded();
+        assert!(
+            note_warnings.iter().any(|w| w.contains("not a regular file")),
+            "{note_warnings:?}"
+        );
+
+        let mut pins = crate::session_pins::PinStore::at(fifo, "scope");
+        let pin_warnings = pins.ensure_loaded();
+        assert!(
+            pin_warnings.iter().any(|w| w.contains("not a regular file")),
+            "{pin_warnings:?}"
+        );
+    }
 }

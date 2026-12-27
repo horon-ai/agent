@@ -29,6 +29,10 @@ pub(super) fn read_source(source: &str) -> Result<String> {
     if source == "-" {
         std::io::stdin().lock().take(limit).read_to_end(&mut bytes)?;
     } else {
+        let meta = std::fs::metadata(source).with_context(|| format!("cannot open {source}"))?;
+        if !meta.is_file() {
+            bail!("{source} is not a regular file");
+        }
         std::fs::File::open(source)
             .with_context(|| format!("cannot open {source}"))?
             .take(limit)
@@ -95,6 +99,15 @@ mod tests {
         assert!(read_source(big.to_str().unwrap()).is_err());
         assert!(read_source(empty.to_str().unwrap()).is_err());
         assert!(read_source(dir.path().join("none").to_str().unwrap()).is_err());
+        let fifo = dir.path().join("hang.fifo");
+        if std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success() && fifo.exists())
+        {
+            let err = read_source(fifo.to_str().unwrap()).expect_err("FIFO must be refused");
+            assert!(err.to_string().contains("not a regular file"), "{err}");
+        }
         assert_eq!(read_source(good.to_str().unwrap()).unwrap(), "hello");
         assert_eq!(std::fs::read(&binary).unwrap(), b"a\0b");
         assert_eq!(std::fs::read_to_string(&good).unwrap(), "hello");

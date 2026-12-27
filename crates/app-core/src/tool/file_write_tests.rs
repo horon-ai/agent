@@ -83,3 +83,43 @@ fn a_write_that_runs_out_of_space_leaves_the_old_file() {
         "a new file is not left half written"
     );
 }
+
+#[tokio::test]
+async fn a_file_in_another_encoding_is_named_with_the_way_on() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let path = root.path().join("latin.txt");
+    std::fs::write(&path, b"caf\xe9\n").expect("seed");
+    let error = tokio::fs::read_to_string(&path).await.expect_err("not UTF-8");
+    let told = unreadable_text("latin.txt", &error).to_string();
+    assert!(
+        told.starts_with("latin.txt is not UTF-8 text") && told.contains("iconv"),
+        "{told}"
+    );
+}
+
+#[tokio::test]
+async fn non_regular_files_fail_immediately_without_blocking() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let fifo = root.path().join("pipe.rs");
+    let created = Command::new("mkfifo").arg(&fifo).status();
+    if !created.is_ok_and(|status| status.success() && fifo.exists()) {
+        return;
+    }
+
+    let read_err = read_regular_text(&fifo).await.expect_err("FIFO read must fail");
+    assert!(
+        read_err.to_string().contains("not a regular file"),
+        "unexpected read error: {read_err}"
+    );
+    let bytes_err = read_regular_bytes(&fifo).await.expect_err("FIFO byte read must fail");
+    assert!(
+        bytes_err.to_string().contains("not a regular file"),
+        "unexpected byte read error: {bytes_err}"
+    );
+    let write_err = replace(&fifo, b"hi", None).await.expect_err("FIFO write must fail");
+    assert!(
+        write_err.to_string().contains("not a regular file"),
+        "unexpected write error: {write_err}"
+    );
+    assert_eq!(super::super::generated_guard::refusal(&fifo, "pipe.rs"), None);
+}

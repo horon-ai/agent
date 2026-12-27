@@ -6,6 +6,7 @@ use super::*;
 fn tool_call_keeps_explicit_non_object_streamed_input_for_validation() {
     for (raw, kind) in [
         ("null", "null"),
+        ("{\"command\":\"echo a", "not complete JSON"),
         ("20", "number"),
         ("false", "boolean"),
         ("[]", "array"),

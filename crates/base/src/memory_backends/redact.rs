@@ -91,6 +91,18 @@ pub fn strip_memory_protocol_tags(text: &str) -> String {
     }
 }
 
+/// `text` of a stored memory with the tags that frame a memory block written as
+/// plain text, so an entry cannot end the block it is quoted in.
+pub fn quote_memory_protocol_tags(text: &str) -> std::borrow::Cow<'_, str> {
+    static TAG_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        compile_regex(r"(?i)<(/?(?:system-reminder|memories|mental_models|memory[-_]recall[-_]changes)\b)")
+    });
+    match TAG_RE.as_ref() {
+        Some(re) => re.replace_all(text, "&lt;$1"),
+        None => text.into(),
+    }
+}
+
 /// Strip fenced code blocks when building compact conversational context snippets.
 pub fn strip_fenced_code_blocks(text: &str) -> String {
     static FENCE_RE: LazyLock<Option<Regex>> = LazyLock::new(|| compile_regex(r"(?s)```[^\n]*\n.*?```"));

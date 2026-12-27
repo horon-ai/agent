@@ -48,8 +48,8 @@ pub use jobs::BackgroundJobRow;
 pub use messages::{Command, Incoming, WithdrawPurpose};
 pub use package_commands::PackageOutcome;
 pub use runtime::{
-    SessionFileStatus, SessionInfoReport, SessionListingInfo, SessionMessageCounts, SessionMessagesInfo,
-    SessionUsageInfo,
+    McpProbeReport, McpReport, McpServerRow, SessionFileStatus, SessionInfoReport, SessionListingInfo,
+    SessionMessageCounts, SessionMessagesInfo, SessionUsageInfo,
 };
 pub use swarm::SwarmRow;
 

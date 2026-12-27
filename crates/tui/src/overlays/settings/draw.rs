@@ -442,14 +442,18 @@ fn pick_window(choices: &[String], selected: usize, budget: usize) -> (usize, us
     (start, end)
 }
 
-fn display_value<'a>(row: &'a Row, _lang: Language, detected: Language) -> Cow<'a, str> {
+fn display_value<'a>(row: &'a Row, lang: Language, detected: Language) -> Cow<'a, str> {
     if row.id == "language" {
         return Cow::Owned(i18n::format_language_value(&row.text(), detected));
     }
     if row.id == "timezone" {
         return Cow::Owned(crate::timezone::format_setting_value(&row.text()));
     }
-    row.value_cow()
+    let raw = row.value_cow();
+    if let Some(localized) = i18n::session_format::format_daemon_placeholder(lang, raw.as_ref()) {
+        return Cow::Borrowed(localized);
+    }
+    raw
 }
 
 fn display_source(row: &Row, lang: Language) -> Cow<'static, str> {
@@ -547,7 +551,7 @@ fn draw_details(
         }
         let input = match tune.map(|setting| setting.kind) {
             Some(horon_agent_sdk::MemorySettingKind::Integer { min, max, .. }) => format!("{min}–{max}"),
-            _ => row.spec.kind.label(),
+            _ => i18n::session_format::format_setting_kind(lang, row.spec.kind),
         };
         add(i18n::ui(lang, UiKey::SettingsDetailInput), &input, normal);
         if !row.spec.env.is_empty() {
@@ -668,5 +672,58 @@ mod tests {
         let rows = rows(&render(&overlay(), SymbolPreset::Ascii, ColorDepth::TrueColor));
         assert!(rows.iter().any(|row| row.contains("+- Settings -")), "{rows:?}");
         assert!(rows.iter().any(|row| row.contains("|| ")), "{rows:?}");
+    }
+
+    #[test]
+    fn theme_choices_skips_directories_and_korean_edit_errors_localize() {
+        let dir = tempfile::TempDir::new().expect("temp themes dir");
+        std::fs::create_dir(dir.path().join("fake_dir.json")).expect("bogus directory");
+        std::fs::write(dir.path().join("custom_ko.json"), "{}").expect("regular theme file");
+
+        let mut overlay = SettingsOverlay::new(dir.path().to_path_buf());
+        overlay.set_language(Language::Ko, Language::Ko);
+
+        // Search `theme` and open the theme pick list; bogus directory must be absent.
+        for ch in "/theme".chars() {
+            overlay.on_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        overlay.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        overlay.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let Mode::Pick { choices, .. } = &overlay.mode else {
+            panic!("expected theme pick list");
+        };
+        assert!(choices.iter().any(|name| name == "custom_ko"), "{choices:?}");
+        assert!(!choices.iter().any(|name| name == "fake_dir"), "{choices:?}");
+
+        // Esc pick list, Esc search filter, then submit an out-of-range number for `motion.spinner_interval`.
+        overlay.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        overlay.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        for ch in "/motion.spinner_interval".chars() {
+            overlay.on_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        overlay.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        overlay.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        for ch in "99999".chars() {
+            overlay.on_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        overlay.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let Mode::Edit {
+            error: Some(ko_err), ..
+        } = &overlay.mode
+        else {
+            panic!("expected Korean validation error, got {:?}", overlay.mode);
+        };
+        assert_eq!(ko_err, "스피너 간격 항목은 40∼2000 범위의 정수가 필요합니다");
+
+        // English keeps exact existing error wording.
+        overlay.set_language(Language::En, Language::En);
+        overlay.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let Mode::Edit {
+            error: Some(en_err), ..
+        } = &overlay.mode
+        else {
+            panic!("expected English validation error, got {:?}", overlay.mode);
+        };
+        assert_eq!(en_err, "Spinner interval needs a whole number from 40 to 2000");
     }
 }

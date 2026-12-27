@@ -213,6 +213,7 @@ async fn send_validated_get(
     timeout: u64,
     validate: impl Fn(&reqwest::Url) -> futures::future::BoxFuture<'static, Result<()>>,
 ) -> Result<(reqwest::Url, reqwest::Response)> {
+    let timeout = timeout.clamp(1, MAX_TIMEOUT);
     let mut current = initial;
     for _hop in 0..=MAX_REDIRECTS {
         validate(&current).await?;
@@ -315,7 +316,7 @@ impl Tool for WebFetchTool {
         // Validate URL and SSRF target before opening any socket.
         let initial_url = validate_url_syntax(&params.url)?;
 
-        let timeout = params.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT);
+        let timeout = params.timeout.unwrap_or(DEFAULT_TIMEOUT).clamp(1, MAX_TIMEOUT);
         let format = match params.format.as_deref().unwrap_or("markdown") {
             f @ ("text" | "markdown" | "html") => f,
             other => {
@@ -799,5 +800,33 @@ mod tests {
             .await
             .expect_err("unknown field must fail");
         assert!(unknown.to_string().contains("unknown field"), "{unknown}");
+    }
+
+    #[tokio::test]
+    async fn zero_timeout_is_clamped_to_at_least_one_second() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await;
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let url = validate_url_syntax(&format!("http://127.0.0.1:{port}/ping")).unwrap();
+        let (_final_url, resp) = send_validated_get(&client, url, 0, |_| Box::pin(async { Ok(()) }))
+            .await
+            .expect("zero timeout must clamp to at least 1s instead of timing out immediately");
+        assert_eq!(resp.text().await.unwrap(), "ok");
+        server.await.unwrap();
     }
 }

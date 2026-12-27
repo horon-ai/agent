@@ -61,6 +61,10 @@ pub struct TranscriptPreview {
 /// A file that is not JSON lines, or whose records match neither format, fails
 /// with the parser's own error so the caller can show exactly what was read.
 fn detect(path: &Path) -> Result<(TranscriptFormat, String)> {
+    let meta = std::fs::metadata(path).with_context(|| format!("failed to read {}", path.display()))?;
+    if !meta.is_file() {
+        bail!("{} is not a regular file", path.display());
+    }
     let file = File::open(path).with_context(|| format!("failed to read {}", path.display()))?;
     let mut first_keys = None;
     for (index, line) in BufReader::new(file).lines().enumerate() {
@@ -216,4 +220,23 @@ pub fn preview_and_import(path: &Path, forced: Option<TranscriptFormat>) -> Resu
     };
     let preview = preview_from_session(format, source_id, already_imported, &session);
     Ok((preview, session))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fifo_transcript_is_refused_without_blocking() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fifo = dir.path().join("hang.fifo");
+        if std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success() && fifo.exists())
+        {
+            let err = preview(&fifo, None).expect_err("FIFO transcript must be refused");
+            assert!(err.to_string().contains("not a regular file"), "{err}");
+        }
+    }
 }

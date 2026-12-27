@@ -81,3 +81,18 @@ fn a_branch_without_a_commit_has_none_and_a_plain_folder_has_no_state() {
     assert_eq!(state(&root).1.as_deref(), Some("main"));
     assert_eq!(state(&root).2, None);
 }
+
+#[test]
+fn fifo_git_metadata_files_are_skipped_without_blocking() {
+    let (_dir, root) = folder();
+    let git_dir = root.join(".git");
+    fs::create_dir_all(&git_dir).expect("git dir");
+    let head = git_dir.join("HEAD");
+    if std::process::Command::new("mkfifo")
+        .arg(&head)
+        .status()
+        .is_ok_and(|status| status.success() && head.exists())
+    {
+        assert!(git_state_for_dir(&root).is_none());
+    }
+}

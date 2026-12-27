@@ -169,7 +169,7 @@ impl Config {
             return Ok(None);
         }
 
-        let content = std::fs::read_to_string(&path)
+        let content = crate::restricted_paths::read_regular_file(&path)
             .map_err(|e| anyhow::anyhow!("Failed to read config file {}: {}", path.display(), e))?;
         let config = Self::parse_file(&path, &content)?;
         Ok(Some((path, content, config)))
@@ -399,7 +399,7 @@ impl Config {
         };
 
         let path = dir.join("config.toml");
-        let Ok(content) = std::fs::read_to_string(&path) else {
+        let Ok(content) = crate::restricted_paths::read_regular_file(&path) else {
             // No config file (fresh install): nothing to migrate.
             write_marker();
             return false;

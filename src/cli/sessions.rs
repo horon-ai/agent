@@ -190,6 +190,7 @@ fn create_private_dir(path: &Path) -> Result<()> {
 }
 
 fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    crate::restricted_paths::refuse_special_output(path)?;
     let mut file = std::fs::File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
@@ -307,6 +308,7 @@ pub(crate) fn export_transcript(session: &str, out: Option<&Path>, json_output: 
                 Some(rendered) => format!("{rendered}\n"),
                 None => document,
             };
+            crate::restricted_paths::refuse_special_output(path)?;
             std::fs::write(path, payload_bytes.as_bytes())
                 .with_context(|| format!("failed to write {}", path.display()))?;
             if json_output {
@@ -817,7 +819,8 @@ fn export(home: &Path, session: &str, output: &str, json_output: bool) -> Result
 
 fn read_bundle_page(bundle: &Path, id: &store::SessionId, index: u64) -> Result<store::replication::SessionEventPage> {
     let path = bundle.join("pages").join(format!("{index:05}.json"));
-    let data = std::fs::read(&path).with_context(|| format!("cannot read bundle page {index}"))?;
+    let data = crate::restricted_paths::read_regular_bytes(&path)
+        .with_context(|| format!("cannot read bundle page {index}"))?;
     let page: store::replication::SessionEventPage =
         serde_json::from_slice(&data).with_context(|| format!("invalid bundle page {index}"))?;
     if page.session_id != *id {
@@ -839,7 +842,7 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
         bail!("bundle directory {} does not exist", bundle.display());
     }
     let manifest: Value = serde_json::from_slice(
-        &std::fs::read(bundle.join("manifest.json"))
+        &crate::restricted_paths::read_regular_bytes(&bundle.join("manifest.json"))
             .with_context(|| format!("bundle {} has no manifest.json", bundle.display()))?,
     )?;
     if manifest["kind"] != json!(BUNDLE_KIND) {
@@ -897,12 +900,14 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
     let paths = store_paths(home);
     for reference in &blobs {
         let path = bundle.join("blobs").join(format!("{}.json", reference.sha256));
-        let bytes = std::fs::read(&path).with_context(|| format!("bundle is missing blob {}", reference.sha256))?;
+        let bytes = crate::restricted_paths::read_regular_bytes(&path)
+            .with_context(|| format!("bundle is missing blob {}", reference.sha256))?;
         store::blob_exchange::write_blob(&paths, &id, reference, &bytes)?;
     }
     for reference in &records {
         let path = bundle.join("records").join(format!("{}.json", reference.sha256));
-        let bytes = std::fs::read(&path).with_context(|| format!("bundle is missing record {}", reference.sha256))?;
+        let bytes = crate::restricted_paths::read_regular_bytes(&path)
+            .with_context(|| format!("bundle is missing record {}", reference.sha256))?;
         store::record_exchange::write_record_blob(&paths, &id, reference, &bytes)?;
     }
 

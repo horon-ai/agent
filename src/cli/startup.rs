@@ -174,7 +174,7 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
         match args.command {
             Some(Command::Package { action }) => {
                 if let Some(cwd) = &args.cwd {
-                    std::env::set_current_dir(cwd)?;
+                    enter_working_dir(cwd)?;
                 }
                 // A running daemon owns the catalog, so the command has to reach
                 // the socket the rest of the CLI would use.
@@ -185,7 +185,7 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
             }
             Some(Command::Mcp { .. } | Command::Approvals { .. }) => {
                 if let Some(cwd) = &args.cwd {
-                    std::env::set_current_dir(cwd)?;
+                    enter_working_dir(cwd)?;
                 }
                 return dispatch::run_main(args, profile_applied).await;
             }
@@ -309,13 +309,18 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
     Ok(())
 }
 
+/// Apply `--cwd`, naming the directory when it cannot be entered.
+fn enter_working_dir(cwd: &str) -> Result<()> {
+    std::env::set_current_dir(cwd).map_err(|error| anyhow::anyhow!("--cwd: cannot enter {cwd}: {error}"))
+}
+
 fn parse_and_prepare_args(args: Args) -> Result<Args> {
     startup_profile::mark("args_parse");
 
     output::set_quiet_enabled(args.quiet);
 
     if let Some(cwd) = &args.cwd {
-        std::env::set_current_dir(cwd)?;
+        enter_working_dir(cwd)?;
         logging::info(&format!("Changed working directory to: {}", cwd));
     }
 

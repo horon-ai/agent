@@ -195,18 +195,22 @@ impl std::error::Error for AgentDefinitionError {}
 /// Precedence is `project > user > bundled`. Files whose frontmatter does not
 /// parse are skipped here: discovery lists what the caller can actually spawn.
 pub fn discover(working_dir: Option<&Path>) -> Vec<AgentDefinition> {
-    discover_dirs(search_dirs(working_dir))
+    let root = project_root(working_dir);
+    discover_dirs(search_dirs(working_dir), root.as_deref())
 }
 
 /// Discover definitions from explicitly selected roots (`project > user > bundled`).
 pub fn discover_from_roots(project: Option<&Path>, home: &Path) -> Vec<AgentDefinition> {
-    discover_dirs(root_dirs(project, home))
+    discover_dirs(root_dirs(project, home), project)
 }
 
-fn discover_dirs(directories: impl IntoIterator<Item = (AgentDefinitionSource, PathBuf)>) -> Vec<AgentDefinition> {
+fn discover_dirs(
+    directories: impl IntoIterator<Item = (AgentDefinitionSource, PathBuf)>,
+    working_dir: Option<&Path>,
+) -> Vec<AgentDefinition> {
     let mut by_name: BTreeMap<String, AgentDefinition> = BTreeMap::new();
     for (source, directory) in directories {
-        for definition in read_dir(&directory, source) {
+        for definition in read_dir(&directory, source, working_dir) {
             by_name.entry(definition.name.clone()).or_insert(definition);
         }
     }
@@ -223,7 +227,8 @@ fn discover_dirs(directories: impl IntoIterator<Item = (AgentDefinitionSource, P
 /// directory and fails to parse, [`AgentDefinitionError::Unreadable`] is
 /// returned rather than silently falling back to a lower tier.
 pub fn resolve(name: &str, working_dir: Option<&Path>) -> Result<AgentDefinition, AgentDefinitionError> {
-    resolve_in(name, search_dirs(working_dir))
+    let root = project_root(working_dir);
+    resolve_in(name, search_dirs(working_dir), root.as_deref())
 }
 
 /// The definition a subagent runs as when its caller named no usable role.
@@ -234,13 +239,14 @@ pub fn resolve(name: &str, working_dir: Option<&Path>) -> Result<AgentDefinition
 /// readable or not, is never opened.
 pub fn resolve_fallback(working_dir: Option<&Path>) -> Result<AgentDefinition, AgentDefinitionError> {
     let mut dirs = Vec::new();
-    if let Some(root) = trusted_project_root(working_dir) {
+    let trusted = trusted_project_root(working_dir);
+    if let Some(root) = trusted.as_ref() {
         dirs.push((AgentDefinitionSource::Project, root.join(PROJECT_DIR)));
     }
     if let Ok(home) = crate::storage::horon_agent_dir() {
         dirs.push((AgentDefinitionSource::User, home.join(HOME_DIR)));
     }
-    resolve_in(DEFAULT_AGENT, dirs)
+    resolve_in(DEFAULT_AGENT, dirs, trusted.as_deref().or(working_dir))
 }
 
 /// The workspace root whose project definitions may be used without a caller
@@ -266,19 +272,20 @@ fn root_dirs(project: Option<&Path>, home: &Path) -> Vec<(AgentDefinitionSource,
 fn resolve_in(
     name: &str,
     dirs: Vec<(AgentDefinitionSource, PathBuf)>,
+    working_dir: Option<&Path>,
 ) -> Result<AgentDefinition, AgentDefinitionError> {
     let name = canonical_name(name);
     let mut known = Vec::new();
     for (source, directory) in dirs {
-        for definition in read_dir(&directory, source) {
+        for definition in read_dir(&directory, source, working_dir) {
             if definition.name == name {
                 return Ok(definition);
             }
             known.push(definition.name);
         }
         let candidate = directory.join(format!("{name}.md"));
-        if candidate.is_file()
-            && let Err(error) = parse_definition(&candidate, source)
+        if std::fs::metadata(&candidate).is_ok_and(|meta| !meta.is_dir())
+            && let Err(error) = parse_definition(&candidate, source, working_dir)
         {
             return Err(AgentDefinitionError::Unreadable {
                 name: name.to_string(),
@@ -325,7 +332,7 @@ fn search_dirs(working_dir: Option<&Path>) -> Vec<(AgentDefinitionSource, PathBu
     dirs
 }
 
-fn read_dir(directory: &Path, source: AgentDefinitionSource) -> Vec<AgentDefinition> {
+fn read_dir(directory: &Path, source: AgentDefinitionSource, working_dir: Option<&Path>) -> Vec<AgentDefinition> {
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
@@ -356,7 +363,7 @@ fn read_dir(directory: &Path, source: AgentDefinitionSource) -> Vec<AgentDefinit
     paths.sort();
     paths
         .iter()
-        .filter_map(|path| match parse_definition(path, source) {
+        .filter_map(|path| match parse_definition(path, source, working_dir) {
             Ok(definition) => Some(definition),
             Err(error) => {
                 crate::logging::debug(&format!("Agent definitions: {} is not usable: {error}", path.display()));
@@ -366,7 +373,19 @@ fn read_dir(directory: &Path, source: AgentDefinitionSource) -> Vec<AgentDefinit
         .collect()
 }
 
-fn parse_definition(path: &Path, source: AgentDefinitionSource) -> Result<AgentDefinition> {
+fn parse_definition(path: &Path, source: AgentDefinitionSource, working_dir: Option<&Path>) -> Result<AgentDefinition> {
+    match crate::restricted_paths::check_context_file(path, working_dir) {
+        crate::restricted_paths::ContextFileCheck::Allowed => {}
+        crate::restricted_paths::ContextFileCheck::Missing => {
+            anyhow::bail!("file not found: {}", path.display());
+        }
+        crate::restricted_paths::ContextFileCheck::NotRegularFile => {
+            anyhow::bail!("{} is not a regular file", path.display());
+        }
+        crate::restricted_paths::ContextFileCheck::Restricted(pattern) => {
+            anyhow::bail!("{} matches [tools] restricted_paths ({pattern})", path.display());
+        }
+    }
     let content = std::fs::read_to_string(path)?;
     let (frontmatter, body) = parse_text(&content)?;
     let name = frontmatter.name.trim().to_string();

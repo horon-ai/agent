@@ -90,6 +90,7 @@ impl Matcher {
         if count == 0 {
             return (content.to_string(), 0);
         }
+        let replacement = &*super::file_write::in_line_endings_of(content, replacement);
         let replaced = if self.literal {
             self.regex.replace_all(content, NoExpand(replacement))
         } else {
@@ -221,7 +222,7 @@ impl Tool for ReplaceTool {
             let (before, on_disk) = match super::client_fs::read_text(&file, &ctx).await? {
                 super::client_fs::TextRead::Client(text) => (text, false),
                 super::client_fs::TextRead::NotFound => continue,
-                super::client_fs::TextRead::Local => match tokio::fs::read_to_string(&file).await {
+                super::client_fs::TextRead::Local => match super::file_write::read_regular_text(&file).await {
                     Ok(text) => (text, true),
                     Err(_) => continue, // binary or unreadable
                 },

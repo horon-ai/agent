@@ -130,7 +130,7 @@ impl Loader {
     /// asks for the defaults back.
     fn reload(&mut self) -> Reload {
         self.stamp = Stamp::of(&self.path);
-        let text = match std::fs::read_to_string(&self.path) {
+        let text = match crate::app::state_file::read_regular_file(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let (bindings, warnings) = Bindings::from_table(&Table::new());

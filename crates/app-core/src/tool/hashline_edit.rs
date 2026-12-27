@@ -426,6 +426,11 @@ fn render(raw_parts: &[&str], ops: &[ResolvedOp<'_>], base_len: usize) -> String
         }
     };
 
+    // Split at `\n`, a line of a CRLF file keeps its `\r`; only what follows the
+    // last line end has none. New text takes the ending of the line it is put at.
+    let crlf_file =
+        matches!(raw_parts, [lines @ .., _] if !lines.is_empty() && lines.iter().all(|line| line.ends_with('\r')));
+
     let mut ordered: Vec<&ResolvedOp<'_>> = ops.iter().collect();
     ordered.sort_by_key(|op| op.start);
     let mut cursor = 0usize;
@@ -435,27 +440,27 @@ fn render(raw_parts: &[&str], ops: &[ResolvedOp<'_>], base_len: usize) -> String
         for &part in &raw_parts[cursor..start] {
             push_part(part, false);
         }
+        let anchor_cr = raw_parts.get(end).is_some_and(|line| line.ends_with('\r'));
         match op.kind {
             HashlineOpKind::Replace | HashlineOpKind::Delete => {
-                let add_cr = raw_parts.get(end).is_some_and(|line| line.ends_with('\r'));
-                for &part in &op.parts {
-                    push_part(part, add_cr);
+                for (index, &part) in op.parts.iter().enumerate() {
+                    push_part(part, anchor_cr || (crlf_file && index + 1 < op.parts.len()));
                 }
             }
             HashlineOpKind::InsertBefore => {
                 for &part in &op.parts {
-                    push_part(part, false);
+                    push_part(part, anchor_cr || crlf_file);
                 }
                 for &part in &raw_parts[start..=end] {
                     push_part(part, false);
                 }
             }
             HashlineOpKind::InsertAfter => {
-                for &part in &raw_parts[start..=end] {
-                    push_part(part, false);
+                for (index, &part) in raw_parts[start..=end].iter().enumerate() {
+                    push_part(part, crlf_file && start + index == end && !op.parts.is_empty());
                 }
-                for &part in &op.parts {
-                    push_part(part, false);
+                for (index, &part) in op.parts.iter().enumerate() {
+                    push_part(part, anchor_cr || (crlf_file && index + 1 < op.parts.len()));
                 }
             }
         }
@@ -617,9 +622,9 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
 
     let _locks =
         super::file_lock::lock_all(std::iter::once(path.clone()).chain(move_destination.iter().cloned())).await;
-    let content = tokio::fs::read_to_string(&path)
+    let content = super::file_write::read_regular_text(&path)
         .await
-        .map_err(|error| anyhow::anyhow!("cannot read {} as UTF-8 text: {error}", params.file_path))?;
+        .map_err(|error| super::file_write::unreadable_text(&params.file_path, &error))?;
     let (content, notebook) = super::notebook::open(&path, content);
 
     let (ops, new_content): (Vec<ResolvedOp<'_>>, Cow<'_, str>) = if params.ops.is_empty() {

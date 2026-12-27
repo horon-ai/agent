@@ -131,3 +131,28 @@ async fn codemode_rejects_unknown_fields_and_avoids_duplicate_error_prefix() {
         "redundant error prefix: {msg}"
     );
 }
+
+/// A script may drop what it reads, so its read must not be remembered as text
+/// the model has: the next `read` would answer "still in your context".
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_inside_a_script_is_not_remembered_as_shown() {
+    let registry = registry().await;
+    registry
+        .register("read".to_string(), Arc::new(crate::tool::read::ReadTool::new()))
+        .await;
+    let root = tempfile::tempdir().expect("temp dir");
+    let file = root.path().join("notes.txt");
+    std::fs::write(&file, "one\ntwo\n").expect("seed");
+    let code = format!(
+        "await tools.read({{file_path: {}, offset: 0, limit: 2}}); return 'ran';",
+        json!(file.to_str().expect("utf-8 path"))
+    );
+    let session = "codemode-read-not-shown";
+    let ran = registry
+        .execute("codemode", json!({ "code": code }), ctx(session))
+        .await
+        .expect("the script runs");
+    assert!(ran.output.contains("ran"), "{}", ran.output);
+    let key = crate::tool::read_state::key_for(&file);
+    assert!(crate::tool::read_state::lookup(session, &key).is_none());
+}

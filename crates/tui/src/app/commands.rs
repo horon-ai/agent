@@ -417,19 +417,23 @@ impl App {
             Phase::Idle => match self.voice.start_recording() {
                 Start::Started => {
                     let key = match self.bindings.first_key(crate::keys::ids::APP_VOICE) {
-                        Some(key) => format!("{key} or /voice stop finishes"),
-                        None => "/voice stop finishes".to_string(),
+                        Some(key) => crate::i18n::session(lang, crate::i18n::SessionKey::VoiceStopKeyOrCommand)
+                            .replace("{key}", &key.to_string()),
+                        None => crate::i18n::session(lang, crate::i18n::SessionKey::VoiceStopCommandOnly).to_string(),
                     };
-                    self.transcript
-                        .push_notice(format!("voice: recording; {key}, esc cancels (2 minute limit)"));
+                    self.transcript.push_notice(
+                        crate::i18n::session(lang, crate::i18n::SessionKey::VoiceRecordingHint).replace("{key}", &key),
+                    );
                 }
                 Start::NeedsConsent => self
                     .transcript
                     .push_notice(crate::i18n::detail(lang, crate::i18n::DetailKey::VoiceConsentPrompt)),
                 Start::Unavailable(problem) => self.transcript.push_notice(format!("voice: {problem}")),
                 Start::Busy(phase) => {
-                    self.transcript
-                        .push_notice(format!("voice: {} is already running", phase.label()));
+                    self.transcript.push_notice(
+                        crate::i18n::session(lang, crate::i18n::SessionKey::VoiceAlreadyRunning)
+                            .replace("{phase}", phase.label()),
+                    );
                 }
             },
             Phase::Recording => {
@@ -505,10 +509,10 @@ impl App {
                 .push_notice(crate::i18n::detail(lang, crate::i18n::DetailKey::VoiceSpeakingLocally)),
             Start::Unavailable(problem) => self.transcript.push_notice(format!("voice: {problem}")),
             Start::Busy(phase) => {
-                self.transcript.push_notice(format!(
-                    "voice: {} is already running; /voice stop finishes it first",
-                    phase.label()
-                ));
+                self.transcript.push_notice(
+                    crate::i18n::session(lang, crate::i18n::SessionKey::VoiceAlreadyRunningStopFirst)
+                        .replace("{phase}", phase.label()),
+                );
             }
             Start::NeedsConsent => self
                 .transcript
@@ -647,9 +651,10 @@ impl App {
                     .push_notice(crate::i18n::detail(lang, crate::i18n::DetailKey::LiveLeft));
             }
             "reconnect" => match self.voice.live.reconnect() {
-                Ok(gen_id) => self.transcript.push_notice(format!(
-                    "live voice: reconnecting adapter (gen {gen_id}); older captures retired"
-                )),
+                Ok(gen_id) => self.transcript.push_notice(
+                    crate::i18n::session(lang, crate::i18n::SessionKey::LiveReconnectingAdapter)
+                        .replace("{gen}", &gen_id.to_string()),
+                ),
                 Err(reason) => self.transcript.push_notice(format!("live voice: {reason}")),
             },
             "status" => {
@@ -668,10 +673,10 @@ impl App {
             LivePhase::Idle => self.start_live_voice(),
             LivePhase::Ready => self.begin_live_capture(),
             LivePhase::Capturing => self.end_live_capture(true),
-            LivePhase::Connecting | LivePhase::Reconnecting => self.transcript.push_notice(format!(
-                "live voice: {}; /live stop cancels and keeps text input active",
-                self.voice.live.phase().label()
-            )),
+            LivePhase::Connecting | LivePhase::Reconnecting => self.transcript.push_notice(
+                crate::i18n::session(self.language, crate::i18n::SessionKey::LiveConnectingCancelHint)
+                    .replace("{phase}", self.voice.live.phase().label()),
+            ),
         }
     }
 
@@ -684,10 +689,10 @@ impl App {
             LiveStart::NeedsConsent => self
                 .transcript
                 .push_notice(crate::i18n::detail(lang, crate::i18n::DetailKey::LiveConsentPrompt)),
-            LiveStart::AlreadyActive(phase) => self.transcript.push_notice(format!(
-                "live voice: already {} (/live talk, /live end, /live stop, /live leave)",
-                phase.label()
-            )),
+            LiveStart::AlreadyActive(phase) => self.transcript.push_notice(
+                crate::i18n::session(lang, crate::i18n::SessionKey::LiveAlreadyActive)
+                    .replace("{phase}", phase.label()),
+            ),
             LiveStart::Fallback(reason) => self.transcript.push_notice(format!("live voice: {reason}")),
         }
     }
@@ -748,8 +753,10 @@ impl App {
                 }
                 LiveOutcome::Notice(message) => self.transcript.push_notice(message),
                 LiveOutcome::Fallback(reason) => {
-                    self.transcript
-                        .push_notice(format!("live voice: {reason}; text session stays active"));
+                    self.transcript.push_notice(
+                        crate::i18n::session(self.language, crate::i18n::SessionKey::LiveFallbackTextActive)
+                            .replace("{reason}", &reason),
+                    );
                 }
             }
         }

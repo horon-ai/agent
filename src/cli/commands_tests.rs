@@ -46,6 +46,25 @@ async fn memory_cli_project_import_uses_explicit_directory_and_persists() {
         reloaded.get_memory(&entry.id).map(|memory| memory.content.as_str()),
         Some("persisted project memory")
     );
+
+    let fifo = temp.path().join("hang.fifo");
+    if std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success() && fifo.exists())
+    {
+        let err = run_memory_command_for_dir(
+            MemorySubcommand::Import {
+                input: fifo.display().to_string(),
+                scope: "global".to_string(),
+                overwrite: false,
+            },
+            None,
+        )
+        .await
+        .expect_err("FIFO memory import must be refused");
+        assert!(err.to_string().contains("not a regular file"), "{err}");
+    }
 }
 
 pub(super) struct SavedEnv {
@@ -217,6 +236,54 @@ impl Provider for OpenAISlotProvider {
     fn fork(&self) -> Arc<dyn Provider> {
         Arc::new(OpenAISlotProvider)
     }
+}
+
+#[test]
+fn export_transcript_refuses_fifo_output_without_blocking() {
+    let _lock = crate::storage::lock_test_env();
+    let _saved = SavedEnv::capture(&["HORON_HOME"]);
+    let home = tempfile::TempDir::new().expect("temp dir");
+    crate::env::set_var("HORON_HOME", home.path());
+    let mut session = crate::session::Session::create(None, Some("fifo-export".to_string()));
+    session.add_message(
+        crate::message::Role::User,
+        vec![crate::message::ContentBlock::Text {
+            text: "내보내기 FIFO 테스트".to_string(),
+            cache_control: None,
+        }],
+    );
+    session.save().expect("save session");
+
+    let fifo = home.path().join("export.fifo");
+    if !std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success() && fifo.exists())
+    {
+        return;
+    }
+
+    let err = crate::cli::sessions::export_transcript(&session.id, Some(&fifo), false, false)
+        .expect_err("FIFO export target must be refused without blocking");
+    assert!(err.to_string().contains("not a regular file"), "{err}");
+}
+
+#[test]
+fn memory_export_refuses_fifo_output_without_blocking() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let fifo = dir.path().join("memories.fifo");
+    if !std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success() && fifo.exists())
+    {
+        return;
+    }
+
+    let mut entries = Vec::new();
+    let err = write_redacted_memory_export(&mut entries, &fifo)
+        .expect_err("FIFO memory export target must be refused without blocking");
+    assert!(err.to_string().contains("not a regular file"), "{err}");
 }
 
 #[path = "commands_tests/ndjson_reporting.rs"]

@@ -780,9 +780,12 @@ impl Agent {
             ));
         }
 
-        let transcript = matches!(first.as_deref(), Some("sync" | "enqueue" | "rebuild"))
-            .then(|| self.build_transcript_for_extraction());
-        let reply = memory_backends::handle_slash_command(&ctx, config, args, transcript.as_deref()).await?;
+        let conversation = if matches!(first.as_deref(), Some("sync" | "enqueue" | "rebuild")) {
+            self.collect_plain_transcript_pairs()
+        } else {
+            Vec::new()
+        };
+        let reply = memory_backends::handle_slash_command(&ctx, config, args, &conversation).await?;
         if reply.refresh_prompt {
             self.locked_tools = None;
         }

@@ -794,6 +794,15 @@ impl ToolCall {
             return Some("Invalid tool call: tool name must not be empty.".to_string());
         }
 
+        // Unreadable JSON is kept as null, so null also stands for a call the
+        // provider cut off in the middle of its arguments.
+        if self.input.is_null() {
+            return Some(format!(
+                "Invalid tool call for '{}': arguments must be a JSON object, got null or text that is not complete JSON. If the call was cut off, send it again, in smaller parts when it is long.",
+                self.name
+            ));
+        }
+
         if !self.input.is_object() {
             return Some(format!(
                 "Invalid tool call for '{}': arguments must be a JSON object, got {}.",

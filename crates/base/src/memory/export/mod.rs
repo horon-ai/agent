@@ -96,8 +96,14 @@ impl VolumeLayout {
 /// this must never tighten a directory the caller chose, such as the directory
 /// holding an export tar.
 pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    let Some(parent) = path.parent() else {
+    crate::restricted_paths::refuse_special_output(path)?;
+    let Some(raw_parent) = path.parent() else {
         return Err(anyhow!("{} has no parent directory", path.display()));
+    };
+    let parent = if raw_parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        raw_parent
     };
     std::fs::create_dir_all(parent).with_context(|| format!("cannot create the directory {}", parent.display()))?;
     let file_name = path

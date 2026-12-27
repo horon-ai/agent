@@ -232,7 +232,7 @@ async fn skill_and_rule_uris_enforce_restricted_paths_and_refuse_fifos() {
     if std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && fifo.exists())
     {
         let fifo_err = ReadTool::new()
             .execute(plain("skill://probe-skill/hang.fifo"), ctx)
@@ -240,6 +240,31 @@ async fn skill_and_rule_uris_enforce_restricted_paths_and_refuse_fifos() {
             .expect_err("skill:// FIFO must be refused without blocking");
         assert!(fifo_err.to_string().contains("named pipe"), "{fifo_err}");
     }
+}
+
+#[tokio::test]
+async fn read_broken_symlink_reports_broken_symlink_without_suggesting_itself() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ws = temp.path();
+    let broken = ws.join("broken_link.txt");
+    if horon_agent_platform::fs::symlink_file(&ws.join("missing_target.txt"), &broken).is_err() {
+        return;
+    }
+
+    let err = ReadTool::new()
+        .execute(plain("broken_link.txt"), make_ctx(ws.to_path_buf()))
+        .await
+        .expect_err("broken symlink read must fail");
+    let msg = err.to_string();
+    assert!(msg.contains("Broken symlink: broken_link.txt"), "{msg}");
+    assert!(!msg.contains("Did you mean:"), "{msg}");
+
+    // Another missing query must not suggest the broken symlink either.
+    let miss = ReadTool::new()
+        .execute(plain("broken_link"), make_ctx(ws.to_path_buf()))
+        .await
+        .expect_err("missing sibling must fail");
+    assert!(!miss.to_string().contains("broken_link.txt"), "{miss}");
 }
 
 /// Points the process at a temporary `HORON_HOME` with the given config.
@@ -286,4 +311,110 @@ async fn a_path_fragment_that_fits_several_files_names_them_all() {
 
     std::fs::remove_file(temp.path().join("b/mod.rs")).unwrap();
     assert!(read().await.unwrap().output.contains("resolved to 'a/mod.rs'"));
+}
+
+#[tokio::test]
+async fn read_archive_title_omits_duplicate_member_and_listing_caps_large_archives() {
+    use std::io::Write as _;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let zip_path = temp.path().join("big.zip");
+    {
+        let file = std::fs::File::create(&zip_path).expect("create zip");
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for index in 0..505 {
+            writer
+                .start_file(format!("dir/m{index:03}.txt"), options)
+                .expect("start zip member");
+            writer
+                .write_all(format!("line-{index}\n").as_bytes())
+                .expect("write zip member");
+        }
+        writer.finish().expect("finish zip");
+    }
+
+    let ctx = make_ctx(temp.path().to_path_buf());
+    let member_out = ReadTool::new()
+        .execute(plain("big.zip:dir/m000.txt"), ctx.clone())
+        .await
+        .expect("read zip member");
+    assert_eq!(member_out.title.as_deref(), Some("big.zip:dir/m000.txt"));
+    assert!(member_out.output.contains("line-0"));
+
+    let listing = ReadTool::new()
+        .execute(plain("big.zip"), ctx)
+        .await
+        .expect("list zip members")
+        .output;
+    assert!(listing.contains("505 members:"), "{listing}");
+    assert!(listing.contains("- dir/m000.txt"), "{listing}");
+    assert!(listing.contains("- dir/m499.txt"), "{listing}");
+    assert!(!listing.contains("- dir/m500.txt"), "{listing}");
+    assert!(listing.contains("- … 5 more members"), "{listing}");
+}
+
+#[tokio::test]
+async fn read_artifact_uri_refuses_fifo_without_blocking() {
+    let _lock = crate::storage::lock_test_env();
+    let _home = ConfigHome::with_config("");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let session = "fifo-artifact-session";
+    let id = crate::artifacts::save(session, "bash", "seed").expect("save artifact");
+    let path = crate::artifacts::path(session, id).expect("artifact path");
+    std::fs::remove_file(&path).expect("remove seed artifact");
+    if !std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .is_ok_and(|status| status.success() && path.exists())
+    {
+        return;
+    }
+
+    let mut ctx = make_ctx(temp.path().to_path_buf());
+    ctx.session_id = session.to_string();
+    let err = ReadTool::new()
+        .execute(plain(&format!("artifact://{id}")), ctx)
+        .await
+        .expect_err("FIFO artifact must be refused without blocking");
+    assert!(err.to_string().contains("not a regular file"), "{err}");
+    crate::artifacts::forget_session(session);
+}
+
+#[tokio::test]
+async fn read_sqlite_caps_huge_and_wrapping_row_limits() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let db_path = temp.path().join("sample.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("create sqlite db");
+        conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)", [])
+            .expect("create table");
+        let tx = conn.unchecked_transaction().expect("begin tx");
+        for i in 1..=520 {
+            tx.execute(
+                "INSERT INTO items (id, label) VALUES (?1, ?2)",
+                (i, format!("항목-{i}")),
+            )
+            .expect("insert row");
+        }
+        tx.commit().expect("commit tx");
+    }
+
+    let ctx = make_ctx(temp.path().to_path_buf());
+    for query in [
+        format!("sample.db:items?limit={}", usize::MAX),
+        "sample.db:items?limit=1000".to_string(),
+    ] {
+        let out = ReadTool::new()
+            .execute(plain(&query), ctx.clone())
+            .await
+            .unwrap_or_else(|e| panic!("{query} failed: {e}"))
+            .output;
+        assert!(out.contains("500 of 520 rows shown."), "{query}:\n{out}");
+        assert!(
+            out.contains("Next page: sample.db:items?limit=500&offset=500"),
+            "{query}:\n{out}"
+        );
+        assert!(!out.contains("항목-501"), "{query} must not dump past cap");
+    }
 }

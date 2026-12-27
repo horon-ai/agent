@@ -54,7 +54,7 @@ pub(super) async fn plan(edit: &WorkspaceEdit, base: &Path) -> Result<Vec<Planne
             base.join(path)
         };
         let display = resolved.display().to_string();
-        let before = match tokio::fs::read(&resolved).await {
+        let before = match crate::tool::file_write::read_regular_bytes(&resolved).await {
             Ok(bytes) => String::from_utf8(bytes)
                 .map_err(|_| anyhow!("{display} is not UTF-8 text, so the server's edit cannot be applied"))?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -191,12 +191,14 @@ pub(super) async fn commit(
     }
     let _locks = crate::tool::file_lock::lock_all(plans.iter().map(|plan| plan.path.clone())).await;
     for plan in plans {
-        let current = tokio::fs::read(&plan.path).await.map_err(|error| {
-            anyhow!(
-                "{} changed since the language server computed the edit: {error}",
-                plan.display
-            )
-        })?;
+        let current = crate::tool::file_write::read_regular_bytes(&plan.path)
+            .await
+            .map_err(|error| {
+                anyhow!(
+                    "{} changed since the language server computed the edit: {error}",
+                    plan.display
+                )
+            })?;
         if current != plan.before.as_bytes() {
             bail!(
                 "{} changed since the language server computed the edit; nothing was written",

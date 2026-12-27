@@ -622,7 +622,7 @@ pub(super) fn plugin_skill_dirs_under(plugins_root: &Path) -> Vec<PathBuf> {
 /// manifest. Tolerates both a list of installs per plugin (version 2) and
 /// a single install object, and skips paths that no longer exist.
 fn installed_plugin_paths(manifest: &Path) -> Vec<PathBuf> {
-    let Ok(raw) = std::fs::read_to_string(manifest) else {
+    let Ok(raw) = crate::restricted_paths::read_regular_file(manifest) else {
         return Vec::new();
     };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {

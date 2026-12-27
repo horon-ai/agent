@@ -210,7 +210,7 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
             if scope != "global" && project_dir.is_none() {
                 anyhow::bail!("cannot import project memories without a project directory");
             }
-            let content = std::fs::read_to_string(&input)?;
+            let content = crate::restricted_paths::read_regular_file(std::path::Path::new(&input))?;
             let memories: Vec<memory::MemoryEntry> = serde_json::from_str(&content)?;
 
             let mut imported = 0;
@@ -917,6 +917,7 @@ fn redact_memory_entry(entry: &mut memory::MemoryEntry) {
 fn write_private_output_file(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write as _;
 
+    crate::restricted_paths::refuse_special_output(path)?;
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }

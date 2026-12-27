@@ -146,7 +146,7 @@ fn load_disk_cache_entry_from_path(path: PathBuf) -> Option<DiskCache> {
         return fresh_disk_cache(entry.cache.clone());
     }
 
-    let loaded = std::fs::read_to_string(&path)
+    let loaded = crate::restricted_paths::read_regular_file(&path)
         .ok()
         .and_then(|content| serde_json::from_str::<DiskCache>(&content).ok());
 

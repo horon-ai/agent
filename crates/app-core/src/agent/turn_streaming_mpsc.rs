@@ -1836,7 +1836,7 @@ impl Agent {
                                 // A one-member group is part of the same round, so
                                 // it spends from the same budget as the concurrent
                                 // groups around it.
-                                let mut output = round_budget.admit(&tc.name, output);
+                                let mut output = round_budget.admit_for(&self.session.id, &tc.name, output);
                                 if let Some(reminder) = rule_passive.take() {
                                     output.output.push_str(&reminder);
                                 }
@@ -2575,7 +2575,7 @@ impl Agent {
                             // The tool layer only saw the context size from
                             // before the round; the round's running total is
                             // what refuses a result once the window is spent.
-                            let mut output = round_budget.admit(&tc.name, output);
+                            let mut output = round_budget.admit_for(&self.session.id, &tc.name, output);
                             if let Some(reminder) = rule_passive.get(&index) {
                                 output.output.push_str(reminder);
                             }

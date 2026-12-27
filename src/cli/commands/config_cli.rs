@@ -127,7 +127,9 @@ fn set(key: &str, value: &str) -> Result<()> {
             );
             Ok(())
         }
-        _ => anyhow::bail!("Setting '{key}' is not writable via `config set`; edit config.toml directly."),
+        _ => anyhow::bail!(
+            "`config set` does not write '{key}'. It writes language, timezone, memory.backend and memory backend options such as mnemopi.recall_limit; put any other setting in config.toml and run `config check`."
+        ),
     }
 }
 

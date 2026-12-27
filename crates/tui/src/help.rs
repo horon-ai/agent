@@ -108,8 +108,8 @@ Keys:
   Alt-L          copy the last answer to the terminal clipboard
   Alt-C          copy the newest code block to the terminal clipboard
   While a replay plays, space pauses, left/right seek five seconds,
-  +/- change the speed, home/end jump to the start or the end, and esc
-  stops it.
+  +/- change the speed, home/end jump to the start or the end, up/down
+  or page up/down scroll, and esc or q stops it.
   Bindings are remapped in $HORON_HOME/keybindings.toml, and /help lists
   the keys in force. Copying uses the terminal's OSC 52 sequence: a
   terminal or a multiplexer that does not take it keeps the text on
@@ -155,7 +155,7 @@ Commands:
   /quit          leave
   /record [path] record the conversation to a local file (stop, status)
   /rename <title> save a title for the current session
-  /replay [path] play a recording, or the newest one (stop)
+  /replay [path] play a recording, or the newest one (esc or q stops)
   /resume [id]   pick a main session or resume any session by ID
   /settings      open the settings screen, generated from the registry
   /side [question]
@@ -164,7 +164,7 @@ Commands:
                  draft
   /stats         show the attached session's recorded token usage
   /swarm         list this session's swarm children and parent, and attach to one
-  /switch [id]   move to another stored session, or pick one from the list
+  /switch [name] switch the model, or pick one from the list (same as /model)
   /tools         browse the current session's enabled tools
   /unpin [id]    take a session out of the pinned group
   /update        install the latest release and keep open sessions connected

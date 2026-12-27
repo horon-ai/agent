@@ -878,7 +878,7 @@ impl Registry {
                     continue;
                 }
             };
-            let text = match std::fs::read_to_string(&path) {
+            let text = match crate::app::state_file::read_regular_file(&path) {
                 Ok(text) => text,
                 Err(error) => {
                     self.warnings.push(format!("cannot read {}: {error}", path.display()));

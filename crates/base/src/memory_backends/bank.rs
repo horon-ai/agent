@@ -92,7 +92,7 @@ fn git_layout(start: &Path) -> Option<(PathBuf, PathBuf)> {
             return Some((dir.to_path_buf(), dot_git));
         }
         if dot_git.is_file() {
-            if let Ok(text) = std::fs::read_to_string(&dot_git)
+            if let Ok(text) = crate::restricted_paths::read_regular_file(&dot_git)
                 && let Some(raw_gitdir) = text
                     .lines()
                     .find_map(|line| line.trim().strip_prefix("gitdir:"))
@@ -105,7 +105,7 @@ fn git_layout(start: &Path) -> Option<(PathBuf, PathBuf)> {
                 };
                 // Linked worktree gitdir contains a `commondir` file pointing to main `.git`.
                 let commondir_file = gitdir.join("commondir");
-                if let Ok(common_rel) = std::fs::read_to_string(&commondir_file) {
+                if let Ok(common_rel) = crate::restricted_paths::read_regular_file(&commondir_file) {
                     let common_rel = common_rel.trim();
                     let common_git = if Path::new(common_rel).is_absolute() {
                         PathBuf::from(common_rel)
@@ -143,7 +143,7 @@ fn git_layout(start: &Path) -> Option<(PathBuf, PathBuf)> {
 pub fn git_remote_project_key(primary_root: &Path) -> Option<String> {
     let (_, common_git) = git_layout(primary_root)?;
     let config_path = common_git.join("config");
-    let config = match std::fs::read_to_string(&config_path) {
+    let config = match crate::restricted_paths::read_regular_file(&config_path) {
         Ok(config) => config,
         Err(err) => {
             crate::logging::debug(&format!(

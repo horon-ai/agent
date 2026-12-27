@@ -1026,11 +1026,11 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Zh, K::NoticeRecordSaved) => "录制已保存至 {path}（{events} 个事件）",
         (L::Es, K::NoticeRecordSaved) => "grabación guardada en {path} ({events} eventos)",
 
-        (L::En, K::NoticeReplayAlreadyPlaying) => "a replay is already playing; /replay stop ends it",
-        (L::Ko, K::NoticeReplayAlreadyPlaying) => "이미 재생 중입니다. /replay stop으로 중지하세요",
-        (L::Jp, K::NoticeReplayAlreadyPlaying) => "すでに再生中です。/replay stop で停止します",
-        (L::Zh, K::NoticeReplayAlreadyPlaying) => "已在回放中；使用 /replay stop 停止",
-        (L::Es, K::NoticeReplayAlreadyPlaying) => "ya hay una reproducción en curso; /replay stop la detiene",
+        (L::En, K::NoticeReplayAlreadyPlaying) => "a replay is already playing; press esc or q to end it",
+        (L::Ko, K::NoticeReplayAlreadyPlaying) => "이미 재생 중입니다. esc 또는 q로 중지하세요",
+        (L::Jp, K::NoticeReplayAlreadyPlaying) => "すでに再生中です。esc または q で停止します",
+        (L::Zh, K::NoticeReplayAlreadyPlaying) => "已在回放中；按 esc 或 q 停止",
+        (L::Es, K::NoticeReplayAlreadyPlaying) => "ya hay una reproducción en curso; pulsa esc o q para detenerla",
 
         (L::En, K::NoticeReplayTurnRunning) => "the turn is still running; /replay works once it ends",
         (L::Ko, K::NoticeReplayTurnRunning) => "턴이 실행 중입니다. 끝난 뒤 /replay를 사용할 수 있습니다",

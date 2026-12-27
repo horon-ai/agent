@@ -132,7 +132,7 @@ fn known_settings_only(path: &Path, table: toml::Table) -> anyhow::Result<toml::
 }
 
 fn read_table(path: &Path) -> anyhow::Result<toml::Table> {
-    let text = std::fs::read_to_string(path)
+    let text = crate::restricted_paths::read_regular_file(path)
         .map_err(|error| anyhow::anyhow!("Failed to read config overlay {}: {error}", path.display()))?;
     text.parse::<toml::Table>()
         .map_err(|error| anyhow::anyhow!("Failed to parse config overlay {}: {error}", path.display()))
@@ -152,7 +152,7 @@ pub(super) fn merge(base: &mut toml::Table, top: toml::Table) {
 
 fn read_base_table(path: &Path) -> anyhow::Result<toml::Table> {
     if path.exists() {
-        let text = std::fs::read_to_string(path)
+        let text = crate::restricted_paths::read_regular_file(path)
             .map_err(|error| anyhow::anyhow!("Failed to read config file {}: {error}", path.display()))?;
         text.parse::<toml::Table>()
             .map_err(|error| anyhow::anyhow!("Failed to parse config file {}: {error}", path.display()))
@@ -208,4 +208,47 @@ pub(super) fn load(path: &Path) -> anyhow::Result<(Config, toml::Value)> {
         .try_into()
         .map_err(|error| anyhow::anyhow!("Invalid configuration after applying the run overlays: {error}"))?;
     Ok((validate_merged_config(config)?, document))
+}
+
+#[cfg(test)]
+mod fifo_tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn config_overlay_git_bank_and_token_file_refuse_fifos_without_blocking() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let fifo = dir.path().join("pipe.toml");
+        if !Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success() && fifo.exists())
+        {
+            return;
+        }
+
+        let overlay_err = read_table(&fifo).expect_err("FIFO overlay must fail");
+        assert!(
+            overlay_err.to_string().contains("not a regular file"),
+            "unexpected overlay error: {overlay_err}"
+        );
+
+        let token_err = crate::memory::export::control_plane::Secret::resolve(None, Some(&fifo))
+            .expect_err("FIFO token file must fail");
+        assert!(
+            format!("{token_err:#}").contains("not a regular file"),
+            "unexpected token error: {token_err:#}"
+        );
+
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).expect("create .git");
+        let git_config = repo.join(".git").join("config");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&git_config)
+                .status()
+                .is_ok_and(|s| s.success() && git_config.exists())
+        );
+        assert_eq!(crate::memory_backends::bank::git_remote_project_key(&repo), None);
+    }
 }

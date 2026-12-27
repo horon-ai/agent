@@ -755,11 +755,13 @@ impl SettingsOverlay {
         {
             // interval and autolearn were also reported by read-only daemons.
             // The first writable schema always includes this new-only key.
-            self.notice("This daemon does not support editing the selected memory setting.".into());
+            self.notice(
+                crate::i18n::session(self.lang, crate::i18n::SessionKey::SettingsDaemonMemoryUnsupported).into(),
+            );
             return Outcome::Handled;
         }
         if tune.is_some() && !spec.accepts(&current) {
-            self.notice("The daemon reported an invalid value; no setting was saved.".into());
+            self.notice(crate::i18n::session(self.lang, crate::i18n::SessionKey::SettingsDaemonInvalidValue).into());
             return Outcome::Handled;
         }
         match self.mode.clone() {
@@ -826,7 +828,7 @@ impl SettingsOverlay {
                     None => {
                         self.mode = Mode::Edit {
                             buffer,
-                            error: Some(edit_error(spec)),
+                            error: Some(i18n::session_format::format_setting_edit_error(self.lang, spec)),
                         };
                         Outcome::Handled
                     }
@@ -842,7 +844,7 @@ impl SettingsOverlay {
         if !spec.accepts(&value) {
             self.mode = Mode::Edit {
                 buffer: raw_text(&value),
-                error: Some(format!("{} needs {}", spec.ui.label, spec.kind.label())),
+                error: Some(i18n::session_format::format_setting_type_error(self.lang, spec)),
             };
             return Outcome::Handled;
         }
@@ -1024,21 +1026,9 @@ fn edit_value(spec: &SettingSpec, buffer: &str) -> Option<SettingValue> {
     }
 }
 
-/// What an editor says when its line is not the declared kind.
-fn edit_error(spec: &SettingSpec) -> String {
-    let label = spec.ui.label;
-    if !matches!(spec.kind, SettingKind::Number) {
-        return format!("{label} needs {}", spec.kind.label());
-    }
-    match spec.range().map(|range| (*range.start(), *range.end())) {
-        None => format!("{label} needs a whole number"),
-        Some((min, i64::MAX)) => format!("{label} needs a whole number, {min} or more"),
-        Some((min, max)) => format!("{label} needs a whole number from {min} to {max}"),
-    }
-}
-
 /// The theme names the pick list offers: the built-in themes, then the user
-/// files in `dir`, sorted.
+/// files in `dir`, sorted. Non-regular entries (directories, FIFOs, broken
+/// symlinks) are skipped so selecting a theme never targets a non-file entry.
 fn theme_choices(dir: &std::path::Path) -> Vec<String> {
     let builtins = crate::theme::builtin_names();
     let mut choices: Vec<String> = builtins.iter().map(|name| (*name).to_string()).collect();
@@ -1049,6 +1039,9 @@ fn theme_choices(dir: &std::path::Path) -> Vec<String> {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
+            continue;
+        }
+        if !std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
             continue;
         }
         let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
