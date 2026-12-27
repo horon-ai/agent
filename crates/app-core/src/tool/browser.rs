@@ -64,7 +64,12 @@ enum To {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Input {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     action: Action,
     url: Option<String>,
     target: Option<String>,

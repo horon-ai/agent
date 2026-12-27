@@ -20,6 +20,7 @@ const CONSULT_TOOLS: [&str; 4] = crate::session_scope::CONSULT_TOOLS;
 
 /// One child of a `spawn_many` call.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct SpawnBatchTask {
     label: Option<String>,
     #[serde(default)]

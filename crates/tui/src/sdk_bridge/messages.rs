@@ -325,6 +325,8 @@ pub enum Incoming {
         gone: Vec<String>,
         unverified: usize,
     },
+    /// `/retry` was accepted and the daemon is continuing the failed turn.
+    RetryingTurn,
     /// A requested retry ran nothing, and the sentence saying why.
     ///
     /// Separate from a notice because the press already claimed the turn on

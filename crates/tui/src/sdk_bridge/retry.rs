@@ -30,9 +30,7 @@ pub(super) fn retry(client: &HoronAgentClient, session_id: &str) -> Result<Incom
     // The answer is the daemon's, not an assumption: a stale run, a run still
     // executing, or a stop no retry can fix comes back as an error here, and the
     // client shows it instead of a turn that never started.
-    client
-        .continue_run(session_id, run_id)
-        .map(|()| Incoming::Info("continuing the failed turn".to_string()))
+    client.continue_run(session_id, run_id).map(|()| Incoming::RetryingTurn)
 }
 
 /// The run the runtime state says may be continued, or the sentence saying why

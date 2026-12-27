@@ -23,7 +23,6 @@ use crate::tool::ToolEffects;
 use crate::tool::path_policy::{named_path_texts, named_paths};
 use horon_agent_time::{Duration as TimeDelta, Timestamp};
 use serde::{Deserialize, Serialize};
-use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
@@ -182,43 +181,29 @@ fn load_grants_from(path: &Path) -> Vec<Grant> {
 
 /// The canonical form of a path a grant could name.
 ///
-/// The path itself is canonicalized when it exists. When it does not (a file
-/// about to be created), the deepest existing ancestor is canonicalized and the
-/// missing names are appended, so the answer covers the file the call will
-/// create. A component that cannot be resolved yields `None`: such a path is
-/// never grant-eligible and therefore asks.
+/// Resolves existing paths, symlink chains, and dangling symlinks (for files
+/// about to be created through a symlink) via [`crate::tool::path_policy::resolve_target_realpath`].
+/// A relative path or a path that cannot be resolved safely (such as a symlink
+/// cycle) yields `None`: such a path is never grant-eligible and therefore asks.
 pub(crate) fn canonical_target(path: &Path) -> Option<PathBuf> {
     if !path.is_absolute() {
         return None;
     }
-    let mut existing: PathBuf = path
+    let cleaned: PathBuf = path
         .components()
         .filter(|component| !matches!(component, Component::CurDir))
         .collect();
-    if existing.as_os_str().is_empty() {
+    if cleaned.as_os_str().is_empty() {
         return None;
     }
-    let mut tail: Vec<OsString> = Vec::new();
-    loop {
-        if let Ok(resolved) = existing.canonicalize() {
-            let mut resolved = resolved;
-            for name in tail.iter().rev() {
-                resolved.push(name);
-            }
-            return Some(resolved);
-        }
-        // `..` is resolved only by an existing directory, so an unresolved one
-        // cannot be compared safely.
-        if matches!(
-            existing.components().next_back(),
-            Some(Component::ParentDir | Component::RootDir | Component::Prefix(_))
-        ) {
-            return None;
-        }
-        tail.push(existing.file_name()?.to_os_string());
-        existing.pop();
-        if existing.as_os_str().is_empty() {
-            return None;
+    match crate::tool::path_policy::resolve_target_realpath(&cleaned) {
+        Ok(resolved) => Some(resolved),
+        Err(error) => {
+            crate::logging::debug(&format!(
+                "[approval-grants] could not resolve canonical target for {}: {error}",
+                path.display()
+            ));
+            None
         }
     }
 }

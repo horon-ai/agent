@@ -801,3 +801,91 @@ fn side_flag_boundary_settings_narrow_tabs_and_command_notices_localize_in_korea
         crate::transcript::Item::Warning(text) if text.contains("제어 문자가 없는 제목을 입력하세요: /rename <제목>")
     )));
 }
+
+#[test]
+fn korean_voice_say_bare_thinking_retry_cancel_and_mcp_notices() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new("test".to_string(), rx);
+    app.language = crate::i18n::Language::Ko;
+    app.session_id = Some("session_ko2".to_string());
+
+    // Bare `/voice say` must ask for text instead of falling through to usage.
+    app.submit("/voice say");
+    app.submit("/voice cancel");
+    app.submit("/live stop");
+    app.toggle_thinking();
+    app.toggle_thinking();
+
+    // Disconnected `/mcp` and `/retry` warnings in Korean.
+    app.disconnected = true;
+    app.submit("/mcp");
+    app.submit("/retry");
+    app.disconnected = false;
+
+    // Pending-turn `/retry` warning, then `Incoming::RetryingTurn`, then standard cancellation.
+    app.pending_turn = true;
+    app.submit("/retry");
+    app.pending_turn = false;
+    tx.send(crate::sdk_bridge::Incoming::RetryingTurn).expect("send retry");
+    crate::loop_io::drain_events(&mut app);
+    app.apply_event(&horon_agent_sdk::api::ApiEvent::TurnStopped {
+        session_id: "session_ko2".to_string(),
+        reason: horon_agent_sdk::api::TurnStopReason::Interrupted,
+        provider_stop_reason: None,
+        message: "The turn was interrupted by a cancellation request.".to_string(),
+    });
+
+    let notices: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        notices.contains(&"음성: /voice say 뒤에 읽을 텍스트를 입력하세요"),
+        "{notices:?}"
+    );
+    assert!(
+        notices.contains(&"음성: 취소했습니다. 작성 중인 입력은 그대로입니다"),
+        "{notices:?}"
+    );
+    assert!(
+        notices.iter().any(|n| n.contains("실시간 음성: 중지했습니다")),
+        "{notices:?}"
+    );
+    assert!(
+        notices.iter().any(|n| n.contains("이 세션에서 추론을 숨깁니다")),
+        "{notices:?}"
+    );
+    assert!(
+        notices.iter().any(|n| n.contains("이 세션에서 추론을 표시합니다")),
+        "{notices:?}"
+    );
+    assert!(notices.contains(&"실패한 턴을 이어서 실행합니다"), "{notices:?}");
+    assert!(notices.contains(&"취소 요청으로 턴이 중단되었습니다."), "{notices:?}");
+
+    let warnings: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Warning(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        warnings.contains(&"하네스 연결이 끊어져 MCP 서버를 조회할 수 없습니다"),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.contains(&"재시도: 하네스 연결이 끊어져 턴을 이어서 실행할 수 없습니다"),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.contains(&"재시도: 현재 턴이 실행 중이어서 이어서 실행할 실패한 턴이 없습니다"),
+        "{warnings:?}"
+    );
+}

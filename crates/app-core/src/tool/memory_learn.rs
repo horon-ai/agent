@@ -23,6 +23,7 @@ impl MemoryLearnTool {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LearnSkillArgs {
     #[serde(default = "default_skill_action")]
     action: String,
@@ -36,7 +37,12 @@ fn default_skill_action() -> String {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LearnInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     #[serde(default, alias = "lesson", alias = "content")]
     memory: Option<String>,
     #[serde(default)]

@@ -178,11 +178,12 @@ impl App {
         // A live notice rather than a recorded one: the toggle can be pressed
         // while an answer is streaming, and committing that half-written answer
         // to draw a line above it would split the message in two.
-        let notice = if show {
-            "reasoning shown for this session: it is kept from the next delta, the deltas dropped meanwhile stay gone, and the reasoning effort is unchanged"
+        let key = if show {
+            crate::i18n::DetailKey::ThinkingShown
         } else {
-            "reasoning hidden for this session: later deltas are dropped, the reasoning already committed stays on screen, and the reasoning effort is unchanged"
+            crate::i18n::DetailKey::ThinkingHidden
         };
+        let notice = crate::i18n::detail(self.language, key);
         self.transcript.push_live_notice(notice.to_string());
     }
 }

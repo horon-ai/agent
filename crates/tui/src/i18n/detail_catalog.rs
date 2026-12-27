@@ -100,6 +100,37 @@ pub enum DetailKey {
     HideThinkingNotice,
     HideThinkingKeyShows,
     HideThinkingUnbound,
+    McpDisconnected,
+    ImageInCommand,
+    ThinkingShown,
+    ThinkingHidden,
+    RetryDisconnected,
+    RetryTurnRunning,
+    RetryContinuing,
+    TurnInterrupted,
+    VoiceUsage,
+    VoiceConsentPrompt,
+    VoiceConsentRecorded,
+    VoiceConsentForgotten,
+    VoiceCancelled,
+    VoicePlaybackStopped,
+    VoiceNothingRunning,
+    VoiceRecognizing,
+    VoiceSayNeedsText,
+    VoiceSpeakingLocally,
+    VoiceNoAnswerToRead,
+    VoiceNoSpeechRecognized,
+    LiveUsage,
+    LiveConsentPrompt,
+    LiveConsentRecorded,
+    LiveConsentForgotten,
+    LiveStopped,
+    LiveLeft,
+    LiveConnecting,
+    LiveCapturing,
+    LiveCaptureFinishing,
+    LiveCaptureDiscarded,
+    LiveCaptureCancelled,
 }
 
 /// Look up `key` in `lang`; returns `None` when not translated so callers fall
@@ -760,6 +791,311 @@ pub fn lookup(lang: Language, key: DetailKey) -> Option<&'static str> {
         (L::Jp, K::HideThinkingUnbound) => "表示キーが未割り当てです。/help で現在のキー一覧を確認できます",
         (L::Zh, K::HideThinkingUnbound) => "未绑定显示快捷键；/help 可查看当前快捷键",
         (L::Es, K::HideThinkingUnbound) => "no hay tecla asignada para mostrarlo; /help lista las teclas activas",
+
+        // --- /mcp, image-in-command, thinking toggle, /retry, cancel ---
+        (L::En, K::McpDisconnected) => "the harness connection is gone; MCP servers cannot be inspected",
+        (L::Ko, K::McpDisconnected) => "하네스 연결이 끊어져 MCP 서버를 조회할 수 없습니다",
+        (L::Jp, K::McpDisconnected) => "ハーネス接続が切れているため、MCP サーバーを確認できません",
+        (L::Zh, K::McpDisconnected) => "与运行时的连接已断开，无法检查 MCP 服务器",
+        (L::Es, K::McpDisconnected) => {
+            "se perdió la conexión con el entorno; no se pueden inspeccionar los servidores MCP"
+        }
+
+        (L::En, K::ImageInCommand) => {
+            "an attached image is sent with a message, not with a command; take it out of the command line"
+        }
+        (L::Ko, K::ImageInCommand) => "첨부 이미지는 명령이 아니라 메시지와 함께 보냅니다. 명령줄에서 이미지를 빼세요",
+        (L::Jp, K::ImageInCommand) => {
+            "添付画像はコマンドではなくメッセージと一緒に送信します。コマンド行から外してください"
+        }
+        (L::Zh, K::ImageInCommand) => "附加的图片应随消息发送，而不是随命令发送；请先从命令行中移除",
+        (L::Es, K::ImageInCommand) => {
+            "una imagen adjunta se envía con un mensaje, no con un comando; quítala de la línea del comando"
+        }
+
+        (L::En, K::ThinkingShown) => {
+            "reasoning shown for this session: it is kept from the next delta, the deltas dropped meanwhile stay gone, and the reasoning effort is unchanged"
+        }
+        (L::Ko, K::ThinkingShown) => {
+            "이 세션에서 추론을 표시합니다: 다음 델타부터 표시되며 그동안 버려진 내용은 복구되지 않고, 추론 강도는 그대로 유지됩니다"
+        }
+        (L::Jp, K::ThinkingShown) => {
+            "このセッションで推論を表示します。次のデルタから保持され、非表示中に破棄された分は戻りません。推論レベルは変わりません"
+        }
+        (L::Zh, K::ThinkingShown) => {
+            "已为当前会话显示推理过程：从下一个增量开始保留，此前丢弃的增量不会恢复，推理强度保持不变"
+        }
+        (L::Es, K::ThinkingShown) => {
+            "razonamiento visible en esta sesión: se conserva desde el siguiente delta, lo descartado no vuelve y el esfuerzo no cambia"
+        }
+
+        (L::En, K::ThinkingHidden) => {
+            "reasoning hidden for this session: later deltas are dropped, the reasoning already committed stays on screen, and the reasoning effort is unchanged"
+        }
+        (L::Ko, K::ThinkingHidden) => {
+            "이 세션에서 추론을 숨깁니다: 이후 델타는 버려지고 이미 기록된 추론은 화면에 남으며, 추론 강도는 그대로 유지됩니다"
+        }
+        (L::Jp, K::ThinkingHidden) => {
+            "このセッションで推論を非表示にします。以降のデルタは破棄され、表示済みの推論はそのまま残ります。推論レベルは変わりません"
+        }
+        (L::Zh, K::ThinkingHidden) => {
+            "已为当前会话隐藏推理过程：后续增量将被丢弃，已提交的推理仍保留在屏幕上，推理强度保持不变"
+        }
+        (L::Es, K::ThinkingHidden) => {
+            "razonamiento oculto en esta sesión: los siguientes deltas se descartan, lo ya mostrado permanece y el esfuerzo no cambia"
+        }
+
+        (L::En, K::RetryDisconnected) => "retry: the connection to the harness is gone, so no turn can be continued",
+        (L::Ko, K::RetryDisconnected) => "재시도: 하네스 연결이 끊어져 턴을 이어서 실행할 수 없습니다",
+        (L::Jp, K::RetryDisconnected) => "再試行: ハーネス接続が切れているためターンを続行できません",
+        (L::Zh, K::RetryDisconnected) => "重试：与运行时的连接已断开，无法继续该轮次",
+        (L::Es, K::RetryDisconnected) => {
+            "reintentar: se perdió la conexión con el entorno, no se puede continuar el turno"
+        }
+
+        (L::En, K::RetryTurnRunning) => "retry: a turn is running, so there is no failed turn to continue",
+        (L::Ko, K::RetryTurnRunning) => "재시도: 현재 턴이 실행 중이어서 이어서 실행할 실패한 턴이 없습니다",
+        (L::Jp, K::RetryTurnRunning) => "再試行: ターンを実行中のため、続行できる失敗ターンがありません",
+        (L::Zh, K::RetryTurnRunning) => "重试：当前有轮次正在运行，没有可继续的失败轮次",
+        (L::Es, K::RetryTurnRunning) => "reintentar: hay un turno en curso, no hay un turno fallido que continuar",
+
+        (L::En, K::RetryContinuing) => "continuing the failed turn",
+        (L::Ko, K::RetryContinuing) => "실패한 턴을 이어서 실행합니다",
+        (L::Jp, K::RetryContinuing) => "失敗したターンを続行します",
+        (L::Zh, K::RetryContinuing) => "正在继续失败的轮次",
+        (L::Es, K::RetryContinuing) => "continuando el turno fallido",
+
+        (L::En, K::TurnInterrupted) => "The turn was interrupted by a cancellation request.",
+        (L::Ko, K::TurnInterrupted) => "취소 요청으로 턴이 중단되었습니다.",
+        (L::Jp, K::TurnInterrupted) => "キャンセル要求によりターンが中断されました。",
+        (L::Zh, K::TurnInterrupted) => "该轮次因取消请求而中断。",
+        (L::Es, K::TurnInterrupted) => "El turno se interrumpió por una solicitud de cancelación.",
+
+        // --- /voice ---
+        (L::En, K::VoiceUsage) => crate::voice::USAGE,
+        (L::Ko, K::VoiceUsage) => {
+            "음성: /voice로 받아쓰기를 시작하거나 끝냅니다. consent, forget, stop, cancel, say <문장>, read, status도 지원합니다"
+        }
+        (L::Jp, K::VoiceUsage) => {
+            "音声: /voice で音声入力を開始・終了します。consent, forget, stop, cancel, say <文>, read, status も使えます"
+        }
+        (L::Zh, K::VoiceUsage) => {
+            "语音：/voice 开始或结束听写；还支持 consent、forget、stop、cancel、say <文本>、read、status"
+        }
+        (L::Es, K::VoiceUsage) => {
+            "voz: /voice inicia o termina el dictado; también consent, forget, stop, cancel, say <texto>, read, status"
+        }
+
+        (L::En, K::VoiceConsentPrompt) => crate::voice::CONSENT,
+        (L::Ko, K::VoiceConsentPrompt) => {
+            "음성: 로컬 음성은 이 기기의 마이크와 설치된 프로그램을 사용합니다. 오디오와 인식된 텍스트는 이 기기 밖(하네스·모델·네트워크)으로 전송되지 않으며, 시스템이 마이크 권한을 물을 수 있습니다. 거부해도 텍스트 입력은 그대로 유지됩니다. 이 세션에서 허용하려면 /voice consent를 입력하세요."
+        }
+        (L::Jp, K::VoiceConsentPrompt) => {
+            "音声: ローカル音声はこの端末のマイクとインストール済みプログラムを使います。音声と認識テキストは端末外へ送信されません。マイク権限を拒否してもテキスト入力は維持されます。このセッションで許可するには /voice consent と入力してください。"
+        }
+        (L::Zh, K::VoiceConsentPrompt) => {
+            "语音：本地语音仅使用本机麦克风和已安装程序，音频与识别文本不会离开本机。拒绝麦克风权限不会影响文本输入。输入 /voice consent 以在当前会话允许录音。"
+        }
+        (L::Es, K::VoiceConsentPrompt) => {
+            "voz: la voz local usa el micrófono y programas de este equipo; ni el audio ni el texto salen del dispositivo. Escribe /voice consent para permitir la captura en esta sesión."
+        }
+
+        (L::En, K::VoiceConsentRecorded) => {
+            "voice: consent recorded for this session; switching sessions, losing the connection or leaving forgets it, and nothing leaves this device"
+        }
+        (L::Ko, K::VoiceConsentRecorded) => {
+            "음성: 이 세션의 동의를 기록했습니다. 세션을 전환하거나 연결이 끊기거나 종료하면 해제되며, 어떤 데이터도 기기 밖으로 나가지 않습니다"
+        }
+        (L::Jp, K::VoiceConsentRecorded) => {
+            "音声: このセッションの同意を記録しました。セッション切替・切断・終了で解除され、データは端末外へ送信されません"
+        }
+        (L::Zh, K::VoiceConsentRecorded) => {
+            "语音：已记录当前会话的同意；切换会话、断开连接或退出时会自动撤销，数据不会离开本机"
+        }
+        (L::Es, K::VoiceConsentRecorded) => {
+            "voz: consentimiento registrado para esta sesión; al cambiar de sesión, desconectarse o salir se olvida y nada sale del dispositivo"
+        }
+
+        (L::En, K::VoiceConsentForgotten) => {
+            "voice: consent forgotten; any capture, recognition or playback was stopped"
+        }
+        (L::Ko, K::VoiceConsentForgotten) => {
+            "음성: 동의를 철회했습니다. 진행 중이던 녹음·인식·재생을 모두 중지했습니다"
+        }
+        (L::Jp, K::VoiceConsentForgotten) => "音声: 同意を取り消しました。録音・認識・再生をすべて停止しました",
+        (L::Zh, K::VoiceConsentForgotten) => "语音：已撤销同意；正在进行的录音、识别或播放已停止",
+        (L::Es, K::VoiceConsentForgotten) => {
+            "voz: consentimiento revocado; se detuvo cualquier captura, reconocimiento o reproducción"
+        }
+
+        (L::En, K::VoiceCancelled) => "voice: cancelled; the draft is unchanged",
+        (L::Ko, K::VoiceCancelled) => "음성: 취소했습니다. 작성 중인 입력은 그대로입니다",
+        (L::Jp, K::VoiceCancelled) => "音声: キャンセルしました。下書きは変更されていません",
+        (L::Zh, K::VoiceCancelled) => "语音：已取消；草稿保持不变",
+        (L::Es, K::VoiceCancelled) => "voz: cancelado; el borrador no cambió",
+
+        (L::En, K::VoicePlaybackStopped) => "voice: playback stopped",
+        (L::Ko, K::VoicePlaybackStopped) => "음성: 재생을 중지했습니다",
+        (L::Jp, K::VoicePlaybackStopped) => "音声: 再生を停止しました",
+        (L::Zh, K::VoicePlaybackStopped) => "语音：已停止播放",
+        (L::Es, K::VoicePlaybackStopped) => "voz: reproducción detenida",
+
+        (L::En, K::VoiceNothingRunning) => "voice: nothing is running",
+        (L::Ko, K::VoiceNothingRunning) => "음성: 실행 중인 작업이 없습니다",
+        (L::Jp, K::VoiceNothingRunning) => "音声: 実行中の処理はありません",
+        (L::Zh, K::VoiceNothingRunning) => "语音：当前没有运行中的任务",
+        (L::Es, K::VoiceNothingRunning) => "voz: no hay nada en ejecución",
+
+        (L::En, K::VoiceRecognizing) => "voice: recognizing on this device; the draft is not sent",
+        (L::Ko, K::VoiceRecognizing) => "음성: 이 기기에서 음성을 인식 중입니다. 입력은 자동 전송되지 않습니다",
+        (L::Jp, K::VoiceRecognizing) => "音声: この端末で認識しています。下書きは自動送信されません",
+        (L::Zh, K::VoiceRecognizing) => "语音：正在本机识别；草稿不会自动发送",
+        (L::Es, K::VoiceRecognizing) => "voz: reconociendo en este dispositivo; el borrador no se envía",
+
+        (L::En, K::VoiceSayNeedsText) => "voice: /voice say needs the text to speak",
+        (L::Ko, K::VoiceSayNeedsText) => "음성: /voice say 뒤에 읽을 텍스트를 입력하세요",
+        (L::Jp, K::VoiceSayNeedsText) => "音声: /voice say には読み上げるテキストが必要です",
+        (L::Zh, K::VoiceSayNeedsText) => "语音：/voice say 需要提供要朗读的文本",
+        (L::Es, K::VoiceSayNeedsText) => "voz: /voice say necesita el texto a leer",
+
+        (L::En, K::VoiceSpeakingLocally) => "voice: speaking locally; /voice stop or esc stops it",
+        (L::Ko, K::VoiceSpeakingLocally) => "음성: 로컬에서 읽는 중입니다. /voice stop 또는 esc로 중지합니다",
+        (L::Jp, K::VoiceSpeakingLocally) => "音声: ローカルで読み上げ中です。/voice stop または esc で停止します",
+        (L::Zh, K::VoiceSpeakingLocally) => "语音：正在本地朗读；运行 /voice stop 或按 esc 停止",
+        (L::Es, K::VoiceSpeakingLocally) => "voz: leyendo localmente; /voice stop o esc lo detiene",
+
+        (L::En, K::VoiceNoAnswerToRead) => "voice: there is no answer to read yet",
+        (L::Ko, K::VoiceNoAnswerToRead) => "음성: 읽을 응답이 아직 없습니다",
+        (L::Jp, K::VoiceNoAnswerToRead) => "音声: 読み上げる回答がまだありません",
+        (L::Zh, K::VoiceNoAnswerToRead) => "语音：还没有可朗读的回复",
+        (L::Es, K::VoiceNoAnswerToRead) => "voz: todavía no hay ninguna respuesta para leer",
+
+        (L::En, K::VoiceNoSpeechRecognized) => "voice: no speech was recognized",
+        (L::Ko, K::VoiceNoSpeechRecognized) => "음성: 인식된 음성이 없습니다",
+        (L::Jp, K::VoiceNoSpeechRecognized) => "音声: 音声を認識できませんでした",
+        (L::Zh, K::VoiceNoSpeechRecognized) => "语音：未识别到语音",
+        (L::Es, K::VoiceNoSpeechRecognized) => "voz: no se reconoció voz",
+
+        // --- /live ---
+        (L::En, K::LiveUsage) => crate::voice::live::USAGE,
+        (L::Ko, K::LiveUsage) => {
+            "실시간 음성: /live로 실시간 음성 모드/입력을 전환합니다. consent, forget, start, talk, end, stop, reconnect, leave, status도 지원합니다"
+        }
+        (L::Jp, K::LiveUsage) => {
+            "ライブ音声: /live でライブ音声モード・入力を切り替えます。consent, forget, start, talk, end, stop, reconnect, leave, status も使えます"
+        }
+        (L::Zh, K::LiveUsage) => {
+            "实时语音：/live 切换实时语音模式/采集；还支持 consent、forget、start、talk、end、stop、reconnect、leave、status"
+        }
+        (L::Es, K::LiveUsage) => {
+            "voz en vivo: /live alterna el modo/captura de audio; también consent, forget, start, talk, end, stop, reconnect, leave, status"
+        }
+
+        (L::En, K::LiveConsentPrompt) => crate::voice::live::CONSENT,
+        (L::Ko, K::LiveConsentPrompt) => {
+            "실시간 음성: 설정된 외부 어댑터/엔드포인트(`voice.live_command`, `voice.live_endpoint`)로 음성을 스트리밍합니다. 기본값은 꺼짐이며 사전 설정된 외부 엔드포인트는 없습니다. 이 세션에서 허용하려면 /live consent를 입력하세요."
+        }
+        (L::Jp, K::LiveConsentPrompt) => {
+            "ライブ音声: 設定された外部アダプタ/エンドポイント（`voice.live_command`, `voice.live_endpoint`）へ音声を送信します。既定ではオフです。このセッションで許可するには /live consent と入力してください。"
+        }
+        (L::Zh, K::LiveConsentPrompt) => {
+            "实时语音：将语音流式传输到你配置的外部适配器/端点（`voice.live_command`、`voice.live_endpoint`）。默认关闭且无预设第三方端点。输入 /live consent 以在当前会话允许。"
+        }
+        (L::Es, K::LiveConsentPrompt) => {
+            "voz en vivo: transmite audio a tu adaptador o endpoint configurado (`voice.live_command`, `voice.live_endpoint`). Está desactivada por defecto. Escribe /live consent para permitirla en esta sesión."
+        }
+
+        (L::En, K::LiveConsentRecorded) => {
+            "live voice: consent recorded for this session; switching sessions, disconnecting or leaving forgets it"
+        }
+        (L::Ko, K::LiveConsentRecorded) => {
+            "실시간 음성: 이 세션의 동의를 기록했습니다. 세션 전환·연결 끊김·종료 시 자동으로 해제됩니다"
+        }
+        (L::Jp, K::LiveConsentRecorded) => {
+            "ライブ音声: このセッションの同意を記録しました。セッション切替・切断・終了で自動的に解除されます"
+        }
+        (L::Zh, K::LiveConsentRecorded) => "实时语音：已记录当前会话的同意；切换会话、断线或退出时会自动撤销",
+        (L::Es, K::LiveConsentRecorded) => {
+            "voz en vivo: consentimiento registrado para esta sesión; al cambiar de sesión, desconectarse o salir se olvida"
+        }
+
+        (L::En, K::LiveConsentForgotten) => {
+            "live voice: consent forgotten and audio session stopped; text session active"
+        }
+        (L::Ko, K::LiveConsentForgotten) => {
+            "실시간 음성: 동의를 철회하고 오디오 세션을 중지했습니다. 텍스트 세션은 계속 활성 상태입니다"
+        }
+        (L::Jp, K::LiveConsentForgotten) => {
+            "ライブ音声: 同意を取り消し、音声セッションを停止しました。テキストセッションは継続中です"
+        }
+        (L::Zh, K::LiveConsentForgotten) => "实时语音：已撤销同意并停止音频会话；文本会话保持活跃",
+        (L::Es, K::LiveConsentForgotten) => {
+            "voz en vivo: consentimiento revocado y sesión de audio detenida; la sesión de texto sigue activa"
+        }
+
+        (L::En, K::LiveStopped) => "live voice: stopped; unsubmitted captures retired and text session active",
+        (L::Ko, K::LiveStopped) => {
+            "실시간 음성: 중지했습니다. 미전송 녹음을 폐기했으며 텍스트 세션은 계속 활성 상태입니다"
+        }
+        (L::Jp, K::LiveStopped) => "ライブ音声: 停止しました。未送信の録音を破棄し、テキストセッションは継続中です",
+        (L::Zh, K::LiveStopped) => "实时语音：已停止；未提交的采集已作废，文本会话保持活跃",
+        (L::Es, K::LiveStopped) => {
+            "voz en vivo: detenida; las capturas sin enviar se descartaron y la sesión de texto sigue activa"
+        }
+
+        (L::En, K::LiveLeft) => "live voice: left audio mode; consent forgotten and text session remains active",
+        (L::Ko, K::LiveLeft) => {
+            "실시간 음성: 오디오 모드를 종료했습니다. 동의를 해제했으며 텍스트 세션은 그대로 유지됩니다"
+        }
+        (L::Jp, K::LiveLeft) => "ライブ音声: 音声モードを終了しました。同意を解除し、テキストセッションは維持されます",
+        (L::Zh, K::LiveLeft) => "实时语音：已退出音频模式；同意已撤销，文本会话保持活跃",
+        (L::Es, K::LiveLeft) => {
+            "voz en vivo: saliste del modo de audio; el consentimiento se olvidó y la sesión de texto sigue activa"
+        }
+
+        (L::En, K::LiveConnecting) => "live voice: connecting adapter; /live leave returns to text mode anytime",
+        (L::Ko, K::LiveConnecting) => {
+            "실시간 음성: 어댑터에 연결 중입니다. 언제든 /live leave로 텍스트 모드로 돌아갈 수 있습니다"
+        }
+        (L::Jp, K::LiveConnecting) => {
+            "ライブ音声: アダプタに接続中です。いつでも /live leave でテキストモードに戻れます"
+        }
+        (L::Zh, K::LiveConnecting) => "实时语音：正在连接适配器；随时可运行 /live leave 返回文本模式",
+        (L::Es, K::LiveConnecting) => {
+            "voz en vivo: conectando adaptador; /live leave vuelve al modo texto en cualquier momento"
+        }
+
+        (L::En, K::LiveCapturing) => "live voice: capturing audio; /live end sends it, esc cancels without sending",
+        (L::Ko, K::LiveCapturing) => {
+            "실시간 음성: 오디오를 수집 중입니다. /live end로 전송하고 esc로 전송 없이 취소합니다"
+        }
+        (L::Jp, K::LiveCapturing) => "ライブ音声: 音声を収集中です。/live end で送信、esc で送信せずにキャンセルします",
+        (L::Zh, K::LiveCapturing) => "实时语音：正在采集音频；运行 /live end 发送，按 esc 取消而不发送",
+        (L::Es, K::LiveCapturing) => "voz en vivo: capturando audio; /live end la envía y esc cancela sin enviar",
+
+        (L::En, K::LiveCaptureFinishing) => "live voice: finishing capture; returning to ready",
+        (L::Ko, K::LiveCaptureFinishing) => "실시간 음성: 수집을 마무리하고 대기 상태로 돌아갑니다",
+        (L::Jp, K::LiveCaptureFinishing) => "ライブ音声: 収集を終了し、待機状態に戻ります",
+        (L::Zh, K::LiveCaptureFinishing) => "实时语音：正在结束采集，返回就绪状态",
+        (L::Es, K::LiveCaptureFinishing) => "voz en vivo: finalizando captura; volviendo a listo",
+
+        (L::En, K::LiveCaptureDiscarded) => "live voice: capture discarded; text session active",
+        (L::Ko, K::LiveCaptureDiscarded) => "실시간 음성: 수집을 폐기했습니다. 텍스트 세션은 활성 상태입니다",
+        (L::Jp, K::LiveCaptureDiscarded) => "ライブ音声: 収集を破棄しました。テキストセッションは継続中です",
+        (L::Zh, K::LiveCaptureDiscarded) => "实时语音：已丢弃采集；文本会话保持活跃",
+        (L::Es, K::LiveCaptureDiscarded) => "voz en vivo: captura descartada; la sesión de texto sigue activa",
+
+        (L::En, K::LiveCaptureCancelled) => "live voice: capture cancelled; draft and text session unchanged",
+        (L::Ko, K::LiveCaptureCancelled) => {
+            "실시간 음성: 수집을 취소했습니다. 작성 중인 입력과 텍스트 세션은 그대로입니다"
+        }
+        (L::Jp, K::LiveCaptureCancelled) => {
+            "ライブ音声: 収集をキャンセルしました。下書きとテキストセッションはそのままです"
+        }
+        (L::Zh, K::LiveCaptureCancelled) => "实时语音：已取消采集；草稿和文本会话保持不变",
+        (L::Es, K::LiveCaptureCancelled) => {
+            "voz en vivo: captura cancelada; el borrador y la sesión de texto no cambiaron"
+        }
     };
     Some(text)
 }

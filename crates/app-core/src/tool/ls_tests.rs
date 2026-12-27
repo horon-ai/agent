@@ -71,3 +71,43 @@ async fn a_path_that_cannot_be_listed_is_named() {
         .expect_err("a file");
     assert_eq!(file.to_string(), "Not a directory: file.txt");
 }
+
+#[test]
+fn ls_omits_entries_matching_restricted_paths() {
+    let _lock = crate::storage::lock_test_env();
+    let cfg_home = tempfile::tempdir().expect("config home");
+    let previous = std::env::var_os("HORON_HOME");
+    crate::env::set_var("HORON_HOME", cfg_home.path());
+    std::fs::write(
+        cfg_home.path().join("config.toml"),
+        "[tools]\nrestricted_paths = [\"**/secret/**\", \"vault.txt\"]\n",
+    )
+    .expect("write config");
+    crate::config::invalidate_config_cache();
+    struct Restore(Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(value) => crate::env::set_var("HORON_HOME", value),
+                None => crate::env::remove_var("HORON_HOME"),
+            }
+            crate::config::invalidate_config_cache();
+        }
+    }
+    let _restore = Restore(previous);
+
+    let root = tree(&["public.txt", "vault.txt", "secret/db_pass.txt"]);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let listing = list(root.path(), json!({})).await.expect("list root");
+        assert!(listing.contains("public.txt"), "{listing}");
+        assert!(!listing.contains("vault.txt"), "{listing}");
+        assert!(!listing.contains("db_pass.txt"), "{listing}");
+
+        let secret_listing = list(root.path(), json!({"path": "secret"})).await.expect("list secret");
+        assert!(!secret_listing.contains("db_pass.txt"), "{secret_listing}");
+    });
+}

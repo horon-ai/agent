@@ -123,10 +123,19 @@ impl Tool for LsTool {
         let base_path = params.path.unwrap_or_else(|| ".".to_string());
         let base = ctx.resolve_path(Path::new(&base_path));
         let ignore = Ignore::new(params.ignore);
+        let working_dir = ctx.working_dir.clone();
+        let check_restricted = !crate::config::config().tools.restricted_paths.is_empty();
 
         let listed = tokio::task::spawn_blocking(move || {
             let mut entries: Vec<DirEntry> = Vec::new();
-            let complete = collect_entries(&base, 0, &ignore, &mut entries)?;
+            let complete = collect_entries(
+                &base,
+                0,
+                &ignore,
+                working_dir.as_deref(),
+                check_restricted,
+                &mut entries,
+            )?;
             Ok::<_, std::io::Error>((entries, complete))
         })
         .await?;
@@ -179,13 +188,23 @@ fn render(base_path: &str, entries: &[DirEntry], complete: bool) -> String {
 ///
 /// Returns whether everything fit into [`MAX_ENTRIES`]. Only `dir` itself being
 /// unreadable is an error; a directory below it is listed with the reason.
-fn collect_entries(dir: &Path, depth: usize, ignore: &Ignore, entries: &mut Vec<DirEntry>) -> std::io::Result<bool> {
+fn collect_entries(
+    dir: &Path,
+    depth: usize,
+    ignore: &Ignore,
+    working_dir: Option<&Path>,
+    check_restricted: bool,
+    entries: &mut Vec<DirEntry>,
+) -> std::io::Result<bool> {
     let mut found: Vec<(bool, OsString)> = Vec::new();
     for item in std::fs::read_dir(dir)? {
         // An entry that disappears while it is read is not in the directory.
         let Ok(item) = item else { continue };
         let name = item.file_name();
         if ignore.covers(&name.to_string_lossy()) {
+            continue;
+        }
+        if check_restricted && crate::approval_grants::restricted_path_match(&dir.join(&name), working_dir).is_some() {
             continue;
         }
         // The type comes with the directory read, without another call on the file.
@@ -210,7 +229,7 @@ fn collect_entries(dir: &Path, depth: usize, ignore: &Ignore, entries: &mut Vec<
             unread: None,
         });
         let Some(below) = below else { continue };
-        match collect_entries(&below, depth + 1, ignore, entries) {
+        match collect_entries(&below, depth + 1, ignore, working_dir, check_restricted, entries) {
             Ok(true) => {}
             Ok(false) => return Ok(false),
             Err(error) => entries[index].unread = Some(error.to_string()),

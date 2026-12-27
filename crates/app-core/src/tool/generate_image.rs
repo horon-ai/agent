@@ -72,7 +72,12 @@ fn active_profile_name() -> Option<String> {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GenerateImageInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     prompt: String,
     #[serde(default)]
     size: Option<String>,

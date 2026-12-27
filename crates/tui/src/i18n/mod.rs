@@ -45,6 +45,16 @@ pub fn detail(lang: Language, key: DetailKey) -> &'static str {
     resolve_with_fallback(lang, |candidate| detail_catalog::lookup(candidate, key))
 }
 
+/// Localize the daemon's standard turn-cancellation sentence, preserving any
+/// custom interruption message unchanged.
+pub fn interrupted(lang: Language, message: &str) -> String {
+    if message == detail(Language::En, DetailKey::TurnInterrupted) {
+        detail(lang, DetailKey::TurnInterrupted).to_string()
+    } else {
+        message.to_string()
+    }
+}
+
 /// Format the display value for the `language` setting row in `/settings`.
 ///
 /// - When configured as `"auto"`, shows both `"auto"` and the resolved device

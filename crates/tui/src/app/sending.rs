@@ -351,7 +351,10 @@ impl App {
             )
         {
             self.keep_text(line);
-            self.warn("an attached image is sent with a message, not with a command; take it out of the command line");
+            self.warn(crate::i18n::detail(
+                self.language,
+                crate::i18n::DetailKey::ImageInCommand,
+            ));
             return None;
         }
         match resolved {
@@ -405,14 +408,20 @@ impl App {
     /// `/retry` and `alt+r`: ask the daemon to continue its last failed run.
     pub(crate) fn retry_turn(&mut self) -> Option<Action> {
         if self.disconnected {
-            self.warn("retry: the connection to the harness is gone, so no turn can be continued");
+            self.warn(crate::i18n::detail(
+                self.language,
+                crate::i18n::DetailKey::RetryDisconnected,
+            ));
             return None;
         }
         // A retry that started a turn is already the answer to a second press:
         // the daemon refuses a continuation for a run that moved on, and asking
         // it again would only add a refusal the user already saw.
         if self.pending_turn {
-            self.warn("retry: a turn is running, so there is no failed turn to continue");
+            self.warn(crate::i18n::detail(
+                self.language,
+                crate::i18n::DetailKey::RetryTurnRunning,
+            ));
             return None;
         }
         // Retrying is an action the user took, so like a sent message it clears

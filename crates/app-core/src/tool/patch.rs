@@ -16,7 +16,12 @@ impl PatchTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PatchInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     patch_text: String,
 }
 
@@ -209,18 +214,10 @@ impl Tool for PatchTool {
     }
 }
 
-/// A path identity that also works for a file that does not exist yet.
+/// A path identity that also works for a file that does not exist yet
+/// (including through dangling symlinks).
 fn identity_path(path: &Path) -> std::path::PathBuf {
-    if let Ok(canonical) = path.canonicalize() {
-        return canonical;
-    }
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => match parent.canonicalize() {
-            Ok(canonical) => canonical.join(name),
-            Err(_) => path.to_path_buf(),
-        },
-        _ => path.to_path_buf(),
-    }
+    super::path_policy::resolve_target_realpath(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// A git-style file header, not a body line whose content begins with `--`.

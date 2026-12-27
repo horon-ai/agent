@@ -264,6 +264,13 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 // folder the client was launched in.
                 app.apply_session_directory(working_dir.as_deref());
             }
+            Incoming::RetryingTurn => {
+                app.transcript.push_notice(crate::i18n::detail(
+                    app.language,
+                    crate::i18n::DetailKey::RetryContinuing,
+                ));
+                app.scroll.hold_newest();
+            }
             Incoming::RetryRefused(message) => app.retry_refused(&message),
             Incoming::RequestFailed(message) => app.request_failed(&message),
             Incoming::MemorySettingsNotice(message) => {

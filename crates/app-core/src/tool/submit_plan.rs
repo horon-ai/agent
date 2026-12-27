@@ -42,7 +42,12 @@ pub(crate) fn enabled() -> bool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SubmitPlanInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     plan: String,
     #[serde(default)]
     files: Vec<String>,

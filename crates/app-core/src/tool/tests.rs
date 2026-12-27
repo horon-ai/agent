@@ -654,6 +654,136 @@ async fn built_in_tools_reject_unknown_fields_and_empty_inputs() {
     assert!(mcp_err.to_string().contains("unknown field"), "{mcp_err}");
 }
 
+#[tokio::test]
+async fn remaining_builtin_tools_reject_unknown_fields_while_preserving_intent() {
+    let _env_lock = crate::storage::lock_test_env();
+    let cfg_home = tempfile::tempdir().expect("config home");
+    let previous_home = std::env::var_os("HORON_HOME");
+    crate::env::set_var("HORON_HOME", cfg_home.path());
+    std::fs::write(cfg_home.path().join("config.toml"), "[tools]\nplan_mode = true\n").expect("write config");
+    crate::config::invalidate_config_cache();
+    struct Restore(Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(value) => crate::env::set_var("HORON_HOME", value),
+                None => crate::env::remove_var("HORON_HOME"),
+            }
+            crate::config::invalidate_config_cache();
+        }
+    }
+    let _restore = Restore(previous_home);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sample = dir.path().join("sample.txt");
+    std::fs::write(&sample, "hello world\n").expect("seed sample");
+
+    let ctx = ToolContext {
+        session_id: "strict-remaining-tools".to_string(),
+        message_id: "msg-strict-2".to_string(),
+        tool_call_id: "call-strict-2".to_string(),
+        working_dir: Some(dir.path().to_path_buf()),
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: ToolExecutionMode::Direct,
+    };
+
+    // Valid read with `intent` and `accept_large_output` must still succeed.
+    let ok = read::ReadTool::new()
+        .execute(
+            serde_json::json!({
+                "file_path": "sample.txt",
+                "intent": "read sample",
+                "accept_large_output": true
+            }),
+            ctx.clone(),
+        )
+        .await
+        .expect("read with intent and accept_large_output must succeed");
+    assert!(ok.output.contains("hello world"), "{}", ok.output);
+
+    crate::plan_mode::set_state(&ctx.session_id, crate::plan_mode::PlanState::Planning);
+    let tools: Vec<(&str, Box<dyn Tool>, serde_json::Value)> = vec![
+        (
+            "read",
+            Box::new(read::ReadTool::new()),
+            serde_json::json!({"file_path": "sample.txt", "line_typo": 1}),
+        ),
+        (
+            "goal",
+            Box::new(goal::InitiativeTool::new()),
+            serde_json::json!({"action": "list", "extra_flag": true}),
+        ),
+        (
+            "browser",
+            Box::new(browser::BrowserTool),
+            serde_json::json!({"action": "close", "headless_typo": true}),
+        ),
+        (
+            "generate_image",
+            Box::new(generate_image::GenerateImageTool::new()),
+            serde_json::json!({"prompt": "cat", "quality_typo": "hd"}),
+        ),
+        (
+            "aux_complete",
+            Box::new(aux_complete::AuxCompleteTool::new()),
+            serde_json::json!({"prompt": "hi", "temperature_typo": 0.5}),
+        ),
+        (
+            "submit_plan",
+            Box::new(submit_plan::SubmitPlanTool::new()),
+            serde_json::json!({"plan": "Step 1", "approve_typo": true}),
+        ),
+        (
+            "patch",
+            Box::new(patch::PatchTool::new()),
+            serde_json::json!({"patch_text": "", "dry_run_typo": true}),
+        ),
+        (
+            "schedule",
+            Box::new(ambient::ScheduleTool::new()),
+            serde_json::json!({"action": "list", "cron_typo": "* * * * *"}),
+        ),
+        (
+            "memory_edit",
+            Box::new(memory_edit::MemoryEditTool::new()),
+            serde_json::json!({"id": "m1", "op": "forget", "force_typo": true}),
+        ),
+        (
+            "learn",
+            Box::new(memory_learn::MemoryLearnTool::new()),
+            serde_json::json!({"memory": "lesson", "extra_typo": 1}),
+        ),
+        (
+            "recall",
+            Box::new(memory_recall::MemoryRecallTool::new()),
+            serde_json::json!({"query": "lesson", "top_k_typo": 5}),
+        ),
+        (
+            "reflect",
+            Box::new(memory_reflect::MemoryReflectTool::new()),
+            serde_json::json!({"query": "lesson", "depth_typo": 2}),
+        ),
+        (
+            "retain",
+            Box::new(memory_retain::MemoryRetainTool::new()),
+            serde_json::json!({"content": "fact", "ttl_typo": 60}),
+        ),
+    ];
+
+    for (name, tool, payload) in tools {
+        let err = tool
+            .execute(payload, ctx.clone())
+            .await
+            .expect_err(&format!("{name} must reject unknown fields"));
+        assert!(
+            err.to_string().contains("unknown field"),
+            "{name} error did not mention unknown field: {err}"
+        );
+    }
+    crate::plan_mode::set_state(&ctx.session_id, crate::plan_mode::PlanState::Off);
+}
+
 #[path = "tests/mcp_collision.rs"]
 mod mcp_collision;
 

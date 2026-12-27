@@ -1,26 +1,24 @@
 use super::*;
-use std::sync::Mutex;
-
-/// The grant file is one shared path per agent home, so tests that write it must
-/// not interleave. The lock is process-wide and only exists under `cfg(test)`.
-static GRANT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct Sandbox {
     root: tempfile::TempDir,
     home: tempfile::TempDir,
+    previous_home: Option<std::ffi::OsString>,
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Sandbox {
     fn new() -> Self {
-        let lock = GRANT_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let lock = crate::storage::lock_test_env();
         let root = tempfile::tempdir().expect("workspace");
         let home = tempfile::tempdir().expect("home");
+        let previous_home = std::env::var_os("HORON_HOME");
         crate::env::set_var("HORON_HOME", home.path());
         crate::config::invalidate_config_cache();
         Self {
             root,
             home,
+            previous_home,
             _lock: lock,
         }
     }
@@ -45,7 +43,10 @@ impl Sandbox {
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
-        crate::env::remove_var("HORON_HOME");
+        match self.previous_home.take() {
+            Some(value) => crate::env::set_var("HORON_HOME", value),
+            None => crate::env::remove_var("HORON_HOME"),
+        }
         crate::config::invalidate_config_cache();
     }
 }

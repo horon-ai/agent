@@ -216,7 +216,7 @@ fn canonical_or_normalized(path: &Path) -> PathBuf {
     resolve_target_realpath(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn resolve_target_realpath(path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn resolve_target_realpath(path: &Path) -> std::io::Result<PathBuf> {
     if let Ok(real) = std::fs::canonicalize(path) {
         return Ok(real);
     }
@@ -459,7 +459,7 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
     if tool == "browser"
         && let Some(Value::String(url)) = object.get("url")
     {
-        named.extend(url.trim().strip_prefix("file://"));
+        named.extend(strip_file_url_path(url));
     }
     if matches!(tool, "apply_patch" | "patch")
         && let Some(patch) = object.get("patch_text").and_then(Value::as_str)
@@ -469,6 +469,27 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
 
     named.retain(|path| !is_local_uri(path));
     named
+}
+
+/// Extract the filesystem path portion from a `file://` URL (case-insensitive
+/// scheme, optional `localhost` authority, and stripping `?query`/`#fragment`
+/// suffixes that `url::Url::to_file_path` ignores).
+fn strip_file_url_path(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    if !trimmed.get(..7)?.eq_ignore_ascii_case("file://") {
+        return None;
+    }
+    let without_scheme = &trimmed[7..];
+    let without_query_or_frag = without_scheme.split(['?', '#']).next().unwrap_or(without_scheme);
+    let path = if without_query_or_frag
+        .get(..10)
+        .is_some_and(|head| head.eq_ignore_ascii_case("localhost/"))
+    {
+        &without_query_or_frag[9..]
+    } else {
+        without_query_or_frag
+    };
+    (!path.is_empty()).then_some(path)
 }
 
 fn debug_breakpoint_path(spec: &str) -> Option<&str> {
@@ -614,8 +635,12 @@ pub(crate) fn patch_paths(patch: &str) -> Vec<&str> {
         .iter()
         .find_map(|prefix| line.strip_prefix(prefix))
         .or_else(|| {
-            let header = line.strip_prefix("+++ ").or_else(|| line.strip_prefix("--- "))?;
-            let header = header.split('\t').next().unwrap_or(header).trim();
+            let header = line
+                .strip_prefix("+++ ")
+                .or_else(|| line.strip_prefix("+++\t"))
+                .or_else(|| line.strip_prefix("--- "))
+                .or_else(|| line.strip_prefix("---\t"))?;
+            let header = header.trim().split('\t').next().unwrap_or("").trim();
             if header == "/dev/null" {
                 return None;
             }
@@ -1011,5 +1036,114 @@ mod path_policy_tests {
         });
         let paths = named_path_texts("debug", &input);
         assert_eq!(paths, vec!["app.py", "secrets/auth.py", "secrets/key.py"]);
+    }
+
+    #[test]
+    fn dangling_symlinks_tab_patch_headers_and_browser_file_urls_enforce_restricted_paths() {
+        let _lock = crate::storage::lock_test_env();
+        let cfg_home = tempfile::tempdir().expect("config home");
+        let previous = std::env::var_os("HORON_HOME");
+        crate::env::set_var("HORON_HOME", cfg_home.path());
+        std::fs::write(
+            cfg_home.path().join("config.toml"),
+            "[tools]\nrestricted_paths = [\"**/.env\"]\n",
+        )
+        .expect("write config");
+        crate::config::invalidate_config_cache();
+        struct Restore(Option<std::ffi::OsString>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match self.0.take() {
+                    Some(value) => crate::env::set_var("HORON_HOME", value),
+                    None => crate::env::remove_var("HORON_HOME"),
+                }
+                crate::config::invalidate_config_cache();
+            }
+        }
+        let _restore = Restore(previous);
+
+        // Unified-diff TAB headers must extract target paths just like space headers.
+        let tab_patch = "--- a/ok.txt\n+++ b/ok.txt\n@@ -1 +1 @@\n-a\n+b\n---\ta/.env\t2026-01-01\n+++\tb/.env\t2026-01-01\n@@ -1 +1 @@\n-OLD\n+NEW\n";
+        assert_eq!(patch_paths(tab_patch), vec!["ok.txt", ".env"]);
+        assert_eq!(
+            patch_paths("---\t\ta/secrets/k.txt\n+++\t\tb/secrets/k.txt\n"),
+            vec!["secrets/k.txt"]
+        );
+
+        // Browser file:// URLs with ?query, #fragment, localhost, or uppercase scheme must resolve to the file path.
+        assert_eq!(
+            named_path_texts("browser", &json!({"action": "open", "url": "file:///tmp/ws/.env?x=1"})),
+            vec!["/tmp/ws/.env"]
+        );
+        assert_eq!(
+            named_path_texts("browser", &json!({"action": "open", "url": "file:///tmp/ws/.env#top"})),
+            vec!["/tmp/ws/.env"]
+        );
+        assert_eq!(
+            named_path_texts(
+                "browser",
+                &json!({"action": "open", "url": "file://localhost/tmp/ws/.env?a=1#b"})
+            ),
+            vec!["/tmp/ws/.env"]
+        );
+        assert_eq!(
+            named_path_texts("browser", &json!({"action": "open", "url": "FILE:///tmp/ws/.env"})),
+            vec!["/tmp/ws/.env"]
+        );
+
+        let (_temp, workspace) = workspace();
+        assert!(
+            crate::approval_grants::restricted_match(
+                "apply_patch",
+                &json!({"patch_text": tab_patch}),
+                Some(&workspace),
+            )
+            .is_some(),
+            "TAB-header unified diff targeting .env must trigger restricted_paths"
+        );
+        let browser_query = format!("file://{}/.env?cache=0", workspace.display());
+        assert!(
+            crate::approval_grants::restricted_match(
+                "browser",
+                &json!({"action": "open", "url": browser_query}),
+                Some(&workspace),
+            )
+            .is_some(),
+            "browser file:// URL with ?query targeting .env must trigger restricted_paths"
+        );
+
+        // Hosted workspace containment must also reject TAB-header escape diffs.
+        let escape_tab = "---\ta/../outside.txt\n+++\tb/../outside.txt\n@@ -1 +1 @@\n-a\n+b\n";
+        let err = enforce_with_containment(
+            "patch",
+            &json!({"patch_text": escape_tab}),
+            &context("hosted-tab-escape", &workspace),
+            || true,
+        )
+        .expect_err("TAB-header diff escaping workspace must be blocked");
+        assert!(err.to_string().contains("outside the workspace"), "{err}");
+
+        // Dangling symlink pointing to a non-existent restricted target (.env) must match restricted_paths.
+        let dangling = workspace.join("dangling_to_env.txt");
+        if horon_agent_platform::fs::symlink_file(Path::new(".env"), &dangling).is_ok() {
+            assert!(
+                crate::approval_grants::restricted_match(
+                    "write",
+                    &json!({"file_path": "dangling_to_env.txt", "content": "X=1"}),
+                    Some(&workspace),
+                )
+                .is_some(),
+                "dangling symlink to .env must trigger restricted_paths"
+            );
+            assert!(
+                crate::approval_grants::restricted_match(
+                    "apply_patch",
+                    &json!({"patch_text": "*** Begin Patch\n*** Add File: dangling_to_env.txt\n+X=1\n*** End Patch"}),
+                    Some(&workspace),
+                )
+                .is_some(),
+                "apply_patch through dangling symlink to .env must trigger restricted_paths"
+            );
+        }
     }
 }

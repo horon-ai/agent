@@ -886,7 +886,8 @@ impl App {
                     crate::progress::Outcome::Failed
                 });
                 if matches!(reason, TurnStopReason::Interrupted) {
-                    self.transcript.push_notice(message.clone());
+                    self.transcript
+                        .push_notice(crate::i18n::interrupted(self.language, message));
                 } else if !matches!(self.transcript.items().last(), Some(crate::transcript::Item::Warning(previous)) if previous == message)
                 {
                     // A provider error may already have printed this turn's stop reason.
