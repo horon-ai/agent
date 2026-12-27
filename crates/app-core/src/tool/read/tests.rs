@@ -418,3 +418,38 @@ async fn read_sqlite_caps_huge_and_wrapping_row_limits() {
         assert!(!out.contains("항목-501"), "{query} must not dump past cap");
     }
 }
+
+/// A table this build cannot count, and names that only look internal, must not
+/// hide the rest of the database.
+#[tokio::test]
+async fn read_sqlite_lists_every_table_and_view() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let conn = rusqlite::Connection::open(temp.path().join("app.db")).expect("create sqlite db");
+    conn.execute_batch(
+        "CREATE TABLE users (name TEXT);
+         INSERT INTO users VALUES ('가'), ('나');
+         CREATE TABLE sqlite3_notes (body TEXT);
+         CREATE VIEW names AS SELECT name FROM users;
+         PRAGMA writable_schema = ON;
+         INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql)
+             VALUES ('table', 'vectors', 'vectors', 0, 'CREATE VIRTUAL TABLE vectors USING vec0(v)');",
+    )
+    .expect("fill the database");
+    drop(conn);
+
+    let ctx = make_ctx(temp.path().to_path_buf());
+    let tool = ReadTool::new();
+    let read = |target: &'static str| tool.execute(plain(target), ctx.clone());
+    let list = read("app.db").await.expect("the list").output;
+    for line in [
+        "3 tables and 1 view:",
+        "- users (2 rows)",
+        "- sqlite3_notes (0 rows)",
+        "- names (view)",
+        "- vectors (cannot be read: no such module: vec0",
+    ] {
+        assert!(list.contains(line), "{line}:\n{list}");
+    }
+    let view = read("app.db:names:2-2").await.expect("the view").output;
+    assert!(view.contains("CREATE VIEW names") && view.contains("나"), "{view}");
+}

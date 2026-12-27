@@ -710,8 +710,8 @@ config 하위 디렉터리 규칙 본문
 
 ### `read <데이터베이스>`
 
-- `read app.db`는 사용자 테이블과 행 수를 나열한다(`.sqlite`, `.sqlite3`, `.db`, `.db3`). `sqlite_%` 카탈로그 테이블은 빠진다.
-- `read app.db:users`는 그 테이블의 `CREATE TABLE` 문, 선언된 칼럼(타입, 기본 키, NOT NULL, 기본값), 행 한 쪽을 돌려준다.
+- `read app.db`는 사용자 테이블과 행 수, 그리고 뷰를 나열한다(`.sqlite`, `.sqlite3`, `.db`, `.db3`). `sqlite_` 카탈로그 테이블은 빠진다. 모듈이 없는 가상 테이블처럼 행을 셀 수 없는 테이블은 이유와 함께 나열한다.
+- `read app.db:users`는 그 테이블이나 뷰의 `CREATE` 문, 선언된 칼럼(타입, 기본 키, NOT NULL, 기본값), 행 한 쪽을 돌려준다.
 - `?limit=`과 `?offset=`이 행 쪽을 나눈다(`app.db:users?limit=20&offset=40`). 남은 행이 있으면 결과가 다음 쪽을 알려 준다. `limit=0`과 숫자가 아닌 값은 기본 쪽 크기 50으로 돌아간다.
 - 줄 범위 하나(`app.db:users:5-6`, `app.db:users:-20`)나 `limit`, `offset`, `start_line`, `end_line` 매개변수로도 같은 방식으로 행을 고른다. 두 가지 방법을 함께 쓰거나 `:raw`나 여러 범위를 주면 거부한다(`read_sqlite.rs` `requested_rows`).
 - 데이터베이스는 `SQLITE_OPEN_READ_ONLY`로 열므로 읽기가 파일에 쓰지 않고 저널이나 WAL도 만들지 않는다. 잠겼거나 암호화된 데이터베이스는 파일 이름을 밝히는 오류로 실패한다. 조회 도우미는 도구 계층이 아니라 기반 크레이트(`crates/base/src/sqlite_read.rs`)에 있다.

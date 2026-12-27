@@ -211,10 +211,13 @@ async fn read_edit_and_write_work_on_cells() {
     assert_eq!(cells(&on_disk())[1]["source"], json!(["x = 41\n", "print(x + 2)"]));
 
     let write = json!({"file_path": "b.ipynb", "content": "# %% [markdown]\nHello\n"});
-    crate::tool::write::WriteTool::new()
-        .execute(write, ctx)
-        .await
-        .expect("write");
+    let tool = crate::tool::write::WriteTool::new();
+    let wrote = tool.execute(write, ctx.clone()).await.expect("write");
+    assert!(!wrote.output.contains("not a notebook"), "{}", wrote.output);
     let written = std::fs::read_to_string(folder.path().join("b.ipynb")).expect("the new notebook");
     assert_eq!(cells(&written)[0]["source"], json!(["Hello"]));
+
+    let bare = json!({"file_path": "c.ipynb", "content": "x = 1\n"});
+    let wrote = tool.execute(bare, ctx).await.expect("write").output;
+    assert!(wrote.contains("not a notebook yet"), "{wrote}");
 }

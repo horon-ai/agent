@@ -130,7 +130,10 @@ fn read_history_url(params: &ReadInput, ctx: &ToolContext) -> Result<ToolOutput>
         ));
     }
 
-    let unavailable = || anyhow::anyhow!("No stored history for this session yet.");
+    let unavailable = || match session_id == ctx.session_id {
+        true => anyhow::anyhow!("No stored history for this session yet."),
+        false => anyhow::anyhow!("No stored history for session `{session_id}`; `history://current` names this one."),
+    };
     let session = crate::session::Session::load(&session_id).map_err(|_| unavailable())?;
     // One rule decides who may read another session's records: the same spawn
     // tree boundary a consult fork uses, applied here to stored transcripts.

@@ -42,6 +42,25 @@ async fn connect_when_listening(api_socket: &std::path::Path) -> Stream {
     panic!("the bridge never listened on {}", api_socket.display());
 }
 
+/// A leaving bridge drops its socket before its lock. A client that finds no
+/// socket in between starts this bridge, and waits for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bridge_started_while_another_leaves_takes_over() {
+    let api_socket = socket_path("handover");
+    let leaving = single_instance_lock(&api_socket).unwrap().expect("the lock is free");
+    let bridge = tokio::spawn(run_bridge_with_lifecycle(
+        api_socket.clone(),
+        api_socket.with_file_name("legacy.sock"),
+        writer::WRITE_STALL_DEADLINE,
+        Duration::from_secs(60),
+        None,
+    ));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(leaving);
+    drop(connect_when_listening(&api_socket).await);
+    bridge.abort();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_bridge_exits_on_the_lock_while_the_first_serves() {
     tokio::time::timeout(Duration::from_secs(30), async {

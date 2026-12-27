@@ -130,6 +130,7 @@ pub(crate) fn refuse_managed(args: &Args, managed: &Managed<'_>) -> Result<()> {
             })
             .context("--prewalk cannot change it")?;
     }
+    refuse_managed_surface(args, managed)?;
     let Some(Command::Run { model_overrides, .. }) = &args.command else {
         return Ok(());
     };
@@ -147,6 +148,68 @@ pub(crate) fn refuse_managed(args: &Args, managed: &Managed<'_>) -> Result<()> {
     }
     if let Some(persona) = model_overrides.persona.as_deref() {
         managed.persona(persona).context("--persona cannot change it")?;
+    }
+    Ok(())
+}
+
+/// [`refuse_managed`] for the flags that choose the tools, language and timezone.
+fn refuse_managed_surface(args: &Args, managed: &Managed<'_>) -> Result<()> {
+    let config = managed.config;
+    let tools = &config.tools;
+    let differs = |flag: Option<&str>, fixed: &[String]| {
+        let named = |list: &str| list.split(',').map(str::trim).map(str::to_string).collect::<Vec<_>>();
+        flag.is_some_and(|flag| named(flag) != fixed)
+    };
+    let profile = args.tool_profile.as_deref().map(str::trim);
+    let mcp_tools = args.mcp_tools.as_deref().and_then(crate::config::McpToolsMode::parse);
+    let threshold = args.mcp_tools_token_threshold;
+    for (flag, key, changes) in [
+        (
+            "--tool-profile",
+            "tools.profile",
+            profile.is_some_and(|profile| profile != tools.profile),
+        ),
+        (
+            "--tools",
+            "tools.enabled",
+            differs(args.tools.as_deref(), &tools.enabled),
+        ),
+        (
+            "--disabled-tools",
+            "tools.disabled",
+            differs(args.disabled_tools.as_deref(), &tools.disabled),
+        ),
+        (
+            "--disable-base-tools",
+            "tools.disable_base_tools",
+            args.disable_base_tools && !tools.disable_base_tools,
+        ),
+        (
+            "--mcp-tools",
+            "tools.mcp_tools",
+            mcp_tools.is_some_and(|mode| mode != tools.mcp_tools),
+        ),
+        (
+            "--mcp-tools-token-threshold",
+            "tools.mcp_tools_token_threshold",
+            threshold.is_some_and(|threshold| threshold != tools.mcp_tools_token_threshold),
+        ),
+        (
+            "--language",
+            "language",
+            args.language
+                .is_some_and(|language| language != config.language_setting()),
+        ),
+        (
+            "--timezone",
+            "timezone",
+            args.timezone
+                .is_some_and(|timezone| timezone != config.timezone_setting()),
+        ),
+    ] {
+        managed
+            .keep(key, changes)
+            .with_context(|| format!("{flag} cannot change it"))?;
     }
     Ok(())
 }

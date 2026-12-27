@@ -15,6 +15,7 @@ use super::{ReadInput, normalize_read_range};
 use crate::tool::read_selector::{Selector, split_member_and_selector};
 use crate::tool::{ToolContext, ToolOutput};
 use anyhow::{Result, anyhow, bail};
+use horon_agent_base::sqlite_read::{ReadOnlyDb, RowCount, TableInfo, TableSchema};
 use std::path::{Path, PathBuf};
 
 /// Default rows per page when the call names no `limit`.
@@ -183,8 +184,7 @@ pub(super) fn read_sqlite(params: &ReadInput, ctx: &ToolContext, cwd: &Path) -> 
     // The policy judged the raw argument, which still carries a table name.
     crate::tool::path_policy::enforce_path("read", &target.path, ctx)?;
 
-    let db = horon_agent_base::sqlite_read::ReadOnlyDb::open(&target.path)
-        .map_err(|error| anyhow!("{}: {error}", params.file_path))?;
+    let db = ReadOnlyDb::open(&target.path).map_err(|error| anyhow!("{}: {error}", params.file_path))?;
 
     let Some(table) = target.table.as_deref() else {
         let tables = db.tables()?;
@@ -225,10 +225,24 @@ pub(super) fn read_sqlite(params: &ReadInput, ctx: &ToolContext, cwd: &Path) -> 
     .with_title(format!("{}:{table}", target.address)))
 }
 
-fn render_table_listing(requested: &str, tables: &[horon_agent_base::sqlite_read::TableInfo]) -> String {
-    let mut out = format!("SQLite database: {requested}\n{} tables:\n", tables.len());
+fn render_table_listing(requested: &str, tables: &[TableInfo]) -> String {
+    let views = tables.iter().filter(|table| table.rows == RowCount::View).count();
+    let views_note = match views {
+        0 => String::new(),
+        1 => " and 1 view".to_string(),
+        views => format!(" and {views} views"),
+    };
+    let mut out = format!(
+        "SQLite database: {requested}\n{} tables{views_note}:\n",
+        tables.len() - views
+    );
     for table in tables.iter().take(MAX_LISTED_TABLES) {
-        out.push_str(&format!("- {} ({} rows)\n", table.name, table.rows));
+        let rows = match &table.rows {
+            RowCount::Counted(rows) => format!("{rows} rows"),
+            RowCount::View => "view".to_string(),
+            RowCount::Unreadable(reason) => format!("cannot be read: {reason}"),
+        };
+        out.push_str(&format!("- {} ({rows})\n", table.name));
     }
     if tables.len() > MAX_LISTED_TABLES {
         out.push_str(&format!("- … {} more tables\n", tables.len() - MAX_LISTED_TABLES));
@@ -242,7 +256,7 @@ fn render_table_listing(requested: &str, tables: &[horon_agent_base::sqlite_read
 fn render_table(
     address: &str,
     table: &str,
-    schema: &horon_agent_base::sqlite_read::TableSchema,
+    schema: &TableSchema,
     columns: &[String],
     rows: &[Vec<String>],
     total: i64,

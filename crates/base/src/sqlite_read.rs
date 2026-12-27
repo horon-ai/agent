@@ -21,12 +21,22 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 /// not something a read should spend a context window on.
 pub const MAX_CELL_CHARS: usize = 300;
 
-/// One table as listed by [`ReadOnlyDb::tables`].
+/// One table or view as listed by [`ReadOnlyDb::tables`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableInfo {
     pub name: String,
-    /// `COUNT(*)` for the table, read at the same time as the name.
-    pub rows: i64,
+    pub rows: RowCount,
+}
+
+/// What the list can say about how many rows a table has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowCount {
+    Counted(i64),
+    /// A view is a query: counting it could run for as long as that query does.
+    View,
+    /// Why the table cannot be counted, such as a virtual table whose module
+    /// this build does not have.
+    Unreadable(String),
 }
 
 /// A table's `CREATE TABLE` statement and its declared columns.
@@ -74,24 +84,29 @@ impl ReadOnlyDb {
         Ok(Self { conn })
     }
 
-    /// Tables in name order, each with its row count.
+    /// Tables and views in name order. A table that cannot be counted is listed
+    /// with the reason, so it does not hide the others.
     ///
-    /// `sqlite_%` internal tables are left out: they are catalog bookkeeping,
+    /// `sqlite_` internal tables are left out: they are catalog bookkeeping,
     /// not the user's data.
     pub fn tables(&self) -> Result<Vec<TableInfo>> {
         let mut statement = self.conn.prepare(
-            "SELECT name FROM sqlite_master \
-             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            r"SELECT name, type = 'view' FROM sqlite_master
+              WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY name",
         )?;
         let names = statement
-            .query_map([], |row| row.get::<_, String>(0))?
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut tables = Vec::with_capacity(names.len());
-        for name in names {
-            let rows = self.count_rows(&name)?;
-            tables.push(TableInfo { name, rows });
-        }
-        Ok(tables)
+        let listed = names.into_iter().map(|(name, view)| {
+            let rows = if view {
+                RowCount::View
+            } else {
+                self.count_rows(&name)
+                    .map_or_else(|error| RowCount::Unreadable(error.to_string()), RowCount::Counted)
+            };
+            TableInfo { name, rows }
+        });
+        Ok(listed.collect())
     }
 
     /// `COUNT(*)` for one table, for a page header.
@@ -100,20 +115,20 @@ impl ReadOnlyDb {
         Ok(self.conn.query_row(&sql, [], |row| row.get(0))?)
     }
 
-    /// Whether `table` exists as a user table.
+    /// Whether `table` exists as a user table or view.
     pub fn has_table(&self, table: &str) -> Result<bool> {
         let found: i64 = self.conn.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            "SELECT count(*) FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?1",
             [table],
             |row| row.get(0),
         )?;
         Ok(found > 0)
     }
 
-    /// The table's `CREATE TABLE` text and its declared columns.
+    /// The table's or view's `CREATE` text and its declared columns.
     pub fn schema(&self, table: &str) -> Result<TableSchema> {
         let sql: Option<String> = match self.conn.query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            "SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?1",
             [table],
             |row| row.get::<_, Option<String>>(0),
         ) {

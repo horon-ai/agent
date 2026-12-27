@@ -102,6 +102,41 @@ fn push(event: ApiEvent, writer: &mut dyn Write) {
     write_frame(&mut { writer }, &out).expect("push");
 }
 
+/// A bridge that is on its way out takes the connection and drops it unread.
+/// The client that may start the runtime reaches the next bridge instead.
+#[test]
+fn a_connection_to_a_leaving_bridge_is_made_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let socket = dir.path().join("api.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
+    std::thread::spawn(move || {
+        let mut hellos = 0;
+        for stream in listener.incoming() {
+            let mut stream = stream.expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            // A probe connects and leaves without a frame.
+            let Ok(frame) = read_frame::<_, ClientFrame>(&mut reader) else {
+                continue;
+            };
+            hellos += 1;
+            if hellos > 1 {
+                let event = ApiEvent::HelloOk {
+                    version: API_VERSION_MAJOR,
+                    server: "next-bridge".to_string(),
+                    capabilities: vec![],
+                };
+                reply(&frame, event, &mut stream);
+            }
+        }
+    });
+    let client = HoronAgentClient::connect(ConnectOptions {
+        socket_path: Some(socket),
+        ensure_runtime: true,
+        ..Default::default()
+    });
+    assert_eq!(client.expect("the next bridge").server, "next-bridge");
+}
+
 /// A thread that waits for more than the stream parks instead of blocking on it,
 /// so an event and the end of the connection both have to end that rest.
 #[test]

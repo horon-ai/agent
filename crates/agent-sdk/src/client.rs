@@ -25,7 +25,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // `ConnectOptions` lives in its own module because this file is at the size
 // budget; re-exported here so every path that named it keeps working.
@@ -220,6 +220,10 @@ impl Drop for EventStream {
         }
     }
 }
+
+/// How long a client that may start the runtime keeps trying while the bridge
+/// it reached is on its way out.
+const LEAVING_BRIDGE: Duration = Duration::from_secs(3);
 
 /// Default ordinary budget for [`HoronAgentClient::events`].
 const DEFAULT_EVENT_BUFFER_EVENTS: usize = 10_000;
@@ -531,14 +535,33 @@ impl HoronAgentClient {
     /// plugin, a status dashboard. It shares the user's live sessions.
     pub fn connect(options: ConnectOptions) -> Result<Self> {
         let path = options.socket_path.clone().unwrap_or_else(api_socket_path);
-        if options.ensure_runtime {
-            let launch_options = LaunchOptions {
-                api_socket: options.socket_path.clone(),
-                ..LaunchOptions::default()
-            };
-            ensure_runtime(&launch_options, &|_| {})?;
+        let deadline = Instant::now() + LEAVING_BRIDGE;
+        loop {
+            if options.ensure_runtime {
+                let launch_options = LaunchOptions {
+                    api_socket: options.socket_path.clone(),
+                    ..LaunchOptions::default()
+                };
+                ensure_runtime(&launch_options, &|_| {})?;
+            }
+            let connected = UnixTransport::connect(&path)
+                .and_then(|transport| Self::over(Box::new(transport), &options, path.clone(), true, None));
+            match connected {
+                // A bridge ends with the client that started it, so one that was
+                // just told to stop can take this connection and drop it unread.
+                Err(error)
+                    if options.ensure_runtime
+                        && matches!(
+                            error.kind,
+                            ErrorKind::Disconnected | ErrorKind::Transport | ErrorKind::ConnectFailed { .. }
+                        )
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                connected => return connected,
+            }
         }
-        Self::over(Box::new(UnixTransport::connect(&path)?), &options, path, true, None)
     }
 
     /// Connect over a caller-supplied transport. The seam tests use.

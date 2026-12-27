@@ -735,8 +735,10 @@ database is opened read-only. Both readers sit in front of the plain-file path i
 ### `read <database>`
 
 - `read app.db` lists the user tables with their row counts (`.sqlite`,
-  `.sqlite3`, `.db`, `.db3`). `sqlite_%` catalog tables are left out.
-- `read app.db:users` returns the table's `CREATE TABLE` statement, its declared
+  `.sqlite3`, `.db`, `.db3`), and its views. `sqlite_` catalog tables are left
+  out. A table that cannot be counted, such as a virtual table whose module is
+  missing, is listed with the reason.
+- `read app.db:users` returns the table's or view's `CREATE` statement, its declared
   columns (type, primary key, not null, default), and a page of rows.
 - `?limit=` and `?offset=` page the rows (`app.db:users?limit=20&offset=40`), and
   the result names the next page when more rows remain. `limit=0` and a

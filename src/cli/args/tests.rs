@@ -62,8 +62,19 @@ fn a_launch_flag_cannot_change_what_the_administrator_fixed() {
     let mut config = crate::config::Config::default();
     config.advisor.enabled = true;
     config.provider.default_provider = Some("company".to_string());
+    config.tools.profile = "core".to_string();
+    config.tools.disabled = vec!["browser".to_string()];
+    config.display.language = crate::config::LanguageSetting::parse_strict("ko").expect("a language");
     let file = |key: &str| {
-        matches!(key, "advisor.enabled" | "provider.default_provider")
+        let fixed = [
+            "advisor.enabled",
+            "provider.default_provider",
+            "tools.profile",
+            "tools.disabled",
+            "language",
+        ];
+        fixed
+            .contains(&key)
             .then(|| std::path::PathBuf::from("/etc/horon/managed.toml"))
     };
     let launch = |flags: &[&str]| {
@@ -78,6 +89,9 @@ fn a_launch_flag_cannot_change_what_the_administrator_fixed() {
     for (flags, key) in [
         (["--advisor", "off"], "advisor.enabled"),
         (["--provider-profile", "other"], "provider.default_provider"),
+        (["--tool-profile", "full"], "tools.profile"),
+        (["--disabled-tools", "bash"], "tools.disabled"),
+        (["--language", "en"], "language"),
     ] {
         let error = launch(&flags).expect_err("the administrator's value wins");
         assert!(
@@ -86,5 +100,14 @@ fn a_launch_flag_cannot_change_what_the_administrator_fixed() {
         );
     }
     launch(&["--advisor", "on", "--provider-profile", "company"]).expect("the fixed values themselves pass");
-    launch(&["--thinking", "high"]).expect("the file leaves the effort to the user");
+    launch(&[
+        "--tool-profile",
+        "core",
+        "--disabled-tools",
+        "browser",
+        "--language",
+        "ko",
+    ])
+    .expect("so do these");
+    launch(&["--thinking", "high", "--tools", "read"]).expect("the file leaves these to the user");
 }

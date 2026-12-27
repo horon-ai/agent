@@ -176,7 +176,8 @@ fn render_listing(requested: &str, listing: &MemberListing) -> String {
     let mut out = format!("Archive: {requested}\n{} members:\n", listing.total);
     for member in &listing.shown {
         if member.is_dir {
-            out.push_str(&format!("- {}/\n", member.name));
+            // Archives store a folder's name with its slash.
+            out.push_str(&format!("- {}/\n", member.name.trim_end_matches('/')));
         } else {
             out.push_str(&format!("- {} ({} bytes)\n", member.name, member.size));
         }

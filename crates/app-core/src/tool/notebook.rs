@@ -140,6 +140,11 @@ pub(super) fn written_as_cells(path: &Path, content: &str, old: Option<&str>) ->
     base.map(|base| base.with_text(content)).transpose()
 }
 
+/// Whether `content` would leave a notebook file that no program can open.
+pub(super) fn is_unreadable(path: &Path, content: &str) -> bool {
+    is_notebook(path) && serde_json::from_str::<serde::de::IgnoredAny>(content).is_err()
+}
+
 fn is_notebook(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("ipynb"))

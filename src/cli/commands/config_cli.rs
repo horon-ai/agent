@@ -61,6 +61,7 @@ pub(crate) fn run(command: &ConfigCommand) -> Result<()> {
 }
 
 fn get(key: &str) -> Result<()> {
+    Config::check_managed()?;
     Config::load_strict()?;
     let needle = match key.trim() {
         "display.language" => "language",
@@ -159,6 +160,7 @@ fn check(json: bool) -> Result<()> {
 /// config file that does not parse is an error here: the defaults startup would
 /// fall back to are not what the file says.
 fn show(json: bool) -> Result<()> {
+    Config::check_managed()?;
     Config::load_strict()?;
     let settings: Vec<Setting> = effective_settings()
         .into_iter()

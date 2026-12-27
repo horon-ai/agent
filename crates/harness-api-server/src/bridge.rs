@@ -141,6 +141,27 @@ pub(crate) fn single_instance_lock(
     horon_agent_platform::ipc::lock_instance_file(&path).with_context(|| format!("open bridge lock {}", path.display()))
 }
 
+/// How long a new bridge waits for one that holds the lock without serving.
+const HANDOVER: Duration = Duration::from_secs(3);
+
+/// [`single_instance_lock`], waiting out a bridge that is on its way out.
+///
+/// A leaving bridge removes its socket before its lock goes, so a client that
+/// finds no socket in between starts a bridge that meets the old lock. Exiting
+/// there left that client waiting for a socket nobody would bind.
+async fn own_socket(api_socket: &std::path::Path) -> Result<Option<horon_agent_platform::ipc::InstanceLock>> {
+    let deadline = Instant::now() + HANDOVER;
+    loop {
+        if let Some(lock) = single_instance_lock(api_socket)? {
+            return Ok(Some(lock));
+        }
+        if horon_agent_transport::socket_has_listener(api_socket) || Instant::now() >= deadline {
+            return Ok(None);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 pub async fn run_bridge(api_socket: PathBuf, legacy_socket: PathBuf) -> Result<()> {
     run_bridge_with_deadline(api_socket, legacy_socket, writer::WRITE_STALL_DEADLINE).await
 }
@@ -275,7 +296,7 @@ async fn run_bridge_serving(
     // Whoever lost the race had its clients dropped. Refusing to start when a
     // live bridge holds the lock makes on-demand spawning idempotent, which is
     // what every caller already assumes.
-    let _lock = match single_instance_lock(&api_socket) {
+    let _lock = match own_socket(&api_socket).await {
         Ok(Some(lock)) => Some(lock),
         Ok(None) => {
             eprintln!(
