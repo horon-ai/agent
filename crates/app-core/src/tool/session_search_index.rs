@@ -554,33 +554,3 @@ pub fn stat_ms_size(path: &Path) -> (u64, u64) {
         Err(_) => (0, 0),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cjk_and_hangul_bigrams_match_particles_and_compounds() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let index_path = dir.path().join("idx.bin");
-        let docs = [
-            "데이터베이스에서 발생한 치명적 오류를 수정했습니다. 쿠버네티스배포파이프라인 점검 완료.",
-            "設定ファイルから認証情報を読み込みました。",
-            "unrelated english architecture notes only",
-        ];
-        let specs: Vec<IndexFileSpec> = (0..docs.len())
-            .map(|i| IndexFileSpec {
-                key: format!("s{i}"),
-                mtime_ms: 1000,
-                size: docs[i].len() as u64,
-            })
-            .collect();
-        let index = build_or_update(&index_path, &specs, &|slot| Some(docs[slot].to_string())).expect("build index");
-
-        assert_eq!(index.candidate_slots(&["데이터베이스".to_string()], 1), vec![0]);
-        assert_eq!(index.candidate_slots(&["배포파이프라인".to_string()], 1), vec![0]);
-        assert_eq!(index.candidate_slots(&["오류".to_string()], 1), vec![0]);
-        assert_eq!(index.candidate_slots(&["設定".to_string()], 1), vec![1]);
-        assert!(index.candidate_slots(&["결제시스템".to_string()], 1).is_empty());
-    }
-}

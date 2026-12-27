@@ -74,3 +74,29 @@ async fn validation_refusals_set_failed_verdict_and_reject_unknown_fields() {
         .expect_err("unknown field must fail deserialization");
     assert!(err.to_string().contains("unknown field"), "{err}");
 }
+
+#[test]
+fn cjk_and_hangul_bigrams_match_particles_and_compounds() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let index_path = dir.path().join("idx.bin");
+    let docs = [
+        "데이터베이스에서 발생한 치명적 오류를 수정했습니다. 쿠버네티스배포파이프라인 점검 완료.",
+        "設定ファイルから認証情報を読み込みました。",
+        "unrelated english architecture notes only",
+    ];
+    let specs: Vec<IndexFileSpec> = (0..docs.len())
+        .map(|i| IndexFileSpec {
+            key: format!("s{i}"),
+            mtime_ms: 1000,
+            size: docs[i].len() as u64,
+        })
+        .collect();
+    let index = session_search_index::build_or_update(&index_path, &specs, &|slot| Some(docs[slot].to_string()))
+        .expect("build index");
+
+    assert_eq!(index.candidate_slots(&["데이터베이스".to_string()], 1), vec![0]);
+    assert_eq!(index.candidate_slots(&["배포파이프라인".to_string()], 1), vec![0]);
+    assert_eq!(index.candidate_slots(&["오류".to_string()], 1), vec![0]);
+    assert_eq!(index.candidate_slots(&["設定".to_string()], 1), vec![1]);
+    assert!(index.candidate_slots(&["결제시스템".to_string()], 1).is_empty());
+}
