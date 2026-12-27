@@ -504,12 +504,14 @@ fn requires_hosted_startup_boundary(command: &Option<Command>) -> bool {
         None | Some(
             Command::Serve { .. }
                 | Command::Run { .. }
+                | Command::CompactText { .. }
                 | Command::Repl
                 | Command::Mcp { .. }
                 | Command::ApiBridge { .. }
                 | Command::Acp
                 | Command::Rpc { .. }
                 | Command::Server { .. }
+                | Command::Debug { .. }
                 | Command::Ambient(_)
                 | Command::Diagnostics { delegate: true, .. }
         )

@@ -596,6 +596,8 @@ fn per_user_container_refuses_insecure_home_without_mutating_it() {
         &["run", "hello"][..],
         &["run", "--json", "hello"][..],
         &["repl"][..],
+        &["compact-text", "-"][..],
+        &["debug", "list"][..],
     ] {
         let output = run_hosted_probe(&user_home, &wide_home, Some(&runtime), args);
         assert!(
@@ -673,6 +675,21 @@ fn per_user_container_refuses_insecure_home_without_mutating_it() {
         assert!(
             !valid_home.join("logs").exists(),
             "{args:?} wrote logs before checking runtime dir"
+        );
+    }
+
+    // 5. Protocol adapters and model commands must also refuse [gateway] enabled = true
+    // immediately at startup rather than entering their stdin/provider paths.
+    let gw_home = root.join("gateway-home");
+    private_dir(&gw_home);
+    std::fs::write(gw_home.join("config.toml"), "[gateway]\nenabled = true\n").expect("gateway config");
+    for args in [&["acp"][..], &["rpc"][..], &["compact-text", "-"][..]] {
+        let output = run_hosted_probe(&user_home, &gw_home, Some(&runtime), args);
+        assert!(!output.status.success(), "{args:?} succeeded with gateway enabled");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("TCP gateway must be disabled"),
+            "{args:?} stderr lacked gateway refusal: {stderr}"
         );
     }
 

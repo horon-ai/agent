@@ -301,6 +301,7 @@ pub(crate) async fn run_acp_command(
     provider_profile: Option<String>,
     explicit_tool_profile: bool,
 ) -> Result<()> {
+    crate::server::hosted_tenant::enforce_at_startup()?;
     crate::env::set_var("HORON_AGENT_NON_INTERACTIVE", "1");
     crate::env::set_var("HORON_AGENT_PROTOCOL_MODE", "acp");
     let acp_config = crate::config::config().acp.clone();

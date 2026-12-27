@@ -94,3 +94,9 @@ fn redact_secrets_masks_inline_and_json_credentials_without_breaking_prose() {
     assert_eq!(parsed["api_key"], "[REDACTED_SECRET]");
     assert_eq!(parsed["authorization"], "[REDACTED_SECRET]");
 }
+
+#[test]
+fn strip_ansi_escape_sequences_handles_8bit_c1_string_terminators() {
+    let raw = "결과: \u{9d}8;;https://example.com\u{9c}한글링크\u{9d}8;;\u{9c} \u{9b}31m끝\u{9b}0m";
+    assert_eq!(strip_ansi_escape_sequences(raw), "결과: 한글링크 끝");
+}

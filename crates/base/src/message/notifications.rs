@@ -21,7 +21,7 @@ pub fn strip_ansi_escape_sequences(text: &str) -> String {
     fn consume_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
         let mut saw_escape = false;
         for ch in chars.by_ref() {
-            if ch == '\u{7}' || (saw_escape && ch == '\\') {
+            if ch == '\u{7}' || ch == '\u{9c}' || (saw_escape && ch == '\\') {
                 break;
             }
             saw_escape = ch == '\u{1b}';

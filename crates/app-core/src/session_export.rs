@@ -48,7 +48,10 @@ impl serde::Serialize for RedactedJson<'_> {
             serde_json::Value::Null => serializer.serialize_unit(),
             serde_json::Value::Bool(value) => serializer.serialize_bool(*value),
             serde_json::Value::Number(value) => value.serialize(serializer),
-            serde_json::Value::String(text) => serializer.serialize_str(&crate::message::redact_secrets(text)),
+            serde_json::Value::String(text) => {
+                let clean = strip_export_ansi(text);
+                serializer.serialize_str(&crate::message::redact_secrets(&clean))
+            }
             serde_json::Value::Array(items) => {
                 let mut seq = serializer.serialize_seq(Some(items.len()))?;
                 for item in items {
@@ -59,7 +62,8 @@ impl serde::Serialize for RedactedJson<'_> {
             serde_json::Value::Object(fields) => {
                 let mut map = serializer.serialize_map(Some(fields.len()))?;
                 for (key, value) in fields {
-                    map.serialize_entry(key, &RedactedJson(value))?;
+                    let clean_key = strip_export_ansi(key);
+                    map.serialize_entry(&crate::message::redact_secrets(&clean_key), &RedactedJson(value))?;
                 }
                 map.end()
             }
@@ -168,7 +172,11 @@ fn block_renders(role: &Role, block: &ContentBlock) -> bool {
 /// Strip terminal escape sequences before secret redaction and rendering so
 /// exported Markdown and HTML transcripts never contain raw ESC/CSI/OSC bytes.
 fn strip_export_ansi(text: &str) -> Cow<'_, str> {
-    if text.as_bytes().iter().any(|&byte| byte == 0x1b || byte == 0xc2) {
+    let bytes = text.as_bytes();
+    let needs_strip = bytes.iter().enumerate().any(|(index, &byte)| {
+        byte == 0x1b || (byte == 0xc2 && bytes.get(index + 1).is_some_and(|&next| (0x80..=0x9f).contains(&next)))
+    });
+    if needs_strip {
         Cow::Owned(crate::message::strip_ansi_escape_sequences(text))
     } else {
         Cow::Borrowed(text)
