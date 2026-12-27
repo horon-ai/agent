@@ -553,6 +553,10 @@ pub enum ServerEvent {
         /// Authoritative connected non-headless users. None on older daemons.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         user_connected_session_ids: Option<Vec<String>>,
+        /// The Horon home whose settings and sessions this daemon serves, so a
+        /// client of another home can tell. None on older daemons.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        home: Option<String>,
     },
 
     /// Current state (debug)

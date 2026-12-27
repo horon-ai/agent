@@ -8,6 +8,7 @@ pub mod cloud_move;
 pub mod commands;
 pub mod debug;
 pub mod dispatch;
+mod home_sockets;
 pub mod hot_exec;
 pub mod index_import;
 pub mod install_release;

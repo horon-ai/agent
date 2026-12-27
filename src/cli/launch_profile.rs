@@ -27,6 +27,16 @@ pub(crate) fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// A directory name for the sockets of `home`. The short digest of the exact
+/// path keeps them under the Unix path limit and gives every home its own.
+pub(super) fn digest_name(prefix: &str, home: &Path) -> String {
+    let digest = Sha256::digest(home.to_string_lossy().as_bytes());
+    format!(
+        "{prefix}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5]
+    )
+}
+
 pub(crate) fn resolve(name: &str, base_home: &Path, runtime_base: &Path) -> Result<Profile> {
     validate_name(name)?;
     let home = base_home.join("profiles").join(name);
@@ -35,13 +45,7 @@ pub(crate) fn resolve(name: &str, base_home: &Path, runtime_base: &Path) -> Resu
     {
         bail!("Profile directory {} must not be a symbolic link", home.display());
     }
-    // A short digest of the exact home keeps sockets under the Unix path limit
-    // and gives every profile root its own endpoint names.
-    let digest = Sha256::digest(home.to_string_lossy().as_bytes());
-    let runtime_dir = runtime_base.join(format!(
-        "horon-profile-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5]
-    ));
+    let runtime_dir = runtime_base.join(digest_name("horon-profile", &home));
     Ok(Profile {
         name: name.to_owned(),
         home,

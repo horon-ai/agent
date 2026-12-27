@@ -196,7 +196,7 @@ Horon does not start while the file has a mistake, and `horon config show` names
 
 ## Environment-only settings
 
-- `HORON_HOME` — data directory, default `~/.horon`. It does not move the daemon's socket: set `HORON_AGENT_RUNTIME_DIR` too, or use `--isolated-profile`, to run two apart. A command warns when the daemon it reached belongs to another home.
+- `HORON_HOME` — data directory, default `~/.horon`. Each home has its own daemon: the first one to start uses the shared socket, and a command of another home uses a runtime directory of its own below it. A program that opens a socket by itself, such as an SDK client, needs `HORON_AGENT_RUNTIME_DIR` or `--isolated-profile` to reach the second one.
 - `HORON_AGENT_TOOL_PROFILE` — overrides `[tools] profile` for one process.
 - `HORON_AGENT_STORAGE_SYNC` — overrides `[storage] sync`; an unknown value falls
   back to `full` with one warning.

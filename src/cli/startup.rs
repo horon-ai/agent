@@ -165,6 +165,7 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
     if let Some(result) = offline_command(&args) {
         return result;
     }
+    super::home_sockets::select(&args).await?;
     crate::workspace_trust::set_cli_trust_workspace(args.trust_workspace);
     // Snapshot user-supplied provider env before provider init rewrites it.
     super::provider_init::capture_user_openrouter_model_env();

@@ -116,20 +116,26 @@ impl Client {
     }
 
     pub async fn ping(&mut self) -> Result<bool> {
-        Ok(self.ping_capabilities().await?.is_some())
+        Ok(self.pong().await?.is_some())
     }
 
     /// Check for `idle_reload_v1` on the connection that will carry the reload.
     /// Without that capability the daemon may silently ignore `when_idle`.
     pub async fn supports_idle_reload(&mut self) -> Result<bool> {
-        Ok(self.ping_capabilities().await?.is_some_and(|capabilities| {
+        Ok(self.pong().await?.is_some_and(|(capabilities, _)| {
             capabilities
                 .iter()
                 .any(|cap| cap == super::reload_when_idle::CAPABILITY)
         }))
     }
 
-    async fn ping_capabilities(&mut self) -> Result<Option<Vec<String>>> {
+    /// The Horon home the daemon serves; `None` when it is too old to say.
+    pub async fn daemon_home(&mut self) -> Result<Option<PathBuf>> {
+        Ok(self.pong().await?.and_then(|(_, home)| home).map(PathBuf::from))
+    }
+
+    /// The capabilities and the home in the answer to a ping.
+    async fn pong(&mut self) -> Result<Option<(Vec<String>, Option<String>)>> {
         let id = self.next_id;
         self.next_id += 1;
 
@@ -142,8 +148,9 @@ impl Client {
                 ServerEvent::Pong {
                     id: pong_id,
                     capabilities,
+                    home,
                     ..
-                } if pong_id == id => return Ok(Some(capabilities)),
+                } if pong_id == id => return Ok(Some((capabilities, home))),
                 ServerEvent::Ack { id: ack_id } if ack_id == id => continue,
                 _ => return Ok(None),
             }

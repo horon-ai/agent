@@ -9,7 +9,7 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 | `horon` prints a reason and exits `1` | Not a terminal, `HORON_NO_TUI` set, or no `horon-tui` beside the binary | Run in a terminal, unset the variable, or install the client ([install.md](install.md)) |
 | `terminal too small` | Less than 20×6 cells | Enlarge the window |
 | The server still reports the previous version after `horon update` | Open clients, reconnecting sessions or unfinished work keep the current server running | Keep working. The server switches automatically once idle. Older servers use the new version on their next start. |
-| A warning that the daemon belongs to another data home | `HORON_HOME` alone does not move the daemon's socket | Set `HORON_AGENT_RUNTIME_DIR` too, or use `--isolated-profile` ([configuration.md](configuration.md)) |
+| A warning that the daemon belongs to another data home | Two homes share one explicit `HORON_AGENT_RUNTIME_DIR` or socket, or the daemon is from an older version | Give each home its own, or restart the older daemon ([configuration.md](configuration.md)) |
 | The status line says `disconnected` after a manual reload | The server restarted | The client retries for up to 90 seconds. If it stays disconnected, run `horon` again. To keep sessions connected during an upgrade, use `horon update` or `horon server reload --when-idle`. |
 | `horon --version` shows an unexpected number | Development builds number from git history | Compare `readlink <home>/builds/current/horon-agent` with the installed version folder |
 
