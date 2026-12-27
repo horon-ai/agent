@@ -628,6 +628,8 @@ harness API never carried them.
 
 Clients that consume live process output include `background_output_v1` in `hello.event_capabilities`. The bridge sends `background_output` events only to attached clients that requested the capability. An event carries `session_id` and bounded `text` identifying the job, stdout or stderr, and the matching line. Completion results and persisted job output keep their existing paths.
 
+The same event carries two other notices for the user of a session: what a `monitor` reported, and what an awaited swarm child brought back. The second is one line when the agent goes on with the result, and the whole report, over several lines, when it does not, as after `/review`.
+
 ## Cancellable work (protocol 1.22)
 
 Protocol 1.22 added cancellation for running work.

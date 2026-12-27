@@ -338,6 +338,8 @@ pub struct CommandWatcher {
     output: BoundedOutput,
     child: Option<Child>,
     pid: Option<u32>,
+    /// The child ended, but a reader may still hold its last lines.
+    exiting: bool,
     exit: Option<i32>,
     /// Counts the running child toward its session's resources.
     resources: Option<crate::session_processes::ProcessTicket>,
@@ -357,6 +359,7 @@ impl CommandWatcher {
             output: BoundedOutput::new(spool),
             child: None,
             pid: None,
+            exiting: false,
             exit: None,
             resources: None,
         })
@@ -414,6 +417,7 @@ impl CommandWatcher {
         }
         self.child = Some(child);
         self.pid = Some(pid);
+        self.exiting = false;
         self.resources = Some(crate::session_processes::register(
             session_id,
             pid,
@@ -425,37 +429,19 @@ impl CommandWatcher {
     }
 
     /// Take everything the child produced since the last poll.
+    ///
+    /// The exit is the last change of a run, so it waits for the readers to hand
+    /// over what the child wrote, but only until the next poll: a process the
+    /// command left behind can hold the pipes open for good.
     pub fn poll(&mut self) -> Vec<MonitorChange> {
         let mut changes = Vec::new();
-        self.drain_queued_output(&mut changes);
-
-        if let Some(status) = self.child.as_mut().and_then(|child| child.try_wait().ok().flatten()) {
-            self.finish(status, &mut changes);
-        }
-        changes
-    }
-
-    /// Block until the child exits, then report everything it produced.
-    ///
-    /// This is the barrier a caller uses when it wants the terminal state now,
-    /// instead of sampling ticks and hoping the child finished.
-    pub fn wait(&mut self) -> Vec<MonitorChange> {
-        let mut changes = Vec::new();
-        if let Some(mut child) = self.child.take() {
-            let status = child.wait();
-            for reader in self.readers.drain(..) {
-                let _ = reader.join();
-            }
-            match status {
-                Ok(status) => self.finish_with_child(status, &mut changes),
-                Err(error) => {
-                    self.resources = None;
-                    self.exit = None;
-                    changes.push(MonitorChange::new(
-                        ChangeKind::Exited,
-                        format!("command could not be waited on: {error}"),
-                    ));
-                }
+        let ended = self.child.as_mut().and_then(|child| child.try_wait().ok().flatten());
+        let read = self.readers.iter().all(std::thread::JoinHandle::is_finished);
+        match ended {
+            Some(status) if read || self.exiting => self.finish(status, &mut changes),
+            ended => {
+                self.exiting = ended.is_some();
+                self.drain_queued_output(&mut changes);
             }
         }
         changes
@@ -481,24 +467,18 @@ impl CommandWatcher {
 
     fn finish(&mut self, status: std::process::ExitStatus, changes: &mut Vec<MonitorChange>) {
         self.child = None;
-        self.finish_with_child(status, changes);
-    }
-
-    fn finish_with_child(&mut self, status: std::process::ExitStatus, changes: &mut Vec<MonitorChange>) {
         self.drain_queued_output(changes);
         self.resources = None;
         self.exit = status.code();
         changes.push(
-            MonitorChange::new(
-                ChangeKind::Exited,
-                format!("command exited with status {}", describe_exit(&status)),
-            )
-            .with_detail(serde_json::json!({
-                "exit_code": status.code(),
-                "success": status.success(),
-                "output": self.output.inline(),
-                "stats": stats_value(&self.output.stats()),
-            })),
+            MonitorChange::new(ChangeKind::Exited, summarize_exit(&status, self.output.inline())).with_detail(
+                serde_json::json!({
+                    "exit_code": status.code(),
+                    "success": status.success(),
+                    "output": self.output.inline(),
+                    "stats": stats_value(&self.output.stats()),
+                }),
+            ),
         );
     }
 
@@ -523,21 +503,31 @@ impl Drop for CommandWatcher {
     }
 }
 
-fn describe_exit(status: &std::process::ExitStatus) -> String {
-    match status.code() {
+/// The exit is the last wake of a command and folds in the ones before it, so it
+/// also says how the output ended.
+fn summarize_exit(status: &std::process::ExitStatus, output: &str) -> String {
+    let status = match status.code() {
         Some(code) => code.to_string(),
         None => "a signal".to_string(),
+    };
+    match output.lines().rfind(|line| !line.trim().is_empty()) {
+        Some(last) => format!("command exited with status {status}, last output: {}", clip(last)),
+        None => format!("command exited with status {status} and wrote nothing"),
+    }
+}
+
+fn clip(line: &str) -> String {
+    let line = line.trim_end();
+    if line.chars().count() > 160 {
+        let cut: String = line.chars().take(160).collect();
+        format!("{cut}…")
+    } else {
+        line.to_string()
     }
 }
 
 fn summarize_lines(lines: &[CommandLine]) -> String {
-    let last = lines.last().map(|line| line.text.trim_end()).unwrap_or_default();
-    let last = if last.chars().count() > 160 {
-        let cut: String = last.chars().take(160).collect();
-        format!("{cut}…")
-    } else {
-        last.to_string()
-    };
+    let last = lines.last().map(|line| clip(&line.text)).unwrap_or_default();
     if lines.len() == 1 {
         format!("command wrote 1 new line: {last}")
     } else {

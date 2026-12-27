@@ -714,6 +714,11 @@ impl App {
                         }
                     }
                 }
+                // The report of a reviewer may have come while nobody watched.
+                // The end of a job stands in the call that waited for it.
+                "background_task" if !message.content.starts_with("**Background task") => {
+                    self.transcript.push_notice(message.content);
+                }
                 _ => {}
             }
         }

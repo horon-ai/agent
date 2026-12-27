@@ -288,6 +288,13 @@ pub async fn commit(session_id: &str, input_ids: Vec<String>, run_id: Option<Str
     }
 }
 
+/// Close pending inputs whose text became the prompt of a turn of their own, so
+/// a later restore does not queue them again.
+pub async fn settle(session_id: &str, input_ids: Vec<String>) {
+    let started = start(session_id, input_ids, None).await;
+    commit(session_id, started, None).await;
+}
+
 /// Hand a failed turn's inputs back to the pending set.
 pub async fn return_to_pending(session_id: &str, input_ids: Vec<String>, reason: &str) {
     let owned = session_id.to_string();

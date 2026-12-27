@@ -325,6 +325,9 @@ pub enum ApiEvent {
     /// notice whose `session_id` is not the session it is showing, because a
     /// queued frame can outlive a reattach.
     ///
+    /// A `monitor` report, and what an awaited swarm child brought back, reach
+    /// the user the same way; the latter can be a report of several lines.
+    ///
     /// It never starts, resumes, or injects into a turn: completion keeps its
     /// own `notify`/`wake` behaviour. Requires `background_output_v1`.
     BackgroundOutput { session_id: String, text: String },

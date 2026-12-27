@@ -1,0 +1,56 @@
+//! The end of a swarm child, told to whoever started it.
+
+use crate::bus::{Bus, BusEvent, SwarmAwaitCompleted};
+use tokio::sync::broadcast::{Receiver, error::RecvError};
+
+/// Announce that a child ended its work, and word it for its parent.
+pub(super) fn child_ended(
+    session_id: &str,
+    name: &str,
+    status: &str,
+    detail: &Option<String>,
+    report: &Option<String>,
+) -> String {
+    Bus::global().publish(BusEvent::SwarmChildEnded {
+        session_id: session_id.to_string(),
+        name: name.to_string(),
+        status: status.to_string(),
+        report: report.as_ref().or(detail.as_ref()).cloned(),
+    });
+    horon_agent_swarm_core::completion_notification_message(name, status, report.as_deref())
+}
+
+/// Wait for the child a command started, and bring its report to the session.
+///
+/// The user asked for it, not the agent, so it starts no turn: the user reads the
+/// report, and the agent has it when the user answers.
+pub(super) async fn report_back(
+    mut events: Receiver<BusEvent>,
+    session_id: String,
+    child: String,
+    title: &'static str,
+) {
+    let (name, status, report) = loop {
+        match events.recv().await {
+            Ok(BusEvent::SwarmChildEnded {
+                session_id,
+                name,
+                status,
+                report,
+            }) if session_id == child => break (name, status, report),
+            Ok(_) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => return,
+        }
+    };
+    let outcome = if status == "ready" { "finished" } else { status.as_str() };
+    let summary = format!("{title} by {name} ({child}) {outcome}");
+    let report = report.unwrap_or_else(|| "It gave no report.".to_string());
+    Bus::global().publish(BusEvent::SwarmAwaitCompleted(SwarmAwaitCompleted {
+        session_id,
+        completed: status == "ready",
+        notification: format!("{summary}\n\n{report}"),
+        summary,
+        notify: true,
+        wake: false,
+    }));
+}

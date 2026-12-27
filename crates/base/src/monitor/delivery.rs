@@ -159,11 +159,10 @@ pub trait WakeSink: Send + Sync {
 
 /// The wake sink over the durable input journal.
 ///
-/// A wake must reach the conversation, and the journal is what a running
-/// session reads: `restore_persisted_soft_interrupts` recovers `pending` from
-/// it on every turn. Writing only the legacy JSON file would be a dead end,
-/// because that file is imported exactly once as a baseline and never read
-/// again — the wake would be recorded and never delivered.
+/// A wake must reach the conversation. The journal keeps it across a restart,
+/// where `restore_persisted_soft_interrupts` recovers it, and
+/// [`BusEvent::MonitorWake`](crate::bus::BusEvent::MonitorWake) hands it to a
+/// session that is running now, which reads the journal only when it is restored.
 ///
 /// The wake id is the accepted input's `client_id`, so a redelivery after a
 /// restart is a dedup rather than a second message.
@@ -226,6 +225,10 @@ impl WakeSink for SoftInterruptWakeSink {
                 self.session_id
             ));
         }
+        crate::bus::Bus::global().publish(crate::bus::BusEvent::MonitorWake {
+            session_id: self.session_id.clone(),
+            message,
+        });
         Ok(accepted.input_id)
     }
 

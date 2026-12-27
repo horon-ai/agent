@@ -1300,6 +1300,48 @@ pub(super) async fn remove_session_interrupt_queue(queues: &SessionInterruptQueu
     guard.remove(session_id);
 }
 
+/// The queue a live session reads at its next step boundary.
+async fn live_interrupt_queue(
+    session_id: &str,
+    queues: &SessionInterruptQueues,
+    sessions: &super::SessionAgents,
+) -> Option<SoftInterruptQueue> {
+    if let Some(queue) = queues.read().await.get(session_id).cloned() {
+        return Some(queue);
+    }
+    let queue = sessions
+        .read()
+        .await
+        .get(session_id)
+        .and_then(|agent| agent.try_lock().ok().map(|agent| agent.soft_interrupt_queue()))?;
+    register_session_interrupt_queue(queues, session_id, queue.clone()).await;
+    Some(queue)
+}
+
+/// Queue an input the journal already accepted. `false` leaves it to the journal,
+/// which hands it over when the session is restored.
+pub(super) async fn queue_accepted_input_for_session(
+    session_id: &str,
+    message: SoftInterruptMessage,
+    queues: &SessionInterruptQueues,
+    sessions: &super::SessionAgents,
+) -> bool {
+    let Some(queue) = live_interrupt_queue(session_id, queues, sessions).await else {
+        return false;
+    };
+    let restored = queue
+        .lock()
+        .is_ok_and(|pending| pending.iter().any(|queued| queued.input_id == message.input_id));
+    if !restored && !enqueue_message(&queue, message) {
+        return false;
+    }
+    crate::bus::Bus::global().publish(crate::bus::BusEvent::SessionInputQueued {
+        session_id: session_id.to_string(),
+        kind: crate::bus::QueuedInputKind::Interrupt,
+    });
+    true
+}
+
 pub(super) async fn queue_soft_interrupt_for_session(
     session_id: &str,
     content: String,
@@ -1320,22 +1362,7 @@ pub(super) async fn queue_soft_interrupt_for_session_with_id(
     queues: &SessionInterruptQueues,
     sessions: &super::SessionAgents,
 ) -> bool {
-    if let Some(queue) = queues.read().await.get(session_id).cloned() {
-        return accept_and_enqueue(session_id, &queue, content, Vec::new(), urgent, source, client_id).await;
-    }
-
-    let queue = {
-        let guard = sessions.read().await;
-        guard.get(session_id).and_then(|agent| {
-            agent
-                .try_lock()
-                .ok()
-                .map(|agent_guard| agent_guard.soft_interrupt_queue())
-        })
-    };
-
-    if let Some(queue) = queue {
-        register_session_interrupt_queue(queues, session_id, queue.clone()).await;
+    if let Some(queue) = live_interrupt_queue(session_id, queues, sessions).await {
         return accept_and_enqueue(session_id, &queue, content, Vec::new(), urgent, source, client_id).await;
     }
 
