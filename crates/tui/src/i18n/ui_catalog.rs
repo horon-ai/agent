@@ -670,7 +670,7 @@ pub const fn lookup(lang: Language, key: UiKey) -> Option<&'static str> {
         (L::Zh, K::PickerTitleArchived) => "已归档会话",
         (L::Es, K::PickerTitleArchived) => "Sesiones archivadas",
 
-        (L::En, K::PickerTitleEffort) => "Reasoning effort",
+        (L::En, K::PickerTitleEffort) => "Select reasoning effort",
         (L::Ko, K::PickerTitleEffort) => "추론 강도",
         (L::Jp, K::PickerTitleEffort) => "推論強度",
         (L::Zh, K::PickerTitleEffort) => "推理深度",
@@ -688,7 +688,7 @@ pub const fn lookup(lang: Language, key: UiKey) -> Option<&'static str> {
         (L::Zh, K::PickerTitleTools) => "工具",
         (L::Es, K::PickerTitleTools) => "Herramientas",
 
-        (L::En, K::PickerTitleJobs) => "Jobs",
+        (L::En, K::PickerTitleJobs) => "Background jobs",
         (L::Ko, K::PickerTitleJobs) => "작업",
         (L::Jp, K::PickerTitleJobs) => "ジョブ",
         (L::Zh, K::PickerTitleJobs) => "后台任务",
@@ -712,25 +712,25 @@ pub const fn lookup(lang: Language, key: UiKey) -> Option<&'static str> {
         (L::Zh, K::PickerTitleLinks) => "链接",
         (L::Es, K::PickerTitleLinks) => "Enlaces",
 
-        (L::En, K::PickerTitleFork) => "Fork session",
+        (L::En, K::PickerTitleFork) => "Fork from a message",
         (L::Ko, K::PickerTitleFork) => "세션 분기",
         (L::Jp, K::PickerTitleFork) => "セッションを分岐",
         (L::Zh, K::PickerTitleFork) => "分支会话",
         (L::Es, K::PickerTitleFork) => "Bifurcar sesión",
 
-        (L::En, K::PickerTitleSwarm) => "Swarm",
+        (L::En, K::PickerTitleSwarm) => "Swarm children",
         (L::Ko, K::PickerTitleSwarm) => "Swarm",
         (L::Jp, K::PickerTitleSwarm) => "Swarm",
         (L::Zh, K::PickerTitleSwarm) => "Swarm",
         (L::Es, K::PickerTitleSwarm) => "Swarm",
 
-        (L::En, K::PickerTitleCopy) => "Copy",
+        (L::En, K::PickerTitleCopy) => "Copy to the terminal clipboard",
         (L::Ko, K::PickerTitleCopy) => "복사",
         (L::Jp, K::PickerTitleCopy) => "コピー",
         (L::Zh, K::PickerTitleCopy) => "复制",
         (L::Es, K::PickerTitleCopy) => "Copiar",
 
-        (L::En, K::PickerTitleHistory) => "History",
+        (L::En, K::PickerTitleHistory) => "Search history",
         (L::Ko, K::PickerTitleHistory) => "입력 기록",
         (L::Jp, K::PickerTitleHistory) => "入力履歴",
         (L::Zh, K::PickerTitleHistory) => "输入历史",
