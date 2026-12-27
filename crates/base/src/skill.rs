@@ -303,15 +303,34 @@ impl SkillRegistry {
         let path = self.skills.get(name).map(|s| s.path.clone());
 
         if let Some(path) = path {
-            if path.exists() {
-                let mut skill = Self::parse_skill(&path)?;
-                skill.name = name.to_string();
-                self.insert_skill(skill);
-                Ok(true)
-            } else {
-                // Skill file was deleted
-                self.remove_skill(name);
-                Ok(false)
+            match crate::restricted_paths::check_context_file(&path, None) {
+                crate::restricted_paths::ContextFileCheck::Allowed => {
+                    let mut skill = Self::parse_skill(&path)?;
+                    skill.name = name.to_string();
+                    self.insert_skill(skill);
+                    Ok(true)
+                }
+                crate::restricted_paths::ContextFileCheck::Missing => {
+                    // Skill file was deleted
+                    self.remove_skill(name);
+                    Ok(false)
+                }
+                crate::restricted_paths::ContextFileCheck::NotRegularFile => {
+                    crate::logging::warn(&format!(
+                        "Skills: removing '{name}' because {} is not a regular file",
+                        path.display()
+                    ));
+                    self.remove_skill(name);
+                    Ok(false)
+                }
+                crate::restricted_paths::ContextFileCheck::Restricted(pattern) => {
+                    crate::logging::warn(&format!(
+                        "Skills: removing '{name}' because {} matches [tools] restricted_paths '{pattern}'",
+                        path.display()
+                    ));
+                    self.remove_skill(name);
+                    Ok(false)
+                }
             }
         } else {
             Ok(false)

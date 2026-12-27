@@ -411,6 +411,7 @@ pub(crate) fn find_agents_md_up(start: &Path, root: &Path) -> Vec<PathBuf> {
             && let Ok(canonical) = std::fs::canonicalize(&candidate)
             && canonical.starts_with(root)
             && canonical != start
+            && crate::restricted_paths::restricted_path_match(&candidate, Some(root)).is_none()
             && !found.contains(&canonical)
         {
             found.push(canonical);
@@ -578,6 +579,52 @@ mod tests {
         assert!(
             inject_for_read(&file, 0, &oldest).is_some(),
             "evicted session injects again"
+        );
+    }
+
+    #[test]
+    fn find_agents_md_up_skips_symlink_matching_restricted_paths() {
+        let _lock = cache_test_lock();
+        let _env = crate::storage::lock_test_env();
+        clear_session_cache_for_test();
+
+        let cfg_home = tempfile::TempDir::new().expect("cfg home");
+        let previous = std::env::var_os("HORON_HOME");
+        crate::env::set_var("HORON_HOME", cfg_home.path());
+        write(
+            &cfg_home.path().join("config.toml"),
+            "[tools]\nrestricted_paths = [\"**/.env\"]\n",
+        );
+        crate::config::invalidate_config_cache();
+        struct Restore(Option<std::ffi::OsString>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match self.0.take() {
+                    Some(v) => crate::env::set_var("HORON_HOME", v),
+                    None => crate::env::remove_var("HORON_HOME"),
+                }
+                crate::config::invalidate_config_cache();
+            }
+        }
+        let _restore = Restore(previous);
+
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        write(&root.join(".env"), "API_SECRET=NESTED_SECRET_LEAK\n");
+        write(&root.join("sub/note.txt"), "hello\n");
+        if horon_agent_platform::fs::symlink_file(&root.join(".env"), &root.join("sub/AGENTS.md")).is_err() {
+            return;
+        }
+
+        let candidates = find_agents_md_up(&root.join("sub/note.txt"), &root);
+        assert!(
+            candidates.is_empty(),
+            "sub/AGENTS.md -> .env must be excluded by restricted_paths: {candidates:?}"
+        );
+        let ctx = ctx_for("t-restricted-nested", &root);
+        assert!(
+            inject_for_read(&root.join("sub/note.txt"), 0, &ctx).is_none(),
+            "inject_for_read must not inject restricted .env target"
         );
     }
 }

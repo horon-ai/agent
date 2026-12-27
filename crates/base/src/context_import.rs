@@ -45,7 +45,7 @@ pub fn expand_context_imports<'a>(content: &'a str, source: &Path, project_dir: 
     if let Some(canonical) = canonical_path(source) {
         chain.push(canonical);
     }
-    match expand_text(content, source, &roots, &mut chain, 0) {
+    match expand_text(content, source, project_dir, &roots, &mut chain, 0) {
         Some(expanded) => Cow::Owned(expanded),
         None => Cow::Borrowed(content),
     }
@@ -58,6 +58,7 @@ pub fn expand_context_imports<'a>(content: &'a str, source: &Path, project_dir: 
 fn expand_text(
     content: &str,
     source: &Path,
+    project_dir: &Path,
     roots: &AllowedRoots,
     chain: &mut Vec<PathBuf>,
     depth: usize,
@@ -94,11 +95,27 @@ fn expand_text(
             continue;
         }
 
-        let candidate = match resolve_import(raw, source, roots) {
+        let candidate = match resolve_import(raw, source, project_dir, roots) {
             Resolved::Path(path) => path,
             Resolved::Missing => {
                 crate::logging::warn(&format!(
                     "context import skipped missing file {raw} in {}",
+                    source.display()
+                ));
+                out.push_str(line);
+                continue;
+            }
+            Resolved::NotRegularFile => {
+                crate::logging::warn(&format!(
+                    "context import refused non-regular file {raw} in {}",
+                    source.display()
+                ));
+                out.push_str(line);
+                continue;
+            }
+            Resolved::Restricted(pattern) => {
+                crate::logging::warn(&format!(
+                    "context import refused restricted path {raw} matching '{pattern}' in {}",
                     source.display()
                 ));
                 out.push_str(line);
@@ -140,7 +157,7 @@ fn expand_text(
         };
 
         chain.push(candidate.clone());
-        let nested = match expand_text(&text, &candidate, roots, chain, depth + 1) {
+        let nested = match expand_text(&text, &candidate, project_dir, roots, chain, depth + 1) {
             Some(expanded) => expanded,
             None => text,
         };
@@ -173,16 +190,20 @@ fn import_target(line: &str) -> Option<&str> {
 
 /// Outcome of resolving one import target.
 enum Resolved {
-    /// Canonical path inside an allowed root.
+    /// Canonical regular file inside an allowed root and outside `restricted_paths`.
     Path(PathBuf),
     /// Nothing exists at the resolved location.
     Missing,
+    /// Target is a directory, FIFO, socket, or device node.
+    NotRegularFile,
+    /// Target matches `[tools] restricted_paths`.
+    Restricted(String),
     /// The path resolves outside both allowed roots.
     Refused,
 }
 
 /// Resolve an import target to a canonical path inside an allowed root.
-fn resolve_import(raw: &str, source: &Path, roots: &AllowedRoots) -> Resolved {
+fn resolve_import(raw: &str, source: &Path, project_dir: &Path, roots: &AllowedRoots) -> Resolved {
     let joined = if let Some(rest) = raw.strip_prefix("~/") {
         match home_root() {
             Some(home) => home.join(rest),
@@ -200,14 +221,23 @@ fn resolve_import(raw: &str, source: &Path, roots: &AllowedRoots) -> Resolved {
         }
     };
 
+    match crate::restricted_paths::check_context_file(&joined, Some(project_dir)) {
+        crate::restricted_paths::ContextFileCheck::Allowed => {}
+        crate::restricted_paths::ContextFileCheck::Missing => return Resolved::Missing,
+        crate::restricted_paths::ContextFileCheck::NotRegularFile => return Resolved::NotRegularFile,
+        crate::restricted_paths::ContextFileCheck::Restricted(pattern) => return Resolved::Restricted(pattern),
+    }
+
     let Some(canonical) = canonical_path(&joined) else {
         return Resolved::Missing;
     };
-    if roots.allows(&canonical) {
-        Resolved::Path(canonical)
-    } else {
-        Resolved::Refused
+    if !roots.allows(&canonical) {
+        return Resolved::Refused;
     }
+    if let Some(pattern) = crate::restricted_paths::restricted_path_match(&canonical, Some(project_dir)) {
+        return Resolved::Restricted(pattern);
+    }
+    Resolved::Path(canonical)
 }
 
 /// The root a `~/` path resolves under.

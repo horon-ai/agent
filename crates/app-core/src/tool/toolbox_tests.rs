@@ -427,3 +427,52 @@ async fn an_approval_for_a_dispatched_call_names_its_line_and_its_arguments() {
     assert_eq!(subject.tool_call_id.as_deref(), Some("toolbox-call"));
     assert_eq!(subject.summary, None, "a direct call's own line says it");
 }
+
+#[tokio::test]
+async fn toolbox_rejects_unknown_top_level_fields_except_unwrapped_run_args() {
+    let _guard = crate::storage::lock_test_env();
+    let _policy = PolicyGuard::install(tiers(&[]));
+    let registry = registry().await;
+
+    let list_err = call(&registry, json!({"action": "list", "query": "probe"}))
+        .await
+        .expect_err("list must reject unknown top-level keys")
+        .to_string();
+    assert!(
+        list_err.contains("unknown field(s)") && list_err.contains("query"),
+        "{list_err}"
+    );
+
+    let describe_err = call(
+        &registry,
+        json!({"action": "describe", "tool": "readonly_probe", "extra": 1}),
+    )
+    .await
+    .expect_err("describe must reject unknown top-level keys")
+    .to_string();
+    assert!(
+        describe_err.contains("unknown field(s)") && describe_err.contains("extra"),
+        "{describe_err}"
+    );
+
+    let run_both_err = call(
+        &registry,
+        json!({"action": "run", "tool": "readonly_probe", "args": {"text": "ok"}, "bogus": true}),
+    )
+    .await
+    .expect_err("run with explicit args must reject extra top-level keys")
+    .to_string();
+    assert!(
+        run_both_err.contains("unknown field(s)") && run_both_err.contains("bogus"),
+        "{run_both_err}"
+    );
+
+    // Unwrapped target args on `run` without `args` stay auto-rescued.
+    let rescued = call(
+        &registry,
+        json!({"action": "run", "tool": "readonly_probe", "text": "rescued"}),
+    )
+    .await
+    .expect("run without args still rescues top-level target arguments");
+    assert_eq!(rescued.output, "echo:rescued");
+}

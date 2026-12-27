@@ -24,6 +24,7 @@ struct CacheKey {
     workspace: PathBuf,
     agent_home: Option<PathBuf>,
     omp_user: bool,
+    restricted_paths: Vec<String>,
 }
 
 struct FilePrint {
@@ -103,10 +104,12 @@ fn key_for(working_dir: Option<&Path>, omp_user: bool) -> Option<CacheKey> {
         Ok(home) => Some(home.canonicalize().unwrap_or(home)),
         Err(_) => None,
     };
+    let restricted_paths = crate::config::config().tools.restricted_paths.clone();
     Some(CacheKey {
         workspace,
         agent_home,
         omp_user,
+        restricted_paths,
     })
 }
 
@@ -114,7 +117,7 @@ fn key_for(working_dir: Option<&Path>, omp_user: bool) -> Option<CacheKey> {
 pub(super) fn candidates(working_dir: Option<&Path>, omp_user: bool) -> Arc<[ParsedRule]> {
     let resolved = sources::resolve(working_dir, omp_user);
     let Some(key) = key_for(working_dir, omp_user) else {
-        return Arc::clone(&build(resolved, &Reused::new()).candidates);
+        return Arc::clone(&build(working_dir, resolved, &Reused::new()).candidates);
     };
 
     let cached = slots().get_mut(&key).map(|slot| {
@@ -129,7 +132,7 @@ pub(super) fn candidates(working_dir: Option<&Path>, omp_user: bool) -> Arc<[Par
 
     let empty = Reused::new();
     let reuse = cached.as_ref().map_or(&empty, |cached| &cached.reused);
-    let rebuilt = Arc::new(build(resolved, reuse));
+    let rebuilt = Arc::new(build(working_dir, resolved, reuse));
     let list = Arc::clone(&rebuilt.candidates);
     insert(key, rebuilt);
     list
@@ -155,7 +158,7 @@ fn print_is_current(source: &SourcePath, print: &SourcePrintKind) -> bool {
 
 /// Capture stamps before reading file contents so any concurrent edit leaves a
 /// newer stamp on disk and forces a rebuild on the next check.
-fn build(resolved: Vec<SourcePath>, reuse: &Reused) -> CachedOverlay {
+fn build(working_dir: Option<&Path>, resolved: Vec<SourcePath>, reuse: &Reused) -> CachedOverlay {
     let sources: Vec<SourcePrint> = resolved.into_iter().map(capture_source).collect();
     let mut parsed_list = Vec::new();
     let mut next_reuse = Reused::new();
@@ -169,6 +172,7 @@ fn build(resolved: Vec<SourcePath>, reuse: &Reused) -> CachedOverlay {
                     };
                     load_or_reuse(
                         &file.path,
+                        working_dir,
                         entry.source.id,
                         entry.source.kind,
                         file_stamp,
@@ -184,6 +188,7 @@ fn build(resolved: Vec<SourcePath>, reuse: &Reused) -> CachedOverlay {
                 };
                 load_or_reuse(
                     &entry.source.path,
+                    working_dir,
                     entry.source.id,
                     entry.source.kind,
                     file_stamp,
@@ -202,8 +207,10 @@ fn build(resolved: Vec<SourcePath>, reuse: &Reused) -> CachedOverlay {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load_or_reuse(
     path: &Path,
+    working_dir: Option<&Path>,
     source_id: &'static str,
     kind: EntryKind,
     file_stamp: &FileStamp,
@@ -222,7 +229,7 @@ fn load_or_reuse(
         return;
     }
 
-    match super::parse_candidate(path, source_id, kind) {
+    match super::parse_candidate(path, working_dir, source_id, kind) {
         Ok(Some(parsed)) => {
             parsed_list.push(parsed.clone());
             next_reuse.insert(rkey, (file_stamp.clone(), Some(parsed)));

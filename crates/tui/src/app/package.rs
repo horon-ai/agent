@@ -39,9 +39,13 @@ impl App {
     /// shows what it returned.
     pub(crate) fn package_command(&mut self, outcome: PackageOutcome) {
         let PackageOutcome { display, text, output } = outcome;
+        let lang = self.language;
         if let Some(text) = text {
             if text.trim().is_empty() {
-                self.warn(format!("`{display}` expanded to nothing; nothing was sent"));
+                self.warn(
+                    crate::i18n::session(lang, crate::i18n::SessionKey::PackageExpandedEmpty)
+                        .replace("{display}", &display),
+                );
                 return;
             }
             if let Some(action) = self.send_or_queue(text, Some(display)) {
@@ -51,7 +55,10 @@ impl App {
         }
         match output.filter(|output| !output.trim().is_empty()) {
             Some(output) => self.transcript.push_notice(output),
-            None => self.transcript.push_notice(format!("`{display}` returned nothing")),
+            None => self.transcript.push_notice(
+                crate::i18n::session(lang, crate::i18n::SessionKey::PackageReturnedNothing)
+                    .replace("{display}", &display),
+            ),
         }
     }
 }

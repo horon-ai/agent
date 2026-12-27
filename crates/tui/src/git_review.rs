@@ -64,7 +64,7 @@ const PATCH_LINE_CHARS: usize = 400;
 /// A preview whose paths were cut would not be the set the user approved, and a
 /// confirmation for it would be a confirmation of something unseen, so a staged
 /// set past this bound is refused and the user commits it from a shell.
-const REVIEW_FILES: usize = 256;
+pub(crate) const REVIEW_FILES: usize = 256;
 
 /// Most untracked paths named in one `/diff`.
 const UNTRACKED_ROWS: usize = 8;

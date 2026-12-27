@@ -173,7 +173,7 @@ impl App {
         let directory = match self.git_directory() {
             Ok(directory) => directory,
             Err(refusal) => {
-                self.warn(format!("diff: {refusal}"));
+                self.warn(format!("diff: {}", i18n::format_git_refusal(self.language, &refusal)));
                 return None;
             }
         };
@@ -185,7 +185,7 @@ impl App {
                 // drawing its end.
                 self.scroll.hold_newest();
             }
-            Err(refusal) => self.warn(format!("diff: {refusal}")),
+            Err(refusal) => self.warn(format!("diff: {}", i18n::format_git_refusal(self.language, &refusal))),
         }
         None
     }
@@ -209,7 +209,10 @@ impl App {
             }
             "--yes" => {
                 let Some(review) = self.commit_review.take() else {
-                    self.warn(format!("commit: {}", Refusal::NoReview));
+                    self.warn(format!(
+                        "commit: {}",
+                        i18n::format_git_refusal(self.language, &Refusal::NoReview)
+                    ));
                     return None;
                 };
                 match commit(&review) {
@@ -223,7 +226,7 @@ impl App {
                         }
                     }
                     Err(refusal) => {
-                        self.warn(format!("commit: {refusal}"));
+                        self.warn(format!("commit: {}", i18n::format_git_refusal(self.language, &refusal)));
                         // A refusal is the answer to the key just pressed; it
                         // is read at the end of the review it names.
                         self.scroll.to_bottom();
@@ -254,13 +257,16 @@ impl App {
             _ => {}
         }
         if self.commit_review.is_some() {
-            self.warn(format!("commit: {}", Refusal::ReviewOpen));
+            self.warn(format!(
+                "commit: {}",
+                i18n::format_git_refusal(self.language, &Refusal::ReviewOpen)
+            ));
             return None;
         }
         let directory = match self.git_directory() {
             Ok(directory) => directory,
             Err(refusal) => {
-                self.warn(format!("commit: {refusal}"));
+                self.warn(format!("commit: {}", i18n::format_git_refusal(self.language, &refusal)));
                 return None;
             }
         };
@@ -270,7 +276,7 @@ impl App {
                 self.scroll.hold_newest();
                 self.commit_review = Some(review);
             }
-            Err(refusal) => self.warn(format!("commit: {refusal}")),
+            Err(refusal) => self.warn(format!("commit: {}", i18n::format_git_refusal(self.language, &refusal))),
         }
         None
     }

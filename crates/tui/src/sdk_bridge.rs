@@ -47,6 +47,10 @@ mod side_tests;
 pub use jobs::BackgroundJobRow;
 pub use messages::{Command, Incoming, WithdrawPurpose};
 pub use package_commands::PackageOutcome;
+pub use runtime::{
+    SessionFileStatus, SessionInfoReport, SessionListingInfo, SessionMessageCounts, SessionMessagesInfo,
+    SessionUsageInfo,
+};
 pub use swarm::SwarmRow;
 
 /// The longest the bridge rests before it looks again.

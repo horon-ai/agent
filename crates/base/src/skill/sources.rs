@@ -337,7 +337,7 @@ fn load_level(
     // keeps a reordered table from silently changing which skill wins.
     sources.sort_by(|a, b| b.row.priority.cmp(&a.row.priority));
 
-    let scanned = read_in_parallel(&sources, reuse);
+    let scanned = read_in_parallel(&sources, working_dir, reuse);
     // The sources are read on worker threads, so each thread's own count is not
     // the caller's: add what they report here, once, on the calling thread.
     #[cfg(test)]
@@ -377,16 +377,16 @@ fn load_level(
 ///
 /// The first source is read on the calling thread, which would otherwise only
 /// wait: a single source spawns nothing, and N sources spawn N - 1 threads.
-fn read_in_parallel(sources: &[ResolvedSource], reuse: Option<&Reused>) -> Vec<Scanned> {
+fn read_in_parallel(sources: &[ResolvedSource], working_dir: Option<&Path>, reuse: Option<&Reused>) -> Vec<Scanned> {
     let Some((first, rest)) = sources.split_first() else {
         return Vec::new();
     };
     std::thread::scope(|scope| {
         let handles: Vec<_> = rest
             .iter()
-            .map(|source| (source, scope.spawn(move || scan_source(source, reuse))))
+            .map(|source| (source, scope.spawn(move || scan_source(source, working_dir, reuse))))
             .collect();
-        let local = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan_source(first, reuse)));
+        let local = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan_source(first, working_dir, reuse)));
         std::iter::once((first, local))
             .chain(handles.into_iter().map(|(source, handle)| (source, handle.join())))
             .filter_map(|(source, result)| match result {
@@ -403,11 +403,11 @@ fn read_in_parallel(sources: &[ResolvedSource], reuse: Option<&Reused>) -> Vec<S
     })
 }
 
-fn scan_source(source: &ResolvedSource, reuse: Option<&Reused>) -> Scanned {
+fn scan_source(source: &ResolvedSource, working_dir: Option<&Path>, reuse: Option<&Reused>) -> Scanned {
     let mut scanned = Scanned::default();
     for (path, kind) in &source.entries {
         let managed = *kind == EntryKind::Managed;
-        let (skills, stats) = scan_entry(path, *kind, reuse);
+        let (skills, stats) = scan_entry(path, *kind, working_dir, reuse);
         scanned
             .candidates
             .extend(skills.into_iter().map(|skill| collision::Candidate {
@@ -429,26 +429,27 @@ fn scan_source(source: &ResolvedSource, reuse: Option<&Reused>) -> Scanned {
     scanned
 }
 
-fn scan_entry(path: &Path, kind: EntryKind, reuse: Option<&Reused>) -> (Vec<Skill>, ReadStats) {
+fn scan_entry(
+    path: &Path,
+    kind: EntryKind,
+    working_dir: Option<&Path>,
+    reuse: Option<&Reused>,
+) -> (Vec<Skill>, ReadStats) {
     match kind {
-        EntryKind::SkillsDir => scan_skills_dir_reusing(path, reuse),
-        EntryKind::ClaudePlugins => scan_plugins_root(path),
-        EntryKind::Managed => scan_managed_dir(path),
+        EntryKind::SkillsDir => scan_skills_dir_reusing(path, working_dir, reuse),
+        EntryKind::ClaudePlugins => scan_plugins_root(path, working_dir),
+        EntryKind::Managed => scan_managed_dir(path, working_dir),
     }
 }
 
-/// Read the frontmatter of every `<name>/SKILL.md` directly under `dir`.
+/// Read the frontmatter of every `<name>/SKILL.md` directly under `dir`,
+/// serving a `SKILL.md` whose stamp still matches `reuse` from that entry
+/// instead of reading the file again.
 ///
 /// The body stays on disk until [`Skill::body`] asks for it. A directory that
 /// cannot be enumerated contributes nothing and says so once: one unreadable
 /// collection must not hide every other collection's skills.
-pub(super) fn scan_skills_dir(dir: &Path) -> (Vec<Skill>, ReadStats) {
-    scan_skills_dir_reusing(dir, None)
-}
-
-/// [`scan_skills_dir`], serving a SKILL.md whose stamp still matches `reuse`
-/// from that entry instead of reading the file again.
-fn scan_skills_dir_reusing(dir: &Path, reuse: Option<&Reused>) -> (Vec<Skill>, ReadStats) {
+fn scan_skills_dir_reusing(dir: &Path, working_dir: Option<&Path>, reuse: Option<&Reused>) -> (Vec<Skill>, ReadStats) {
     let mut stats = ReadStats::default();
     if !dir.is_dir() {
         return (Vec::new(), stats);
@@ -474,8 +475,23 @@ fn scan_skills_dir_reusing(dir: &Path, reuse: Option<&Reused>) -> (Vec<Skill>, R
             continue;
         }
         let skill_file = path.join("SKILL.md");
-        if !skill_file.exists() {
-            continue;
+        match crate::restricted_paths::check_context_file(&skill_file, working_dir) {
+            crate::restricted_paths::ContextFileCheck::Allowed => {}
+            crate::restricted_paths::ContextFileCheck::Missing => continue,
+            crate::restricted_paths::ContextFileCheck::NotRegularFile => {
+                crate::logging::warn(&format!(
+                    "Skills: skipping non-regular skill file {}",
+                    skill_file.display()
+                ));
+                continue;
+            }
+            crate::restricted_paths::ContextFileCheck::Restricted(pattern) => {
+                crate::logging::warn(&format!(
+                    "Skills: skipping {} matching [tools] restricted_paths '{pattern}'",
+                    skill_file.display()
+                ));
+                continue;
+            }
         }
         if let Some(skill) = reuse.and_then(|reuse| reused_skill(reuse, &skill_file)) {
             skills.push(skill);
@@ -506,7 +522,7 @@ fn reused_skill(reuse: &Reused, skill_file: &Path) -> Option<Skill> {
 /// [`load_level`] provides: this row has the lowest priority. Symlinked entries
 /// and files are refused, and the description is sanitized again on load
 /// because the file may have been edited after `manage_skill` wrote it.
-pub(super) fn scan_managed_dir(dir: &Path) -> (Vec<Skill>, ReadStats) {
+pub(super) fn scan_managed_dir(dir: &Path, working_dir: Option<&Path>) -> (Vec<Skill>, ReadStats) {
     let mut stats = ReadStats::default();
     if !dir.is_dir() {
         return (Vec::new(), stats);
@@ -534,6 +550,13 @@ pub(super) fn scan_managed_dir(dir: &Path) -> (Vec<Skill>, ReadStats) {
         if !is_regular_file {
             continue;
         }
+        if let Some(pattern) = crate::restricted_paths::restricted_path_match(&skill_file, working_dir) {
+            crate::logging::warn(&format!(
+                "Skills: skipping managed skill {} matching [tools] restricted_paths '{pattern}'",
+                skill_file.display()
+            ));
+            continue;
+        }
         let Ok((skill, read)) = SkillRegistry::parse_skill_with_stats(&skill_file) else {
             continue;
         };
@@ -548,11 +571,11 @@ pub(super) fn scan_managed_dir(dir: &Path) -> (Vec<Skill>, ReadStats) {
 }
 
 /// Read every skill reachable from a Claude Code plugin store.
-pub(super) fn scan_plugins_root(root: &Path) -> (Vec<Skill>, ReadStats) {
+pub(super) fn scan_plugins_root(root: &Path, working_dir: Option<&Path>) -> (Vec<Skill>, ReadStats) {
     let mut skills = Vec::new();
     let mut stats = ReadStats::default();
     for dir in plugin_skill_dirs_under(root) {
-        let (found, read) = scan_skills_dir(&dir);
+        let (found, read) = scan_skills_dir_reusing(&dir, working_dir, None);
         skills.extend(found);
         stats.add(read);
     }

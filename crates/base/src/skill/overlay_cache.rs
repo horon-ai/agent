@@ -55,14 +55,20 @@ struct CachedOverlay {
     reused: Reused,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CacheKey {
+    workspace: PathBuf,
+    restricted_paths: Vec<String>,
+}
+
 struct Slot {
     overlay: Arc<CachedOverlay>,
     last_used: u64,
 }
 
-static SLOTS: LazyLock<Mutex<HashMap<PathBuf, Slot>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static SLOTS: LazyLock<Mutex<HashMap<CacheKey, Slot>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn slots() -> MutexGuard<'static, HashMap<PathBuf, Slot>> {
+fn slots() -> MutexGuard<'static, HashMap<CacheKey, Slot>> {
     SLOTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -89,7 +95,7 @@ fn stamp(path: &Path) -> Option<FileStamp> {
 /// The cache key for a workspace: its real path, so two spellings of one
 /// directory share an entry. `None` when the process cwd cannot be named, in
 /// which case the overlay is built without caching.
-fn key_for(working_dir: Option<&Path>) -> Option<PathBuf> {
+fn workspace_key(working_dir: Option<&Path>) -> Option<PathBuf> {
     let dir = match working_dir {
         Some(dir) => dir.to_path_buf(),
         None => match std::env::current_dir() {
@@ -100,6 +106,15 @@ fn key_for(working_dir: Option<&Path>) -> Option<PathBuf> {
     Some(match dir.canonicalize() {
         Ok(real) => real,
         Err(_) => dir,
+    })
+}
+
+fn key_for(working_dir: Option<&Path>) -> Option<CacheKey> {
+    let workspace = workspace_key(working_dir)?;
+    let restricted_paths = crate::config::config().tools.restricted_paths.clone();
+    Some(CacheKey {
+        workspace,
+        restricted_paths,
     })
 }
 
@@ -131,8 +146,8 @@ pub(super) fn overlay(working_dir: Option<&Path>) -> Arc<SkillRegistry> {
 
 /// Drop the cached overlay of `working_dir`, so the next lookup reads it again.
 pub(super) fn forget(working_dir: Option<&Path>) {
-    if let Some(key) = key_for(working_dir) {
-        slots().remove(&key);
+    if let Some(workspace) = workspace_key(working_dir) {
+        slots().retain(|key, _| key.workspace != workspace);
     }
 }
 
@@ -213,7 +228,7 @@ fn capture_source(dir: PathBuf) -> SourcePrint {
     }
 }
 
-fn insert(key: PathBuf, overlay: Arc<CachedOverlay>) {
+fn insert(key: CacheKey, overlay: Arc<CachedOverlay>) {
     let mut slots = slots();
     slots.insert(
         key,

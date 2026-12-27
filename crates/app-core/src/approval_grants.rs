@@ -25,7 +25,6 @@ use horon_agent_time::{Duration as TimeDelta, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, RwLock};
 
 mod listing;
 pub use listing::{GrantView, list, revoke, revoke_all};
@@ -135,7 +134,6 @@ struct GrantFile {
 const GRANT_FILE_VERSION: u32 = 1;
 
 static WARNED_MALFORMED: AtomicBool = AtomicBool::new(false);
-static WARNED_RESTRICTED_PATTERN: AtomicBool = AtomicBool::new(false);
 
 fn grant_path() -> anyhow::Result<PathBuf> {
     Ok(crate::storage::horon_agent_dir()?.join("approvals.json"))
@@ -459,32 +457,7 @@ pub(crate) fn restricted_match(tool: &str, input: &serde_json::Value, working_di
 /// check (such as `read` suffix resolution or an LSP multi-file edit) so the
 /// discovered path cannot bypass `[tools] restricted_paths`.
 pub(crate) fn restricted_path_match(path: &Path, working_dir: Option<&Path>) -> Option<String> {
-    let configured = &config().tools.restricted_paths;
-    if configured.is_empty() {
-        return None;
-    }
-    let patterns = match compile_restricted(configured) {
-        Ok(patterns) => patterns,
-        Err(index) => return Some(configured[index].clone()),
-    };
-    let mut candidates = vec![path.to_string_lossy().into_owned()];
-    if let Some(base) = working_dir
-        && let Ok(rel) = path.strip_prefix(base)
-    {
-        candidates.push(rel.to_string_lossy().into_owned());
-    }
-    if let Some(target) = canonical_target(path) {
-        candidates.push(target.to_string_lossy().into_owned());
-        if let Some(base) = working_dir.and_then(canonical_target)
-            && let Ok(rel) = target.strip_prefix(&base)
-        {
-            candidates.push(rel.to_string_lossy().into_owned());
-        }
-    }
-    patterns
-        .iter()
-        .enumerate()
-        .find_map(|(index, pattern)| matches_any(pattern, &candidates).then(|| configured[index].clone()))
+    crate::restricted_paths::restricted_path_match(path, working_dir)
 }
 
 fn restricted_matched(
@@ -497,12 +470,6 @@ fn restricted_matched(
     if texts.is_empty() {
         return None;
     }
-    let patterns = match compile_restricted(configured) {
-        Ok(patterns) => patterns,
-        // A pattern nobody can parse must ask about everything, not nothing:
-        // the alternative is a typo silently switching the restriction off.
-        Err(index) => return Some(configured[index].clone()),
-    };
     let mut candidates: Vec<String> = texts.iter().map(|text| (*text).to_string()).collect();
     for path in named_paths(tool, input, working_dir) {
         candidates.push(path.to_string_lossy().into_owned());
@@ -510,89 +477,7 @@ fn restricted_matched(
             candidates.push(target.to_string_lossy().into_owned());
         }
     }
-    patterns
-        .iter()
-        .enumerate()
-        .find_map(|(index, pattern)| matches_any(pattern, &candidates).then(|| configured[index].clone()))
-}
-
-/// Whether `pattern` matches one of `candidates`.
-///
-/// A pattern with no path separator also matches a candidate's file name, so
-/// `secrets.env` covers `/srv/app/secrets.env` the way a reader of the config
-/// would expect. `*` matches across separators, because `MatchOptions::new()`
-/// leaves `require_literal_separator` off; that is the safe direction here,
-/// since a broader pattern asks more often rather than fewer.
-fn matches_any(pattern: &glob::Pattern, candidates: &[String]) -> bool {
-    let names_only = !has_separator(pattern.as_str());
-    candidates.iter().any(|candidate| {
-        if pattern.matches(candidate) || pattern.matches_path(Path::new(candidate)) {
-            return true;
-        }
-        names_only
-            && Path::new(candidate)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| pattern.matches(name))
-    })
-}
-
-fn has_separator(pattern: &str) -> bool {
-    pattern.contains('/') || pattern.contains(std::path::MAIN_SEPARATOR)
-}
-
-type CompiledRestricted = Result<Arc<[glob::Pattern]>, usize>;
-
-struct RestrictedPatternCache {
-    key: Vec<String>,
-    compiled: CompiledRestricted,
-}
-
-static RESTRICTED_PATTERN_CACHE: LazyLock<RwLock<Option<RestrictedPatternCache>>> = LazyLock::new(|| RwLock::new(None));
-
-/// Compile the configured patterns, reporting the first that cannot be parsed.
-///
-/// The caller turns an error into "restrict everything": an unreadable
-/// restriction must never mean "no restriction". Cached by the configured slice
-/// so unchanged `[tools] restricted_paths` are not recompiled on every tool call.
-fn compile_restricted(configured: &[String]) -> CompiledRestricted {
-    if let Some(cached) = RESTRICTED_PATTERN_CACHE
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_ref()
-        && cached.key.as_slice() == configured
-    {
-        return cached.compiled.clone();
-    }
-    let mut patterns = Vec::with_capacity(configured.len());
-    let mut compiled = Ok(Arc::<[glob::Pattern]>::from([]));
-    let mut failed = false;
-    for (index, pattern) in configured.iter().enumerate() {
-        match glob::Pattern::new(pattern) {
-            Ok(pattern) => patterns.push(pattern),
-            Err(error) => {
-                if !WARNED_RESTRICTED_PATTERN.swap(true, Ordering::Relaxed) {
-                    crate::logging::warn(&format!(
-                        "[approval-grants] restricted path pattern {pattern:?} is invalid ({error}); \
-                         every path will ask"
-                    ));
-                }
-                compiled = Err(index);
-                failed = true;
-                break;
-            }
-        }
-    }
-    if !failed {
-        compiled = Ok(Arc::from(patterns));
-    }
-    *RESTRICTED_PATTERN_CACHE
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(RestrictedPatternCache {
-        key: configured.to_vec(),
-        compiled: compiled.clone(),
-    });
-    compiled
+    crate::restricted_paths::restricted_candidates_match(configured, &candidates)
 }
 
 #[cfg(test)]

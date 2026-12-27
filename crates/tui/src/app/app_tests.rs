@@ -991,3 +991,117 @@ fn korean_stats_jobs_fork_todo_queue_and_connection_notices() {
         "{warnings:?}"
     );
 }
+
+#[test]
+fn session_info_git_refusals_and_runtime_notices_localize_and_preserve_english() {
+    use crate::sdk_bridge::{
+        PackageOutcome, SessionFileStatus, SessionInfoReport, SessionListingInfo, SessionMessageCounts,
+        SessionMessagesInfo, SessionUsageInfo,
+    };
+
+    let sample = SessionInfoReport {
+        session_id: "s-info".to_string(),
+        file: SessionFileStatus::NotYetWritten("/tmp/s-info/events.jsonl".to_string()),
+        listing: SessionListingInfo::Found {
+            title: Some("세션 제목".to_string()),
+            working_dir: Some("/tmp/ws".to_string()),
+            status: "attached".to_string(),
+        },
+        server: "horon-agent 0.1.0".to_string(),
+        provider: Some("mock".to_string()),
+        model: Some("mock-fast".to_string()),
+        serving_model: None,
+        effort: None,
+        auth_method: None,
+        messages: SessionMessagesInfo::Counts(SessionMessageCounts {
+            user: 2,
+            assistant: 2,
+            tool_calls: 1,
+            total: 5,
+        }),
+        usage: SessionUsageInfo::Report(Box::default()),
+    };
+
+    // Exact English formatting stays unchanged byte for byte.
+    let en = crate::i18n::format_session_info(crate::i18n::Language::En, &sample);
+    assert!(
+        en.contains("ID: s-info\nFile: /tmp/s-info/events.jsonl (not on disk yet; written after the first message)\nTitle: 세션 제목\nFolder: /tmp/ws\nStatus: attached\nServer: horon-agent 0.1.0\n\nProvider\nName: mock\nModel: mock-fast\nEffort: unknown\nCredential: unknown\n\nMessages\nUser: 2\nAssistant: 2\nTool calls: 1\nTotal: 5\n\nTokens\nInput: unknown"),
+        "{en}"
+    );
+    assert_eq!(
+        crate::i18n::format_git_refusal(crate::i18n::Language::En, &crate::git_review::Refusal::NothingStaged),
+        "nothing is staged, so there is nothing to review or commit"
+    );
+
+    // Korean mode localizes `/session`, `/commit` refusals, package outcomes, updates, and queue/job notices.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new("test".to_string(), rx);
+    app.language = crate::i18n::Language::Ko;
+    app.workspace_is_local = true;
+    app.workspace_known = true;
+    app.session_id = Some("s-info".to_string());
+
+    tx.send(crate::sdk_bridge::Incoming::SessionInfo(Box::new(sample)))
+        .expect("send session info");
+    crate::loop_io::drain_events(&mut app);
+    let info = app.info.as_ref().expect("/session overlay opened");
+    let body = info.text();
+    assert!(
+        body.contains("파일: /tmp/s-info/events.jsonl (아직 디스크에 기록되지 않음"),
+        "{body}"
+    );
+    assert!(
+        body.contains("제목: 세션 제목\n폴더: /tmp/ws\n상태: attached"),
+        "{body}"
+    );
+    assert!(
+        body.contains("공급자\n이름: mock\n모델: mock-fast\n추론 강도: 알 수 없음"),
+        "{body}"
+    );
+    assert!(
+        body.contains("메시지\n사용자: 2\n어시스턴트: 2\n도구 호출: 1\n합계: 5"),
+        "{body}"
+    );
+    assert!(body.contains("토큰\n입력: 알 수 없음"), "{body}");
+
+    app.package_command(PackageOutcome {
+        display: "/pkg".to_string(),
+        text: Some("   ".to_string()),
+        output: None,
+    });
+    app.package_command(PackageOutcome {
+        display: "/pkg-exec".to_string(),
+        text: None,
+        output: Some(String::new()),
+    });
+    app.finish_update(crate::commands::update::Outcome {
+        ok: false,
+        lines: Vec::new(),
+    });
+    assert_eq!(
+        crate::i18n::format_git_refusal(crate::i18n::Language::Ko, &crate::git_review::Refusal::NothingStaged),
+        "스테이징된 변경이 없어 검토하거나 커밋할 내용이 없습니다"
+    );
+    assert_eq!(
+        crate::i18n::format_queued_cannot_send(crate::i18n::Language::Ko, 3),
+        "대기 중인 메시지 3건을 보낼 수 없습니다"
+    );
+
+    let warnings: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Warning(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        warnings.contains(&"`/pkg` 확장 결과가 비어 있어 아무것도 보내지 않았습니다"),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.contains(&"업데이트에 실패했으며 출력이 없습니다. ~/.horon/logs를 확인하세요"),
+        "{warnings:?}"
+    );
+}

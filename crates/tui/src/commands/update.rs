@@ -115,11 +115,15 @@ pub(crate) fn is_running() -> bool {
 impl App {
     /// `/update`: start the update unless one is already running.
     pub(crate) fn run_update(&mut self) {
+        let lang = self.language;
         {
             let mut state = state();
             if state.running {
                 drop(state);
-                self.warn("update: an update is already running; wait for it to finish");
+                self.warn(crate::i18n::session(
+                    lang,
+                    crate::i18n::SessionKey::UpdateAlreadyRunning,
+                ));
                 return;
             }
             state.running = true;
@@ -127,16 +131,17 @@ impl App {
         let binary = match std::env::current_exe() {
             Ok(exe) => agent_binary(Some(&exe)),
             Err(error) => {
-                self.warn(format!(
-                    "update: could not locate this client ({error}); using horon-agent from PATH"
-                ));
+                self.warn(
+                    crate::i18n::session(lang, crate::i18n::SessionKey::UpdateLocateFailed)
+                        .replace("{error}", &error.to_string()),
+                );
                 agent_binary(None)
             }
         };
-        self.transcript.push_live_notice(format!(
-            "update: checking for a new release with {} update; sessions keep running",
-            binary.display()
-        ));
+        self.transcript.push_live_notice(
+            crate::i18n::session(lang, crate::i18n::SessionKey::UpdateChecking)
+                .replace("{binary}", &binary.display().to_string()),
+        );
         let spawned = std::thread::Builder::new()
             .name("horon-tui-update".to_string())
             .spawn(move || {
@@ -147,21 +152,25 @@ impl App {
             });
         if let Err(error) = spawned {
             state().running = false;
-            self.warn(format!("update: could not start the update: {error}"));
+            self.warn(
+                crate::i18n::session(lang, crate::i18n::SessionKey::UpdateStartFailed)
+                    .replace("{error}", &error.to_string()),
+            );
         }
     }
 
     /// Draw what the update reported.
     pub(crate) fn finish_update(&mut self, outcome: Outcome) {
+        let lang = self.language;
         let body = outcome.lines.join("\n");
         if outcome.ok {
-            self.transcript.push_live_notice(format!(
-                "update finished:\n{body}\nThis client keeps its current version until you restart horon-tui."
-            ));
+            self.transcript.push_live_notice(
+                crate::i18n::session(lang, crate::i18n::SessionKey::UpdateFinished).replace("{body}", &body),
+            );
         } else if body.is_empty() {
-            self.warn("update failed and printed nothing; see ~/.horon/logs");
+            self.warn(crate::i18n::session(lang, crate::i18n::SessionKey::UpdateFailedEmpty));
         } else {
-            self.warn(format!("update failed:\n{body}"));
+            self.warn(crate::i18n::session(lang, crate::i18n::SessionKey::UpdateFailedBody).replace("{body}", &body));
         }
     }
 }

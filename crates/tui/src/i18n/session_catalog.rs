@@ -1,0 +1,739 @@
+//! Five-language (`en`, `ko`, `jp`, `zh`, `es`) catalog for `/session`
+//! overlay details, `/diff` & `/commit` refusals, and remaining runtime/editor
+//! notices (`/update`, attachments, packages, steering, voice/live hints).
+//!
+//! `Language::En` preserves the exact existing English wording byte for byte.
+
+use horon_agent_tool_types::Language;
+
+use crate::git_review::{REVIEW_FILES, Refusal};
+use crate::i18n::action_catalog::{self, ActionKey};
+use crate::sdk_bridge::{
+    SessionFileStatus, SessionInfoReport, SessionListingInfo, SessionMessagesInfo, SessionUsageInfo,
+};
+
+/// One localizable session-panel, git-refusal, or runtime notice string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SessionKey {
+    // --- /session overlay ---
+    SessionId,
+    SessionFile,
+    SessionFileRemote,
+    SessionFileNotYetWritten,
+    SessionTitle,
+    SessionTitleNotListed,
+    SessionTitleListError,
+    SessionFolder,
+    SessionStatus,
+    SessionServer,
+    SessionProviderHeader,
+    SessionProviderName,
+    SessionProviderModel,
+    SessionProviderServedBy,
+    SessionProviderEffort,
+    SessionProviderCredential,
+    SessionMessagesHeader,
+    SessionMessagesUser,
+    SessionMessagesAssistant,
+    SessionMessagesToolCalls,
+    SessionMessagesTotal,
+    SessionMessagesError,
+    SessionTokensHeader,
+    SessionTokensError,
+
+    // --- /diff & /commit refusals ---
+    GitRefusalRemoteSession,
+    GitRefusalUnknownWorkspace,
+    GitRefusalNotARepository,
+    GitRefusalNothingStaged,
+    GitRefusalTooManyFiles,
+    GitRefusalTooLarge,
+    GitRefusalReviewOpen,
+    GitRefusalNoReview,
+    GitRefusalDetached,
+    GitRefusalNotABranch,
+    GitRefusalHooked,
+    GitRefusalStale,
+
+    // --- attachments, packages, /update, steering, queue, voice/live ---
+    ImageCapReached,
+    PasteCapReached,
+    PackageExpandedEmpty,
+    PackageReturnedNothing,
+    UpdateAlreadyRunning,
+    UpdateLocateFailed,
+    UpdateChecking,
+    UpdateStartFailed,
+    UpdateFinished,
+    UpdateFailedEmpty,
+    UpdateFailedBody,
+    SteerUnconfirmed,
+    SteerLeftBehind,
+    SteerBackInEditor,
+    SteerAlreadyRead,
+    QueuedCannotSend,
+    BackgroundJobDone,
+    VoiceWordsInsertedOne,
+    VoiceWordsInsertedMany,
+    VoiceHintRecognizing,
+    VoiceHintSpeaking,
+    LiveHintConnecting,
+    LiveHintReconnecting,
+    LiveHintReady,
+    LiveHintCapturing,
+}
+
+/// Look up `key` in `lang`; returns `None` when not translated so callers fall
+/// back to English.
+pub fn lookup(lang: Language, key: SessionKey) -> Option<&'static str> {
+    use Language as L;
+    use SessionKey as K;
+    let text = match (lang, key) {
+        // --- /session overlay ---
+        (L::En, K::SessionId) => "ID",
+        (L::Ko, K::SessionId) => "ID",
+        (L::Jp, K::SessionId) => "ID",
+        (L::Zh, K::SessionId) => "ID",
+        (L::Es, K::SessionId) => "ID",
+
+        (L::En, K::SessionFile) => "File",
+        (L::Ko, K::SessionFile) => "파일",
+        (L::Jp, K::SessionFile) => "ファイル",
+        (L::Zh, K::SessionFile) => "文件",
+        (L::Es, K::SessionFile) => "Archivo",
+
+        (L::En, K::SessionFileRemote) => "kept by the remote harness",
+        (L::Ko, K::SessionFileRemote) => "원격 하네스에 보관됨",
+        (L::Jp, K::SessionFileRemote) => "リモートハーネス側で保持",
+        (L::Zh, K::SessionFileRemote) => "由远程运行时保存",
+        (L::Es, K::SessionFileRemote) => "guardado por el entorno remoto",
+
+        (L::En, K::SessionFileNotYetWritten) => "{path} (not on disk yet; written after the first message)",
+        (L::Ko, K::SessionFileNotYetWritten) => "{path} (아직 디스크에 기록되지 않음 · 첫 메시지 이후 저장)",
+        (L::Jp, K::SessionFileNotYetWritten) => "{path} (まだディスク未保存・最初のメッセージ後に保存)",
+        (L::Zh, K::SessionFileNotYetWritten) => "{path}（尚未写入磁盘；将在首条消息后保存）",
+        (L::Es, K::SessionFileNotYetWritten) => {
+            "{path} (aún no guardado en disco; se escribirá tras el primer mensaje)"
+        }
+
+        (L::En, K::SessionTitle) => "Title",
+        (L::Ko, K::SessionTitle) => "제목",
+        (L::Jp, K::SessionTitle) => "タイトル",
+        (L::Zh, K::SessionTitle) => "标题",
+        (L::Es, K::SessionTitle) => "Título",
+
+        (L::En, K::SessionTitleNotListed) => "not in the session list",
+        (L::Ko, K::SessionTitleNotListed) => "세션 목록에 없음",
+        (L::Jp, K::SessionTitleNotListed) => "セッション一覧にありません",
+        (L::Zh, K::SessionTitleNotListed) => "不在会话列表中",
+        (L::Es, K::SessionTitleNotListed) => "no está en la lista de sesiones",
+
+        (L::En, K::SessionTitleListError) => "could not list the sessions ({error})",
+        (L::Ko, K::SessionTitleListError) => "세션 목록을 불러오지 못했습니다 ({error})",
+        (L::Jp, K::SessionTitleListError) => "セッション一覧を取得できませんでした ({error})",
+        (L::Zh, K::SessionTitleListError) => "无法列出会话（{error}）",
+        (L::Es, K::SessionTitleListError) => "no se pudieron listar las sesiones ({error})",
+
+        (L::En, K::SessionFolder) => "Folder",
+        (L::Ko, K::SessionFolder) => "폴더",
+        (L::Jp, K::SessionFolder) => "フォルダ",
+        (L::Zh, K::SessionFolder) => "目录",
+        (L::Es, K::SessionFolder) => "Carpeta",
+
+        (L::En, K::SessionStatus) => "Status",
+        (L::Ko, K::SessionStatus) => "상태",
+        (L::Jp, K::SessionStatus) => "状態",
+        (L::Zh, K::SessionStatus) => "状态",
+        (L::Es, K::SessionStatus) => "Estado",
+
+        (L::En, K::SessionServer) => "Server",
+        (L::Ko, K::SessionServer) => "서버",
+        (L::Jp, K::SessionServer) => "サーバー",
+        (L::Zh, K::SessionServer) => "服务器",
+        (L::Es, K::SessionServer) => "Servidor",
+
+        (L::En, K::SessionProviderHeader) => "Provider",
+        (L::Ko, K::SessionProviderHeader) => "공급자",
+        (L::Jp, K::SessionProviderHeader) => "プロバイダー",
+        (L::Zh, K::SessionProviderHeader) => "模型提供方",
+        (L::Es, K::SessionProviderHeader) => "Proveedor",
+
+        (L::En, K::SessionProviderName) => "Name",
+        (L::Ko, K::SessionProviderName) => "이름",
+        (L::Jp, K::SessionProviderName) => "名前",
+        (L::Zh, K::SessionProviderName) => "名称",
+        (L::Es, K::SessionProviderName) => "Nombre",
+
+        (L::En, K::SessionProviderModel) => "Model",
+        (L::Ko, K::SessionProviderModel) => "모델",
+        (L::Jp, K::SessionProviderModel) => "モデル",
+        (L::Zh, K::SessionProviderModel) => "模型",
+        (L::Es, K::SessionProviderModel) => "Modelo",
+
+        (L::En, K::SessionProviderServedBy) => "Served by",
+        (L::Ko, K::SessionProviderServedBy) => "실제 제공 모델",
+        (L::Jp, K::SessionProviderServedBy) => "提供元モデル",
+        (L::Zh, K::SessionProviderServedBy) => "实际服务模型",
+        (L::Es, K::SessionProviderServedBy) => "Servido por",
+
+        (L::En, K::SessionProviderEffort) => "Effort",
+        (L::Ko, K::SessionProviderEffort) => "추론 강도",
+        (L::Jp, K::SessionProviderEffort) => "推論強度",
+        (L::Zh, K::SessionProviderEffort) => "推理强度",
+        (L::Es, K::SessionProviderEffort) => "Esfuerzo",
+
+        (L::En, K::SessionProviderCredential) => "Credential",
+        (L::Ko, K::SessionProviderCredential) => "인증 방식",
+        (L::Jp, K::SessionProviderCredential) => "認証方式",
+        (L::Zh, K::SessionProviderCredential) => "凭据方式",
+        (L::Es, K::SessionProviderCredential) => "Credencial",
+
+        (L::En, K::SessionMessagesHeader) => "Messages",
+        (L::Ko, K::SessionMessagesHeader) => "메시지",
+        (L::Jp, K::SessionMessagesHeader) => "メッセージ",
+        (L::Zh, K::SessionMessagesHeader) => "消息",
+        (L::Es, K::SessionMessagesHeader) => "Mensajes",
+
+        (L::En, K::SessionMessagesUser) => "User",
+        (L::Ko, K::SessionMessagesUser) => "사용자",
+        (L::Jp, K::SessionMessagesUser) => "ユーザー",
+        (L::Zh, K::SessionMessagesUser) => "用户",
+        (L::Es, K::SessionMessagesUser) => "Usuario",
+
+        (L::En, K::SessionMessagesAssistant) => "Assistant",
+        (L::Ko, K::SessionMessagesAssistant) => "어시스턴트",
+        (L::Jp, K::SessionMessagesAssistant) => "アシスタント",
+        (L::Zh, K::SessionMessagesAssistant) => "助手",
+        (L::Es, K::SessionMessagesAssistant) => "Asistente",
+
+        (L::En, K::SessionMessagesToolCalls) => "Tool calls",
+        (L::Ko, K::SessionMessagesToolCalls) => "도구 호출",
+        (L::Jp, K::SessionMessagesToolCalls) => "ツール呼び出し",
+        (L::Zh, K::SessionMessagesToolCalls) => "工具调用",
+        (L::Es, K::SessionMessagesToolCalls) => "Llamadas de herramienta",
+
+        (L::En, K::SessionMessagesTotal) => "Total",
+        (L::Ko, K::SessionMessagesTotal) => "합계",
+        (L::Jp, K::SessionMessagesTotal) => "合計",
+        (L::Zh, K::SessionMessagesTotal) => "总计",
+        (L::Es, K::SessionMessagesTotal) => "Total",
+
+        (L::En, K::SessionMessagesError) => "could not read the history ({error})",
+        (L::Ko, K::SessionMessagesError) => "대화 기록을 불러오지 못했습니다 ({error})",
+        (L::Jp, K::SessionMessagesError) => "履歴を読み込めませんでした ({error})",
+        (L::Zh, K::SessionMessagesError) => "无法读取历史记录（{error}）",
+        (L::Es, K::SessionMessagesError) => "no se pudo leer el historial ({error})",
+
+        (L::En, K::SessionTokensHeader) => "Tokens",
+        (L::Ko, K::SessionTokensHeader) => "토큰",
+        (L::Jp, K::SessionTokensHeader) => "トークン",
+        (L::Zh, K::SessionTokensHeader) => "Token",
+        (L::Es, K::SessionTokensHeader) => "Tokens",
+
+        (L::En, K::SessionTokensError) => "could not read the usage ({error})",
+        (L::Ko, K::SessionTokensError) => "사용량을 불러오지 못했습니다 ({error})",
+        (L::Jp, K::SessionTokensError) => "使用量を読み込めませんでした ({error})",
+        (L::Zh, K::SessionTokensError) => "无法读取用量信息（{error}）",
+        (L::Es, K::SessionTokensError) => "no se pudo leer el uso ({error})",
+
+        // --- /diff & /commit refusals ---
+        (L::En, K::GitRefusalRemoteSession) => {
+            "the session is behind an explicit socket or a remote bridge; its workspace is not this machine's, so git is not read"
+        }
+        (L::Ko, K::GitRefusalRemoteSession) => {
+            "이 세션은 명시 소켓이나 원격 브리지 뒤에 있어 작업 폴더가 이 기기에 없으므로 git을 읽지 않습니다"
+        }
+        (L::Jp, K::GitRefusalRemoteSession) => {
+            "このセッションは明示ソケットまたはリモートブリッジ経由のため、この端末上のワークスペースではなく git を読み取りません"
+        }
+        (L::Zh, K::GitRefusalRemoteSession) => {
+            "该会话通过显式套接字或远程桥接运行，其工作目录不在本机，因此不读取 git 信息"
+        }
+        (L::Es, K::GitRefusalRemoteSession) => {
+            "la sesión corre tras un socket explícito o un puente remoto; su espacio de trabajo no está en esta máquina, por lo que no se lee git"
+        }
+
+        (L::En, K::GitRefusalUnknownWorkspace) => {
+            "the session did not report the directory it works in; there is no workspace here to read"
+        }
+        (L::Ko, K::GitRefusalUnknownWorkspace) => "세션이 작업 폴더를 보고하지 않아 읽을 작업 공간이 없습니다",
+        (L::Jp, K::GitRefusalUnknownWorkspace) => {
+            "セッションが作業ディレクトリを報告していないため、読み取れるワークスペースがありません"
+        }
+        (L::Zh, K::GitRefusalUnknownWorkspace) => "会话未报告工作目录；此处没有可读取的工作区",
+        (L::Es, K::GitRefusalUnknownWorkspace) => {
+            "la sesión no informó su directorio de trabajo; no hay espacio de trabajo que leer"
+        }
+
+        (L::En, K::GitRefusalNotARepository) => "{where} is not inside a git work tree",
+        (L::Ko, K::GitRefusalNotARepository) => "{where} 경로는 git 작업 트리 안이 아닙니다",
+        (L::Jp, K::GitRefusalNotARepository) => "{where} は git ワークツリー内ではありません",
+        (L::Zh, K::GitRefusalNotARepository) => "{where} 不在 git 工作树内",
+        (L::Es, K::GitRefusalNotARepository) => "{where} no está dentro de un árbol de trabajo git",
+
+        (L::En, K::GitRefusalNothingStaged) => "nothing is staged, so there is nothing to review or commit",
+        (L::Ko, K::GitRefusalNothingStaged) => "스테이징된 변경이 없어 검토하거나 커밋할 내용이 없습니다",
+        (L::Jp, K::GitRefusalNothingStaged) => "ステージされた変更がないため、確認・コミットする内容がありません",
+        (L::Zh, K::GitRefusalNothingStaged) => "暂存区没有更改，无可审查或提交的内容",
+        (L::Es, K::GitRefusalNothingStaged) => "no hay cambios en el área de preparación para revisar ni confirmar",
+
+        (L::En, K::GitRefusalTooManyFiles) => {
+            "{count} files are staged; one review describes at most {max} exactly, so commit from a shell"
+        }
+        (L::Ko, K::GitRefusalTooManyFiles) => {
+            "{count}개 파일이 스테이징되었습니다. 한 번의 검토는 최대 {max}개까지 정확히 표시하므로 셸에서 커밋하세요"
+        }
+        (L::Jp, K::GitRefusalTooManyFiles) => {
+            "{count} 件のファイルがステージされています。1回のレビューで正確に扱える上限は {max} 件のため、シェルからコミットしてください"
+        }
+        (L::Zh, K::GitRefusalTooManyFiles) => "已暂存 {count} 个文件；单次审查最多精确列出 {max} 个，请在终端中提交",
+        (L::Es, K::GitRefusalTooManyFiles) => {
+            "hay {count} archivos preparados; una revisión describe como máximo {max} con exactitud, así que confirma desde la terminal"
+        }
+
+        (L::En, K::GitRefusalTooLarge) => {
+            "the staged file list is too large to read completely, so the set cannot be previewed exactly"
+        }
+        (L::Ko, K::GitRefusalTooLarge) => {
+            "스테이징된 파일 목록이 너무 커서 전부 읽을 수 없어 정확히 미리 볼 수 없습니다"
+        }
+        (L::Jp, K::GitRefusalTooLarge) => {
+            "ステージされたファイル一覧が大きすぎて全件を読み込めないため、正確にプレビューできません"
+        }
+        (L::Zh, K::GitRefusalTooLarge) => "暂存文件列表过大，无法完整读取以精确预览",
+        (L::Es, K::GitRefusalTooLarge) => {
+            "la lista de archivos preparados es demasiado grande para leerla por completo y previsualizarla con exactitud"
+        }
+
+        (L::En, K::GitRefusalReviewOpen) => {
+            "a reviewed staged set is already open; `/commit --yes` commits it and `/commit --cancel` discards it"
+        }
+        (L::Ko, K::GitRefusalReviewOpen) => {
+            "이미 열려 있는 커밋 검토가 있습니다. `/commit --yes`로 커밋하거나 `/commit --cancel`로 취소하세요"
+        }
+        (L::Jp, K::GitRefusalReviewOpen) => {
+            "確認待ちのコミットレビューがすでに開いています。`/commit --yes` でコミット、`/commit --cancel` で破棄します"
+        }
+        (L::Zh, K::GitRefusalReviewOpen) => "已有打开的提交审查；使用 `/commit --yes` 提交，或 `/commit --cancel` 放弃",
+        (L::Es, K::GitRefusalReviewOpen) => {
+            "ya hay una revisión abierta; `/commit --yes` la confirma y `/commit --cancel` la descarta"
+        }
+
+        (L::En, K::GitRefusalNoReview) => "no staged set was reviewed; `/commit <message>` previews one first",
+        (L::Ko, K::GitRefusalNoReview) => {
+            "검토 중인 스테이징 변경이 없습니다. 먼저 `/commit <message>`로 미리 확인하세요"
+        }
+        (L::Jp, K::GitRefusalNoReview) => {
+            "レビュー済みのステージ変更がありません。先に `/commit <message>` で確認してください"
+        }
+        (L::Zh, K::GitRefusalNoReview) => "尚无已审查的暂存集；请先运行 `/commit <message>` 预览",
+        (L::Es, K::GitRefusalNoReview) => {
+            "no se ha revisado ningún conjunto preparado; ejecuta primero `/commit <message>` para previsualizarlo"
+        }
+
+        (L::En, K::GitRefusalDetached) => {
+            "HEAD is detached, so there is no branch to commit to; check out a branch and review again"
+        }
+        (L::Ko, K::GitRefusalDetached) => {
+            "HEAD가 분리된 상태라 커밋할 브랜치가 없습니다. 브랜치를 체크아웃한 뒤 다시 검토하세요"
+        }
+        (L::Jp, K::GitRefusalDetached) => {
+            "HEAD が切り離されているためコミット先のブランチがありません。ブランチをチェックアウトしてからやり直してください"
+        }
+        (L::Zh, K::GitRefusalDetached) => "当前处于分离 HEAD 状态，没有可提交的分支；请先检出分支再重新审查",
+        (L::Es, K::GitRefusalDetached) => {
+            "HEAD está separado y no hay rama donde confirmar; cambia a una rama y vuelve a revisar"
+        }
+
+        (L::En, K::GitRefusalNotABranch) => {
+            "HEAD names `{reference}`, which is not a local branch; check out a branch and review again"
+        }
+        (L::Ko, K::GitRefusalNotABranch) => {
+            "HEAD가 로컬 브랜치가 아닌 `{reference}`을(를) 가리키고 있습니다. 브랜치를 체크아웃한 뒤 다시 검토하세요"
+        }
+        (L::Jp, K::GitRefusalNotABranch) => {
+            "HEAD はローカルブランチではない `{reference}` を指しています。ブランチをチェックアウトしてからやり直してください"
+        }
+        (L::Zh, K::GitRefusalNotABranch) => "HEAD 指向非本地分支 `{reference}`；请检出本地分支后重新审查",
+        (L::Es, K::GitRefusalNotABranch) => {
+            "HEAD apunta a `{reference}`, que no es una rama local; cambia a una rama y vuelve a revisar"
+        }
+
+        (L::En, K::GitRefusalHooked) => {
+            "this repository configures the hook(s) {hooks}; this client does not run repository hooks, so nothing was committed. Run `/diff staged`, then `git commit` in a terminal to let the hooks run"
+        }
+        (L::Ko, K::GitRefusalHooked) => {
+            "이 저장소에는 훅({hooks})이 설정되어 있습니다. 이 클라이언트는 저장소 훅을 실행하지 않으므로 커밋하지 않았습니다. `/diff staged`로 확인한 뒤 터미널에서 `git commit`을 실행하세요"
+        }
+        (L::Jp, K::GitRefusalHooked) => {
+            "このリポジトリにはフック({hooks})が設定されています。このクライアントはフックを実行しないためコミットしませんでした。`/diff staged` で確認後、端末から `git commit` を実行してください"
+        }
+        (L::Zh, K::GitRefusalHooked) => {
+            "该仓库配置了钩子 {hooks}；此客户端不运行仓库钩子，因此未提交。请先运行 `/diff staged`，再在终端执行 `git commit`"
+        }
+        (L::Es, K::GitRefusalHooked) => {
+            "este repositorio configura los hooks {hooks}; este cliente no ejecuta hooks del repositorio, así que no se confirmó nada. Ejecuta `/diff staged` y luego `git commit` en una terminal"
+        }
+
+        (L::En, K::GitRefusalStale) => {
+            "{moved} changed after review {reviewed}, so nothing was committed; `/diff staged` reads the current set and `/commit <message>` reviews it again"
+        }
+        (L::Ko, K::GitRefusalStale) => {
+            "검토 {reviewed} 이후 {moved} 상태가 바뀌어 커밋하지 않았습니다. `/diff staged`로 현재 변경을 확인하고 `/commit <message>`로 다시 검토하세요"
+        }
+        (L::Jp, K::GitRefusalStale) => {
+            "レビュー {reviewed} の後に {moved} が変更されたためコミットしませんでした。`/diff staged` で確認し、`/commit <message>` で再レビューしてください"
+        }
+        (L::Zh, K::GitRefusalStale) => {
+            "审查 {reviewed} 之后 {moved} 已发生变化，因此未提交；请用 `/diff staged` 查看当前暂存集，并用 `/commit <message>` 重新审查"
+        }
+        (L::Es, K::GitRefusalStale) => {
+            "{moved} cambió tras la revisión {reviewed}, así que no se confirmó nada; usa `/diff staged` y revisa de nuevo con `/commit <message>`"
+        }
+
+        // --- attachments, packages, /update, steering, queue, voice/live ---
+        (L::En, K::ImageCapReached) => "image: this client has attached as many images as it can number",
+        (L::Ko, K::ImageCapReached) => "이미지: 이 클라이언트가 번호를 붙일 수 있는 최대 이미지 수에 도달했습니다",
+        (L::Jp, K::ImageCapReached) => "画像: 番号付けできる最大添付数に達しました",
+        (L::Zh, K::ImageCapReached) => "图片：已达到此客户端可编号的图片上限",
+        (L::Es, K::ImageCapReached) => "imagen: este cliente alcanzó el número máximo de imágenes adjuntas",
+
+        (L::En, K::PasteCapReached) => "paste: this client has attached as many pastes as it can number",
+        (L::Ko, K::PasteCapReached) => "붙여넣기: 이 클라이언트가 번호를 붙일 수 있는 최대 붙여넣기 수에 도달했습니다",
+        (L::Jp, K::PasteCapReached) => "貼り付け: 番号付けできる最大添付数に達しました",
+        (L::Zh, K::PasteCapReached) => "粘贴：已达到此客户端可编号的粘贴片段上限",
+        (L::Es, K::PasteCapReached) => "pegado: este cliente alcanzó el número máximo de fragmentos pegados",
+
+        (L::En, K::PackageExpandedEmpty) => "`{display}` expanded to nothing; nothing was sent",
+        (L::Ko, K::PackageExpandedEmpty) => "`{display}` 확장 결과가 비어 있어 아무것도 보내지 않았습니다",
+        (L::Jp, K::PackageExpandedEmpty) => "`{display}` の展開結果が空のため、送信しませんでした",
+        (L::Zh, K::PackageExpandedEmpty) => "`{display}` 展开为空；未发送任何内容",
+        (L::Es, K::PackageExpandedEmpty) => "`{display}` se expandió a vacío; no se envió nada",
+
+        (L::En, K::PackageReturnedNothing) => "`{display}` returned nothing",
+        (L::Ko, K::PackageReturnedNothing) => "`{display}` 출력이 없습니다",
+        (L::Jp, K::PackageReturnedNothing) => "`{display}` は何も返しませんでした",
+        (L::Zh, K::PackageReturnedNothing) => "`{display}` 未返回任何内容",
+        (L::Es, K::PackageReturnedNothing) => "`{display}` no devolvió nada",
+
+        (L::En, K::UpdateAlreadyRunning) => "update: an update is already running; wait for it to finish",
+        (L::Ko, K::UpdateAlreadyRunning) => "업데이트: 이미 업데이트가 진행 중입니다. 끝날 때까지 기다려 주세요",
+        (L::Jp, K::UpdateAlreadyRunning) => "更新: すでに更新が実行中です。完了までお待ちください",
+        (L::Zh, K::UpdateAlreadyRunning) => "更新：已有更新正在运行；请等待其完成",
+        (L::Es, K::UpdateAlreadyRunning) => "actualización: ya hay una actualización en curso; espera a que termine",
+
+        (L::En, K::UpdateLocateFailed) => "update: could not locate this client ({error}); using horon-agent from PATH",
+        (L::Ko, K::UpdateLocateFailed) => {
+            "업데이트: 현재 클라이언트 경로를 찾지 못해({error}) PATH의 horon-agent를 사용합니다"
+        }
+        (L::Jp, K::UpdateLocateFailed) => {
+            "更新: このクライアントの場所を特定できなかったため({error})、PATH の horon-agent を使用します"
+        }
+        (L::Zh, K::UpdateLocateFailed) => "更新：无法定位当前客户端（{error}）；将使用 PATH 中的 horon-agent",
+        (L::Es, K::UpdateLocateFailed) => {
+            "actualización: no se pudo localizar este cliente ({error}); se usará horon-agent desde PATH"
+        }
+
+        (L::En, K::UpdateChecking) => "update: checking for a new release with {binary} update; sessions keep running",
+        (L::Ko, K::UpdateChecking) => {
+            "업데이트: `{binary} update`로 새 릴리스를 확인하는 중입니다. 세션은 계속 유지됩니다"
+        }
+        (L::Jp, K::UpdateChecking) => {
+            "更新: `{binary} update` で最新リリースを確認しています。セッションは維持されます"
+        }
+        (L::Zh, K::UpdateChecking) => "更新：正在通过 `{binary} update` 检查新版本；会话将继续运行",
+        (L::Es, K::UpdateChecking) => {
+            "actualización: comprobando una nueva versión con `{binary} update`; las sesiones siguen activas"
+        }
+
+        (L::En, K::UpdateStartFailed) => "update: could not start the update: {error}",
+        (L::Ko, K::UpdateStartFailed) => "업데이트: 업데이트를 시작하지 못했습니다: {error}",
+        (L::Jp, K::UpdateStartFailed) => "更新: 更新を開始できませんでした: {error}",
+        (L::Zh, K::UpdateStartFailed) => "更新：无法启动更新：{error}",
+        (L::Es, K::UpdateStartFailed) => "actualización: no se pudo iniciar la actualización: {error}",
+
+        (L::En, K::UpdateFinished) => {
+            "update finished:\n{body}\nThis client keeps its current version until you restart horon-tui."
+        }
+        (L::Ko, K::UpdateFinished) => "업데이트 완료:\n{body}\nhoron-tui를 다시 시작할 때까지 현재 버전이 유지됩니다.",
+        (L::Jp, K::UpdateFinished) => {
+            "更新が完了しました:\n{body}\nhoron-tui を再起動するまで現在のバージョンが使われます。"
+        }
+        (L::Zh, K::UpdateFinished) => "更新完成：\n{body}\n重启 horon-tui 之前将继续运行当前版本。",
+        (L::Es, K::UpdateFinished) => {
+            "actualización finalizada:\n{body}\nEste cliente mantendrá su versión actual hasta que reinicies horon-tui."
+        }
+
+        (L::En, K::UpdateFailedEmpty) => "update failed and printed nothing; see ~/.horon/logs",
+        (L::Ko, K::UpdateFailedEmpty) => "업데이트에 실패했으며 출력이 없습니다. ~/.horon/logs를 확인하세요",
+        (L::Jp, K::UpdateFailedEmpty) => "更新に失敗し出力もありませんでした。~/.horon/logs を確認してください",
+        (L::Zh, K::UpdateFailedEmpty) => "更新失败且无输出；请查看 ~/.horon/logs",
+        (L::Es, K::UpdateFailedEmpty) => "la actualización falló sin salida; revisa ~/.horon/logs",
+
+        (L::En, K::UpdateFailedBody) => "update failed:\n{body}",
+        (L::Ko, K::UpdateFailedBody) => "업데이트 실패:\n{body}",
+        (L::Jp, K::UpdateFailedBody) => "更新に失敗しました:\n{body}",
+        (L::Zh, K::UpdateFailedBody) => "更新失败：\n{body}",
+        (L::Es, K::UpdateFailedBody) => "falló la actualización:\n{body}",
+
+        (L::En, K::SteerUnconfirmed) => {
+            "no turn read a message sent into the session and the harness no longer holds it; it is back in the editor"
+        }
+        (L::Ko, K::SteerUnconfirmed) => {
+            "세션에 보낸 메시지를 어떤 턴도 읽지 않았고 하네스도 보관하고 있지 않아 입력창으로 되돌렸습니다"
+        }
+        (L::Jp, K::SteerUnconfirmed) => {
+            "セッションへ送ったメッセージはいずれのターンにも読まれずハーネスにも残っていないため、入力欄へ戻しました"
+        }
+        (L::Zh, K::SteerUnconfirmed) => "发送到会话的消息未被任何轮次读取且运行时不再保留，已放回输入框",
+        (L::Es, K::SteerUnconfirmed) => {
+            "ningún turno leyó el mensaje enviado a la sesión y el entorno ya no lo retiene; volvió al editor"
+        }
+
+        (L::En, K::SteerLeftBehind) => {
+            "a message sent into the session you left was not read there; it is back in the editor"
+        }
+        (L::Ko, K::SteerLeftBehind) => "떠난 세션에 보낸 메시지가 읽히지 않아 입력창으로 되돌렸습니다",
+        (L::Jp, K::SteerLeftBehind) => "離れたセッションへ送ったメッセージは読まれなかったため、入力欄へ戻しました",
+        (L::Zh, K::SteerLeftBehind) => "发往已离开会话的消息未被读取，已放回输入框",
+        (L::Es, K::SteerLeftBehind) => "un mensaje enviado a la sesión que dejaste no se leyó allí; volvió al editor",
+
+        (L::En, K::SteerBackInEditor) => "{message}; it is back in the editor",
+        (L::Ko, K::SteerBackInEditor) => "{message}; 입력창으로 되돌렸습니다",
+        (L::Jp, K::SteerBackInEditor) => "{message}。入力欄に戻しました",
+        (L::Zh, K::SteerBackInEditor) => "{message}；已放回输入框",
+        (L::Es, K::SteerBackInEditor) => "{message}; volvió al editor",
+
+        (L::En, K::SteerAlreadyRead) => "{count} message(s) were already read by the turn and stay in the conversation",
+        (L::Ko, K::SteerAlreadyRead) => "메시지 {count}건은 이미 현재 턴이 읽어 대화에 그대로 남습니다",
+        (L::Jp, K::SteerAlreadyRead) => "{count} 件のメッセージはすでにターンに読まれているため会話に残ります",
+        (L::Zh, K::SteerAlreadyRead) => "已有 {count} 条消息被当前轮次读取，将继续保留在对话中",
+        (L::Es, K::SteerAlreadyRead) => {
+            "{count} mensaje(s) ya fueron leídos por el turno y permanecen en la conversación"
+        }
+
+        (L::En, K::QueuedCannotSend) => "{waiting} queued message(s) cannot be sent",
+        (L::Ko, K::QueuedCannotSend) => "대기 중인 메시지 {waiting}건을 보낼 수 없습니다",
+        (L::Jp, K::QueuedCannotSend) => "待機中のメッセージ {waiting} 件を送信できません",
+        (L::Zh, K::QueuedCannotSend) => "有 {waiting} 条排队消息无法发送",
+        (L::Es, K::QueuedCannotSend) => "no se pueden enviar {waiting} mensaje(s) en cola",
+
+        (L::En, K::BackgroundJobDone) => "background job · {label} · {summary}",
+        (L::Ko, K::BackgroundJobDone) => "백그라운드 작업 · {label} · {summary}",
+        (L::Jp, K::BackgroundJobDone) => "バックグラウンドジョブ · {label} · {summary}",
+        (L::Zh, K::BackgroundJobDone) => "后台任务 · {label} · {summary}",
+        (L::Es, K::BackgroundJobDone) => "tarea en segundo plano · {label} · {summary}",
+
+        (L::En, K::VoiceWordsInsertedOne) => "voice: {words} word inserted into the draft (not sent); enter sends it",
+        (L::Ko, K::VoiceWordsInsertedOne) => {
+            "음성: {words}개 단어를 입력창에 넣었습니다(아직 전송 안 함). enter를 누르면 전송합니다"
+        }
+        (L::Jp, K::VoiceWordsInsertedOne) => "音声: {words} 語を入力欄に挿入しました(未送信)。enter で送信します",
+        (L::Zh, K::VoiceWordsInsertedOne) => "语音：已将 {words} 个词插入草稿（未发送）；按 enter 发送",
+        (L::Es, K::VoiceWordsInsertedOne) => {
+            "voz: {words} palabra insertada en el borrador (sin enviar); pulsa enter para enviar"
+        }
+
+        (L::En, K::VoiceWordsInsertedMany) => "voice: {words} words inserted into the draft (not sent); enter sends it",
+        (L::Ko, K::VoiceWordsInsertedMany) => {
+            "음성: {words}개 단어를 입력창에 넣었습니다(아직 전송 안 함). enter를 누르면 전송합니다"
+        }
+        (L::Jp, K::VoiceWordsInsertedMany) => "音声: {words} 語を入力欄に挿入しました(未送信)。enter で送信します",
+        (L::Zh, K::VoiceWordsInsertedMany) => "语音：已将 {words} 个词插入草稿（未发送）；按 enter 发送",
+        (L::Es, K::VoiceWordsInsertedMany) => {
+            "voz: {words} palabras insertadas en el borrador (sin enviar); pulsa enter para enviar"
+        }
+
+        (L::En, K::VoiceHintRecognizing) => "voice: recognizing on this device; /voice cancel discards it",
+        (L::Ko, K::VoiceHintRecognizing) => "음성: 이 기기에서 음성을 인식하는 중입니다. /voice cancel로 취소합니다",
+        (L::Jp, K::VoiceHintRecognizing) => "音声: この端末で音声認識中です。/voice cancel で破棄します",
+        (L::Zh, K::VoiceHintRecognizing) => "语音：正在本机识别；使用 /voice cancel 放弃",
+        (L::Es, K::VoiceHintRecognizing) => "voz: reconociendo en este dispositivo; /voice cancel lo descarta",
+
+        (L::En, K::VoiceHintSpeaking) => "voice: speaking; /voice stop or esc stops it",
+        (L::Ko, K::VoiceHintSpeaking) => "음성: 읽어 주는 중입니다. /voice stop 또는 esc로 중지합니다",
+        (L::Jp, K::VoiceHintSpeaking) => "音声: 読み上げ中です。/voice stop または esc で停止します",
+        (L::Zh, K::VoiceHintSpeaking) => "语音：正在朗读；使用 /voice stop 或 esc 停止",
+        (L::Es, K::VoiceHintSpeaking) => "voz: leyendo; /voice stop o esc lo detiene",
+
+        (L::En, K::LiveHintConnecting) => "live voice: connecting; /live stop keeps text mode",
+        (L::Ko, K::LiveHintConnecting) => "실시간 음성: 연결 중입니다. /live stop으로 텍스트 모드를 유지합니다",
+        (L::Jp, K::LiveHintConnecting) => "ライブ音声: 接続中です。/live stop でテキスト入力を維持します",
+        (L::Zh, K::LiveHintConnecting) => "实时语音：正在连接；使用 /live stop 保持文本模式",
+        (L::Es, K::LiveHintConnecting) => "voz en vivo: conectando; /live stop mantiene el modo de texto",
+
+        (L::En, K::LiveHintReconnecting) => "live voice: reconnecting; /live stop keeps text mode",
+        (L::Ko, K::LiveHintReconnecting) => "실시간 음성: 다시 연결 중입니다. /live stop으로 텍스트 모드를 유지합니다",
+        (L::Jp, K::LiveHintReconnecting) => "ライブ音声: 再接続中です。/live stop でテキスト入力を維持します",
+        (L::Zh, K::LiveHintReconnecting) => "实时语音：正在重连；使用 /live stop 保持文本模式",
+        (L::Es, K::LiveHintReconnecting) => "voz en vivo: reconectando; /live stop mantiene el modo de texto",
+
+        (L::En, K::LiveHintReady) => "live voice: ready; /live talk starts capture, /live leave exits",
+        (L::Ko, K::LiveHintReady) => "실시간 음성: 준비됨. /live talk로 녹음 시작, /live leave로 종료",
+        (L::Jp, K::LiveHintReady) => "ライブ音声: 待機中。/live talk で録音開始、/live leave で終了",
+        (L::Zh, K::LiveHintReady) => "实时语音：就绪；/live talk 开始采集，/live leave 退出",
+        (L::Es, K::LiveHintReady) => "voz en vivo: listo; /live talk inicia captura, /live leave sale",
+
+        (L::En, K::LiveHintCapturing) => "live voice: capturing; /live end sends, esc cancels, /live leave exits",
+        (L::Ko, K::LiveHintCapturing) => "실시간 음성: 녹음 중. /live end로 전송, esc 취소, /live leave 종료",
+        (L::Jp, K::LiveHintCapturing) => "ライブ音声: 録音中。/live end で送信、esc でキャンセル、/live leave で終了",
+        (L::Zh, K::LiveHintCapturing) => "实时语音：正在采集；/live end 发送，esc 取消，/live leave 退出",
+        (L::Es, K::LiveHintCapturing) => "voz en vivo: capturando; /live end envía, esc cancela, /live leave sale",
+    };
+    Some(text)
+}
+
+/// Format the `/session` overlay body in `lang`, preserving exact English
+/// wording for `Language::En`.
+pub fn format_session_info(lang: Language, report: &SessionInfoReport) -> String {
+    fn known<'a>(value: Option<&'a str>, unknown: &'static str) -> &'a str {
+        value.filter(|v| !v.is_empty()).unwrap_or(unknown)
+    }
+    let s = |key| super::session(lang, key);
+    let unknown = super::action(lang, ActionKey::StatsUnknown);
+
+    let mut out = String::with_capacity(280);
+    out.push_str(s(SessionKey::SessionId));
+    out.push_str(": ");
+    out.push_str(&report.session_id);
+    out.push('\n');
+
+    out.push_str(s(SessionKey::SessionFile));
+    out.push_str(": ");
+    match &report.file {
+        SessionFileStatus::Remote => out.push_str(s(SessionKey::SessionFileRemote)),
+        SessionFileStatus::OnDisk(path) => out.push_str(path),
+        SessionFileStatus::NotYetWritten(path) => {
+            out.push_str(&s(SessionKey::SessionFileNotYetWritten).replace("{path}", path));
+        }
+    }
+    out.push('\n');
+
+    match &report.listing {
+        SessionListingInfo::Found {
+            title,
+            working_dir,
+            status,
+        } => {
+            out.push_str(s(SessionKey::SessionTitle));
+            out.push_str(": ");
+            out.push_str(known(title.as_deref(), unknown));
+            out.push('\n');
+            out.push_str(s(SessionKey::SessionFolder));
+            out.push_str(": ");
+            out.push_str(known(working_dir.as_deref(), unknown));
+            out.push('\n');
+            out.push_str(s(SessionKey::SessionStatus));
+            out.push_str(": ");
+            out.push_str(status);
+            out.push('\n');
+        }
+        SessionListingInfo::NotListed => {
+            out.push_str(s(SessionKey::SessionTitle));
+            out.push_str(": ");
+            out.push_str(s(SessionKey::SessionTitleNotListed));
+            out.push('\n');
+        }
+        SessionListingInfo::Error(error) => {
+            out.push_str(s(SessionKey::SessionTitle));
+            out.push_str(": ");
+            out.push_str(&s(SessionKey::SessionTitleListError).replace("{error}", error));
+            out.push('\n');
+        }
+    }
+
+    out.push_str(s(SessionKey::SessionServer));
+    out.push_str(": ");
+    out.push_str(&report.server);
+    out.push_str("\n\n");
+    out.push_str(s(SessionKey::SessionProviderHeader));
+    out.push('\n');
+    out.push_str(s(SessionKey::SessionProviderName));
+    out.push_str(": ");
+    out.push_str(known(report.provider.as_deref(), unknown));
+    out.push('\n');
+    out.push_str(s(SessionKey::SessionProviderModel));
+    out.push_str(": ");
+    out.push_str(known(report.model.as_deref(), unknown));
+    out.push('\n');
+    if let Some(serving) = report
+        .serving_model
+        .as_deref()
+        .filter(|serving| Some(*serving) != report.model.as_deref())
+    {
+        out.push_str(s(SessionKey::SessionProviderServedBy));
+        out.push_str(": ");
+        out.push_str(serving);
+        out.push('\n');
+    }
+    out.push_str(s(SessionKey::SessionProviderEffort));
+    out.push_str(": ");
+    out.push_str(known(report.effort.as_deref(), unknown));
+    out.push('\n');
+    out.push_str(s(SessionKey::SessionProviderCredential));
+    out.push_str(": ");
+    out.push_str(known(report.auth_method.as_deref(), unknown));
+    out.push_str("\n\n");
+
+    out.push_str(s(SessionKey::SessionMessagesHeader));
+    out.push('\n');
+    match &report.messages {
+        SessionMessagesInfo::Counts(counts) => {
+            out.push_str(s(SessionKey::SessionMessagesUser));
+            out.push_str(": ");
+            action_catalog::push_grouped(&mut out, counts.user);
+            out.push('\n');
+            out.push_str(s(SessionKey::SessionMessagesAssistant));
+            out.push_str(": ");
+            action_catalog::push_grouped(&mut out, counts.assistant);
+            out.push('\n');
+            out.push_str(s(SessionKey::SessionMessagesToolCalls));
+            out.push_str(": ");
+            action_catalog::push_grouped(&mut out, counts.tool_calls);
+            out.push('\n');
+            out.push_str(s(SessionKey::SessionMessagesTotal));
+            out.push_str(": ");
+            action_catalog::push_grouped(&mut out, counts.total);
+            out.push('\n');
+        }
+        SessionMessagesInfo::Error(error) => {
+            out.push_str(&s(SessionKey::SessionMessagesError).replace("{error}", error));
+            out.push('\n');
+        }
+    }
+
+    out.push('\n');
+    out.push_str(s(SessionKey::SessionTokensHeader));
+    out.push('\n');
+    match &report.usage {
+        SessionUsageInfo::Report(usage) => action_catalog::push_usage_lines(lang, &mut out, usage),
+        SessionUsageInfo::Error(error) => out.push_str(&s(SessionKey::SessionTokensError).replace("{error}", error)),
+    }
+    out
+}
+
+/// Format a `/diff` or `/commit` [`Refusal`] in `lang`, preserving exact
+/// English wording for `Language::En`.
+pub(crate) fn format_git_refusal(lang: Language, refusal: &Refusal) -> String {
+    let s = |key| super::session(lang, key);
+    match refusal {
+        Refusal::RemoteSession => s(SessionKey::GitRefusalRemoteSession).to_string(),
+        Refusal::UnknownWorkspace => s(SessionKey::GitRefusalUnknownWorkspace).to_string(),
+        Refusal::NotARepository(where_) => s(SessionKey::GitRefusalNotARepository).replace("{where}", where_),
+        Refusal::Git(detail) => format!("git: {detail}"),
+        Refusal::NothingStaged => s(SessionKey::GitRefusalNothingStaged).to_string(),
+        Refusal::TooManyFiles(count) => s(SessionKey::GitRefusalTooManyFiles)
+            .replace("{count}", &count.to_string())
+            .replace("{max}", &REVIEW_FILES.to_string()),
+        Refusal::TooLarge => s(SessionKey::GitRefusalTooLarge).to_string(),
+        Refusal::ReviewOpen => s(SessionKey::GitRefusalReviewOpen).to_string(),
+        Refusal::NoReview => s(SessionKey::GitRefusalNoReview).to_string(),
+        Refusal::Message(why) => why.clone(),
+        Refusal::Detached => s(SessionKey::GitRefusalDetached).to_string(),
+        Refusal::NotABranch(reference) => s(SessionKey::GitRefusalNotABranch).replace("{reference}", reference),
+        Refusal::Hooked(hooks) => s(SessionKey::GitRefusalHooked).replace("{hooks}", &hooks.join(", ")),
+        Refusal::Stale { reviewed, moved } => s(SessionKey::GitRefusalStale)
+            .replace("{moved}", moved)
+            .replace("{reviewed}", reviewed),
+    }
+}

@@ -335,41 +335,51 @@ pub fn lookup(lang: Language, key: ActionKey) -> Option<&'static str> {
 /// Format the `/stats` token usage report in `lang`, preserving exact English
 /// wording for `Language::En`.
 pub fn format_stats(lang: Language, report: &UsageReport) -> String {
-    use std::fmt::Write as _;
+    let mut out = String::with_capacity(160);
+    out.push_str(super::action(lang, ActionKey::StatsHeader));
+    out.push('\n');
+    push_usage_lines(lang, &mut out, report);
+    out
+}
+
+/// Append the localized token/cost lines of `report` without a trailing newline.
+pub(crate) fn push_usage_lines(lang: Language, out: &mut String, report: &UsageReport) {
     let label = |key| super::action(lang, key);
     let unknown = label(ActionKey::StatsUnknown);
     let totals = &report.totals;
-    let mut out = String::with_capacity(160);
-    out.push_str(label(ActionKey::StatsHeader));
-    for (key, value) in [
+    for (index, (key, value)) in [
         (ActionKey::StatsInput, totals.input),
         (ActionKey::StatsOutput, totals.output),
         (ActionKey::StatsCacheRead, totals.cache_read_input),
         (ActionKey::StatsCacheWrite, totals.cache_creation_input),
-    ] {
-        out.push('\n');
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index > 0 {
+            out.push('\n');
+        }
         out.push_str(label(key));
         out.push_str(": ");
         match value {
-            Some(count) => push_grouped(&mut out, count),
+            Some(count) => push_grouped(out, count),
             None => out.push_str(unknown),
         }
     }
     out.push('\n');
     out.push_str(label(ActionKey::StatsRequests));
     out.push_str(": ");
-    push_grouped(&mut out, totals.requests);
+    push_grouped(out, totals.requests);
     out.push('\n');
     out.push_str(label(ActionKey::StatsEstimatedCost));
     out.push_str(": ");
     match report.estimated_cost {
-        Some(value) => _ = write!(out, "{value}"),
+        Some(value) => out.push_str(&value.to_string()),
         None => out.push_str(unknown),
     }
-    out
 }
 
-fn push_grouped(out: &mut String, mut value: u64) {
+pub(crate) fn push_grouped(out: &mut String, mut value: u64) {
     if value < 1_000 {
         crate::tool_line::push_u64(out, value);
         return;
