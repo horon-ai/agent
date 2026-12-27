@@ -158,7 +158,7 @@ pub(super) fn bash_parameters_schema() -> serde_json::Value {
             },
             "cwd": {
                 "type": "string",
-                "description": "Call directory, relative to the session directory; defaults to the previous call's."
+                "description": "Relative to the session directory; defaults to the last call's."
             },
             "timeout": {
                 "type": "integer",
