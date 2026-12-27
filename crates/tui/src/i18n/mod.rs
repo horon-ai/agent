@@ -88,6 +88,16 @@ pub fn format_background_job_done(lang: Language, label: &str, summary: &str) ->
         .replace("{summary}", summary)
 }
 
+/// Localize standard prompt/ask withdrawal reasons while preserving custom text.
+pub fn prompt_reason<'a>(lang: Language, reason: &'a str) -> std::borrow::Cow<'a, str> {
+    session_catalog::localize_prompt_reason(lang, reason)
+}
+
+/// Localize standard disconnect banner sentences while preserving custom text.
+pub fn disconnect_reason(lang: Language, message: &str) -> String {
+    session_catalog::localize_disconnect_reason(lang, message)
+}
+
 /// Localize the daemon's standard turn-cancellation sentence, preserving any
 /// custom interruption message unchanged.
 pub fn interrupted(lang: Language, message: &str) -> String {

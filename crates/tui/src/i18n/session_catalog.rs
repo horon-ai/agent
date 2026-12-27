@@ -81,6 +81,18 @@ pub enum SessionKey {
     LiveHintReconnecting,
     LiveHintReady,
     LiveHintCapturing,
+
+    // --- prompt withdrawal, disconnect banners, replay stop reasons ---
+    ReasonConnectionLost,
+    ReasonTurnCancelled,
+    ReasonTurnEnded,
+    ReasonTurnStopped,
+    ReplayEndedByLiveActivity,
+    DisconnectConnectionClosed,
+    DisconnectBridgeStopped,
+    DisconnectEventStreamEnded,
+    VoiceCaptureCancelledForPrompt,
+    LiveVoiceCaptureCancelledForPrompt,
 }
 
 /// Look up `key` in `lang`; returns `None` when not translated so callers fall
@@ -579,8 +591,106 @@ pub fn lookup(lang: Language, key: SessionKey) -> Option<&'static str> {
         (L::Jp, K::LiveHintCapturing) => "ライブ音声: 録音中。/live end で送信、esc でキャンセル、/live leave で終了",
         (L::Zh, K::LiveHintCapturing) => "实时语音：正在采集；/live end 发送，esc 取消，/live leave 退出",
         (L::Es, K::LiveHintCapturing) => "voz en vivo: capturando; /live end envía, esc cancela, /live leave sale",
+
+        // --- prompt withdrawal, disconnect banners, replay stop reasons ---
+        (L::En, K::ReasonConnectionLost) => "the connection was lost",
+        (L::Ko, K::ReasonConnectionLost) => "연결이 끊어졌습니다",
+        (L::Jp, K::ReasonConnectionLost) => "接続が切断されました",
+        (L::Zh, K::ReasonConnectionLost) => "连接已断开",
+        (L::Es, K::ReasonConnectionLost) => "se perdió la conexión",
+
+        (L::En, K::ReasonTurnCancelled) => "the turn was cancelled",
+        (L::Ko, K::ReasonTurnCancelled) => "턴이 취소되었습니다",
+        (L::Jp, K::ReasonTurnCancelled) => "ターンがキャンセルされました",
+        (L::Zh, K::ReasonTurnCancelled) => "轮次已取消",
+        (L::Es, K::ReasonTurnCancelled) => "el turno fue cancelado",
+
+        (L::En, K::ReasonTurnEnded) => "the turn ended",
+        (L::Ko, K::ReasonTurnEnded) => "턴이 끝났습니다",
+        (L::Jp, K::ReasonTurnEnded) => "ターンが終了しました",
+        (L::Zh, K::ReasonTurnEnded) => "轮次已结束",
+        (L::Es, K::ReasonTurnEnded) => "el turno terminó",
+
+        (L::En, K::ReasonTurnStopped) => "the turn stopped",
+        (L::Ko, K::ReasonTurnStopped) => "턴이 중지되었습니다",
+        (L::Jp, K::ReasonTurnStopped) => "ターンが停止しました",
+        (L::Zh, K::ReasonTurnStopped) => "轮次已停止",
+        (L::Es, K::ReasonTurnStopped) => "el turno se detuvo",
+
+        (L::En, K::ReplayEndedByLiveActivity) => "ended by live activity",
+        (L::Ko, K::ReplayEndedByLiveActivity) => "실시간 대화 활동으로 종료됨",
+        (L::Jp, K::ReplayEndedByLiveActivity) => "ライブ操作により終了",
+        (L::Zh, K::ReplayEndedByLiveActivity) => "因实时对话活动而结束",
+        (L::Es, K::ReplayEndedByLiveActivity) => "finalizada por actividad en vivo",
+
+        (L::En, K::DisconnectConnectionClosed) => "the harness connection closed",
+        (L::Ko, K::DisconnectConnectionClosed) => "하네스 연결이 닫혔습니다",
+        (L::Jp, K::DisconnectConnectionClosed) => "ハーネス接続が閉じられました",
+        (L::Zh, K::DisconnectConnectionClosed) => "运行时连接已关闭",
+        (L::Es, K::DisconnectConnectionClosed) => "la conexión del entorno se cerró",
+
+        (L::En, K::DisconnectBridgeStopped) => "the harness bridge stopped",
+        (L::Ko, K::DisconnectBridgeStopped) => "하네스 브리지가 중지되었습니다",
+        (L::Jp, K::DisconnectBridgeStopped) => "ハーネスブリッジが停止しました",
+        (L::Zh, K::DisconnectBridgeStopped) => "运行时桥接已停止",
+        (L::Es, K::DisconnectBridgeStopped) => "el puente del entorno se detuvo",
+
+        (L::En, K::DisconnectEventStreamEnded) => "the event stream ended: {error}",
+        (L::Ko, K::DisconnectEventStreamEnded) => "이벤트 스트림이 종료되었습니다: {error}",
+        (L::Jp, K::DisconnectEventStreamEnded) => "イベントストリームが終了しました: {error}",
+        (L::Zh, K::DisconnectEventStreamEnded) => "事件流已结束：{error}",
+        (L::Es, K::DisconnectEventStreamEnded) => "el flujo de eventos terminó: {error}",
+
+        (L::En, K::VoiceCaptureCancelledForPrompt) => "voice: capture cancelled because a prompt arrived",
+        (L::Ko, K::VoiceCaptureCancelledForPrompt) => "음성: 확인 요청이 도착해 녹음을 취소했습니다",
+        (L::Jp, K::VoiceCaptureCancelledForPrompt) => "音声: 確認プロンプトが届いたため録音をキャンセルしました",
+        (L::Zh, K::VoiceCaptureCancelledForPrompt) => "语音：因收到确认提示，已取消录音",
+        (L::Es, K::VoiceCaptureCancelledForPrompt) => "voz: captura cancelada porque llegó una solicitud",
+
+        (L::En, K::LiveVoiceCaptureCancelledForPrompt) => {
+            "live voice: active capture cancelled because a prompt arrived"
+        }
+        (L::Ko, K::LiveVoiceCaptureCancelledForPrompt) => {
+            "실시간 음성: 확인 요청이 도착해 진행 중인 녹음을 취소했습니다"
+        }
+        (L::Jp, K::LiveVoiceCaptureCancelledForPrompt) => {
+            "ライブ音声: 確認プロンプトが届いたため進行中の録音をキャンセルしました"
+        }
+        (L::Zh, K::LiveVoiceCaptureCancelledForPrompt) => "实时语音：因收到确认提示，已取消当前录音",
+        (L::Es, K::LiveVoiceCaptureCancelledForPrompt) => {
+            "voz en vivo: captura activa cancelada porque llegó una solicitud"
+        }
     };
     Some(text)
+}
+
+/// Localize standard prompt/ask withdrawal reasons while preserving unknown
+/// caller-supplied text verbatim.
+pub fn localize_prompt_reason<'a>(lang: Language, reason: &'a str) -> std::borrow::Cow<'a, str> {
+    let key = match reason {
+        "the connection was lost" => Some(SessionKey::ReasonConnectionLost),
+        "the turn was cancelled" => Some(SessionKey::ReasonTurnCancelled),
+        "the turn ended" => Some(SessionKey::ReasonTurnEnded),
+        "the turn stopped" => Some(SessionKey::ReasonTurnStopped),
+        _ => None,
+    };
+    match key {
+        Some(key) => std::borrow::Cow::Borrowed(super::session(lang, key)),
+        None => std::borrow::Cow::Borrowed(reason),
+    }
+}
+
+/// Localize standard disconnect banner sentences while preserving custom or
+/// server-supplied messages verbatim.
+pub fn localize_disconnect_reason(lang: Language, message: &str) -> String {
+    match message {
+        "the harness connection closed" => super::session(lang, SessionKey::DisconnectConnectionClosed).to_string(),
+        "the harness bridge stopped" => super::session(lang, SessionKey::DisconnectBridgeStopped).to_string(),
+        other => match other.strip_prefix("the event stream ended: ") {
+            Some(detail) => super::session(lang, SessionKey::DisconnectEventStreamEnded).replace("{error}", detail),
+            None => other.to_string(),
+        },
+    }
 }
 
 /// Format the `/session` overlay body in `lang`, preserving exact English

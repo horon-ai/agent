@@ -59,5 +59,14 @@ fn a_rewritten_git_entry_opens_nothing_outside_the_workspace() {
     // Windows makes a link only for some accounts.
     if horon_agent_platform::fs::symlink_file(&private, &entry).is_ok() {
         assert_eq!(git_folder(&workspace), None, "a link is not followed");
+        std::fs::remove_file(&entry).expect("remove link");
+    }
+
+    if std::process::Command::new("mkfifo")
+        .arg(&entry)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        assert_eq!(git_folder(&workspace), None, "a FIFO .git must not block");
     }
 }

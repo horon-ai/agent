@@ -164,7 +164,7 @@ Commands:
                  draft
   /stats         show the attached session's recorded token usage
   /swarm         list this session's swarm children and parent, and attach to one
-  /switch [id]   move to another stored session, or pick one from the list
+  /switch [name] switch the model, or pick one from the list (same as /model)
   /tools         browse the current session's enabled tools
   /unpin [id]    take a session out of the pinned group
   /update        install the latest release and keep open sessions connected

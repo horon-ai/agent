@@ -474,7 +474,10 @@ pub(crate) fn dispatch(app: &mut App, commands: &Waking<Command>, action: Action
         // A request that never left the client has the same effect as one the
         // harness refused: whatever was waiting for its answer has to stop
         // waiting, and a list left on screen would swallow every key.
-        app.request_failed(&format!("the harness bridge stopped: {error}"));
+        app.request_failed(&format!(
+            "{}: {error}",
+            crate::i18n::session(app.language, crate::i18n::SessionKey::DisconnectBridgeStopped)
+        ));
     }
 }
 

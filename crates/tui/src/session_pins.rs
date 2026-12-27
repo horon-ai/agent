@@ -117,7 +117,7 @@ impl PinStore {
         let Some(path) = self.path.clone() else {
             return warnings;
         };
-        let text = match fs::read_to_string(&path) {
+        let text = match crate::app::state_file::read_regular_file(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return warnings,
             Err(error) => {
@@ -369,7 +369,7 @@ fn encode_pins(scopes: &ByScope) -> serde_json::Result<Vec<u8>> {
 
 /// The file as another writer left it, read under the save lock.
 fn read_for_merge(path: &Path) -> Result<ByScope, PinFault> {
-    let text = match fs::read_to_string(path) {
+    let text = match crate::app::state_file::read_regular_file(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(error) => return Err(PinFault::new(format!("cannot read {}: {error}", path.display()))),

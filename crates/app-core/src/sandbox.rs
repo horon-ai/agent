@@ -119,6 +119,9 @@ fn git_folder(workspace: &Path) -> Option<PathBuf> {
     if kind.is_dir() {
         return is_repository(&entry).then_some(entry);
     }
+    if !kind.is_file() {
+        return None;
+    }
     let Ok(text) = std::fs::read_to_string(&entry) else {
         return None;
     };
@@ -127,7 +130,11 @@ fn git_folder(workspace: &Path) -> Option<PathBuf> {
     let (Ok(own), Ok(entry)) = (std::fs::canonicalize(named), std::fs::canonicalize(&entry)) else {
         return None;
     };
-    let Ok(back) = std::fs::read_to_string(own.join("gitdir")) else {
+    let gitdir_file = own.join("gitdir");
+    if !std::fs::metadata(&gitdir_file).is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
+    let Ok(back) = std::fs::read_to_string(&gitdir_file) else {
         return None;
     };
     if !std::fs::canonicalize(own.join(back.trim())).is_ok_and(|back| back == entry) {

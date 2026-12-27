@@ -381,3 +381,47 @@ fn a_failover_countdown_comes_first_and_esc_refuses_it() {
     assert!(!drawn(&app).contains("Do not resend"), "{}", drawn(&app));
     assert!(last_line(&app).contains("resent to spare:b"), "{}", last_line(&app));
 }
+
+#[test]
+fn korean_disconnect_withdraw_and_cli_switch_help_stay_consistent() {
+    let mut ko = app();
+    ko.language = crate::i18n::Language::Ko;
+    ko.apply_event(&approval_pending("r1", "bash"));
+    ko.disconnect("the harness connection closed");
+    assert_eq!(ko.banner.as_deref(), Some("하네스 연결이 닫혔습니다"));
+    assert_eq!(last_line(&ko), "연결이 끊어졌습니다. 요청 1건 철회됨");
+
+    let mut ko_cancel = app();
+    ko_cancel.language = crate::i18n::Language::Ko;
+    ko_cancel.apply_event(&approval_pending("r2", "bash"));
+    ko_cancel.withdraw_prompts("the turn was cancelled");
+    assert_eq!(last_line(&ko_cancel), "턴이 취소되었습니다. 요청 1건 철회됨");
+
+    let mut ko_ask = app();
+    ko_ask.language = crate::i18n::Language::Ko;
+    ko_ask.apply_event(&ApiEvent::AskRequested {
+        session_id: "s1".to_string(),
+        ask_id: "a1".to_string(),
+        questions: vec![question("q1", false, &["yes", "no"])],
+    });
+    ko_ask.apply_event(&done("s1"));
+    assert_eq!(last_line(&ko_ask), "턴이 끝났습니다. 질문 1건 철회됨");
+
+    let mut en = app();
+    en.language = crate::i18n::Language::En;
+    en.apply_event(&approval_pending("r3", "bash"));
+    en.disconnect("the harness connection closed");
+    assert_eq!(en.banner.as_deref(), Some("the harness connection closed"));
+    assert_eq!(last_line(&en), "the connection was lost; 1 prompt withdrawn");
+
+    assert!(
+        crate::help::USAGE.contains("/switch [name] switch the model, or pick one from the list (same as /model)"),
+        "{}",
+        crate::help::USAGE
+    );
+    assert!(
+        !crate::help::USAGE.contains("move to another stored session"),
+        "{}",
+        crate::help::USAGE
+    );
+}

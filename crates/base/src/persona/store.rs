@@ -129,17 +129,31 @@ fn required_path(selector: &Selector, working_dir: Option<&Path>) -> Result<Path
         .ok_or_else(|| anyhow!("`{BUILTIN_ID}` is built in and has no file"))
 }
 
+/// Read a persona file only if it is a regular file outside `[tools] restricted_paths`.
+fn read_persona_file(selector: &Selector, path: &Path, working_dir: Option<&Path>) -> Result<String> {
+    match crate::restricted_paths::check_context_file(path, working_dir) {
+        crate::restricted_paths::ContextFileCheck::Allowed => {}
+        crate::restricted_paths::ContextFileCheck::Missing => {
+            bail!("persona `{selector}` not found at {}", path.display());
+        }
+        crate::restricted_paths::ContextFileCheck::NotRegularFile => {
+            bail!("persona `{selector}` at {} is not a regular file", path.display());
+        }
+        crate::restricted_paths::ContextFileCheck::Restricted(pattern) => {
+            bail!(
+                "persona `{selector}` at {} matches [tools] restricted_paths ({pattern})",
+                path.display()
+            );
+        }
+    }
+    std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
+}
+
 /// Read and validate the persona a selector names.
 pub fn load(selector: &Selector, working_dir: Option<&Path>) -> Result<PersonaFile> {
     let path = required_path(selector, working_dir)?;
     horon_agent_perf_counters::record_prompt_source_read();
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            bail!("persona `{selector}` not found at {}", path.display())
-        }
-        Err(error) => return Err(error).with_context(|| format!("cannot read {}", path.display())),
-    };
+    let text = read_persona_file(selector, &path, working_dir)?;
     parse(&text).with_context(|| format!("persona `{selector}` ({})", path.display()))
 }
 
@@ -244,8 +258,7 @@ pub fn create(selector: &Selector, from: Option<&Selector>, working_dir: Option<
         Some(source) if source.is_builtin() => template("Horon"),
         Some(source) => {
             let source_path = required_path(source, working_dir)?;
-            let text = std::fs::read_to_string(&source_path)
-                .with_context(|| format!("cannot read persona `{source}` at {}", source_path.display()))?;
+            let text = read_persona_file(source, &source_path, working_dir)?;
             parse(&text).with_context(|| format!("persona `{source}`"))?;
             text
         }
@@ -262,7 +275,7 @@ pub fn set(selector: &Selector, key: &str, value: &str, working_dir: Option<&Pat
         bail!("`{BUILTIN_ID}` is the built-in persona and cannot be edited; create one with `persona new`");
     }
     let path = required_path(selector, working_dir)?;
-    let text = std::fs::read_to_string(&path).with_context(|| format!("persona `{selector}` not found"))?;
+    let text = read_persona_file(selector, &path, working_dir)?;
     let mut document: toml_edit::Document = text
         .parse()
         .map_err(|error| anyhow!("persona `{selector}` is not valid TOML: {error}"))?;
@@ -467,4 +480,63 @@ fn write_atomic(path: &Path, text: &str) -> Result<()> {
         return Err(anyhow!(cleanup).context(format!("cannot remove temp file {}", temp.display())));
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persona_store_refuses_restricted_paths_and_fifos() {
+        let _guard = crate::storage::lock_test_env();
+        let home = tempfile::tempdir().expect("home");
+        let ws = tempfile::tempdir().expect("ws");
+        let previous = std::env::var_os("HORON_HOME");
+        crate::env::set_var("HORON_HOME", home.path());
+        std::fs::write(
+            home.path().join("config.toml"),
+            "[tools]\nrestricted_paths = [\"**/.env\"]\n",
+        )
+        .expect("write config");
+        crate::config::invalidate_config_cache();
+
+        let env_file = ws.path().join(".env");
+        std::fs::write(&env_file, "name = \"SECRET_PERSONA_LEAK\"\n").expect("write env");
+        let personas = ws.path().join(".horon/personas");
+        std::fs::create_dir_all(&personas).expect("personas dir");
+
+        let leak = Selector::parse("project:leak").expect("selector");
+        if horon_agent_platform::fs::symlink_file(&env_file, &personas.join("leak.toml")).is_ok() {
+            let load_err = load(&leak, Some(ws.path())).expect_err("restricted symlink must be refused");
+            assert!(load_err.to_string().contains("restricted_paths"), "{load_err}");
+            assert!(!load_err.to_string().contains("SECRET_PERSONA_LEAK"), "{load_err}");
+
+            let copy_target = Selector::parse("project:copied").expect("copy selector");
+            let copy_err = create(&copy_target, Some(&leak), Some(ws.path()))
+                .expect_err("create --from restricted symlink must be refused");
+            assert!(copy_err.to_string().contains("restricted_paths"), "{copy_err}");
+
+            let set_err = set(&leak, "description", "edited", Some(ws.path()))
+                .expect_err("set on restricted symlink must be refused");
+            assert!(set_err.to_string().contains("restricted_paths"), "{set_err}");
+        }
+
+        let fifo = ws.path().join("hang.fifo");
+        if std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success())
+            && horon_agent_platform::fs::symlink_file(&fifo, &personas.join("hang.toml")).is_ok()
+        {
+            let hang = Selector::parse("project:hang").expect("hang selector");
+            let fifo_err = load(&hang, Some(ws.path())).expect_err("FIFO persona must be refused without blocking");
+            assert!(fifo_err.to_string().contains("not a regular file"), "{fifo_err}");
+        }
+
+        match previous {
+            Some(value) => crate::env::set_var("HORON_HOME", value),
+            None => crate::env::remove_var("HORON_HOME"),
+        }
+        crate::config::invalidate_config_cache();
+    }
 }
