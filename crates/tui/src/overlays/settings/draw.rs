@@ -1003,7 +1003,7 @@ mod tests {
             DaemonRow {
                 key: "c".to_string(),
                 label: "Stream idle timeout (seconds)".to_string(),
-                value: "240".to_string(),
+                value: "\x1b[31m240\x1b[0m".to_string(),
                 source: SettingSource::Default,
                 origin: None,
             },
@@ -1059,6 +1059,10 @@ mod tests {
         assert!(
             narrow_text.contains("VAL1") && narrow_text.contains("VAL2") && narrow_text.contains("240"),
             "narrow daemon tab hid values behind label padding:\n{narrow_text}"
+        );
+        assert!(
+            !narrow_text.contains("[31m") && !narrow_text.contains("[0m"),
+            "daemon value leaked ANSI escapes:\n{narrow_text}"
         );
 
         // Standard disconnected / unavailable daemon reasons localize in Korean and wrap on narrow panes.

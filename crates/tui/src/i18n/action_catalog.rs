@@ -457,6 +457,7 @@ fn localize_command_failure_detail<'a>(lang: Language, detail: &'a str) -> std::
     }
     if let Some(cause) = detail
         .strip_prefix("the last turn ended as `")
+        .or_else(|| detail.strip_prefix("that run ended as `"))
         .and_then(|s| s.strip_suffix("`, which retrying would not change; nothing was started"))
     {
         let formatted = match lang {
@@ -705,6 +706,13 @@ mod command_failure_i18n_tests {
                 "could not continue the failed turn: the last turn ended as `user_cancelled`, which retrying would not change; nothing was started",
             ),
             "실패한 턴을 이어갈 수 없습니다: 마지막 턴이 `user_cancelled` 상태로 끝나 재시도해도 달라지지 않습니다. 새로 시작하지 않았습니다"
+        );
+        assert_eq!(
+            localize_command_failure(
+                Language::Ko,
+                "could not continue the failed turn: that run ended as `completed`, which retrying would not change; nothing was started",
+            ),
+            "실패한 턴을 이어갈 수 없습니다: 마지막 턴이 `completed` 상태로 끝나 재시도해도 달라지지 않습니다. 새로 시작하지 않았습니다"
         );
         assert_eq!(
             localize_command_failure(

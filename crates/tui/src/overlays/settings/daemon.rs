@@ -51,7 +51,7 @@ pub(super) fn daemon_lines(
     }
     let rail_width = UnicodeWidthStr::width(symbols.rail) + 1;
     let avail = usize::from(width).saturating_sub(rail_width);
-    let label_col = DAEMON_LABEL_WIDTH.min(avail.saturating_sub(12).max(12));
+    let label_col = DAEMON_LABEL_WIDTH.min(avail.saturating_sub(12).max(avail / 2));
     overlay
         .daemon()
         .rows()
@@ -79,8 +79,9 @@ pub(super) fn daemon_lines(
                 vec![Span::raw(" ".repeat(rail_width))]
             };
             let clean_label = look::sanitize_inline(&row.label);
+            let clean_value = look::sanitize_inline(&row.value);
             let label_cells = wrap::drawn_width(clean_label.as_ref());
-            let value_cells = wrap::drawn_width(&row.value);
+            let value_cells = wrap::drawn_width(clean_value.as_ref());
             let shown_label = if avail >= 16 && label_cells + 1 + value_cells > avail {
                 let value_reserve = value_cells.min((avail / 3).max(6)).min(avail.saturating_sub(6));
                 let max_label = avail.saturating_sub(value_reserve + 1).max(4);
@@ -92,7 +93,7 @@ pub(super) fn daemon_lines(
             let pad_cells = label_col.saturating_sub(shown_cells) + 1;
             spans.push(Span::styled(shown_label, base));
             spans.push(Span::styled(wrap::padding(pad_cells).content, base));
-            spans.push(Span::styled(row.value.clone(), base.fg(theme.core.accent)));
+            spans.push(Span::styled(clean_value.into_owned(), base.fg(theme.core.accent)));
             if rail_width + shown_cells + pad_cells + value_cells + 3 <= usize::from(width) {
                 spans.push(Span::styled(format!("  {}", row.source_label_in(lang)), origin));
             }

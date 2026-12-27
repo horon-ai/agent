@@ -276,7 +276,7 @@ impl SideOverlay {
                 .map(Cow::Borrowed)
                 .unwrap_or(Cow::Borrowed(i18n::screen(self.lang, ScreenKey::SideAnswering))),
             State::Done => Cow::Borrowed(i18n::screen(self.lang, ScreenKey::SideDone)),
-            State::Failed(message) => Cow::Borrowed(message.as_str()),
+            State::Failed(message) => i18n::command_failure(self.lang, message.as_str()),
         }
     }
 
@@ -424,7 +424,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
     let warning_prefix = format!("{} ", symbols.warning);
     let warning_indent = unicode_width::UnicodeWidthStr::width(warning_prefix.as_str());
     let wrap_width = usize::from(content.width.max(1));
-    let wrapped_notices: Vec<Line<'static>> = overlay
+    let mut wrapped_notices: Vec<Line<'static>> = overlay
         .notices
         .iter()
         .flat_map(|line| {
@@ -493,7 +493,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
             if !combined.is_empty() {
                 combined.push(Line::default());
             }
-            combined.extend(wrapped_notices);
+            combined.extend(std::mem::take(&mut wrapped_notices));
         }
         let total_rows = combined.len();
         overlay.rows = total_rows;
@@ -521,9 +521,9 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
             Vec::new()
         };
         frame.render_widget(Paragraph::new(visible), body_area);
-        if notices_in_footer {
-            frame.render_widget(Paragraph::new(wrapped_notices), notice_area);
-        }
+    }
+    if notices_in_footer {
+        frame.render_widget(Paragraph::new(wrapped_notices), notice_area);
     }
 }
 
@@ -818,6 +818,26 @@ mod tests {
         assert!(
             mid_compact.contains("끝부분확인꼬리입니다"),
             "mid-stream failure tail must stay readable alongside partial answer:\n{mid_text}"
+        );
+
+        // A short footer notice must stay visible alongside a truncated long failure,
+        // and standard command-failure prefixes localize in the open overlay.
+        let mut both = SideOverlay::starting(4, "함께 표시".to_string(), None);
+        both.set_language(horon_agent_tool_types::Language::Ko);
+        both.notice("짧은 주의".to_string());
+        both.failed(
+            "could not start the side question: 세션 저장소 경로 접근 권한이 부족하여 곁가지 세션을 만들 수 없습니다"
+                .to_string(),
+        );
+        let both_text = rows(&render(&mut both, 34, 12, SymbolPreset::Unicode)).join("\n");
+        let both_compact = both_text.replace(['\n', ' ', '│'], "");
+        assert!(
+            both_compact.contains("짧은주의"),
+            "short footer notice disappeared when failure status truncated:\n{both_text}"
+        );
+        assert!(
+            both_compact.contains("곁가지질문을시작할수없습니다") && both_compact.contains("만들수없습니다"),
+            "open overlay failure must localize prefix and wrap full tail:\n{both_text}"
         );
     }
 }
