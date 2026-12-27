@@ -419,3 +419,43 @@ async fn toolbox_run_denied_leaves_the_target_unrun() {
     );
     fixture.assert_editor_quiet();
 }
+
+#[tokio::test]
+async fn second_client_attach_and_detach_keeps_first_clients_approval_bridge() {
+    let _lock = crate::storage::lock_test_env();
+    let _home = Home::new();
+    let mut fixture = Fixture::new("pb-two-clients", true, Some(ApprovalMode::Write), Some(CONN)).await;
+
+    // A second interactive client attaches to the same session.
+    let (tx2, _rx2) = mpsc::unbounded_channel();
+    let token2 = install_interactive(&fixture.session, "conn-second", tx2);
+
+    // First client's turn must still block for approval and run when another
+    // surface records the approval decision.
+    let task1 = fixture.spawn_shell("call-two-1", "ls");
+    let (request_id1, ..) = fixture.next_request().await;
+    crate::safety::record_permission_via_file(&request_id1, true, "api_client", None)
+        .expect("sibling surface records approval");
+    let output1 = finished(task1).await.expect("first turn runs once approved");
+    assert_eq!(output1.output, "ran");
+    assert!(matches!(
+        next_event(&mut fixture.rx).await,
+        ServerEvent::ToolPermissionResolved { ref request_id, approved: true, .. } if request_id == &request_id1
+    ));
+
+    // Second client disconnects; first client's bridge must remain installed.
+    clear(&fixture.session, token2);
+    assert!(
+        for_session(&fixture.session).is_some(),
+        "detaching the second client must not strip the first client's bridge"
+    );
+
+    let task2 = fixture.spawn_shell("call-two-2", "ls");
+    let (request_id2, ..) = fixture.next_request().await;
+    fixture.answer(&request_id2, true);
+    let output2 = finished(task2)
+        .await
+        .expect("subsequent turn still blocks and runs after second client detaches");
+    assert_eq!(output2.output, "ran");
+    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 2);
+}

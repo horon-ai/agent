@@ -97,19 +97,20 @@ struct Installed {
     bridge: Arc<PermissionBridge>,
 }
 
-fn registry() -> &'static Mutex<HashMap<String, Installed>> {
-    static REGISTRY: OnceLock<Mutex<HashMap<String, Installed>>> = OnceLock::new();
+fn registry() -> &'static Mutex<HashMap<String, Vec<Installed>>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<String, Vec<Installed>>>> = OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn lock() -> MutexGuard<'static, HashMap<String, Installed>> {
+fn lock() -> MutexGuard<'static, HashMap<String, Vec<Installed>>> {
     registry().lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Offer `connection_id` as the ACP approver for turns it starts in `session_id`.
 ///
-/// Replaces any previous installation and returns the token a later [`clear`]
-/// must present.
+/// Keeps other live connections installed on the same session intact, replacing
+/// only a prior installation from the same `connection_id`, and returns the
+/// token a later [`clear`] must present.
 pub(crate) fn install(session_id: &str, connection_id: &str, tx: mpsc::UnboundedSender<ServerEvent>) -> u64 {
     install_with_mode(session_id, connection_id, tx, true)
 }
@@ -141,8 +142,22 @@ fn install_with_mode(
         state: Mutex::new(State::default()),
         waiters_changed: Notify::new(),
     });
-    let replaced = lock().insert(session_id.to_string(), Installed { token, bridge });
-    if let Some(previous) = replaced {
+    let replaced: Vec<Installed> = {
+        let mut installed = lock();
+        let entries = installed.entry(session_id.to_string()).or_default();
+        let mut prior = Vec::new();
+        let mut idx = 0;
+        while idx < entries.len() {
+            if entries[idx].bridge.connection_id == connection_id {
+                prior.push(entries.remove(idx));
+            } else {
+                idx += 1;
+            }
+        }
+        entries.push(Installed { token, bridge });
+        prior
+    };
+    for previous in replaced {
         previous.bridge.close();
     }
     token
@@ -151,15 +166,21 @@ fn install_with_mode(
 /// Withdraw an installation and deny everything still waiting on it.
 ///
 /// Only the token's own installation is withdrawn, so an older connection
-/// finishing its disconnect cannot take away a newer one. A waiting call is
-/// denied rather than left parked on an editor that is gone.
+/// finishing its disconnect cannot take away a newer or sibling one. A waiting
+/// call is denied rather than left parked on an editor that is gone.
 pub(crate) fn clear(session_id: &str, token: u64) {
     let removed = {
         let mut installed = lock();
-        match installed.get(session_id) {
-            Some(entry) if entry.token == token => installed.remove(session_id),
-            _ => None,
+        let mut taken = None;
+        if let Some(entries) = installed.get_mut(session_id) {
+            if let Some(pos) = entries.iter().position(|entry| entry.token == token) {
+                taken = Some(entries.remove(pos));
+            }
+            if entries.is_empty() {
+                installed.remove(session_id);
+            }
         }
+        taken
     };
     if let Some(installed) = removed {
         installed.bridge.close();
@@ -169,19 +190,29 @@ pub(crate) fn clear(session_id: &str, token: u64) {
 /// The bridge for `session_id`, or `None` when the running turn belongs to
 /// another connection (or none is running).
 pub(crate) fn for_session(session_id: &str) -> Option<Arc<PermissionBridge>> {
-    let bridge = lock().get(session_id).map(|entry| Arc::clone(&entry.bridge))?;
-    let owns = if bridge.emit_acp_request {
-        acp_session::turn_owned_by(session_id, &bridge.connection_id)
-    } else {
-        acp_session::connection_owns_turn(session_id, &bridge.connection_id)
-    };
-    owns.then_some(bridge)
+    let bridges: Vec<Arc<PermissionBridge>> = lock()
+        .get(session_id)
+        .map(|entries| entries.iter().map(|entry| Arc::clone(&entry.bridge)).collect())?;
+    bridges.into_iter().rev().find(|bridge| {
+        if bridge.emit_acp_request {
+            acp_session::turn_owned_by(session_id, &bridge.connection_id)
+        } else {
+            acp_session::connection_owns_turn(session_id, &bridge.connection_id)
+        }
+    })
 }
 
-/// Whether a tool call in `session_id` is waiting for the editor's answer.
+/// Whether a tool call in `session_id` is waiting for an editor's answer.
 pub(crate) fn awaiting_answer(session_id: &str) -> bool {
-    let bridge = lock().get(session_id).map(|entry| Arc::clone(&entry.bridge));
-    bridge.is_some_and(|bridge| !bridge.state().pending.is_empty())
+    let Some(bridges) = lock().get(session_id).map(|entries| {
+        entries
+            .iter()
+            .map(|entry| Arc::clone(&entry.bridge))
+            .collect::<Vec<_>>()
+    }) else {
+        return false;
+    };
+    bridges.iter().any(|bridge| !bridge.state().pending.is_empty())
 }
 
 /// The bridge for `session_id`, but only for the connection that installed it.
@@ -189,8 +220,13 @@ pub(crate) fn awaiting_answer(session_id: &str) -> bool {
 /// Answer routing uses this: an answer belongs to a request this connection
 /// was sent, whether or not the turn that asked is still the running one.
 pub(crate) fn bridge_for_connection(session_id: &str, connection_id: &str) -> Option<Arc<PermissionBridge>> {
-    let bridge = lock().get(session_id).map(|entry| Arc::clone(&entry.bridge))?;
-    (bridge.connection_id == connection_id).then_some(bridge)
+    lock().get(session_id).and_then(|entries| {
+        entries
+            .iter()
+            .rev()
+            .find(|entry| entry.bridge.connection_id == connection_id)
+            .map(|entry| Arc::clone(&entry.bridge))
+    })
 }
 
 /// What the bridge knows about a request the editor is answering.

@@ -107,6 +107,36 @@ pub enum ScreenKey {
     SideKeyScroll,
     /// The message boundary a side question was asked from; `{boundary}` names it.
     SideFrom,
+    /// Statusline pending segment when an approval waits for a decision.
+    PendingApproval,
+    /// Statusline pending segment when a question waits for an answer.
+    PendingQuestion,
+    /// Transcript confirmation after allowing an approval always.
+    NoticeApprovalAllowedAlways,
+    /// Transcript confirmation after allowing an approval once.
+    NoticeApprovalAllowed,
+    /// Transcript confirmation after denying an approval.
+    NoticeApprovalDenied,
+    /// Transcript confirmation after answering an ask prompt; `{counted}` is the count phrase.
+    NoticeAskAnswered,
+    /// Singular answer count phrase for `NoticeAskAnswered`.
+    AskAnswerCountOne,
+    /// Plural answer count phrase for `NoticeAskAnswered`; `{n}` is the count.
+    AskAnswerCountMany,
+    /// Transcript notice when the user asks to cancel the running turn.
+    NoticeCancellingTurn,
+    /// Transcript notice and empty-list label when `/queue` has no queued follow-ups.
+    NoticeQueueEmpty,
+    /// Warning when the user submits while disconnected from the harness.
+    NoticeConnectionLostNotSent,
+    /// Transcript notice when a single question is withdrawn; `{reason}` names why.
+    NoticeQuestionWithdrawnOne,
+    /// Transcript notice when multiple questions are withdrawn; `{reason}`, `{n}`.
+    NoticeQuestionWithdrawnMany,
+    /// Transcript notice when a single prompt is withdrawn; `{reason}` names why.
+    NoticePromptWithdrawnOne,
+    /// Transcript notice when multiple prompts are withdrawn; `{reason}`, `{n}`.
+    NoticePromptWithdrawnMany,
     // lane: gallery (add keys for this lane below this line)
 }
 
@@ -164,6 +194,21 @@ impl ScreenKey {
         Self::SideKeyBack,
         Self::SideKeyScroll,
         Self::SideFrom,
+        Self::PendingApproval,
+        Self::PendingQuestion,
+        Self::NoticeApprovalAllowedAlways,
+        Self::NoticeApprovalAllowed,
+        Self::NoticeApprovalDenied,
+        Self::NoticeAskAnswered,
+        Self::AskAnswerCountOne,
+        Self::AskAnswerCountMany,
+        Self::NoticeCancellingTurn,
+        Self::NoticeQueueEmpty,
+        Self::NoticeConnectionLostNotSent,
+        Self::NoticeQuestionWithdrawnOne,
+        Self::NoticeQuestionWithdrawnMany,
+        Self::NoticePromptWithdrawnOne,
+        Self::NoticePromptWithdrawnMany,
         // lane: gallery
     ];
 }
@@ -444,6 +489,98 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Jp, K::SideFrom) => "{boundary} から",
         (L::Zh, K::SideFrom) => "自 {boundary}",
         (L::Es, K::SideFrom) => "desde {boundary}",
+
+        (L::En, K::PendingApproval) => "approval needed",
+        (L::Ko, K::PendingApproval) => "승인 필요",
+        (L::Jp, K::PendingApproval) => "承認が必要",
+        (L::Zh, K::PendingApproval) => "需要审批",
+        (L::Es, K::PendingApproval) => "aprobación necesaria",
+
+        (L::En, K::PendingQuestion) => "question waiting",
+        (L::Ko, K::PendingQuestion) => "질문 대기 중",
+        (L::Jp, K::PendingQuestion) => "質問待機中",
+        (L::Zh, K::PendingQuestion) => "等待回答",
+        (L::Es, K::PendingQuestion) => "pregunta en espera",
+
+        (L::En, K::NoticeApprovalAllowedAlways) => "you always allowed {action} in this workspace; continuing",
+        (L::Ko, K::NoticeApprovalAllowedAlways) => "이 작업 공간에서 {action}을(를) 항상 허용했습니다. 계속 진행합니다",
+        (L::Jp, K::NoticeApprovalAllowedAlways) => "このワークスペースで {action} を常に許可しました。続行します",
+        (L::Zh, K::NoticeApprovalAllowedAlways) => "已在此工作区始终允许 {action};继续执行",
+        (L::Es, K::NoticeApprovalAllowedAlways) => {
+            "permitiste siempre {action} en este espacio de trabajo; continuando"
+        }
+
+        (L::En, K::NoticeApprovalAllowed) => "you allowed {action}; continuing",
+        (L::Ko, K::NoticeApprovalAllowed) => "{action}을(를) 허용했습니다. 계속 진행합니다",
+        (L::Jp, K::NoticeApprovalAllowed) => "{action} を許可しました。続行します",
+        (L::Zh, K::NoticeApprovalAllowed) => "已允许 {action};继续执行",
+        (L::Es, K::NoticeApprovalAllowed) => "permitiste {action}; continuando",
+
+        (L::En, K::NoticeApprovalDenied) => "you denied {action}: the call will not run",
+        (L::Ko, K::NoticeApprovalDenied) => "{action}을(를) 거부했습니다. 호출을 실행하지 않습니다",
+        (L::Jp, K::NoticeApprovalDenied) => "{action} を拒否しました。呼び出しは実行されません",
+        (L::Zh, K::NoticeApprovalDenied) => "已拒绝 {action}:该调用不会执行",
+        (L::Es, K::NoticeApprovalDenied) => "rechazaste {action}: la llamada no se ejecutará",
+
+        (L::En, K::NoticeAskAnswered) => "you answered the ask tool ({counted}): the call resumes",
+        (L::Ko, K::NoticeAskAnswered) => "질문에 답변했습니다({counted}). 호출을 재개합니다",
+        (L::Jp, K::NoticeAskAnswered) => "質問に回答しました({counted})。呼び出しを再開します",
+        (L::Zh, K::NoticeAskAnswered) => "已回答提问({counted}):调用将继续",
+        (L::Es, K::NoticeAskAnswered) => "respondiste a la pregunta ({counted}): la llamada continúa",
+
+        (L::En, K::AskAnswerCountOne) => "1 answer",
+        (L::Ko, K::AskAnswerCountOne) => "답변 1개",
+        (L::Jp, K::AskAnswerCountOne) => "1 件の回答",
+        (L::Zh, K::AskAnswerCountOne) => "1 个回答",
+        (L::Es, K::AskAnswerCountOne) => "1 respuesta",
+
+        (L::En, K::AskAnswerCountMany) => "{n} answers",
+        (L::Ko, K::AskAnswerCountMany) => "답변 {n}개",
+        (L::Jp, K::AskAnswerCountMany) => "{n} 件の回答",
+        (L::Zh, K::AskAnswerCountMany) => "{n} 个回答",
+        (L::Es, K::AskAnswerCountMany) => "{n} respuestas",
+
+        (L::En, K::NoticeCancellingTurn) => "cancelling the turn",
+        (L::Ko, K::NoticeCancellingTurn) => "턴을 취소하는 중",
+        (L::Jp, K::NoticeCancellingTurn) => "ターンをキャンセル中",
+        (L::Zh, K::NoticeCancellingTurn) => "正在取消本轮",
+        (L::Es, K::NoticeCancellingTurn) => "cancelando el turno",
+
+        (L::En, K::NoticeQueueEmpty) => "no messages are waiting for the turn to end",
+        (L::Ko, K::NoticeQueueEmpty) => "턴 완료를 기다리는 메시지가 없습니다",
+        (L::Jp, K::NoticeQueueEmpty) => "ターン終了を待つメッセージはありません",
+        (L::Zh, K::NoticeQueueEmpty) => "没有等待本轮结束的消息",
+        (L::Es, K::NoticeQueueEmpty) => "no hay mensajes esperando el fin del turno",
+
+        (L::En, K::NoticeConnectionLostNotSent) => "the harness connection is gone; the message was not sent",
+        (L::Ko, K::NoticeConnectionLostNotSent) => "하네스 연결이 끊어져 메시지를 보내지 못했습니다",
+        (L::Jp, K::NoticeConnectionLostNotSent) => "ハーネス接続が切れているためメッセージを送信できませんでした",
+        (L::Zh, K::NoticeConnectionLostNotSent) => "与后端的连接已断开,消息未发送",
+        (L::Es, K::NoticeConnectionLostNotSent) => "se perdió la conexión con el harness; el mensaje no se envió",
+
+        (L::En, K::NoticeQuestionWithdrawnOne) => "{reason}; 1 question withdrawn",
+        (L::Ko, K::NoticeQuestionWithdrawnOne) => "{reason}. 질문 1건 철회됨",
+        (L::Jp, K::NoticeQuestionWithdrawnOne) => "{reason}。質問 1 件を取り下げました",
+        (L::Zh, K::NoticeQuestionWithdrawnOne) => "{reason};已撤回 1 个问题",
+        (L::Es, K::NoticeQuestionWithdrawnOne) => "{reason}; 1 pregunta retirada",
+
+        (L::En, K::NoticeQuestionWithdrawnMany) => "{reason}; {n} questions withdrawn",
+        (L::Ko, K::NoticeQuestionWithdrawnMany) => "{reason}. 질문 {n}건 철회됨",
+        (L::Jp, K::NoticeQuestionWithdrawnMany) => "{reason}。質問 {n} 件を取り下げました",
+        (L::Zh, K::NoticeQuestionWithdrawnMany) => "{reason};已撤回 {n} 个问题",
+        (L::Es, K::NoticeQuestionWithdrawnMany) => "{reason}; {n} preguntas retiradas",
+
+        (L::En, K::NoticePromptWithdrawnOne) => "{reason}; 1 prompt withdrawn",
+        (L::Ko, K::NoticePromptWithdrawnOne) => "{reason}. 요청 1건 철회됨",
+        (L::Jp, K::NoticePromptWithdrawnOne) => "{reason}。プロンプト 1 件を取り下げました",
+        (L::Zh, K::NoticePromptWithdrawnOne) => "{reason};已撤回 1 个提示",
+        (L::Es, K::NoticePromptWithdrawnOne) => "{reason}; 1 solicitud retirada",
+
+        (L::En, K::NoticePromptWithdrawnMany) => "{reason}; {n} prompts withdrawn",
+        (L::Ko, K::NoticePromptWithdrawnMany) => "{reason}. 요청 {n}건 철회됨",
+        (L::Jp, K::NoticePromptWithdrawnMany) => "{reason}。プロンプト {n} 件を取り下げました",
+        (L::Zh, K::NoticePromptWithdrawnMany) => "{reason};已撤回 {n} 个提示",
+        (L::Es, K::NoticePromptWithdrawnMany) => "{reason}; {n} solicitudes retiradas",
         // lane: gallery
     };
     Some(value)

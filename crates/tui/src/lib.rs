@@ -163,11 +163,7 @@ where
     // on a file on the machine, and a broken settings file is not a reason to
     // hide the renderer.
     if let Some(scene) = args.gallery.as_deref() {
-        return if args.no_title {
-            gallery::run_with_title(scene, false)
-        } else {
-            gallery::run(scene)
-        };
+        return gallery::run_with_options(scene, !args.no_title, args.language);
     }
     // Settings load before the connection so a broken settings file is
     // reported even when the daemon is unreachable.

@@ -24,6 +24,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
+use crate::theme::depth::{self, ColorDepth};
 use crate::theme::{Symbols, Theme};
 
 /// Columns of image inside one thumbnail card, the inside of omp's 12×4 card.
@@ -419,7 +420,10 @@ impl Attachments {
         let (interior, caption) = match kind {
             crate::anchor::Kind::Image => {
                 let image = self.store.get(&id)?;
-                (picture_rows(image), format!("{}x{}", image.width, image.height))
+                (
+                    picture_rows(image, theme.depth),
+                    format!("{}x{}", image.width, image.height),
+                )
             }
             crate::anchor::Kind::Text => {
                 let pasted = self.texts.get(&id)?;
@@ -459,8 +463,8 @@ enum Resolved<'a> {
 }
 
 /// The picture of an image card: `THUMB_ROWS` rows of `THUMB_COLS` cells, two
-/// pixels a cell, centred.
-fn picture_rows(image: &Image) -> Vec<Vec<Span<'static>>> {
+/// pixels a cell, centred, adapted to the terminal's active colour depth.
+fn picture_rows(image: &Image, color_depth: ColorDepth) -> Vec<Vec<Span<'static>>> {
     let left = (THUMB_COLS - image.cols) / 2;
     let top = (THUMB_ROWS * 2 - image.pixel_rows) / 4;
     (0..THUMB_ROWS)
@@ -471,6 +475,11 @@ fn picture_rows(image: &Image) -> Vec<Vec<Span<'static>>> {
                     let y = (row.wrapping_sub(top)).wrapping_mul(2);
                     let upper = image.pixel(x, y);
                     let lower = image.pixel(x, y.wrapping_add(1));
+                    if color_depth == ColorDepth::None {
+                        return monochrome_cell(upper, lower);
+                    }
+                    let upper = upper.map(|color| adapt_pixel(color, color_depth));
+                    let lower = lower.map(|color| adapt_pixel(color, color_depth));
                     match (upper, lower) {
                         (Some(upper), Some(lower)) => Span::styled("▀", Style::default().fg(upper).bg(lower)),
                         (Some(upper), None) => Span::styled("▀", Style::default().fg(upper)),
@@ -481,6 +490,36 @@ fn picture_rows(image: &Image) -> Vec<Vec<Span<'static>>> {
                 .collect()
         })
         .collect()
+}
+
+/// Bring one RGB thumbnail pixel down to `color_depth` so `256` and `16`
+/// modes never emit 24-bit colour escapes.
+fn adapt_pixel(color: Color, color_depth: ColorDepth) -> Color {
+    match color_depth {
+        ColorDepth::TrueColor => color,
+        ColorDepth::Ansi256 => depth::nearest_256(color),
+        ColorDepth::Ansi16 => depth::nearest_16(color),
+        ColorDepth::None => Color::Reset,
+    }
+}
+
+/// Plain-ASCII luminance cell used when colour output is disabled (`none` /
+/// `NO_COLOR` / `TERM=dumb`), emitting zero colour attributes.
+fn monochrome_cell(upper: Option<Color>, lower: Option<Color>) -> Span<'static> {
+    const RAMP: [&str; 10] = [" ", ".", ":", "-", "=", "+", "*", "#", "%", "@"];
+    let luma = |color: Color| -> u32 {
+        match color {
+            Color::Rgb(r, g, b) => (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000,
+            _ => 0,
+        }
+    };
+    let average = match (upper, lower) {
+        (Some(u), Some(l)) => (luma(u) + luma(l)) / 2,
+        (Some(c), None) | (None, Some(c)) => luma(c),
+        (None, None) => return Span::raw(" "),
+    };
+    let index = ((average * (RAMP.len() as u32 - 1) + 127) / 255) as usize;
+    Span::raw(RAMP[index.min(RAMP.len() - 1)])
 }
 
 /// The inside of a text card: the paste's first lines, dimmed, each cut or

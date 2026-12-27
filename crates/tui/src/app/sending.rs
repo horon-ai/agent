@@ -5,10 +5,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{Action, App, Message};
 use crate::commands::Invocation;
+use crate::i18n::{self, ScreenKey, UiKey};
 use crate::overlays::picker::{Kind, Outcome, Picker, Row};
-
-/// What the queue list says when it holds nothing.
-const QUEUE_EMPTY: &str = "no messages are waiting for the turn to end";
 
 impl App {
     /// A message the bridge could not deliver.
@@ -123,13 +121,13 @@ impl App {
     /// a decision are not waiting for this turn, and editing them would break
     /// an answer the harness is still going to give.
     pub(crate) fn open_queue(&mut self) -> Option<Action> {
+        let empty = i18n::screen(self.language, ScreenKey::NoticeQueueEmpty);
         if self.queue.is_empty() {
-            self.transcript.push_notice(QUEUE_EMPTY);
+            self.transcript.push_notice(empty);
             return None;
         }
-        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleQueue);
-        self.picker =
-            Some(Picker::new(Kind::Queue, title, self.queue_rows(), QUEUE_EMPTY).with_language(self.language));
+        let title = i18n::ui(self.language, UiKey::PickerTitleQueue);
+        self.picker = Some(Picker::new(Kind::Queue, title, self.queue_rows(), empty).with_language(self.language));
         None
     }
 
@@ -477,14 +475,15 @@ impl App {
     /// it ends, unless the user already asked for them to be delivered now.
     pub(crate) fn cancel_turn(&mut self) -> Option<Action> {
         self.turn_end.get_or_insert(crate::sdk_bridge::WithdrawPurpose::Editor);
-        self.transcript.push_notice("cancelling the turn");
+        self.transcript
+            .push_notice(i18n::screen(self.language, ScreenKey::NoticeCancellingTurn));
         Some(Action::Cancel)
     }
 
     /// Say that a message went nowhere, and put it back in front of the user.
     fn refuse(&mut self, text: &str) {
         self.keep_text(text);
-        self.warn("the harness connection is gone; the message was not sent");
+        self.warn(i18n::screen(self.language, ScreenKey::NoticeConnectionLostNotSent));
     }
 
     /// Mark a turn as running and hand the text to the bridge.

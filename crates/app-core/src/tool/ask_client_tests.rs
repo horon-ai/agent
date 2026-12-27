@@ -110,3 +110,39 @@ async fn an_attached_ask_client_answers_and_its_label_reaches_the_result() {
     ask_bridge::clear(session, token);
     ask_bridge::clear_all();
 }
+
+#[tokio::test]
+async fn disconnecting_second_ask_client_falls_back_to_first_client() {
+    let _bridge = bridge_guard();
+    let session = "ask-two-clients";
+    ask_bridge::clear_all();
+    let (tx1, mut rx1) = tokio::sync::mpsc::unbounded_channel::<AskPrompt>();
+    let token1 = ask_bridge::install(session, tx1);
+    let (tx2, _rx2) = tokio::sync::mpsc::unbounded_channel::<AskPrompt>();
+    let token2 = ask_bridge::install(session, tx2);
+
+    // Second client leaves; first client is still attached and must receive asks.
+    ask_bridge::clear(session, token2);
+
+    let client1 = tokio::spawn(async move {
+        let prompt = rx1.recv().await.expect("first client receives ask after second leaves");
+        prompt
+            .response_tx
+            .send(vec![answer("scope", &["every client"]), answer("style", &["strict"])])
+            .expect("tool waits for first client");
+    });
+
+    let output = AskTool::with_policy(AskPolicy::Recommended)
+        .execute(two_questions(), context(session))
+        .await
+        .expect("first client resolves ask");
+    client1.await.expect("client1 task");
+
+    let metadata = output.metadata.expect("answers travel in metadata");
+    let answers = metadata["answers"].as_array().expect("answers array");
+    assert_eq!(answers[0]["auto_resolved"], json!(false));
+    assert_eq!(answers[0]["selected"], json!(["every client"]));
+
+    ask_bridge::clear(session, token1);
+    ask_bridge::clear_all();
+}

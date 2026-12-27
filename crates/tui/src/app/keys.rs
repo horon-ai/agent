@@ -200,7 +200,7 @@ impl App {
                     self.transcript.decide_request(&request_id, decision);
                     self.scroll.reflow();
                     self.transcript
-                        .push_notice(approval_answer_line(&covered, approved, always));
+                        .push_notice(approval_answer_line(&covered, approved, always, self.language));
                     return Some(Action::Approval {
                         request_id,
                         approved,
@@ -212,7 +212,7 @@ impl App {
                     let answered = self.take_prompt();
                     // A provider switch reports its own outcome.
                     if !matches!(answered, Some(Prompt::Ask(ask)) if ask.is_failover()) {
-                        self.transcript.push_notice(ask_answer_line(covered));
+                        self.transcript.push_notice(ask_answer_line(covered, self.language));
                     }
                     return Some(Action::Ask { ask_id, answers });
                 }
@@ -858,16 +858,22 @@ fn continued_draft(draft: &str) -> Option<String> {
 /// `allow_always` is not a rule either: the daemon has no persistent always
 /// store, and records the answer as one approval
 /// (`crates/app-core/src/server/client_ask.rs`).
-fn approval_answer_line(covered: &Option<Prompt>, approved: bool, always: bool) -> String {
+fn approval_answer_line(
+    covered: &Option<Prompt>,
+    approved: bool,
+    always: bool,
+    language: horon_agent_tool_types::Language,
+) -> String {
     let action = match covered {
         Some(Prompt::Approval(approval)) => approval.action.as_str(),
         Some(Prompt::Ask(_)) | None => "the call",
     };
-    match (approved, always) {
-        (true, true) => format!("you always allowed {action} in this workspace; continuing"),
-        (true, false) => format!("you allowed {action}; continuing"),
-        (false, _) => format!("you denied {action}: the call will not run"),
-    }
+    let key = match (approved, always) {
+        (true, true) => crate::i18n::ScreenKey::NoticeApprovalAllowedAlways,
+        (true, false) => crate::i18n::ScreenKey::NoticeApprovalAllowed,
+        (false, _) => crate::i18n::ScreenKey::NoticeApprovalDenied,
+    };
+    crate::i18n::screen(language, key).replace("{action}", action)
 }
 
 /// The line the transcript keeps after a question set is answered.
@@ -875,13 +881,13 @@ fn approval_answer_line(covered: &Option<Prompt>, approved: bool, always: bool) 
 /// The ask tool waits for the answer on the connection that advertised
 /// `supports_ask_requests`, so an answer releases the call rather than being
 /// remembered for a retry (`crates/app-core/src/server/client_ask.rs`).
-fn ask_answer_line(answers: usize) -> String {
+fn ask_answer_line(answers: usize, language: horon_agent_tool_types::Language) -> String {
     let counted = if answers == 1 {
-        "1 answer".to_string()
+        crate::i18n::screen(language, crate::i18n::ScreenKey::AskAnswerCountOne).to_string()
     } else {
-        format!("{answers} answers")
+        crate::i18n::screen(language, crate::i18n::ScreenKey::AskAnswerCountMany).replace("{n}", &answers.to_string())
     };
-    format!("you answered the ask tool ({counted}): the call resumes")
+    crate::i18n::screen(language, crate::i18n::ScreenKey::NoticeAskAnswered).replace("{counted}", &counted)
 }
 
 /// The daemon command a confirmed daemon-owned row sends.

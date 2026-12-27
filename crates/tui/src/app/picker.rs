@@ -784,7 +784,7 @@ impl App {
             self.warn("todo: not attached to a session");
             return None;
         }
-        if self.todos.revision().is_none() {
+        if !self.todos.items().is_empty() && self.todos.revision().is_none() {
             self.transcript
                 .push_notice("todo: this harness does not report a list revision; the list is read-only");
         }

@@ -61,38 +61,53 @@ struct Installed {
     tx: tokio::sync::mpsc::UnboundedSender<AskPrompt>,
 }
 
-fn registry() -> &'static Mutex<HashMap<String, Installed>> {
-    static REGISTRY: OnceLock<Mutex<HashMap<String, Installed>>> = OnceLock::new();
+fn registry() -> &'static Mutex<HashMap<String, Vec<Installed>>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<String, Vec<Installed>>>> = OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn lock() -> std::sync::MutexGuard<'static, HashMap<String, Installed>> {
+fn lock() -> std::sync::MutexGuard<'static, HashMap<String, Vec<Installed>>> {
     registry().lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Offer this connection as an answerer for `session_id`.
 ///
-/// Replaces any previous installation: the newest connection is the one whose
-/// client the user is looking at. Returns the token a later [`clear`] must
+/// The newest live connection takes priority (the client the user is looking
+/// at), while earlier live connections stay registered so disconnecting the
+/// newest client falls back to any still-attached client instead of dropping
+/// interactive `ask` delivery. Returns the token a later [`clear`] must
 /// present.
 pub(crate) fn install(session_id: &str, tx: tokio::sync::mpsc::UnboundedSender<AskPrompt>) -> u64 {
     static NEXT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let token = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    lock().insert(session_id.to_string(), Installed { token, tx });
+    let mut installed = lock();
+    let entries = installed.entry(session_id.to_string()).or_default();
+    entries.retain(|entry| !entry.tx.is_closed());
+    entries.push(Installed { token, tx });
     token
 }
 
-/// Withdraw an installation, but only the one this token created: an older
-/// transport finishing its disconnect must not take away a newer channel.
+/// Withdraw an installation, but only the one this token created: an older or
+/// sibling transport finishing its disconnect must not take away another live
+/// channel.
 pub(crate) fn clear(session_id: &str, token: u64) {
     let mut installed = lock();
-    if installed.get(session_id).is_some_and(|entry| entry.token == token) {
-        installed.remove(session_id);
+    if let Some(entries) = installed.get_mut(session_id) {
+        entries.retain(|entry| entry.token != token);
+        if entries.is_empty() {
+            installed.remove(session_id);
+        }
     }
 }
 
 pub(crate) fn sender_for(session_id: &str) -> Option<tokio::sync::mpsc::UnboundedSender<AskPrompt>> {
-    lock().get(session_id).map(|entry| entry.tx.clone())
+    lock().get(session_id).and_then(|entries| {
+        entries
+            .iter()
+            .rev()
+            .find(|entry| !entry.tx.is_closed())
+            .map(|entry| entry.tx.clone())
+    })
 }
 
 /// Questions per session that are waiting for a client answer right now.

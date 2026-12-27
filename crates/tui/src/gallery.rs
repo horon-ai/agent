@@ -24,6 +24,7 @@
 //! `NO_COLOR`, `COLORTERM`), so each fallback can be looked at as well.
 
 use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
+use horon_agent_tool_types::LanguageSetting;
 
 use crate::USAGE;
 use crate::app::App;
@@ -125,6 +126,11 @@ pub fn names() -> String {
 /// otherwise; the colour depth is `HORON_TUI_APPEARANCE_COLORS` when it names
 /// one and what the terminal's signals say otherwise (`NO_COLOR` gives none).
 pub fn fixture(name: &str) -> Option<App> {
+    fixture_with_language(name, None)
+}
+
+/// Build the fixture behind `name` with an explicit CLI `--language` override.
+pub(crate) fn fixture_with_language(name: &str, language: Option<LanguageSetting>) -> Option<App> {
     // `var_os`: an unset variable and one that is not text both leave the
     // choice to the theme, as the client itself does.
     let preset = std::env::var_os("HORON_TUI_SYMBOLS").and_then(|value| value.to_str().and_then(SymbolPreset::parse));
@@ -132,15 +138,21 @@ pub fn fixture(name: &str) -> Option<App> {
         .and_then(|value| value.to_str().and_then(ColorSetting::parse))
         .unwrap_or(ColorSetting::Auto)
         .resolve();
-    build(name, preset, depth)
+    build(name, preset, depth, language)
 }
 
-/// The fixture behind `name` drawn with a given glyph set and colour depth.
+/// The fixture behind `name` drawn with a given glyph set, colour depth, and
+/// optional language override.
 ///
 /// The app carries no event source and no settings file: every value the
 /// renderer reads is set here, so the frame depends on the scene, the width,
-/// the glyph set and the depth alone.
-fn build(name: &str, preset: Option<SymbolPreset>, depth: ColorDepth) -> Option<App> {
+/// the glyph set, the depth, and the requested language alone.
+fn build(
+    name: &str,
+    preset: Option<SymbolPreset>,
+    depth: ColorDepth,
+    language: Option<LanguageSetting>,
+) -> Option<App> {
     let index = SCENES.iter().position(|scene| scene.name == name)?;
     let scene = SCENES.get(index)?;
     // The bridge's receiver is kept in the app but never polled: the viewer has
@@ -148,6 +160,13 @@ fn build(name: &str, preset: Option<SymbolPreset>, depth: ColorDepth) -> Option<
     let (_sender, receiver) = std::sync::mpsc::channel();
     let mut app = App::new("gallery".to_string(), receiver);
     app.settings = Settings::defaults();
+    if let Some(setting) = language {
+        let detected = horon_agent_sdk::api::detect_system_language();
+        app.detected_language = detected;
+        app.language_setting = setting;
+        app.language = setting.resolve(detected);
+        app.commands.set_language(app.language);
+    }
     if let Some(preset) = preset {
         app.symbols = preset.symbols();
     }
@@ -181,10 +200,27 @@ fn build(name: &str, preset: Option<SymbolPreset>, depth: ColorDepth) -> Option<
     // The start screen is the empty transcript and the tool states are counted
     // in rows, so those two carry their name in the window title alone.
     if !matches!(scene.name, "welcome" | "tools-states") {
-        app.transcript
-            .push_notice(format!("gallery · {} · {}/{}", scene.name, index + 1, SCENES.len()));
+        let sep = app.symbols.separator;
+        app.transcript.push_notice(format!(
+            "gallery {sep} {} {sep} {}/{}",
+            scene.name,
+            index + 1,
+            SCENES.len()
+        ));
     }
     (scene.fill)(&mut app);
+    if let Some(overlay) = app.overlay.as_mut() {
+        overlay.set_language(app.language, app.detected_language);
+    }
+    if let Some(picker) = app.picker.as_mut() {
+        picker.set_language(app.language);
+    }
+    if let Some(info) = app.info.as_mut() {
+        info.set_language(app.language);
+    }
+    if let Some(side) = app.side.as_mut() {
+        side.set_language(app.language);
+    }
     Some(app)
 }
 
@@ -195,10 +231,22 @@ fn build(name: &str, preset: Option<SymbolPreset>, depth: ColorDepth) -> Option<
 /// because the viewer draws into a real terminal instead.
 #[cfg(test)]
 pub fn frame(name: &str, width: u16, height: u16, preset: SymbolPreset, depth: ColorDepth) -> std::io::Result<String> {
+    frame_with_language(name, width, height, preset, depth, None)
+}
+
+#[cfg(test)]
+pub(crate) fn frame_with_language(
+    name: &str,
+    width: u16,
+    height: u16,
+    preset: SymbolPreset,
+    depth: ColorDepth,
+    language: Option<LanguageSetting>,
+) -> std::io::Result<String> {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    let Some(mut app) = build(name, Some(preset), depth) else {
+    let Some(mut app) = build(name, Some(preset), depth, language) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("unknown gallery scene: {name}"),
@@ -221,17 +269,17 @@ fn scene_label(name: &str) -> String {
 /// mode the alternate screen and raw mode took, so a viewer that ends here
 /// leaves the shell the way `/quit` does.
 pub fn run(start: &str) -> i32 {
-    run_with_title(start, true)
+    run_with_options(start, true, None)
 }
 
-pub(crate) fn run_with_title(start: &str, title_enabled: bool) -> i32 {
+pub(crate) fn run_with_options(start: &str, title_enabled: bool, language: Option<LanguageSetting>) -> i32 {
     let Some(mut index) = SCENES.iter().position(|scene| scene.name == start) else {
         eprintln!("horon-tui: unknown gallery scene: {start}");
         eprintln!("horon-tui: scenes: {}", names());
         eprint!("{USAGE}");
         return 2;
     };
-    let mut app = match fixture(start) {
+    let mut app = match fixture_with_language(start, language) {
         Some(app) => app,
         None => return 2,
     };
@@ -318,7 +366,7 @@ pub(crate) fn run_with_title(start: &str, title_enabled: bool) -> i32 {
         };
         // The index was taken modulo the scene count, so it names a scene.
         let scene = &SCENES[index];
-        match fixture(scene.name) {
+        match fixture_with_language(scene.name, language) {
             Some(next) => {
                 app = next;
                 if title.enabled()
@@ -447,7 +495,7 @@ mod tests {
 
     #[test]
     fn an_unknown_scene_is_refused_with_exit_code_two_and_every_scene_is_named() {
-        assert_eq!(run_with_title("nope", false), 2);
+        assert_eq!(run_with_options("nope", false, None), 2);
         assert!(frame("nope", 80, 24, SymbolPreset::Unicode, ColorDepth::TrueColor).is_err());
         let listed = names();
         for scene in EXPECTED {
@@ -513,5 +561,52 @@ mod tests {
             fixture("ask").and_then(|app| app.prompt),
             Some(Prompt::Ask(_))
         ));
+    }
+
+    #[test]
+    fn gallery_honors_explicit_language_override() {
+        let ko = Some(LanguageSetting::Explicit(horon_agent_tool_types::Language::Ko));
+        let approval = frame_with_language("approval", 80, 24, SymbolPreset::Unicode, ColorDepth::TrueColor, ko)
+            .expect("korean approval frame");
+        assert!(approval.contains("승인 필요"), "{approval}");
+        let settings = frame_with_language("settings", 100, 30, SymbolPreset::Unicode, ColorDepth::TrueColor, ko)
+            .expect("korean settings frame");
+        assert!(settings.contains("설정"), "{settings}");
+    }
+
+    #[test]
+    fn attachment_thumbnails_honor_color_depth_without_leaking_rgb() {
+        use ratatui::style::Color;
+        let base_theme = crate::theme::Theme::default();
+        let symbols = SymbolPreset::Unicode.symbols();
+        let app = fixture("attachments").expect("attachments fixture");
+
+        for depth in [ColorDepth::None, ColorDepth::Ansi16, ColorDepth::Ansi256] {
+            let adapted = adapt(&base_theme, depth);
+            let lines = app.attachments.band_lines(app.input.numbers(), 80, symbols, &adapted);
+            assert!(!lines.is_empty(), "{depth:?} drew no attachment band");
+            for line in lines {
+                for span in line.spans {
+                    for color in [span.style.fg, span.style.bg].into_iter().flatten() {
+                        match depth {
+                            ColorDepth::None => {
+                                assert_eq!(color, Color::Reset, "ColorDepth::None leaked {color:?}");
+                            }
+                            ColorDepth::Ansi16 => {
+                                assert!(
+                                    !matches!(color, Color::Rgb(..))
+                                        && !matches!(color, Color::Indexed(idx) if idx >= 16),
+                                    "ColorDepth::Ansi16 leaked {color:?}"
+                                );
+                            }
+                            ColorDepth::Ansi256 => {
+                                assert!(!matches!(color, Color::Rgb(..)), "ColorDepth::Ansi256 leaked {color:?}");
+                            }
+                            ColorDepth::TrueColor => {}
+                        }
+                    }
+                }
+            }
+        }
     }
 }
