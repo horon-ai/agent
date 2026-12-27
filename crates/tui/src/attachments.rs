@@ -648,7 +648,10 @@ fn pasted_path(text: &str) -> PathBuf {
             .strip_prefix("localhost")
             .filter(|after| after.starts_with('/'))
             .unwrap_or(uri_rest);
-        return PathBuf::from(percent_decode_utf8(uri_path));
+        let path = percent_decode_utf8(uri_path);
+        // `file:///C:/…` names the drive after the slash that opens every path.
+        let has_drive = path.as_bytes().get(2) == Some(&b':') && std::path::MAIN_SEPARATOR == '\\';
+        return PathBuf::from(path.strip_prefix('/').filter(|_| has_drive).unwrap_or(&path));
     }
     let mut path = String::with_capacity(unquoted.len());
     let mut characters = unquoted.chars().peekable();

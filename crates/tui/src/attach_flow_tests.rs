@@ -93,6 +93,8 @@ fn percent_encoded_korean_file_uri_resolves_and_fifo_is_refused() {
             }
         })
         .collect();
+    // A Windows path starts with its drive, and a URI puts a slash before that.
+    let encoded = format!("/{}", encoded.trim_start_matches('/'));
     let uri = format!("file://{encoded}");
     let paths = crate::attachments::image_paths(&uri).expect("Korean file:// URI must resolve");
     assert_eq!(paths, vec![ko_path.clone()]);
@@ -126,7 +128,7 @@ fn percent_encoded_korean_file_uri_resolves_and_fifo_is_refused() {
     if std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && fifo.exists())
     {
         let err = crate::attachments::read_image_file(&fifo).expect_err("FIFO image must be refused");
         assert!(err.to_string().contains("not a regular file"), "{err}");

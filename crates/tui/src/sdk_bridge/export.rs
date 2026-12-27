@@ -78,7 +78,7 @@ mod tests {
         if std::process::Command::new("mkfifo")
             .arg(&fifo)
             .status()
-            .is_ok_and(|s| s.success())
+            .is_ok_and(|s| s.success() && fifo.exists())
         {
             let err = write("<h1>fifo</h1>", fifo.to_str().expect("utf8"))
                 .expect_err("existing FIFO must be refused without blocking");
