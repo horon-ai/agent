@@ -23,6 +23,10 @@ fn scheduled_live_delivery_reaches_subscribed_client() {
                 StreamEvent::TextDelta("Scheduled live output.".to_string()),
                 StreamEvent::MessageEnd { stop_reason: None },
             ]);
+            streaming.queue_response(vec![
+                StreamEvent::TextDelta("Scheduled closed output.".to_string()),
+                StreamEvent::MessageEnd { stop_reason: None },
+            ]);
             let provider: Arc<dyn Provider> = Arc::new(streaming);
             let server = Server::new_with_paths(
                 provider.clone(),
@@ -94,6 +98,32 @@ fn scheduled_live_delivery_reaches_subscribed_client() {
                 .await
                 .expect_err("unknown target must remain an error");
             assert!(error.to_string().contains("not currently live"), "{error:#}");
+
+            // Nobody has this session open, so the runner takes the turn itself
+            // instead of leaving the task for whoever opens it next.
+            let mut closed = Session::create(None, Some("closed schedule".to_string()));
+            closed.save().expect("save closed session");
+            let item = ScheduledItem {
+                target: ScheduleTarget::Session {
+                    session_id: closed.id.clone(),
+                },
+                ..item
+            };
+            runner
+                .deliver_scheduled_direct_item(&provider, &item)
+                .await
+                .expect("deliver to a closed session");
+            let stored = Session::load(&closed.id).expect("closed session");
+            let answer = format!(
+                "{:?}",
+                stored
+                    .history_messages()
+                    .unwrap()
+                    .last()
+                    .expect("a scheduled turn")
+                    .content
+            );
+            assert!(answer.contains("Scheduled closed output."), "{answer}");
             drop(attached);
             server_task.abort();
             let _ = server_task.await;

@@ -990,7 +990,7 @@ With `[tools] read_summary = true`, an unqualified `read` of a Markdown file ove
 
 `crates/grep` searches inside the process and starts no `rg`. One thread walks the tree while the others read the files it has found, sixteen at a time; past 4,000 entries every thread walks (`workspace.rs`). A file is first tested as a whole, and only one that can match is taken apart into lines, symbols and groups (`search.rs`).
 
-Which files count follows ripgrep: `.gitignore` inside a repository, `.ignore` and `.rgignore` everywhere, hidden files only on request, links followed. A `glob` is part of the walk, so `!dist/` skips the folder unread and `*.log` finds logs an ignore file names. A `path` or `file` that names one file reads that file and nothing else. The order of the result does not depend on the threads.
+Which files count follows ripgrep: `.gitignore` inside a repository, `.ignore` and `.rgignore` everywhere, hidden files only on request, links followed. A `glob` is part of the walk, so `!dist/` skips the folder unread and `*.log` finds logs an ignore file names. A `path` or `file` that names one file reads that file and nothing else. The order of the result does not depend on the threads. Every mode, and `ast_grep`, names a file from the workspace root even when `path` narrows the search, so the path works as it is in the next call. A file outside the workspace has its absolute path.
 
 ### `agentgrep` match context
 

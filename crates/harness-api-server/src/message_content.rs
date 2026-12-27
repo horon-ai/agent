@@ -45,6 +45,13 @@ pub(crate) fn flatten_content(content: &Value) -> String {
     out
 }
 
+/// Whether a flattened row belongs in a preview of the conversation: it has
+/// text, and it is not context the daemon injected under the user role.
+pub(crate) fn is_conversation(content: &str) -> bool {
+    let content = content.trim_start();
+    !content.is_empty() && !content.starts_with("<system-reminder>")
+}
+
 /// Flatten typed [`ContentBlock`] slices directly without a `serde_json::Value`
 /// round-trip. Matches [`flatten_content`] byte-for-byte.
 pub(crate) fn flatten_stored_blocks(blocks: &[ContentBlock]) -> String {

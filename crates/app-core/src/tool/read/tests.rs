@@ -228,3 +228,22 @@ impl Drop for ConfigHome {
         crate::config::invalidate_config_cache();
     }
 }
+
+#[tokio::test]
+async fn a_path_fragment_that_fits_several_files_names_them_all() {
+    let temp = tempfile::tempdir().unwrap();
+    for folder in ["a", "b"] {
+        std::fs::create_dir(temp.path().join(folder)).unwrap();
+        std::fs::write(temp.path().join(folder).join("mod.rs"), folder).unwrap();
+    }
+    let tool = ReadTool::new();
+    let read = || tool.execute(plain("mod.rs"), make_ctx(temp.path().to_path_buf()));
+    let refusal = read().await.unwrap_err().to_string();
+    assert!(
+        refusal.contains("a/mod.rs") && refusal.contains("b/mod.rs"),
+        "{refusal}"
+    );
+
+    std::fs::remove_file(temp.path().join("b/mod.rs")).unwrap();
+    assert!(read().await.unwrap().output.contains("resolved to 'a/mod.rs'"));
+}

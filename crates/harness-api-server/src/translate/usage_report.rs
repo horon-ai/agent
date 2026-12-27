@@ -141,6 +141,23 @@ impl Sum {
         add(&mut self.cache_creation, usage.cache_creation_input_tokens);
     }
 
+    /// What these sums count beyond `part`, or `None` when `part` counts
+    /// something these sums do not.
+    fn beyond(&self, part: &Sum) -> Option<Sum> {
+        let rest = |whole: Option<u64>, part: Option<u64>| match (whole, part) {
+            (whole, None) => Some(whole),
+            (Some(whole), Some(part)) => whole.checked_sub(part).map(Some),
+            (None, Some(_)) => None,
+        };
+        Some(Sum {
+            input: rest(self.input, part.input)?,
+            output: rest(self.output, part.output)?,
+            cache_read: rest(self.cache_read, part.cache_read)?,
+            cache_creation: rest(self.cache_creation, part.cache_creation)?,
+            requests: self.requests.checked_sub(part.requests)?,
+        })
+    }
+
     fn merge(&mut self, other: &Sum) {
         add(&mut self.input, other.input);
         add(&mut self.output, other.output);
@@ -177,11 +194,27 @@ struct StoredUsage {
 struct Reading {
     model: Option<String>,
     sums: Sum,
+    /// `sums` split by the model that served each request.
+    by_model: ModelSums,
+}
+
+/// Token sums by model. `None` is a request made before a model was named.
+type ModelSums = BTreeMap<Option<Rc<str>>, Sum>;
+
+impl Reading {
+    fn record(&mut self, record: &UsageRecord) {
+        self.sums.record(&record.usage);
+        self.by_model
+            .entry(record.model.clone())
+            .or_default()
+            .record(&record.usage);
+    }
 }
 
 #[derive(Debug)]
 struct UsageRecord {
     usage: StoredUsage,
+    model: Option<Rc<str>>,
     draft: Option<local::GroupDraft>,
 }
 
@@ -251,7 +284,7 @@ fn build(
     let mut models: BTreeMap<String, (Sum, BTreeSet<String>)> = BTreeMap::new();
     for id in ids {
         let reading = read_session(home.as_deref(), &id);
-        let (sums, model) = resolve(&id, reading, attached, cache);
+        let (sums, model, by_model) = resolve(&id, reading, attached, cache);
         totals.merge(&sums);
         sessions.push(UsageSession {
             session_id: id.clone(),
@@ -262,11 +295,13 @@ fn build(
             cache_creation_input: sums.cache_creation,
             requests: sums.requests,
         });
-        let entry = models
-            .entry(model.unwrap_or_else(|| MODEL_UNKNOWN.to_string()))
-            .or_default();
-        entry.0.merge(&sums);
-        entry.1.insert(id);
+        let model = model.unwrap_or_else(|| MODEL_UNKNOWN.to_string());
+        for (served, sums) in by_model {
+            let served = served.map_or_else(|| model.clone(), |served| served.to_string());
+            let entry = models.entry(served).or_default();
+            entry.0.merge(&sums);
+            entry.1.insert(id.clone());
+        }
     }
 
     let models = models
@@ -308,21 +343,41 @@ fn build(
     })
 }
 
-/// Pick the most authoritative figure for one session.
-fn resolve(id: &str, reading: Reading, attached: Option<&str>, cache: &Cache) -> (Sum, Option<String>) {
+/// Pick the most authoritative figure for one session, its current model, and
+/// the same figure split by model.
+fn resolve(id: &str, reading: Reading, attached: Option<&str>, cache: &Cache) -> (Sum, Option<String>, ModelSums) {
     let is_attached = attached == Some(id);
     let live = cache.live_totals.as_ref().filter(|totals| totals.session_id == id);
     let call = cache.last_call.as_ref().filter(|call| call.session_id == id);
     if is_attached && let Some(live) = live {
-        return (live.sums.clone(), live.model.clone().or(reading.model));
+        let model = live.model.clone().or(reading.model);
+        // The daemon counts requests it has not stored yet. Those belong to
+        // the current model; the stored ones keep the model that served them.
+        let by_model = match live.sums.beyond(&reading.sums) {
+            Some(rest) if reading.sums.requests > 0 => {
+                let mut by_model = reading.by_model;
+                if rest.requests > 0 {
+                    by_model.entry(model.as_deref().map(Rc::from)).or_default().merge(&rest);
+                }
+                by_model
+            }
+            _ => ModelSums::from([(None, live.sums.clone())]),
+        };
+        return (live.sums.clone(), model, by_model);
     }
     if reading.sums.requests > 0 {
-        return (reading.sums, reading.model);
+        return (reading.sums, reading.model, reading.by_model);
     }
     if is_attached && let Some(call) = call {
-        return (call.sums.clone(), call.model.clone().or(reading.model));
+        let sums = call.sums.clone();
+        return (
+            sums.clone(),
+            call.model.clone().or(reading.model),
+            ModelSums::from([(None, sums)]),
+        );
     }
-    (reading.sums, reading.model)
+    let by_model = ModelSums::from([(None, reading.sums.clone())]);
+    (reading.sums, reading.model, by_model)
 }
 
 fn valid_id(session_id: &str) -> bool {
@@ -865,6 +920,7 @@ fn read_canonical(path: &Path, mut groups: Option<&mut local::Groups>) -> Readin
                 if let Some(value) = message.token_usage.0 {
                     usage.entry(key).or_insert_with(|| UsageRecord {
                         usage: value,
+                        model: model_rc.clone(),
                         draft: track_groups.then(|| local::GroupDraft {
                             day: local::parse_day_index(
                                 message.timestamp.as_deref().or_else(|| event.timestamp.as_deref()),
@@ -898,6 +954,7 @@ fn read_canonical(path: &Path, mut groups: Option<&mut local::Groups>) -> Readin
                                 key,
                                 UsageRecord {
                                     usage: value,
+                                    model: model_rc.clone(),
                                     draft: track_groups.then(|| local::GroupDraft {
                                         day: local::parse_day_index(revised_ts),
                                         provider: provider_rc.clone(),
@@ -917,7 +974,7 @@ fn read_canonical(path: &Path, mut groups: Option<&mut local::Groups>) -> Readin
     }
     reading.model = model_rc.map(|model| model.to_string());
     for record in usage.into_values() {
-        reading.sums.record(&record.usage);
+        reading.record(&record);
         if let (Some(draft), Some(groups)) = (record.draft, groups.as_deref_mut()) {
             groups.record_draft(draft, &record.usage);
         }
@@ -944,7 +1001,7 @@ fn read_legacy(path: &Path, mut groups: Option<&mut local::Groups>) -> Reading {
     let provider_rc = track_groups
         .then(|| value["provider_key"].as_str().filter(|v| !v.is_empty()).map(Rc::from))
         .flatten();
-    let model_rc = track_groups.then(|| reading.model.as_deref().map(Rc::from)).flatten();
+    let model_rc: Option<Rc<str>> = reading.model.as_deref().map(Rc::from);
     let mut usage: HashMap<String, UsageRecord> = HashMap::new();
     let draft = |message: &Value| {
         track_groups.then(|| local::GroupDraft {
@@ -953,7 +1010,7 @@ fn read_legacy(path: &Path, mut groups: Option<&mut local::Groups>) -> Reading {
             model: model_rc.clone(),
         })
     };
-    collect_messages(&value["messages"], "snapshot", &mut usage, &draft);
+    collect_messages(&value["messages"], "snapshot", &mut usage, model_rc.as_ref(), &draft);
     let journal = path.with_extension("journal.jsonl");
     if let Ok(lines) = std::fs::read_to_string(&journal) {
         for (index, line) in lines.lines().enumerate() {
@@ -964,12 +1021,13 @@ fn read_legacy(path: &Path, mut groups: Option<&mut local::Groups>) -> Reading {
                 &entry["append_messages"],
                 &format!("journal{index}"),
                 &mut usage,
+                model_rc.as_ref(),
                 &draft,
             );
         }
     }
     for record in usage.into_values() {
-        reading.sums.record(&record.usage);
+        reading.record(&record);
         if let (Some(draft), Some(groups)) = (record.draft, groups.as_deref_mut()) {
             groups.record_draft(draft, &record.usage);
         }
@@ -981,6 +1039,7 @@ fn collect_messages(
     messages: &Value,
     source: &str,
     usage: &mut HashMap<String, UsageRecord>,
+    model: Option<&Rc<str>>,
     draft: &impl Fn(&Value) -> Option<local::GroupDraft>,
 ) {
     let Some(messages) = messages.as_array() else {
@@ -997,6 +1056,7 @@ fn collect_messages(
                     key,
                     UsageRecord {
                         usage: value,
+                        model: model.cloned(),
                         draft: draft(message),
                     },
                 );
@@ -1007,3 +1067,7 @@ fn collect_messages(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "usage_report_tests.rs"]
+mod tests;

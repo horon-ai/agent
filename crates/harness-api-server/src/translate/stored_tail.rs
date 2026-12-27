@@ -1,7 +1,7 @@
 //! `peek_session`: the last messages of a session, read from its original.
 
 use super::{ApiEvent, BridgeState, HistoryMessage, Outbound, ServerFrame};
-use crate::message_content::{answer_without_reasoning, flatten_content};
+use crate::message_content::{answer_without_reasoning, flatten_content, is_conversation};
 use serde_json::Value;
 
 /// How many messages a peek returns when the client names no limit.
@@ -63,7 +63,7 @@ fn legacy_tail(session_id: &str, limit: usize) -> Vec<HistoryMessage> {
                 return None;
             }
             let content = flatten_content(&message["content"]);
-            (!content.trim().is_empty()).then(|| HistoryMessage {
+            is_conversation(&content).then(|| HistoryMessage {
                 response_stats: None,
                 role: role.to_string(),
                 content,

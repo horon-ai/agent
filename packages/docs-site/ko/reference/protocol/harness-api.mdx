@@ -892,6 +892,9 @@ id를 지정하므로, 이미 끝난 턴과 경쟁에서 진 취소가 다음 �
 것부터 담은 목록, `before_event_id`로 되돌려 넘길 `next_cursor`를 가진
 `SessionHistoryPage`다. 사용자가 스크롤하는 동안 `head_event_id`를 고정한다. 헤드를
 고정한 커서는 선택이 바뀐 뒤에도 같은 기록을 가리킨다.
+페이지는 저장된 행을 그대로 담으므로, 데몬이 `user` 역할로 넣은 문맥도 들어 있다. 그런
+행은 `<system-reminder>`로 시작하며 UI는 표시하지 않는다. `get_history`와
+`peek_session`은 이미 빼고 돌려준다.
 
 ### 복제
 
@@ -1093,7 +1096,7 @@ Rust SDK는 두 옵션을 `Hello`로 옮기고(`crates/agent-sdk/src/client.rs`)
 | `session_id` | string, 없을 수 있음 | 보고를 좁힌 세션. 전체 보고에는 없다 |
 | `sessions` | `UsageSession[]` | 범위 안의 세션마다 한 행, 세션 id 순 |
 | `totals` | `UsageTotals` | `sessions` 전체의 합 |
-| `models` | `UsageModel[]` | 모델별 집계, 모델 id 순 |
+| `models` | `UsageModel[]` | 모델별 집계, 모델 id 순. 요청은 실제로 처리한 모델에 집계되므로, 중간에 모델을 바꾼 세션은 쓴 모델마다 나타난다 |
 | `context_window` | number, 없을 수 있음 | 첨부된 세션의 활성 경로 컨텍스트 창(토큰). 없으면 "모른다"이고 다른 모델의 기본 창이 아니다 |
 | `limits` | `UsageLimitInfo[]` | 한도 목록. 이 빌드는 한도를 알리는 계정 출처가 없으므로 항상 빈 배열 |
 | `pricing` | string | 항상 `"unknown"`. 이 저장소에는 가격표가 없다 |
@@ -1113,7 +1116,7 @@ Rust SDK는 두 옵션을 `Hello`로 옮기고(`crates/agent-sdk/src/client.rs`)
 
 `UsageTotals`는 `input`, `output`, `cache_read_input`, `cache_creation_input`(각각 없을 수 있음), `requests`, `sessions`(합이 덮는 세션 수, 사용량이 없는 세션 포함)를 가진다.
 
-`UsageModel`은 `model`(메타데이터가 모델을 밝히지 않은 세션은 `unknown`), 위 네 토큰 합, `requests`, `sessions`를 가진다.
+`UsageModel`은 `model`(메타데이터가 모델을 밝히지 않은 세션은 `unknown`), 위 네 토큰 합, `requests`, `sessions`(그 모델을 쓴 세션 수)를 가진다.
 
 `UsageLimitInfo`는 `name`, `used`, `limit`, `unit`(예: `usd`), `resets_at`(RFC 3339)을 가진다. `used`, `limit`, `resets_at`은 데몬이 알렸을 때만 있다.
 

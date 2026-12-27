@@ -420,7 +420,7 @@ pub(super) fn run_locate(
     max_results: Option<usize>,
     max_files: Option<usize>,
 ) -> Result<String> {
-    run_locate_filtered(root, query, max_results, max_files, &|_| true)
+    run_locate_filtered(root, query, max_results, max_files, &|_| true, &|_| {})
 }
 
 /// Rank locations under `root` for `query`, skipping paths rejected by `allow_path`.
@@ -430,6 +430,7 @@ pub(super) fn run_locate_filtered(
     max_results: Option<usize>,
     max_files: Option<usize>,
     allow_path: &dyn Fn(&Path) -> bool,
+    show_path: &dyn Fn(&mut String),
 ) -> Result<String> {
     let mut concepts = concepts(query);
     if concepts.is_empty() {
@@ -471,10 +472,12 @@ pub(super) fn run_locate_filtered(
     }
     out.push_str(&format!("\nscanned: {scanned} files\n"));
     for (rank, hit) in hits.iter().enumerate() {
+        let mut path = hit.path.to_string();
+        show_path(&mut path);
         out.push_str(&format!(
             "{}. {}:{}-{}  score {:.2}  matched: {}\n",
             rank + 1,
-            hit.path,
+            path,
             hit.start,
             hit.end,
             hit.score,

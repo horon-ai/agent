@@ -48,6 +48,11 @@ pub(super) async fn handle_notify_session(request: Request, ctx: NotifySessionCo
             .any(|connection| connection.session_id == session_id)
     };
 
+    // Without a client nothing here would run a queued message: it would wait
+    // for whoever opens the session next. The refusal sends the caller back to
+    // resume the session itself, at once when it is not live and otherwise
+    // when it has left its reconnect grace.
+    let may_queue = target_has_client && !only_if_idle;
     let ran_immediately = if target_has_client || only_if_idle {
         super::live_turn::run_live_system_turn_if_idle(
             &session_id,
@@ -66,7 +71,7 @@ pub(super) async fn handle_notify_session(request: Request, ctx: NotifySessionCo
         false
     };
 
-    let refused = only_if_idle && !ran_immediately;
+    let refused = !may_queue && !ran_immediately;
     let notified = if ran_immediately || refused {
         false
     } else {

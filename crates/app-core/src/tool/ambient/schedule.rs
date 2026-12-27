@@ -194,14 +194,14 @@ impl ScheduleTool {
         nudge_schedule_runner();
 
         let when = if let Some(ts) = wake_at {
-            timezone::format_scheduled_time(ts, Some(&ctx.session_id))
+            format!("at {}", timezone::format_scheduled_time(ts, Some(&ctx.session_id)))
         } else if let Some(mins) = wake_in_minutes {
             format!("in {}", crate::ambient::format_minutes_human(mins))
         } else {
             "unspecified".to_string()
         };
 
-        let mut summary = format!("Scheduled task '{}' for {} (id: {})", task, when, id);
+        let mut summary = format!("Scheduled task '{}' to run {} (id: {})", task, when, id);
         if let Some(ref wd) = working_dir {
             summary.push_str(&format!("\nWorking directory: {}", wd));
         }
@@ -247,7 +247,7 @@ impl ScheduleTool {
         nudge_schedule_runner();
 
         Ok(ToolOutput::new(format!(
-            "Cancelled scheduled task '{}' for {} (id: {})",
+            "Cancelled scheduled task '{}' set to run at {} (id: {})",
             item.task_description.as_deref().unwrap_or(&item.context),
             timezone::format_scheduled_time(item.scheduled_for, None),
             item.id

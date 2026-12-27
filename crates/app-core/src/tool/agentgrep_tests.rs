@@ -63,3 +63,39 @@ async fn grep_context_merges_overlaps_and_preserves_paths_only() {
         .unwrap();
     assert_eq!(paths.output, "sample.txt");
 }
+
+/// A path in a result has to work in the next call, which starts from the
+/// workspace whatever folder was searched.
+#[tokio::test]
+async fn a_search_below_the_workspace_names_files_from_the_workspace() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("a/src")).unwrap();
+    fs::write(temp.path().join("a/src/lib.rs"), "fn needle_here() {}\n").unwrap();
+    let query = "needle_here";
+    let searches = [
+        json!({"query": query, "path": "a"}),
+        json!({"query": query, "path": "a", "before": 1}),
+        json!({"query": query, "path": "a/src/lib.rs", "paths_only": true}),
+        json!({"mode": "find", "query": "lib", "path": "a/src"}),
+        json!({"mode": "outline", "path": "a", "file": "src/lib.rs"}),
+        json!({"mode": "outline", "path": "a", "file": "a/src/lib.rs"}),
+        json!({"mode": "outline", "path": "a/src/lib.rs"}),
+        json!({"mode": "trace", "terms": ["subject:needle_here", "relation:defined"], "path": "a"}),
+        json!({"mode": "locate", "query": "needle here", "path": "a"}),
+    ];
+    for search in searches {
+        let output = AgentGrepTool::new()
+            .execute(search.clone(), test_ctx(temp.path()))
+            .await
+            .unwrap_or_else(|error| panic!("{search}: {error}"))
+            .output;
+        assert!(output.contains("a/src/lib.rs"), "{search}: {output}");
+        assert!(!output.contains("a/a/"), "{search}: {output}");
+    }
+
+    let ast = super::super::ast_tools::AstGrepTool::new()
+        .execute(json!({"pattern": "fn $F() {}", "path": "a"}), test_ctx(temp.path()))
+        .await
+        .unwrap();
+    assert!(ast.output.starts_with("a/src/lib.rs:1-1"), "{}", ast.output);
+}

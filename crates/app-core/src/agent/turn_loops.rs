@@ -1999,7 +1999,7 @@ impl Agent {
                                     }));
 
                                     crate::tool::run_approval::record_receipt(&self.session.id, &e);
-                                    let error_msg = format!("Error: {}", e);
+                                    let error_msg = format!("Error: {}", crate::util::format_error_chain(&e));
                                     self.note_a2ui_round_failure();
                                     if trace {
                                         eprintln!(
