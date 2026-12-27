@@ -57,7 +57,7 @@ fn file_url_refuses_fifo_without_blocking() {
     if !std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && fifo.exists())
     {
         return;
     }

@@ -559,7 +559,7 @@ mod fifo_tests {
         if std::process::Command::new("mkfifo")
             .arg(&fifo)
             .status()
-            .is_ok_and(|status| status.success())
+            .is_ok_and(|status| status.success() && fifo.exists())
         {
             let layout = VolumeLayout::for_home(dir.path().join("vol"));
             let err = import(&layout, &fifo).expect_err("FIFO archive must be refused");

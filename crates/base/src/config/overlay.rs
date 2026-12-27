@@ -219,7 +219,11 @@ mod fifo_tests {
     fn config_overlay_git_bank_and_token_file_refuse_fifos_without_blocking() {
         let dir = tempfile::tempdir().expect("temp dir");
         let fifo = dir.path().join("pipe.toml");
-        if !Command::new("mkfifo").arg(&fifo).status().is_ok_and(|s| s.success()) {
+        if !Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success() && fifo.exists())
+        {
             return;
         }
 
@@ -243,7 +247,7 @@ mod fifo_tests {
             Command::new("mkfifo")
                 .arg(&git_config)
                 .status()
-                .is_ok_and(|s| s.success())
+                .is_ok_and(|s| s.success() && git_config.exists())
         );
         assert_eq!(crate::memory_backends::bank::git_remote_project_key(&repo), None);
     }

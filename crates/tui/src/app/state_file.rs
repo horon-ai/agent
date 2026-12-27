@@ -130,7 +130,7 @@ mod tests {
         if !std::process::Command::new("mkfifo")
             .arg(&fifo)
             .status()
-            .is_ok_and(|status| status.success())
+            .is_ok_and(|status| status.success() && fifo.exists())
         {
             return;
         }
@@ -147,7 +147,7 @@ mod tests {
         if std::process::Command::new("mkfifo")
             .arg(&cmd_fifo)
             .status()
-            .is_ok_and(|status| status.success())
+            .is_ok_and(|status| status.success() && cmd_fifo.exists())
         {
             let mut registry = crate::commands::Registry::new(cmd_dir);
             registry.load();

@@ -232,7 +232,7 @@ async fn skill_and_rule_uris_enforce_restricted_paths_and_refuse_fifos() {
     if std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && fifo.exists())
     {
         let fifo_err = ReadTool::new()
             .execute(plain("skill://probe-skill/hang.fifo"), ctx)
@@ -366,7 +366,7 @@ async fn read_artifact_uri_refuses_fifo_without_blocking() {
     if !std::process::Command::new("mkfifo")
         .arg(&path)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && path.exists())
     {
         return;
     }

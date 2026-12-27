@@ -102,7 +102,7 @@ async fn non_regular_files_fail_immediately_without_blocking() {
     let root = tempfile::tempdir().expect("temp dir");
     let fifo = root.path().join("pipe.rs");
     let created = Command::new("mkfifo").arg(&fifo).status();
-    if !created.is_ok_and(|status| status.success()) {
+    if !created.is_ok_and(|status| status.success() && fifo.exists()) {
         return;
     }
 
