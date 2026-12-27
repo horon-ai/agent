@@ -2,22 +2,6 @@ use super::*;
 
 pub(super) const MAX_GREP_CONTEXT_LINES: usize = 20;
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct GrepContext {
-    pub before: usize,
-    pub after: usize,
-}
-
-impl GrepContext {
-    pub fn bounded(&self) -> (usize, usize) {
-        (
-            self.before.min(MAX_GREP_CONTEXT_LINES),
-            self.after.min(MAX_GREP_CONTEXT_LINES),
-        )
-    }
-}
-
 struct ResolvedSearchScope {
     root: Option<String>,
     /// The file to search when the request names one instead of a folder.
@@ -270,6 +254,9 @@ pub(super) fn build_grep_args(params: &AgentGrepInput, ctx: &ToolContext) -> Res
         .query
         .clone()
         .ok_or_else(|| anyhow::anyhow!("agentgrep grep requires 'query'"))?;
+    if query.is_empty() {
+        anyhow::bail!("agentgrep grep requires a non-empty 'query'");
+    }
     let scope = resolved_search_scope(
         ctx,
         params.path.as_deref(),

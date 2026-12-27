@@ -48,7 +48,12 @@ impl AstGrepTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AstGrepInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     pattern: String,
     /// One path or several; `paths` is accepted too, so a call that used the
     /// edit tool's field name still searches what it named instead of
@@ -258,9 +263,12 @@ impl AstEditTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AstEditInput {
     #[serde(default)]
     intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     ops: Vec<AstEditOp>,
     #[serde(
         default,
@@ -275,6 +283,7 @@ struct AstEditInput {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AstEditOp {
     pattern: String,
     rewrite: String,

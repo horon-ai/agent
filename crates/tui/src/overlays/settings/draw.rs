@@ -104,27 +104,57 @@ pub fn draw(
     ])
     .areas(inner);
 
-    let mut tabs: Vec<Span<'_>> = Vec::with_capacity(overlay.tabs.len() * 4 + if searching { 2 } else { 0 });
-    for (index, tab) in overlay.tabs.iter().enumerate() {
-        let style = if index == overlay.tab {
-            theme.selected().fg(theme.core.accent).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme.core.muted)
-        };
-        tabs.push(Span::styled(" ", style));
-        tabs.push(Span::styled(i18n::settings_tab(lang, tab), style));
-        tabs.push(Span::styled(" ", style));
-        tabs.push(Span::raw(" "));
-    }
-    // A filter outlives the search line, and it decides which rows are on
-    // screen, so the header keeps it in view: otherwise a short list with the
-    // matching tab highlighted would read as the whole tab.
-    if searching {
+    let tab_labels: Vec<&str> = overlay.tabs.iter().map(|tab| i18n::settings_tab(lang, tab)).collect();
+    let tab_widths: Vec<usize> = tab_labels
+        .iter()
+        .map(|label| UnicodeWidthStr::width(*label) + 3)
+        .collect();
+    let all_tabs_width: usize = tab_widths.iter().sum();
+    let view_width = usize::from(tabs_area.width);
+    let query_width = if searching {
+        1 + UnicodeWidthStr::width(overlay.query.as_str())
+    } else {
+        0
+    };
+    let mut tabs: Vec<Span<'static>> = Vec::with_capacity(overlay.tabs.len() * 4 + if searching { 2 } else { 0 });
+    if searching && all_tabs_width + query_width > view_width {
         let style = Style::default().fg(theme.core.text).add_modifier(Modifier::BOLD);
-        tabs.push(Span::styled("/", style));
-        tabs.push(Span::styled(overlay.query.as_str(), style));
+        tabs.push(Span::styled(" /", style));
+        tabs.push(Span::styled(overlay.query.clone(), style));
+    } else {
+        let mut first_tab = 0usize;
+        if !searching {
+            let active = overlay.tab.min(tab_widths.len().saturating_sub(1));
+            let mut span_width: usize = tab_widths[..=active].iter().sum();
+            while first_tab < active && span_width > view_width {
+                span_width = span_width.saturating_sub(tab_widths[first_tab]);
+                first_tab += 1;
+            }
+        }
+        for (index, label) in tab_labels.iter().enumerate().skip(first_tab) {
+            let style = if index == overlay.tab {
+                theme.selected().fg(theme.core.accent).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.core.muted)
+            };
+            tabs.push(Span::styled(" ", style));
+            tabs.push(Span::styled(*label, style));
+            tabs.push(Span::styled(" ", style));
+            tabs.push(Span::raw(" "));
+        }
+        // A filter outlives the search line, and it decides which rows are on
+        // screen, so the header keeps it in view: otherwise a short list with the
+        // matching tab highlighted would read as the whole tab.
+        if searching {
+            let style = Style::default().fg(theme.core.text).add_modifier(Modifier::BOLD);
+            tabs.push(Span::styled("/", style));
+            tabs.push(Span::styled(overlay.query.clone(), style));
+        }
     }
-    frame.render_widget(Line::from(tabs), tabs_area);
+    frame.render_widget(
+        Line::from(look::truncate_spans(tabs, view_width, symbols.ellipsis)),
+        tabs_area,
+    );
 
     let visible = body_area.height as usize;
     let mut lines: Vec<Line<'_>> = Vec::with_capacity(overlay.tab_rows.len().saturating_add(8));

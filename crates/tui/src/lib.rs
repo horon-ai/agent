@@ -273,11 +273,13 @@ fn run_interactive(
         // rebound `app.toggle_thinking` has to be the key it tells the user to
         // press.
         let shows = match app.bindings.first_key(keys::ids::APP_TOGGLE_THINKING) {
-            Some(key) => format!("{key} shows it for this session"),
-            None => "no key is bound to show it; /help lists the keys in force".to_string(),
+            Some(key) => {
+                i18n::detail(app.language, i18n::DetailKey::HideThinkingKeyShows).replace("{key}", &key.to_string())
+            }
+            None => i18n::detail(app.language, i18n::DetailKey::HideThinkingUnbound).to_string(),
         };
         app.transcript
-            .push_notice(format!("reasoning hidden by --hide-thinking; {shows}"));
+            .push_notice(i18n::detail(app.language, i18n::DetailKey::HideThinkingNotice).replace("{shows}", &shows));
     }
     if let Some(profile) = std::env::var_os("HORON_PROFILE").filter(|name| !name.is_empty()) {
         app.transcript

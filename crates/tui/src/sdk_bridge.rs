@@ -15,7 +15,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use horon_agent_sdk::api::{ApiEvent, ApiRequest, HandoffCompaction, PermissionDecision};
+use horon_agent_sdk::api::{ApiEvent, ApiRequest, PermissionDecision};
 use horon_agent_sdk::{
     ConnectOptions, Error, ErrorKind, EventStream, HistoryMessage, HoronAgentClient, RuntimeCommand, SessionInfo,
 };
@@ -925,37 +925,23 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         } => package_commands::run(client, session_id, &package_id, &command, &arguments, &display).map(Some),
         Command::Stats => runtime::stats(client, session_id).map(Some),
         Command::Resources => runtime::resources(client, session_id).map(Some),
-        other => apply(client, session_id, other).map(|message| message.map(Incoming::Info)),
+        other => apply(client, session_id, other),
     }
 }
 
 /// Perform one command whose result is a line of information.
-fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Result<Option<String>, Error> {
+fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Result<Option<Incoming>, Error> {
     match command {
         Command::Text(text, images) => client.send_message(session_id, &text, images, None).map(|_| None),
         Command::Model(name) => client
             .set_model(session_id, &name)
-            .map(|()| Some(format!("model set to {name}"))),
-        Command::Context(crate::commands::ContextCommand::Clear) => client
-            .clear(session_id)
-            .map(|()| Some("model context cleared; previous conversation remains in saved history".to_owned())),
-        Command::Context(crate::commands::ContextCommand::Compact) => {
-            client.compact_handoff(session_id).map(|outcome| {
-                let message = match outcome {
-                    HandoffCompaction::Committed { covered } => {
-                        format!("model context compacted: summarized {covered} messages")
-                    }
-                    HandoffCompaction::NothingToCover => {
-                        "model context unchanged: there is nothing to compact".to_owned()
-                    }
-                    HandoffCompaction::ProviderError { detail } => {
-                        format!("model context unchanged: compaction failed: {detail}")
-                    }
-                    HandoffCompaction::Cancelled => "model context unchanged: compaction was cancelled".to_owned(),
-                };
-                Some(message)
-            })
+            .map(|()| Some(Incoming::ModelSet(name))),
+        Command::Context(crate::commands::ContextCommand::Clear) => {
+            client.clear(session_id).map(|()| Some(Incoming::ContextCleared))
         }
+        Command::Context(crate::commands::ContextCommand::Compact) => client
+            .compact_handoff(session_id)
+            .map(|outcome| Some(Incoming::Compacted(outcome))),
         Command::InitialTitle {
             session_id: owner,
             title,
@@ -972,11 +958,10 @@ fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         Command::Archive { session_id, archived } => {
             if archived {
                 client.archive_session(&session_id)?;
-                Ok(Some("session archived; open /archived to restore it".to_owned()))
             } else {
                 client.restore_session(&session_id)?;
-                Ok(Some("session restored".to_owned()))
             }
+            Ok(Some(Incoming::SessionArchived(archived)))
         }
         // Answered before they reach this point: they carry a structure rather
         // than a line. The attach retargets the connection the worker holds and

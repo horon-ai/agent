@@ -43,7 +43,12 @@ impl SkillTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SkillInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     /// Action to perform: load (default), list, reload, reload_all, read,
     /// create, update, delete.
     /// `list` shows both loaded skills and the horon-agent-endorsed catalog.

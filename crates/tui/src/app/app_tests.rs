@@ -666,3 +666,138 @@ fn timezone_effort_model_pin_and_artifact_localize_in_korean() {
         crate::transcript::Item::Warning(text) if text.contains("아티팩트: `https://example.com`은(는) 아티팩트 주소가 아닙니다")
     )));
 }
+
+#[test]
+fn side_flag_boundary_settings_narrow_tabs_and_command_notices_localize_in_korean() {
+    use ratatui::buffer::CellWidth;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new("test".to_string(), rx);
+    app.language = horon_agent_tool_types::Language::Ko;
+    app.session_id = Some("s-ko-pr1232".to_string());
+
+    // `--at-all` must NOT be misparsed as `--at` with boundary `-all`.
+    let action = app.submit("/side --at-all 캐시가 뭐였지?");
+    assert!(
+        matches!(
+            action,
+            Some(Action::SideQuestion { ref question, boundary: None, .. })
+                if question == "--at-all 캐시가 뭐였지?"
+        ),
+        "expected literal question without boundary, got {action:?}"
+    );
+    app.side = None;
+
+    app.submit("/side --at");
+    assert!(app.transcript.items().iter().any(|item| matches!(
+        item,
+        crate::transcript::Item::Warning(text) if text.contains("곁가지 질문: --at 뒤에는 저장된 메시지 ID와 질문이 필요합니다")
+    )));
+
+    // `/settings` on a narrow 36x14 pane must keep both the active tab and `/search` query visible.
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(36, 14)).expect("terminal");
+    let render_rows = |terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>, app: &mut App| -> Vec<String> {
+        crate::draw(terminal, app).expect("draw");
+        let buffer = terminal.backend().buffer();
+        (0..14)
+            .map(|y| {
+                let mut row = String::new();
+                let mut x = 0u16;
+                while x < 36 {
+                    let sym = buffer[(x, y)].symbol();
+                    row.push_str(sym);
+                    x += sym.cell_width().max(1);
+                }
+                row
+            })
+            .collect()
+    };
+
+    app.submit("/settings");
+    let tab_key = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Tab, crossterm::event::KeyModifiers::NONE);
+    for _ in 0..4 {
+        let _ = app.on_key(tab_key);
+    }
+    let rows_tab5 = render_rows(&mut terminal, &mut app);
+    assert!(
+        rows_tab5[2].contains("메모리"),
+        "narrow /settings tab bar must scroll active tab 메모리 into view:\n{}",
+        rows_tab5.join("\n")
+    );
+
+    for ch in ['/', 'v', 'i', 'm'] {
+        let _ = app.on_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char(ch),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+    }
+    let rows_search = render_rows(&mut terminal, &mut app);
+    assert!(
+        rows_search[2].contains("/vim"),
+        "narrow /settings tab bar must show /vim search query:\n{}",
+        rows_search.join("\n")
+    );
+    let esc = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+    let _ = app.on_key(esc);
+    let _ = app.on_key(esc);
+
+    // Localized `/timezone`, `/session`, `/rename`, and bridge confirmations.
+    app.submit("/timezone Asia/Seoul");
+    app.submit("/session pin");
+    app.submit("/rename");
+    for msg in [
+        crate::sdk_bridge::Incoming::ModelSet("mock-strong".to_string()),
+        crate::sdk_bridge::Incoming::ContextCleared,
+        crate::sdk_bridge::Incoming::Compacted(horon_agent_sdk::HandoffCompaction::NothingToCover),
+        crate::sdk_bridge::Incoming::Compacted(horon_agent_sdk::HandoffCompaction::Committed { covered: 10 }),
+        crate::sdk_bridge::Incoming::SessionArchived(true),
+        crate::sdk_bridge::Incoming::SessionArchived(false),
+    ] {
+        tx.send(msg).expect("send bridge event");
+    }
+    crate::loop_io::drain_events(&mut app);
+
+    let notices: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.contains("시간대를 Asia/Seoul") && n.contains("직접 지정")),
+        "{notices:?}"
+    );
+    assert!(
+        notices.contains(&"모델을 mock-strong(으)로 설정했습니다"),
+        "{notices:?}"
+    );
+    assert!(
+        notices.contains(&"모델 컨텍스트를 비웠습니다. 이전 대화는 저장된 기록에 그대로 남습니다"),
+        "{notices:?}"
+    );
+    assert!(
+        notices.contains(&"모델 컨텍스트가 변경되지 않았습니다: 압축할 메시지가 없습니다"),
+        "{notices:?}"
+    );
+    assert!(
+        notices.contains(&"모델 컨텍스트를 압축했습니다: 메시지 10건을 요약했습니다"),
+        "{notices:?}"
+    );
+    assert!(
+        notices.contains(&"세션을 보관했습니다. 복원하려면 /archived를 여세요"),
+        "{notices:?}"
+    );
+    assert!(notices.contains(&"세션을 복원했습니다"), "{notices:?}");
+    assert!(app.transcript.items().iter().any(|item| matches!(
+        item,
+        crate::transcript::Item::Warning(text) if text.contains("/session pin: 이 빌드에는 고정할 OAuth 계정이 없습니다")
+    )));
+    assert!(app.transcript.items().iter().any(|item| matches!(
+        item,
+        crate::transcript::Item::Warning(text) if text.contains("제어 문자가 없는 제목을 입력하세요: /rename <제목>")
+    )));
+}

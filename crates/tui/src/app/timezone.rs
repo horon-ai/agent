@@ -5,9 +5,19 @@ use horon_agent_sdk::RuntimeCommand;
 use horon_agent_tool_types::{TimezoneSetting, active_timezone_setting, set_active_timezone_setting};
 
 use super::{Action, App};
+use crate::i18n::{self, DetailKey};
 use crate::overlays::picker::{Kind, Picker};
 use crate::overlays::settings::SettingChange;
 use crate::settings::SettingValue;
+
+fn timezone_source_label(lang: i18n::Language, setting: TimezoneSetting) -> &'static str {
+    let key = if setting.is_auto() {
+        DetailKey::TimezoneSourceDetected
+    } else {
+        DetailKey::TimezoneSourceUser
+    };
+    i18n::detail(lang, key)
+}
 
 impl App {
     /// `/timezone` / `/tz`: bare opens the searchable IANA timezone picker;
@@ -15,6 +25,7 @@ impl App {
     /// `auto`; `session <tz|auto|clear>` updates only the daemon session; any
     /// valid `auto` or IANA name saves globally and syncs the daemon right away.
     pub(crate) fn run_timezone(&mut self, arguments: &str) -> Option<Action> {
+        let lang = self.language;
         let trimmed = arguments.trim();
         if trimmed.is_empty() {
             return self.open_timezones();
@@ -25,8 +36,12 @@ impl App {
             ["status"] | ["show"] => {
                 let current = active_timezone_setting();
                 let value = crate::timezone::format_setting_value(current.as_str());
-                let source = current.source().label();
-                self.transcript.push_notice(format!("timezone: {value} ({source})"));
+                let source = timezone_source_label(lang, current);
+                self.transcript.push_notice(
+                    i18n::detail(lang, DetailKey::TimezoneStatusLine)
+                        .replace("{value}", &value)
+                        .replace("{source}", source),
+                );
                 if !self.disconnected {
                     return Some(Action::Runtime {
                         command: RuntimeCommand::Timezone,
@@ -45,7 +60,7 @@ impl App {
                     return None;
                 }
                 if self.disconnected {
-                    self.warn("the harness connection is gone; session timezone cannot be changed");
+                    self.warn(i18n::detail(lang, DetailKey::TimezoneSessionDisconnected));
                     return None;
                 }
                 Some(Action::Runtime {
@@ -55,7 +70,7 @@ impl App {
             }
             [single] => self.apply_timezone_choice(single),
             _ => {
-                self.warn("Usage: /timezone [status|auto|<IANA-timezone>|session <auto|clear|IANA-timezone>|reset]");
+                self.warn(i18n::detail(lang, DetailKey::TimezoneUsage));
                 None
             }
         }
@@ -64,17 +79,18 @@ impl App {
     /// Open the searchable timezone picker with `auto` (device-detected) first
     /// followed by common zones and the full IANA catalog.
     fn open_timezones(&mut self) -> Option<Action> {
-        let (rows, start) = crate::timezone::picker_rows_in(self.language);
-        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleTimezone);
-        self.picker = Some(
-            Picker::at(Kind::Timezones, title, rows, "no timezones available", start).with_language(self.language),
-        );
+        let lang = self.language;
+        let (rows, start) = crate::timezone::picker_rows_in(lang);
+        let title = i18n::ui(lang, i18n::UiKey::PickerTitleTimezone);
+        let empty = i18n::detail(lang, DetailKey::TimezonePickerEmpty);
+        self.picker = Some(Picker::at(Kind::Timezones, title, rows, empty, start).with_language(lang));
         None
     }
 
     /// Validate, apply locally, schedule persistence to `tui.toml`, and sync
     /// the daemon with `RuntimeCommand::Timezone`.
     pub(crate) fn apply_timezone_choice(&mut self, raw: &str) -> Option<Action> {
+        let lang = self.language;
         let parsed = match TimezoneSetting::parse_strict(raw) {
             Ok(parsed) => parsed,
             Err(err) => {
@@ -89,8 +105,12 @@ impl App {
             value: SettingValue::Str(canonical.clone()),
         });
         let display = crate::timezone::format_setting_value(&canonical);
-        self.transcript
-            .push_notice(format!("timezone set to {display} ({})", parsed.source().label()));
+        let source = timezone_source_label(lang, parsed);
+        self.transcript.push_notice(
+            i18n::detail(lang, DetailKey::TimezoneSetLine)
+                .replace("{value}", &display)
+                .replace("{source}", source),
+        );
         if self.disconnected {
             return None;
         }

@@ -9,6 +9,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{Action, App};
+use crate::i18n::{self, DetailKey};
 use crate::overlays::side::SideOverlay;
 
 /// Source of the id every side question carries.
@@ -23,17 +24,20 @@ static NEXT_SIDE_ID: AtomicU64 = AtomicU64::new(1);
 /// The default is the latest point: the whole stored conversation. A boundary
 /// is the parent's stored user message id, the same identity #506's branch
 /// picker publishes; a stale id is refused by the daemon and forks nothing.
-fn side_arguments(arguments: &str) -> Result<(Option<String>, &str), &'static str> {
+fn side_arguments(arguments: &str) -> Result<(Option<String>, &str), DetailKey> {
     let rest = arguments.trim();
-    let Some(rest) = rest.strip_prefix("--at") else {
+    let Some(after_flag) = rest.strip_prefix("--at") else {
         return Ok((None, rest));
     };
-    let rest = rest.trim_start();
+    if !after_flag.is_empty() && !after_flag.starts_with(char::is_whitespace) {
+        return Ok((None, rest));
+    }
+    let rest = after_flag.trim_start();
     let mut parts = rest.splitn(2, char::is_whitespace);
     let boundary = parts.next().unwrap_or("").trim();
     let question = parts.next().unwrap_or("").trim();
     if boundary.is_empty() || question.is_empty() {
-        return Err("side: --at needs a stored message id and a question");
+        return Err(DetailKey::SideAtNeedsArgs);
     }
     Ok((Some(boundary.to_string()), question))
 }
@@ -41,27 +45,28 @@ fn side_arguments(arguments: &str) -> Result<(Option<String>, &str), &'static st
 impl App {
     /// `/side <question>`: open the overlay and ask the bridge for an answer.
     pub(crate) fn run_side(&mut self, arguments: &str) -> Option<Action> {
+        let lang = self.language;
         let (boundary, question) = match side_arguments(arguments) {
             Ok(arguments) => arguments,
-            Err(message) => {
-                self.warn(message);
+            Err(key) => {
+                self.warn(i18n::detail(lang, key));
                 return None;
             }
         };
         if question.is_empty() {
-            self.warn("side: ask a question, for example /side what did we decide about the cache?");
+            self.warn(i18n::detail(lang, DetailKey::SideAskQuestion));
             return None;
         }
         if self.disconnected {
-            self.warn("side: the harness connection is gone");
+            self.warn(i18n::detail(lang, DetailKey::SideDisconnected));
             return None;
         }
         if self.side.is_some() {
-            self.warn("side: a side question is already open; esc returns to the conversation");
+            self.warn(i18n::detail(lang, DetailKey::SideAlreadyOpen));
             return None;
         }
         if self.session_id.is_none() {
-            self.warn("side: no session is attached");
+            self.warn(i18n::detail(lang, DetailKey::SideNoSession));
             return None;
         }
         let id = NEXT_SIDE_ID.fetch_add(1, Ordering::Relaxed);

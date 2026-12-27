@@ -43,7 +43,10 @@ impl BgTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BgInput {
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     /// Action to perform: list, status, output, tail, cancel, cleanup, watch, delivery, subscribe, wait
     #[serde(default)]
     action: Option<String>,

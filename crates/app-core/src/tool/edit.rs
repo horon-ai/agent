@@ -19,9 +19,12 @@ impl EditTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EditInput {
     #[serde(default)]
     intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     file_path: String,
     #[serde(default)]
     edits: Option<Vec<EditOperation>>,
@@ -34,6 +37,7 @@ struct EditInput {
 }
 
 #[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 struct EditOperation {
     old_string: String,
     new_string: String,

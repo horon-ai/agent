@@ -53,6 +53,53 @@ pub enum DetailKey {
     ArtifactRefusalLinked,
     ArtifactRefusalNotADirectory,
     ArtifactRefusalStore,
+    BridgeModelSet,
+    BridgeContextCleared,
+    BridgeCompacted,
+    BridgeCompactNothing,
+    BridgeCompactFailed,
+    BridgeCompactCancelled,
+    BridgeSessionArchived,
+    BridgeSessionRestored,
+    SideAtNeedsArgs,
+    SideAskQuestion,
+    SideDisconnected,
+    SideAlreadyOpen,
+    SideNoSession,
+    TimezoneStatusLine,
+    TimezoneSetLine,
+    TimezoneSourceDetected,
+    TimezoneSourceUser,
+    TimezoneSessionDisconnected,
+    TimezoneUsage,
+    TimezonePickerEmpty,
+    SessionInfoDisconnected,
+    SessionDeleteNone,
+    SessionPinUnsupported,
+    SessionUsage,
+    CommandTakesNoArgs,
+    SwarmListDisconnected,
+    SwarmCmdDisconnected,
+    RenameInvalidTitle,
+    SessionChangeTurnRunning,
+    SessionChangeHeldPending,
+    SessionChangeDisconnected,
+    RecordStarted,
+    RecordStatusLine,
+    RecordStopped,
+    ReplayNoRecordings,
+    ReplayEmptyFile,
+    ReplayHeader,
+    ReplayEnded,
+    ReplayStateLine,
+    ReplayWordPaused,
+    ReplayWordResumed,
+    ReplayWordStopped,
+    ReplaySeekedLine,
+    ReplaySpeedLine,
+    HideThinkingNotice,
+    HideThinkingKeyShows,
+    HideThinkingUnbound,
 }
 
 /// Look up `key` in `lang`; returns `None` when not translated so callers fall
@@ -367,6 +414,352 @@ pub fn lookup(lang: Language, key: DetailKey) -> Option<&'static str> {
         (L::Jp, K::ArtifactRefusalStore) => "アーティファクトストアを読み取れません: {error}",
         (L::Zh, K::ArtifactRefusalStore) => "无法读取产物存储: {error}",
         (L::Es, K::ArtifactRefusalStore) => "no se puede leer el almacén de artefactos: {error}",
+
+        // --- Bridge command confirmations (/model, /clear-context, /compact, /archive) ---
+        (L::En, K::BridgeModelSet) => "model set to {name}",
+        (L::Ko, K::BridgeModelSet) => "모델을 {name}(으)로 설정했습니다",
+        (L::Jp, K::BridgeModelSet) => "モデルを {name} に設定しました",
+        (L::Zh, K::BridgeModelSet) => "已将模型切换为 {name}",
+        (L::Es, K::BridgeModelSet) => "modelo cambiado a {name}",
+
+        (L::En, K::BridgeContextCleared) => "model context cleared; previous conversation remains in saved history",
+        (L::Ko, K::BridgeContextCleared) => "모델 컨텍스트를 비웠습니다. 이전 대화는 저장된 기록에 그대로 남습니다",
+        (L::Jp, K::BridgeContextCleared) => "モデルコンテキストを消去しました。以前の会話は履歴に残ります",
+        (L::Zh, K::BridgeContextCleared) => "已清空模型上下文；之前的对话仍保留在已保存历史中",
+        (L::Es, K::BridgeContextCleared) => {
+            "contexto del modelo vaciado; la conversación anterior sigue en el historial guardado"
+        }
+
+        (L::En, K::BridgeCompacted) => "model context compacted: summarized {covered} messages",
+        (L::Ko, K::BridgeCompacted) => "모델 컨텍스트를 압축했습니다: 메시지 {covered}건을 요약했습니다",
+        (L::Jp, K::BridgeCompacted) => "モデルコンテキストを圧縮しました: {covered} 件のメッセージを要約しました",
+        (L::Zh, K::BridgeCompacted) => "已压缩模型上下文：摘要了 {covered} 条消息",
+        (L::Es, K::BridgeCompacted) => "contexto del modelo compactado: se resumieron {covered} mensajes",
+
+        (L::En, K::BridgeCompactNothing) => "model context unchanged: there is nothing to compact",
+        (L::Ko, K::BridgeCompactNothing) => "모델 컨텍스트가 변경되지 않았습니다: 압축할 메시지가 없습니다",
+        (L::Jp, K::BridgeCompactNothing) => "モデルコンテキストは変更されていません: 圧縮対象がありません",
+        (L::Zh, K::BridgeCompactNothing) => "模型上下文未变化：没有可压缩的内容",
+        (L::Es, K::BridgeCompactNothing) => "contexto del modelo sin cambios: no hay nada que compactar",
+
+        (L::En, K::BridgeCompactFailed) => "model context unchanged: compaction failed: {detail}",
+        (L::Ko, K::BridgeCompactFailed) => "모델 컨텍스트가 변경되지 않았습니다: 압축 실패: {detail}",
+        (L::Jp, K::BridgeCompactFailed) => "モデルコンテキストは変更されていません: 圧縮に失敗しました: {detail}",
+        (L::Zh, K::BridgeCompactFailed) => "模型上下文未变化：压缩失败：{detail}",
+        (L::Es, K::BridgeCompactFailed) => "contexto del modelo sin cambios: falló la compactación: {detail}",
+
+        (L::En, K::BridgeCompactCancelled) => "model context unchanged: compaction was cancelled",
+        (L::Ko, K::BridgeCompactCancelled) => "모델 컨텍스트가 변경되지 않았습니다: 압축이 취소되었습니다",
+        (L::Jp, K::BridgeCompactCancelled) => "モデルコンテキストは変更されていません: 圧縮はキャンセルされました",
+        (L::Zh, K::BridgeCompactCancelled) => "模型上下文未变化：压缩已取消",
+        (L::Es, K::BridgeCompactCancelled) => "contexto del modelo sin cambios: la compactación se canceló",
+
+        (L::En, K::BridgeSessionArchived) => "session archived; open /archived to restore it",
+        (L::Ko, K::BridgeSessionArchived) => "세션을 보관했습니다. 복원하려면 /archived를 여세요",
+        (L::Jp, K::BridgeSessionArchived) => "セッションをアーカイブしました。復元するには /archived を開いてください",
+        (L::Zh, K::BridgeSessionArchived) => "已归档会话；打开 /archived 可恢复",
+        (L::Es, K::BridgeSessionArchived) => "sesión archivada; abre /archived para restaurarla",
+
+        (L::En, K::BridgeSessionRestored) => "session restored",
+        (L::Ko, K::BridgeSessionRestored) => "세션을 복원했습니다",
+        (L::Jp, K::BridgeSessionRestored) => "セッションを復元しました",
+        (L::Zh, K::BridgeSessionRestored) => "已恢复会话",
+        (L::Es, K::BridgeSessionRestored) => "sesión restaurada",
+
+        // --- /side ---
+        (L::En, K::SideAtNeedsArgs) => "side: --at needs a stored message id and a question",
+        (L::Ko, K::SideAtNeedsArgs) => "곁가지 질문: --at 뒤에는 저장된 메시지 ID와 질문이 필요합니다",
+        (L::Jp, K::SideAtNeedsArgs) => "サイド質問: --at には保存済みメッセージ ID と質問が必要です",
+        (L::Zh, K::SideAtNeedsArgs) => "旁路提问: --at 需要指定已保存的消息 ID 和问题",
+        (L::Es, K::SideAtNeedsArgs) => "consulta lateral: --at requiere un id de mensaje guardado y una pregunta",
+
+        (L::En, K::SideAskQuestion) => "side: ask a question, for example /side what did we decide about the cache?",
+        (L::Ko, K::SideAskQuestion) => "곁가지 질문: 질문을 입력하세요. 예: /side 캐시 정책은 어떻게 정했지?",
+        (L::Jp, K::SideAskQuestion) => "サイド質問: 質問を入力してください（例: /side キャッシュ方針はどう決めた？）",
+        (L::Zh, K::SideAskQuestion) => "旁路提问: 请输入问题，例如 /side 我们之前对缓存是怎么决定的？",
+        (L::Es, K::SideAskQuestion) => {
+            "consulta lateral: haz una pregunta, por ejemplo /side ¿qué decidimos sobre la caché?"
+        }
+
+        (L::En, K::SideDisconnected) => "side: the harness connection is gone",
+        (L::Ko, K::SideDisconnected) => "곁가지 질문: 데몬 연결이 끊겼습니다",
+        (L::Jp, K::SideDisconnected) => "サイド質問: ハーネスとの接続が切れています",
+        (L::Zh, K::SideDisconnected) => "旁路提问: 与后台服务的连接已断开",
+        (L::Es, K::SideDisconnected) => "consulta lateral: se perdió la conexión con el servicio",
+
+        (L::En, K::SideAlreadyOpen) => "side: a side question is already open; esc returns to the conversation",
+        (L::Ko, K::SideAlreadyOpen) => "곁가지 질문: 이미 열린 곁가지 질문이 있습니다. esc로 대화로 돌아가세요",
+        (L::Jp, K::SideAlreadyOpen) => "サイド質問: すでにサイド質問が開いています。esc で会話に戻れます",
+        (L::Zh, K::SideAlreadyOpen) => "旁路提问: 已有旁路提问处于打开状态；按 esc 返回对话",
+        (L::Es, K::SideAlreadyOpen) => "consulta lateral: ya hay una consulta abierta; esc vuelve a la conversación",
+
+        (L::En, K::SideNoSession) => "side: no session is attached",
+        (L::Ko, K::SideNoSession) => "곁가지 질문: 연결된 세션이 없습니다",
+        (L::Jp, K::SideNoSession) => "サイド質問: セッションに接続していません",
+        (L::Zh, K::SideNoSession) => "旁路提问: 未连接到会话",
+        (L::Es, K::SideNoSession) => "consulta lateral: no hay ninguna sesión conectada",
+
+        // --- /timezone ---
+        (L::En, K::TimezoneStatusLine) => "timezone: {value} ({source})",
+        (L::Ko, K::TimezoneStatusLine) => "시간대: {value} ({source})",
+        (L::Jp, K::TimezoneStatusLine) => "タイムゾーン: {value} ({source})",
+        (L::Zh, K::TimezoneStatusLine) => "时区: {value} ({source})",
+        (L::Es, K::TimezoneStatusLine) => "zona horaria: {value} ({source})",
+
+        (L::En, K::TimezoneSetLine) => "timezone set to {value} ({source})",
+        (L::Ko, K::TimezoneSetLine) => "시간대를 {value}({source})(으)로 설정했습니다",
+        (L::Jp, K::TimezoneSetLine) => "タイムゾーンを {value} ({source}) に設定しました",
+        (L::Zh, K::TimezoneSetLine) => "已将时区设为 {value} ({source})",
+        (L::Es, K::TimezoneSetLine) => "zona horaria cambiada a {value} ({source})",
+
+        (L::En, K::TimezoneSourceDetected) => "device detected",
+        (L::Ko, K::TimezoneSourceDetected) => "기기 감지",
+        (L::Jp, K::TimezoneSourceDetected) => "端末から検出",
+        (L::Zh, K::TimezoneSourceDetected) => "设备检测",
+        (L::Es, K::TimezoneSourceDetected) => "detectada del dispositivo",
+
+        (L::En, K::TimezoneSourceUser) => "user configured",
+        (L::Ko, K::TimezoneSourceUser) => "직접 지정",
+        (L::Jp, K::TimezoneSourceUser) => "ユーザー指定",
+        (L::Zh, K::TimezoneSourceUser) => "用户指定",
+        (L::Es, K::TimezoneSourceUser) => "configurada por el usuario",
+
+        (L::En, K::TimezoneSessionDisconnected) => "the harness connection is gone; session timezone cannot be changed",
+        (L::Ko, K::TimezoneSessionDisconnected) => "데몬 연결이 끊겨 세션 시간대를 변경할 수 없습니다",
+        (L::Jp, K::TimezoneSessionDisconnected) => {
+            "ハーネス接続が切れているためセッションのタイムゾーンを変更できません"
+        }
+        (L::Zh, K::TimezoneSessionDisconnected) => "后台连接已断开，无法更改会话时区",
+        (L::Es, K::TimezoneSessionDisconnected) => {
+            "se perdió la conexión; no se puede cambiar la zona horaria de la sesión"
+        }
+
+        (L::En, K::TimezoneUsage) => {
+            "Usage: /timezone [status|auto|<IANA-timezone>|session <auto|clear|IANA-timezone>|reset]"
+        }
+        (L::Ko, K::TimezoneUsage) => {
+            "사용법: /timezone [status|auto|<IANA-시간대>|session <auto|clear|IANA-시간대>|reset]"
+        }
+        (L::Jp, K::TimezoneUsage) => {
+            "使い方: /timezone [status|auto|<IANA-タイムゾーン>|session <auto|clear|IANA-タイムゾーン>|reset]"
+        }
+        (L::Zh, K::TimezoneUsage) => "用法: /timezone [status|auto|<IANA时区>|session <auto|clear|IANA时区>|reset]",
+        (L::Es, K::TimezoneUsage) => "Uso: /timezone [status|auto|<zona-IANA>|session <auto|clear|zona-IANA>|reset]",
+
+        (L::En, K::TimezonePickerEmpty) => "no timezones available",
+        (L::Ko, K::TimezonePickerEmpty) => "사용할 수 있는 시간대가 없습니다",
+        (L::Jp, K::TimezonePickerEmpty) => "利用可能なタイムゾーンがありません",
+        (L::Zh, K::TimezonePickerEmpty) => "没有可用的时区",
+        (L::Es, K::TimezonePickerEmpty) => "no hay zonas horarias disponibles",
+
+        // --- /session, /rename, /swarm, session changes ---
+        (L::En, K::SessionInfoDisconnected) => "the harness connection is gone; there is no session to describe",
+        (L::Ko, K::SessionInfoDisconnected) => "데몬 연결이 끊겨 세션 정보를 불러올 수 없습니다",
+        (L::Jp, K::SessionInfoDisconnected) => "ハーネス接続が切れているためセッション情報を取得できません",
+        (L::Zh, K::SessionInfoDisconnected) => "后台连接已断开，无法获取会话信息",
+        (L::Es, K::SessionInfoDisconnected) => "se perdió la conexión; no hay sesión que describir",
+
+        (L::En, K::SessionDeleteNone) => "no session is attached; there is nothing to delete",
+        (L::Ko, K::SessionDeleteNone) => "연결된 세션이 없어 삭제할 항목이 없습니다",
+        (L::Jp, K::SessionDeleteNone) => "セッションに接続していないため削除対象がありません",
+        (L::Zh, K::SessionDeleteNone) => "未连接会话，没有可删除的会话",
+        (L::Es, K::SessionDeleteNone) => "no hay ninguna sesión conectada para eliminar",
+
+        (L::En, K::SessionPinUnsupported) => {
+            "/session pin: this build stores no OAuth accounts to pin; a session uses its provider profile's key"
+        }
+        (L::Ko, K::SessionPinUnsupported) => {
+            "/session pin: 이 빌드에는 고정할 OAuth 계정이 없습니다. 세션은 제공자 프로필 키를 사용합니다"
+        }
+        (L::Jp, K::SessionPinUnsupported) => {
+            "/session pin: このビルドではピン留めする OAuth アカウントを保持しません。プロバイダ設定のキーを使います"
+        }
+        (L::Zh, K::SessionPinUnsupported) => {
+            "/session pin: 此版本不保存可绑定的 OAuth 账号；会话直接使用提供商配置中的密钥"
+        }
+        (L::Es, K::SessionPinUnsupported) => {
+            "/session pin: esta compilación no guarda cuentas OAuth para fijar; la sesión usa la clave del perfil"
+        }
+
+        (L::En, K::SessionUsage) => "usage: /session [info|delete]",
+        (L::Ko, K::SessionUsage) => "사용법: /session [info|delete]",
+        (L::Jp, K::SessionUsage) => "使い方: /session [info|delete]",
+        (L::Zh, K::SessionUsage) => "用法: /session [info|delete]",
+        (L::Es, K::SessionUsage) => "uso: /session [info|delete]",
+
+        (L::En, K::CommandTakesNoArgs) => "/{cmd} takes no arguments",
+        (L::Ko, K::CommandTakesNoArgs) => "/{cmd} 명령은 인자를 받지 않습니다",
+        (L::Jp, K::CommandTakesNoArgs) => "/{cmd} は引数を取りません",
+        (L::Zh, K::CommandTakesNoArgs) => "/{cmd} 不接受参数",
+        (L::Es, K::CommandTakesNoArgs) => "/{cmd} no admite argumentos",
+
+        (L::En, K::SwarmListDisconnected) => "the harness connection is gone; there are no swarm children to list",
+        (L::Ko, K::SwarmListDisconnected) => "데몬 연결이 끊겨 스웜 하위 세션 목록을 가져올 수 없습니다",
+        (L::Jp, K::SwarmListDisconnected) => "ハーネス接続が切れているためスウォームの子セッションを取得できません",
+        (L::Zh, K::SwarmListDisconnected) => "后台连接已断开，无法列出 swarm 子会话",
+        (L::Es, K::SwarmListDisconnected) => "se perdió la conexión; no hay sesiones hijas de swarm para listar",
+
+        (L::En, K::SwarmCmdDisconnected) => "the harness connection is gone; swarm commands cannot run",
+        (L::Ko, K::SwarmCmdDisconnected) => "데몬 연결이 끊겨 스웜 명령을 실행할 수 없습니다",
+        (L::Jp, K::SwarmCmdDisconnected) => "ハーネス接続が切れているためスウォームコマンドを実行できません",
+        (L::Zh, K::SwarmCmdDisconnected) => "后台连接已断开，无法运行 swarm 命令",
+        (L::Es, K::SwarmCmdDisconnected) => "se perdió la conexión; no se pueden ejecutar comandos swarm",
+
+        (L::En, K::RenameInvalidTitle) => "enter a title without control characters: /rename <title>",
+        (L::Ko, K::RenameInvalidTitle) => "제어 문자가 없는 제목을 입력하세요: /rename <제목>",
+        (L::Jp, K::RenameInvalidTitle) => "制御文字を含まないタイトルを入力してください: /rename <タイトル>",
+        (L::Zh, K::RenameInvalidTitle) => "请输入不含控制字符的标题: /rename <标题>",
+        (L::Es, K::RenameInvalidTitle) => "introduce un título sin caracteres de control: /rename <título>",
+
+        (L::En, K::SessionChangeTurnRunning) => "the turn is still running; /{name} works once it ends",
+        (L::Ko, K::SessionChangeTurnRunning) => "턴이 아직 실행 중입니다. 끝난 뒤 /{name}을(를) 사용할 수 있습니다",
+        (L::Jp, K::SessionChangeTurnRunning) => "ターン実行中です。終了後に /{name} を実行できます",
+        (L::Zh, K::SessionChangeTurnRunning) => "当前轮次仍在运行；结束后才能使用 /{name}",
+        (L::Es, K::SessionChangeTurnRunning) => "el turno sigue en curso; /{name} funcionará cuando termine",
+
+        (L::En, K::SessionChangeHeldPending) => {
+            "a held model or effort change is still being applied; /{name} works in a moment"
+        }
+        (L::Ko, K::SessionChangeHeldPending) => {
+            "대기 중인 모델 또는 추론 강도 변경을 적용하고 있습니다. 잠시 후 /{name}을(를) 다시 시도하세요"
+        }
+        (L::Jp, K::SessionChangeHeldPending) => {
+            "保留中のモデルまたは推論レベル変更を適用しています。少し待ってから /{name} を実行してください"
+        }
+        (L::Zh, K::SessionChangeHeldPending) => "正在应用挂起的模型或推理强度更改；请稍后再执行 /{name}",
+        (L::Es, K::SessionChangeHeldPending) => {
+            "se está aplicando un cambio pendiente de modelo o esfuerzo; /{name} funcionará enseguida"
+        }
+
+        (L::En, K::SessionChangeDisconnected) => "the harness connection is gone; there is no session to change to",
+        (L::Ko, K::SessionChangeDisconnected) => "데몬 연결이 끊겨 세션을 변경할 수 없습니다",
+        (L::Jp, K::SessionChangeDisconnected) => "ハーネス接続が切れているためセッションを切り替えられません",
+        (L::Zh, K::SessionChangeDisconnected) => "后台连接已断开，无法切换会话",
+        (L::Es, K::SessionChangeDisconnected) => "se perdió la conexión; no hay sesión a la que cambiar",
+
+        // --- /record & /replay ---
+        (L::En, K::RecordStarted) => {
+            "recording to {path}; approval answers, unsent drafts and tool bodies stay out; /record stop ends it"
+        }
+        (L::Ko, K::RecordStarted) => {
+            "{path}에 녹화를 시작했습니다. 승인 응답·미전송 초안·도구 본문은 제외되며 /record stop으로 종료합니다"
+        }
+        (L::Jp, K::RecordStarted) => {
+            "{path} へ記録を開始しました（承認回答・未送信下書き・ツール本文は除外）。/record stop で終了します"
+        }
+        (L::Zh, K::RecordStarted) => {
+            "正在录制到 {path}（不包含审批回复、未发送草稿和工具正文）；运行 /record stop 结束"
+        }
+        (L::Es, K::RecordStarted) => {
+            "grabando en {path}; se omiten respuestas de aprobación, borradores y cuerpos de herramientas; /record stop detiene"
+        }
+
+        (L::En, K::RecordStatusLine) => "recording to {path} ({events} events)",
+        (L::Ko, K::RecordStatusLine) => "{path}에 녹화 중 (이벤트 {events}건)",
+        (L::Jp, K::RecordStatusLine) => "{path} へ記録中 ({events} イベント)",
+        (L::Zh, K::RecordStatusLine) => "正在录制到 {path} ({events} 条事件)",
+        (L::Es, K::RecordStatusLine) => "grabando en {path} ({events} eventos)",
+
+        (L::En, K::RecordStopped) => "recording stopped at {path} ({events} events): {error}",
+        (L::Ko, K::RecordStopped) => "{path} 녹화가 중단되었습니다 (이벤트 {events}건): {error}",
+        (L::Jp, K::RecordStopped) => "{path} の記録が停止しました ({events} イベント): {error}",
+        (L::Zh, K::RecordStopped) => "录制在 {path} 停止 ({events} 条事件): {error}",
+        (L::Es, K::RecordStopped) => "la grabación se detuvo en {path} ({events} eventos): {error}",
+
+        (L::En, K::ReplayNoRecordings) => "no recordings under {dir}",
+        (L::Ko, K::ReplayNoRecordings) => "{dir}에 녹화 파일이 없습니다",
+        (L::Jp, K::ReplayNoRecordings) => "{dir} に記録ファイルがありません",
+        (L::Zh, K::ReplayNoRecordings) => "{dir} 下没有录制文件",
+        (L::Es, K::ReplayNoRecordings) => "no hay grabaciones en {dir}",
+
+        (L::En, K::ReplayEmptyFile) => "replay: {path} holds no events",
+        (L::Ko, K::ReplayEmptyFile) => "재생: {path}에 이벤트가 없습니다",
+        (L::Jp, K::ReplayEmptyFile) => "再生: {path} にイベントが含まれていません",
+        (L::Zh, K::ReplayEmptyFile) => "回放: {path} 中没有事件",
+        (L::Es, K::ReplayEmptyFile) => "reproducción: {path} no contiene eventos",
+
+        (L::En, K::ReplayHeader) => {
+            "replaying {name}: {events} events over {duration}; space pauses, left/right seek 5s, +/- speed, esc stops"
+        }
+        (L::Ko, K::ReplayHeader) => {
+            "{name} 재생 중: 이벤트 {events}건 ({duration}). space 일시정지, ←/→ 5초 이동, +/- 배속, esc 종료"
+        }
+        (L::Jp, K::ReplayHeader) => {
+            "{name} を再生中: {events} イベント ({duration})。space 一時停止、←/→ 5秒移動、+/- 速度、esc 終了"
+        }
+        (L::Zh, K::ReplayHeader) => {
+            "正在回放 {name}：{events} 条事件 ({duration})；space 暂停，←/→ 快进退 5 秒，+/- 调速，esc 停止"
+        }
+        (L::Es, K::ReplayHeader) => {
+            "reproduciendo {name}: {events} eventos en {duration}; space pausa, ←/→ 5s, +/- velocidad, esc detiene"
+        }
+
+        (L::En, K::ReplayEnded) => {
+            "replay ended at {pos} of {dur} ({played}/{total} events); /replay stop returns to the conversation"
+        }
+        (L::Ko, K::ReplayEnded) => {
+            "재생이 끝났습니다: {pos} / {dur} ({played}/{total}건). /replay stop으로 대화로 돌아갑니다"
+        }
+        (L::Jp, K::ReplayEnded) => "再生終了: {pos} / {dur} ({played}/{total} イベント)。/replay stop で会話に戻ります",
+        (L::Zh, K::ReplayEnded) => "回放结束：{pos} / {dur} ({played}/{total} 条事件)；运行 /replay stop 返回对话",
+        (L::Es, K::ReplayEnded) => {
+            "reproducción finalizada en {pos} de {dur} ({played}/{total} eventos); /replay stop vuelve a la conversación"
+        }
+
+        (L::En, K::ReplayStateLine) => "replay {state} at {pos} of {dur} ({played}/{total} events)",
+        (L::Ko, K::ReplayStateLine) => "재생 {state}: {pos} / {dur} ({played}/{total}건)",
+        (L::Jp, K::ReplayStateLine) => "再生{state}: {pos} / {dur} ({played}/{total} イベント)",
+        (L::Zh, K::ReplayStateLine) => "回放已{state}：{pos} / {dur} ({played}/{total} 条事件)",
+        (L::Es, K::ReplayStateLine) => "reproducción {state} en {pos} de {dur} ({played}/{total} eventos)",
+
+        (L::En, K::ReplayWordPaused) => "paused",
+        (L::Ko, K::ReplayWordPaused) => "일시정지",
+        (L::Jp, K::ReplayWordPaused) => "一時停止",
+        (L::Zh, K::ReplayWordPaused) => "暂停",
+        (L::Es, K::ReplayWordPaused) => "en pausa",
+
+        (L::En, K::ReplayWordResumed) => "resumed",
+        (L::Ko, K::ReplayWordResumed) => "재개",
+        (L::Jp, K::ReplayWordResumed) => "再開",
+        (L::Zh, K::ReplayWordResumed) => "继续",
+        (L::Es, K::ReplayWordResumed) => "reanudada",
+
+        (L::En, K::ReplayWordStopped) => "stopped",
+        (L::Ko, K::ReplayWordStopped) => "중지",
+        (L::Jp, K::ReplayWordStopped) => "停止",
+        (L::Zh, K::ReplayWordStopped) => "停止",
+        (L::Es, K::ReplayWordStopped) => "detenida",
+
+        (L::En, K::ReplaySeekedLine) => "replay seeked to {pos} of {dur} ({played}/{total} events)",
+        (L::Ko, K::ReplaySeekedLine) => "재생 위치 이동: {pos} / {dur} ({played}/{total}건)",
+        (L::Jp, K::ReplaySeekedLine) => "再生位置を移動: {pos} / {dur} ({played}/{total} イベント)",
+        (L::Zh, K::ReplaySeekedLine) => "回放跳转至：{pos} / {dur} ({played}/{total} 条事件)",
+        (L::Es, K::ReplaySeekedLine) => "reproducción movida a {pos} de {dur} ({played}/{total} eventos)",
+
+        (L::En, K::ReplaySpeedLine) => "replay speed {speed}x",
+        (L::Ko, K::ReplaySpeedLine) => "재생 배속 {speed}x",
+        (L::Jp, K::ReplaySpeedLine) => "再生速度 {speed}x",
+        (L::Zh, K::ReplaySpeedLine) => "回放速度 {speed}x",
+        (L::Es, K::ReplaySpeedLine) => "velocidad de reproducción {speed}x",
+
+        // --- --hide-thinking startup notice ---
+        (L::En, K::HideThinkingNotice) => "reasoning hidden by --hide-thinking; {shows}",
+        (L::Ko, K::HideThinkingNotice) => "--hide-thinking 옵션으로 추론을 숨겼습니다. {shows}",
+        (L::Jp, K::HideThinkingNotice) => "--hide-thinking により推論を非表示にしました。{shows}",
+        (L::Zh, K::HideThinkingNotice) => "已按 --hide-thinking 隐藏推理过程；{shows}",
+        (L::Es, K::HideThinkingNotice) => "razonamiento oculto por --hide-thinking; {shows}",
+
+        (L::En, K::HideThinkingKeyShows) => "{key} shows it for this session",
+        (L::Ko, K::HideThinkingKeyShows) => "이 세션에서 보려면 {key} 키를 누르세요",
+        (L::Jp, K::HideThinkingKeyShows) => "このセッションで表示するには {key} を押してください",
+        (L::Zh, K::HideThinkingKeyShows) => "按 {key} 可在当前会话中显示",
+        (L::Es, K::HideThinkingKeyShows) => "{key} lo muestra en esta sesión",
+
+        (L::En, K::HideThinkingUnbound) => "no key is bound to show it; /help lists the keys in force",
+        (L::Ko, K::HideThinkingUnbound) => "표시 단축키가 지정되어 있지 않습니다. /help에서 현재 단축키를 확인하세요",
+        (L::Jp, K::HideThinkingUnbound) => "表示キーが未割り当てです。/help で現在のキー一覧を確認できます",
+        (L::Zh, K::HideThinkingUnbound) => "未绑定显示快捷键；/help 可查看当前快捷键",
+        (L::Es, K::HideThinkingUnbound) => "no hay tecla asignada para mostrarlo; /help lista las teclas activas",
     };
     Some(text)
 }

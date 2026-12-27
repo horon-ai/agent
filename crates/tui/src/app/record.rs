@@ -14,6 +14,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use horon_agent_sdk::api::ApiEvent;
 
 use super::App;
+use crate::i18n::{self, DetailKey};
 use crate::recording::{self, Event, Outcome, Player, Recorder, Recording};
 use crate::transcript::{ToolState, Transcript};
 
@@ -47,9 +48,8 @@ impl App {
             Ok(recorder) => {
                 self.recorder = Some(recorder);
                 let shown = path.display().to_string();
-                self.transcript.push_notice(format!(
-                    "recording to {shown}; approval answers, unsent drafts and tool bodies stay out; /record stop ends it"
-                ));
+                self.transcript
+                    .push_notice(i18n::detail(self.language, DetailKey::RecordStarted).replace("{path}", &shown));
                 let live = self.replay.as_ref().map_or(&self.transcript, |replay| &replay.live);
                 let published = live
                     .items()
@@ -84,11 +84,9 @@ impl App {
     /// Answer the recorder's questions: what it is writing, or that nothing is.
     fn recording_status(&mut self) {
         let status = match &self.recorder {
-            Some(recorder) => format!(
-                "recording to {} ({} events)",
-                recorder.path().display(),
-                recorder.events()
-            ),
+            Some(recorder) => i18n::detail(self.language, DetailKey::RecordStatusLine)
+                .replace("{path}", &recorder.path().display().to_string())
+                .replace("{events}", &recorder.events().to_string()),
             None => crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeRecordNone).to_string(),
         };
         self.transcript.push_notice(status);
@@ -115,7 +113,12 @@ impl App {
             let path = recorder.path().display().to_string();
             let events = recorder.events();
             self.recorder = None;
-            self.warn(format!("recording stopped at {path} ({events} events): {error}"));
+            self.warn(
+                i18n::detail(self.language, DetailKey::RecordStopped)
+                    .replace("{path}", &path)
+                    .replace("{events}", &events.to_string())
+                    .replace("{error}", &error.to_string()),
+            );
         }
     }
 
@@ -166,7 +169,12 @@ impl App {
         self.record_scan = (revision, seen);
         if let Some((path, events, error)) = failed {
             self.recorder = None;
-            self.warn(format!("recording stopped at {path} ({events} events): {error}"));
+            self.warn(
+                i18n::detail(self.language, DetailKey::RecordStopped)
+                    .replace("{path}", &path)
+                    .replace("{events}", &events.to_string())
+                    .replace("{error}", &error.to_string()),
+            );
             self.record_generation = self.transcript.items_generation();
         }
     }
@@ -218,7 +226,10 @@ impl App {
                 Some(path) => path,
                 None => {
                     let dir = recording::recordings_dir();
-                    self.warn(format!("no recordings under {}", dir.display()));
+                    self.warn(
+                        i18n::detail(self.language, DetailKey::ReplayNoRecordings)
+                            .replace("{dir}", &dir.display().to_string()),
+                    );
                     return;
                 }
             }
@@ -238,18 +249,19 @@ impl App {
             }
         };
         if recording.events.is_empty() {
-            self.warn(format!("replay: {} holds no events", path.display()));
+            self.warn(
+                i18n::detail(self.language, DetailKey::ReplayEmptyFile).replace("{path}", &path.display().to_string()),
+            );
             return;
         }
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        let header = format!(
-            "replaying {name}: {} events over {}; space pauses, left/right seek 5s, +/- speed, esc stops",
-            recording.events.len(),
-            millis(recording.duration_ms),
-        );
+        let header = i18n::detail(self.language, DetailKey::ReplayHeader)
+            .replace("{name}", &name)
+            .replace("{events}", &recording.events.len().to_string())
+            .replace("{duration}", &millis(recording.duration_ms));
         // A command popup over the recording would offer keys the replay owns.
         self.slash.dismiss();
         let live = std::mem::take(&mut self.transcript);
@@ -293,11 +305,19 @@ impl App {
             state.player.total(),
         );
         self.transcript = state.live;
-        self.transcript.push_notice(format!(
-            "replay {reason} at {} of {} ({played}/{total} events)",
-            millis(position),
-            millis(duration),
-        ));
+        let state_word = if reason == "stopped" {
+            i18n::detail(self.language, DetailKey::ReplayWordStopped)
+        } else {
+            reason
+        };
+        self.transcript.push_notice(
+            i18n::detail(self.language, DetailKey::ReplayStateLine)
+                .replace("{state}", state_word)
+                .replace("{pos}", &millis(position))
+                .replace("{dur}", &millis(duration))
+                .replace("{played}", &played.to_string())
+                .replace("{total}", &total.to_string()),
+        );
         self.scroll.invalidate();
         self.scroll.to_bottom();
     }
@@ -384,11 +404,13 @@ impl App {
                 state.announced_end = true;
             }
             let (position, duration, played, total) = self.replay_progress();
-            self.transcript.push_notice(format!(
-                "replay ended at {} of {} ({played}/{total} events); /replay stop returns to the conversation",
-                millis(position),
-                millis(duration),
-            ));
+            self.transcript.push_notice(
+                i18n::detail(self.language, DetailKey::ReplayEnded)
+                    .replace("{pos}", &millis(position))
+                    .replace("{dur}", &millis(duration))
+                    .replace("{played}", &played.to_string())
+                    .replace("{total}", &total.to_string()),
+            );
         }
         changed || ended
     }
@@ -404,12 +426,22 @@ impl App {
             None => return,
         };
         let (position, duration, played, total) = self.replay_progress();
-        let word = if paused { "paused" } else { "resumed" };
-        self.transcript.push_notice(format!(
-            "replay {word} at {} of {} ({played}/{total} events)",
-            millis(position),
-            millis(duration),
-        ));
+        let word = i18n::detail(
+            self.language,
+            if paused {
+                DetailKey::ReplayWordPaused
+            } else {
+                DetailKey::ReplayWordResumed
+            },
+        );
+        self.transcript.push_notice(
+            i18n::detail(self.language, DetailKey::ReplayStateLine)
+                .replace("{state}", word)
+                .replace("{pos}", &millis(position))
+                .replace("{dur}", &millis(duration))
+                .replace("{played}", &played.to_string())
+                .replace("{total}", &total.to_string()),
+        );
         self.scroll.to_bottom();
     }
 
@@ -444,11 +476,13 @@ impl App {
         };
         self.rebuild_replay(&due);
         let (position, duration, played, total) = self.replay_progress();
-        self.transcript.push_notice(format!(
-            "replay seeked to {} of {} ({played}/{total} events)",
-            millis(position),
-            millis(duration),
-        ));
+        self.transcript.push_notice(
+            i18n::detail(self.language, DetailKey::ReplaySeekedLine)
+                .replace("{pos}", &millis(position))
+                .replace("{dur}", &millis(duration))
+                .replace("{played}", &played.to_string())
+                .replace("{total}", &total.to_string()),
+        );
         self.scroll.to_bottom();
     }
 
@@ -464,7 +498,9 @@ impl App {
             }
             None => return,
         };
-        self.transcript.push_notice(format!("replay speed {speed}x"));
+        self.transcript.push_notice(
+            i18n::detail(self.language, DetailKey::ReplaySpeedLine).replace("{speed}", &speed.to_string()),
+        );
     }
 
     /// Where the replay stands: position, length, played and total events.

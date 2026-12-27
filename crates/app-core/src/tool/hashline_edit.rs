@@ -39,9 +39,12 @@ pub(super) const DESCRIPTION: &str = "Edit lines named by `read` anchors. All op
 pub(super) const FIELDS: &[&str] = &["ops", "move_to", "delete"];
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HashlineEditInput {
     #[serde(default)]
     intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     file_path: String,
     #[serde(default)]
     ops: Vec<HashlineOp>,

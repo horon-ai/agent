@@ -261,6 +261,14 @@ pub enum Incoming {
     },
     /// Output from a command, drawn as information rather than a warning.
     Info(String),
+    /// `/model` switched the session to `name`.
+    ModelSet(String),
+    /// `/clear-context` cleared the model context.
+    ContextCleared,
+    /// `/compact` finished with one structured handoff outcome.
+    Compacted(horon_agent_sdk::HandoffCompaction),
+    /// `/archive` (`true`) or `/restore` (`false`) finished for a session.
+    SessionArchived(bool),
     /// `/export` wrote the HTML report at the given destination path.
     Exported(String),
     /// The `/session` report, drawn as a panel over the conversation.

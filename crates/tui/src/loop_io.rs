@@ -115,6 +115,49 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 app.transcript.push_notice(message);
                 app.scroll.hold_newest();
             }
+            Incoming::ModelSet(name) => {
+                app.transcript.push_notice(
+                    crate::i18n::detail(app.language, crate::i18n::DetailKey::BridgeModelSet).replace("{name}", &name),
+                );
+                app.scroll.hold_newest();
+            }
+            Incoming::ContextCleared => {
+                app.transcript.push_notice(crate::i18n::detail(
+                    app.language,
+                    crate::i18n::DetailKey::BridgeContextCleared,
+                ));
+                app.scroll.hold_newest();
+            }
+            Incoming::Compacted(outcome) => {
+                use horon_agent_sdk::HandoffCompaction;
+                let message = match outcome {
+                    HandoffCompaction::Committed { covered } => {
+                        crate::i18n::detail(app.language, crate::i18n::DetailKey::BridgeCompacted)
+                            .replace("{covered}", &covered.to_string())
+                    }
+                    HandoffCompaction::NothingToCover => {
+                        crate::i18n::detail(app.language, crate::i18n::DetailKey::BridgeCompactNothing).to_string()
+                    }
+                    HandoffCompaction::ProviderError { detail } => {
+                        crate::i18n::detail(app.language, crate::i18n::DetailKey::BridgeCompactFailed)
+                            .replace("{detail}", &detail)
+                    }
+                    HandoffCompaction::Cancelled => {
+                        crate::i18n::detail(app.language, crate::i18n::DetailKey::BridgeCompactCancelled).to_string()
+                    }
+                };
+                app.transcript.push_notice(message);
+                app.scroll.hold_newest();
+            }
+            Incoming::SessionArchived(archived) => {
+                let key = if archived {
+                    crate::i18n::DetailKey::BridgeSessionArchived
+                } else {
+                    crate::i18n::DetailKey::BridgeSessionRestored
+                };
+                app.transcript.push_notice(crate::i18n::detail(app.language, key));
+                app.scroll.hold_newest();
+            }
             Incoming::Exported(path) => {
                 app.transcript.push_notice(
                     crate::i18n::notice(app.language, crate::i18n::NoticeKey::ExportDone).replace("{path}", &path),

@@ -34,7 +34,12 @@ use self::context::maybe_write_context_json;
 use horon_agent_grep::render::{render_find_output, render_grep_output, render_outline_output, render_smart_output};
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AgentGrepInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     #[serde(default = "default_agentgrep_mode")]
     mode: String,
     // `pattern` accepted for legacy grep-tool calls aliased to agentgrep.
@@ -82,8 +87,10 @@ struct AgentGrepInput {
     debug_score: Option<bool>,
     #[serde(default)]
     paths_only: Option<bool>,
-    #[serde(flatten)]
-    grep_context: args::GrepContext,
+    #[serde(default)]
+    before: usize,
+    #[serde(default)]
+    after: usize,
 }
 
 /// Default cap on rendered grep matches.
@@ -477,7 +484,10 @@ fn execute_linked_agentgrep(
             // header still reports the true total, so the caller sees that more
             // matches exist and can raise the cap deliberately.
             let max_regions = params.max_regions.unwrap_or(DEFAULT_GREP_MAX_REGIONS);
-            let (before, after) = params.grep_context.bounded();
+            let (before, after) = (
+                params.before.min(args::MAX_GREP_CONTEXT_LINES),
+                params.after.min(args::MAX_GREP_CONTEXT_LINES),
+            );
             let with_context = !args.paths_only && (before, after) != (0, 0);
             let rendered = if with_context {
                 render_grep_context(&root, &result, max_regions, before, after)?

@@ -559,7 +559,7 @@ async fn built_in_tools_reject_unknown_fields_and_empty_inputs() {
         .expect_err("horon docs tool must reject unknown topic field");
     assert!(horon_unknown.to_string().contains("unknown field"), "{horon_unknown}");
     let horon_blank = horon_agent_docs::HoronAgentDocsTool::new()
-        .execute(serde_json::json!({"action": "search", "query": "   "}), ctx)
+        .execute(serde_json::json!({"action": "search", "query": "   "}), ctx.clone())
         .await
         .expect_err("horon docs search must fail on blank query");
     assert!(
@@ -568,6 +568,90 @@ async fn built_in_tools_reject_unknown_fields_and_empty_inputs() {
             .contains("Search query must contain at least one word."),
         "{horon_blank}"
     );
+
+    let edit_target = temp.path().join("edit_target.txt");
+    std::fs::write(&edit_target, "line1\n").expect("seed edit target");
+    let edit_err = edit::EditTool::new()
+        .execute(
+            serde_json::json!({
+                "file_path": edit_target.to_string_lossy(),
+                "old_string": "line1",
+                "new_string": "changed",
+                "replace_all_typo": true
+            }),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("edit replace mode must reject unknown fields");
+    assert!(edit_err.to_string().contains("unknown field"), "{edit_err}");
+    let edit_hash_err = edit::EditTool::new()
+        .execute(
+            serde_json::json!({
+                "file_path": edit_target.to_string_lossy(),
+                "ops": [],
+                "extra_typo": true
+            }),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("edit hashline mode must reject unknown fields");
+    assert!(edit_hash_err.to_string().contains("unknown field"), "{edit_hash_err}");
+    assert_eq!(
+        std::fs::read_to_string(&edit_target).expect("read edit target"),
+        "line1\n"
+    );
+
+    let ag_unk = agentgrep::AgentGrepTool::new()
+        .execute(
+            serde_json::json!({"pattern": "line1", "ignore_case": true}),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("agentgrep must reject unknown fields");
+    assert!(ag_unk.to_string().contains("unknown field"), "{ag_unk}");
+    let ag_empty = agentgrep::AgentGrepTool::new()
+        .execute(serde_json::json!({"pattern": ""}), ctx.clone())
+        .await
+        .expect_err("agentgrep grep must reject empty query");
+    assert!(ag_empty.to_string().contains("non-empty 'query'"), "{ag_empty}");
+
+    for (tool_name, payload) in [
+        (
+            "batch",
+            serde_json::json!({"tool_calls": [{"tool": "ls", "parameters": {"path": "."}}], "parallel": true}),
+        ),
+        ("monitor", serde_json::json!({"action": "list", "interval": 5})),
+        (
+            "manage_skill",
+            serde_json::json!({"action": "list", "extra_typo": true}),
+        ),
+        ("bg", serde_json::json!({"action": "list", "unknown_opt": 1})),
+        (
+            "ast_grep",
+            serde_json::json!({"pattern": "fn $A()", "language_typo": "rust"}),
+        ),
+        (
+            "ast_edit",
+            serde_json::json!({"ops": [{"pattern": "a", "rewrite": "b"}], "paths": ["."], "dry_run_typo": true}),
+        ),
+        ("swarm", serde_json::json!({"action": "list", "unknown_flag": true})),
+    ] {
+        let err = registry
+            .execute(tool_name, payload, ctx.clone())
+            .await
+            .expect_err(&format!("{tool_name} must reject unknown fields"));
+        assert!(
+            err.to_string().contains("unknown field"),
+            "{tool_name} error did not mention unknown field: {err}"
+        );
+    }
+
+    let mcp_manager = Arc::new(tokio::sync::RwLock::new(crate::mcp::McpManager::new()));
+    let mcp_err = mcp::McpManagementTool::new(mcp_manager)
+        .execute(serde_json::json!({"action": "list", "extra_opt": true}), ctx)
+        .await
+        .expect_err("mcp must reject unknown fields");
+    assert!(mcp_err.to_string().contains("unknown field"), "{mcp_err}");
 }
 
 #[path = "tests/mcp_collision.rs"]

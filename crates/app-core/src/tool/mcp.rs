@@ -8,22 +8,17 @@ use crate::mcp::{ContentBlock, McpManager, McpServerConfig, dispatch_name, rende
 use crate::tool::{Tool, ToolContext, ToolOutput, ToolVerdict};
 use anyhow::Result;
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
+#[path = "mcp_inputs.rs"]
+mod inputs;
 #[path = "mcp_resources.rs"]
 mod resources;
 
-#[derive(Debug, Deserialize)]
-struct McpSearchInput {
-    #[serde(default)]
-    server: Option<String>,
-    #[serde(default)]
-    query: Option<String>,
-}
+use inputs::{McpCallInput, McpSearchInput, McpToolInput};
 
 #[derive(Debug, Serialize)]
 struct McpSearchResult {
@@ -312,14 +307,6 @@ impl Tool for McpSearchTool {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct McpCallInput {
-    server: String,
-    tool: String,
-    #[serde(default)]
-    arguments: Value,
-}
-
 /// Fixed MCP execution surface used when individual server definitions are deferred.
 pub struct McpCallTool {
     manager: Arc<RwLock<McpManager>>,
@@ -467,34 +454,6 @@ impl Tool for McpCallTool {
             Ok(ToolOutput::new(output).with_title(title))
         }
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct McpToolInput {
-    action: String,
-    #[serde(default)]
-    server: Option<String>,
-    #[serde(default)]
-    command: Option<String>,
-    #[serde(default, deserialize_with = "super::serde_coerce::optional_string_array")]
-    args: Option<Vec<String>>,
-    #[serde(default)]
-    env: Option<HashMap<String, String>>,
-    #[serde(default)]
-    url: Option<String>,
-    #[serde(default)]
-    headers: Option<HashMap<String, String>>,
-    #[serde(default)]
-    transport: Option<String>,
-    /// Resource URI for `read_resource`.
-    #[serde(default)]
-    uri: Option<String>,
-    /// Prompt name for `get_prompt`.
-    #[serde(default)]
-    name: Option<String>,
-    /// Prompt arguments for `get_prompt`; the server expands them.
-    #[serde(default)]
-    arguments: Option<Value>,
 }
 
 fn connection_config(params: &McpToolInput, configured: Option<McpServerConfig>) -> Result<McpServerConfig> {

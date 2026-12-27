@@ -169,7 +169,10 @@ impl Default for MonitorTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MonitorInput {
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     /// create, list, inspect, cancel, or rearm
     action: String,
     /// file or command
