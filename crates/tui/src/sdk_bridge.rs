@@ -1154,17 +1154,25 @@ fn title_of(session: &SessionInfo) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-/// A label stripped of ANSI/control characters and cut to what a row can carry.
+/// A label stripped of ANSI/control characters, whitespace-collapsed, and cut
+/// to what a row can carry.
 pub(super) fn cut(text: &str) -> String {
     let stripped = crate::look::strip_ansi_escapes(text);
-    stripped
-        .trim()
+    let sanitized: String = stripped
         .chars()
-        .filter(|ch| !ch.is_control())
-        .take(LABEL_CHARS)
-        .collect::<String>()
-        .trim()
-        .to_string()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let mut out = String::new();
+    for (idx, word) in sanitized.split_whitespace().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        out.push_str(word);
+        if out.chars().count() >= LABEL_CHARS {
+            return out.chars().take(LABEL_CHARS).collect::<String>().trim_end().to_string();
+        }
+    }
+    out
 }
 
 /// Whether the failure means the connection itself is gone.

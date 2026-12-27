@@ -44,10 +44,11 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     const MIN_HEIGHT: u16 = 6;
     app.input_blocked = frame.area().width < MIN_WIDTH || frame.area().height < MIN_HEIGHT;
     if app.input_blocked {
-        frame.render_widget(
-            Paragraph::new(i18n::ui(app.language, i18n::UiKey::TerminalTooSmall)),
-            frame.area(),
+        let lines = crate::wrap::wrap_line(
+            &Line::from(Span::raw(i18n::ui(app.language, i18n::UiKey::TerminalTooSmall))),
+            usize::from(frame.area().width).max(1),
         );
+        frame.render_widget(Paragraph::new(lines), frame.area());
         return;
     }
     // The popup and the local suggestion are read from the draft on screen,

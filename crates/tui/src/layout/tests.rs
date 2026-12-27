@@ -250,3 +250,30 @@ fn attachment_cards_follow_the_glyph_preset() {
         "{rows:#?}"
     );
 }
+
+#[test]
+fn tiny_terminal_wraps_korean_too_small_notice_across_available_rows() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+    let mut terminal = Terminal::new(TestBackend::new(14, 7)).expect("test backend");
+    crate::draw(&mut terminal, &mut app).expect("draw");
+    let buffer = terminal.backend().buffer();
+    let rows: Vec<String> = (0..7)
+        .map(|y| {
+            let mut line = String::new();
+            let mut x = 0u16;
+            while x < 14 {
+                let sym = buffer[(x, y)].symbol();
+                let w = unicode_width::UnicodeWidthStr::width(sym).max(1);
+                line.push_str(sym);
+                x = x.saturating_add(u16::try_from(w).unwrap_or(1));
+            }
+            line
+        })
+        .collect();
+    let joined = rows.join("\n");
+    assert!(
+        joined.contains("터미널 크기가") && joined.contains("너무 작습니다"),
+        "tiny terminal notice must wrap instead of chopping mid-sentence:\n{joined}"
+    );
+}

@@ -267,15 +267,12 @@ fn last_active(session: &SessionInfo) -> String {
 /// A session that names no directory, or only whitespace, shows the empty state
 /// the preview pane has always used for it.
 fn directory(session: &SessionInfo) -> String {
-    let Some(directory) = session
+    session
         .working_dir
         .as_deref()
-        .map(str::trim)
+        .map(cut)
         .filter(|value| !value.is_empty())
-    else {
-        return NO_DIRECTORY.to_string();
-    };
-    cut(directory)
+        .unwrap_or_else(|| NO_DIRECTORY.to_string())
 }
 
 /// One row for a child of the attached session.
@@ -309,7 +306,7 @@ fn parent_row(parent_id: &str, parent: Option<&SessionInfo>) -> SwarmRow {
             report: None,
             preview: vec![
                 format!("state: {PARENT_NOT_LISTED} in this session list"),
-                format!("session: {parent_id}"),
+                format!("session: {}", collapse(parent_id, PREVIEW_CHARS)),
                 "enter still asks the harness to attach to it".to_string(),
             ],
             parent: true,
@@ -338,7 +335,7 @@ fn preview(session: &SessionInfo, task: Option<&str>, footer: &str) -> Vec<Strin
     }
     lines.push(format!("last active: {}", last_active(session)));
     lines.push(format!("directory: {}", directory(session)));
-    lines.push(format!("session: {}", session.session_id));
+    lines.push(format!("session: {}", collapse(&session.session_id, PREVIEW_CHARS)));
     lines.truncate(MAX_PREVIEW_LINES - 1);
     lines.push(footer.to_string());
     lines
@@ -439,5 +436,23 @@ mod tests {
             fallback_row.label, "정상 제목",
             "ANSI-only agent_label must fall back to title"
         );
+
+        // Multiline/tab titles collapse whitespace into spaces, ANSI-only
+        // working_dir falls back to NO_DIRECTORY, and preview session IDs strip ANSI.
+        assert_eq!(cut("첫째줄\n둘째줄\t셋째"), "첫째줄 둘째줄 셋째");
+        let mut dir_ansi = child(
+            "child-\x1b[31mid\x1b[0m",
+            "root-1",
+            None,
+            Some("줄1\n줄2"),
+            Some("ready"),
+        );
+        dir_ansi.working_dir = Some("\x1b[31m\x1b[0m".to_string());
+        let rows2 = list(&[dir_ansi], "root-1");
+        let row2 = &rows2[0];
+        assert_eq!(row2.label, "줄1 줄2");
+        assert!(row2.preview.iter().any(|line| line == "directory: (no directory)"));
+        assert!(row2.preview.iter().any(|line| line == "session: child-id"));
+        assert!(row2.preview.iter().all(|line| !line.contains('\x1b')));
     }
 }

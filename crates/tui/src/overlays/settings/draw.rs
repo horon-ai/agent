@@ -31,7 +31,7 @@ pub const MIN_HEIGHT: u16 = 5;
 /// is never written into the terminal's last cell, which some terminals drop.
 pub fn panel(area: Rect) -> Rect {
     let width = area.width.saturating_sub(4).min(76);
-    let height = area.height.saturating_sub(2);
+    let height = area.height.saturating_sub(2).max(MIN_HEIGHT).min(area.height);
     Rect {
         x: area.x + (area.width - width) / 2,
         y: area.y + (area.height - height) / 2,
@@ -59,13 +59,14 @@ pub fn draw(
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         // No room for a border and one row. The overlay still owns every key,
         // so it says it is there instead of disappearing and swallowing them.
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
+        let hidden = crate::wrap::wrap_line(
+            &Line::from(Span::styled(
                 i18n::ui(lang, UiKey::SettingsHiddenTooSmall),
                 Style::default().fg(theme.core.muted),
-            ))),
-            area,
+            )),
+            usize::from(area.width).max(1),
         );
+        frame.render_widget(Paragraph::new(hidden), area);
         return None;
     }
     let panel = panel(area);
@@ -725,5 +726,50 @@ mod tests {
             panic!("expected English validation error, got {:?}", overlay.mode);
         };
         assert_eq!(en_err, "Spinner interval needs a whole number from 40 to 2000");
+    }
+
+    #[test]
+    fn short_settings_pane_renders_rows_at_min_height_and_wraps_hidden_notice_below() {
+        let mut overlay = SettingsOverlay::new(std::path::PathBuf::from("/nonexistent"));
+        overlay.set_language(Language::Ko, Language::Ko);
+        let theme = Theme::default();
+        let symbols = SymbolPreset::Unicode.symbols();
+
+        let render_visible = |width: u16, height: u16| -> String {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+            terminal
+                .draw(|frame| {
+                    let _ = draw(frame, frame.area(), &overlay, &theme, symbols);
+                })
+                .expect("draw");
+            let buffer = terminal.backend().buffer();
+            (0..height)
+                .map(|y| {
+                    let mut line = String::new();
+                    let mut x = 0u16;
+                    while x < width {
+                        let sym = buffer[(x, y)].symbol();
+                        let w = UnicodeWidthStr::width(sym).max(1);
+                        line.push_str(sym);
+                        x = x.saturating_add(u16::try_from(w).unwrap_or(1));
+                    }
+                    line
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        // At 24x6 (inner height 3 via clamped panel), tabs and a row render instead of a blank box.
+        let compact = render_visible(24, 6);
+        assert!(compact.contains("설정"), "missing title:\n{compact}");
+        assert!(compact.contains("화면"), "missing active tab at 24x6:\n{compact}");
+        assert!(compact.contains("TUI 언어"), "missing setting row at 24x6:\n{compact}");
+
+        // Below MIN_HEIGHT (24x4), the hidden notice wraps so `esc로 닫기` stays visible.
+        let hidden = render_visible(24, 4);
+        assert!(
+            hidden.contains("설정 숨김") && hidden.contains("esc로 닫기"),
+            "hidden notice lost esc hint at 24x4:\n{hidden}"
+        );
     }
 }

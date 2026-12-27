@@ -851,7 +851,7 @@ impl Registry {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
             Err(error) => {
                 self.warnings
-                    .push(format!("cannot read {}: {error}", directory.display()));
+                    .push(format!("cannot read {}: {error}", display_safe_path(directory)));
                 return Vec::new();
             }
         };
@@ -859,9 +859,10 @@ impl Registry {
         for entry in entries {
             match entry {
                 Ok(entry) => paths.push(entry.path()),
-                Err(error) => self
-                    .warnings
-                    .push(format!("cannot read an entry of {}: {error}", directory.display())),
+                Err(error) => self.warnings.push(format!(
+                    "cannot read an entry of {}: {error}",
+                    display_safe_path(directory)
+                )),
             }
         }
         paths.sort();

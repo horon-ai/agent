@@ -367,13 +367,14 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
     // stray transcript character beside the border would look like part of it.
     frame.render_widget(Clear, area);
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
+        let hidden = crate::wrap::wrap_line(
+            &Line::from(Span::styled(
                 format!(" {}", i18n::screen(lang, ScreenKey::SideHidden)),
                 Style::default().fg(theme.core.muted),
-            ))),
-            area,
+            )),
+            usize::from(area.width).max(1),
         );
+        frame.render_widget(Paragraph::new(hidden), area);
         return;
     }
     let width = area.width.saturating_sub(2).min(96);

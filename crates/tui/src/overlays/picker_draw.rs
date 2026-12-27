@@ -10,6 +10,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::frame;
@@ -121,13 +122,14 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
         // No room for a border and one row. The list still owns every key, so
         // it says it is there instead of disappearing and swallowing them.
         frame.render_widget(Clear, area);
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
+        let hidden = wrap_line(
+            &Line::from(Span::styled(
                 i18n::ui(lang, UiKey::PickerHiddenTooSmall),
                 Style::default().fg(theme.core.muted),
-            ))),
-            area,
+            )),
+            usize::from(area.width).max(1),
         );
+        frame.render_widget(Paragraph::new(hidden), area);
         return;
     }
     // The list is modal, so the conversation behind it is not being read: a
@@ -140,7 +142,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
         let panel_width = area.width.saturating_sub(4).min(78);
         let body_width = usize::from(panel_width.saturating_sub(2 + PREVIEW_INDENT));
         Some(wrap_empty_lines(
-            empty_line(picker, theme, &symbols, lang),
+            empty_lines(picker, theme, &symbols, lang),
             body_width.max(1),
         ))
     } else {
@@ -260,9 +262,9 @@ fn footer_hints(picker: &Picker, lang: horon_agent_tool_types::Language) -> Stri
     i18n::ui(lang, key).replace("{i}", &index).replace("{n}", &total)
 }
 
-/// Keep the trailing characters of a typed filter visible inside `max_width`
-/// cells, prefixed with `ellipsis` when overflowed, so typing in a narrow
-/// picker never disappears off the right edge.
+/// Keep the trailing grapheme clusters of a typed filter visible inside
+/// `max_width` cells, prefixed with `ellipsis` when overflowed, so typing in a
+/// narrow picker never disappears off the right edge or splits combining marks.
 fn truncate_tail(text: &str, max_width: usize, ellipsis: &str) -> String {
     if max_width == 0 {
         return String::new();
@@ -276,25 +278,29 @@ fn truncate_tail(text: &str, max_width: usize, ellipsis: &str) -> String {
     }
     let budget = max_width - ellipsis_width;
     let mut used = 0usize;
-    let mut kept: Vec<char> = Vec::new();
-    for ch in text.chars().rev() {
-        let width = UnicodeWidthChar::width(ch).unwrap_or(0);
+    let mut kept: Vec<&str> = Vec::new();
+    for grapheme in text.graphemes(true).rev() {
+        let width = UnicodeWidthStr::width(grapheme);
         if used + width > budget {
             break;
         }
         used += width;
-        kept.push(ch);
+        kept.push(grapheme);
     }
     kept.reverse();
-    let mut out = String::with_capacity(ellipsis.len() + kept.len() * 4);
+    let kept_bytes: usize = kept.iter().map(|grapheme| grapheme.len()).sum();
+    let mut out = String::with_capacity(ellipsis.len() + kept_bytes);
     out.push_str(ellipsis);
-    out.extend(kept);
+    for grapheme in kept {
+        out.push_str(grapheme);
+    }
     out
 }
 
-/// Wrap the empty/loading/error line to `width` cells.
-fn wrap_empty_lines(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
-    wrap_line(&line, width)
+/// Wrap each empty/loading/error line to `width` cells while keeping explicit
+/// line breaks separate.
+fn wrap_empty_lines(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
+    lines.into_iter().flat_map(|line| wrap_line(&line, width)).collect()
 }
 
 /// The content drawn where the rows would be when there are none: the turning
@@ -302,21 +308,25 @@ fn wrap_empty_lines(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
 ///
 /// Rendered inside a 1-cell inset body, so it carries no leading space of its
 /// own and wrapped continuation rows align cleanly under the first column.
-fn empty_line(
+fn empty_lines(
     picker: &Picker,
     theme: &Theme,
     symbols: &Symbols,
     lang: horon_agent_tool_types::Language,
-) -> Line<'static> {
+) -> Vec<Line<'static>> {
     let muted = Style::default().fg(theme.core.muted);
     if let Some(message) = picker.error() {
-        return Line::from(vec![
-            Span::styled(
-                format!("{} ", symbols.tool_error),
-                Style::default().fg(theme.core.error),
-            ),
-            Span::styled(message.to_string(), Style::default().fg(theme.core.error)),
-        ]);
+        let error_style = Style::default().fg(theme.core.error);
+        let mut parts = message.lines();
+        let first = parts.next().unwrap_or("");
+        let mut out = vec![Line::from(vec![
+            Span::styled(format!("{} ", symbols.tool_error), error_style),
+            Span::styled(first.to_string(), error_style),
+        ])];
+        for extra in parts {
+            out.push(Line::from(Span::styled(extra.to_string(), error_style)));
+        }
+        return out;
     }
     if picker.is_loading() {
         let spin = if picker.spin().is_empty() {
@@ -324,10 +334,10 @@ fn empty_line(
         } else {
             picker.spin()
         };
-        return Line::from(vec![
+        return vec![Line::from(vec![
             Span::styled(format!("{spin} "), Style::default().fg(theme.core.accent)),
             Span::styled(i18n::screen(lang, ScreenKey::PickerLoading), muted),
-        ]);
+        ])];
     }
     let text = if picker.filtered_out() {
         i18n::screen(lang, ScreenKey::PickerNoMatch)
@@ -336,7 +346,14 @@ fn empty_line(
     } else {
         picker.empty_text()
     };
-    Line::from(Span::styled(text.to_string(), muted))
+    let mut out: Vec<Line<'static>> = text
+        .lines()
+        .map(|part| Line::from(Span::styled(part.to_string(), muted)))
+        .collect();
+    if out.is_empty() {
+        out.push(Line::from(Span::styled(String::new(), muted)));
+    }
+    out
 }
 
 /// The longest preview the visible rows carry, capped at what the pane shows.
@@ -405,7 +422,18 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, picker: &Picker, theme: &Th
 
 /// Cut one wrapped row to leave room for the mark that says it continues.
 fn cut_row(row: Line<'static>, width: usize, ellipsis: &'static str) -> Line<'static> {
-    let budget = width.saturating_sub(UnicodeWidthStr::width(ellipsis)).max(1);
+    if width == 0 {
+        return Line::default();
+    }
+    let mark = UnicodeWidthStr::width(ellipsis);
+    let last_style = row.spans.last().map_or_else(Style::default, |span| span.style);
+    if width <= mark {
+        return Line::from(Span::styled(
+            look::truncate_text(ellipsis, width, "").into_owned(),
+            last_style,
+        ));
+    }
+    let budget = width - mark;
     let mut used = 0;
     let mut full = false;
     let mut last = Style::default();
@@ -766,6 +794,48 @@ mod tests {
         assert!(
             filter_row.contains("…") && filter_row.contains("끝표시"),
             "narrow filter row must keep typed tail visible with leading ellipsis: {filter_row:?}"
+        );
+
+        // Combining marks and NFD Hangul Jamo stay attached to their base cluster.
+        assert_eq!(truncate_tail("xxxxe\u{0301}yz", 3, "…"), "…yz");
+        assert_eq!(truncate_tail("xxxxe\u{0301}yz", 4, "…"), "…e\u{0301}yz");
+        assert_eq!(
+            truncate_tail("\u{1100}\u{1161}\u{1102}\u{1161}\u{1103}\u{1161}", 3, "…"),
+            "…\u{1103}\u{1161}"
+        );
+
+        // cut_row respects narrow ASCII ellipsis widths without overflowing.
+        let clipped_ascii = cut_row(Line::from("abcdef"), 3, "...");
+        assert_eq!(line_text(&clipped_ascii), "...");
+        assert_eq!(look::spans_width(&clipped_ascii.spans), 3);
+        let clipped_tight = cut_row(Line::from("abcdef"), 2, "...");
+        assert_eq!(line_text(&clipped_tight), "..");
+        assert_eq!(look::spans_width(&clipped_tight.spans), 2);
+
+        // Multiline picker errors keep separate lines instead of gluing words together.
+        let mut failed = Picker::loading(Kind::Models, "Models", "empty");
+        failed.set_language(Language::Ko);
+        failed.fail("연결 실패:\n권한 거부됨");
+        let err_rows = render_visible(&mut failed, 40, 12);
+        let err_joined = err_rows.join("\n");
+        assert!(
+            !err_joined.contains("연결 실패:권한 거부됨"),
+            "multiline error glued lines together:\n{err_joined}"
+        );
+        assert!(
+            err_rows.iter().any(|row| row.contains("연결 실패:"))
+                && err_rows.iter().any(|row| row.contains("권한 거부됨")),
+            "expected both error lines rendered separately:\n{err_joined}"
+        );
+
+        // Tiny areas wrap PickerHiddenTooSmall so the esc-to-close hint remains visible.
+        let mut tiny = models();
+        tiny.set_language(Language::Ko);
+        let tiny_rows = render_visible(&mut tiny, 11, 5);
+        let tiny_joined = tiny_rows.join("\n");
+        assert!(
+            tiny_joined.contains("esc로 닫기") || tiny_joined.contains("esc"),
+            "tiny picker fallback lost esc hint:\n{tiny_joined}"
         );
     }
 }
