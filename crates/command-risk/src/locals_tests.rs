@@ -117,6 +117,59 @@ fn a_value_that_may_differ_at_use_stays_unknown() {
 }
 
 #[test]
+fn loop_words_and_fresh_temporary_paths_are_known() {
+    for command in [
+        "for f in a b; do echo $f > gen_$f.txt; done",
+        "for f in a b\ndo\n  echo x > \"out/${f}.txt\"\ndone",
+        "for d in x y; do for f in 1 2; do : > $d/$f.log; done; done",
+        "F=$(mktemp); echo hi > $F; rm \"$F\"",
+        "D=\"$(mktemp -d)\" && cat > $D/a.py; rm -rf \"$D\"",
+        "T=$(mktemp /tmp/run.XXXXXX); sort x > $T",
+    ] {
+        assert!(
+            level(command).runs_immediately(),
+            "{command:?} got {:?}",
+            level(command)
+        );
+    }
+    // The words are judged like literals, protected paths included.
+    for command in [
+        "for d in build /etc; do rm -rf $d; done",
+        "for d in .. ../..; do rm -rf $d/..; done",
+        "for s in ssh gnupg; do rm -rf ~/.$s; done",
+    ] {
+        assert_eq!(level(command), RiskLevel::Catastrophic, "{command}");
+    }
+    for command in [
+        // Not a literal, or read outside the body, where it may be unset.
+        "for f in *; do rm -rf $f; done",
+        "for f in $LIST; do rm -rf $f; done",
+        "for f in a b; do :; done; rm -rf $f/x",
+        "if false; then for f in a; do :; done; fi; rm -rf $f/x",
+        "for f in a b; do read f; rm -rf $f; done",
+        "for f in a b; do f=/etc; rm -rf $f; done",
+        "for f in a b; do for f in *; do rm -rf $f; done; done",
+        "for f in a b; do eval \"$X\"; rm -rf $f; done",
+        "for f in a b; do rm -rf ${f:-/etc}; done",
+        // A `mktemp` that failed leaves the variable empty.
+        "D=$(mktemp -d); rm -rf $D/etc",
+        "D=$(mktemp -d); E=$D/x; rm -rf $E/..",
+        "D=$(mktemp -d); rm -rf $D/*",
+        "D=$(mktemp -d)/etc; rm -rf $D",
+        // Another `mktemp`, or another place.
+        "mktemp() { echo /etc; }; D=$(mktemp -d); rm -rf $D",
+        "D=$(mktemp -d -p /etc); rm -rf $D",
+        "D=$(mktemp -d); D=/etc; rm -rf $D",
+    ] {
+        assert!(
+            level(command) >= RiskLevel::Confirm,
+            "{command:?} got {:?}",
+            level(command)
+        );
+    }
+}
+
+#[test]
 fn only_the_exact_trusted_names_count_as_reassignment() {
     for command in [
         "export HORON_HOME=\"$PWD/.hyper/test-home\"; cargo test",

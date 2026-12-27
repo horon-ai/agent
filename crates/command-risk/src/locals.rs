@@ -110,7 +110,7 @@ const CONTROL_PREFIXES: &[&str] = &["then", "do", "else", "elif", "!"];
 
 /// Words that run text as shell source in the current shell. `.` only counts in
 /// command position, because it is also the most common path operand.
-const SOURCE_RUNNERS: &[&str] = &["source", ".", "eval"];
+pub(crate) const SOURCE_RUNNERS: &[&str] = &["source", ".", "eval"];
 
 /// Programs that run the word after them as the command (`builtin eval`).
 const COMMAND_WRAPPERS: &[&str] = &[
@@ -151,8 +151,8 @@ pub(crate) struct Locals {
 }
 
 /// A segment as `split_segments` numbers it, with the separators around it.
-struct Segment {
-    tokens: Vec<Token>,
+pub(crate) struct Segment {
+    pub(crate) tokens: Vec<Token>,
     before: Option<String>,
     after: Option<String>,
     /// Inside `( ... )` or `$( ... )`, where an assignment is a subshell's.
@@ -166,21 +166,8 @@ impl Locals {
     /// heredoc bodies removed, which is the text the shell parses.
     pub(crate) fn collect(separated: &[Token], scan_text: &str, ctx: &RiskContext) -> Self {
         let none = Self { values: Vec::new() };
-        // Quote removal can assemble a name the raw text never spells
-        // (`I''FS`, `DI''R`), so both the raw text and the resolved words are
-        // checked.
         let words: Vec<&str> = separated.iter().map(|token| token.text.as_str()).collect();
-        if scan_text.contains("IFS")
-            || words
-                .iter()
-                .any(|word| word.contains("IFS") || REBINDERS.contains(word) || *word == "eval" || *word == "source")
-            || OPTION_REBINDERS.iter().any(|(program, option)| {
-                words.contains(program)
-                    && words
-                        .iter()
-                        .any(|word| word.starts_with('-') && !word.starts_with("--") && word.contains(*option))
-            })
-        {
+        if may_rebind(&words, scan_text) {
             return none;
         }
         let segments = segments(separated);
@@ -245,14 +232,14 @@ impl Locals {
 
     /// The segment with each later use of a resolved variable replaced by its
     /// value. Segment numbers are the ones `split_segments` produces.
-    pub(crate) fn substitute(&self, index: usize, segment: Vec<Token>) -> Vec<Token> {
+    pub(crate) fn substitute(&self, index: usize, segment: Vec<Token>, ctx: &RiskContext) -> Vec<Token> {
         if self.values.is_empty() {
             return segment;
         }
         segment
             .into_iter()
             .map(|mut token| {
-                if let Some(text) = replace_leading(&token.text, &self.values, index) {
+                if let Some(text) = replace_leading(&token.text, &self.values, index, ctx) {
                     token.text = text;
                 }
                 token
@@ -261,8 +248,26 @@ impl Locals {
     }
 }
 
+/// Whether the command holds anything that can rebind a variable without
+/// spelling `NAME=`, or change how one splits.
+///
+/// Quote removal can assemble a name the raw text never spells (`I''FS`,
+/// `DI''R`), so both the raw text and the resolved words are checked.
+pub(crate) fn may_rebind(words: &[&str], scan_text: &str) -> bool {
+    scan_text.contains("IFS")
+        || words
+            .iter()
+            .any(|word| word.contains("IFS") || REBINDERS.contains(word) || *word == "eval" || *word == "source")
+        || OPTION_REBINDERS.iter().any(|(program, option)| {
+            words.contains(program)
+                && words
+                    .iter()
+                    .any(|word| word.starts_with('-') && !word.starts_with("--") && word.contains(*option))
+        })
+}
+
 /// Number segments exactly as `split_segments` does, keeping the separators.
-fn segments(tokens: &[Token]) -> Vec<Segment> {
+pub(crate) fn segments(tokens: &[Token]) -> Vec<Segment> {
     let mut out = Vec::new();
     let mut current: Vec<Token> = Vec::new();
     let mut before: Option<String> = None;
@@ -320,7 +325,7 @@ fn stricter(previous: Option<String>, next: &str) -> String {
 }
 
 /// The first word past grammar prefixes, where a block closer stands.
-fn first_word(tokens: &[Token]) -> Option<&str> {
+pub(crate) fn first_word(tokens: &[Token]) -> Option<&str> {
     tokens
         .iter()
         .map(|token| token.text.as_str())
@@ -329,7 +334,7 @@ fn first_word(tokens: &[Token]) -> Option<&str> {
 
 /// The word in command position, past grammar prefixes, prefix assignments,
 /// redirects, and wrappers with their options.
-fn command_word(tokens: &[Token]) -> Option<&str> {
+pub(crate) fn command_word(tokens: &[Token]) -> Option<&str> {
     tokens
         .iter()
         .filter(|token| !token.is_operator && !token.is_redirect_operand)
@@ -343,7 +348,7 @@ fn command_word(tokens: &[Token]) -> Option<&str> {
         })
 }
 
-fn is_unresolved_name(name: &str) -> bool {
+pub(crate) fn is_unresolved_name(name: &str) -> bool {
     UNRESOLVED_NAMES.contains(&name) || UNRESOLVED_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
@@ -370,24 +375,24 @@ fn assignments(tokens: &[Token]) -> Option<Vec<(&str, &str)>> {
     (!pairs.is_empty()).then_some(pairs)
 }
 
-fn is_identifier(name: &str) -> bool {
+pub(crate) fn is_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn is_identifier_char(c: char) -> bool {
+pub(crate) fn is_identifier_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
 /// Resolve a value's leading variable the same way a later use is resolved.
 fn resolve(raw: &str, values: &[Local], index: usize, ctx: &RiskContext) -> Option<String> {
-    let text = replace_leading(raw, values, index + 1).unwrap_or_else(|| raw.to_string());
+    let text = replace_leading(raw, values, index + 1, ctx).unwrap_or_else(|| raw.to_string());
     Some(super::paths::expand_known_prefix(&text, ctx))
 }
 
 /// A value that word splitting and globbing leave unchanged.
-fn is_literal_path(value: &str) -> bool {
+pub(crate) fn is_literal_path(value: &str) -> bool {
     !value.is_empty()
         && !value.chars().any(|c| {
             c.is_whitespace()
@@ -418,7 +423,7 @@ fn is_literal_path(value: &str) -> bool {
 
 /// `$NAME` or `${NAME}` at the start of `text`, followed by its end or `/`,
 /// replaced by the value of a variable assigned before segment `index`.
-fn replace_leading(text: &str, values: &[Local], index: usize) -> Option<String> {
+fn replace_leading(text: &str, values: &[Local], index: usize, ctx: &RiskContext) -> Option<String> {
     let rest = text.strip_prefix('$')?;
     let (name, tail) = match rest.strip_prefix('{') {
         Some(braced) => {
@@ -436,6 +441,11 @@ fn replace_leading(text: &str, values: &[Local], index: usize) -> Option<String>
     let local = values
         .iter()
         .find(|local| local.name == name && local.segment < index)?;
+    if let Some(below) = local.value.strip_prefix(super::fresh_paths::PATH)
+        && !super::fresh_paths::safe_when_unset(&format!("{below}{tail}"), ctx)
+    {
+        return None;
+    }
     Some(format!("{}{tail}", local.value))
 }
 
@@ -447,7 +457,7 @@ fn bound_once(text: &str, name: &str) -> bool {
 
 /// How many `NAME=` assignments `text` holds, or `None` when the name also
 /// appears in any form other than a `$NAME` or `${NAME}` reference.
-fn bound_count(text: &str, name: &str) -> Option<usize> {
+pub(crate) fn bound_count(text: &str, name: &str) -> Option<usize> {
     let mut assignments = 0;
     for (start, _) in text.match_indices(name) {
         let end = start + name.len();

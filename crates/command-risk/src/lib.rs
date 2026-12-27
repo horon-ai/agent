@@ -32,8 +32,10 @@
 //! why the catastrophic tier is a small, absolute, path-based deny that does
 //! not depend on parsing the command correctly.
 
+mod fresh_paths;
 mod gate;
 mod locals;
+mod loops;
 mod paths;
 mod tokenize;
 
@@ -206,14 +208,16 @@ pub fn assess(command: &str, ctx: &RiskContext) -> RiskAssessment {
 
     // A variable the command itself sets to a literal path is resolved before
     // classification, so `D=$HORON_AGENT_SCRATCH_DIR/x; cat > $D/a` is judged
-    // by the path it writes instead of as an unknowable runtime value.
-    let locals = locals::Locals::collect(
-        &tokenize::tokenize(command),
-        &tokenize::without_heredoc_bodies(command),
-        ctx,
-    );
-    for (index, segment) in tokenize::split_segments(command).into_iter().enumerate() {
-        assess_segment(&locals.substitute(index, segment), ctx, &mut findings);
+    // by the path it writes instead of as an unknowable runtime value. So is a
+    // path `mktemp` makes, and a loop variable for each word it takes.
+    let source = fresh_paths::name(&tokenize::without_heredoc_bodies(command));
+    let tokens = tokenize::tokenize(&source);
+    let locals = locals::Locals::collect(&tokens, &source, ctx);
+    let loops = loops::Loops::collect(&tokens, &source, ctx);
+    for (index, segment) in tokenize::split_segments(&source).into_iter().enumerate() {
+        for segment in loops.variants(index, locals.substitute(index, segment, ctx)) {
+            assess_segment(&segment, ctx, &mut findings);
+        }
     }
 
     // `"$(...)"`, backticks and unquoted heredoc bodies run commands the
