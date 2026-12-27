@@ -1509,6 +1509,18 @@ jobs:
             -- translate::cancel_tail::tests::
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
+            --timeout 600 --min-passed 3 \
+            -- translate::peer_turn::tests::
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
+            --timeout 600 --min-passed 1 \
+            -- translate::tests::a_message_sent_while_the_connection_moves_does_not_run_in_the_new_session
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
+            --timeout 600 --min-passed 1 \
+            -- translate::tests::the_done_of_a_reload_ends_no_turn
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
             --timeout 600 --min-passed 1 \
             -- translate::usage_report::tests::
           python3 scripts/ci/run_lib_tests.py \
