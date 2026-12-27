@@ -19,8 +19,11 @@ pub struct Approval {
     pub request_id: String,
     /// Tool name or action the decision covers.
     pub action: String,
-    /// The tool call the request holds, when only one can be.
+    /// The transcript's call the request holds: the one the event names, or,
+    /// from an older daemon, the only one it can be.
     pub call_id: Option<String>,
+    /// What is asked, when that call's own arguments do not say it.
+    pub summary: Option<String>,
     /// Whether the user has asked for this decision to apply to later calls too.
     pub always: bool,
 }
@@ -244,6 +247,7 @@ impl Prompt {
             request_id,
             action,
             call_id: None,
+            summary: None,
             always: false,
         })
     }

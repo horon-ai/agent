@@ -5,6 +5,7 @@ pub mod ambient;
 mod apply_patch;
 pub(crate) mod approval_override;
 mod approval_record;
+pub(crate) mod approval_subject;
 mod arg_repair;
 mod arg_repair_record;
 pub(crate) mod artifacts;
@@ -26,6 +27,7 @@ mod communicate;
 mod config_edit_notice;
 mod consult;
 pub(crate) mod own_swarm_summary;
+use approval_subject::{ApprovalSubject, queued_tool_approval};
 pub(crate) use consult::{mark_session_consult_policy, session_is_consult};
 mod context_notes;
 mod conversation_search;
@@ -169,27 +171,6 @@ pub(crate) fn forget_session_caches(session_id: &str) {
 
 use std::sync::{LazyLock, RwLock as StdRwLock};
 use tokio::sync::RwLock;
-
-/// Typed context for a refused tool call that has an actual queued request.
-#[derive(Debug)]
-pub(crate) struct QueuedToolApproval {
-    pub request_id: String,
-    message: String,
-}
-
-impl std::fmt::Display for QueuedToolApproval {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-fn queued_tool_approval(resolved_name: &str, reason: &str, request_id: String) -> anyhow::Error {
-    let message = format!(
-        "Tool '{resolved_name}' needs approval before it runs: {reason}. Request {request_id} \
-         is queued; answer it through the approval surface. Nothing was executed."
-    );
-    anyhow::Error::new(ToolRejected(message.clone())).context(QueuedToolApproval { request_id, message })
-}
 
 /// The four values every approval request is built from.
 ///
@@ -1329,6 +1310,7 @@ impl Registry {
 
         let system = crate::tool::ambient::shared_safety_system();
         let key = Self::approval_key(&ctx.session_id, resolved_name, input, ctx);
+        let subject = ApprovalSubject::of(ctx, input);
 
         // Claim the slot under one lock. Lookup and insert were separate before,
         // so two concurrent identical calls both missed and both enqueued, leaving
@@ -1416,7 +1398,7 @@ impl Registry {
                 );
             }
             if system.pending_requests().iter().any(|request| request.id == request_id) {
-                return Some(queued_tool_approval(resolved_name, reason, request_id));
+                return Some(queued_tool_approval(resolved_name, reason, request_id, subject));
             }
         }
 
@@ -1468,9 +1450,10 @@ impl Registry {
                     &request_id,
                     resolved_name,
                     horon_agent_time::Timestamp::now() + horon_agent_time::Duration::seconds(1800),
+                    subject.clone(),
                 );
                 crate::safety::dispatch_permission_notification(resolved_name, &description, &request_id);
-                Some(queued_tool_approval(resolved_name, reason, request_id))
+                Some(queued_tool_approval(resolved_name, reason, request_id, subject))
             }
             // Defensive: `request_permission` reports `Queued` unconditionally
             // today and has no failure return. The arm stays so a future failure

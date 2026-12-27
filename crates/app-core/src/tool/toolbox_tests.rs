@@ -389,3 +389,41 @@ async fn toolbox_run_refuses_a_tool_outside_the_session_allow_list() {
     assert!(error.contains("not allowed"), "{error}");
     assert!(error.contains(TOOLBOX_TOOL), "{error}");
 }
+
+/// Whoever answers has only the dispatcher's line in the transcript, so the
+/// request names that call and says itself what the target was asked to do.
+#[tokio::test]
+async fn an_approval_for_a_dispatched_call_names_its_line_and_its_arguments() {
+    let _guard = crate::storage::lock_test_env();
+    let _home = CoreHome::new();
+    let _policy = PolicyGuard::install(tiers(&[]));
+    run_approval::set_floor(SESSION, crate::config::ApprovalMode::All);
+    let registry = registry().await;
+    let input = json!({"text": "deploy with API_KEY=abcdef0123456789abcdef"});
+
+    let through = call(
+        &registry,
+        json!({"action": "run", "tool": "write_probe", "args": input.clone()}),
+    )
+    .await;
+    let direct = registry.execute("write_probe", input, context()).await;
+    run_approval::clear_floor(SESSION);
+
+    let asked = |result: Result<ToolOutput>| {
+        let error = result.expect_err("the mode asks first");
+        let queued = error
+            .downcast_ref::<approval_subject::QueuedToolApproval>()
+            .expect("a queued request");
+        (queued.tool.clone(), queued.subject.clone())
+    };
+    let (tool, subject) = asked(through);
+    assert_eq!(tool, "write_probe");
+    assert_eq!(subject.tool_call_id.as_deref(), Some("toolbox-call"));
+    let summary = subject.summary.expect("the dispatcher's line does not say it");
+    assert!(summary.contains("deploy with"), "{summary}");
+    assert!(!summary.contains("abcdef0123456789"), "{summary}");
+
+    let (_, subject) = asked(direct);
+    assert_eq!(subject.tool_call_id.as_deref(), Some("toolbox-call"));
+    assert_eq!(subject.summary, None, "a direct call's own line says it");
+}

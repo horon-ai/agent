@@ -1461,6 +1461,8 @@ mod tests {
             request_id: request_id.to_string(),
             action: "bash".to_string(),
             expires_at: None,
+            tool_call_id: None,
+            summary: None,
         }
     }
 

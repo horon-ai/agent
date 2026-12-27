@@ -801,8 +801,9 @@ impl Transcript {
 
     /// The argument summary of the call the request `request_id` is asking about.
     ///
-    /// An approval arrives with the tool name alone, so a prompt that named only
-    /// the name could not tell two parallel `bash` calls apart — and pairing by
+    /// An approval of a daemon older than protocol 1.34 arrives with the tool
+    /// name alone, so a prompt that named only the name could not tell two
+    /// parallel `bash` calls apart — and pairing by
     /// name alone showed a prompt the arguments of an unrelated call from an
     /// earlier turn, which is worse than showing nothing. The refusal the gate
     /// writes into the tool line carries the request id

@@ -46,8 +46,9 @@ impl Transcript {
 
     /// The call a request for the tool `action` holds, when only one can be.
     ///
-    /// A daemon that waits for the answer inside the call writes no refusal, so
-    /// no line names the request. The request arrives while the call it holds
+    /// For a daemon older than protocol 1.34, whose event names no call. One that
+    /// waits for the answer inside the call writes no refusal either, so no line
+    /// names the request. The request arrives while the call it holds
     /// runs, so a tool with one running call asks about that one. With a second
     /// one, or beside a call that runs other tools, nothing is certain.
     pub(crate) fn call_held_for(&self, action: &str) -> Option<String> {
@@ -65,12 +66,20 @@ impl Transcript {
         named.next().is_none().then(|| held.call_id.clone())
     }
 
-    /// The arguments of the call `approval` is about, when that is certain.
+    /// What `approval` lets run, when that is certain: the summary the event
+    /// carried, or the arguments of the call it is about.
     pub(crate) fn approval_target(&self, approval: &Approval) -> Option<String> {
+        if let Some(summary) = approval.summary.as_deref() {
+            return Some(tool_line::one_line(summary)).filter(|text| !text.is_empty());
+        }
         self.argument_summary_for_request(&approval.request_id).or_else(|| {
             let held = approval.call_id.as_deref()?;
             self.items.iter().find_map(|item| match item {
-                Item::Tool(call) if call.is_call(held) => tool_line::summarize(&call.input),
+                Item::Tool(call) if call.is_call(held) => {
+                    // A tool with no telling argument is described by all of them.
+                    tool_line::summarize(&call.input)
+                        .or_else(|| Some(tool_line::one_line(&call.input)).filter(|text| !text.is_empty()))
+                }
                 _ => None,
             })
         })

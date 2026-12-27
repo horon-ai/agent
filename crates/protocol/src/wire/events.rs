@@ -364,6 +364,15 @@ pub enum ServerEvent {
         action: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expires_at: Option<String>,
+        /// The transcript's call that waits: the gated call itself, or the
+        /// `toolbox`, `codemode`, `batch` or `eval` call it runs inside.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<String>,
+        /// What is asked, redacted and bounded. Set only when the arguments of
+        /// `tool_call_id` do not say it: a call made inside another one, and
+        /// the `request_permission` tool's own description.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
     },
 
     /// An approval request reached a final decision.

@@ -68,15 +68,15 @@ pub async fn capture_receipts<T>(
 }
 
 /// Both turn loops observe the tool error on the original caller's task.
-pub(crate) fn record_receipt(session_id: &str, tool: &str, error: &anyhow::Error) {
-    let Some(approval) = error.downcast_ref::<super::QueuedToolApproval>() else {
+pub(crate) fn record_receipt(session_id: &str, error: &anyhow::Error) {
+    let Some(approval) = error.downcast_ref::<super::approval_subject::QueuedToolApproval>() else {
         return;
     };
     if BUFFERED_APPROVALS
         .try_with(|active| {
             let mut active = active.borrow_mut();
             if active.0 == session_id {
-                active.1.insert(approval.request_id.clone(), tool.to_owned());
+                active.1.insert(approval.request_id.clone(), approval.tool.clone());
             }
         })
         .is_err()

@@ -1,3 +1,4 @@
+use super::approval_subject::ApprovalSubject;
 use super::{Tool, ToolContext, ToolOutput};
 use crate::ambient::{
     AmbientCycleResult, AmbientManager, AmbientState, BlockedApproval, BlockedApprovalStore, CycleStatus, Priority,
@@ -826,7 +827,13 @@ async fn execute_request_permission(
         ));
     }
 
-    emit_approval_pending(&ctx.session_id, &request_id, &params.action, expires_at);
+    emit_approval_pending(
+        &ctx.session_id,
+        &request_id,
+        &params.action,
+        expires_at,
+        ApprovalSubject::described(&ctx, &params.description),
+    );
 
     let outcome = wait_for_decision(&system, store.as_ref(), &request_id, std::process::id(), settings).await;
     let now = Timestamp::now();
@@ -1061,11 +1068,19 @@ fn timeout_default_text(approved: bool, timeout: Duration) -> String {
 /// `pub(crate)` because the tool approval gate in `tool::mod` queues requests on
 /// the same system and needs the same event: without it the request exists but a
 /// plain `serve` session has no way to show it.
-pub(crate) fn emit_approval_pending(session_id: &str, request_id: &str, action: &str, expires_at: Timestamp) {
+pub(crate) fn emit_approval_pending(
+    session_id: &str,
+    request_id: &str,
+    action: &str,
+    expires_at: Timestamp,
+    subject: ApprovalSubject,
+) {
     let event = ServerEvent::ApprovalPending {
         request_id: request_id.to_string(),
         action: action.to_string(),
         expires_at: Some(expires_at.to_rfc3339()),
+        tool_call_id: subject.tool_call_id,
+        summary: subject.summary,
     };
     report_emit(
         session_id,

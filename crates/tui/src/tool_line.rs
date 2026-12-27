@@ -437,7 +437,7 @@ fn unescape_partial(raw: &str) -> String {
 }
 
 /// Collapse whitespace so a value with newlines stays on one line.
-fn one_line(value: &str) -> String {
+pub(crate) fn one_line(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for word in value.split_whitespace() {
         if !out.is_empty() {

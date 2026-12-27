@@ -101,8 +101,8 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     if let Some(prompts::Prompt::Approval(approval)) = &app.prompt
         && fixed >= frame.area().height
     {
-        // A pending event names only the tool. Without a matching argument line,
-        // hiding the transcript would hide the command the user is approving.
+        // The card of a request whose call is unknown names only the tool: hiding
+        // the transcript would then hide the command the user is approving.
         if prompt_rows.len() > usize::from(frame.area().height) || app.transcript.approval_target(approval).is_none() {
             app.input_blocked = true;
             frame.render_widget(

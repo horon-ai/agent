@@ -84,16 +84,7 @@ impl Bridge<'_> {
 
 /// `for_subcall` repeats a byte-length-delimited parent envelope at each depth.
 pub(in crate::tool) fn inside_bridge(mut call: &str) -> bool {
-    while let Some((length, rest)) = call.split_once(':') {
-        let Ok(length) = length.parse::<usize>() else {
-            return false;
-        };
-        let Some((parent, suffix)) = rest.split_at_checked(length) else {
-            return false;
-        };
-        let Some(label) = suffix.strip_prefix(':') else {
-            return false;
-        };
+    while let Some((parent, label)) = horon_agent_tool_core::split_subcall(call) {
         if label.starts_with(SUBCALL_LABEL) {
             return true;
         }

@@ -16,6 +16,8 @@ fn approval_resolves_only_for_its_own_request() {
         expires_at: None,
     });
     app.apply_event(&ApiEvent::ApprovalResolved {
+        tool_call_id: None,
+        summary: None,
         session_id: "s1".into(),
         request_id: "other".into(),
         approved: true,

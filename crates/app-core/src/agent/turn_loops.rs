@@ -1996,7 +1996,7 @@ impl Agent {
                                         title: None,
                                     }));
 
-                                    crate::tool::run_approval::record_receipt(&self.session.id, &tc.name, &e);
+                                    crate::tool::run_approval::record_receipt(&self.session.id, &e);
                                     let error_msg = format!("Error: {}", e);
                                     self.note_a2ui_round_failure();
                                     if trace {

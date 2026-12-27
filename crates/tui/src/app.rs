@@ -929,14 +929,21 @@ impl App {
                     self.transcript.push_live_notice(text.clone());
                 }
             }
-            ApiEvent::ApprovalPending { request_id, action, .. } => {
-                // The event names the tool only. The prompt pairs with the line
-                // whose refusal names the request, or with the one running call
-                // it can be holding, so a decision is never shown another
-                // call's arguments.
+            ApiEvent::ApprovalPending {
+                request_id,
+                action,
+                tool_call_id,
+                summary,
+                ..
+            } => {
+                // The event names the call it holds. A daemon older than
+                // protocol 1.34 names the tool only: the prompt then pairs with
+                // the one running call it can be about, or with none, so a
+                // decision is never shown another call's arguments.
                 let mut prompt = Prompt::approval(request_id.clone(), action.clone());
                 if let Prompt::Approval(approval) = &mut prompt {
-                    approval.call_id = self.transcript.call_held_for(action);
+                    approval.call_id = tool_call_id.clone().or_else(|| self.transcript.call_held_for(action));
+                    approval.summary.clone_from(summary);
                 }
                 self.show_prompt(prompt);
                 // The call the request names is drawn as waiting from here on:
