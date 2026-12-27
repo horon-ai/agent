@@ -605,19 +605,40 @@ async fn send_history_from_persisted_session(
 /// Model names for the History payload, never waiting for a catalog build.
 ///
 /// Names from a warm routes memo ship directly. On a cold daemon, the active
-/// provider's already-loaded switching models ship immediately (filtered to
-/// listable chat names) while the full multi-profile routes memo warms in the
-/// background, so ACP `configOptions` and pickers see configured profile models
-/// on the very first session.
+/// provider's already-loaded switching models plus statically declared models
+/// from configured `[providers.<name>]` profiles ship immediately (filtered to
+/// listable chat names) while the full routes memo warms in the background, so
+/// ACP `configOptions` and pickers see configured multi-profile models on the
+/// very first session without waiting on disk or network I/O.
 fn available_models_for_history(provider: Arc<dyn Provider>) -> Vec<String> {
     if let Some(models) = provider.ready_models_display() {
         return models;
     }
-    let immediate: Vec<String> = provider
-        .available_models_for_switching()
-        .into_iter()
-        .filter(|model| crate::provider::is_listable_model_name(model))
-        .collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut immediate = Vec::new();
+    let mut push_model = |model: &str| {
+        let model = model.trim();
+        if !model.is_empty() && crate::provider::is_listable_model_name(model) && seen.insert(model.to_string()) {
+            immediate.push(model.to_string());
+        }
+    };
+    for model in provider.available_models_for_switching() {
+        push_model(&model);
+    }
+    for profile in crate::config::config().providers.values() {
+        let mut declared = false;
+        for model in &profile.models {
+            let text_capable = model.input.is_empty() || model.input.iter().any(|input| input == "text");
+            let id = model.id.trim();
+            if text_capable && !id.is_empty() {
+                declared = true;
+                push_model(id);
+            }
+        }
+        if !declared && let Some(default_model) = profile.default_model.as_deref() {
+            push_model(default_model);
+        }
+    }
     drop(tokio::task::spawn_blocking(move || provider.available_models_display()));
     immediate
 }

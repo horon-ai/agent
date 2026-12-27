@@ -601,6 +601,15 @@ fn per_user_container_refuses_insecure_home_without_mutating_it() {
         &["diagnostics", "nonexistent.rs"][..],
         &["package", "list"][..],
         &["volume", "quiesce"][..],
+        &["stats"][..],
+        &["export", "nonexistent"][..],
+        &["api-credentials", "list"][..],
+        &["skills", "list"][..],
+        &["persona", "list"][..],
+        &["permissions"][..],
+        &["pair", "--list"][..],
+        &["usage"][..],
+        &["model", "list"][..],
     ] {
         let output = run_hosted_probe(&user_home, &wide_home, Some(&runtime), args);
         assert!(

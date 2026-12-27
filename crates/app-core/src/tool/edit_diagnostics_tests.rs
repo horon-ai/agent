@@ -62,3 +62,21 @@ async fn a_change_starts_no_server() {
     let file = folder.path().join("a.py");
     assert_eq!(change("edit-diagnostics-elsewhere", &file, "wrong one").await, None);
 }
+
+#[tokio::test]
+async fn client_diagnostics_waits_past_initial_empty_clear() {
+    let folder = tempfile::tempdir().expect("a folder");
+    start_server(folder.path()).await;
+    let file = folder.path().join("check.py");
+    std::fs::write(&file, "wrong 한글 오류\nodd 경고\n").expect("write sample");
+
+    let client = Client::running(&file).await.expect("running fake server");
+    let found = client.diagnostics(&file, PATIENCE).await.expect("diagnostics");
+    assert_eq!(
+        found.len(),
+        2,
+        "must not return the initial empty publishDiagnostics clear: {found:?}"
+    );
+    assert!(found.iter().any(|item| item.message.contains("wrong 한글 오류")));
+    assert!(found.iter().any(|item| item.message.contains("odd 경고")));
+}

@@ -151,18 +151,19 @@ impl Client {
         now.saturating_sub(self.last_used_millis.load(Ordering::Relaxed)) / 1000
     }
 
-    /// Diagnostics for one file, waiting until the server publishes a report
-    /// for the content currently on disk or `timeout` elapses.
+    /// Diagnostics for one file, waiting until the server's report for the
+    /// content currently on disk settles or `timeout` elapses.
+    ///
+    /// Language servers routinely publish an empty clear before their analysis
+    /// finishes; waiting a brief quiet window after the first report prevents
+    /// returning that transient empty notification.
     pub async fn diagnostics(&self, path: &Path, timeout: Duration) -> Result<Vec<Diagnostic>> {
-        let path = canonical(path);
-        let uri = path_to_uri(&path);
-        self.touch();
-
-        let deadline = Instant::now() + timeout;
-        let baseline = self.ensure_open(&path).await?;
-        if let Some((_, items)) = self.report_after(&uri, baseline, deadline).await {
+        const SETTLE_QUIET: Duration = Duration::from_millis(250);
+        if let Some(items) = self.settled_diagnostics(path, timeout, SETTLE_QUIET).await? {
             return Ok(items);
         }
+        let path = canonical(path);
+        let uri = path_to_uri(&path);
         let items = self.diagnostics.lock().await.get(&uri).map(|s| s.items.clone());
         Ok(items.unwrap_or_default())
     }
