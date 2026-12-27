@@ -44,6 +44,15 @@ async fn read_default_output_is_byte_identical_to_legacy() {
     );
 }
 
+#[tokio::test]
+async fn read_distinguishes_empty_file_from_offset_past_eof() {
+    assert_eq!(read_fixture("", json!({})).await, "(empty file)");
+    assert_eq!(
+        read_fixture("alpha\nbeta\n", json!({"offset": 100, "limit": 10})).await,
+        "(no lines in requested range: starts at line 101, file has 2 lines)"
+    );
+}
+
 /// Points the process at a temporary `HORON_HOME` with the given config.
 pub(super) struct ConfigHome {
     _home: tempfile::TempDir,

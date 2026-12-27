@@ -214,6 +214,31 @@ pub(super) fn build_report(paths: &store::SessionPaths, id: &store::SessionId) -
     Ok(report)
 }
 
+pub(super) fn format_doctor_row(row: &Value) -> String {
+    let session_id = row["session_id"].as_str().unwrap_or("");
+    let layout = row["layout"].as_str().unwrap_or("");
+    let summary = if let Some(events) = row.get("events").and_then(Value::as_u64) {
+        format!("events={events}")
+    } else if let Some(messages) = row.get("messages").and_then(Value::as_u64) {
+        format!("messages={messages}")
+    } else if row["migration_required"] == json!(true) {
+        "migration_required=true".to_owned()
+    } else {
+        "events=0".to_owned()
+    };
+    match row
+        .get("torn_tail_bytes")
+        .and_then(Value::as_u64)
+        .filter(|&bytes| bytes > 0)
+    {
+        Some(torn) => format!(
+            "{session_id} [{layout}] {summary} torn_tail_bytes={torn} damage={}",
+            row["damage"]
+        ),
+        None => format!("{session_id} [{layout}] {summary} damage={}", row["damage"]),
+    }
+}
+
 pub(super) fn run(home: &Path, session: &str, json_output: bool) -> Result<()> {
     let id = super::parse_id(session)?;
     let report = build_report(&super::store_paths(home), &id)?;
@@ -420,5 +445,47 @@ mod tests {
         assert_eq!(report["summary"]["eligible_sessions"], 1);
         assert_eq!(report["summary"]["parked_sessions"], 1);
         Ok(())
+    }
+
+    #[test]
+    fn doctor_row_reports_torn_tail_and_legacy_counts() {
+        assert_eq!(
+            format_doctor_row(&json!({
+                "session_id": "ses_clean",
+                "layout": "canonical",
+                "events": 4,
+                "torn_tail_bytes": 0,
+                "damage": Value::Null,
+            })),
+            "ses_clean [canonical] events=4 damage=null"
+        );
+        assert_eq!(
+            format_doctor_row(&json!({
+                "session_id": "ses_torn",
+                "layout": "canonical",
+                "events": 4,
+                "torn_tail_bytes": 17,
+                "damage": Value::Null,
+            })),
+            "ses_torn [canonical] events=4 torn_tail_bytes=17 damage=null"
+        );
+        assert_eq!(
+            format_doctor_row(&json!({
+                "session_id": "ses_legacy",
+                "layout": "legacy",
+                "messages": 6,
+                "damage": Value::Null,
+            })),
+            "ses_legacy [legacy] messages=6 damage=null"
+        );
+        assert_eq!(
+            format_doctor_row(&json!({
+                "session_id": "ses_migrate",
+                "layout": "legacy",
+                "migration_required": true,
+                "damage": Value::Null,
+            })),
+            "ses_migrate [legacy] migration_required=true damage=null"
+        );
     }
 }

@@ -504,13 +504,7 @@ fn doctor(home: &Path, session: Option<&str>, json_output: bool) -> Result<()> {
         emit(true, &report)?;
     } else {
         for row in report["sessions"].as_array().into_iter().flatten() {
-            println!(
-                "{} [{}] events={} damage={}",
-                row["session_id"].as_str().unwrap_or(""),
-                row["layout"].as_str().unwrap_or(""),
-                row["events"].as_u64().unwrap_or(0),
-                row["damage"]
-            );
+            println!("{}", recovery::format_doctor_row(row));
         }
         println!(
             "checked {} session(s): {damaged} damaged, {migration_required} need an offline index migration",

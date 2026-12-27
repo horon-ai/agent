@@ -137,16 +137,44 @@ pub fn export_session_markdown(session: &Session) -> Result<String> {
     Ok(render_markdown(&session.history_messages()?))
 }
 
+/// True when a user-role text block is an internal `<system-reminder>` payload
+/// injected by the harness rather than user-authored conversation text.
+fn is_internal_system_reminder_block(role: &Role, block: &ContentBlock) -> bool {
+    *role == Role::User
+        && matches!(
+            block,
+            ContentBlock::Text { text, .. } if text.trim_start().starts_with("<system-reminder>")
+        )
+}
+
+fn block_renders(role: &Role, block: &ContentBlock) -> bool {
+    if is_internal_system_reminder_block(role, block) {
+        return false;
+    }
+    match block {
+        ContentBlock::ToolReference { .. } | ContentBlock::ProviderNative { .. } => false,
+        ContentBlock::OpenAIReasoning { summary, .. } => !summary.is_empty(),
+        a2ui @ ContentBlock::A2ui { .. } => a2ui.a2ui_text_card().is_some(),
+        _ => true,
+    }
+}
+
 /// Stream the redacted, truncated transcript directly into `sink`.
 pub(crate) fn stream_export(messages: &[StoredMessage], sink: &mut impl ExportSink) {
     let mut summary_scratch = String::new();
     for message in messages {
+        if !message.content.iter().any(|block| block_renders(&message.role, block)) {
+            continue;
+        }
         let role = match message.role {
             Role::User => "User",
             Role::Assistant => "Assistant",
         };
         sink.begin_message(role);
         for block in &message.content {
+            if is_internal_system_reminder_block(&message.role, block) {
+                continue;
+            }
             match block {
                 ContentBlock::Text { text, .. }
                 | ContentBlock::Reasoning { text }
