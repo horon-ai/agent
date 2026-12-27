@@ -98,3 +98,84 @@ fn history_reload_recovery_does_not_mark_delivered_until_continuation_is_accepte
 // loading_live_resume: History must read routing metadata from the state it
 // already holds instead of reloading the session from disk.
 // ---------------------------------------------------------------------------
+
+struct ColdCatalogProvider;
+
+#[async_trait::async_trait]
+impl crate::provider::Provider for ColdCatalogProvider {
+    async fn complete(
+        &self,
+        _messages: &[crate::message::Message],
+        _tools: &[crate::message::ToolDefinition],
+        _system: &str,
+        _resume_session_id: Option<&str>,
+    ) -> Result<crate::provider::EventStream> {
+        anyhow::bail!("unused")
+    }
+
+    fn name(&self) -> &str {
+        "cold"
+    }
+
+    fn available_models_for_switching(&self) -> Vec<String> {
+        vec![
+            "mock-ko".to_string(),
+            "mock-alt".to_string(),
+            "text-embedding-3-large".to_string(),
+        ]
+    }
+
+    fn fork(&self) -> std::sync::Arc<dyn crate::provider::Provider> {
+        std::sync::Arc::new(ColdCatalogProvider)
+    }
+}
+
+#[tokio::test]
+async fn cold_history_includes_active_listable_models_without_waiting_for_memo() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("temp horon home");
+    let prev_home = std::env::var_os("HORON_HOME");
+    crate::env::set_var("HORON_HOME", temp.path());
+    std::fs::write(
+        temp.path().join("config.toml"),
+        r#"
+[providers.secondary]
+type = "openai-compatible"
+base_url = "http://127.0.0.1:9999/v1"
+default_model = "sec-fallback"
+[[providers.secondary.models]]
+id = "sec-chat"
+[[providers.secondary.models]]
+id = "sec-image"
+input = ["image"]
+[[providers.secondary.models]]
+id = "text-embedding-3-small"
+
+[providers.tertiary]
+type = "openai-compatible"
+base_url = "http://127.0.0.1:9999/v1"
+default_model = "tert-default"
+"#,
+    )
+    .expect("write config");
+    crate::config::Config::invalidate_cache();
+
+    let provider: std::sync::Arc<dyn crate::provider::Provider> = std::sync::Arc::new(ColdCatalogProvider);
+    assert!(provider.ready_models_display().is_none());
+    let models = super::available_models_for_history(provider);
+
+    if let Some(prev) = prev_home {
+        crate::env::set_var("HORON_HOME", prev);
+    } else {
+        crate::env::remove_var("HORON_HOME");
+    }
+    crate::config::Config::invalidate_cache();
+
+    assert!(models.contains(&"mock-ko".to_string()), "{models:?}");
+    assert!(models.contains(&"mock-alt".to_string()), "{models:?}");
+    assert!(models.contains(&"sec-chat".to_string()), "{models:?}");
+    assert!(models.contains(&"tert-default".to_string()), "{models:?}");
+    assert!(!models.contains(&"sec-image".to_string()), "{models:?}");
+    assert!(!models.contains(&"text-embedding-3-large".to_string()), "{models:?}");
+    assert!(!models.contains(&"text-embedding-3-small".to_string()), "{models:?}");
+}

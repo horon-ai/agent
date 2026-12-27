@@ -106,13 +106,28 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         // the transcript would then hide the command the user is approving.
         if prompt_rows.len() > usize::from(frame.area().height) || app.transcript.approval_target(approval).is_none() {
             app.input_blocked = true;
-            frame.render_widget(
-                Paragraph::new(i18n::ui(app.language, i18n::UiKey::ApprovalPausedEnlarge)),
-                frame.area(),
-            );
+            let width = usize::from(frame.area().width).max(1);
+            let lines: Vec<Line<'static>> = i18n::ui(app.language, i18n::UiKey::ApprovalPausedEnlarge)
+                .lines()
+                .flat_map(|line| crate::wrap::wrap_line(&Line::from(Span::raw(line)), width))
+                .collect();
+            frame.render_widget(Paragraph::new(lines), frame.area());
         } else {
             frame.render_widget(Paragraph::new(prompt_rows), frame.area());
         }
+        return;
+    }
+    // A structured question owns every key while open, so on a short pane it
+    // takes the frame rather than letting the transcript and dock chop off its
+    // options or answer hint.
+    if matches!(app.prompt, Some(prompts::Prompt::Ask(_)))
+        && app.side.is_none()
+        && app.info.is_none()
+        && app.picker.is_none()
+        && app.overlay.is_none()
+        && fixed >= frame.area().height
+    {
+        frame.render_widget(Paragraph::new(prompt_rows), frame.area());
         return;
     }
     let popup_rows = match popup {

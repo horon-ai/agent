@@ -257,8 +257,10 @@ impl Turn {
                 },
             )],
             ServerEvent::Compaction { .. } => vec![frame::notice("info", "context compacted")],
-            // A cancel is reported by the prompt's `aborted` status.
-            ServerEvent::TurnStopped {
+            // A cancel is reported by the prompt's `aborted` status. The live
+            // daemon may deliver `Interrupted` directly before `TurnStopped`.
+            ServerEvent::Interrupted
+            | ServerEvent::TurnStopped {
                 reason: TurnStopReason::Interrupted,
                 ..
             } => {

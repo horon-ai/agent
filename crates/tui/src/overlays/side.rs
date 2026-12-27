@@ -417,8 +417,10 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
     }
 
     let question_len = ensure_question_lines(overlay, content.width, theme).len();
-    let q_rows = u16::try_from(question_len.clamp(1, 4)).unwrap_or(1);
-    let notices = overlay.notices.len().min(NOTICE_ROWS);
+    let max_q_rows = usize::from(content.height.saturating_sub(2)).clamp(1, 4);
+    let q_rows = u16::try_from(question_len.clamp(1, max_q_rows)).unwrap_or(1);
+    let max_notices = usize::from(content.height.saturating_sub(q_rows.saturating_add(2))).min(NOTICE_ROWS);
+    let notices = overlay.notices.len().min(max_notices);
     let layout = Layout::vertical([
         Constraint::Length(q_rows),
         Constraint::Length(1),
@@ -435,12 +437,11 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
         State::Failed(_) => Style::default().fg(theme.core.error),
         _ => Style::default().fg(theme.core.muted).add_modifier(Modifier::ITALIC),
     };
-    let status = look::truncate_text(
-        &overlay.status_line(),
-        usize::from(status_area.width).saturating_sub(2),
-        symbols.ellipsis,
-    )
-    .into_owned();
+    let raw_status = overlay.status_line().into_owned();
+    let status_budget = usize::from(status_area.width).saturating_sub(2);
+    let status_truncated = matches!(&overlay.state, State::Failed(_))
+        && unicode_width::UnicodeWidthStr::width(raw_status.as_str()) > status_budget;
+    let status = look::truncate_text(&raw_status, status_budget, symbols.ellipsis).into_owned();
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled(mark, mark_style),
@@ -450,19 +451,51 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
         status_area,
     );
 
-    ensure_answer_rows(overlay, body_area.width.max(1), theme);
-    let total_rows = overlay.answer_cache.rows.len();
-    overlay.rows = total_rows;
-    overlay.height = usize::from(body_area.height);
-    let top = overlay.top();
-    let slice_top = top.min(usize::from(u16::MAX));
-    let visible_end = slice_top.saturating_add(overlay.height).min(total_rows);
-    let visible = if slice_top < visible_end {
-        overlay.answer_cache.rows[slice_top..visible_end].to_vec()
+    if status_truncated {
+        let error_style = Style::default().fg(theme.core.error);
+        let wrapped_error = wrap_indented(
+            &Line::from(Span::styled(raw_status, error_style)),
+            usize::from(body_area.width.max(1)),
+            0,
+        );
+        let combined: Vec<Line<'static>> = if overlay.answer.is_empty() {
+            wrapped_error
+        } else {
+            ensure_answer_rows(overlay, body_area.width.max(1), theme);
+            let mut rows = overlay.answer_cache.rows.clone();
+            if !rows.is_empty() {
+                rows.push(Line::default());
+            }
+            rows.extend(wrapped_error);
+            rows
+        };
+        let total_rows = combined.len();
+        overlay.rows = total_rows;
+        overlay.height = usize::from(body_area.height);
+        let top = overlay.top();
+        let slice_top = top.min(usize::from(u16::MAX));
+        let visible_end = slice_top.saturating_add(overlay.height).min(total_rows);
+        let visible = if slice_top < visible_end {
+            combined[slice_top..visible_end].to_vec()
+        } else {
+            Vec::new()
+        };
+        frame.render_widget(Paragraph::new(visible), body_area);
     } else {
-        Vec::new()
-    };
-    frame.render_widget(Paragraph::new(visible), body_area);
+        ensure_answer_rows(overlay, body_area.width.max(1), theme);
+        let total_rows = overlay.answer_cache.rows.len();
+        overlay.rows = total_rows;
+        overlay.height = usize::from(body_area.height);
+        let top = overlay.top();
+        let slice_top = top.min(usize::from(u16::MAX));
+        let visible_end = slice_top.saturating_add(overlay.height).min(total_rows);
+        let visible = if slice_top < visible_end {
+            overlay.answer_cache.rows[slice_top..visible_end].to_vec()
+        } else {
+            Vec::new()
+        };
+        frame.render_widget(Paragraph::new(visible), body_area);
+    }
 
     if notices > 0 {
         // The newest notices are the ones that explain the current state, so
@@ -727,5 +760,31 @@ mod tests {
         let failed = rows(&render(&mut side, 60, 12, SymbolPreset::Unicode)).join("\n");
         assert!(!failed.contains("[31m") && !failed.contains("[0m"), "{failed}");
         assert!(failed.replace(' ', "").contains("실패원인세부"), "{failed}");
+
+        // Long failure messages that truncate in the 1-line header must wrap in full inside the body.
+        side.failed(
+            "하네스 연결이 실패했습니다: 세션 저장소 경로 접근 권한이 부족하여 곁가지 세션을 만들 수 없습니다"
+                .to_string(),
+        );
+        let narrow_fail = rows(&render(&mut side, 34, 12, SymbolPreset::Unicode)).join("\n");
+        let narrow_fail_compact = narrow_fail.replace(['\n', ' ', '│'], "");
+        assert!(
+            narrow_fail_compact.contains("곁가지세션을만들수없습니다"),
+            "long failure tail must remain readable in body:\n{narrow_fail}"
+        );
+
+        // Even after partial streamed answer text, a truncated long failure must remain readable in the body.
+        let mut mid_fail = SideOverlay::starting(2, "부분 실패 질문".to_string(), None);
+        mid_fail.set_language(horon_agent_tool_types::Language::Ko);
+        mid_fail.started("s_mid".to_string());
+        mid_fail.append("부분적으로 생성된 한국어 답변입니다.");
+        mid_fail
+            .failed("업스트림 스트림 연결이 중단되었습니다: 매우 긴 오류 메시지의 끝부분확인꼬리입니다".to_string());
+        let mid_text = rows(&render(&mut mid_fail, 34, 12, SymbolPreset::Unicode)).join("\n");
+        let mid_compact = mid_text.replace(['\n', ' ', '│'], "");
+        assert!(
+            mid_compact.contains("끝부분확인꼬리입니다"),
+            "mid-stream failure tail must stay readable alongside partial answer:\n{mid_text}"
+        );
     }
 }

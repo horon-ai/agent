@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
-use super::daemon::{daemon_lines, draw_daemon_footer};
+use super::daemon::{daemon_footer_text, daemon_lines, draw_daemon_footer};
 use super::{Mode, Row, SettingsOverlay};
 use crate::i18n::{self, UiKey};
 use crate::look;
@@ -70,22 +70,61 @@ pub fn draw(
         return None;
     }
     let panel = panel(area);
+    let compact = panel.height.saturating_sub(2) <= 3;
     let searching = !overlay.query.is_empty();
     let daemon_view = overlay.on_daemon_tab() && !searching;
     // The keys that work on this screen are written into the bottom border; a
     // mode that types into the footer keeps its hint beside what is typed.
-    let (hints, footer_rows) = match &overlay.mode {
-        Mode::Details { .. } => (i18n::ui(lang, UiKey::SettingsDetailKeys), 0),
-        _ if daemon_view => (i18n::ui(lang, UiKey::SettingsDaemonFooterKeys), 1),
-        Mode::Browse if searching => (i18n::ui(lang, UiKey::SettingsHintBrowseFiltered), 1),
-        Mode::Browse => (i18n::ui(lang, UiKey::SettingsHintBrowse), 1),
-        _ => ("", 2),
+    // At compact height (`inner.height == 3`), interactive modes collapse to
+    // one footer row so the selected setting stays visible above it, and move
+    // their second-line hint or validation error into the bottom border.
+    let (hints, hint_style, footer_rows) = match &overlay.mode {
+        Mode::Details { .. } => (
+            i18n::ui(lang, UiKey::SettingsDetailKeys),
+            Style::default().fg(theme.core.muted),
+            0,
+        ),
+        Mode::Browse if daemon_view => (
+            i18n::ui(lang, UiKey::SettingsDaemonFooterKeys),
+            Style::default().fg(theme.core.muted),
+            1,
+        ),
+        Mode::Browse if searching => (
+            i18n::ui(lang, UiKey::SettingsHintBrowseFiltered),
+            Style::default().fg(theme.core.muted),
+            1,
+        ),
+        Mode::Browse => (
+            i18n::ui(lang, UiKey::SettingsHintBrowse),
+            Style::default().fg(theme.core.muted),
+            1,
+        ),
+        Mode::Search if compact => (
+            i18n::ui(lang, UiKey::SettingsHintSearch),
+            Style::default().fg(theme.core.muted),
+            1,
+        ),
+        Mode::Pick { .. } if compact => (
+            i18n::ui(lang, UiKey::SettingsHintPickKeys),
+            Style::default().fg(theme.core.muted),
+            1,
+        ),
+        Mode::Edit { error, .. } if compact => match error.as_deref() {
+            Some(error) => (error, Style::default().fg(theme.core.error), 1),
+            None => (
+                i18n::ui(lang, UiKey::SettingsHintEditKeys),
+                Style::default().fg(theme.core.muted),
+                1,
+            ),
+        },
+        _ => ("", Style::default().fg(theme.core.muted), 2),
     };
-    let inner = frame::draw(
+    let inner = frame::draw_with_hint_style(
         frame,
         panel,
         i18n::ui(lang, UiKey::SettingsTitle),
         hints,
+        hint_style,
         theme,
         &symbols,
     );
@@ -161,10 +200,10 @@ pub fn draw(
     let mut lines: Vec<Line<'_>> = Vec::with_capacity(overlay.tab_rows.len().saturating_add(8));
     let mut selected_line = 0usize;
     if daemon_view {
-        // The daemon tab is a read-only table, so it draws its own rows and
-        // footer and returns before the registry path can draw a widget over
-        // a value no client can change. A filter outranks it, since the query
-        // names registry rows and leaves this tab with nothing to show.
+        // The daemon tab is a read-only table, so it draws its own rows. While
+        // browsing, it also draws its own footer and returns early; pressing `/`
+        // enters `Mode::Search` and falls through so the search bar and cursor
+        // render cleanly while the daemon rows remain visible until a query is typed.
         let lines = daemon_lines(overlay, theme, &symbols, body_area.width);
         let offset = match visible {
             0 => 0,
@@ -172,105 +211,108 @@ pub fn draw(
             _ => (overlay.daemon_row + 1 - visible) as u16,
         };
         frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), body_area);
-        draw_daemon_footer(frame, footer_area, overlay, theme);
-        return None;
-    }
-    const SPACES_20: &str = "                    ";
-    let mut group: Option<(&'static str, &'static str)> = None;
-    for (position, row) in overlay
-        .tab_rows
-        .iter()
-        .filter_map(|&index| overlay.rows.get(index))
-        .enumerate()
-    {
-        // A filter puts rows from every tab in one list, so the header names
-        // the tab as well: one `Content` heading under `Transcript` and another
-        // under `Editor` would read as the same group twice.
-        if group != Some((row.spec.ui.tab, row.spec.ui.group)) {
-            let group_style = Style::default().fg(theme.core.muted).add_modifier(Modifier::BOLD);
-            let group_label = i18n::settings_group(lang, row.spec.ui.group);
-            let line = if searching {
-                Line::from(Span::styled(
-                    format!(" {} · {}", i18n::settings_tab(lang, row.spec.ui.tab), group_label),
-                    group_style,
-                ))
-            } else {
-                Line::from(vec![
-                    Span::styled(" ", group_style),
-                    Span::styled(group_label, group_style),
-                ])
-            };
-            lines.push(line);
-            group = Some((row.spec.ui.tab, row.spec.ui.group));
+        if matches!(overlay.mode, Mode::Browse) {
+            draw_daemon_footer(frame, footer_area, overlay, theme, &symbols);
+            return None;
         }
-        let chosen = position == overlay.row;
-        if chosen {
-            selected_line = lines.len();
-        }
-        let selected = theme.selected();
-        let base = if chosen {
-            selected.fg(theme.core.text).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme.core.text)
-        };
-        let origin = if chosen {
-            selected.fg(theme.core.text).add_modifier(Modifier::ITALIC)
-        } else {
-            Style::default().fg(theme.core.muted)
-        };
-        let value_style = base.fg(theme.core.accent);
-        let label = i18n::setting_label(lang, row.id, row.spec.ui.label);
-        // A switch shows its box and its word, so the state is never colour alone.
-        let mark = match &row.value {
-            SettingValue::Bool(true) => format!("{} ", symbols.check_on),
-            SettingValue::Bool(false) => format!("{} ", symbols.check_off),
-            _ => String::new(),
-        };
-        let value = Span::styled(format!("{mark}{}", display_value(row, lang, detected)), value_style);
-        let source = Span::styled(display_source(row, lang), origin);
-        let label_cells = UnicodeWidthStr::width(label);
-        let mut spans = if chosen {
-            vec![
-                Span::styled(symbols.rail, selected.fg(theme.core.accent)),
-                Span::styled(" ", base),
-            ]
-        } else {
-            vec![Span::raw(" ".repeat(UnicodeWidthStr::width(symbols.rail) + 1))]
-        };
-        spans.push(Span::styled(label, base));
-        spans.push(Span::styled(
-            if label_cells < 20 {
-                &SPACES_20[..20 - label_cells]
-            } else {
-                " "
-            },
-            base,
-        ));
-        spans.push(value);
-        spans.push(source);
-        let mut spans = look::truncate_spans(spans, usize::from(body_area.width), symbols.ellipsis);
-        if chosen {
-            // The selected style runs to the edge, so the row reads as one block.
-            let used = look::spans_width(&spans);
-            let pad = usize::from(body_area.width).saturating_sub(used);
-            spans.push(Span::styled(crate::wrap::padding(pad).content, base));
-        }
-        lines.push(Line::from(spans));
-    }
-    if lines.is_empty() && searching {
-        // A filter with no hit is a result, not a blank panel: the screen says
-        // the query kept nothing so the row area reads as empty on purpose.
-        lines.push(Line::from(Span::styled(
-            i18n::ui(lang, UiKey::SettingsNothingMatches).replace("{query}", &overlay.query),
-            Style::default().fg(theme.core.muted),
-        )));
-    }
-    let offset = if visible == 0 || selected_line < visible {
-        0
     } else {
-        (selected_line + 1 - visible) as u16
-    };
-    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), body_area);
+        const SPACES_20: &str = "                    ";
+        let mut group: Option<(&'static str, &'static str)> = None;
+        for (position, row) in overlay
+            .tab_rows
+            .iter()
+            .filter_map(|&index| overlay.rows.get(index))
+            .enumerate()
+        {
+            // A filter puts rows from every tab in one list, so the header names
+            // the tab as well: one `Content` heading under `Transcript` and another
+            // under `Editor` would read as the same group twice.
+            if group != Some((row.spec.ui.tab, row.spec.ui.group)) {
+                let group_style = Style::default().fg(theme.core.muted).add_modifier(Modifier::BOLD);
+                let group_label = i18n::settings_group(lang, row.spec.ui.group);
+                let line = if searching {
+                    Line::from(Span::styled(
+                        format!(" {} · {}", i18n::settings_tab(lang, row.spec.ui.tab), group_label),
+                        group_style,
+                    ))
+                } else {
+                    Line::from(vec![
+                        Span::styled(" ", group_style),
+                        Span::styled(group_label, group_style),
+                    ])
+                };
+                lines.push(line);
+                group = Some((row.spec.ui.tab, row.spec.ui.group));
+            }
+            let chosen = position == overlay.row;
+            if chosen {
+                selected_line = lines.len();
+            }
+            let selected = theme.selected();
+            let base = if chosen {
+                selected.fg(theme.core.text).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.core.text)
+            };
+            let origin = if chosen {
+                selected.fg(theme.core.text).add_modifier(Modifier::ITALIC)
+            } else {
+                Style::default().fg(theme.core.muted)
+            };
+            let value_style = base.fg(theme.core.accent);
+            let label = i18n::setting_label(lang, row.id, row.spec.ui.label);
+            // A switch shows its box and its word, so the state is never colour alone.
+            let mark = match &row.value {
+                SettingValue::Bool(true) => format!("{} ", symbols.check_on),
+                SettingValue::Bool(false) => format!("{} ", symbols.check_off),
+                _ => String::new(),
+            };
+            let value = Span::styled(format!("{mark}{}", display_value(row, lang, detected)), value_style);
+            let source = Span::styled(display_source(row, lang), origin);
+            let label_cells = UnicodeWidthStr::width(label);
+            let mut spans = if chosen {
+                vec![
+                    Span::styled(symbols.rail, selected.fg(theme.core.accent)),
+                    Span::styled(" ", base),
+                ]
+            } else {
+                vec![Span::raw(" ".repeat(UnicodeWidthStr::width(symbols.rail) + 1))]
+            };
+            spans.push(Span::styled(label, base));
+            spans.push(Span::styled(
+                if label_cells < 20 {
+                    &SPACES_20[..20 - label_cells]
+                } else {
+                    " "
+                },
+                base,
+            ));
+            spans.push(value);
+            spans.push(source);
+            let mut spans = look::truncate_spans(spans, usize::from(body_area.width), symbols.ellipsis);
+            if chosen {
+                // The selected style runs to the edge, so the row reads as one block.
+                let used = look::spans_width(&spans);
+                let pad = usize::from(body_area.width).saturating_sub(used);
+                spans.push(Span::styled(crate::wrap::padding(pad).content, base));
+            }
+            lines.push(Line::from(spans));
+        }
+        if lines.is_empty() && searching {
+            // A filter with no hit is a result, not a blank panel: the screen says
+            // the query kept nothing so the row area reads as empty on purpose.
+            lines.push(Line::from(Span::styled(
+                i18n::ui(lang, UiKey::SettingsNothingMatches).replace("{query}", &overlay.query),
+                Style::default().fg(theme.core.muted),
+            )));
+        }
+        let offset = if visible == 0 || selected_line < visible {
+            0
+        } else {
+            (selected_line + 1 - visible) as u16
+        };
+        frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), body_area);
+    }
 
     let mut cursor = None;
     match &overlay.mode {
@@ -307,40 +349,68 @@ pub fn draw(
             );
         }
         Mode::Search => {
-            let description = overlay
-                .selected()
-                .map(|row| i18n::setting_description(lang, row.id, row.spec.ui.description))
-                .unwrap_or_else(|| i18n::ui(lang, UiKey::SettingsNoMatchSearch));
-            let description = crate::look::truncate_text(
-                description,
-                usize::from(footer_area.width.saturating_sub(1)),
-                symbols.ellipsis,
-            );
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(vec![
-                        Span::raw(" "),
-                        Span::styled(description, Style::default().fg(theme.core.text)),
-                    ]),
-                    Line::from(vec![
+            let query_budget = usize::from(footer_area.width).saturating_sub(2);
+            let shown_query =
+                crate::overlays::picker_draw::truncate_tail(overlay.query.as_str(), query_budget, symbols.ellipsis);
+            let shown_width = UnicodeWidthStr::width(shown_query.as_str());
+            if footer_area.height <= 1 {
+                frame.render_widget(
+                    Paragraph::new(Line::from(vec![
                         Span::styled(" /", Style::default().fg(theme.core.text)),
-                        Span::styled(overlay.query.as_str(), Style::default().fg(theme.core.text)),
-                        Span::styled(
-                            i18n::ui(lang, UiKey::SettingsHintSearch),
-                            Style::default().fg(theme.core.muted),
-                        ),
+                        Span::styled(shown_query, Style::default().fg(theme.core.text)),
+                    ])),
+                    footer_area,
+                );
+                let x = footer_area
+                    .x
+                    .saturating_add(2)
+                    .saturating_add(u16::try_from(shown_width).unwrap_or(u16::MAX))
+                    .min(footer_area.right().saturating_sub(1));
+                cursor = Some((x, footer_area.y));
+            } else {
+                let raw_description: Cow<'_, str> = if daemon_view {
+                    Cow::Owned(daemon_footer_text(overlay))
+                } else {
+                    Cow::Borrowed(
+                        overlay
+                            .selected()
+                            .map(|row| i18n::setting_description(lang, row.id, row.spec.ui.description))
+                            .unwrap_or_else(|| i18n::ui(lang, UiKey::SettingsNoMatchSearch)),
+                    )
+                };
+                let description = crate::look::truncate_text(
+                    raw_description.as_ref(),
+                    usize::from(footer_area.width.saturating_sub(1)),
+                    symbols.ellipsis,
+                )
+                .into_owned();
+                let hint_budget = query_budget.saturating_sub(shown_width);
+                let search_hint = if hint_budget > 0 {
+                    crate::look::truncate_text(i18n::ui(lang, UiKey::SettingsHintSearch), hint_budget, symbols.ellipsis)
+                } else {
+                    Cow::Borrowed("")
+                };
+                frame.render_widget(
+                    Paragraph::new(vec![
+                        Line::from(vec![
+                            Span::raw(" "),
+                            Span::styled(description, Style::default().fg(theme.core.text)),
+                        ]),
+                        Line::from(vec![
+                            Span::styled(" /", Style::default().fg(theme.core.text)),
+                            Span::styled(shown_query, Style::default().fg(theme.core.text)),
+                            Span::styled(search_hint, Style::default().fg(theme.core.muted)),
+                        ]),
                     ]),
-                ]),
-                footer_area,
-            );
-            // The query is typed on the footer's second line, after the ` /`,
-            // so the cursor follows the characters already typed.
-            let query_width = UnicodeWidthStr::width(overlay.query.as_str());
-            let x = footer_area
-                .x
-                .saturating_add(2)
-                .saturating_add(u16::try_from(query_width).unwrap_or(u16::MAX));
-            cursor = Some((x, footer_area.y.saturating_add(1)));
+                    footer_area,
+                );
+                let x = footer_area
+                    .x
+                    .saturating_add(2)
+                    .saturating_add(u16::try_from(shown_width).unwrap_or(u16::MAX))
+                    .min(footer_area.right().saturating_sub(1));
+                cursor = Some((x, footer_area.y.saturating_add(1)));
+            }
         }
         Mode::Pick { choices, index } => {
             let muted = Style::default().fg(theme.core.muted);
@@ -370,45 +440,65 @@ pub fn draw(
             if end < choices.len() {
                 spans.push(Span::styled(symbols.ellipsis, muted));
             }
-            let mut second = vec![Span::styled(i18n::ui(lang, UiKey::SettingsHintPickKeys), muted)];
-            if overlay.is_theme_pick() {
-                second.push(Span::raw("  "));
-                for color in [
-                    theme.core.accent,
-                    theme.core.text,
-                    theme.core.muted,
-                    theme.core.success,
-                    theme.core.warning,
-                    theme.core.error,
-                ] {
-                    second.push(Span::styled(symbols.bar_full.repeat(2), Style::default().fg(color)));
-                    second.push(Span::raw(" "));
+            if footer_area.height <= 1 {
+                frame.render_widget(Paragraph::new(Line::from(spans)), footer_area);
+            } else {
+                let mut second = vec![Span::styled(i18n::ui(lang, UiKey::SettingsHintPickKeys), muted)];
+                if overlay.is_theme_pick() {
+                    second.push(Span::raw("  "));
+                    for color in [
+                        theme.core.accent,
+                        theme.core.text,
+                        theme.core.muted,
+                        theme.core.success,
+                        theme.core.warning,
+                        theme.core.error,
+                    ] {
+                        second.push(Span::styled(symbols.bar_full.repeat(2), Style::default().fg(color)));
+                        second.push(Span::raw(" "));
+                    }
                 }
+                frame.render_widget(Paragraph::new(vec![Line::from(spans), Line::from(second)]), footer_area);
             }
-            frame.render_widget(Paragraph::new(vec![Line::from(spans), Line::from(second)]), footer_area);
         }
         Mode::Edit { buffer, error } => {
-            let (hint, style) = match error {
-                Some(error) => (error.as_str(), Style::default().fg(theme.core.error)),
-                None => (
-                    i18n::ui(lang, UiKey::SettingsHintEditKeys),
-                    Style::default().fg(theme.core.muted),
-                ),
-            };
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(vec![
+            let input_budget = usize::from(footer_area.width).saturating_sub(1);
+            let shown_buffer =
+                crate::overlays::picker_draw::truncate_tail(buffer.as_str(), input_budget, symbols.ellipsis);
+            let shown_width = UnicodeWidthStr::width(shown_buffer.as_str());
+            if footer_area.height <= 1 {
+                frame.render_widget(
+                    Paragraph::new(Line::from(vec![
                         Span::raw(" "),
-                        Span::styled(buffer.as_str(), Style::default().fg(theme.core.text)),
+                        Span::styled(shown_buffer, Style::default().fg(theme.core.text)),
+                    ])),
+                    footer_area,
+                );
+            } else {
+                let (hint, style) = match error {
+                    Some(error) => (error.as_str(), Style::default().fg(theme.core.error)),
+                    None => (
+                        i18n::ui(lang, UiKey::SettingsHintEditKeys),
+                        Style::default().fg(theme.core.muted),
+                    ),
+                };
+                let hint = crate::look::truncate_text(hint, input_budget, symbols.ellipsis);
+                frame.render_widget(
+                    Paragraph::new(vec![
+                        Line::from(vec![
+                            Span::raw(" "),
+                            Span::styled(shown_buffer, Style::default().fg(theme.core.text)),
+                        ]),
+                        Line::from(vec![Span::raw(" "), Span::styled(hint, style)]),
                     ]),
-                    Line::from(vec![Span::raw(" "), Span::styled(hint, style)]),
-                ]),
-                footer_area,
-            );
+                    footer_area,
+                );
+            }
             let x = footer_area
                 .x
                 .saturating_add(1)
-                .saturating_add(u16::try_from(UnicodeWidthStr::width(buffer.as_str())).unwrap_or(u16::MAX));
+                .saturating_add(u16::try_from(shown_width).unwrap_or(u16::MAX))
+                .min(footer_area.right().saturating_sub(1));
             cursor = Some((x, footer_area.y));
         }
     }
@@ -770,6 +860,120 @@ mod tests {
         assert!(
             hidden.contains("설정 숨김") && hidden.contains("esc로 닫기"),
             "hidden notice lost esc hint at 24x4:\n{hidden}"
+        );
+    }
+
+    #[test]
+    fn compact_settings_modes_keep_body_row_hints_errors_and_cursor_inside_panel() {
+        let mut overlay = SettingsOverlay::new(std::path::PathBuf::from("/nonexistent"));
+        overlay.set_language(Language::Ko, Language::Ko);
+        let theme = Theme::default();
+        let symbols = SymbolPreset::Unicode.symbols();
+
+        let render_compact =
+            |overlay: &SettingsOverlay, width: u16, height: u16| -> (String, Option<(u16, u16)>, Buffer) {
+                let mut cursor = None;
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+                terminal
+                    .draw(|frame| {
+                        cursor = draw(frame, frame.area(), overlay, &theme, symbols);
+                    })
+                    .expect("draw");
+                let buffer = terminal.backend().buffer().clone();
+                let text = (0..height)
+                    .map(|y| {
+                        let mut line = String::new();
+                        let mut x = 0u16;
+                        while x < width {
+                            let sym = buffer[(x, y)].symbol();
+                            let w = UnicodeWidthStr::width(sym).max(1);
+                            line.push_str(sym);
+                            x = x.saturating_add(u16::try_from(w).unwrap_or(1));
+                        }
+                        line
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (text, cursor, buffer)
+            };
+
+        // Mode::Search at 30x6 (inner height 3): query line and cursor stay inside footer row, never on border.
+        for ch in "/motion.spinner_interval".chars() {
+            overlay.on_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        let (search_text, search_cursor, _) = render_compact(&overlay, 30, 6);
+        let panel_rect = panel(Rect::new(0, 0, 30, 6));
+        assert!(
+            search_text.contains("스피너 간격"),
+            "search body row hidden:\n{search_text}"
+        );
+        assert!(search_text.contains("interval"), "search tail missing:\n{search_text}");
+        let (cx, cy) = search_cursor.expect("search cursor");
+        assert!(
+            cx < panel_rect.right() - 1,
+            "search cursor escaped right border: {cx} vs {panel_rect:?}"
+        );
+        assert!(
+            cy < panel_rect.bottom() - 1,
+            "search cursor landed on bottom border: {cy} vs {panel_rect:?}"
+        );
+
+        // Commit search -> Enter Mode::Edit, submit invalid number, check error appears in bottom border in red!
+        overlay.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        overlay.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        for ch in "99999999999999999999".chars() {
+            overlay.on_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        overlay.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let (edit_text, edit_cursor, edit_buf) = render_compact(&overlay, 34, 6);
+        let edit_panel = panel(Rect::new(0, 0, 34, 6));
+        assert!(edit_text.contains("스피너 간격"), "edit body row hidden:\n{edit_text}");
+        assert!(edit_text.contains("999999"), "edit tail missing:\n{edit_text}");
+        assert!(
+            edit_text.contains("스피너 간격 항목은"),
+            "compact edit error hidden:\n{edit_text}"
+        );
+        let (ex, ey) = edit_cursor.expect("edit cursor");
+        assert!(
+            ex < edit_panel.right() - 1,
+            "edit cursor escaped right border: {ex} vs {edit_panel:?}"
+        );
+        assert_eq!(ey, edit_panel.bottom() - 2);
+        // Bottom border error text uses error colour.
+        assert_eq!(
+            edit_buf[(edit_panel.x + 3, edit_panel.bottom() - 1)].fg,
+            theme.core.error
+        );
+    }
+
+    #[test]
+    fn pressing_slash_on_daemon_tab_shows_search_prompt_and_cursor() {
+        let mut overlay = SettingsOverlay::new(std::path::PathBuf::from("/nonexistent"));
+        overlay.set_language(Language::Ko, Language::Ko);
+        assert!(overlay.select_tab("Daemon"));
+        overlay.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+
+        let theme = Theme::default();
+        let symbols = SymbolPreset::Unicode.symbols();
+        let mut cursor = None;
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                cursor = draw(frame, frame.area(), &overlay, &theme, symbols);
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        let text: String = (0..12)
+            .map(|y| (0..60).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            cursor.is_some(),
+            "search cursor missing after `/` on daemon tab:\n{text}"
+        );
+        assert!(
+            text.contains(" /") && !text.contains("일치하는 설정이 없습니다"),
+            "daemon tab `/` must show search input without bogus no-match text:\n{text}"
         );
     }
 }

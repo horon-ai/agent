@@ -179,3 +179,117 @@ async fn gate_applies_on_both_dispatch_paths() {
 
     clear_state(session);
 }
+
+#[test]
+fn plan_command_reports_clear_off_state_accepts_reject_reason_and_localizes_korean() {
+    let _env = crate::storage::lock_test_env();
+    let home = IsolatedHome::new();
+    let cfg_path = crate::config::Config::path().expect("config path");
+    std::fs::create_dir_all(cfg_path.parent().expect("config dir")).expect("create config dir");
+    std::fs::write(&cfg_path, "[tools]\nplan_mode = true\n").expect("write config");
+    crate::config::Config::invalidate_cache();
+
+    let session = "plan-cmd-ux-ko";
+    clear_state(session);
+    crate::i18n::set_session_language_override(
+        session,
+        Some(horon_agent_tool_types::LanguageSetting::Explicit(Language::En)),
+    );
+
+    // `/plan off` must never contradict itself with "Plan mode is on. This session is 'off'."
+    let (_data, en_off) = command(session, &["off".to_string()]).expect("/plan off in en");
+    assert_eq!(en_off, "Plan mode is off for this session.");
+    assert!(!en_off.contains("Plan mode is on"), "{en_off}");
+
+    // `/plan on` -> submit -> `/plan reject <multi-word reason>` succeeds and carries the reason.
+    let (_data, en_on) = command(session, &["on".to_string()]).expect("/plan on in en");
+    assert!(en_on.contains("Plan mode is active"), "{en_on}");
+    record_submission(
+        session,
+        SubmittedPlan {
+            request_id: "req-reject-en".to_string(),
+            text: "Step 1: edit code and run test.".to_string(),
+            files: vec!["src/main.rs".to_string()],
+        },
+    );
+    set_state(session, PlanState::PendingApproval);
+    let (data, en_reject) = command(
+        session,
+        &[
+            "reject".to_string(),
+            "add".to_string(),
+            "unit".to_string(),
+            "tests".to_string(),
+        ],
+    )
+    .expect("/plan reject with reason");
+    assert_eq!(data["rejection_reason"], "add unit tests");
+    assert_eq!(state_for(session), PlanState::Planning);
+    assert!(en_reject.contains("add unit tests"), "{en_reject}");
+
+    // Switch session to Korean and verify status, off, review, and reject with Korean reason.
+    crate::i18n::set_session_language_override(
+        session,
+        Some(horon_agent_tool_types::LanguageSetting::Explicit(Language::Ko)),
+    );
+    let (_data, ko_on) = command(session, &["on".to_string()]).expect("/plan on in ko");
+    assert!(ko_on.contains("계획 모드가 켜져 있습니다"), "{ko_on}");
+
+    record_submission(
+        session,
+        SubmittedPlan {
+            request_id: "req-reject-ko".to_string(),
+            text: "1단계: 수정 후 회귀 시험 및 검증 실행".to_string(),
+            files: vec!["src/main.rs".to_string()],
+        },
+    );
+    set_state(session, PlanState::PendingApproval);
+    let (_data, ko_review) = command(session, &["review".to_string()]).expect("/plan review in ko");
+    assert!(ko_review.contains("검토 결과입니다"), "{ko_review}");
+    assert!(ko_review.contains("지적 사항이 없습니다"), "{ko_review}");
+
+    // A flawed plan under Korean renders every finding detail in Korean (never mixed English).
+    record_submission(
+        session,
+        SubmittedPlan {
+            request_id: "req-flawed-ko".to_string(),
+            text: "코드만 수정".to_string(),
+            files: vec!["../escape.rs".to_string(), "../escape.rs".to_string()],
+        },
+    );
+    let (_data, ko_flawed) = command(session, &["review".to_string()]).expect("/plan review flawed in ko");
+    assert!(ko_flawed.contains("작업 폴더 바깥으로 벗어납니다"), "{ko_flawed}");
+    assert!(ko_flawed.contains("중복 기재되어 있습니다"), "{ko_flawed}");
+    assert!(
+        ko_flawed.contains("테스트, 검증 또는 빌드 단계가 본문에 없습니다"),
+        "{ko_flawed}"
+    );
+    assert!(!ko_flawed.contains("the text names no test"), "{ko_flawed}");
+
+    let (ko_data, ko_reject) = command(
+        session,
+        &[
+            "reject".to_string(),
+            "회귀".to_string(),
+            "테스트".to_string(),
+            "추가".to_string(),
+        ],
+    )
+    .expect("/plan reject with Korean reason");
+    assert_eq!(ko_data["rejection_reason"], "회귀 테스트 추가");
+    assert!(
+        ko_reject.contains("계획을 거부했습니다 (회귀 테스트 추가)"),
+        "{ko_reject}"
+    );
+
+    let (_data, ko_off) = command(session, &["off".to_string()]).expect("/plan off in ko");
+    assert!(ko_off.contains("계획 모드가 꺼져 있습니다"), "{ko_off}");
+
+    // Non-reject commands still reject extra arguments with localized usage.
+    let err = command(session, &["status".to_string(), "extra".to_string()]).expect_err("extra arg rejected");
+    assert!(err.to_string().contains("사용법: /plan"), "{err}");
+
+    crate::i18n::set_session_language_override(session, None);
+    clear_state(session);
+    drop(home);
+}

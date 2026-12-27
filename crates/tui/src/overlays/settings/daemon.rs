@@ -89,21 +89,37 @@ pub(super) fn daemon_lines(
         .collect()
 }
 
-/// The daemon tab's footer: what the row is, and the two keys it answers to.
-pub(super) fn draw_daemon_footer(frame: &mut Frame<'_>, area: Rect, overlay: &SettingsOverlay, theme: &Theme) {
+/// The daemon tab's footer description text.
+pub(super) fn daemon_footer_text(overlay: &SettingsOverlay) -> String {
     let lang = overlay.language();
-    let description = match overlay.daemon() {
+    match overlay.daemon() {
         DaemonSettings::Unavailable(reason) | DaemonSettings::Failed(reason) => reason.clone(),
         DaemonSettings::Unknown | DaemonSettings::Loaded(_) => overlay
             .selected_daemon()
             .map(|row| i18n::ui(lang, UiKey::SettingsDaemonReadOnly).replace("{key}", &row.key))
             .unwrap_or_else(|| overlay.daemon().notice_in(lang).to_string()),
-    };
+    }
+}
+
+/// The daemon tab's footer: what the row is, and the two keys it answers to.
+pub(super) fn draw_daemon_footer(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    overlay: &SettingsOverlay,
+    theme: &Theme,
+    symbols: &Symbols,
+) {
+    let description = daemon_footer_text(overlay);
+    let description = look::truncate_text(
+        &description,
+        usize::from(area.width.saturating_sub(1)),
+        symbols.ellipsis,
+    );
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            format!(" {description}"),
-            Style::default().fg(theme.core.text),
-        ))),
+        Paragraph::new(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(description, Style::default().fg(theme.core.text)),
+        ])),
         area,
     );
 }

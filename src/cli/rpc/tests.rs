@@ -339,6 +339,27 @@ async fn cancelled_and_failed_prompts_say_so() {
     assert_eq!(of_type(&frames, "prompt_result")[0]["status"], "aborted");
     assert_eq!(of_type(&frames, "turn_end")[0]["message"]["stopReason"], "aborted");
 
+    // Live daemons can terminate an aborted turn with `interrupted` directly
+    // (before any `turn_stopped`); the assistant message must still close with
+    // `stopReason: "aborted"`.
+    host.send(json!({"id": "p1b", "type": "prompt", "message": "go directly"}))
+        .await;
+    let _message_id = daemon.recv_type("message").await["id"].clone();
+    host.send(json!({"id": "a1b", "type": "abort"})).await;
+    daemon.recv_type("cancel").await;
+    daemon.send(json!({"type": "text_delta", "text": "부분"})).await;
+    daemon.send(json!({"type": "interrupted"})).await;
+    let direct_frames = prompt_frames(&mut host, "p1b").await;
+    assert_eq!(of_type(&direct_frames, "prompt_result")[0]["status"], "aborted");
+    assert_eq!(
+        of_type(&direct_frames, "message_end")[1]["message"]["stopReason"],
+        "aborted"
+    );
+    assert_eq!(
+        of_type(&direct_frames, "turn_end")[0]["message"]["stopReason"],
+        "aborted"
+    );
+
     host.send(json!({"id": "p2", "type": "prompt", "message": "again"}))
         .await;
     let message_id = daemon.recv_type("message").await["id"].clone();
