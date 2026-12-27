@@ -346,6 +346,7 @@ pub fn run_pair_command(list: bool, revoke: Option<String>) -> Result<()> {
     }
 
     let code = registry.generate_pairing_code();
+    registry.save()?;
     let connect_host = resolve_connect_host(&gw_config.bind_addr);
     let pair_uri = format!(
         "horon-agent://pair?host={}&port={}&code={}",

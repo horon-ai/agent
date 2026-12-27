@@ -73,3 +73,25 @@ fn test_authorize_ws_device_rejects_unknown_and_revoked_with_401() {
     let err = auth::authorize_ws_device(&registry, &token).expect_err("revoked token must be rejected");
     assert_eq!(err.status(), 401);
 }
+
+#[test]
+fn a_pairing_code_ends_after_too_many_wrong_ones() {
+    let _home = IsolatedHome::new();
+    let mut registry = DeviceRegistry::default();
+    let wrong = |code: &str| if code == "000000" { "000001" } else { "000000" };
+
+    let code = registry.generate_pairing_code();
+    for _ in 0..9 {
+        assert!(!registry.validate_code(wrong(&code)));
+    }
+    // Every guess is on disk, because each request reads the registry again.
+    registry = DeviceRegistry::load();
+    assert!(registry.validate_code(&code), "a few typing mistakes are fine");
+
+    let code = registry.generate_pairing_code();
+    for _ in 0..10 {
+        assert!(!registry.validate_code(wrong(&code)));
+    }
+    registry = DeviceRegistry::load();
+    assert!(!registry.validate_code(&code));
+}

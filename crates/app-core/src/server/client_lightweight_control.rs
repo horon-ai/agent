@@ -276,6 +276,7 @@ pub(super) async fn handle_lightweight_control_request(
         ensure_lightweight_swarm_member(session_id, sessions, swarm_members, swarms_by_id).await;
     }
 
+    let request = super::comm_target::by_session_id(request, swarm_members).await;
     match request {
         Request::Reload {
             id,

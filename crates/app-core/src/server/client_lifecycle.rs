@@ -1333,6 +1333,7 @@ pub(super) async fn handle_client(
             continue;
         }
 
+        let request = super::comm_target::by_session_id(request, &swarm_members).await;
         match request {
             Request::ConfigureTools { .. } | Request::ListTools { .. } | Request::ToolResult { .. } => unreachable!("SDK controls dispatched before acknowledgment"),
             // Reaches here only from a connection that already attached a session.

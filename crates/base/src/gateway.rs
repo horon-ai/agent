@@ -41,6 +41,10 @@ pub use registry::DeviceRegistry;
 /// Default gateway port ("jc" on phone keypad = 52, but we use 7643)
 pub const DEFAULT_PORT: u16 = 7643;
 const WEBSOCKET_KEEPALIVE_INTERVAL_SECS: u64 = 20;
+/// How long a connection may take to send its request headers.
+const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// How soon a device whose pairing was removed loses its open connection.
+const REVOCATION_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Gateway configuration
 #[derive(Debug, Clone)]
@@ -100,7 +104,7 @@ pub async fn run_gateway(
 
 /// Route an incoming TCP connection: either plain HTTP (pair/health) or WebSocket.
 ///
-/// We peek at the first chunk to check for the Upgrade: websocket header.
+/// We peek at the headers to check for the Upgrade: websocket header.
 /// Plain HTTP requests get handled inline; WebSocket connections proceed to
 /// the existing auth + bridge flow.
 async fn handle_connection(
@@ -109,9 +113,9 @@ async fn handle_connection(
     registry: Arc<tokio::sync::RwLock<DeviceRegistry>>,
     client_tx: tokio::sync::mpsc::UnboundedSender<GatewayClient>,
 ) -> Result<()> {
-    let mut peek_buf = [0u8; 2048];
-    let n = tcp_stream.peek(&mut peek_buf).await?;
-    let request_head = String::from_utf8_lossy(&peek_buf[..n]);
+    let request_head = tokio::time::timeout(REQUEST_HEAD_TIMEOUT, peek_request_head(&tcp_stream))
+        .await
+        .map_err(|_| anyhow::anyhow!("no complete request arrived within {REQUEST_HEAD_TIMEOUT:?}"))??;
 
     let is_websocket = request_head.lines().any(|line| {
         let lower = line.to_lowercase();
@@ -122,6 +126,31 @@ async fn handle_connection(
         handle_ws_connection(tcp_stream, peer_addr, registry, client_tx).await
     } else {
         handle_http(tcp_stream, peer_addr, registry).await
+    }
+}
+
+/// The request's headers, left in the socket for whoever handles it. They can
+/// arrive in pieces, so a first look may end before the Upgrade header.
+async fn peek_request_head(tcp_stream: &tokio::net::TcpStream) -> Result<String> {
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        let n = tcp_stream.peek(&mut buf).await?;
+        if n == 0 || n == buf.len() || find_header_end(&buf[..n]).is_some() {
+            return Ok(String::from_utf8_lossy(&buf[..n]).into_owned());
+        }
+        // Peeking returns at once while anything is buffered.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Returns once `token` no longer belongs to a paired device.
+async fn until_revoked(token: &str) {
+    let mut interval = tokio::time::interval(REVOCATION_CHECK_INTERVAL);
+    loop {
+        interval.tick().await;
+        if DeviceRegistry::load().validate_token(token).is_none() {
+            return;
+        }
     }
 }
 
@@ -302,6 +331,9 @@ async fn handle_ws_connection(
         _ = &mut ws_to_unix => {}
         _ = &mut unix_to_ws => {}
         _ = &mut keepalive => {}
+        _ = until_revoked(&token) => {
+            logging::info(&format!("Gateway: {device_name} is no longer paired; closing its connection"));
+        }
     }
 
     ws_to_unix.abort();
@@ -477,11 +509,17 @@ async fn handle_pair_request(body: &str, registry: &Arc<tokio::sync::RwLock<Devi
     *reg = DeviceRegistry::load();
 
     if !reg.validate_code(&req.code) {
-        let body = serde_json::json!({"error": "Invalid or expired pairing code"});
+        let body = serde_json::json!({"error": "Invalid or expired pairing code; `horon pair` makes a new one"});
         return http_response(401, "Unauthorized", &body.to_string());
     }
 
     let token = reg.pair_device(req.device_id.clone(), req.device_name.clone(), req.apns_token);
+    // A token nobody stored is refused on the first connection.
+    if let Err(error) = reg.save() {
+        logging::error(&format!("Gateway: cannot store the paired device: {error:#}"));
+        let body = serde_json::json!({"error": "The device could not be stored; see the server log"});
+        return http_response(500, "Internal Server Error", &body.to_string());
+    }
 
     logging::info(&format!(
         "Gateway: paired device '{}' ({})",

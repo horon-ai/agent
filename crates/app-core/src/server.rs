@@ -32,6 +32,7 @@ mod comm_graph;
 mod comm_plan;
 mod comm_session;
 mod comm_sync;
+mod comm_target;
 mod comm_worktree;
 mod configured_name;
 mod effective_settings;

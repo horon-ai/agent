@@ -729,7 +729,7 @@ pub(super) async fn handle_comm_spawn(
     {
         Ok(new_session_id) => PersistedSwarmMutationResponse::Spawn { new_session_id },
         Err(error) => PersistedSwarmMutationResponse::Error {
-            message: format!("Failed to spawn agent: {error}"),
+            message: format!("Failed to spawn agent: {error:#}"),
             retry_after_secs: None,
         },
     };
@@ -977,7 +977,7 @@ async fn resolve_stop_target_session(
 
     match matches.len() {
         0 => Err(format!(
-            "Unknown swarm session '{target}'. Use an exact session ID, unique friendly name, or unique session ID prefix/suffix."
+            "Unknown swarm session '{target}'. Use an exact session ID, or a label, friendly name, or session ID prefix/suffix that only one member has."
         )),
         1 => Ok(matches.remove(0).0),
         _ => Err(format!(

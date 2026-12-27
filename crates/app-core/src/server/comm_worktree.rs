@@ -269,6 +269,7 @@ fn discard_checkout(child: &WorktreeChild) -> Result<()> {
         Isolation::Clone => git_clone_isolation::remove(Path::new(&child.checkout)),
         _ => {
             git_worktree::remove(&child.parent_working_dir, &child.path)?;
+            git_clone_isolation::remove_owner_marker(Path::new(&child.checkout));
             git_worktree::delete_branch(&child.parent_working_dir, &child.branch)
         }
     }

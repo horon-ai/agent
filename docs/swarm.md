@@ -15,7 +15,7 @@ Outside those modes, `[agents] swarm_delegation` controls automatic `task` guida
 | What is running | `action: "list"` or `"status"`; `/swarm` in the terminal client |
 | Wait for children | `action: "await_members"` (wakes you with the reports; with `wake: false` the user sees them and you have them at the next turn), or `wait` `wait` |
 | Read a finished child's result | `read agent://<id>` or `read history://<id>` |
-| Talk to a child | `action: "message"`, `"dm"`, `"broadcast"`, or the `irc` tool ([irc.md](irc.md)) |
+| Talk to a child | `action: "message"`, `"dm"`, `"broadcast"`, or the `irc` tool ([irc.md](irc.md)). Name it by `label`, friendly name or session id |
 | Stop or clean up | `action: "stop"`, `"cleanup"` |
 | Named roles available | `action: "list_agent_defs"`, or `horon agents` |
 | Models a child can use | `action: "list_models"` |
@@ -28,7 +28,15 @@ Outside those modes, `[agents] swarm_delegation` controls automatic `task` guida
 | `worktree` | Its own git worktree |
 | `clone` | Its own clone |
 
-Use `worktree` or `clone` when children edit files in parallel.
+Use `worktree` or `clone` when children edit files in parallel. `clone` needs a file system with copy-on-write copies (APFS, Btrfs, XFS); elsewhere the spawn says so and `worktree` is the choice.
+
+`iso_apply` says what happens to the child's work when it ends:
+
+| `iso_apply` | Result |
+| --- | --- |
+| `apply` (default) | Its changes are committed and merged into the branch you are on. A conflict stops the merge and keeps the checkout |
+| `keep` | The checkout and its branch stay for you to look at |
+| `drop` | The checkout is removed, unless it has uncommitted changes |
 
 ## Model a child runs
 

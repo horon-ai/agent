@@ -1950,7 +1950,7 @@ impl Tool for CommunicateTool {
                 },
                 "to_session": {
                     "type": "string",
-                    "description": "Session ID or unique friendly name of one agent. Alias of target_session."
+                    "description": "Session ID, label or friendly name of one agent. Alias of target_session."
                 },
                 "to_swarm": {
                     "type": "string",
@@ -1960,7 +1960,7 @@ impl Tool for CommunicateTool {
                 "reason": { "type": "string" },
                 "target_session": {
                     "type": "string",
-                    "description": "Session ID or unique friendly name for management actions. Alias of to_session."
+                    "description": "Session ID, label or friendly name for management actions. Alias of to_session."
                 },
                 "role": {
                     "type": "string",

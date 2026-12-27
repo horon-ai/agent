@@ -108,9 +108,19 @@ pub fn write_owner_marker(checkout: &Path, kind: &str, base_head: &str, session_
     std::fs::write(marker_path(checkout), text).context("Cannot write the checkout owner marker")
 }
 
-/// Drop a checkout's owner marker. Missing markers are not an error.
+/// Drop a checkout's owner marker, and the shared root once nothing is left in
+/// it. Missing markers are not an error.
 pub fn remove_owner_marker(checkout: &Path) {
     let _ = std::fs::remove_file(marker_path(checkout));
+    remove_empty_root(checkout);
+}
+
+/// Only an empty folder can be removed this way, so another checkout keeps it.
+fn remove_empty_root(checkout: &Path) {
+    let removed = checkout.parent().is_some_and(|root| std::fs::remove_dir(root).is_ok());
+    if removed {
+        crate::logging::info(&format!("SWARM_ISOLATION_ROOT_REMOVED of={}", checkout.display()));
+    }
 }
 
 /// Read a checkout's owner marker, or `None` when it is missing or malformed.
@@ -179,6 +189,7 @@ pub fn create(working_dir: &str, branch: &str) -> Result<CloneChild> {
 
     if let Err(error) = clone_tree(&source, &dest) {
         let _ = std::fs::remove_dir_all(&dest);
+        remove_empty_root(&dest);
         bail!("Clone isolation is not available on this filesystem ({error}); use isolation=worktree.");
     }
     let prepared = (|| -> Result<()> {

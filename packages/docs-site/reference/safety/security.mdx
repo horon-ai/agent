@@ -282,7 +282,9 @@ reach.
   tenant's, so one tenant's tokens cannot authenticate another tenant's listener.
 - The gateway (`[gateway]`, the WebSocket pairing surface) and the harness API
   listener are separate surfaces with separate registries; neither surface's
-  token is accepted by the other.
+  token is accepted by the other. A pairing code pairs one device and ends after
+  five minutes or ten wrong codes. Removing a device (`horon pair --revoke`,
+  `/remote revoke`) also closes its open connection within seconds.
 - Exposure does not authenticate a person, only a credential. On a hosting
   provider the private network (`6PN` on Fly.io) keeps other organizations out
   but treats every process on it as trusted, and a public port is public. The

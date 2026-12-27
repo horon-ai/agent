@@ -9,6 +9,9 @@ use horon_agent_gateway_types::{PairedDevice, PairingCode};
 // Device registry (persisted to ~/.horon/devices.json)
 // ---------------------------------------------------------------------------
 
+/// Wrong codes a pending pairing code survives.
+const MAX_MISSES: u8 = 10;
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct DeviceRegistry {
     pub devices: Vec<PairedDevice>,
@@ -26,18 +29,17 @@ impl DeviceRegistry {
         if !path.exists() {
             return Self::default();
         }
-        match std::fs::read_to_string(&path) {
-            Ok(contents) => serde_json::from_str(&contents).unwrap_or_default(),
-            Err(_) => Self::default(),
-        }
+        storage::read_json(&path).unwrap_or_else(|error| {
+            crate::logging::error(&format!("Gateway: cannot read the paired devices: {error:#}"));
+            Self::default()
+        })
     }
 
-    /// Save to ~/.horon/devices.json
+    /// Save to ~/.horon/devices.json, which only its owner may read: a pending
+    /// code in it pairs a device.
     pub fn save(&self) -> Result<()> {
         let path = storage::horon_agent_dir()?.join("devices.json");
-        let contents = serde_json::to_string_pretty(self)?;
-        std::fs::write(&path, contents)?;
-        Ok(())
+        storage::write_json_secret(&path, self)
     }
 
     /// Generate a 6-digit pairing code, valid for 5 minutes
@@ -56,6 +58,7 @@ impl DeviceRegistry {
             code: code.clone(),
             created_at: now.to_rfc3339(),
             expires_at: expires.to_rfc3339(),
+            misses: 0,
         });
 
         let _ = self.save();
@@ -63,6 +66,8 @@ impl DeviceRegistry {
     }
 
     /// Validate a pairing code and consume it. Returns true if valid.
+    ///
+    /// A pending code also ends after [`MAX_MISSES`] wrong ones.
     pub fn validate_code(&mut self, code: &str) -> bool {
         let now = Timestamp::now().to_rfc3339();
         if let Some(idx) = self
@@ -73,7 +78,16 @@ impl DeviceRegistry {
             self.pending_codes.remove(idx);
             let _ = self.save();
             true
+        } else if self.pending_codes.is_empty() {
+            false
         } else {
+            for pending in &mut self.pending_codes {
+                pending.misses = pending.misses.saturating_add(1);
+            }
+            self.pending_codes.retain(|pending| pending.misses < MAX_MISSES);
+            if let Err(error) = self.save() {
+                crate::logging::error(&format!("Gateway: cannot record a wrong pairing code: {error:#}"));
+            }
             false
         }
     }

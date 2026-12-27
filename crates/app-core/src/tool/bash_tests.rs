@@ -740,42 +740,47 @@ mod bash_client_terminal {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn long_bash_output_spills_to_a_readable_artifact() {
-    let ctx = make_ctx(None);
-    let result = BashTool::new()
-        .execute(json!({"command": "seq 1 200000"}), ctx.clone())
-        .await
-        .expect("the long command should succeed");
-    assert!(result.output.starts_with("1\n"), "the head survives");
-    assert!(result.output.contains("200000"), "the tail survives");
-    assert!(
-        result.output.contains("omitted from `bash` output"),
-        "the cut is marked: {}",
-        result.output
-    );
-    let marker = result
-        .output
-        .rfind("artifact://")
-        .expect("the full output is saved as an artifact");
-    let id: String = result.output[marker + "artifact://".len()..]
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect();
-    assert!(!id.is_empty(), "the artifact pointer names an id: {}", result.output);
+#[test]
+fn long_bash_output_spills_to_a_readable_artifact() {
+    // The artifact is written and read under `HORON_HOME`, which other tests move.
+    let _env = crate::storage::lock_test_env();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let ctx = make_ctx(None);
+        let result = BashTool::new()
+            .execute(json!({"command": "seq 1 200000"}), ctx.clone())
+            .await
+            .expect("the long command should succeed");
+        assert!(result.output.starts_with("1\n"), "the head survives");
+        assert!(result.output.contains("200000"), "the tail survives");
+        assert!(
+            result.output.contains("omitted from `bash` output"),
+            "the cut is marked: {}",
+            result.output
+        );
+        let marker = result
+            .output
+            .rfind("artifact://")
+            .expect("the full output is saved as an artifact");
+        let id: String = result.output[marker + "artifact://".len()..]
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .collect();
+        assert!(!id.is_empty(), "the artifact pointer names an id: {}", result.output);
 
-    let read = crate::tool::read::ReadTool::new()
-        .execute(json!({ "file_path": format!("artifact://{id}:-3") }), ctx)
-        .await
-        .expect("the artifact should be readable");
-    for expected in ["199998", "199999", "200000"] {
-        assert!(read.output.contains(expected), "missing {expected}: {}", read.output);
-    }
-    assert!(
-        !read.output.contains("199997"),
-        "only the last three lines: {}",
-        read.output
-    );
+        let read = crate::tool::read::ReadTool::new()
+            .execute(json!({ "file_path": format!("artifact://{id}:-3") }), ctx)
+            .await
+            .expect("the artifact should be readable");
+        for expected in ["199998", "199999", "200000"] {
+            assert!(read.output.contains(expected), "missing {expected}: {}", read.output);
+        }
+        assert!(
+            !read.output.contains("199997"),
+            "only the last three lines: {}",
+            read.output
+        );
+    });
 }
 
 #[tokio::test]
