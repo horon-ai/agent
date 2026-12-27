@@ -46,6 +46,25 @@ async fn memory_cli_project_import_uses_explicit_directory_and_persists() {
         reloaded.get_memory(&entry.id).map(|memory| memory.content.as_str()),
         Some("persisted project memory")
     );
+
+    let fifo = temp.path().join("hang.fifo");
+    if std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        let err = run_memory_command_for_dir(
+            MemorySubcommand::Import {
+                input: fifo.display().to_string(),
+                scope: "global".to_string(),
+                overwrite: false,
+            },
+            None,
+        )
+        .await
+        .expect_err("FIFO memory import must be refused");
+        assert!(err.to_string().contains("not a regular file"), "{err}");
+    }
 }
 
 pub(super) struct SavedEnv {

@@ -32,9 +32,6 @@ use crate::wrap::{self, Indented};
 /// so both kinds of continuation line up on the same column.
 pub(crate) const INDENT: usize = 2;
 
-/// Columns a note's continuation rows keep, under the text after `note: `.
-pub(crate) const NOTE_INDENT: usize = 6;
-
 /// What one item's lines are drawn with, gathered once per block.
 pub(crate) struct Look<'a> {
     pub(crate) theme: &'a Theme,
@@ -272,8 +269,9 @@ pub(crate) fn source<'a>(item: &Item, look: &Look<'_>, expand: Option<&tool_expa
 /// the note reads as the reader's mark rather than as part of the message, and
 /// the text is dim so it never competes with the conversation it describes.
 pub(crate) fn note(text: &str, look: &Look<'_>) -> Indented {
+    let prefix = i18n::session(look.language, i18n::SessionKey::TranscriptNotePrefix);
     let line = Line::from(vec![
-        Span::styled("note: ", Style::default().fg(look.theme.core.accent)),
+        Span::styled(prefix, Style::default().fg(look.theme.core.accent)),
         Span::styled(
             text.to_string(),
             Style::default()
@@ -281,7 +279,7 @@ pub(crate) fn note(text: &str, look: &Look<'_>) -> Indented {
                 .add_modifier(Modifier::ITALIC),
         ),
     ]);
-    Indented::new(line, NOTE_INDENT)
+    Indented::new(line, prefix.width())
 }
 
 /// A committed assistant message.

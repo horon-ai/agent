@@ -226,7 +226,7 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
             if scope != "global" && project_dir.is_none() {
                 anyhow::bail!("cannot import project memories without a project directory");
             }
-            let content = std::fs::read_to_string(&input)?;
+            let content = crate::restricted_paths::read_regular_file(std::path::Path::new(&input))?;
             let memories: Vec<memory::MemoryEntry> = serde_json::from_str(&content)?;
 
             let mut imported = 0;

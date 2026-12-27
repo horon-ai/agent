@@ -425,3 +425,64 @@ fn korean_disconnect_withdraw_and_cli_switch_help_stay_consistent() {
         crate::help::USAGE
     );
 }
+
+#[test]
+fn mcp_report_and_note_prefix_localize_without_changing_english() {
+    use crate::i18n::{Language, format_mcp_report};
+    use crate::sdk_bridge::{McpProbeReport, McpReport, McpServerRow};
+
+    let empty = McpReport::List(Vec::new());
+    assert_eq!(
+        format_mcp_report(Language::En, &empty),
+        "Trusted MCP servers\nNo servers in the trusted configuration."
+    );
+    assert_eq!(
+        format_mcp_report(Language::Ko, &empty),
+        "신뢰된 MCP 서버\n신뢰된 설정에 등록된 서버가 없습니다."
+    );
+
+    let populated = McpReport::List(vec![McpServerRow {
+        name: "docs".to_string(),
+        transport: "stdio".to_string(),
+        enabled: true,
+    }]);
+    assert_eq!(
+        format_mcp_report(Language::En, &populated),
+        "Trusted MCP servers\ndocs · stdio · enabled"
+    );
+    assert_eq!(
+        format_mcp_report(Language::Ko, &populated),
+        "신뢰된 MCP 서버\ndocs · stdio · 활성"
+    );
+
+    let probe = McpReport::Probe(Box::new(McpProbeReport {
+        server: "docs".to_string(),
+        transport: "stdio".to_string(),
+        tools: true,
+        tool_count: 3,
+        resources: false,
+        prompts: true,
+    }));
+    assert_eq!(
+        format_mcp_report(Language::En, &probe),
+        "MCP probe connected: docs\nTransport: stdio\nTools: true (3 available)\nResources: false\nPrompts: true"
+    );
+    assert_eq!(
+        format_mcp_report(Language::Ko, &probe),
+        "MCP 연결 확인됨: docs\n전송 방식: stdio\n도구: true (3개 사용 가능)\n리소스: false\n프롬프트: true"
+    );
+
+    let mut ko_app = app();
+    ko_app.language = Language::Ko;
+    let ko_look = crate::item_lines::Look::new(&ko_app, 80);
+    let ko_note = crate::item_lines::note("한글 메모", &ko_look);
+    assert_eq!(ko_note.line().spans[0].content.as_ref(), "메모: ");
+    assert_eq!(ko_note.indent(), 6);
+
+    let mut en_app = app();
+    en_app.language = Language::En;
+    let en_look = crate::item_lines::Look::new(&en_app, 80);
+    let en_note = crate::item_lines::note("english note", &en_look);
+    assert_eq!(en_note.line().spans[0].content.as_ref(), "note: ");
+    assert_eq!(en_note.indent(), 6);
+}

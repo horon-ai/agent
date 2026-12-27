@@ -71,6 +71,11 @@ pub fn format_session_info(lang: Language, report: &crate::sdk_bridge::SessionIn
     session_catalog::format_session_info(lang, report)
 }
 
+/// Format a `/mcp` server list or probe report in `lang`.
+pub fn format_mcp_report(lang: Language, report: &crate::sdk_bridge::McpReport) -> String {
+    session_catalog::format_mcp_report(lang, report)
+}
+
 /// Format a `/diff` or `/commit` refusal in `lang`.
 pub(crate) fn format_git_refusal(lang: Language, refusal: &crate::git_review::Refusal) -> String {
     session_catalog::format_git_refusal(lang, refusal)

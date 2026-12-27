@@ -9,7 +9,7 @@ use horon_agent_tool_types::Language;
 use crate::git_review::{REVIEW_FILES, Refusal};
 use crate::i18n::action_catalog::{self, ActionKey};
 use crate::sdk_bridge::{
-    SessionFileStatus, SessionInfoReport, SessionListingInfo, SessionMessagesInfo, SessionUsageInfo,
+    McpReport, SessionFileStatus, SessionInfoReport, SessionListingInfo, SessionMessagesInfo, SessionUsageInfo,
 };
 
 /// One localizable session-panel, git-refusal, or runtime notice string.
@@ -93,6 +93,18 @@ pub enum SessionKey {
     DisconnectEventStreamEnded,
     VoiceCaptureCancelledForPrompt,
     LiveVoiceCaptureCancelledForPrompt,
+
+    // --- /mcp report & transcript note prefix ---
+    McpServersHeader,
+    McpNoServers,
+    McpStatusEnabled,
+    McpStatusDisabled,
+    McpProbeConnected,
+    McpProbeTransport,
+    McpProbeTools,
+    McpProbeResources,
+    McpProbePrompts,
+    TranscriptNotePrefix,
 }
 
 /// Look up `key` in `lang`; returns `None` when not translated so callers fall
@@ -660,8 +672,114 @@ pub fn lookup(lang: Language, key: SessionKey) -> Option<&'static str> {
         (L::Es, K::LiveVoiceCaptureCancelledForPrompt) => {
             "voz en vivo: captura activa cancelada porque llegó una solicitud"
         }
+
+        // --- /mcp report & transcript note prefix ---
+        (L::En, K::McpServersHeader) => "Trusted MCP servers",
+        (L::Ko, K::McpServersHeader) => "신뢰된 MCP 서버",
+        (L::Jp, K::McpServersHeader) => "信頼済み MCP サーバー",
+        (L::Zh, K::McpServersHeader) => "受信任的 MCP 服务器",
+        (L::Es, K::McpServersHeader) => "Servidores MCP confiables",
+
+        (L::En, K::McpNoServers) => "No servers in the trusted configuration.",
+        (L::Ko, K::McpNoServers) => "신뢰된 설정에 등록된 서버가 없습니다.",
+        (L::Jp, K::McpNoServers) => "信頼済み設定にサーバーがありません。",
+        (L::Zh, K::McpNoServers) => "受信任配置中没有服务器。",
+        (L::Es, K::McpNoServers) => "No hay servidores en la configuración confiable.",
+
+        (L::En, K::McpStatusEnabled) => "enabled",
+        (L::Ko, K::McpStatusEnabled) => "활성",
+        (L::Jp, K::McpStatusEnabled) => "有効",
+        (L::Zh, K::McpStatusEnabled) => "已启用",
+        (L::Es, K::McpStatusEnabled) => "habilitado",
+
+        (L::En, K::McpStatusDisabled) => "disabled",
+        (L::Ko, K::McpStatusDisabled) => "비활성",
+        (L::Jp, K::McpStatusDisabled) => "無効",
+        (L::Zh, K::McpStatusDisabled) => "已禁用",
+        (L::Es, K::McpStatusDisabled) => "deshabilitado",
+
+        (L::En, K::McpProbeConnected) => "MCP probe connected: {name}",
+        (L::Ko, K::McpProbeConnected) => "MCP 연결 확인됨: {name}",
+        (L::Jp, K::McpProbeConnected) => "MCP プローブ接続成功: {name}",
+        (L::Zh, K::McpProbeConnected) => "MCP 探测已连接：{name}",
+        (L::Es, K::McpProbeConnected) => "Prueba MCP conectada: {name}",
+
+        (L::En, K::McpProbeTransport) => "Transport: {transport}",
+        (L::Ko, K::McpProbeTransport) => "전송 방식: {transport}",
+        (L::Jp, K::McpProbeTransport) => "トランスポート: {transport}",
+        (L::Zh, K::McpProbeTransport) => "传输方式：{transport}",
+        (L::Es, K::McpProbeTransport) => "Transporte: {transport}",
+
+        (L::En, K::McpProbeTools) => "Tools: {tools} ({count} available)",
+        (L::Ko, K::McpProbeTools) => "도구: {tools} ({count}개 사용 가능)",
+        (L::Jp, K::McpProbeTools) => "ツール: {tools} ({count} 件利用可能)",
+        (L::Zh, K::McpProbeTools) => "工具：{tools}（可用 {count} 个）",
+        (L::Es, K::McpProbeTools) => "Herramientas: {tools} ({count} disponibles)",
+
+        (L::En, K::McpProbeResources) => "Resources: {resources}",
+        (L::Ko, K::McpProbeResources) => "리소스: {resources}",
+        (L::Jp, K::McpProbeResources) => "リソース: {resources}",
+        (L::Zh, K::McpProbeResources) => "资源：{resources}",
+        (L::Es, K::McpProbeResources) => "Recursos: {resources}",
+
+        (L::En, K::McpProbePrompts) => "Prompts: {prompts}",
+        (L::Ko, K::McpProbePrompts) => "프롬프트: {prompts}",
+        (L::Jp, K::McpProbePrompts) => "プロンプト: {prompts}",
+        (L::Zh, K::McpProbePrompts) => "提示词：{prompts}",
+        (L::Es, K::McpProbePrompts) => "Prompts: {prompts}",
+
+        (L::En, K::TranscriptNotePrefix) => "note: ",
+        (L::Ko, K::TranscriptNotePrefix) => "메모: ",
+        (L::Jp, K::TranscriptNotePrefix) => "メモ: ",
+        (L::Zh, K::TranscriptNotePrefix) => "备注: ",
+        (L::Es, K::TranscriptNotePrefix) => "nota: ",
     };
     Some(text)
+}
+
+/// Format a structured `/mcp` reply in `lang`, preserving exact English
+/// wording for `Language::En`.
+pub fn format_mcp_report(lang: Language, report: &McpReport) -> String {
+    let s = |key| super::session(lang, key);
+    match report {
+        McpReport::List(servers) => {
+            let mut out = String::from(s(SessionKey::McpServersHeader));
+            if servers.is_empty() {
+                out.push('\n');
+                out.push_str(s(SessionKey::McpNoServers));
+            }
+            for server in servers {
+                let status = if server.enabled {
+                    s(SessionKey::McpStatusEnabled)
+                } else {
+                    s(SessionKey::McpStatusDisabled)
+                };
+                out.push('\n');
+                out.push_str(&server.name);
+                out.push_str(" · ");
+                out.push_str(&server.transport);
+                out.push_str(" · ");
+                out.push_str(status);
+            }
+            out
+        }
+        McpReport::Probe(probe) => {
+            let mut out = s(SessionKey::McpProbeConnected).replace("{name}", &probe.server);
+            out.push('\n');
+            out.push_str(&s(SessionKey::McpProbeTransport).replace("{transport}", &probe.transport));
+            out.push('\n');
+            out.push_str(
+                &s(SessionKey::McpProbeTools)
+                    .replace("{tools}", &probe.tools.to_string())
+                    .replace("{count}", &probe.tool_count.to_string()),
+            );
+            out.push('\n');
+            out.push_str(&s(SessionKey::McpProbeResources).replace("{resources}", &probe.resources.to_string()));
+            out.push('\n');
+            out.push_str(&s(SessionKey::McpProbePrompts).replace("{prompts}", &probe.prompts.to_string()));
+            out
+        }
+    }
 }
 
 /// Localize standard prompt/ask withdrawal reasons while preserving unknown

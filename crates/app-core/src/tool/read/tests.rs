@@ -242,6 +242,31 @@ async fn skill_and_rule_uris_enforce_restricted_paths_and_refuse_fifos() {
     }
 }
 
+#[tokio::test]
+async fn read_broken_symlink_reports_broken_symlink_without_suggesting_itself() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ws = temp.path();
+    let broken = ws.join("broken_link.txt");
+    if horon_agent_platform::fs::symlink_file(&ws.join("missing_target.txt"), &broken).is_err() {
+        return;
+    }
+
+    let err = ReadTool::new()
+        .execute(plain("broken_link.txt"), make_ctx(ws.to_path_buf()))
+        .await
+        .expect_err("broken symlink read must fail");
+    let msg = err.to_string();
+    assert!(msg.contains("Broken symlink: broken_link.txt"), "{msg}");
+    assert!(!msg.contains("Did you mean:"), "{msg}");
+
+    // Another missing query must not suggest the broken symlink either.
+    let miss = ReadTool::new()
+        .execute(plain("broken_link"), make_ctx(ws.to_path_buf()))
+        .await
+        .expect_err("missing sibling must fail");
+    assert!(!miss.to_string().contains("broken_link.txt"), "{miss}");
+}
+
 /// Points the process at a temporary `HORON_HOME` with the given config.
 pub(super) struct ConfigHome {
     _home: tempfile::TempDir,

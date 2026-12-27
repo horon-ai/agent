@@ -275,6 +275,8 @@ pub enum Incoming {
     Stats(Box<horon_agent_sdk::UsageReport>),
     /// The `/session` report, drawn as a panel over the conversation.
     SessionInfo(Box<super::SessionInfoReport>),
+    /// `/mcp` server listing or probe report.
+    Mcp(Box<super::McpReport>),
     /// The `/context` breakdown, drawn as a panel rather than its JSON text.
     Context(Box<ContextReport>),
     /// Another runtime command's structured answer, drawn as labelled rows.

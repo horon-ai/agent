@@ -867,6 +867,9 @@ fn read_local_text_or_binary_sync(path: &Path) -> std::io::Result<LocalTextOutco
 
 /// `candidates` are files elsewhere in the workspace that end with the path.
 fn file_not_found(requested: &str, path: &Path, candidates: Vec<String>) -> anyhow::Error {
+    if std::fs::symlink_metadata(path).is_ok_and(|meta| horon_agent_platform::fs::is_path_link(&meta)) {
+        return anyhow::anyhow!("Broken symlink: {requested} (target does not exist)");
+    }
     let suggestions = if candidates.is_empty() {
         find_similar_files(path)
     } else {
@@ -887,13 +890,17 @@ fn find_similar_files(path: &Path) -> Vec<String> {
 
     if let Ok(entries) = std::fs::read_dir(parent) {
         for entry in entries.filter_map(|e| e.ok()) {
+            let entry_path = entry.path();
+            if entry_path == path || !entry_path.exists() {
+                continue;
+            }
             let name = entry.file_name().to_string_lossy().to_lowercase();
             if let Some(ref target) = filename {
                 // Simple similarity check
                 let target_str: &str = target.as_ref();
                 let shortened = target_str.contains(&name as &str) && name.len() * 2 >= target_str.len();
                 if name.contains(target_str) || shortened {
-                    suggestions.push(entry.path().display().to_string());
+                    suggestions.push(entry_path.display().to_string());
                     if suggestions.len() >= 3 {
                         break;
                     }
