@@ -652,4 +652,18 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn recording_roundtrip_strips_dcs_and_apc_escape_payloads() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rec_path = dir.path().join("dcs_apc.jsonl");
+        let mut rec = Recorder::create(&rec_path, recording::MAX_BYTES).expect("create");
+        rec.push(&Event::User("\x1bP+q544e\x1b\\한글\x1b_Gpayload\x1b\\끝".to_string()))
+            .expect("push");
+        drop(rec);
+
+        let loaded = Recording::load(&rec_path).expect("load");
+        assert_eq!(loaded.events.len(), 1);
+        assert_eq!(loaded.events[0].event, Event::User("한글끝".to_string()));
+    }
 }
