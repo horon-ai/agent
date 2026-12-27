@@ -860,7 +860,8 @@ impl Agent {
             .filter(|tool| tool.name != crate::config::TOOLBOX_TOOL)
             .filter(|tool| !tool.name.starts_with("mcp__"))
             .filter(|tool| {
-                self.load_tiers.tier(&tool.name) == crate::config::LoadMode::Discoverable
+                tool.defer_loading
+                    || self.load_tiers.tier(&tool.name) == crate::config::LoadMode::Discoverable
                     || (listed_mcp_surface && matches!(tool.name.as_str(), "mcp_search" | "mcp_call"))
             })
             .filter(|tool| crate::tool::session_can_reach(&self.registry, &self.session.id, &tool.name))

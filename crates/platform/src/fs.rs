@@ -307,8 +307,20 @@ pub fn open_verified_owner_only_secret_file(path: &Path) -> io::Result<File> {
             ),
         ));
     }
+    if !meta.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("refusing secret file {}: not a regular file", path.display()),
+        ));
+    }
     let file = no_follow_open_options().read(true).open(path)?;
     let actual = file.metadata()?;
+    if !actual.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("refusing secret file {}: not a regular file", path.display()),
+        ));
+    }
     verify_private_file_metadata(&actual)?;
     if let Some(bits) = mode_bits(&actual)
         && bits & 0o077 != 0
@@ -348,5 +360,20 @@ mod tests {
         symlink_file(&secret, &link).expect("symlink");
         let err = open_verified_owner_only_secret_file(&link).expect_err("symlink must be rejected");
         assert!(err.to_string().contains("symbolic link"), "{err}");
+
+        let err = open_verified_owner_only_secret_file(dir.path()).expect_err("directory must be rejected");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("not a regular file"), "{err}");
+
+        let fifo = dir.path().join("key.fifo");
+        if std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            let err = open_verified_owner_only_secret_file(&fifo).expect_err("FIFO must be rejected without blocking");
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(err.to_string().contains("not a regular file"), "{err}");
+        }
     }
 }

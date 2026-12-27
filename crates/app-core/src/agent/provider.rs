@@ -269,6 +269,23 @@ impl Agent {
         crate::tool::allow_session_tool(&self.session.id, name);
     }
 
+    /// Widen this session's allow-list for a user-installed package tool
+    /// without forcing its load tier eager.
+    ///
+    /// `sync_session_tools` already decided whether the tool is deferred or
+    /// eager and skipped disabled names; forcing `Essential` here would hide
+    /// the tool from `toolbox list` and flip `defer_loading` on the next turn.
+    pub(crate) fn allow_package_tool(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(allowed) = self.allowed_tools.as_mut() {
+            allowed.insert(name.to_string());
+        }
+        crate::tool::allow_session_tool(&self.session.id, name);
+    }
+
     pub async fn compaction_mode(&self) -> crate::config::CompactionMode {
         self.registry.compaction().read().await.mode()
     }

@@ -319,6 +319,103 @@ async fn a_package_tool_call_reaches_the_installed_extension_child() {
     assert_eq!(value["command"], "hello");
     assert_eq!(h.record("probe-ext", "commands.log").len(), 1);
     assert_eq!(h.record("probe-ext", "starts.log").len(), 1, "the child was reused");
+
+    // `toolbox list` must surface the deferred package tool, and a second turn
+    // must keep it deferred instead of forcing its load tier eager.
+    let listed = h
+        .call("toolbox", json!({"action": "list"}))
+        .await
+        .expect("toolbox list succeeds");
+    assert!(
+        listed.output.contains(&name),
+        "core toolbox list must advertise the installed package tool:\n{}",
+        listed.output
+    );
+    h.enter().await;
+    let second_turn = h.definition(&name).await.expect("still exposed on turn 2");
+    assert!(
+        second_turn.defer_loading,
+        "turn 2 must keep the package tool deferred rather than mutating load tiers"
+    );
+}
+
+#[tokio::test]
+async fn installed_package_tools_appear_in_core_system_prompt_and_full_toolbox() {
+    type CapturedPrompt = (Vec<ToolDefinition>, String);
+
+    struct CapturePrompt {
+        captured: Arc<std::sync::Mutex<Option<CapturedPrompt>>>,
+    }
+
+    #[async_trait]
+    impl Provider for CapturePrompt {
+        async fn complete(
+            &self,
+            _messages: &[Message],
+            tools: &[ToolDefinition],
+            system: &str,
+            _resume_session_id: Option<&str>,
+        ) -> anyhow::Result<EventStream> {
+            *self.captured.lock().unwrap_or_else(|e| e.into_inner()) = Some((tools.to_vec(), system.to_string()));
+            Err(anyhow::anyhow!("stop after capturing prompt"))
+        }
+
+        fn name(&self) -> &str {
+            "capture"
+        }
+
+        fn fork(&self) -> Arc<dyn Provider> {
+            Arc::new(Self {
+                captured: Arc::clone(&self.captured),
+            })
+        }
+    }
+
+    let _env = TEST_ENV.lock().await;
+    let env = IsolatedEnv::new("[tools]\nprofile = \"core\"\n");
+    let fixture = extension_fixture("probe-prompt", &["greet"], &[]);
+    env.store()
+        .install(InstallRequest::new(fixture.path(), PackageScope::Global))
+        .expect("install fixture");
+
+    let captured = Arc::new(std::sync::Mutex::new(None));
+    let provider: Arc<dyn Provider> = Arc::new(CapturePrompt {
+        captured: Arc::clone(&captured),
+    });
+    let registry = Registry::new(Arc::clone(&provider)).await;
+    let mut agent = Agent::new(provider, registry);
+    let _ = agent.run_once("check package discovery").await;
+
+    let (tools, system) = captured
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .expect("provider saw request");
+    let name = public_name("probe-prompt", "greet");
+    let def = tools
+        .iter()
+        .find(|tool| tool.name == name)
+        .expect("package tool definition present");
+    assert!(def.defer_loading, "core keeps package schema deferred");
+    assert!(
+        system.contains(&name),
+        "core system prompt `# Additional tools` must list `{name}`:\n{system}"
+    );
+
+    // Under `full`, `toolbox list` must also surface the deferred package tool.
+    drop(env);
+    let mut full = harness("[tools]\nprofile = \"full\"\n").await;
+    full.install(fixture.path());
+    full.enter().await;
+    let listed = full
+        .call("toolbox", json!({"action": "list"}))
+        .await
+        .expect("full toolbox list succeeds");
+    assert!(
+        listed.output.contains(&name),
+        "full toolbox list must advertise `{name}`:\n{}",
+        listed.output
+    );
 }
 
 // ---------------------------------------------------------------------------

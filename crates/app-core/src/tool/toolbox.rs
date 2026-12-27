@@ -414,7 +414,8 @@ async fn list(registry: &Registry, ctx: &ToolContext) -> Result<ToolOutput> {
         .into_iter()
         .filter(|definition| definition.name != TOOLBOX_TOOL && !is_mcp_surface(&definition.name))
         .filter(|definition| {
-            tiers.tier(&definition.name) == LoadMode::Discoverable
+            definition.defer_loading
+                || tiers.tier(&definition.name) == LoadMode::Discoverable
                 || (listed_mcp_surface && is_fixed_mcp_surface(&definition.name))
         })
         .filter(|definition| reachable(registry, policy.as_ref(), &tiers, &definition.name))

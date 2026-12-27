@@ -564,7 +564,7 @@ impl crate::agent::Agent {
         let registry = self.registry();
         let exposed = crate::tool::package_tool::sync_session_tools(&registry, self.session_id(), &session).await;
         for name in exposed {
-            self.allow_tool(&name);
+            self.allow_package_tool(&name);
         }
         // The package MCP servers follow the same generation: a new one refreshes
         // them here, before this turn's tool surface freezes.
