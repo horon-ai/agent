@@ -1126,56 +1126,7 @@ fn todo_rows(items: &[TodoItem], lang: horon_agent_tool_types::Language) -> Vec<
         .iter()
         .map(|item| {
             let status = canonical_todo_status(&item.status).unwrap_or("pending");
-            let content = item.content.trim();
-            let label = if content.is_empty() {
-                if item.id.is_empty() {
-                    "(untitled)".to_string()
-                } else {
-                    item.id.clone()
-                }
-            } else {
-                content.to_string()
-            };
-            let mut preview = vec![format!("status: {status}")];
-            if let Some(group) = item.group.as_deref().map(str::trim).filter(|group| !group.is_empty()) {
-                preview.push(format!("group: {group}"));
-            }
-            if !item.priority.trim().is_empty() {
-                preview.push(format!("priority: {}", item.priority.trim()));
-            }
-            if let Some(blocker) = item.blocker.as_deref().map(str::trim).filter(|note| !note.is_empty()) {
-                preview.push(format!("blocker: {blocker}"));
-            }
-            if let Some(owner) = item
-                .assigned_to
-                .as_deref()
-                .map(str::trim)
-                .filter(|owner| !owner.is_empty())
-            {
-                preview.push(format!("assigned: {owner}"));
-            }
-            if !item.blocked_by.is_empty() {
-                preview.push(format!("waiting on: {}", item.blocked_by.join(", ")));
-            }
-            if !item.id.is_empty() {
-                preview.push(format!("id: {}", item.id));
-            }
-            preview.push(
-                crate::i18n::notice(
-                    lang,
-                    if status == "completed" || status == "cancelled" {
-                        crate::i18n::NoticeKey::TodoPreviewReopen
-                    } else {
-                        crate::i18n::NoticeKey::TodoPreviewMarkDone
-                    },
-                )
-                .to_string(),
-            );
-            let detail = if item.priority.trim().is_empty() {
-                status.to_string()
-            } else {
-                format!("{status} · {}", item.priority.trim())
-            };
+            let (label, detail, preview) = crate::i18n::session_format::format_todo_row_parts(item, status, lang);
             Row::new(label, item.id.clone())
                 .with_detail(detail)
                 .marked(status == "in_progress")

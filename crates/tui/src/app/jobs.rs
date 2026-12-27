@@ -160,7 +160,7 @@ impl App {
                 // call id: the selection has to name the job even when two
                 // jobs share a command line.
                 Row::new(job_label(job), index.to_string())
-                    .with_detail(format!("{} · running", job.kind))
+                    .with_detail(crate::i18n::session_format::format_job_detail(&job.kind, self.language))
                     .with_preview(job_preview(job, self.language))
                     .with_search(job_search(job))
             })
@@ -195,18 +195,18 @@ fn job_label(job: &BackgroundJobRow) -> String {
 /// four lines the pane has room for, so the last line — the key that acts on
 /// the row — is never the one cut off.
 fn job_preview(job: &BackgroundJobRow, lang: horon_agent_tool_types::Language) -> Vec<String> {
+    let command = job.command.as_deref().map(|cmd| cut(cmd, FIELD_CHARS));
+    let cwd = job.cwd.as_deref().map(|dir| cut(dir, FIELD_CHARS));
+    let call_id = cut(&job.call_id, LABEL_CHARS);
+    let task_id = cut(&job.task_id, LABEL_CHARS);
     let mut lines = Vec::with_capacity(OUTPUT_LINES + 4);
-    if let Some(command) = &job.command {
-        lines.push(format!("command: {}", cut(command, FIELD_CHARS)));
-    }
-    if let Some(cwd) = &job.cwd {
-        lines.push(format!("cwd: {}", cut(cwd, FIELD_CHARS)));
-    }
-    lines.push(format!(
-        "{} · running · call {} · task {}",
-        job.kind,
-        cut(&job.call_id, LABEL_CHARS),
-        cut(&job.task_id, LABEL_CHARS)
+    lines.extend(crate::i18n::session_format::format_job_meta_lines(
+        &job.kind,
+        command.as_deref(),
+        cwd.as_deref(),
+        &call_id,
+        &task_id,
+        lang,
     ));
     if job.output.is_empty() {
         lines.push(crate::i18n::action(lang, crate::i18n::ActionKey::JobsNoOutputYet).to_string());

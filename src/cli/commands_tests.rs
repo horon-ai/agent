@@ -238,5 +238,35 @@ impl Provider for OpenAISlotProvider {
     }
 }
 
+#[test]
+fn export_transcript_refuses_fifo_output_without_blocking() {
+    let _lock = crate::storage::lock_test_env();
+    let _saved = SavedEnv::capture(&["HORON_HOME"]);
+    let home = tempfile::TempDir::new().expect("temp dir");
+    crate::env::set_var("HORON_HOME", home.path());
+    let mut session = crate::session::Session::create(None, Some("fifo-export".to_string()));
+    session.add_message(
+        crate::message::Role::User,
+        vec![crate::message::ContentBlock::Text {
+            text: "내보내기 FIFO 테스트".to_string(),
+            cache_control: None,
+        }],
+    );
+    session.save().expect("save session");
+
+    let fifo = home.path().join("export.fifo");
+    if !std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        return;
+    }
+
+    let err = crate::cli::sessions::export_transcript(&session.id, Some(&fifo), false, false)
+        .expect_err("FIFO export target must be refused without blocking");
+    assert!(err.to_string().contains("not a regular file"), "{err}");
+}
+
 #[path = "commands_tests/ndjson_reporting.rs"]
 mod ndjson_reporting;

@@ -190,6 +190,7 @@ fn create_private_dir(path: &Path) -> Result<()> {
 }
 
 fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    crate::restricted_paths::refuse_special_output(path)?;
     let mut file = std::fs::File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
@@ -307,6 +308,7 @@ pub(crate) fn export_transcript(session: &str, out: Option<&Path>, json_output: 
                 Some(rendered) => format!("{rendered}\n"),
                 None => document,
             };
+            crate::restricted_paths::refuse_special_output(path)?;
             std::fs::write(path, payload_bytes.as_bytes())
                 .with_context(|| format!("failed to write {}", path.display()))?;
             if json_output {

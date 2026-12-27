@@ -268,7 +268,8 @@ fn bare(text: &str, start: usize) -> (&str, usize) {
     (&text[start..index], index)
 }
 
-/// CJK brackets and fullwidth punctuation that surround prose rather than belong to a URL.
+/// CJK brackets, fullwidth punctuation, and typographic quotes that surround
+/// prose rather than belong to a URL.
 fn is_cjk_delimiter(character: char) -> bool {
     matches!(
         character,
@@ -285,6 +286,12 @@ fn is_cjk_delimiter(character: char) -> bool {
             | '〉'
             | '〔'
             | '〕'
+            | '“'
+            | '”'
+            | '‘'
+            | '’'
+            | '«'
+            | '»'
             | '。'
             | '、'
             | '，'
@@ -376,6 +383,7 @@ mod tests {
     #[test]
     fn extract_strips_korean_particles_cjk_brackets_and_unbalanced_enclosures() {
         let prose = "참고: https://horon.ai에서 확인하고 「https://example.com/doc」 및 \
+                     “https://example.com/smart-quote” 와 ‘https://example.com/single’ \
                      (https://example.com/ref.) 또는 [https://example.com/bracket] 그리고 \
                      https://[::1]:8080/a_(b) 입니다.";
         assert_eq!(
@@ -383,6 +391,8 @@ mod tests {
             vec![
                 "https://horon.ai/",
                 "https://example.com/doc",
+                "https://example.com/smart-quote",
+                "https://example.com/single",
                 "https://example.com/ref",
                 "https://example.com/bracket",
                 "https://[::1]:8080/a_(b)",

@@ -86,6 +86,20 @@ pub fn read_regular_file(path: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
+/// Refuse an existing non-regular target (FIFO, socket, device, directory)
+/// before a CLI command opens it for writing so exports never block on a pipe.
+pub fn refuse_special_output(path: &Path) -> std::io::Result<()> {
+    match std::fs::metadata(path) {
+        Ok(meta) if !meta.is_file() => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// Resolve `path` to its real filesystem target, following symlinks even when
 /// the final target or suffix does not exist yet (dangling symlink or new file).
 pub fn resolve_target_realpath(path: &Path) -> std::io::Result<PathBuf> {
