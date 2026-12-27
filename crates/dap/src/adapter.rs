@@ -91,8 +91,9 @@ impl Adapter {
 
     #[cfg(test)]
     pub(crate) fn for_test(program: PathBuf, args: Vec<String>) -> Self {
+        let plays_gdb = args.last().is_some_and(|part| part == "gdb");
         Self {
-            kind: Kind::Python,
+            kind: if plays_gdb { Kind::Gdb } else { Kind::Python },
             program,
             args,
         }
@@ -115,13 +116,64 @@ impl Adapter {
         }
     }
 
+    /// Whether the program runs as soon as it is asked for, configured or not.
+    ///
+    /// gdb 14 and 15 do that, so breakpoints have to be there before.
+    pub(crate) fn runs_at_once(&self, start: &Start) -> bool {
+        self.kind == Kind::Gdb && matches!(start, Start::Launch { .. })
+    }
+
+    /// Whether a resumed program that says nothing has to be asked about. gdb
+    /// accepts a step that it then finds impossible and doesn't tell.
+    pub(crate) fn may_stay_stopped(&self) -> bool {
+        self.kind == Kind::Gdb
+    }
+
+    /// Whether the program is compiled before it starts, which can take minutes.
+    pub(crate) fn builds(&self, start: &Start) -> bool {
+        matches!(start, Start::Launch { program, .. } if self.kind == Kind::Go && go_mode(program.as_deref()) != "exec")
+    }
+
+    /// Variables the debugger itself has to have for the program to get them.
+    ///
+    /// gdb replaces the whole environment with the one it is told, `PATH`
+    /// included, but passes on its own.
+    pub(crate) fn own_env(&self, start: &Start) -> BTreeMap<String, String> {
+        match start {
+            Start::Launch { env, .. } if self.kind == Kind::Gdb => env.clone(),
+            _ => BTreeMap::new(),
+        }
+    }
+
     /// `repl` runs a statement or a debugger command where the adapter offers
-    /// that. gdb takes only commands there, so it gets plain expressions.
+    /// that. gdb takes only commands there, so it gets plain expressions, and so
+    /// does LLDB: its `n` is a step even when the program has an `n`.
     pub(crate) fn evaluate_context(&self) -> &'static str {
         match self.kind {
-            Kind::Gdb => "watch",
+            Kind::Gdb | Kind::Lldb => "watch",
             _ => "repl",
         }
+    }
+
+    /// Whether what is no expression can be a command, such as `register read`.
+    /// A single word is a name that was not found.
+    pub(crate) fn takes_commands(&self, expression: &str) -> bool {
+        let words = expression.trim().split_once(' ');
+        self.kind == Kind::Lldb
+            && words.is_some_and(|(command, rest)| {
+                command.bytes().all(|byte| byte.is_ascii_lowercase())
+                    && rest
+                        .trim_start()
+                        .starts_with(|next: char| next.is_ascii_alphanumeric() || next == '-')
+            })
+    }
+
+    /// The command that shows a value with everything in it. The parts LLDB
+    /// lists go one level deep, which for a Rust `Vec` or `Option` is nothing yet.
+    /// A call or an assignment is not made a second time.
+    pub(crate) fn whole_value(&self, expression: &str) -> Option<String> {
+        (self.kind == Kind::Lldb && !expression.contains(['(', '=', '+', '-', '`']))
+            .then(|| format!("expression -- {expression}"))
     }
 
     /// The request that starts the program, and its arguments.
@@ -158,6 +210,7 @@ impl Adapter {
                         wanted.insert("env".into(), json!(pairs));
                     }
                     Kind::Gdb => {
+                        wanted.remove("env");
                         wanted.insert("stopAtBeginningOfMainSubprogram".into(), json!(stop_on_entry));
                     }
                     Kind::Python => {
@@ -242,7 +295,22 @@ async fn locate(kind: Kind, start: &Start, confine: Confine<'_>) -> Result<Optio
             let speaks = version
                 .and_then(|version| gdb_major(&version))
                 .is_some_and(|major| major >= 14);
-            speaks.then(|| (gdb, vec!["--quiet".into(), "--interpreter=dap".into()]))
+            if !speaks {
+                return Ok(None);
+            }
+            let mut args = vec!["--quiet".to_string(), "--interpreter=dap".to_string()];
+            // Read now, the program's lines and functions are known when the
+            // breakpoints are set.
+            if let Start::Launch {
+                program: Some(program), ..
+            } = start
+            {
+                if !is_object_file(program) {
+                    bail!("{} is not an executable that gdb can run", program.display());
+                }
+                args.extend(program.to_str().map(str::to_string));
+            }
+            Some((gdb, args))
         }
         Kind::Python => {
             if let Some(found) = find_on_path("debugpy-adapter") {
@@ -303,6 +371,17 @@ async fn printed(program: &Path, args: &[&str], confine: Confine<'_>) -> Result<
     })
 }
 
+/// Whether the file starts like a program for Linux, Windows or macOS.
+fn is_object_file(program: &Path) -> bool {
+    use std::io::Read as _;
+    let mut start = [0; 4];
+    let read = std::fs::File::open(program).and_then(|mut file| file.read_exact(&mut start));
+    read.is_ok()
+        && (start == *b"\x7fELF"
+            || start.starts_with(b"MZ")
+            || matches!(u32::from_le_bytes(start), 0xfeed_face | 0xfeed_facf | 0xbeba_feca))
+}
+
 /// `GNU gdb (Ubuntu 15.0.50.20240403-0ubuntu1) 15.0.50...` is 15.
 fn gdb_major(version: &str) -> Option<u32> {
     let number = version.lines().next()?.rsplit(' ').next()?;
@@ -356,7 +435,8 @@ mod tests {
     fn each_debugger_gets_the_arguments_it_reads() {
         let native = launch(Some("/work/app"), None);
         assert_eq!(arguments(Kind::Lldb, &native)["env"], json!(["A=1"]));
-        assert_eq!(arguments(Kind::Gdb, &native)["env"], json!({"A": "1"}));
+        // gdb would clear everything else from the environment.
+        assert_eq!(arguments(Kind::Gdb, &native).get("env"), None);
         assert_eq!(
             arguments(Kind::Gdb, &native)["stopAtBeginningOfMainSubprogram"],
             json!(true)

@@ -17,10 +17,16 @@ use tokio::time::Instant;
 
 /// How long the debugger may take to start, or to answer one question.
 const ANSWER: Duration = Duration::from_secs(20);
+/// How long it may take when it compiles the program first.
+const BUILD: Duration = Duration::from_secs(300);
 /// How long a debugger that was told to stop may take before it is killed.
 const FAREWELL: Duration = Duration::from_secs(2);
 /// How long its error output is read on after it closed the connection.
 const LAST_WORDS: Duration = Duration::from_millis(500);
+/// How gdb refuses what it can only do while the program is stopped.
+const RUNNING: &str = "notStopped";
+/// How long a step may take before the debugger is asked whether it began.
+const BEGUN: Duration = Duration::from_millis(700);
 /// Program output kept until somebody reads it, in bytes.
 const OUTPUT_KEPT: usize = 64 * 1024;
 /// Lines of the debugger's own messages kept for an error.
@@ -85,7 +91,11 @@ type Answer = std::result::Result<Value, Refusal>;
 struct Shared {
     state: State,
     initialized: bool,
+    /// Whether the debugger has the program's process.
+    began: bool,
     exit_code: Option<i64>,
+    /// Whether a signal caused the last stop.
+    on_signal: bool,
     pending: HashMap<i64, oneshot::Sender<Answer>>,
     output: String,
     /// Output that was dropped because nobody read it in time.
@@ -136,12 +146,48 @@ impl Session {
         session.capabilities = session.request("initialize", hello, ANSWER).await?;
 
         let (command, arguments) = session.adapter.request(start);
+        if session.adapter.runs_at_once(start) {
+            session
+                .until(ANSWER, |shared| shared.initialized || shared.closed.is_some())
+                .await;
+            let unset = session.configure(breakpoints).await?;
+            // What it said about the breakpoints is not the program's output.
+            session.take_output();
+            let mut started = session.send(command, arguments)?;
+            // Later versions answer this, and start the program, only once the
+            // configuration is done. The others answer at once, and stop
+            // listening when they are asked anything before the program runs.
+            let at_once = tokio::time::timeout(BEGUN, &mut started).await;
+            let answered = at_once.is_ok();
+            if let Ok(answer) = at_once {
+                session.accept(command, answer)?;
+                session
+                    .until(ANSWER, |shared| shared.began || shared.state != State::Running)
+                    .await;
+                if !session.link.lock().began {
+                    bail!("the program did not start{}", session.notes());
+                }
+            }
+            let done = session.send("configurationDone", json!({}))?;
+            if let Ok(Ok(Err(Refusal(why)))) = tokio::time::timeout(ANSWER, done).await
+                && why != RUNNING
+            {
+                bail!("the program did not start: {why}{}", session.notes());
+            }
+            if !answered {
+                let answer = tokio::time::timeout(ANSWER, started).await;
+                let answer = answer.map_err(|_| anyhow!("the program did not start{}", session.notes()))?;
+                session.accept(command, answer)?;
+            }
+            return Ok((session, unset));
+        }
+        let limit = if session.adapter.builds(start) { BUILD } else { ANSWER };
         let mut started = session.send(command, arguments)?;
         // Some debuggers answer before they are ready for breakpoints, others
         // only after the configuration is done. Either way `initialized` comes.
         let mut answered = false;
         {
-            let ready = session.until(ANSWER, |shared| shared.initialized || shared.closed.is_some());
+            let ready = session.until(limit, |shared| shared.initialized || shared.closed.is_some());
             tokio::pin!(ready);
             loop {
                 tokio::select! {
@@ -157,17 +203,7 @@ impl Session {
             bail!("{} did not get ready{}", session.adapter.name(), session.notes());
         }
 
-        let unset = session.set_breakpoints(breakpoints, &[]).await?;
-        let filters: Vec<&str> = session.capabilities["exceptionBreakpointFilters"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|filter| filter["default"] == json!(true))
-            .filter_map(|filter| filter["filter"].as_str())
-            .collect();
-        session
-            .request("setExceptionBreakpoints", json!({"filters": filters}), ANSWER)
-            .await?;
+        let unset = session.configure(breakpoints).await?;
         if session.can("supportsConfigurationDoneRequest") {
             session.request("configurationDone", json!({}), ANSWER).await?;
         }
@@ -177,6 +213,21 @@ impl Session {
             session.accept(command, answer)?;
         }
         Ok((session, unset))
+    }
+
+    /// Everything the debugger should know before the program runs.
+    async fn configure(&self, breakpoints: Vec<Breakpoint>) -> Result<Vec<String>> {
+        let unset = self.set_breakpoints(breakpoints, &[]).await?;
+        let filters: Vec<&str> = self.capabilities["exceptionBreakpointFilters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|filter| filter["default"] == json!(true))
+            .filter_map(|filter| filter["filter"].as_str())
+            .collect();
+        self.request("setExceptionBreakpoints", json!({"filters": filters}), ANSWER)
+            .await?;
+        Ok(unset)
     }
 
     #[must_use]
@@ -204,12 +255,36 @@ impl Session {
         let deadline = Instant::now() + limit;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
+            if self.adapter.may_stay_stopped() && left > BEGUN {
+                self.until(BEGUN, |shared| shared.state != State::Running).await;
+                self.notice_no_start().await;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
             self.until(left, |shared| shared.state != State::Running).await;
             let state = self.state();
             let State::Stopped(stop) = &state else { return state };
             if !self.is_leaving(stop).await || self.resume("continue", Some(stop.thread)).await.is_err() {
                 return self.state();
             }
+        }
+    }
+
+    /// Ask a debugger whose program seems to run. Only one that is stopped
+    /// lists its threads.
+    async fn notice_no_start(&self) {
+        if self.state() != State::Running {
+            return;
+        }
+        let Ok(threads) = self.threads().await else { return };
+        let mut shared = self.link.lock();
+        if shared.state == State::Running
+            && let Some((thread, _)) = threads.first()
+        {
+            shared.state = State::Stopped(Stop {
+                reason: "still at the same place".to_string(),
+                text: shared.notes.back().cloned(),
+                thread: *thread,
+            });
         }
     }
 
@@ -257,7 +332,9 @@ impl Session {
     pub async fn pause(&self) -> Result<()> {
         if self.state() == State::Running {
             // A debugger pauses every thread; some want one of them named.
-            let thread = self.threads().await?.first().map_or(0, |(id, _)| *id);
+            // gdb lists none while the program runs, and does not need one.
+            let threads = self.threads().await;
+            let thread = threads.map_or(0, |threads| threads.first().map_or(0, |(id, _)| *id));
             self.request("pause", json!({"threadId": thread}), ANSWER).await?;
         }
         Ok(())
@@ -326,10 +403,27 @@ impl Session {
         if matches!(self.state(), State::Stopped(_)) {
             wanted["frameId"] = self.frame(frame).await?.into();
         }
-        let answer = self.request("evaluate", wanted, ANSWER).await?;
+        let mut answer = self.request("evaluate", wanted.clone(), ANSWER).await;
+        if self.adapter.takes_commands(expression) && answer.is_err() {
+            wanted["context"] = "repl".into();
+            answer = self.request("evaluate", wanted.clone(), ANSWER).await;
+        }
+        let mut answer = answer?;
+        if integer(&answer["variablesReference"]) != 0
+            && let Some(command) = self.adapter.whole_value(expression)
+        {
+            wanted["context"] = "repl".into();
+            wanted["expression"] = command.into();
+            if let Ok(whole) = self.request("evaluate", wanted, ANSWER).await {
+                answer["result"] = whole["result"].clone();
+            }
+        }
         let value = Variable {
             name: expression.to_string(),
-            value: text(&answer["result"]),
+            value: shown(
+                plain_result(&text(&answer["result"])).to_string(),
+                &answer["variablesReference"],
+            ),
             kind: answer["type"].as_str().map(str::to_string),
             children: integer(&answer["variablesReference"]),
         };
@@ -484,7 +578,7 @@ impl Session {
         Ok(children
             .map(|variable| Variable {
                 name: text(&variable["name"]),
-                value: text(&variable["value"]),
+                value: shown(text(&variable["value"]), &variable["variablesReference"]),
                 kind: variable["type"].as_str().map(str::to_string),
                 children: integer(&variable["variablesReference"]),
             })
@@ -603,7 +697,9 @@ impl Link {
         let mut shared = self.lock();
         match name {
             "initialized" => shared.initialized = true,
+            "process" => shared.began = true,
             "stopped" => {
+                shared.on_signal = body["reason"] == json!("signal");
                 let told = body["text"].as_str().or(body["description"].as_str());
                 shared.state = State::Stopped(Stop {
                     reason: text(&body["reason"]),
@@ -612,12 +708,15 @@ impl Link {
                 });
             }
             "exited" => {
-                shared.exit_code = body["exitCode"].as_i64();
+                // gdb says 0 when a signal ended the program.
+                let told = body["exitCode"].as_i64().filter(|code| *code != 0 || !shared.on_signal);
+                shared.exit_code = told;
                 if let State::Ended { exit_code } = &mut shared.state {
-                    *exit_code = body["exitCode"].as_i64();
+                    *exit_code = told;
                 }
             }
             "terminated" => shared.end(),
+            "output" if is_debugger_talk(&text(&body["output"])) => {}
             "output" => match body["category"].as_str() {
                 Some("stdout" | "stderr") => shared.print(&text(&body["output"])),
                 Some("telemetry") => {}
@@ -668,6 +767,40 @@ impl Shared {
     }
 }
 
+/// What a debugger says about its own work in the program's output: lldb-dap
+/// warns when a variable is called like one of LLDB's commands, as `s`, `p` and
+/// `v` are, and gdb tells where it put a breakpoint.
+fn is_debugger_talk(said: &str) -> bool {
+    said.starts_with("Warning: Expression '") && said.contains("both an LLDB command and variable")
+        || said.starts_with("Breakpoint ") && said.contains(" at 0x") && said.contains(": file ")
+}
+
+/// gdb leaves it to the parts to say what a structure holds.
+fn shown(value: String, parts: &Value) -> String {
+    if value.is_empty() && integer(parts) != 0 {
+        return "{…}".to_string();
+    }
+    value
+}
+
+/// `(int) $0 = 3` is 3: LLDB repeats the type and names the result.
+///
+/// A command comes back in the first line.
+fn plain_result(result: &str) -> &str {
+    let result = match result.split_once('\n') {
+        Some((command, rest)) if command.starts_with("(lldb) ") => rest.trim_end(),
+        _ => result,
+    };
+    let named = result
+        .strip_prefix('(')
+        .and_then(|rest| rest.split_once(") $"))
+        .and_then(|(_, rest)| rest.split_once(" = "));
+    match named {
+        Some((number, value)) if number.bytes().all(|byte| byte.is_ascii_digit()) => value,
+        _ => result,
+    }
+}
+
 async fn connect(adapter: Adapter, start: &Start, confine: Confine<'_>) -> Result<Session> {
     let (Start::Launch { cwd, .. } | Start::Attach { cwd, .. }) = start;
     let mut command = std::process::Command::new(&adapter.program);
@@ -680,6 +813,7 @@ async fn connect(adapter: Adapter, start: &Start, confine: Confine<'_>) -> Resul
             Some(listener)
         }
     };
+    command.envs(adapter.own_env(start));
     let mut command = confine(command)?;
     horon_agent_platform::process::isolate_process_group(&mut command);
     horon_agent_platform::process::hide_console_window(&mut command);
@@ -698,7 +832,9 @@ async fn connect(adapter: Adapter, start: &Start, confine: Confine<'_>) -> Resul
         shared: Mutex::new(Shared {
             state: State::Running,
             initialized: false,
+            began: false,
             exit_code: None,
+            on_signal: false,
             pending: HashMap::new(),
             output: String::new(),
             output_lost: false,
