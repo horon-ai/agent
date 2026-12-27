@@ -391,7 +391,10 @@ fn auto_approve_answers_a_parked_approval() {
         ..Default::default()
     };
     let (done, finished) = std::sync::mpsc::channel();
-    std::thread::spawn(move || done.send(client.run("s1", "hi", options)));
+    std::thread::spawn(move || {
+        let turn = client.run("s1", "hi", options);
+        assert!(done.send(turn).is_ok(), "the test waits for the turn");
+    });
     finished
         .recv_timeout(Duration::from_secs(5))
         .expect("the parked approval must be answered")
