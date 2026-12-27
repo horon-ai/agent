@@ -2407,7 +2407,9 @@ impl BashTool {
                     .arm_stall_watchdog(&info.task_id, requested)
                     .await
                 {
-                    Some(effective) => super::wake_note::stall(effective),
+                    Some(effective) => format!(
+                        "Stall watchdog armed: you will be woken after {effective}s with no output or progress (resets on activity).\n"
+                    ),
                     None => String::new(),
                 }
             }

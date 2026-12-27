@@ -36,6 +36,8 @@ pub(crate) mod prewalk;
 #[cfg(test)]
 #[path = "agent/prewalk_tests.rs"]
 mod prewalk_tests;
+mod process_wakes;
+pub use process_wakes::ProcessWakes;
 mod prompt_snapshot;
 mod prompting;
 mod provider;

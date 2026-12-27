@@ -4,14 +4,38 @@ use horon_agent_tool_types::i18n::{AgentTextKey, agent_text, format_repl_error, 
 use std::io::{BufRead, Write};
 
 pub(super) async fn run_repl(agent: &mut Agent) -> Result<()> {
-    let stdin = io::stdin();
-    let stdout = io::stdout();
-    run_repl_with_io(agent, stdin.lock(), stdout.lock()).await
+    run_repl_with_io(agent, io::BufReader::new(io::stdin()), io::stdout()).await
 }
 
-pub(super) async fn run_repl_with_io<R: BufRead, W: Write>(
+/// Reads one line at a time on a blocking thread, so that a wake can start a turn
+/// while the prompt waits for a line.
+struct LineReader<R> {
+    reader: Arc<std::sync::Mutex<R>>,
+    /// A read that a wake interrupted: the next call goes on with it.
+    pending: Option<tokio::task::JoinHandle<io::Result<Option<String>>>>,
+}
+
+impl<R: BufRead + Send + 'static> LineReader<R> {
+    /// The next line, or `None` at the end of the input.
+    async fn next(&mut self) -> Result<Option<String>> {
+        let reader = &self.reader;
+        let read = self.pending.get_or_insert_with(|| {
+            let reader = Arc::clone(reader);
+            tokio::task::spawn_blocking(move || {
+                let mut line = String::new();
+                let mut reader = reader.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                Ok((reader.read_line(&mut line)? > 0).then_some(line))
+            })
+        });
+        let line = read.await;
+        self.pending = None;
+        Ok(line??)
+    }
+}
+
+pub(super) async fn run_repl_with_io<R: BufRead + Send + 'static, W: Write>(
     agent: &mut Agent,
-    mut reader: R,
+    reader: R,
     mut writer: W,
 ) -> Result<()> {
     let lang = crate::i18n::effective_language_for_session(agent.session_id());
@@ -33,16 +57,33 @@ pub(super) async fn run_repl_with_io<R: BufRead, W: Write>(
     }
     println!();
 
+    let mut wakes = ProcessWakes::start(agent, false);
+    let mut lines = LineReader {
+        reader: Arc::new(std::sync::Mutex::new(reader)),
+        pending: None,
+    };
     loop {
+        // `clear` gives the agent a new queue.
+        wakes.follow(agent);
         write!(writer, "> ")?;
         writer.flush()?;
 
-        let mut input = String::new();
-        let bytes_read = reader.read_line(&mut input)?;
-        if bytes_read == 0 {
+        let line = tokio::select! {
+            line = lines.next() => line?,
+            wake = wakes.arrival() => {
+                writeln!(writer)?;
+                run_wake(agent, &wake).await;
+                continue;
+            }
+        };
+        let Some(input) = line else {
             writeln!(writer)?;
+            // The input ended, as with a pipe, but what the agent waits for has not.
+            while let Some(wake) = wakes.next().await {
+                run_wake(agent, &wake).await;
+            }
             break;
-        }
+        };
 
         let input = input.trim();
         if input.is_empty() {
@@ -158,6 +199,15 @@ pub(super) async fn run_repl_with_io<R: BufRead, W: Write>(
     Ok(())
 }
 
+/// Run the turn a wake starts.
+async fn run_wake(agent: &mut Agent, wake: &str) {
+    if let Err(error) = agent.run_once(wake).await {
+        let lang = crate::i18n::effective_language_for_session(agent.session_id());
+        eprintln!("\n{}\n", format_repl_error(lang, &error.to_string()));
+    }
+    println!();
+}
+
 impl Agent {
     /// Explicit one-shot turn failure when the final provider turn did not reach
     /// a clean completion (either truncated at the output token limit or stopped
@@ -180,7 +230,7 @@ impl Agent {
 
 #[cfg(test)]
 mod tests {
-    use super::run_repl_with_io;
+    use super::{ProcessWakes, run_repl_with_io};
     use crate::agent::Agent;
     use crate::message::{Message, StreamEvent, ToolDefinition};
     use crate::provider::{EventStream, Provider};
@@ -230,5 +280,34 @@ mod tests {
             .await
             .expect("blank lines followed by EOF must exit cleanly");
         assert_eq!(String::from_utf8_lossy(&out_blank), "> > > \n");
+    }
+
+    /// Work with `wake` holds the process until it ends and brings its result;
+    /// work without it does not, so a server left running cannot hang a run.
+    #[tokio::test]
+    async fn only_work_that_wakes_the_agent_is_waited_for() {
+        use crate::background::{TaskResult, global};
+
+        let provider: Arc<dyn Provider> = Arc::new(DummyProvider);
+        let registry = Registry::new(provider.clone()).await;
+        let agent = Agent::for_memory_only_run(provider, registry);
+        let mut wakes = ProcessWakes::start(&agent, false);
+        let session = agent.session_id();
+        let server = global()
+            .spawn_with_notify("test", None, session, true, false, |_| std::future::pending())
+            .await
+            .expect("start the server");
+        let build = global()
+            .spawn_with_notify("test", None, session, false, true, |_| async {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                Ok(TaskResult::completed(Some(0)))
+            })
+            .await
+            .expect("start the build");
+
+        let prompt = wakes.next().await.expect("the build wakes the agent");
+        assert!(prompt.contains(&build.task_id), "{prompt}");
+        assert_eq!(wakes.next().await, None, "one end wakes once, and a server never does");
+        global().cancel(&server.task_id).await.expect("stop the server");
     }
 }

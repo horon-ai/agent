@@ -30,6 +30,7 @@ const REQUEST_ID: u64 = 1;
 const LIGHT_MODE_DEFAULT_CONCURRENCY: usize = 4;
 
 mod agent_spawn;
+mod await_members;
 mod transport;
 use transport::{send_request, send_request_with_timeout};
 
@@ -3067,74 +3068,7 @@ impl Tool for CommunicateTool {
                 }
             }
 
-            "await_members" => {
-                let target_status = params.target_status.unwrap_or_else(default_await_target_statuses);
-                let mut session_ids = params.session_ids.unwrap_or_default();
-                if let Some(target_session) = params.target_session.clone()
-                    && !session_ids.iter().any(|id| id == &target_session)
-                {
-                    session_ids.push(target_session);
-                }
-                let timeout_minutes = params.timeout_minutes.unwrap_or(60);
-                let timeout_secs = timeout_minutes * 60;
-                // Public member waits are asynchronous where the daemon can
-                // deliver the result: agents must not park an entire turn
-                // waiting on a worker or a long-lived socket. A one-shot run
-                // ends with its turn and would never see that delivery, so its
-                // wait blocks, as the run_plan coordination loop's does.
-                let blocking_was_requested = params.background == Some(false);
-                let background = super::wake_note::delivered();
-                let notify = params.notify.unwrap_or(true);
-                let wake = params.wake.unwrap_or(true);
-
-                let request = Request::CommAwaitMembers {
-                    id: REQUEST_ID,
-                    session_id: ctx.session_id.clone(),
-                    target_status,
-                    session_ids,
-                    mode: params.mode.clone(),
-                    timeout_secs: Some(timeout_secs),
-                    background,
-                    notify,
-                    wake,
-                };
-
-                // Background waits return promptly with a snapshot; only blocking
-                // waits need the long socket timeout that covers the full wait.
-                let socket_timeout = if background {
-                    std::time::Duration::from_secs(30)
-                } else {
-                    std::time::Duration::from_secs(timeout_secs + 30)
-                };
-
-                match send_request_with_timeout(request, Some(socket_timeout)).await {
-                    Ok(ServerEvent::CommAwaitMembersResponse {
-                        completed,
-                        members,
-                        summary,
-                        background_started,
-                        ..
-                    }) => {
-                        if background_started {
-                            let compatibility_note = if blocking_was_requested {
-                                "\n\n(Blocking member waits are no longer supported; this wait was started asynchronously.)"
-                            } else {
-                                "\n\n(You can keep working; this wait runs in the background.)"
-                            };
-                            return Ok(ToolOutput::new(format!("{}{}", summary, compatibility_note)));
-                        }
-                        let reports = fetch_awaited_member_reports(&ctx, &members).await;
-                        Ok(format_awaited_members_with_reports(
-                            completed, &summary, &members, &reports,
-                        ))
-                    }
-                    Ok(response) => {
-                        ensure_success(&response)?;
-                        Ok(ToolOutput::new("Await completed."))
-                    }
-                    Err(e) => Err(anyhow::anyhow!("Failed to await members: {}", e)),
-                }
-            }
+            "await_members" => await_members::execute(params, ctx).await,
 
             _ => Err(anyhow::anyhow!(
                 "Unknown action '{}'. Valid actions: message, broadcast, dm, list, list_swarms, set_swarm_label, \

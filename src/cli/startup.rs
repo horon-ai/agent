@@ -77,13 +77,8 @@ pub fn run_standalone() -> Result<()> {
         }
     });
     if let Some(code) = exit_code {
-        let shutdown_wait = if code == 124 {
-            std::time::Duration::ZERO
-        } else {
-            // Cancelled background workers can own Drop guards for child processes.
-            std::time::Duration::from_millis(250)
-        };
-        runtime.shutdown_timeout(shutdown_wait);
+        // Cancelled background workers can own Drop guards for child processes.
+        runtime.shutdown_timeout(std::time::Duration::from_millis(250));
         crate::logging::exit(code);
     }
     result

@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 
+use super::run_jobs::next_wake;
 use super::thoughts;
 
 pub(in crate::cli) const DEFAULT_RUN_AUTO_POKE_MAX_TURNS: usize = 6;
@@ -222,6 +223,7 @@ pub(super) async fn run_single_message_command_plain_with_auto_poke(
     message: &str,
     print_thoughts: bool,
     deadline_elapsed: &AtomicBool,
+    wakes: &mut crate::agent::ProcessWakes,
 ) -> Result<()> {
     let mut next_message = message.to_string();
     let max_turns = run_command_auto_poke_max_turns();
@@ -233,6 +235,10 @@ pub(super) async fn run_single_message_command_plain_with_auto_poke(
         thoughts::run_plain_turn(agent, &next_message, print_thoughts, deadline_elapsed).await?;
         if deadline_elapsed.load(Ordering::Relaxed) {
             break;
+        }
+        if let Some(wake) = next_wake(agent, wakes).await {
+            next_message = wake;
+            continue;
         }
         turns_completed += 1;
         if !run_command_auto_poke_enabled() {
@@ -308,6 +314,7 @@ pub(super) async fn run_single_message_command_plain_with_auto_poke(
 pub(super) async fn run_single_message_command_capture_with_auto_poke(
     agent: &mut crate::agent::Agent,
     message: &str,
+    wakes: &mut crate::agent::ProcessWakes,
 ) -> Result<String> {
     let mut next_message = message.to_string();
     let max_turns = run_command_auto_poke_max_turns();
@@ -318,6 +325,10 @@ pub(super) async fn run_single_message_command_capture_with_auto_poke(
     let mut stall_guard = AutoPokeStallGuard::default();
     loop {
         outputs.push(agent.run_once_capture(&next_message).await?);
+        if let Some(wake) = next_wake(agent, wakes).await {
+            next_message = wake;
+            continue;
+        }
         turns_completed += 1;
         if !run_command_auto_poke_enabled() {
             break;

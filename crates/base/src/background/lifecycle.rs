@@ -95,6 +95,10 @@ async fn read_output_preview(path: &std::path::Path, task_id: &str) -> String {
     }
 }
 
+/// Set with this process's first task, so asking for its own tasks reads the
+/// shared task directory only when there can be one.
+static TASK_RESERVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Read a finished task's output for detached and orphan reconciliation.
 async fn read_task_output(path: &std::path::Path, task_id: &str) -> String {
     match read_output_text(path).await {
@@ -236,9 +240,53 @@ impl BackgroundTaskManager {
 
     /// Return only jobs owned by this process for the selected session.
     pub async fn list_local_for_session(&self, session_id: &str) -> Vec<TaskStatusFile> {
+        if !TASK_RESERVED.load(std::sync::atomic::Ordering::Acquire) {
+            return Vec::new();
+        }
         let instance = model::process_instance_token();
         self.list_matching(|task| task.session_id == session_id && task.owner_instance.as_deref() == Some(instance))
             .await
+    }
+
+    /// Generate a short, unique task ID
+    pub(super) fn generate_task_id() -> String {
+        TASK_RESERVED.store(true, std::sync::atomic::Ordering::Release);
+        use std::time::{SystemTime, UNIX_EPOCH};
+        const TASK_ID_ALPHABET: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis());
+        // Use last 6 digits of timestamp + 4 random chars
+        let rand_part: String = (0..4)
+            .map(|_| {
+                let idx = (rand::random::<u8>() as usize) % TASK_ID_ALPHABET.len();
+                TASK_ID_ALPHABET[idx] as char
+            })
+            .collect();
+        format!(
+            "{}{}",
+            &timestamp.to_string()[timestamp.to_string().len().saturating_sub(6)..],
+            rand_part
+        )
+    }
+
+    /// The completion event of an ended task, for a caller that may have missed it.
+    pub async fn completion_event(&self, task: TaskStatusFile) -> BackgroundTaskCompleted {
+        let output_file = self.output_path_for(&task.task_id);
+        BackgroundTaskCompleted {
+            output_preview: read_output_preview(&output_file, &task.task_id).await,
+            output_file,
+            task_id: task.task_id,
+            tool_name: task.tool_name,
+            display_name: task.display_name,
+            session_id: task.session_id,
+            status: task.status,
+            exit_code: task.exit_code,
+            duration_secs: task.duration_secs.unwrap_or(0.0),
+            notify: task.notify,
+            wake: task.wake,
+        }
     }
 
     async fn list_matching(&self, matches: impl Fn(&TaskStatusFile) -> bool) -> Vec<TaskStatusFile> {

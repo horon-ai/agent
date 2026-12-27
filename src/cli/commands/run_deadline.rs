@@ -19,6 +19,14 @@ pub(in crate::cli) fn parse_run_duration(raw: &str) -> Result<Duration, &'static
     Ok(duration)
 }
 
+/// A positive, finite US dollar amount for `run --warn-cost` and `--max-cost`.
+pub(in crate::cli) fn parse_run_cost(raw: &str) -> Result<f64, &'static str> {
+    match raw.parse::<f64>() {
+        Ok(usd) if usd.is_finite() && usd > 0.0 => Ok(usd),
+        _ => Err("expected a positive amount in US dollars"),
+    }
+}
+
 #[derive(Debug)]
 pub(in crate::cli) struct RunDeadlineExceeded(Duration);
 
